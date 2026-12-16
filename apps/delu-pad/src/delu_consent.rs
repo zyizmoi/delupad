@@ -176,8 +176,7 @@ pub(crate) fn hide_banner(cx: &mut App, id: EntityId) {
     }
 }
 
-/// Whether the banner was closed, for the tests.
-#[cfg(test)]
+/// Whether this window's banner was closed by its ×.
 pub(crate) fn banner_hidden(cx: &App, id: EntityId) -> bool {
     cx.try_global::<ConsentUi>()
         .and_then(|u| sheet(u, id))
@@ -828,12 +827,44 @@ impl Workspace {
             .child(heading)
             .child(well)
             .child(facts);
+        // Item 35: on a phone the body scrolls under the pinned footer;
+        // a chevron chip on the footer's top edge (and the sticky
+        // scrollbar thumb) say there is more below, so "Your key" and
+        // the cadence rows are never a silent cliff.
+        let scroll = crate::design::scroll::handle("consent-body");
+        let more_below =
+            phone && f32::from(scroll.offset().y) > -f32::from(scroll.max_offset().y).max(0.) + 0.5;
         let footer = div()
+            .relative()
             .flex()
             .flex_col()
             .px(px(if phone { 18. } else { pad }))
             .pt(px(6.))
             .pb(px(if phone { 10. } else { pad }))
+            .when(more_below, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "consent-more-below".into())
+                        .absolute()
+                        .top(px(-11.))
+                        .left(px(0.))
+                        .right(px(0.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .size(px(22.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(c(Token::Rule2))
+                                .bg(c(Token::Raised))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(crate::design::icon("chevron-down", 12., c(Token::Ink2))),
+                        ),
+                )
+            })
             .child(buttons)
             .child(footnote);
         if phone {
@@ -846,10 +877,18 @@ impl Workspace {
                 .child(
                     div()
                         .id("consent-body")
+                        .debug_selector(|| "consent-body".into())
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .child(content),
+                        .track_scroll(&scroll)
+                        .child(content)
+                        .child(crate::design::scroll::bar_corners_sticky(
+                            "consent-body",
+                            &scroll,
+                            0.,
+                            0.,
+                        )),
                 )
                 .child(footer.pb(px(safe + 10.)))
         } else {
@@ -1030,6 +1069,29 @@ fn fact(phone: bool, label: &'static str, value: impl IntoElement) -> Div {
 
 /// The banner above the note: one strip, Doc view only, while the hold remains.
 impl Workspace {
+    /// Whether the banner is on screen in this window. While it is, it is the
+    /// one place the permission sentence is said.
+    pub(crate) fn consent_banner_up(&self, cx: &App, id: EntityId) -> bool {
+        self.view == crate::app::View::Doc
+            && !self.reader.read_only
+            && !self.focus_mode.on()
+            && self.reader.consent_held
+            && !banner_hidden(cx, id)
+    }
+
+    /// The sentence and helping button the bar's popover and the phone's
+    /// comments sheet draw: the reader's, unless the banner already says it.
+    pub(crate) fn bar_sentence(
+        &self,
+        cx: &App,
+        window: EntityId,
+    ) -> Option<(String, Option<crate::delu_reader::state::SentenceAction>)> {
+        if self.consent_banner_up(cx, window) {
+            return None;
+        }
+        self.reader.sentence(cx, window)
+    }
+
     pub(crate) fn consent_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The banner's × is per window even before a sheet exists.
         ensure(cx);
@@ -1041,19 +1103,11 @@ impl Workspace {
             let workspace = cx.entity().downgrade();
             sheet_mut(cx.global_mut::<ConsentUi>(), id, workspace);
         }
-        if self.view != crate::app::View::Doc
-            || self.reader.read_only
-            || self.focus_mode.on()
-            || !self.reader.consent_held
-            || cx
-                .try_global::<ConsentUi>()
-                .and_then(|u| sheet(u, id))
-                .is_some_and(|s| s.banner_hidden)
-        {
+        if !self.consent_banner_up(cx, id) {
             return None;
         }
         let phone = delu_mobile::metrics::current() == Layout::Compact;
-        let text = "Automatic reads are held. No draft leaves this device until you choose.";
+        let text = crate::delu_reader::state::say::PERMISSION;
         Some(
             div()
                 .id("consent-banner")
@@ -1072,9 +1126,13 @@ impl Workspace {
                 .line_height(px(17.5))
                 .text_color(c(Token::Ink2))
                 .child(div().flex_1().min_w_0().child(text))
-                .child(
+                .child(crate::design::focus::focusable(
                     div()
                         .id("consent-banner-review")
+                        .debug_selector(|| "consent-banner-review".into())
+                        .role(Role::Button)
+                        .aria_label("Review")
+                        .relative()
                         .flex_none()
                         .h(px(if phone { 32. } else { 24. }))
                         .px(px(8.))
@@ -1090,7 +1148,8 @@ impl Workspace {
                         .cursor_pointer()
                         .child("Review")
                         .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
-                )
+                    6.,
+                ))
                 .child(
                     div()
                         .id("consent-banner-hide")

@@ -11,7 +11,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::layout::{Want, stack_around};
-use super::state::{COLUMN_GAP, Card, ago};
+use super::state::{COLUMN_GAP, Card, CommentsTrouble, ago};
 
 /// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
 fn margin_w() -> f32 {
@@ -85,6 +85,9 @@ pub(crate) struct MarginView {
     pub(super) editor: Entity<Editor>,
     /// The note the phone sheet showed last, kept so the sheet can be drawn while it slides out.
     last_sheet: std::cell::RefCell<Option<Card>>,
+    /// The comments line's height as last painted: the cards make room for
+    /// it (it stands where the first card would start).
+    line_h: std::rc::Rc<std::cell::Cell<f32>>,
 }
 
 /// What the margin places its cards from besides the editor's follow key: the painted top of
@@ -106,6 +109,7 @@ impl MarginView {
             ws,
             editor,
             last_sheet: std::cell::RefCell::new(None),
+            line_h: std::rc::Rc::new(std::cell::Cell::new(0.)),
         }
     }
 }
@@ -128,13 +132,17 @@ impl Render for MarginView {
             r.reply_field.clone(),
             r.heights.clone(),
         );
-        let (detached, detached_open, detached_sheet, editing, note_field) = (
+        let (detached, detached_open, sheet_alone, editing, note_field) = (
             r.detached.clone(),
             r.detached_open,
-            r.detached_sheet,
+            r.sheet_alone,
             r.editing.clone(),
             r.note_field.clone(),
         );
+        // The note whose save failed: its card carries the retry line.
+        let failed_note = r.comment_failed.as_ref().map(|(id, _, _)| id.clone());
+        let comments_trouble = r.comments_trouble;
+        let card_failed = r.card_failed.clone();
         let composed = r.beside.get();
         let hls = r.highlights.clone();
         // leaving focus mode: the notes fade back over `--dur-medium` (design/motion.md, "Focus mode")
@@ -142,6 +150,7 @@ impl Render for MarginView {
         let now = super::clock::now_ms() as i64;
         let has_selection = ws.read(cx).reader_has_selection(cx);
         let flashing = r.detached_hint_until > now.max(0) as u64;
+        let hint_id = r.detached_hint_id.clone();
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
@@ -248,7 +257,7 @@ impl Render for MarginView {
                 (calm, replying.is_some()),
                 (editing.clone(), note_field.clone()),
                 (field, heights, now),
-                (detached.clone(), detached_open, detached_sheet),
+                (detached.clone(), detached_open, sheet_alone),
                 focus.clone(),
                 window,
                 cx,
@@ -264,6 +273,27 @@ impl Render for MarginView {
         // the open card keeps its paragraph's level; the others make room (DESIGN.md)
         let open_at = placed.iter().position(|(_, _, open)| *open);
         let tops = stack_around(&wants, GAP, open_at);
+        // The comments line stands where the first card would start (a card
+        // at the top of the margin, or the first text block when there is
+        // none yet), never against the header; the cards below make room for
+        // it. Its height is known after the first paint, which asks for the
+        // next frame.
+        let line_top = tops.first().copied().unwrap_or_else(|| {
+            if bounds.is_empty() {
+                0.
+            } else {
+                bounds
+                    .values()
+                    .map(|b| f32::from(b.top()) - f32::from(oy))
+                    .fold(f32::INFINITY, f32::min)
+                    .max(0.)
+            }
+        });
+        let line_offset = if comments_trouble == CommentsTrouble::None {
+            0.
+        } else {
+            self.line_h.get() + GAP
+        };
         // A new reader note drifts from its sentence into its card (D3), only beside the text
         // column: never over prose. Three per read at most; Off has no drift at all.
         let level = crate::design::motion::level();
@@ -317,10 +347,10 @@ impl Render for MarginView {
         } else {
             PANEL_LEFT
         };
-        let live = cards
-            .iter()
-            .filter(|c| c.state != State::Dismissed && !c.is_own())
-            .count();
+        // The position total is the one comment count (yours and Delu's
+        // together, PO-FINDINGS 58): the bar, the pill and the card
+        // position all count the same set, in document order.
+        let live = cards.iter().filter(|c| c.state != State::Dismissed).count();
         let col = div()
             .id("reader-margin")
             .relative()
@@ -343,7 +373,7 @@ impl Render for MarginView {
                 let Some(id) = id else {
                     // No card open: the Detached-only sheet (the pill put the
                     // keys here) still hears its Esc.
-                    if key == "escape" && ws.read(cx).reader.detached_sheet {
+                    if key == "escape" && ws.read(cx).reader.sheet_alone {
                         ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
                         cx.stop_propagation();
                     }
@@ -408,7 +438,7 @@ impl Render for MarginView {
                 let open = *open;
                 let strip_end = undo.iter().find(|(i, _)| *i == c.id).map(|(_, end)| *end);
                 let dismissed = strip_end.is_some() && c.state == State::Dismissed;
-                if c.state != State::Dismissed && !c.is_own() {
+                if c.state != State::Dismissed {
                     seen_live += 1;
                 }
                 let measure = {
@@ -449,6 +479,8 @@ impl Render for MarginView {
                         c,
                         open,
                         editing.as_deref() == Some(c.id.as_str()),
+                        failed_note.as_deref() == Some(c.id.as_str()),
+                        card_failed_text(&card_failed, &c.id),
                         hls.iter().any(|h| h.quote == c.quote),
                         note_field.clone(),
                         now,
@@ -475,6 +507,7 @@ impl Render for MarginView {
                         c,
                         open,
                         replying.as_deref() == Some(c.id.as_str()),
+                        card_failed_text(&card_failed, &c.id),
                         field.clone(),
                         (seen_live, n_live),
                         now,
@@ -551,6 +584,7 @@ impl Render for MarginView {
                             c,
                             true,
                             false,
+                            None,
                             field.clone(),
                             (seen_live, n_live),
                             now,
@@ -582,6 +616,7 @@ impl Render for MarginView {
                             c,
                             false,
                             false,
+                            None,
                             field.clone(),
                             (seen_live, n_live),
                             now,
@@ -599,7 +634,7 @@ impl Render for MarginView {
                         move || format!("mn-card-{id}")
                     })
                     .absolute()
-                    .top(px(top))
+                    .top(px(top + line_offset))
                     .left(px(if open && !c.is_own() {
                         base - OVER_L
                     } else {
@@ -708,13 +743,70 @@ impl Render for MarginView {
                 selected.clone(),
                 has_selection,
                 flashing,
+                hint_id.clone(),
                 compact,
+                card_failed.as_ref().map(|(id, _)| id.clone()),
                 (base, foot),
                 cx,
             )
         });
+        // Opening the comments failed, or a change to them could not be
+        // saved: one plain line where the comments are, with Try again —
+        // never a toast per event. The sentence is the one that is true.
+        let open_failed_el = comments_trouble.sentence().map(|sentence| {
+            let name = comments_trouble.name().unwrap_or("comments-open-failed");
+            let line_h = self.line_h.clone();
+            let entity = cx.entity();
+            let measure = canvas(
+                move |b, window, _| {
+                    let h = f32::from(b.size.height);
+                    if (line_h.get() - h).abs() > 0.5 {
+                        line_h.set(h);
+                        let entity = entity.clone();
+                        window.on_next_frame(move |_, cx| entity.update(cx, |_, cx| cx.notify()));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full();
+            div()
+                .id(name)
+                .debug_selector(move || name.into())
+                .mt(px(line_top))
+                .ml(px(base))
+                .w(px(margin_w()))
+                .relative()
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.))
+                        .text_color(ink(Token::Ink2))
+                        .child(sentence),
+                )
+                .child(
+                    Button::outline(format!("{name}-retry"))
+                        .when(cfg!(test), |b| {
+                            let name = name.to_owned();
+                            b.debug_selector(move || format!("{name}-retry"))
+                        })
+                        .label("Try again")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let _ = this
+                                .ws
+                                .update(cx, |w, cx| w.reader_retry_comments_open(window, cx));
+                        })),
+                )
+                .child(measure)
+        });
         col.child(watch)
             .children(prompt)
+            .children(open_failed_el)
             .children(cards_el)
             .children(detached_el)
             .into_any_element()
@@ -739,13 +831,15 @@ impl MarginView {
             std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>,
             i64,
         ),
-        (detached, detached_open, detached_sheet): (Vec<super::state::Detached>, bool, bool),
+        (detached, detached_open, sheet_alone): (Vec<super::state::Detached>, bool, bool),
         focus: gpui::FocusHandle,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let text_right = ml + content;
-        use crate::delu_mobile::gutter::{GlyphKind, GutterItem, glyph_gutter, width_for};
+        use crate::delu_mobile::gutter::{
+            GlyphKind, GutterItem, HIT, TILE, glyph_gutter, width_for,
+        };
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let (width, gap, nudge) = (
             width_for(compact),
@@ -801,12 +895,13 @@ impl MarginView {
         let open = selected
             .and_then(|id| cards.iter().position(|c| c.id == id))
             .map(|i| &cards[i]);
-        // the sheet's tabs and "n of m" count the reader's notes; your own highlights have no tab (unless one is open)
+        // The sheet's tabs and "n of m" count every comment, yours included,
+        // in document order: the same set the bar and the pill count
+        // (PO-FINDINGS 58). Your own comment is a tab like any other, so
+        // opening yours never changes the total under the other tabs.
         let live: Vec<&Card> = cards
             .iter()
-            .filter(|c| {
-                c.state != State::Dismissed && (!c.is_own() || Some(c.id.as_str()) == selected)
-            })
+            .filter(|c| c.state != State::Dismissed)
             .collect();
         // the phone sheet stays alive for its exit (design/motion.md, "Phone bottom sheet")
         let sheet_now = compact && !calm;
@@ -830,6 +925,11 @@ impl MarginView {
         // drawn at all, not even its exit ghost — the drawer slides in over a sheet that
         // opening it already closed, so the two never paint together.
         let drawer_up = compact && self.ws.upgrade().is_some_and(|w| w.read(cx).mobile.drawer);
+        let comments_trouble = self
+            .ws
+            .upgrade()
+            .map(|w| w.read(cx).reader.comments_trouble)
+            .unwrap_or(CommentsTrouble::None);
         let layer = if (consent_up || drawer_up) && compact {
             None
         } else {
@@ -856,9 +956,10 @@ impl MarginView {
                 })
                 .or_else(|| {
                     // No living card to open the sheet on: the pill asked for the
-                    // Detached list alone, as the sheet's own (only) group.
-                    (detached_sheet && !detached.is_empty() && !calm)
-                        .then(|| self.detached_sheet(&detached, detached_open, window, cx))
+                    // sheet alone, its top the bar's sentence and under it the
+                    // Detached list, if any.
+                    (sheet_alone && !calm)
+                        .then(|| self.sheet_alone(&detached, detached_open, window, cx))
                 })
         };
         let inflow = layer.as_ref().and_then(|l| l.inflow);
@@ -868,6 +969,28 @@ impl MarginView {
             let editor = self.editor.clone();
             window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
         }
+        // A failed open or save of the comments, folded to the gutter: the line is in the
+        // sheet, so the marker over the glyphs carries the state (DESIGN.md §1) in the
+        // worried Delu mark every other failed state uses. No words of its own; its name
+        // and tooltip are the line's sentence, for a reader who cannot see the face.
+        let trouble = comments_trouble != CommentsTrouble::None;
+        let open_comments = {
+            let ws = self.ws.clone();
+            let first_card = cards.first().map(|c| c.id.clone());
+            move |window: &mut Window, cx: &mut App| {
+                let first = first_card.clone();
+                let _ = ws.update(cx, |w, cx| match first {
+                    // the card opened on the marker shows the line itself
+                    Some(id) => w.reader_select(Some(id), window, cx),
+                    None => w.reader_toggle_notes(window, cx),
+                });
+            }
+        };
+        // The marker is chrome over the gutter, never a row of it: a tile keeps its
+        // paragraph's top. Only at the page's top does a tile that would sit under the
+        // marker move, by the gutter's own stacking rule.
+        let at_top = self.editor.read(cx).page.scroll_top_px() <= px(0.5);
+        let below_marker = (trouble && at_top).then_some((HIT - TILE) / 2.);
         div()
             .id("reader-margin")
             .absolute()
@@ -882,7 +1005,50 @@ impl MarginView {
                     .top_0()
                     .left(px(text_right + gap + f32::from(cards_x)))
                     .h_full()
-                    .child(glyph_gutter(&items, width, pick)),
+                    .child(glyph_gutter(&items, width, below_marker, pick))
+                    .when(trouble, |d| {
+                        let sentence = comments_trouble.sentence().unwrap_or_default();
+                        let marker = crate::design::focus::control(
+                            div()
+                                .id("comments-trouble")
+                                .debug_selector(|| "comments-trouble".into())
+                                .role(Role::Button)
+                                .aria_label(sentence)
+                                .tip(sentence, None)
+                                .absolute()
+                                .top_0()
+                                .left(px((width - HIT) / 2.))
+                                .w(px(HIT))
+                                .h(px(HIT))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(move |_, window, cx| open_comments(window, cx)),
+                            6.,
+                            false,
+                            false,
+                            false,
+                            window,
+                            cx,
+                        );
+                        d.child(
+                            marker.child(
+                                div()
+                                    .size(px(TILE))
+                                    .rounded(px(6.))
+                                    .bg(delu::color(Token::Paper3))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon(
+                                        crate::delu_face::mark(true),
+                                        16.,
+                                        ink(Token::Ink),
+                                    )),
+                            ),
+                        )
+                    }),
             )
             .children(layer.map(|l| l.el))
             .into_any_element()
@@ -894,7 +1060,7 @@ impl MarginView {
 /// This is the only styling the margin adds to model text. [`emphasis`] is where that is decided:
 /// never an underline, a colour or a link, and the schemes of any URL are already dropped when the
 /// reply is stored (`delu_ai::strip_url_schemes`), so nothing model-written can become a link.
-fn italics(s: &str) -> StyledText {
+pub(super) fn italics(s: &str) -> StyledText {
     let (plain, marks) = emphasis(s);
     StyledText::new(plain).with_highlights(marks)
 }
@@ -1196,10 +1362,29 @@ fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
         })
 }
 
+/// The line a card whose last action could not be saved carries (L4): the
+/// comment field's wording with its retry hint while a reply field is open
+/// on the card, plain "Not saved." for button actions (the button is the retry).
+fn card_failed_text(failed: &Option<(String, bool)>, id: &str) -> Option<String> {
+    let (failed_id, field_open) = failed.as_ref()?;
+    if failed_id != id {
+        return None;
+    }
+    Some(if *field_open {
+        format!(
+            "Not saved. {} to try again \u{b7} Esc cancels",
+            crate::shortcuts::keys("\u{21b5}")
+        )
+    } else {
+        "Not saved.".to_string()
+    })
+}
+
 fn card(
     c: &Card,
     open: bool,
     replying: bool,
+    failed_line: Option<String>,
     field: Entity<crate::input::TextField>,
     pos: (usize, usize),
     now: i64,
@@ -1318,7 +1503,7 @@ fn card(
                 .line_height(px(20.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(ink(Token::Ink))
-                .child(q.clone()),
+                .child(italics(q)),
         );
     }
     for line in &c.thread {
@@ -1335,7 +1520,7 @@ fn card(
                 .text_size(px(13.5))
                 .line_height(px(20.))
                 .text_color(ink(Token::Ink2))
-                .child(line.body.clone())
+                .child(italics(&line.body))
         });
     }
     let meta = c.meta(now);
@@ -1360,6 +1545,17 @@ fn card(
                 .font_family(theme::PROSE_FONT)
                 .text_size(px(14.))
                 .child(field),
+        );
+    }
+    if let Some(line) = failed_line {
+        col = col.child(
+            div()
+                .font_family(theme::MONO_FONT)
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .text_color(ink(Token::Ink3))
+                .debug_selector(|| "card-save-failed".into())
+                .child(line),
         );
     }
     let (a, d, p, rpl, k) = (
@@ -1459,6 +1655,8 @@ fn own_card(
     c: &Card,
     open: bool,
     editing: bool,
+    failed: bool,
+    card_failed_line: Option<String>,
     on_highlight: bool,
     field: Entity<crate::input::TextField>,
     now: i64,
@@ -1528,10 +1726,20 @@ fn own_card(
                     .text_size(px(11.))
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
-                    .child(format!(
-                        "{} saves \u{b7} Esc cancels",
-                        crate::shortcuts::keys("\u{21b5}")
-                    )),
+                    // A failed save replaces the hint (the same key twice
+                    // would say nothing twice): one line, one instruction.
+                    .when(failed, |d| d.debug_selector(|| "note-save-failed".into()))
+                    .child(if failed {
+                        format!(
+                            "Not saved. {} to try again \u{b7} Esc cancels",
+                            crate::shortcuts::keys("\u{21b5}")
+                        )
+                    } else {
+                        format!(
+                            "{} saves \u{b7} Esc cancels",
+                            crate::shortcuts::keys("\u{21b5}")
+                        )
+                    }),
             );
     } else {
         col = col.child(words(c.body.clone()));
@@ -1544,6 +1752,18 @@ fn own_card(
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
                     .child(format!("you \u{b7} {}", ago(now, c.at))),
+            );
+        }
+        if let Some(line) = card_failed_line {
+            col = col.child(
+                div()
+                    .pl(px(28.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .debug_selector(|| "card-save-failed".into())
+                    .child(line),
             );
         }
     }
@@ -1650,7 +1870,9 @@ fn detached_section(
     selected: Option<String>,
     has_selection: bool,
     flashing: bool,
+    hint_id: Option<String>,
     compact: bool,
+    card_failed: Option<String>,
     (base, top): (f32, f32),
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
@@ -1667,7 +1889,9 @@ fn detached_section(
             selected,
             has_selection,
             flashing,
+            hint_id,
             compact,
+            card_failed,
             cx,
         ))
         .into_any_element()
@@ -1681,7 +1905,9 @@ pub(super) fn detached_group(
     selected: Option<String>,
     has_selection: bool,
     flashing: bool,
+    hint_id: Option<String>,
     compact: bool,
+    card_failed: Option<String>,
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
     let head = div()
@@ -1806,9 +2032,30 @@ pub(super) fn detached_group(
                         .child(super::own::snippet(&super::own::plain(&d.body), 90)),
                 );
             }
+            if card_failed.as_deref() == Some(d.id.as_str()) {
+                item = item.child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(ink(Token::Ink3))
+                        .child("Not saved."),
+                );
+            }
             // No selection (off phones, where the tap arms instead): the
             // button is dim, and its tooltip says the panel's sentence.
             let dim = !compact && !has_selection;
+            // Item 80: after R with nothing selected, the sentence stands
+            // in this entry itself, where the eye already is.
+            let item = item.when(flashing && hint_id.as_deref() == Some(d.id.as_str()), |i| {
+                i.child(
+                    div()
+                        .debug_selector(|| "detached-entry-hint".into())
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(ink(Token::Ink2))
+                        .child("Select new words in the note first"),
+                )
+            });
             sec = sec.child(
                 item.child(
                     div()
@@ -1824,7 +2071,7 @@ pub(super) fn detached_group(
                                         "reattach-{}",
                                         d.id
                                     )))
-                                    .sized(if crate::delu_mobile::touch_density() {
+                                    .sized(if crate::delu_mobile::touch_targets() {
                                         ButtonSize::Touch
                                     } else {
                                         ButtonSize::Xs
@@ -1846,7 +2093,7 @@ pub(super) fn detached_group(
                         )
                         .child(
                             Button::outline(SharedString::from(format!("drop-{}", d.id)))
-                                .sized(if crate::delu_mobile::touch_density() {
+                                .sized(if crate::delu_mobile::touch_targets() {
                                     ButtonSize::Touch
                                 } else {
                                     ButtonSize::Xs

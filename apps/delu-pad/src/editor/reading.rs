@@ -141,7 +141,12 @@ impl Editor {
 
     /// Keys nothing is bound to in reading mode: a plain E switches to
     /// editing (the 编辑模式 shortcut "E"), typing gets the reminder.
-    pub(super) fn read_only_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+    pub(super) fn read_only_key(
+        &mut self,
+        ev: &KeyDownEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let k = &ev.keystroke;
         let m = k.modifiers;
         if m.platform || m.control || m.function {
@@ -160,6 +165,8 @@ impl Editor {
             return;
         }
         if k.key == "e" && !m.shift && !m.alt {
+            // back to editing: a toggle, once per press (held, it must not type "eee")
+            crate::app::press_took(cx, window, crate::app::PressTook::Once);
             cx.stop_propagation();
             cx.emit(EditorEvent::Mode(false));
             return;

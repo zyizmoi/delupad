@@ -7,9 +7,9 @@
     allow(unused_imports, reason = "WORDS serves only the voice filing tests")
 )]
 use super::{
-    SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused, long_note,
-    note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled, open_with_note,
-    open_with_text, open_with_two_notes, set_note_place, touch_device,
+    PermGuard, SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused,
+    long_note, note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled,
+    open_with_note, open_with_text, open_with_two_notes, set_note_place, touch_device,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -130,6 +130,54 @@ fn the_move_dialog_follows_the_sidebars_folder_order(cx: &mut TestAppContext) {
     });
     assert_eq!(sidebar, ["Journal", "Essays"], "the sidebar {dbg:?}");
     assert_eq!(moving, sidebar, "the Move dialog");
+}
+
+/// PO-FINDINGS 79: after moving the open note from top folder One to Two,
+/// the header path line must say Two, not the folder it left.
+#[gpui::test]
+fn the_header_crumb_follows_a_note_moved_to_another_top_folder(cx: &mut TestAppContext) {
+    let f = |n: &str, t: &str| (n.to_owned(), t.to_owned());
+    let files = [
+        f("One/Note", "# Note\n\nWords here.\n"),
+        f("Two/Other", "# Other\n\nText.\n"),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    let note_id = ws
+        .read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.meta.rel == "One/Note.md")
+                .map(|e| e.id.clone())
+        })
+        .expect("the Note entry");
+    ws.update_in(cx, |w, window, cx| w.open(&note_id, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let two_id = ws
+        .read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.meta.rel == "Two" && e.meta.folder.is_some())
+                .map(|e| e.id.clone())
+        })
+        .expect("the Two folder");
+    ws.update(cx, |w, cx| w.move_into_folder(&note_id, &two_id, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let top_title = ws.read_with(cx, |w, _| {
+        w.ancestors(&note_id)
+            .iter()
+            .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
+            .map(|e| e.title.clone())
+    });
+    assert_eq!(
+        top_title.as_deref(),
+        Some("Two"),
+        "the header crumb's folder is where the note now lives"
+    );
 }
 
 /// The sidebar's open folders are kept by path: a reload opens them again.
@@ -1374,10 +1422,9 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     ws.read_with(cx, |w, _| assert!(w.unsaved, "the tail is unsaved"));
     // A read-only library folder makes the flush at open_history fail: its
     // write cannot land, transiently (a full disk fails the same way).
-    use std::os::unix::fs::PermissionsExt;
     let dir = path.parent().expect("the note's folder").to_path_buf();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
-        .expect("the folder goes read-only");
+    let mut guard = PermGuard::new();
+    guard.freeze(&dir, 0o555);
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.open_history(&id, window, cx));
     });
@@ -1388,8 +1435,7 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     // The failure clears (the folder is writable again, with the saved
     // baseline bytes in place); restoring succeeds, and the tail must
     // survive as a kept version.
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
-        .expect("the folder is writable again");
+    guard.thaw();
     std::fs::write(&path, &baseline).expect("baseline restored");
     ws.update_in(cx, |w, window, cx| w.restore_selected(window, cx));
     cx.run_until_parked();
@@ -1793,13 +1839,15 @@ fn a_sources_date_comes_from_its_library_file_inside_a_folder(cx: &mut TestAppCo
     );
 }
 
-/// The folder crumb is drawn whenever it fits, and the title is cut before the folder goes
-/// (QA 45 item 1: it was dropped at 1440 and 1100 with room to spare).
+/// The folder crumb is drawn when the owner's one rule gives it room (QA 45 item 1:
+/// it was dropped at 1440 with room to spare). It is the last step: at 1100 with the
+/// sidebar closed the search field's full width and the words come first, so the
+/// folder waits for a wider bar; beside the sidebar there is no field and it shows.
 #[gpui::test]
 fn the_folder_crumb_stays_at_1440_and_1100(cx: &mut TestAppContext) {
     // the demo's fixture title (QA 47: "for everyone" was never in its display title)
     let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Stop making cities build parking");
-    for (w, sidebar) in [(1440., true), (1440., false), (1100., true), (1100., false)] {
+    for (w, sidebar) in [(1440., true), (1440., false), (1100., true)] {
         ws.update(cx, |v, cx| {
             v.sidebar_open = sidebar;
             v.sidebar_auto_hidden = false;
@@ -2240,12 +2288,13 @@ fn a_press_outside_a_menu_in_the_drawer_does_not_reach_the_row_under_it(cx: &mut
     });
 }
 
-/// QA 47 item 5: at 1000 the top bar cut the title while keeping the folder crumb (`Essays ›
-/// Stop making cities build pa…`). The title keeps its whole width first: it is measured in the
-/// bar's own font, so the plan cannot be wrong about a string the web shapes differently, and the
-/// crumb stays only when the measured title and crumb fit beside the controls.
+/// QA 47 item 5: the title is measured in the bar's own font (never a per-character
+/// estimate the web's shaping can disagree with), and it is never cut under its
+/// minimum while the bar can hold it. The owner's one rule (2026-12-16) gives
+/// every earlier step its room first, so the title is whole again at 1440, not at
+/// every width from 900 up.
 #[gpui::test]
-fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
+fn the_top_bars_title_keeps_its_minimum_at_900_to_1440(cx: &mut TestAppContext) {
     const TITLE: &str = "Stop making cities build parking";
     let (ws, cx, _dir) = open_in_subfolder_titled(cx, TITLE);
     for (w, sidebar) in [
@@ -2277,16 +2326,20 @@ fn the_top_bars_title_is_whole_at_900_to_1440(cx: &mut TestAppContext) {
         let title = cx
             .debug_bounds("top-bar-title")
             .expect("the title is drawn");
+        let got = f32::from(title.size.width);
         assert!(
-            f32::from(title.size.width) >= want - 1.,
-            "{w}, sidebar {sidebar}: the title is cut to {} of {want}",
-            f32::from(title.size.width)
+            got >= 200. - 1.,
+            "{w}, sidebar {sidebar}: the title is {got}"
         );
+        if w == 1440. {
+            assert!(
+                got >= want - 1.,
+                "{w}, sidebar {sidebar}: the title is cut to {got} of {want}"
+            );
+        }
         let crumb = cx.debug_bounds("top-bar-crumb").is_some();
-        match w {
-            900. => assert!(!crumb, "{w}: no folder crumb at the medium width"),
-            1100. | 1440. => assert!(crumb, "{w}, sidebar {sidebar}: the crumb fits"),
-            _ => {}
+        if w == 1440. {
+            assert!(crumb, "{w}, sidebar {sidebar}: the crumb fits");
         }
     }
 }

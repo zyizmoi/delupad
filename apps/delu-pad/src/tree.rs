@@ -610,7 +610,9 @@ impl Workspace {
         }
         self.sync_sub_pages(cx);
         self.sort();
-        self.show_toast(crate::settings::text("移动成功"), cx);
+        // No success toast here: the writes land off this thread, and a
+        // failure gets the one message (move_failed). An optimistic Moved
+        // underneath it said the opposite of what then happened.
         cx.notify();
     }
 

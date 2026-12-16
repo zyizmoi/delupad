@@ -18,7 +18,7 @@ pub(crate) const TB_MORE: &str = "tb-more";
 /// layouts (on touch only with a hardware keyboard, the sidebar's existing gate). Clicking
 /// opens the palette, as ⌘K does; it is never a text input. Headers show it only when the
 /// sidebar is not beside the page: one labelled entry per layout, never two.
-pub(crate) fn palette_trigger(cx: &mut Context<Workspace>) -> AnyElement {
+pub(crate) fn palette_trigger(cx: &mut Context<Workspace>, field_w: f32) -> AnyElement {
     let touch = crate::delu_mobile::touch_targets();
     let c = crate::delu_theme::color;
     use crate::delu_theme::Token;
@@ -28,7 +28,7 @@ pub(crate) fn palette_trigger(cx: &mut Context<Workspace>) -> AnyElement {
         .debug_selector(|| "palette-trigger".into())
         .flex_none()
         .h(px(if touch { 44. } else { 30. }))
-        .w(px(if touch { 200. } else { 216. }))
+        .w(px(field_w))
         .pl(px(8.))
         .pr(px(6.))
         .flex()
@@ -137,7 +137,14 @@ impl Workspace {
             && main >= crate::delu_mobile::size_class::BATCH_BAR_MIN)
             .then(|| {
                 if main >= 1000. {
-                    palette_trigger(cx)
+                    palette_trigger(
+                        cx,
+                        if crate::delu_mobile::touch_targets() {
+                            200.
+                        } else {
+                            216.
+                        },
+                    )
                 } else {
                     icon_btn("tb-search", "search")
                         .has_popup()

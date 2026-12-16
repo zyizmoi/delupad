@@ -431,6 +431,8 @@ impl Workspace {
         match target {
             UndoTarget::Files => {
                 cx.stop_propagation();
+                // held, ⌘Z keeps undoing the sidebar's file steps
+                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
                 self.file_history.requests.push_back(redo);
                 self.run_file_history(window, cx);
             }

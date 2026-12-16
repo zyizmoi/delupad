@@ -1709,22 +1709,77 @@ fn the_drawer_footer_name_stays_on_one_line(cx: &mut TestAppContext) {
     );
 }
 
-/// Item 41: tapping the notes pill (or the top-bar count chip) with no comments
-/// says so with a toast instead of visibly doing nothing.
+/// The pill with no comments opens the one comments sheet (it used to show a
+/// toast): every word in the bar opens it, with nothing to show or not.
 #[gpui::test]
-fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
+fn the_notes_pill_opens_the_sheet_when_there_is_nothing(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
+    // PO follow-up 2: with no AI connected the sheet says the state in plain
+    // words, not a bare "nothing here", with the way to connect one.
+    ws.update(cx, |w, _| {
+        w.reader.held = crate::delu_reader::state::Hold::NoProvider
+    });
     let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
     cx.simulate_click(pill.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("toaster").is_some(),
-        "tapping the empty pill shows a toast"
+        cx.debug_bounds("touch-sheet").is_some(),
+        "tapping the empty pill opens the sheet"
     );
+    assert!(
+        cx.debug_bounds("sheet-sentence").is_some(),
+        "the sheet carries the plain state line"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.reader.sentence(cx, ws.entity_id())),
+        Some((
+            "Connect an AI and Delu can read this note.".to_owned(),
+            Some(crate::delu_reader::state::SentenceAction::SetUp)
+        )),
+    );
+    assert!(cx.debug_bounds("sheet-sentence-action").is_some(), "Set up");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Follow-up L3 (item 33): a phone toast's bottom clears the dock, with the
+/// keyboard down and raised, so it never covers Check me, notes or search.
+#[gpui::test]
+fn a_toast_clears_the_phone_dock(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(0.);
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_toast("Saved", cx));
+    draw(cx, &ws, (390., 844.));
+    let toast = cx.debug_bounds("toaster").expect("the toast is drawn");
+    let dock = cx.debug_bounds("bb-notes").expect("the dock is drawn");
+    assert!(
+        toast.bottom() <= dock.origin.y,
+        "keyboard down: the toast clears the dock: {toast:?} vs {dock:?}"
+    );
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let toast = cx
+        .debug_bounds("toaster")
+        .expect("the toast is still drawn");
+    // With the keyboard up the dock leaves the frame by design (app.rs: out
+    // of the frame that follows the keyboard away); the toast clears the
+    // keyboard and the 48 px the dock would ride at.
+    assert!(
+        toast.bottom() <= px(844. - 320. - 48.),
+        "keyboard up: the toast clears the keyboard: {toast:?}"
+    );
+    crate::delu_mobile::set_keyboard(0.);
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
@@ -2039,8 +2094,9 @@ fn phone_a_swipe_close_returns_the_selection_bar_and_handles(cx: &mut TestAppCon
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// A Check me that lands nothing leaves the count on the phone chip. The old notice phrase was
-/// squeezed to one character in a 36 px pill; a count never is.
+/// A Check me that lands nothing leaves the phone chip the face alone: at zero there is no
+/// count to show. The old notice phrase was squeezed to one character in a 36 px pill; a count
+/// never is.
 #[gpui::test]
 fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
@@ -2055,8 +2111,8 @@ fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
     }
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("phone-count-label").is_some(),
-        "the chip still says the note count"
+        cx.debug_bounds("phone-count-label").is_none(),
+        "at zero the chip is the face alone, no number (follow-up B1)"
     );
     assert!(
         cx.debug_bounds("phone-count-notice").is_none(),
@@ -2489,6 +2545,43 @@ fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(w.reader.selected.is_none(), "× closes the own-note sheet");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A phone own-note save that cannot land: the sheet's line says to tap
+/// Done (no keyboard in hand), and the bar keeps its calm face.
+#[gpui::test]
+fn a_failed_own_note_save_on_a_phone_says_tap_done(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five six\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 7);
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("own-note-field").is_some(),
+        "setup: the sheet editor is open"
+    );
+    let field = ws.read_with(cx, |w, _| w.reader.note_field.clone());
+    field.update(cx, |f, cx| f.set_text("words that will not save", cx));
+    // No bridge: the save cannot land (the frozen sidecar's twin).
+    ws.update(cx, |w, _| w.reader.bridge = None);
+    ws.update(cx, |w, cx| w.reader_note_submit(cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("note-save-failed").is_some(),
+        "the sheet's failed line is drawn (Tap Done wording)"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.comment_failed.is_some(), "the failure is recorded");
+        assert!(
+            !w.reader.troubled(),
+            "no failed word for a local keeping failure"
+        );
     });
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
@@ -3975,6 +4068,28 @@ fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestApp
             "{name} is a 48 px target: {b:?}"
         );
     }
+    // Two neighbours, one look (owner, 2026-12-16): the paint is the count pill's
+    // 36 px shape; the 48 px box is only the hit area.
+    let conn = cx
+        .debug_bounds("phone-conn-paint")
+        .expect("the Links paint");
+    let count = cx
+        .debug_bounds("phone-count-paint")
+        .expect("the count paint");
+    assert_eq!(
+        conn.size.height,
+        px(36.),
+        "the Links paint is the chip's height"
+    );
+    assert_eq!(count.size.height, px(36.), "the count paint is 36");
+    assert_eq!(
+        conn.size.height, count.size.height,
+        "the two neighbours are one height"
+    );
+    assert!(
+        conn.size.width > conn.size.height,
+        "the Links control is a pill, not a circle: {conn:?}"
+    );
     // Two has no links: the slot stays, enabled (its empty panel is useful), in place.
     ws.update_in(cx, |w, window, cx| w.open(&two, window, cx));
     draw(cx, &ws, (390., 844.));
@@ -4042,4 +4157,41 @@ fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestApp
         "the title gave way between Back and Links: {back:?} vs {conn:?}"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The line under the open note in the phone's drawer says how many comments it holds
+/// and no more, and where it does not fit it ends with an ellipsis, never mid-letter.
+#[gpui::test]
+fn the_drawers_second_line_ends_with_an_ellipsis(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    super::seed_comments(&ws, cx, 5);
+    let lines = |cx: &mut VisualTestContext, w: f32| {
+        draw(cx, &ws, (w, 800.));
+        ws.update(cx, |w, cx| {
+            w.mobile.drawer = true;
+            w.mobile.notify_layer(cx);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, 800.));
+        crate::delu_mobile::shell::SUB_LINES.with_borrow_mut(Vec::clear);
+        ws.update(cx, |w, cx| {
+            w.mobile.notify_layer(cx);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, 800.));
+        crate::delu_mobile::shell::SUB_LINES
+            .with_borrow(|l| l.iter().map(gpui::TextLayout::text).collect::<Vec<_>>())
+    };
+    let wide = lines(cx, 390.);
+    assert!(
+        wide.last()
+            .is_some_and(|l| l.ends_with(" \u{b7} 5 comments")),
+        "the whole line where it fits: {wide:?}"
+    );
+    let narrow = lines(cx, 280.);
+    assert!(
+        narrow.last().is_some_and(|l| l.ends_with('\u{2026}')),
+        "cut with an ellipsis where it does not: {narrow:?}"
+    );
 }

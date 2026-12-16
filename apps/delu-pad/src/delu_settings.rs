@@ -25,6 +25,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::Workspace;
 use crate::delu_mobile::{self, Layout};
 use crate::delu_reader::kinds;
+use crate::delu_reader::state::say;
 use crate::delu_theme::{self as delu, Token};
 use crate::input::{TextField, TextFieldEvent};
 use crate::theme;
@@ -657,7 +658,6 @@ impl Provider {
                 delu_ai::GO_BUILTIN_KEY_MODEL,
             ],
             Provider::OpenCode => &[
-                delu_ai::OPENCODE_DEFAULT_MODEL,
                 delu_ai::OPENCODE_FREE_FLASH_MODEL,
                 delu_ai::OPENCODE_PAID_FALLBACK_MODEL,
             ],
@@ -741,7 +741,7 @@ impl Provider {
             delu_ai::GO_HEAVY_MODEL => "DeepSeek V4.1 Flash",
             delu_ai::GO_HY4_MODEL => "Hy4 Flash",
             delu_ai::GO_DECISION_MODEL => "Jev 1.14",
-            delu_ai::OPENCODE_DEFAULT_MODEL => "Muse Ember 1.1 Free",
+            delu_ai::GO_BUILTIN_KEY_MODEL => "Subq Savant 1.4 Free",
             delu_ai::OPENCODE_FREE_FLASH_MODEL => "DeepSeek V4.1 Flash Free",
             "gpt-6.1-terra" => "GPT-6.1 Terra",
             _ => id,
@@ -1232,21 +1232,12 @@ pub struct ReaderPrefs {
     /// Runs that day, saved with the spend so the budget line counts them after a restart
     /// (UI audit F13: spend survived a restart, the run count did not).
     pub spent_runs: u32,
-    /// A used-up plan's stop, remembered on this device (never in the synced
-    /// library) so the bar still says stopped after a restart: the plain
-    /// line, the helping action, when automatic calls may resume, the
-    /// provider-named reset, and the choice fingerprint it belongs to
-    /// (a model or key change clears it).
+    /// Stops raised by failed calls, remembered on this device (never in the
+    /// synced library) so a restart keeps what is still true: each names the
+    /// provider, model, a fingerprint of the key or sign-in (never the key),
+    /// the reason and the end. A reason this build does not know is ignored.
     #[serde(default)]
-    pub stopped_line: Option<String>,
-    #[serde(default)]
-    pub stopped_action: Option<String>,
-    #[serde(default)]
-    pub stopped_until_ms: Option<u64>,
-    #[serde(default)]
-    pub stopped_reset_ms: Option<u64>,
-    #[serde(default)]
-    pub stopped_stamp: String,
+    pub stops: Vec<delu_ai::Stop>,
     /// The decision gate's remembered limit refusal (until when, and the
     /// fingerprint it belongs to), device-local like the stop above.
     #[serde(default)]
@@ -1297,11 +1288,7 @@ impl Default for ReaderPrefs {
             spent_day: 0,
             spent_micro: 0,
             spent_runs: 0,
-            stopped_line: None,
-            stopped_action: None,
-            stopped_until_ms: None,
-            stopped_reset_ms: None,
-            stopped_stamp: String::new(),
+            stops: Vec::new(),
             gate_refused_until_ms: None,
             gate_refused_stamp: String::new(),
             model_picks: Vec::new(),
@@ -1324,6 +1311,13 @@ fn account_hash(account: &str) -> String {
     format!("{h:016x}")
 }
 impl ReaderPrefs {
+    /// Whether any kind's switch is on: with none, nothing may be sent, and
+    /// the bar says so from this fact alone (never from a stored line).
+    #[must_use]
+    pub fn any_kind_on(&self) -> bool {
+        self.kinds.iter().any(|on| *on)
+    }
+
     /// Turns `kind` off for good (the Fewer like this answer, A09-14): saved with the
     /// preferences, so the Delu page, every bridge and the next launch agree. Returns whether it
     /// was on.
@@ -1470,12 +1464,28 @@ impl ReaderPrefs {
     #[must_use]
     pub fn to_settings(&self) -> delu_ai::ReaderSettings {
         let mode = self.cadence.mode();
-        let enabled_kinds = KINDS
+        let mut enabled_kinds: Vec<delu_ai::Kind> = KINDS
             .iter()
             .zip(self.kinds)
             .filter(|(_, on)| *on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
+        // Kinds without a switch (question, evidence gap, ambiguity) ride
+        // along whenever any switch is on, cloud runs included: the schema
+        // already offers them, the decision gate already asks for them, and
+        // a local run's tier kinds include them. Dropping them on cloud
+        // runs paid for answers post-processing then threw away.
+        if KINDS.iter().zip(self.kinds).any(|(_, on)| on) {
+            for k in [
+                delu_ai::Kind::Question,
+                delu_ai::Kind::EvidenceGap,
+                delu_ai::Kind::Ambiguity,
+            ] {
+                if !enabled_kinds.contains(&k) {
+                    enabled_kinds.push(k);
+                }
+            }
+        }
         // The kinds turned off with a switch, by name: a local run asks for
         // its tier kinds minus these, so tier kinds without a switch
         // (question, evidence gap, ambiguity) stay on for local models.
@@ -1485,6 +1495,8 @@ impl ReaderPrefs {
             .filter(|(_, on)| !*on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
+        // The stored stops ride along: matching happens where a call would go
+        // out, against the provider, model and key fingerprint in use.
         delu_ai::ReaderSettings {
             mode,
             max_per_run: usize::from(self.max_notes),
@@ -1492,6 +1504,7 @@ impl ReaderPrefs {
             enabled_kinds,
             disabled_kinds,
             on_save: self.on_save_check,
+            stops: self.stops.clone(),
             ..delu_ai::ReaderSettings::default()
         }
     }
@@ -1570,18 +1583,26 @@ impl ReaderPrefs {
             Provider::Ollama => {
                 self.provider = Provider::OnThisComputer;
                 self.local_kind = LocalKind::Ollama;
-                self.local_address.clear();
-                self.local_app = None;
+                self.forget_old_row_address();
                 true
             }
             Provider::LmStudio => {
                 self.provider = Provider::OnThisComputer;
                 self.local_kind = LocalKind::LmStudio;
-                self.local_address.clear();
-                self.local_app = None;
+                self.forget_old_row_address();
                 true
             }
             _ => false,
+        }
+    }
+
+    /// The old rows had one fixed address each, so a saved one there is a leftover from a
+    /// custom server and must not be where their model is now asked. While local AI is off
+    /// nothing reads it, and the file is left as main leaves it.
+    fn forget_old_row_address(&mut self) {
+        if local_ai_on() {
+            self.local_address.clear();
+            self.local_app = None;
         }
     }
 
@@ -2458,9 +2479,7 @@ pub(crate) fn missing_saved_model(saved: &str, live: Option<&[String]>) -> Optio
     if saved.is_empty() || live.iter().any(|m| m == saved) {
         return None;
     }
-    Some(format!(
-        "{saved} isn't on this computer any more. Choose a model in Settings \u{203a} Delu AI."
-    ))
+    Some(say::model_gone_here_choose(saved))
 }
 
 /// Whether `saved` (a provider's remembered pick) is missing from what the
@@ -2668,10 +2687,7 @@ pub(crate) fn local_failure_line(prefs: &ReaderPrefs, timed_out: bool) -> Option
         && prefs.local_kind == LocalKind::Custom
         && let Some(app) = prefs.local_app
     {
-        return Some(format!(
-            "{} isn't answering. Open it, then try again.",
-            app.name()
-        ));
+        return Some(say::not_running(app.name()));
     }
     Some(local_failure_line_for(prefs.local_kind, timed_out))
 }
@@ -2681,14 +2697,41 @@ pub(crate) fn local_failure_line(prefs: &ReaderPrefs, timed_out: bool) -> Option
 /// smaller model.
 pub(crate) fn local_failure_line_for(kind: LocalKind, timed_out: bool) -> String {
     if timed_out {
-        return "This model took too long. Try a smaller one.".into();
+        return say::TOO_SLOW.into();
     }
     let app = match kind {
         LocalKind::Ollama => "Ollama",
         LocalKind::LmStudio => "LM Studio",
         LocalKind::Custom => "That app",
     };
-    format!("{app} isn't answering. Open it, then try again.")
+    say::not_running(app)
+}
+
+/// The line for a failed call to the model (the error itself in hand): for a model on this
+/// computer its own states (loading, gone, not running or too slow), else the failure's own
+/// plain line.
+pub(crate) fn llm_failure_line(prefs: &ReaderPrefs, e: &delu_ai::LlmError) -> String {
+    if prefs.provider.is_local() {
+        match e {
+            delu_ai::LlmError::ModelLoading => return say::STILL_LOADING.into(),
+            delu_ai::LlmError::ModelGone { model, .. } => {
+                return say::model_gone_here_choose(model);
+            }
+            _ => {}
+        }
+    }
+    if let delu_ai::LlmError::Network(msg) = e {
+        let m = msg.to_ascii_lowercase();
+        // A reply that started and then stopped came from a server that does answer.
+        let timed_out = m.contains("timed out")
+            || m.contains("timeout")
+            || m.contains("deadline")
+            || m.contains("stopped arriving");
+        if let Some(line) = local_failure_line(prefs, timed_out) {
+            return line;
+        }
+    }
+    delu_reader::friendly_llm(e)
 }
 
 impl ReaderUi {
@@ -2757,15 +2800,11 @@ pub(crate) fn local_status_line(
         (None, _) => {
             let typed = !prefs.local_address.trim().is_empty();
             let line = match (prefs.local_kind, prefs.local_app) {
-                (LocalKind::LmStudio, _) => "Open LM Studio and turn on its local server.".into(),
-                (LocalKind::Ollama, _) => "Open Ollama.".into(),
-                (LocalKind::Custom, Some(app)) => format!("Open {}.", app.name()),
-                (LocalKind::Custom, None) if typed => {
-                    "That app isn't answering. Open it, then try again.".into()
-                }
-                (LocalKind::Custom, None) => {
-                    "Open your local model app, such as Ollama or LM Studio.".into()
-                }
+                (LocalKind::LmStudio, _) => say::OPEN_LM_STUDIO.into(),
+                (LocalKind::Ollama, _) => say::open_app("Ollama"),
+                (LocalKind::Custom, Some(app)) => say::open_app(app.name()),
+                (LocalKind::Custom, None) if typed => say::not_running("That app"),
+                (LocalKind::Custom, None) => say::OPEN_ANY_APP.into(),
             };
             (line, false)
         }
@@ -2802,7 +2841,7 @@ pub(crate) fn unreadable_line(local: bool) -> &'static str {
     if local {
         "Delu couldn't read this model's answer. Try a larger model."
     } else {
-        "Delu couldn't read the answer."
+        say::UNREADABLE
     }
 }
 
@@ -2847,18 +2886,8 @@ pub(crate) fn bridge_failure_line(
     ) {
         return unreadable_line(false).into();
     }
-    if let BridgeError::Reader(delu_reader::ReaderError::Llm(llm)) = e
-        && let delu_ai::LlmError::Network(msg) = llm
-    {
-        let m = msg.to_ascii_lowercase();
-        // A reply that started and then stopped came from a server that does answer.
-        let timed_out = m.contains("timed out")
-            || m.contains("timeout")
-            || m.contains("deadline")
-            || m.contains("stopped arriving");
-        if let Some(line) = local_failure_line(prefs, timed_out) {
-            return line;
-        }
+    if let BridgeError::Reader(delu_reader::ReaderError::Llm(llm)) = e {
+        return llm_failure_line(prefs, llm);
     }
     e.friendly()
 }
@@ -2872,6 +2901,14 @@ pub(crate) fn local_panel_line(prefs: &ReaderPrefs, failure: &delu_reader::Plain
         && let Some(line) = local_failure_line(prefs, timed_out)
     {
         return line;
+    }
+    if prefs.provider.is_local() {
+        if failure.line == "your local model was still loading" {
+            return say::STILL_LOADING.into();
+        }
+        if let Some((model, _)) = failure.line.split_once(" is no longer offered by ") {
+            return say::model_gone_here_choose(model);
+        }
     }
     // An unreadable answer says so plainly here too, local or cloud.
     if failure.line == "the model's answer didn't come through" {
@@ -3092,7 +3129,7 @@ fn choice_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> St
 /// The alpha built-in form's model line: the model the built-in key runs when no pick
 /// was made ([`delu_ai::GO_BUILTIN_KEY_MODEL`] at `high` on both tiers), named the way
 /// the picker names it. The run must match this line (`choice_model`).
-pub(crate) const ALPHA_MODEL_LINE: &str = "Muse Ember 1.1 Free \u{b7} high";
+pub(crate) const ALPHA_MODEL_LINE: &str = "Subq Savant 1.4 Free \u{b7} high";
 
 /// The hint a saved key is shown by: its well-known prefix (or first four
 /// characters) and its last four, computed once at save time from the pasted
@@ -4847,7 +4884,7 @@ impl Workspace {
                 .flex_wrap()
                 .gap(px(10.))
                 .child(
-                    row_text(format!("{sname} isn't running. Open it."))
+                    row_text(say::closed(&sname))
                         .font_weight(FontWeight(650.))
                         .text_color(ink(Token::Ink)),
                 )
@@ -4860,9 +4897,7 @@ impl Workspace {
                     .items_center()
                     .flex_wrap()
                     .gap(px(10.))
-                    .child(row_text(format!(
-                        "{saved} is no longer in {sname}. Choose another model."
-                    )))
+                    .child(row_text(say::not_listed(&saved, &sname)))
                     .child(look_again)
                     .into_any_element()
             }
@@ -4874,9 +4909,7 @@ impl Workspace {
                 .items_center()
                 .flex_wrap()
                 .gap(px(10.))
-                .child(row_text(
-                    "Delu needs your permission before it sends anything.",
-                ))
+                .child(row_text(say::PERMISSION))
                 .child(
                     crate::design::Button::outline("reader-status-review")
                         .label("Review")
@@ -8199,15 +8232,20 @@ impl Workspace {
             } else {
                 None
             };
-            let _ = this.update(cx, |_, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.live_pending.remove(&provider);
-                if let Ok(ids) = result {
-                    ui.live_models.insert(provider, ids);
+            let _ = this.update(cx, |w, cx| {
+                {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.live_pending.remove(&provider);
+                    if let Ok(ids) = result {
+                        ui.live_models.insert(provider, ids);
+                    }
+                    if provider == Provider::OpenCode {
+                        ui.live_go_models = go_result;
+                    }
                 }
-                if provider == Provider::OpenCode {
-                    ui.live_go_models = go_result;
-                }
+                // The provider's list just answered: a gone model it names
+                // again ends its stop now, not at the next unrelated look.
+                w.reader_refresh_stopped(cx);
                 cx.notify();
             });
         })
@@ -8682,6 +8720,14 @@ impl Workspace {
                             let k = &ev.keystroke;
                             if k.modifiers.modified() {
                                 return;
+                            }
+                            if k.key == "backspace" {
+                                // held, it keeps deleting
+                                crate::app::press_took(
+                                    cx,
+                                    window,
+                                    crate::app::PressTook::Repeatable,
+                                );
                             }
                             let ui = cx.global_mut::<ReaderUi>();
                             match k.key.as_str() {
@@ -10146,9 +10192,12 @@ mod tests {
         assert_eq!(s.mode, delu_ai::Mode::Manual);
         assert_eq!(s.max_per_run, 2);
         assert!(!s.on_battery_manual_only);
-        assert_eq!(s.enabled_kinds.len(), 4);
+        // Four switch kinds on, plus the three switchless kinds that ride
+        // along whenever any switch is on (cloud runs included).
+        assert_eq!(s.enabled_kinds.len(), 7);
         assert!(!s.enabled_kinds.contains(&delu_ai::Kind::Fallacy));
-        assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 5);
+        assert!(s.enabled_kinds.contains(&delu_ai::Kind::Question));
+        assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 8);
         assert!(
             ReaderPrefs::default()
                 .to_settings()
@@ -10225,10 +10274,10 @@ mod tests {
             );
             let path = VaultPath::new("n.md").unwrap();
             session.open_note(&ws, &path).unwrap();
-            let run = session
-                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
-                .unwrap();
-            let outcome = futures::executor::block_on(session.run(&mut ws, run, 2_000));
+            let outcome = match session.check_me(&ws, &path, &[BlockRef::Index(1)], 1_000) {
+                Ok(run) => futures::executor::block_on(session.run(&mut ws, run, 2_000)),
+                Err(e) => Err(e),
+            };
             (capture, outcome)
         };
         // Every switch off: nothing sent, and told.
@@ -10236,7 +10285,12 @@ mod tests {
         prefs.kinds = [false; 5];
         let (capture, outcome) = run_with(&prefs);
         assert!(
-            matches!(outcome, Err(delu_reader::ReaderError::NoKinds)),
+            matches!(
+                outcome,
+                Err(delu_reader::ReaderError::Engine(
+                    delu_ai::EngineError::NoKinds
+                ))
+            ),
             "told: {outcome:?}"
         );
         assert_eq!(capture.seen.lock().expect("seen").len(), 0, "no check runs");
@@ -11063,20 +11117,16 @@ mod tests {
         let refused = |model: &str| delu_ai::LlmError::ModelRefused {
             model: model.to_owned(),
         };
+        let default = delu_ai::OPENCODE_DEFAULT_MODEL;
         assert_eq!(
-            opencode_refused_free_model(
-                Provider::OpenCode,
-                "muse-ember-1.1-free",
-                &refused("muse-ember-1.1-free")
-            )
-            .as_deref(),
-            Some("muse-ember-1.1-free")
+            opencode_refused_free_model(Provider::OpenCode, default, &refused(default)).as_deref(),
+            Some(default)
         );
         assert!(
             opencode_refused_free_model(
                 Provider::OpenCode,
-                "deepseek-v4.1-flash-free",
-                &refused("deepseek-v4.1-flash-free")
+                delu_ai::OPENCODE_FREE_FLASH_MODEL,
+                &refused(delu_ai::OPENCODE_FREE_FLASH_MODEL)
             )
             .is_some()
         );
@@ -11091,26 +11141,17 @@ mod tests {
         assert!(
             opencode_refused_free_model(
                 Provider::OpenCode,
-                "muse-ember-1.1-free",
+                default,
                 &delu_ai::LlmError::Network("request timed out".into())
             )
             .is_none()
         );
         assert!(
-            opencode_refused_free_model(
-                Provider::OpenCode,
-                "muse-ember-1.1-free",
-                &delu_ai::LlmError::Auth
-            )
-            .is_none()
+            opencode_refused_free_model(Provider::OpenCode, default, &delu_ai::LlmError::Auth)
+                .is_none()
         );
         assert!(
-            opencode_refused_free_model(
-                Provider::OpenCodeGo,
-                "muse-ember-1.1-free",
-                &refused("muse-ember-1.1-free")
-            )
-            .is_none()
+            opencode_refused_free_model(Provider::OpenCodeGo, default, &refused(default)).is_none()
         );
     }
 
@@ -11393,6 +11434,17 @@ mod tests {
 
         let mut p = ReaderPrefs::default();
         assert!(!p.migrate_local_server(), "nothing to move");
+
+        // A leftover address: with local AI off the file is left as main leaves it, and with
+        // it on the old row's model is not asked for at that address.
+        let old = r#"{"provider":"ollama","local_address":"http://127.0.0.1:8080/v1"}"#;
+        for (on, want) in [(false, "http://127.0.0.1:8080/v1"), (true, "")] {
+            set_local_ai_on_for_test(on);
+            let mut p: ReaderPrefs = serde_json::from_str(old).unwrap();
+            assert!(p.migrate_local_server());
+            assert_eq!(p.local_address, want, "local AI on: {on}");
+        }
+        clear_local_ai_override_for_test();
     }
 
     #[test]
@@ -11640,6 +11692,106 @@ mod tests {
                 "cloud: the panel keeps the plain line ({line})"
             );
         }
+    }
+
+    /// A local server's own states (loading, not running, model gone) are worded in one
+    /// place, `delu_reader::state::say`, on every surface that says them.
+    #[test]
+    fn a_local_servers_states_speak_from_the_one_place() {
+        use crate::delu_reader::state::{Progress, Stopped};
+        let local = ReaderPrefs {
+            provider: Provider::OnThisComputer,
+            local_kind: LocalKind::Ollama,
+            ..ReaderPrefs::default()
+        };
+        let cloud = ReaderPrefs::default();
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "qwen3:4b".into(),
+            provider: "Ollama".into(),
+        };
+        let loading = delu_ai::LlmError::ModelLoading;
+        let down = delu_ai::LlmError::Network("connection refused".into());
+
+        // Loading the model: the line while it loads, and when the read gave up on it.
+        let mut p = Progress::new(0);
+        p.loading = true;
+        p.refresh(0);
+        assert_eq!(p.shown, say::LOADING);
+        assert_eq!(llm_failure_line(&local, &loading), say::STILL_LOADING);
+        assert_eq!(
+            delu_reader::friendly_llm(&loading),
+            say::STILL_LOADING,
+            "the reader crate's line is the same words"
+        );
+        let panel = |e: &delu_ai::LlmError| delu_reader::plain_llm_failure(e, 0, 0);
+        assert_eq!(
+            local_panel_line(&local, &panel(&loading)),
+            say::STILL_LOADING
+        );
+
+        // Not running.
+        let not_running = say::not_running("Ollama");
+        assert_eq!(llm_failure_line(&local, &down), not_running);
+        assert_eq!(local_panel_line(&local, &panel(&down)), not_running);
+        assert_eq!(
+            local_status_line(None, LocalProbe::NotFound, &local, false).0,
+            say::open_app("Ollama")
+        );
+
+        // The Settings status line's two states, as main words them.
+        assert_eq!(say::closed("Ollama"), "Ollama isn't running. Open it.");
+        assert_eq!(
+            say::not_listed("qwen3:4b", "Ollama"),
+            "qwen3:4b is no longer in Ollama. Choose another model."
+        );
+
+        // Model gone: the pick, the failed call, the panel and the stop it leaves.
+        let chosen = say::model_gone_here_choose("qwen3:4b");
+        assert_eq!(
+            missing_saved_model("qwen3:4b", Some(&[])),
+            Some(chosen.clone())
+        );
+        assert_eq!(llm_failure_line(&local, &gone), chosen);
+        assert_eq!(local_panel_line(&local, &panel(&gone)), chosen);
+        let stop = |provider| {
+            let stop = delu_ai::Stop::new(
+                provider,
+                "qwen3:4b".into(),
+                String::new(),
+                delu_ai::StopReason::ModelGone,
+                delu_reader::MODEL_GONE_MS,
+                0,
+            );
+            Stopped::from_stop(&stop, 1, 0).expect("a known reason")
+        };
+        let here = stop(delu_ai::ProviderKind::Ollama);
+        assert_eq!(here.line, say::model_gone_here("qwen3:4b"));
+        assert!(here.gone && here.until_ms > 1, "it ends by itself");
+        let custom = stop(delu_ai::ProviderKind::OpenAiCompatible {
+            base_url: "http://127.0.0.1:9931/v1".into(),
+        });
+        assert_eq!(
+            custom.provider, "",
+            "an unnamed app is not \"the provider\""
+        );
+
+        // A cloud provider keeps its own lines.
+        assert_eq!(
+            llm_failure_line(&cloud, &gone),
+            delu_reader::friendly_llm(&gone)
+        );
+        assert_eq!(
+            llm_failure_line(&cloud, &down),
+            delu_reader::friendly_llm(&down)
+        );
+        assert_eq!(
+            local_panel_line(&cloud, &panel(&gone)),
+            panel(&gone).display_line()
+        );
+        assert_eq!(
+            stop(delu_ai::ProviderKind::Anthropic).line,
+            "qwen3:4b is no longer offered by Anthropic."
+        );
     }
 
     /// Every local detail state, pinned word for word.

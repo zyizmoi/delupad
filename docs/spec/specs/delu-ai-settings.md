@@ -569,6 +569,12 @@ when it was pasted, else the saved one, else the first one then used. It is sent
 and nowhere else; choosing another server from the list sends it nothing. The key row
 says which address it is for.
 
+**Its states** (17 Dec 2026). Loading the model, not running and model gone are worded
+in the app's one place for state words (`delu_reader::state::say`), and every surface says
+those words. A model the server says it no longer has stops automatic reads, as a
+withdrawn cloud model does. The stop ends by itself: when a look finds the model listed
+again, on Check me, when another model is picked, or after a day.
+
 **Another server on this computer.** An address field for other
 servers that speak the OpenAI API (llama.cpp, Jan, vLLM). Loopback
 only: `127.0.0.0/8`, `::1` or the name `localhost`, checked by

@@ -2490,7 +2490,7 @@ impl Workspace {
         // The hold is the one thing the strip says while it lasts: the reader is waiting for the
         // consent sheet, not counting relations.
         if self.reader.consent_held {
-            left.push("Delu \u{b7} needs your permission".to_owned());
+            left.push(crate::delu_reader::state::say::PERMISSION.to_owned());
         }
         let frame = self.gx.frame.borrow();
         let hidden = Filter::ALL

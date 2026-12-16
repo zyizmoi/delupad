@@ -53,6 +53,7 @@ mod postprocess;
 mod prompt;
 mod provider;
 mod schema;
+mod stop;
 mod text;
 mod tiers;
 mod tokens;
@@ -102,6 +103,7 @@ pub use schema::{
     AiAnnotation, Confidence, CritiqueResponse, FallacyName, Kind, Severity, Source,
     critique_json_schema,
 };
+pub use stop::{MAX_SAVED_STOPS, Stop, StopReason, StopSubject, retained_stops};
 pub use text::strip_url_schemes;
 pub use tiers::{
     ARGUE_BACK_TRUNCATED_CEILING, AiTask, CHECK_ME_TRUNCATED_CEILING, GO_BUILTIN_KEY_MODEL,

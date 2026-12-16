@@ -97,6 +97,10 @@ pub(crate) struct SyncState {
     /// preference defaults on (Option A), but the network waits for this:
     /// at startup an unarmed on-switch only loads an already-cached model.
     pub(crate) embed_armed: bool,
+    /// The start-of-session cached-model probe already ran (native reads
+    /// and hashes ~30 MB, so it runs once, not on every poke). Session
+    /// only, like `embed_armed`.
+    pub(crate) embed_probed: bool,
     /// The web build's model embedder, once the OPFS load lands (slice E). Dropped
     /// with the switch, so the model costs 0 MB while off, as on desktop.
     #[cfg(target_family = "wasm")]

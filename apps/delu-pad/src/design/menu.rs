@@ -648,12 +648,27 @@ fn menu_key(
         }
     };
     match key {
-        "down" => go(next_row(&on, at, 1), window, cx),
-        "up" => go(next_row(&on, at, -1), window, cx),
-        "home" | "pageup" => go(next_row(&on, at, i32::MIN), window, cx),
-        "end" | "pagedown" => go(next_row(&on, at, i32::MAX), window, cx),
+        // Arrows stepping the menu are a repeatable command: holding one
+        // keeps stepping (the press record in app.rs).
+        "down" => {
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+            go(next_row(&on, at, 1), window, cx)
+        }
+        "up" => {
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+            go(next_row(&on, at, -1), window, cx)
+        }
+        "home" | "pageup" => {
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+            go(next_row(&on, at, i32::MIN), window, cx)
+        }
+        "end" | "pagedown" => {
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+            go(next_row(&on, at, i32::MAX), window, cx)
+        }
         "right" => match opens {
             Some(f) => {
+                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
                 if let Some(i) = at {
                     go(Some(i), window, cx);
                 }
@@ -664,6 +679,7 @@ fn menu_key(
             None => return,
         },
         "left" if sub => {
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             back(window, cx);
             close(window, cx);
         }
