@@ -202,6 +202,9 @@ changing it. A keeps every combination a person has set (§7).
      notes are ready." and only margin tensions by keywords run (§3).
      With Find similar notes off it is "Needs Find similar notes." with
      Turn on beside it, which switches that row on.
+     This switch is the only way to turn it off again; then open
+     suggestions leave the list, marks and confirmed pairs stay, and the
+     answer of a call already sent is dropped.
    - *Find similar notes* (This device): "Notes about the same thing,
      and questions you asked twice. Found on this device."
      The download runs in its picture (§6.1). Similar and Same question are one thing to a person; their
@@ -290,7 +293,9 @@ landing, words only:
   limit used up until 22 Dec" becomes "Stopped · plan limit used up
   until 22 Dec" + Change model. B indexing keeps its own device line
   ("Reading notes for meaning · n of N") because it is not the
-  provider reading. No surface invents verbs.
+  provider reading. The download of §6.1 adds "Downloading 12 of 30 MB",
+  "Waiting for Wi-Fi" and "Waiting for a connection" to the footer. No
+  surface invents verbs.
 
 ### 5.1 Say it yourself: a small menu on every note
 
@@ -339,46 +344,51 @@ pair withdraws an open suggestion for it, and `checks.rs::candidates`
 skips that pair from then on, also after the mark is taken back. A
 contradiction found while reading adds no second record for it (§3).
 
-### 5.2 The last line of the list: Delu can do it
+### 5.2 The last line of the list: only when there is something to do
 
-One line after the last card, in one place, with one control. It scrolls
-with the list, so it never covers or moves a card.
+The owner's rule, 16 Dec: the line after the last card exists only while
+there is something for the person to do. In every other case the list
+ends with its last card, with no line and no empty space.
 
 | State | Line | Control |
 |---|---|---|
 | No AI | Delu can spot these for you, with your own API key or a local model. | Set up, × |
 | No AI; build before 0.3.0, or a device that cannot run a local model (phones) | Delu can spot these for you, with your own API key. | Set up, × |
 | Comparing switched off, offer due | Delu can spot these for you. (+ "Needs 30 MB once." if similar notes are not there) | Turn on, × |
-| Just turned on | Looking for notes that agree or disagree… | Turn off |
-| Found | Found one: *title* (a link to the card) / Found 3: *first title* | Turn off |
-| Nothing found | Nothing new. Delu looks again as you write. (at Only when I ask: "Nothing new.") | Turn off |
-| No connection | Could not reach OpenAI. | Try again |
-| Limit reached | Daily limit reached. Delu looks again tomorrow. | Turn off |
-| Download | §6.1 | |
-| On, seen | none | |
+| On, but the download waits on mobile data (§6.1) | Similar notes need a 30 MB download. | Download now |
+
+It scrolls with the list, so it never covers a card.
 
 **Turn on works right there.** No trip to Settings and no sentence about
 something being off. It switches on whatever of these is off: the agree
 row, its compare switch, Find similar notes. A Tension kind the person
 switched off in More stays off. If the one yes (§6) was never given, the
-sheet comes first.
+sheet comes first. Switching off again is done in Settings (§4.1), with
+the other switches, and nowhere else.
 
-1. Pressed: the words change in place (160 ms fade), the button becomes
-   Turn off in the same spot and keeps the focus, the footer says Reading.
-   Nothing spins or pulses.
+1. Pressed, or Set up finished: the line folds away in 160 ms (reduced
+   motion: at once). That Delu is at work shows only in the status at
+   the foot of the panel: Reading, then Up to date.
 2. One look at this note's pairs: one call, at most 5 pairs, inside the
    daily limit (§8). It also runs at Only when I ask: the press is the ask.
-3. Found: the card becomes the dashed Suggested card where it stands and
-   comes in over 240 ms; the Graph draws its grey line; the last line
-   names it. No scrolling and no moved focus. Pressing the title leads
-   to the card.
-4. Turn off is the undo: the switches go back as they were and open
-   suggestions leave the list. Marks and confirmed pairs stay. A call
-   already sent may finish; its answer is dropped.
+3. What it finds shows where it belongs. The card's own line changes from
+   Similar to agrees or disagrees and it becomes the dashed Suggested
+   card where it stands, lit for 1.2 s (paper-3, ink-2 outline; the light
+   goes in 240 ms, reduced motion: at once). The count on Tensions goes
+   up. The Graph draws its grey line. No sentence announces it. If the
+   card is out of view, the count is the sign: the list never scrolls by
+   itself, and a card that grows above the view does not move what the
+   person is looking at.
+4. Nothing found: the status says Up to date. A refused key, no money,
+   the daily limit or no network: the status at the foot, with its
+   button, as for every read (§5). Never in this line.
 
-The result line stays until the list is closed, then there is no line
-while comparing is on. Screen readers hear each change once
-(`role="status"`).
+**Focus and screen readers.** The pressed button is gone, so the focus
+goes to the last card, on its relation line (on a Suggested card its
+title, never Confirm). The same after × and Download now, and when a
+card with the focus changes. A held Enter presses once, never the next
+control that gets the focus. The status at the foot is the live region
+(`role="status"`): it is read when its word changes, not at every MB.
 
 **How often.** Once is an offer, every day is nagging.
 
@@ -389,8 +399,7 @@ while comparing is on. Screen readers hear each change once
   pair by hand. That is the moment they do the work Delu could do.
   Changing one's mind about the same pair does not count. It goes when the
   list closes, pressed or not, and never comes back. Settings has the
-  switch. Right after a Turn off in the line, Turn on stays until the list
-  closes, so a slip can be repaired; that is not a new offer.
+  switch. Not now on the sheet makes no new offer by itself.
 - *Off only because it was off by default before this version* (§7): the
   offer comes once, the first time the list opens after the update.
 - × always means for good, in every state, also after a new provider.
@@ -407,7 +416,7 @@ replace a page with eight controls, and Delu's first work is on that note.
 1. **Choose your AI**: the rows of the Settings list (§4.1), one code
    path, no second list. Sign in, Add key or Choose opens in its row.
    Not now closes the sheet; nothing is stored.
-2. **The one yes** (§6). Then the last line takes over as in §5.2.
+2. **The one yes** (§6). Then the line is gone and Delu starts, as in §5.2.
 
 The sheet holds only the first connection. Model choice, More providers
 and Change stay in Settings. A key that fails its check says so in its
@@ -478,17 +487,18 @@ Agreeing and disagreeing notes are found among similar notes, and similar
 notes need one download of about 30 MB. It is part of the same yes, with
 its size on the sheet. It is never a second question.
 
-| Connection | After the yes | Last line of the list |
-|---|---|---|
-| Wi-Fi or cable | Starts at once, in the background | Getting similar notes ready. 12 of 30 MB · Turn off |
-| Mobile data, or marked as limited by the system | Waits for Wi-Fi, starts by itself then | Similar notes start when you are on Wi-Fi. 30 MB, once. · Download now |
-| The system cannot tell (some browsers) | On a phone as mobile data, else as Wi-Fi | as above |
-| Offline or broken off | Goes on when there is a connection | The download stopped. · Try again |
+| Connection | After the yes | Status at the foot | Last line of the list |
+|---|---|---|---|
+| Wi-Fi or cable | Starts at once, in the background | Downloading 12 of 30 MB | none |
+| Mobile data, or marked as limited by the system | Waits for Wi-Fi, starts by itself then | Waiting for Wi-Fi | Similar notes need a 30 MB download. · Download now |
+| The system cannot tell (some browsers) | On a phone as mobile data, else as Wi-Fi | as above | as above |
+| Offline or broken off | Goes on by itself when there is a connection | Waiting for a connection | none |
 
 - **Until it is there**: questions work. Contradictions with earlier notes
   are still found while reading, by keywords (§3). The list shows links,
   and they can be marked by hand. Similar notes and comparing wait; they
-  start by themselves, and the line then goes on as in §5.2.
+  start by themselves, and the status then goes on as in §5.2. Only
+  mobile data leaves something to decide, so only there is a line.
 - The Find similar notes row in Settings shows the same states in its
   picture (`s-nodl`, `s-wifi`).
 - Limited connections: Android `ConnectivityManager.isActiveNetworkMetered`,
@@ -637,13 +647,17 @@ pictures checked against §4/§5 frames.
 6. **Say it yourself and Turn on in the list (§5.1 to §5.3, approved
    16 Dec).** The menu on linked and similar cards, writing the same
    frontmatter keys; the new messages, also after Confirm; the last line
-   with its states; the choose sheet. Needs slice 3 for Turn on and Set up.
+   for its two offers and the mobile-data download; the choose sheet. Needs slice 3 for Turn on and Set up.
    Tests: write, switch, clear and undo round-trips; plain link
    unchanged when nothing is picked; a marked pair is never a candidate
    again; no key name in any message; Turn on sends nothing without the
-   yes, then one call of at most 5 pairs; Turn off restores the switches
-   and drops a late answer; the offer at the second pair, once ever,
-   never after ×; after an update once; no line while comparing is on.
+   yes, then one call of at most 5 pairs; after Turn on, Set up and Download now
+   no line and no space is left, the focus is on the last card and never
+   on Confirm, the status alone is announced; a find changes card, count
+   and Graph without scrolling the list; switching the row off in Settings
+   drops a late answer; a failure shows only in the footer; the offer at the second pair, once ever,
+   never after ×; after an update once; no line while comparing is on, except the
+   mobile-data download.
 
 ### 10.2 Full move table: old setting, new place, saved value
 
@@ -741,15 +755,15 @@ once). Error: toast with Try again. Success: the words themselves, plum
 for disagrees, ink for agrees, plus the toast.
 
 **Last line of the list (§5.2).** Default: hairline above, ink-2 text, one
-outlined button, ×. Hover, focus, active: as every button. Loading: the
-words say what runs; no spinner. Error: names it, Try again. Success:
-names what was found. Two lines at 320; its height is reserved, so a
-change of words moves nothing.
+outlined button, × on the two offers. Hover, focus, active: as every
+button. Two lines at 320. Pressed: it folds away in 160 ms and leaves no
+space. Disabled, loading, error, success: n/a; those show in the footer
+and on the card.
 
 **Choose and consent sheet (§5.3, §6).** Default: raised, radius 14, pop
 shadow; bottom sheet on phones. Focus: kept inside, starts on the sheet;
 Esc is Not now. One primary button. Loading: "Checking…" in the row.
-Error: in the row, field open. Success: the sheet closes, the line goes on.
+Error: in the row, field open. Success: the sheet closes, the line is gone.
 
 Contrast: ink on paper 16.5:1, ink-3 5.7:1 (design-notes §3). Plum
 only as line, glyph and label. Serif only for the writer's words.
@@ -777,6 +791,9 @@ Approved by the owner, 16 Dec 2026:
   (direction A) are dropped; git keeps them.
 - **Turn on right in the line**: "why not just allow users to toggle it on
   right here" (§5.2). The offer to someone who switched it off comes once.
+- **The line is there only when there is something to do** (§5.2): not while
+  Delu works, not for what it found. Results show on the card, in the
+  count and in the Graph; switching off lives only in Settings (§4.1).
 - **Everything on by default** once a provider is set up and the person
   has said yes once (§6). Replaces "pair checks only after their own yes"
   and "two scopes" of 15 Dec. Off stays off.
