@@ -355,7 +355,46 @@ impl RigClient {
     /// One call on `req`, keeping whether the provider refused the model itself beside the
     /// mapped error, so the caller can retry once on the fallback model. The usage rides
     /// along on a truncated reply (billed, though dropped) for the retry's accounting.
+    ///
+    /// A server that keeps answering 503 "Loading model" is waited for
+    /// within this call's existing time limit (growing pauses from
+    /// 500 ms, capped at 8 s; dropping the call stops the wait at once,
+    /// as with any attempt). Past the limit the still-loading sentence
+    /// stands. Native only: the browser build has no timer to wait on.
     async fn send(
+        &self,
+        req: &CompletionRequest,
+    ) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
+        #[cfg(target_family = "wasm")]
+        {
+            self.send_once(req).await
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let deadline = tokio::time::Instant::now() + self.call_timeout(req);
+            let mut backoff = Duration::from_millis(500);
+            let mut last = match self.send_once(req).await {
+                Ok(reply) => return Ok(reply),
+                Err(e) => e,
+            };
+            while errors::is_still_loading(&last.0) {
+                let now = tokio::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                tokio::time::sleep(backoff.min(deadline - now)).await;
+                backoff = (backoff * 2).min(Duration::from_secs(8));
+                match self.send_once(req).await {
+                    Ok(reply) => return Ok(reply),
+                    Err(e) => last = e,
+                }
+            }
+            Err(last)
+        }
+    }
+
+    /// One attempt of [`Self::send`], without the loading wait.
+    async fn send_once(
         &self,
         req: &CompletionRequest,
     ) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
@@ -415,6 +454,19 @@ impl RigClient {
             match self.attempt_stream(&req, sink).await {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable, emitted, text_emitted, truncated_usage)) => {
+                    // The server is still loading its model (503
+                    // "Loading model" before anything streamed): say so
+                    // and wait within the call's limit, as in `send`.
+                    #[cfg(not(target_family = "wasm"))]
+                    let (e, unavailable, emitted, text_emitted, truncated_usage) =
+                        if emitted == 0 && text_emitted == 0 && errors::is_still_loading(&e) {
+                            match self.stream_after_loading(&req, sink).await {
+                                Ok(reply) => return Ok(reply),
+                                Err(t) => t,
+                            }
+                        } else {
+                            (e, unavailable, emitted, text_emitted, truncated_usage)
+                        };
                     if emitted == 0 && text_emitted == 0 && reasoning_retry(&req, &e) {
                         self.remember_no_reasoning(&req);
                         let mut bare = req.clone();
@@ -483,6 +535,45 @@ impl RigClient {
                 }
             }
         })
+    }
+
+    /// Waits out a loading server on the streaming path: announces
+    /// [`StreamEvent::Loading`](delu_ai::StreamEvent::Loading), pauses
+    /// with growing sleeps inside the call's existing limit, and tries
+    /// again until the server answers or the limit stands. Dropping the
+    /// call drops the sleep with it.
+    #[cfg(not(target_family = "wasm"))]
+    async fn stream_after_loading(
+        &self,
+        req: &CompletionRequest,
+        sink: &mut delu_ai::StreamSink<'_>,
+    ) -> Result<CompletionResponse, (LlmError, bool, usize, usize, Option<delu_ai::Usage>)> {
+        let deadline = tokio::time::Instant::now() + self.call_timeout(req);
+        let mut backoff = Duration::from_millis(500);
+        loop {
+            sink(delu_ai::StreamEvent::Loading);
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return Err((
+                    LlmError::Network(errors::STILL_LOADING.into()),
+                    false,
+                    0,
+                    0,
+                    None,
+                ));
+            }
+            tokio::time::sleep(backoff.min(deadline - now)).await;
+            backoff = (backoff * 2).min(Duration::from_secs(8));
+            match self.attempt_stream(req, sink).await {
+                Ok(reply) => return Ok(reply),
+                Err(err) => {
+                    if err.2 == 0 && err.3 == 0 && errors::is_still_loading(&err.0) {
+                        continue;
+                    }
+                    return Err(err);
+                }
+            }
+        }
     }
 
     /// One streamed attempt, reporting how many events (and answer-text chars)
@@ -641,17 +732,25 @@ async fn drive(
     loop {
         #[cfg(not(target_family = "wasm"))]
         let next = {
-            let budget = if first && local_call {
-                timeouts.1
-            } else {
-                timeouts.0
-            };
+            let first_local = first && local_call;
+            let budget = if first_local { timeouts.1 } else { timeouts.0 };
             first = false;
             tokio::time::timeout(budget, stream.next())
                 .await
                 .map_err(|_| {
                     (
-                        LlmError::Network("the reply stopped arriving".into()),
+                        // No first chunk in the whole local budget: the
+                        // model was still loading (nothing else delays a
+                        // first local chunk that long), said plainly
+                        // instead of blaming a stall between chunks.
+                        LlmError::Network(
+                            if first_local {
+                                errors::STILL_LOADING
+                            } else {
+                                "the reply stopped arriving"
+                            }
+                            .into(),
+                        ),
                         false,
                         None,
                     )

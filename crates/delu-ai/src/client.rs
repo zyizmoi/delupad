@@ -444,6 +444,11 @@ pub enum StreamEvent {
     },
     /// A fragment of the visible reply.
     Text(String),
+    /// The server reported it is still loading the model (a 503
+    /// "Loading model" refusal) and the call is waiting within its
+    /// existing time limit instead of failing. No reply text has
+    /// arrived; a header may say the model is loading while this shows.
+    Loading,
     /// The requested model was refused at the model level before anything streamed,
     /// and this call is retrying on the named fallback model. Emitted before the
     /// retry's first fragment, so a streaming caller can label what follows with

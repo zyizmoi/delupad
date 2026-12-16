@@ -184,6 +184,26 @@ pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &
     matches!(provider, ProviderKind::OpenCode) && model_unavailable(e, model)
 }
 
+/// The network-error text for a call that spent its whole limit waiting
+/// for a server that kept answering 503 "Loading model" (llama.cpp's
+/// quoted loading refusal), or that produced no first chunk in its
+/// local first-chunk budget. Settings reads this exact sentence to say
+/// the model was still loading — never to advise a smaller model.
+pub(crate) const STILL_LOADING: &str = "the model was still loading";
+
+/// Whether an error is the [`STILL_LOADING`] sentence.
+pub(crate) fn is_still_loading(e: &LlmError) -> bool {
+    matches!(e, LlmError::Network(m) if m == STILL_LOADING)
+}
+
+/// Whether a provider error is the quoted loading refusal: HTTP 503
+/// whose body says "Loading model" (llama.cpp `/health` and its router
+/// answer exactly this while a model loads).
+fn is_loading_503(e: &ProviderError) -> bool {
+    matches!(e, ProviderError::ProviderResponse(r)
+        if r.status.map_or(0, |s| s.as_u16()) == 503 && r.body.contains("Loading model"))
+}
+
 /// Whether a refusal body is a server saying the prompt does not fit its
 /// context window. The first two wordings are quoted from the servers
 /// themselves (llama.cpp `server-context.cpp`: "request (%d tokens)
@@ -206,6 +226,9 @@ fn too_long(body_lower: &str) -> bool {
 /// Every other reply maps exactly as [`map`] does (cloud kinds included,
 /// byte for byte: nothing here fires off a loopback row).
 pub(crate) fn map_for(e: &ProviderError, provider: &ProviderKind) -> LlmError {
+    if provider.is_local() && is_loading_503(e) {
+        return LlmError::Network(STILL_LOADING.into());
+    }
     if provider.is_local()
         && let ProviderError::ProviderResponse(r) = e
     {
