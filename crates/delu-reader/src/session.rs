@@ -554,6 +554,56 @@ impl<L: LlmClient> ReaderSession<L> {
         self.builtin_key = builtin_key;
     }
 
+    /// The provider's own answer to "which models do I offer", for what the
+    /// next call would use: a model-gone stop for a model it names again is
+    /// no longer true (the provider offers it again), so it ends here.
+    /// `models` empty is no answer and ends nothing. Returns whether one
+    /// ended (the host then saves the shorter list).
+    pub fn set_listed_models(
+        &mut self,
+        provider: &delu_ai::ProviderKind,
+        models: &[String],
+    ) -> bool {
+        if models.is_empty() {
+            return false;
+        }
+        let before = self.settings.stops.len();
+        self.settings.stops.retain(|s| {
+            !(s.reason.is_model()
+                && &s.provider == provider
+                && models.iter().any(|m| m == &s.model))
+        });
+        let ended = self.settings.stops.len() != before;
+        if ended {
+            let stops = &self.settings.stops;
+            for st in self.notes.values_mut() {
+                st.engine.set_stops(stops);
+            }
+        }
+        ended
+    }
+
+    /// The person pressed Check me on what the next call would use: a
+    /// model-gone stop for exactly that provider and model no longer
+    /// refuses it, since they asked for it again by name. A model that is
+    /// still gone fails again and raises a fresh stop.
+    fn end_gone_stop_for_press(&mut self, task: AiTask) {
+        let subject = self.subject_for(task);
+        let Some(provider) = subject.provider else {
+            return;
+        };
+        let before = self.settings.stops.len();
+        self.settings.stops.retain(|s| {
+            !(s.reason.is_model() && s.provider == provider && s.model == subject.model)
+        });
+        if self.settings.stops.len() != before {
+            let stops = &self.settings.stops;
+            for st in self.notes.values_mut() {
+                st.engine.set_stops(stops);
+            }
+        }
+    }
+
     /// The model every run asks.
     pub fn model(&self) -> &ModelRef {
         &self.model
@@ -647,6 +697,12 @@ impl<L: LlmClient> ReaderSession<L> {
     /// The current reader settings.
     pub fn settings(&self) -> &ReaderSettings {
         &self.settings
+    }
+
+    /// Every note the session holds open (the host saves what each still
+    /// owes after a look).
+    pub fn open_paths(&self) -> Vec<VaultPath> {
+        self.notes.keys().cloned().collect()
     }
 
     /// What the next automatic call would use, for matching stops: the
@@ -954,6 +1010,9 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         windows: &[ScopeWindow],
     ) -> Result<PendingRun, ReaderError> {
+        // Their own press is a probe: a gone stop for this exact model does
+        // not refuse it (the model may have come back).
+        self.end_gone_stop_for_press(AiTask::CheckMe);
         if let Some(refused) = self.gone_refusal(AiTask::CheckMe, now) {
             return Err(refused);
         }
@@ -3132,17 +3191,17 @@ mod tests {
         );
     }
 
-    /// A gone model stops everything: the failing read, the next press,
-    /// automatic ticks, three reopened sessions on the carried settings —
-    /// until another model is picked, whose next read goes out.
+    /// A gone model holds every automatic read (three reopened sessions on
+    /// the carried settings included) while a press always probes it.
     #[test]
     fn a_gone_model_sends_nothing_again_until_another_is_picked() {
         let gone = delu_ai::LlmError::ModelGone {
             model: "mock".into(),
             provider: "OpenCode Go".into(),
         };
+        let empty = Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.to_owned());
         let (mut ws, mut session, path, llm) = setup_with(
-            MockLlm::with_results([Err(gone), Ok(String::new())]),
+            MockLlm::with_results([Err(gone), empty.clone(), empty]),
             ProviderKind::OpenCodeGo,
             TWO_PARAS,
         );
@@ -3159,15 +3218,7 @@ mod tests {
                 "the 410 read fails typed: {refused:?}"
             );
             assert_eq!(llm.calls(), 1);
-            // The next press refuses before sending.
-            let again = session.check_me(&ws, &path, &[BlockRef::Index(1)], 3_000);
-            assert!(
-                matches!(
-                    again,
-                    Err(ReaderError::Llm(delu_ai::LlmError::ModelGone { .. }))
-                ),
-                "press after 410 refuses: {again:?}"
-            );
+            // The gone stop holds automatic reads, never for good: it is a day at most.
             assert!(
                 session.tick(&ws, 200_000, ENV).is_empty(),
                 "no automatic run"
@@ -3197,15 +3248,24 @@ mod tests {
                     reopened.tick(&ws, 300_000, ENV).is_empty(),
                     "reopen sends nothing"
                 );
-                assert!(
-                    matches!(
-                        reopened.check_me(&ws, &path, &[BlockRef::Index(1)], 301_000),
-                        Err(ReaderError::Llm(delu_ai::LlmError::ModelGone { .. }))
-                    ),
-                    "reopen press refuses"
-                );
             }
             assert_eq!(llm.calls(), 1, "three reopens sent nothing");
+            // Their own press is a probe: it is never refused for good, and a
+            // model that answers again clears the stop.
+            let mut reopened = ReaderSession::new(
+                Arc::clone(&llm),
+                ModelRef {
+                    provider: ProviderKind::OpenCodeGo,
+                    model: "mock".into(),
+                },
+                carried.clone(),
+            );
+            reopened.open_note(&ws, &path).unwrap();
+            let run = reopened
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 301_000)
+                .expect("a press probes the model again");
+            assert!(reopened.run(&mut ws, run, 302_000).await.is_ok());
+            assert_eq!(llm.calls(), 2, "the press went out");
             // Another model picked: the next read goes out.
             let mut switched = ReaderSession::new(
                 Arc::clone(&llm),
@@ -3222,7 +3282,7 @@ mod tests {
             let _ = switched.run(&mut ws, run, 303_000).await;
             assert_eq!(
                 llm.calls(),
-                2,
+                3,
                 "the next read after picking another model went out"
             );
         });
@@ -3367,15 +3427,15 @@ mod tests {
         });
     }
 
-    /// A gone model is not tried again by picking another model, and going
-    /// back to it finds it still gone: no end time, no switch to lower.
+    /// A gone model is held, not sealed: the provider listing it again ends
+    /// the stop, and the next automatic read goes.
     #[test]
-    fn a_gone_model_comes_back_after_picking_another_and_going_back() {
+    fn a_gone_model_listed_again_reads_again() {
         let gone = delu_ai::LlmError::ModelGone {
             model: "mock".into(),
             provider: "Anthropic".into(),
         };
-        let (mut ws, mut session, path, llm) = owed_setup(
+        let (mut ws, mut session, _path, llm) = owed_setup(
             MockLlm::with_results([
                 Err(gone),
                 Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.into()),
@@ -3385,39 +3445,57 @@ mod tests {
         futures::executor::block_on(async {
             let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
             assert!(session.run(&mut ws, run, 1_000).await.is_err());
-            session.set_llm(
-                llm.clone(),
-                ModelRef {
-                    provider: ProviderKind::Anthropic,
-                    model: "other".into(),
-                },
+            assert!(
+                session.tick(&ws, 100_000, ENV).is_empty(),
+                "held while the model is gone"
+            );
+            assert!(
+                !session.set_listed_models(&ProviderKind::Anthropic, &[]),
+                "no answer ends nothing"
+            );
+            assert!(
+                session.set_listed_models(&ProviderKind::Anthropic, &["mock".to_owned()]),
+                "the provider names it again: the stop ends"
             );
             let run = session
                 .tick(&ws, 200_000, ENV)
                 .pop()
-                .expect("another model reads");
+                .expect("listed again: the next automatic read goes");
             assert!(session.run(&mut ws, run, 201_000).await.is_ok());
-            session.set_llm(
-                llm.clone(),
-                ModelRef {
-                    provider: ProviderKind::Anthropic,
-                    model: "mock".into(),
-                },
-            );
-            // A read is owed again, and the press refuses: still gone.
-            session
-                .restore_pending(&ws, &path, &[delu_ai::content_hash(ONE_PARA_BODY)], &[], 0)
-                .unwrap();
-            assert!(
-                session.tick(&ws, 400_000, ENV).is_empty(),
-                "back on the gone model: no automatic read"
-            );
-            assert!(matches!(
-                session.check_me(&ws, &path, &[BlockRef::Index(1)], 401_000),
-                Err(ReaderError::Llm(delu_ai::LlmError::ModelGone { .. }))
-            ));
         });
-        assert_eq!(llm.calls(), 2, "nothing more sent to the gone model");
+        assert_eq!(llm.calls(), 2, "one failed read, one read after the list");
+    }
+
+    /// A gone model's stop is a day at most: after it, the automatic read is
+    /// tried again even with no list and no press.
+    #[test]
+    fn a_gone_model_stop_ends_after_a_day() {
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "mock".into(),
+            provider: "Anthropic".into(),
+        };
+        let (mut ws, mut session, _path, llm) = owed_setup(
+            MockLlm::with_results([
+                Err(gone),
+                Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.into()),
+            ]),
+            ProviderKind::Anthropic,
+        );
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            let just_before = 1_000 + crate::MODEL_GONE_MS - 1;
+            assert!(
+                session.tick(&ws, just_before, ENV).is_empty(),
+                "still held a millisecond before the day is up"
+            );
+            let run = session
+                .tick(&ws, 1_000 + crate::MODEL_GONE_MS, ENV)
+                .pop()
+                .expect("a day ends every stop");
+            assert!(session.run(&mut ws, run, just_before + 1).await.is_ok());
+        });
+        assert_eq!(llm.calls(), 2, "the day ended the stop");
     }
 
     /// A clock set back cannot stretch a stop past its own length: the record

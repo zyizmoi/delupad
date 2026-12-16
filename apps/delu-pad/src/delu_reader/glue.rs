@@ -791,7 +791,7 @@ impl Workspace {
         self.reader_stash_reply(cx);
         self.reader.cards.clear();
         self.reader.detached.clear();
-        self.reader.detached_sheet = false;
+        self.reader.sheet_alone = false;
         self.reader.reattach_pending.clear();
         self.reader.highlights.clear();
         self.reader.read_to = None;
@@ -979,6 +979,25 @@ impl Workspace {
     /// matched against it and nothing has to be cleared or lowered.
     pub(crate) fn reader_refresh_stopped(&mut self, cx: &mut Context<Self>) {
         let now = super::clock::now_ms();
+        // The provider's own model list, when it answered this session: a
+        // model it names again is offered again, so its gone stop ends
+        // before the bar or a press reads it. No answer changes nothing.
+        let ended = match self.reader_stop_subject(cx).provider {
+            Some(provider) => {
+                let active =
+                    crate::delu_settings::effective_provider(&crate::settings::prefs().reader);
+                let listed = crate::delu_settings::live_models_for(cx, active);
+                match (self.reader.bridge.as_mut(), listed) {
+                    (Some(b), Some(models)) => b.set_listed_models(&provider, &models),
+                    _ => false,
+                }
+            }
+            None => false,
+        };
+        if ended {
+            let top = self.reader.top.clone();
+            self.reader_persist_stops(top.as_deref(), cx);
+        }
         let stop = match &self.reader.bridge {
             Some(b) => b.active_stop(now).cloned(),
             // No bridge (no note open): match the saved stops against the
@@ -1258,12 +1277,10 @@ impl Workspace {
                 .as_ref()
                 .and_then(|b| b.next_wake(super::clock::now_ms()))
         };
-        // Stopped with a reset time: the wake waits for the later of the
-        // pending read's due time and the reset, never a busy recheck. A gone
-        // model has no end, so nothing wakes for it until the choice changes.
+        // Stopped: the wake waits for the later of the pending read's due
+        // time and the stop's end, never a busy recheck.
         let next = match (held, next, self.reader.stopped.as_ref().map(|s| s.until_ms)) {
-            ("stopped", _, Some(None)) => None,
-            ("stopped", n, Some(Some(u))) => Some(n.map_or(u, |t| t.max(u))),
+            ("stopped", n, Some(u)) => Some(n.map_or(u, |t| t.max(u))),
             _ => next,
         };
         // The bar's waiting and nothing-to-ask words read this cache: the
@@ -2137,7 +2154,15 @@ impl Workspace {
                     )
                 ) =>
             {
-                self.reader.stopped_open = true;
+                // In Compact the sentence rides at the top of the comments
+                // sheet: open that, never a flag nothing draws.
+                if self.layout_seen == crate::delu_mobile::Layout::Compact {
+                    if self.reader.selected.is_none() {
+                        self.reader.sheet_alone = true;
+                    }
+                } else {
+                    self.reader.stopped_open = true;
+                }
                 cx.notify();
             }
             // A gone model: the press sends nothing, and the window shows
@@ -2154,7 +2179,15 @@ impl Workspace {
                 // The stop is already in the session and the preferences:
                 // show what still holds for this choice, and open it.
                 self.reader_refresh_stopped(cx);
-                self.reader.stopped_open = true;
+                // In Compact the sentence rides at the top of the comments
+                // sheet: open that, never a flag nothing draws.
+                if self.layout_seen == crate::delu_mobile::Layout::Compact {
+                    if self.reader.selected.is_none() {
+                        self.reader.sheet_alone = true;
+                    }
+                } else {
+                    self.reader.stopped_open = true;
+                }
                 cx.notify();
             }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried.
@@ -2861,7 +2894,13 @@ impl Workspace {
                             super::bridge::BridgeError::Reader(delu_reader::ReaderError::NoKinds)
                         ) {
                             declined = true;
-                            self.reader.stopped_open = true;
+                            if self.layout_seen == crate::delu_mobile::Layout::Compact {
+                                if self.reader.selected.is_none() {
+                                    self.reader.sheet_alone = true;
+                                }
+                            } else {
+                                self.reader.stopped_open = true;
+                            }
                         } else {
                             trouble = Some(self.reader_friendly(&e));
                         }
@@ -3549,7 +3588,7 @@ impl Workspace {
         if self.reader.editing.is_some() && self.reader.editing != id {
             self.reader_note_submit(cx);
         }
-        self.reader.detached_sheet = false;
+        self.reader.sheet_alone = false;
         let opened = id.is_some() && self.reader.selected != id;
         let own = id
             .as_ref()
@@ -3578,15 +3617,14 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shows the everything-off sentence where it can be seen: at the top of
-    /// the comments sheet on a phone that has comments, else the sentence
-    /// popover beside the bar.
-    pub(crate) fn reader_show_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.layout_seen == crate::delu_mobile::Layout::Compact && self.reader.live().count() > 0
-        {
+    /// Shows the bar's sentence where it can be seen: the phone's comments
+    /// sheet (which carries it at the top, with or without comments), or
+    /// the sentence popover beside the desktop bar.
+    pub(crate) fn reader_show_sentence(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout_seen == crate::delu_mobile::Layout::Compact {
             // The sheet already carries the sentence at its top; only open
             // it when it is not up (a tap never closes what it was asked for).
-            if self.reader.selected.is_none() && !self.reader.detached_sheet {
+            if self.reader.selected.is_none() && !self.reader.sheet_alone {
                 self.reader_toggle_notes(window, cx);
             }
         } else {
@@ -3611,21 +3649,19 @@ impl Workspace {
         }
         self.dismiss_soft_keyboard(window, cx);
         // The phone's comments sheet: shut the open one, else open the
-        // first note's, else (nothing living left) the Detached list alone,
-        // else (item 41) say so instead of a tap that visibly does nothing.
-        if self.reader.selected.is_some() || self.reader.detached_sheet {
+        // first note's, else the sheet alone (the bar's sentence at its
+        // top, the Detached list under it): every tap opens something.
+        if self.reader.selected.is_some() || self.reader.sheet_alone {
             self.reader_select(None, window, cx);
         } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
             self.reader_select(Some(first), window, cx);
-        } else if !self.reader.detached.is_empty() {
-            self.reader.detached_sheet = true;
+        } else {
+            self.reader.sheet_alone = true;
             // The keys go where Esc and the margin keys are heard, as a
             // card opened by selecting it puts them there.
             window.focus(&self.reader.focus, cx);
             self.reader_notify_margin(cx);
             cx.notify();
-        } else {
-            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing here yet", cx);
         }
     }
 
@@ -3636,7 +3672,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reader.detached_sheet = false;
+        self.reader.sheet_alone = false;
         self.reader_notify_margin(cx);
         window.focus(&self.reader.notes_pill_focus, cx);
         cx.notify();
@@ -4560,7 +4596,7 @@ impl Workspace {
             .all(|(_, r, _)| r.is_empty());
         if compact && no_selection && !ids.is_empty() {
             self.reader.reattach_pending = ids.to_vec();
-            self.reader.detached_sheet = false;
+            self.reader.sheet_alone = false;
             if self.reader.selected.is_some() {
                 self.reader_select(None, window, cx);
             } else {

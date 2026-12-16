@@ -642,9 +642,59 @@ pub(super) struct Open {
 }
 
 impl MarginView {
-    /// The phone comments sheet with no living card to open on: the
-    /// Detached list alone, as its only group.
-    pub(super) fn detached_sheet(
+    /// The bar's own sentence and its helping button, at the top of the
+    /// phone's comments sheet: the same words and the same button the
+    /// desktop popover draws (see `DeluReader::sentence`), with or without
+    /// comments. `None` when the bar has nothing to say.
+    fn sheet_sentence(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let ws = self.ws.upgrade()?;
+        let (sentence, action) = ws.read(cx).reader.sentence(cx, ws.entity_id())?;
+        let button = action.map(|a| {
+            use crate::delu_reader::state::SentenceAction as A;
+            let (id, label) = match a {
+                A::OpenSettings => ("sheet-sentence-settings", "Open Settings"),
+                A::ChangeModel => ("sheet-sentence-change", "Change model"),
+                A::TryAgain => ("sheet-sentence-retry", "Try again"),
+            };
+            let ws = self.ws.clone();
+            div()
+                .debug_selector(|| "sheet-sentence-action".into())
+                .child(
+                    crate::design::Button::primary(id)
+                        .label(label)
+                        .on_click(cx.listener(move |_this, _, window, cx| {
+                            let _ = ws.update(cx, |w, cx| {
+                                w.reader.stopped_open = false;
+                                if a == A::TryAgain {
+                                    w.reader_check_me(cx);
+                                } else {
+                                    w.open_reader_settings(false, window, cx);
+                                }
+                            });
+                        })),
+                )
+        });
+        Some(
+            div()
+                .mb(px(12.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .debug_selector(|| "sheet-sentence".into())
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .text_color(ink(Token::Ink2))
+                        .child(sentence),
+                )
+                .children(button),
+        )
+    }
+
+    /// The phone comments sheet with no living card to open on: the bar's
+    /// sentence at its top, and the Detached list under it when there is one.
+    pub(super) fn sheet_alone(
         &self,
         items: &[super::state::Detached],
         open: bool,
@@ -686,20 +736,24 @@ impl MarginView {
                     .mx_auto()
                     .mb(px(10.)),
             )
+            .children(self.sheet_sentence(cx))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .gap(px(8.))
                     .mb(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(15.5))
-                            .font_weight(FontWeight(700.))
-                            .text_color(ink(Token::Ink2))
-                            .child(format!("Detached ({})", items.len())),
-                    )
+                    .when(!items.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .flex_1()
+                                .text_size(px(15.5))
+                                .font_weight(FontWeight(700.))
+                                .text_color(ink(Token::Ink2))
+                                .child(format!("Detached ({})", items.len())),
+                        )
+                    })
+                    .when(items.is_empty(), |d| d.child(div().flex_1()))
                     .child(
                         div()
                             .id("detached-sheet-close")
@@ -721,16 +775,18 @@ impl MarginView {
                             })),
                     ),
             )
-            .child(
-                div()
-                    .id("detached-sheet-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(super::margin::detached_group(
-                        items, open, selected, true, false, true, cx,
-                    )),
-            );
+            .when(!items.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("detached-sheet-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(super::margin::detached_group(
+                            items, open, selected, true, false, true, cx,
+                        )),
+                )
+            });
         let el = deferred(
             anchored()
                 .position(point(px(0.), px(vh)))
@@ -965,38 +1021,10 @@ impl MarginView {
                         .mx_auto()
                         .mb(px(10.)),
                 )
-                // Everything off: the sentence and its way to Settings ride
-                // at the top of the sheet, so the pill's tap always shows
-                // something (never a dead tap beside the comments).
-                .when(!crate::settings::prefs().reader.any_kind_on(), |d| {
-                    let ws = self.ws.clone();
-                    d.child(
-                        div()
-                            .mb(px(12.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .line_height(px(20.))
-                                    .text_color(ink(Token::Ink2))
-                                    .child(delu_reader::NO_KINDS_LINE),
-                            )
-                            .child(
-                                div().debug_selector(|| "sheet-off-settings".into()).child(
-                                    crate::design::Button::primary("sheet-off-settings-button")
-                                        .label("Open Settings")
-                                        .on_click(cx.listener(move |_this, _, window, cx| {
-                                            let _ = ws.update(cx, |w, cx| {
-                                                w.reader.stopped_open = false;
-                                                w.open_reader_settings(false, window, cx);
-                                            });
-                                        })),
-                                ),
-                            ),
-                    )
-                })
+                // The bar's sentence and its helping button ride at the top
+                // of the sheet (the same words the desktop popover draws),
+                // whatever the state and however many comments there are.
+                .children(self.sheet_sentence(cx))
                 .when(!full, |d| d.child(tabs))
                 .when(full, |d| {
                     // full height (replying or writing your own note) keeps its ×: the tab row

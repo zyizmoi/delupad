@@ -6422,15 +6422,20 @@ impl Workspace {
             } else {
                 None
             };
-            let _ = this.update(cx, |_, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.live_pending.remove(&provider);
-                if let Ok(ids) = result {
-                    ui.live_models.insert(provider, ids);
+            let _ = this.update(cx, |w, cx| {
+                {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.live_pending.remove(&provider);
+                    if let Ok(ids) = result {
+                        ui.live_models.insert(provider, ids);
+                    }
+                    if provider == Provider::OpenCode {
+                        ui.live_go_models = go_result;
+                    }
                 }
-                if provider == Provider::OpenCode {
-                    ui.live_go_models = go_result;
-                }
+                // The provider's list just answered: a gone model it names
+                // again ends its stop now, not at the next unrelated look.
+                w.reader_refresh_stopped(cx);
                 cx.notify();
             });
         })

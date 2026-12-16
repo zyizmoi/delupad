@@ -128,10 +128,10 @@ impl Render for MarginView {
             r.reply_field.clone(),
             r.heights.clone(),
         );
-        let (detached, detached_open, detached_sheet, editing, note_field) = (
+        let (detached, detached_open, sheet_alone, editing, note_field) = (
             r.detached.clone(),
             r.detached_open,
-            r.detached_sheet,
+            r.sheet_alone,
             r.editing.clone(),
             r.note_field.clone(),
         );
@@ -248,7 +248,7 @@ impl Render for MarginView {
                 (calm, replying.is_some()),
                 (editing.clone(), note_field.clone()),
                 (field, heights, now),
-                (detached.clone(), detached_open, detached_sheet),
+                (detached.clone(), detached_open, sheet_alone),
                 focus.clone(),
                 window,
                 cx,
@@ -343,7 +343,7 @@ impl Render for MarginView {
                 let Some(id) = id else {
                     // No card open: the Detached-only sheet (the pill put the
                     // keys here) still hears its Esc.
-                    if key == "escape" && ws.read(cx).reader.detached_sheet {
+                    if key == "escape" && ws.read(cx).reader.sheet_alone {
                         ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
                         cx.stop_propagation();
                     }
@@ -739,7 +739,7 @@ impl MarginView {
             std::rc::Rc<std::cell::RefCell<HashMap<String, f32>>>,
             i64,
         ),
-        (detached, detached_open, detached_sheet): (Vec<super::state::Detached>, bool, bool),
+        (detached, detached_open, sheet_alone): (Vec<super::state::Detached>, bool, bool),
         focus: gpui::FocusHandle,
         window: &Window,
         cx: &mut Context<Self>,
@@ -856,9 +856,10 @@ impl MarginView {
                 })
                 .or_else(|| {
                     // No living card to open the sheet on: the pill asked for the
-                    // Detached list alone, as the sheet's own (only) group.
-                    (detached_sheet && !detached.is_empty() && !calm)
-                        .then(|| self.detached_sheet(&detached, detached_open, window, cx))
+                    // sheet alone, its top the bar's sentence and under it the
+                    // Detached list, if any.
+                    (sheet_alone && !calm)
+                        .then(|| self.sheet_alone(&detached, detached_open, window, cx))
                 })
         };
         let inflow = layer.as_ref().and_then(|l| l.inflow);

@@ -8,8 +8,8 @@
 )]
 use super::{
     SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
-    note_markdown, open_files, open_with_note, open_with_text, ready_remote, ready_remote_as,
-    select_text, select_words, text_block,
+    mock_bridge, note_markdown, open_files, open_with_note, open_with_text, ready_remote,
+    ready_remote_as, select_text, select_words, text_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -56,7 +56,7 @@ fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
                         w.reader.stopped = Some(crate::delu_reader::state::Stopped {
                             line: "plan limit used up".into(),
                             action: delu_reader::FailureAction::ChangeModel,
-                            until_ms: Some(now + 3_600_000),
+                            until_ms: now + 3_600_000,
                             reset_ms: None,
                         });
                     }
@@ -644,6 +644,7 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
     let mock = std::sync::Arc::new(delu_ai::MockLlm::with_results([
         Err(gone),
         Ok(r#"{"annotations":[],"nothing_to_flag":true}"#.to_owned()),
+        Ok(r#"{"annotations":[],"nothing_to_flag":true}"#.to_owned()),
     ]));
     {
         let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
@@ -709,12 +710,17 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
             .any(|s| s.reason == delu_ai::StopReason::ModelGone && s.model == "mock-gone"),
         "remembered on this device: {gone_prefs:?}"
     );
-    // Pressing again shows the window and sends nothing.
-    ws.update(cx, |w, cx| w.reader_check_me(cx));
-    cx.run_until_parked();
-    assert_eq!(mock.calls(), 1, "the second press sent nothing");
-    let open_again = ws.read_with(cx, |w, _| w.reader.stopped_open);
-    assert!(open_again, "the window shows again on the press");
+    // Pressing again probes the model: the person's own press is never
+    // refused for good (a still-gone model would fail and stop again).
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert_eq!(calls, 2, "the second press went out");
+    let word = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).word.clone()
+    });
+    assert_ne!(
+        word, "model gone",
+        "the answered probe clears the stop: {word:?}"
+    );
     // Pick another model: the stop clears with the choice stamp and the
     // next press goes out (the mock is reinstalled for the new pick, as
     // the real client would be rebuilt for it).
@@ -762,7 +768,7 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
     }
     let calls = check_me_and_wait(&ws, cx, &mock);
     assert_eq!(
-        calls, 2,
+        calls, 3,
         "the next read after picking another model went out"
     );
     let word = ws.read_with(cx, |w, cx| {
@@ -772,6 +778,110 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
         word, "model gone",
         "the gone word is gone after the pick: {word:?}"
     );
+}
+
+/// A read that failed but will be tried again by itself is not "failed":
+/// while a retry is owed the word is reading, and failed shows only once
+/// nothing more will run. (Run 3: the bar said failed, then a comment
+/// landed about 40 s later.)
+#[gpui::test]
+fn a_retried_read_never_says_failed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, THREE_PARAS);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader
+            .set_trouble_at(&key, "Delu couldn't reach the model.".into());
+        w.reader.wake_at = Some(crate::delu_reader::clock::now_ms() + 60_000);
+    });
+    let word = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).word.clone()
+    });
+    assert_eq!(word, "reading", "a retry is owed: never failed");
+    ws.update(cx, |w, _| w.reader.wake_at = None);
+    let word = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).word.clone()
+    });
+    assert_eq!(word, "failed", "over: the failure shows");
+}
+
+/// The phone's comments sheet is the one place for every word: for every bar
+/// state (the walk is exhaustive) a tap on the pill opens the sheet, its top
+/// draws that state's sentence, and its button when the state has one - in a
+/// note with and without comments.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn every_bar_state_opens_the_phone_sheet_with_its_sentence(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::{CoreKind, DeluReader};
+    fn has_sentence(kind: &CoreKind) -> bool {
+        match kind {
+            CoreKind::Idle => false,
+            CoreKind::ReadOnly
+            | CoreKind::Consent
+            | CoreKind::Stopped(_)
+            | CoreKind::Reading(_)
+            | CoreKind::Failure(_)
+            | CoreKind::Line(_)
+            | CoreKind::Waiting
+            | CoreKind::Nothing => true,
+        }
+    }
+    fn has_action(kind: &CoreKind) -> bool {
+        match kind {
+            CoreKind::Stopped(_) => true,
+            CoreKind::Line(l) => l.as_str() == delu_reader::NO_KINDS_LINE,
+            CoreKind::ReadOnly
+            | CoreKind::Consent
+            | CoreKind::Reading(_)
+            | CoreKind::Failure(_)
+            | CoreKind::Waiting
+            | CoreKind::Nothing
+            | CoreKind::Idle => false,
+        }
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+    draw(cx, &ws, (390., 844.));
+    let arrive = |cx: &mut VisualTestContext| {
+        for _ in 0..10 {
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+        }
+    };
+    for with_comments in [false, true] {
+        if with_comments {
+            mock_bridge(&ws, cx);
+            let _ = a_card(&ws, cx);
+            assert!(ws.read_with(cx, |w, _| !w.reader.cards.is_empty()));
+        }
+        for kind in DeluReader::all_core_kinds_for_test() {
+            ws.update(cx, |w, _| w.reader.set_core_kind_for_test(&kind));
+            draw(cx, &ws, (390., 844.));
+            let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
+            cx.simulate_click(pill.center(), gpui::Modifiers::none());
+            arrive(cx);
+            draw(cx, &ws, (390., 844.));
+            assert!(
+                cx.debug_bounds("touch-sheet").is_some(),
+                "{kind:?} (comments {with_comments}): a tap always opens the sheet"
+            );
+            assert_eq!(
+                cx.debug_bounds("sheet-sentence").is_some(),
+                has_sentence(&kind),
+                "{kind:?} (comments {with_comments}): the sentence is drawn exactly when there is one"
+            );
+            assert_eq!(
+                cx.debug_bounds("sheet-sentence-action").is_some(),
+                has_action(&kind),
+                "{kind:?} (comments {with_comments}): the button when the state has one"
+            );
+            ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+            arrive(cx);
+            draw(cx, &ws, (390., 844.));
+        }
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The saved model missing from the last answered list: the press asks the
@@ -1710,7 +1820,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         subject.model,
         subject.key,
         delu_ai::StopReason::Quota,
-        Some(now + 3_600_000),
+        now + 3_600_000,
         now,
     );
     ws.update(cx, |w, cx| {
@@ -1769,7 +1879,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         w.reader.stopped = Some(crate::delu_reader::state::Stopped {
             line: "plan limit used up".into(),
             action: delu_reader::FailureAction::ChangeModel,
-            until_ms: Some(crate::delu_reader::clock::now_ms() + 3_600_000),
+            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
             reset_ms: None,
         });
         w.reader.replying = Some("n1".into());
@@ -1796,7 +1906,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         subject.model,
         subject.key,
         delu_ai::StopReason::Quota,
-        Some(now + 3_600_000),
+        now + 3_600_000,
         now,
     );
     ws.update(cx, |w, cx| {
@@ -1861,7 +1971,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
             subject.model,
             subject.key,
             delu_ai::StopReason::Quota,
-            Some(now + 3_600_000),
+            now + 3_600_000,
             now,
         );
         w.set_pref(|p| p.reader.stops = vec![stop], cx);
@@ -6748,7 +6858,7 @@ fn the_notes_pill_opens_the_detached_sheet_alone_on_a_phone(cx: &mut TestAppCont
         ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
     });
     assert!(
-        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        ws.read_with(cx, |w, _| !w.reader.sheet_alone),
         "and its × shuts it"
     );
 }
@@ -6770,7 +6880,7 @@ fn phone_detached_sheet_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext)
         draw(cx, ws, (390., 844.));
     }
     assert!(
-        ws.read_with(cx, |w, _| w.reader.detached_sheet
+        ws.read_with(cx, |w, _| w.reader.sheet_alone
             && w.reader.selected.is_none()),
         "setup: the detached-only sheet is open"
     );
@@ -6811,7 +6921,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     assert!(
-        ws.read_with(cx, |w, _| !w.reader.detached_sheet && w.view == View::Doc),
+        ws.read_with(cx, |w, _| !w.reader.sheet_alone && w.view == View::Doc),
         "Back closed the sheet and stayed on the note"
     );
     assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
@@ -6823,14 +6933,14 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
         draw(cx, &ws, (390., 844.));
     }
     assert!(
-        ws.read_with(cx, |w, _| w.reader.detached_sheet),
+        ws.read_with(cx, |w, _| w.reader.sheet_alone),
         "setup: reopened"
     );
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     assert!(
-        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        ws.read_with(cx, |w, _| !w.reader.sheet_alone),
         "Esc closed the sheet"
     );
     assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
@@ -6842,7 +6952,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
         draw(cx, &ws, (390., 844.));
     }
     assert!(
-        ws.read_with(cx, |w, _| w.reader.detached_sheet),
+        ws.read_with(cx, |w, _| w.reader.sheet_alone),
         "setup: reopened again"
     );
     let close = cx
@@ -6852,7 +6962,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     assert!(
-        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        ws.read_with(cx, |w, _| !w.reader.sheet_alone),
         "the × closed the sheet"
     );
     assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
@@ -6878,7 +6988,7 @@ fn reattach_on_a_phone_lets_the_sheet_go_and_attach_here_finishes(cx: &mut TestA
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     assert!(
-        ws.read_with(cx, |w, _| !w.reader.detached_sheet),
+        ws.read_with(cx, |w, _| !w.reader.sheet_alone),
         "the sheet let go of the screen with nothing selected"
     );
     assert_eq!(

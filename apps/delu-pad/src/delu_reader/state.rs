@@ -107,7 +107,7 @@ impl Progress {
 /// A stop that still holds for this choice: automatic reads wait until its
 /// time passes or another model, key or provider is picked. The line and
 /// the helping action are read from the stop's reason; `until_ms` is when
-/// automatic calls may resume (`None`: only another pick ends it).
+/// automatic calls may resume (every stop has one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stopped {
     /// The plain failure line, lower case ("plan limit used up until 22 Dec").
@@ -115,7 +115,7 @@ pub(crate) struct Stopped {
     /// The button that helps beside it.
     pub(crate) action: delu_reader::FailureAction,
     /// When automatic calls may resume, ms on the app clock.
-    pub(crate) until_ms: Option<u64>,
+    pub(crate) until_ms: u64,
     /// The provider-named future reset, when it gave one (its date is
     /// already in `line` for quota failures).
     pub(crate) reset_ms: Option<u64>,
@@ -129,22 +129,17 @@ impl Stopped {
         let end = stop.end_from(now);
         let (line, action, reset_ms) = match stop.reason {
             R::Quota | R::Plan => (
-                match end {
-                    Some(at) => {
-                        format!(
-                            "plan limit used up until {}",
-                            delu_reader::day_month(at, tz_offset_ms)
-                        )
-                    }
-                    None => "plan limit used up".to_owned(),
-                },
+                format!(
+                    "plan limit used up until {}",
+                    delu_reader::day_month(end, tz_offset_ms)
+                ),
                 delu_reader::FailureAction::ChangeModel,
-                end,
+                Some(end),
             ),
             R::RateLimit => (
                 "the model asked Delu to slow down".to_owned(),
                 delu_reader::FailureAction::TryAgain,
-                end,
+                Some(end),
             ),
             R::Auth => (
                 "couldn't sign in to the model".to_owned(),
@@ -209,7 +204,7 @@ pub(crate) fn held_phrase(held: &str) -> Option<&'static str> {
 
 /// The one reader state both formatters read (see `core_kind`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum CoreKind {
+pub(crate) enum CoreKind {
     ReadOnly,
     Consent,
     /// Stopped, carrying the plain reason so the bar can pick its word
@@ -247,6 +242,17 @@ fn line_word(text: &str) -> &'static str {
     } else {
         "read"
     }
+}
+
+/// The helping button beside the bar's sentence, when there is one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SentenceAction {
+    /// Open Settings (the everything-off line).
+    OpenSettings,
+    /// Open Settings at the model picker (a stop that needs another model).
+    ChangeModel,
+    /// Send the same check again (a stop that may pass).
+    TryAgain,
 }
 
 /// The bar's short state beside the count: one word ("waiting", "reading",
@@ -626,9 +632,10 @@ pub(crate) struct DeluReader {
     pub(crate) jump_to: Option<String>,
     /// The margin shown although the window is narrow.
     pub(crate) margin_open: bool,
-    /// On a phone, the comments sheet open on the Detached list alone (no
-    /// living card to open it on): the notes pill asked for it.
-    pub(crate) detached_sheet: bool,
+    /// On a phone, the comments sheet open with no card selected: the
+    /// notes pill asked for it (it carries the bar's sentence and the
+    /// Detached list).
+    pub(crate) sheet_alone: bool,
     /// The bottom bar's notes pill, so closing the sheet it opened can
     /// return the keys to the control that opened it.
     pub(crate) notes_pill_focus: FocusHandle,
@@ -729,7 +736,7 @@ impl DeluReader {
             highlights: Vec::new(),
             detached: Vec::new(),
             detached_open: true,
-            detached_sheet: false,
+            sheet_alone: false,
             notes_pill_focus: cx.focus_handle(),
             reattach_pending: Vec::new(),
             detached_hint_until: 0,
@@ -912,10 +919,7 @@ impl DeluReader {
     /// True when automatic calls are stopped by a used-up plan at `now_ms`
     /// (no reset time given, or it has not passed yet).
     pub(crate) fn stopped_active(&self, now_ms: u64) -> bool {
-        match &self.stopped {
-            Some(s) => s.until_ms.is_none_or(|u| u > now_ms),
-            None => false,
-        }
+        self.stopped.as_ref().is_some_and(|s| s.until_ms > now_ms)
     }
 
     /// A failed attempt leaves its words and the worried mark on its own note's line.
@@ -1043,14 +1047,21 @@ impl DeluReader {
         if !crate::settings::prefs().reader.any_kind_on() {
             return CoreKind::Line(delu_reader::NO_KINDS_LINE.to_owned());
         }
-        // A failure stays until a new attempt. A plain line (stopped, a hint)
-        // is no failure however it reads: only a trouble line counts here.
+        // A failure stays until a new attempt - but only once it is over:
+        // while the engine still owes a retry (`wake_at`), the read will be
+        // tried again by itself, so it is not failed yet (see below).
         if self.troubled()
+            && self.wake_at.is_none()
             && let Some(e) = self.note_key().and_then(|k| self.failures.get(k))
         {
             return CoreKind::Failure(e.to_owned());
         }
         if self.wake_at.is_some() {
+            // A retry owed after a failure: anything of the read is still on
+            // its way, so the word is reading, never failed.
+            if self.troubled() {
+                return CoreKind::Reading("reading\u{2026}".into());
+            }
             return CoreKind::Waiting;
         }
         // A plain line the last read left here (never a failure: those
@@ -1088,7 +1099,7 @@ impl DeluReader {
                 return format!(
                     "stopped \u{b7} {} \u{b7} try again {} \u{b7} Check me to try",
                     s.line,
-                    in_about(now, s.until_ms.unwrap_or(now))
+                    in_about(now, s.until_ms)
                 );
             }
             CoreKind::Reading(msg) => return msg,
@@ -1202,6 +1213,40 @@ impl DeluReader {
         )
     }
 
+    /// The sentence for what the bar says now and the button that helps
+    /// beside it: the one source the desktop popover and the phone's
+    /// comments sheet draw from. `None` when there is nothing to say.
+    pub(crate) fn sentence(
+        &self,
+        cx: &gpui::App,
+        window: gpui::EntityId,
+    ) -> Option<(String, Option<SentenceAction>)> {
+        let now = super::clock::now_ms();
+        let kind = self.core_kind(now, self.press_waiting(cx, window));
+        let bare = Self::bar_of(
+            kind.clone(),
+            self.stopped.as_ref(),
+            now,
+            self.wake_at,
+            self.troubled(),
+        );
+        if bare.tip.is_empty() {
+            return None;
+        }
+        let action = match &kind {
+            CoreKind::Line(line) if line.as_str() == delu_reader::NO_KINDS_LINE => {
+                Some(SentenceAction::OpenSettings)
+            }
+            CoreKind::Stopped(_) => self.stopped.as_ref().and_then(|s| match s.action {
+                delu_reader::FailureAction::ChangeModel => Some(SentenceAction::ChangeModel),
+                delu_reader::FailureAction::TryAgain => Some(SentenceAction::TryAgain),
+                _ => None,
+            }),
+            _ => None,
+        };
+        Some((bare.tip, action))
+    }
+
     /// One bar status per core kind: the short word, its sentence and the
     /// worried face. A word never stands without its sentence (the popover
     /// and the phone pill open it), walked by `every_bar_word_opens_a_sentence`.
@@ -1234,7 +1279,7 @@ impl DeluReader {
                     } else {
                         "stopped".into()
                     },
-                    tip: stopped_line(s, super::env::tz_offset_at_ms(s.until_ms.unwrap_or(now))),
+                    tip: stopped_line(s, super::env::tz_offset_at_ms(s.until_ms)),
                     worried: true,
                 }
             }
@@ -1319,6 +1364,83 @@ fn is_troubled(read_only: bool, reading: bool, error: Option<&str>, failure: Opt
 }
 
 #[cfg(test)]
+impl DeluReader {
+    /// Every bar state, for the phone sheet's walk. The match below is
+    /// exhaustive on purpose: a new state does not compile without a case,
+    /// so none can be added without the sheet carrying its sentence.
+    pub(crate) fn all_core_kinds_for_test() -> Vec<CoreKind> {
+        let all = vec![
+            CoreKind::ReadOnly,
+            CoreKind::Consent,
+            CoreKind::Stopped("plan limit used up".into()),
+            CoreKind::Reading("reading\u{2026}".into()),
+            CoreKind::Failure("Delu couldn't reach the model.".into()),
+            CoreKind::Line(delu_reader::NO_KINDS_LINE.into()),
+            CoreKind::Line("Delu couldn't read the answer. Try again.".into()),
+            CoreKind::Waiting,
+            CoreKind::Nothing,
+            CoreKind::Idle,
+        ];
+        for kind in &all {
+            match kind {
+                CoreKind::ReadOnly
+                | CoreKind::Consent
+                | CoreKind::Stopped(_)
+                | CoreKind::Reading(_)
+                | CoreKind::Failure(_)
+                | CoreKind::Line(_)
+                | CoreKind::Waiting
+                | CoreKind::Nothing
+                | CoreKind::Idle => {}
+            }
+        }
+        all
+    }
+
+    /// Makes the reader report `kind` now: only the fields `core_kind`
+    /// reads, cleared first so one case cannot leak into the next.
+    pub(crate) fn set_core_kind_for_test(&mut self, kind: &CoreKind) {
+        let now = super::clock::now_ms();
+        let key = self.note_key().map(str::to_owned).unwrap_or_default();
+        self.read_only = false;
+        self.consent_held = false;
+        self.stopped = None;
+        self.runs.clear();
+        self.replies.clear();
+        self.wake_at = None;
+        self.nothing_until = 0;
+        self.errors.remove(&key);
+        self.failures.remove(&key);
+        match kind {
+            CoreKind::ReadOnly => self.read_only = true,
+            CoreKind::Consent => self.consent_held = true,
+            CoreKind::Stopped(line) => {
+                self.stopped = Some(Stopped {
+                    line: line.clone(),
+                    action: delu_reader::FailureAction::ChangeModel,
+                    until_ms: now + 60_000,
+                    reset_ms: None,
+                });
+            }
+            CoreKind::Reading(_) => {
+                self.runs.insert(
+                    key.clone(),
+                    Run {
+                        progress: Some(Progress::new(now)),
+                        ..Run::default()
+                    },
+                );
+            }
+            CoreKind::Failure(e) => self.set_trouble_at(&key, e.clone()),
+            CoreKind::Line(l) => self.set_line_at(&key, Some(l.clone())),
+            CoreKind::Waiting => self.wake_at = Some(now + 60_000),
+            CoreKind::Nothing => self.nothing_until = now + 60_000,
+            CoreKind::Idle => {}
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use delu_annot::{Anchor, Annotation};
@@ -1328,7 +1450,7 @@ mod tests {
         let s = Stopped {
             line: "plan limit reached".into(),
             action: delu_reader::FailureAction::ChangeModel,
-            until_ms: Some(1_797_897_600_000),
+            until_ms: 1_797_897_600_000,
             reset_ms: Some(1_797_897_600_000),
         };
         assert_eq!(
@@ -1343,7 +1465,7 @@ mod tests {
         let bare = Stopped {
             line: "plan limit reached".into(),
             action: delu_reader::FailureAction::ChangeModel,
-            until_ms: Some(0),
+            until_ms: 0,
             reset_ms: None,
         };
         assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
@@ -1358,7 +1480,7 @@ mod tests {
         let stopped = Stopped {
             line: "plan limit used up".into(),
             action: delu_reader::FailureAction::ChangeModel,
-            until_ms: Some(1_797_897_600_000),
+            until_ms: 1_797_897_600_000,
             reset_ms: None,
         };
         let kinds = [
