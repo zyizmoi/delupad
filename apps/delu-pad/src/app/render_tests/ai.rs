@@ -8,13 +8,261 @@
 )]
 use super::{
     SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
-    note_markdown, open_with_note, open_with_text, ready_remote, ready_remote_as, select_text,
-    select_words, text_block,
+    note_markdown, open_files, open_with_note, open_with_text, ready_remote, ready_remote_as,
+    select_text, select_words, text_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
+
+/// The Delu state word stays readable at every width down to 700 (sidebar
+/// hidden, the tester's case): reading, nothing new, failed and stopped
+/// all draw the word with real width; other controls give way first.
+#[gpui::test]
+fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
+    let text = "# A rather long note title for the top bar\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    for width in [700., 800., 900., 1000., 1280.] {
+        for state in ["reading", "nothing", "failed", "stopped"] {
+            ws.update(cx, |w, cx| {
+                w.sidebar_open = false;
+                w.reader_sync_client(cx);
+                let key = w.reader.note_key().expect("a note").to_owned();
+                let now = crate::delu_reader::clock::now_ms();
+                w.reader.runs.remove(&key);
+                w.reader.stopped = None;
+                w.reader.nothing_until = 0;
+                w.reader.failures.remove(&key);
+                w.reader.errors.remove(&key);
+                match state {
+                    "reading" => {
+                        w.reader.runs.insert(
+                            key,
+                            crate::delu_reader::state::Run {
+                                progress: Some(crate::delu_reader::state::Progress::new(now)),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                    "nothing" => {
+                        w.reader.nothing_until = now + 60_000;
+                    }
+                    "failed" => {
+                        w.reader
+                            .set_trouble_at(&key, "Something went wrong.".into());
+                    }
+                    _ => {
+                        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+                            line: "plan limit used up".into(),
+                            action: delu_reader::FailureAction::ChangeModel,
+                            until_ms: now + 3_600_000,
+                            reset_ms: None,
+                        });
+                    }
+                }
+                let _ = cx;
+            });
+            draw(cx, &ws, (width, 900.));
+            let (word, bridge, has_path) = ws.read_with(cx, |w, _| {
+                (
+                    w.reader.bar_status().word.clone(),
+                    w.reader.bridge.is_some(),
+                    w.reader.path.is_some(),
+                )
+            });
+            let bounds = cx.update(|window, _| window.debug_bounds("reader-state-word"));
+            assert!(
+                bounds.is_some_and(|b| b.size.width > px(20.)),
+                "width {width} state {state}: word {word:?} bridge {bridge} path {has_path} bounds {bounds:?}"
+            );
+        }
+    }
+}
+
+/// A note with a link keeps its Links button at narrow widths: the word
+/// folds at 800, the glyph (with its tooltip) never does; at 1280 the
+/// word is back.
+#[gpui::test]
+fn links_button_survives_narrow_widths(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            (
+                "Parking".to_owned(),
+                "# Parking\n\nEveryone always agrees and nobody shows otherwise. See [[Links target]].\n".to_owned(),
+            ),
+            (
+                "Links target".to_owned(),
+                "# Links target\n\nSome text here for the target note.\n".to_owned(),
+            ),
+        ],
+    );
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = false;
+        w.reader_sync_client(cx);
+    });
+    for width in [800., 900.] {
+        draw(cx, &ws, (width, 900.));
+        let conn = cx.update(|window, _| window.debug_bounds("tb-conn"));
+        assert!(
+            conn.is_some_and(|b| b.size.width > px(20.)),
+            "width {width}: Links glyph bounds {conn:?}"
+        );
+    }
+    draw(cx, &ws, (1280., 900.));
+    let conn_wide = cx.update(|window, _| window.debug_bounds("tb-conn"));
+    assert!(
+        conn_wide.is_some_and(|b| b.size.width >= px(33.)),
+        "the button is present at 1280 (word when the folder leaves room): {conn_wide:?}"
+    );
+}
+
+/// A refused press says its reason once: on the note's line when the
+/// comments column stands beside the text (wide), as a toast when it does
+/// not (narrow). Never both.
+#[gpui::test]
+fn refused_press_says_reason_once_wide(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Title only\n");
+    draw(cx, &ws, (1280., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    draw(cx, &ws, (1280., 900.));
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("nothing to read yet")),
+        "wide: the reason is on the note's line: {line:?}"
+    );
+    assert!(
+        !titles.iter().any(|t| t.contains("nothing to read yet")),
+        "wide: and not also in a toast: {titles:?}"
+    );
+}
+
+#[gpui::test]
+fn refused_press_says_reason_once_narrow(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Title only\n");
+    draw(cx, &ws, (700., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    draw(cx, &ws, (700., 900.));
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.iter().any(|t| t.contains("nothing to read yet")),
+        "narrow: the reason is in a toast: {titles:?}"
+    );
+    assert!(
+        !line
+            .as_deref()
+            .is_some_and(|l| l.contains("nothing to read yet")),
+        "narrow: and not also on the note's line: {line:?}"
+    );
+}
+
+/// Looking at a provider row never activates it: only a connected
+/// provider becomes active on the click.
+#[gpui::test]
+fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    let click = |cx: &mut VisualTestContext, name: &'static str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    };
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "the remote helper made Anthropic active"
+    );
+    click(cx, "OpenAI");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "looking at the OpenAI row (no key) does not activate it"
+    );
+    let viewed = cx.update(|_, cx| cx.global::<crate::delu_settings::ReaderUi>().viewed);
+    assert_eq!(
+        viewed,
+        Some(Provider::OpenAi),
+        "its detail is being looked at"
+    );
+    // Connected, the same click activates it.
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
+    });
+    click(cx, "OpenAI");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "chosen while connected: active"
+    );
+}
+
+/// Pictures of the reading state at 800 and 900, light and dark, when
+/// `DELU_NARROW_SHOTS` names the folder (skipped otherwise).
+#[gpui::test]
+fn narrow_reading_shots(cx: &mut TestAppContext) {
+    let Ok(dir) = std::env::var("DELU_NARROW_SHOTS") else {
+        return;
+    };
+    let text = "# Parking\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    let handle = cx.windows()[0];
+    for dark in [false, true] {
+        crate::theme::set_dark(dark);
+        for width in [800., 900.] {
+            ws.update(cx, |w, cx| {
+                w.sidebar_open = false;
+                w.reader_sync_client(cx);
+                let key = w.reader.note_key().expect("a note").to_owned();
+                w.reader.runs.insert(
+                    key,
+                    crate::delu_reader::state::Run {
+                        progress: Some(crate::delu_reader::state::Progress::new(
+                            crate::delu_reader::clock::now_ms(),
+                        )),
+                        ..Default::default()
+                    },
+                );
+            });
+            draw(cx, &ws, (width, 900.));
+            let img = cx
+                .update(|window, _| window.render_to_image())
+                .expect("screenshot");
+            let _ = handle;
+            let path = std::path::Path::new(&dir).join(format!(
+                "narrow-reading-{}-{}.png",
+                width as u32,
+                if dark { "dark" } else { "light" }
+            ));
+            let mut png = Vec::new();
+            img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .expect("encode");
+            std::fs::create_dir_all(&dir).expect("shots dir");
+            std::fs::write(&path, png).expect("write shot");
+        }
+    }
+    crate::theme::set_dark(false);
+}
 
 /// Esc, 1 to 3 and Enter reach the voice card while the caret is in the note.
 #[cfg(feature = "voice")]
@@ -4425,6 +4673,9 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     ))
     .collect();
     let mut clicked = 0usize;
+    // A row click activates only a connected provider; looking at a keyless
+    // one leaves the active provider (and its hold) standing.
+    let mut active = crate::settings::prefs().reader.provider;
     for p in listed.iter().copied() {
         let at = format!("provider {}", p.name());
         click(cx, p.name(), &at);
@@ -4432,13 +4683,21 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         draw(cx, &ws, (1360., 900.));
         assert_eq!(mock.calls(), 0, "{at}: nothing sent");
         assert!(http.seen().is_empty(), "{at}: nothing sent");
-        if p == Provider::Anthropic {
+        let ready = cx.update(|_, app| crate::delu_settings::provider_ready(app, p));
+        if ready
+            || (p == Provider::OnThisComputer
+                && cx.update(|_, app| crate::delu_settings::local_infos_for(app, p).is_some()))
+        {
+            active = p;
+        }
+        if active == Provider::Anthropic {
             assert!(held(cx), "{at}: the keyed remote holds");
             if consent_open(&ws, cx) {
                 ws.update(cx, |w, cx| w.consent_dismiss(cx));
                 draw(cx, &ws, (1360., 900.));
             }
-        } else if p.is_remote() && cx.update(|_, app| crate::delu_settings::provider_ready(app, p))
+        } else if active.is_remote()
+            && cx.update(|_, app| crate::delu_settings::provider_ready(app, active))
         {
             assert!(held(cx), "{at}: another keyed remote holds too");
             if consent_open(&ws, cx) {
@@ -4451,7 +4710,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
                 "{at}: local or keyless, so the hold does not apply"
             );
         }
-        assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
+        assert_eq!(
+            crate::settings::prefs().reader.provider,
+            active,
+            "{at}: picked"
+        );
     }
     assert_eq!(
         clicked,
@@ -4668,283 +4931,6 @@ fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
     );
 }
 
-/// On this computer at 1440, light and dark, in every probe state: found (with sizes
-/// in the picker data), not found, found with no models, a custom server, and probing.
-/// The web build cannot reach a loopback server, so this native render is the picture:
-/// each state draws its status line, Try again where it belongs, and no fake Test.
-#[gpui::test]
-fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
-    use crate::delu_settings::{LocalKind, Provider};
-
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| {
-        w.open_settings(crate::settings::Page::Reader, cx)
-    });
-    draw(cx, &ws, (1440., 900.));
-    let was_dark = crate::theme::dark();
-
-    let info = |id: &str, size: Option<u64>| delu_llm::LocalModelInfo {
-        id: id.to_owned(),
-        size_bytes: size,
-        context_length: None,
-    };
-    let states: Vec<(
-        &str,
-        Option<delu_llm::DiscoveredLocalServer>,
-        LocalKind,
-        &str,
-        bool,
-    )> = vec![
-        (
-            "found",
-            Some(delu_llm::DiscoveredLocalServer {
-                kind: delu_llm::LocalServerKind::Ollama,
-                root: delu_llm::OLLAMA_ROOT.into(),
-                models: vec![
-                    info("llama3.1:8b", Some(4_661_222_400)),
-                    info("qwen2.5:7b", None),
-                ],
-            }),
-            LocalKind::Ollama,
-            "llama3.1:8b",
-            false,
-        ),
-        ("not found", None, LocalKind::Custom, "", false),
-        (
-            "no models",
-            Some(delu_llm::DiscoveredLocalServer {
-                kind: delu_llm::LocalServerKind::LmStudio,
-                root: delu_llm::LMSTUDIO_ROOT.into(),
-                models: vec![],
-            }),
-            LocalKind::LmStudio,
-            "",
-            true,
-        ),
-        (
-            "custom",
-            Some(delu_llm::DiscoveredLocalServer {
-                kind: delu_llm::LocalServerKind::Custom,
-                root: "http://127.0.0.1:8080/v1".into(),
-                models: vec![info("local-model", Some(2_000_000_000))],
-            }),
-            LocalKind::Custom,
-            "local-model",
-            false,
-        ),
-    ];
-    for (name, found, kind, model, no_models) in states {
-        for dark in [false, true] {
-            crate::theme::set_dark(dark);
-            let found_now = found.clone();
-            let kind_now = kind;
-            let model_now = model.to_owned();
-            ws.update(cx, |w, cx| {
-                w.set_pref(
-                    |p| {
-                        p.reader.provider = Provider::OnThisComputer;
-                        p.reader.local_kind = kind_now;
-                        p.reader.local_address = if kind_now == LocalKind::Custom {
-                            "http://127.0.0.1:8080/v1".into()
-                        } else {
-                            String::new()
-                        };
-                        p.reader.model = model_now;
-                    },
-                    cx,
-                );
-            });
-            // Try again draws only with nothing settled to show: not found, or a
-            // found server with no models yet. A found server with models hides it.
-            let settled = found_now.as_ref().is_some_and(|f| !f.models.is_empty());
-            cx.update(|_, app| {
-                crate::delu_settings::seed_local_probe(app, found_now);
-            });
-            draw(cx, &ws, (1440., 900.));
-            let status = cx
-                .debug_bounds("reader-local-status")
-                .unwrap_or_else(|| panic!("{name} dark={dark}: the probe status draws"));
-            assert!(status.size.width > px(0.), "{name}: status has room");
-            assert_eq!(
-                cx.debug_bounds("reader-local-retry").is_some(),
-                !settled,
-                "{name} dark={dark}: Try again only when nothing is settled"
-            );
-            // The custom address sits behind its toggle: the field and Use draw
-            // only while a custom address is in use (or the section was opened).
-            assert!(
-                cx.debug_bounds("reader-local-custom-toggle").is_some(),
-                "{name} dark={dark}: the custom toggle draws"
-            );
-            assert_eq!(
-                cx.debug_bounds("reader-local-use").is_some(),
-                kind_now == LocalKind::Custom,
-                "{name} dark={dark}: the custom field draws only for a custom address"
-            );
-            assert!(
-                cx.debug_bounds("reader-test").is_none(),
-                "{name}: no fake Test button anywhere"
-            );
-            // No models line of its own: the status line carries it, and the model
-            // field stays hidden until a server with models answers.
-            assert!(
-                cx.debug_bounds("reader-local-no-models").is_none(),
-                "{name} dark={dark}: no separate no-models line"
-            );
-            assert_eq!(
-                cx.debug_bounds("reader-model").is_some(),
-                settled && !no_models,
-                "{name} dark={dark}: the model field draws only with models to pick"
-            );
-        }
-    }
-    // Probing: status draws, Try again does not.
-    crate::theme::set_dark(false);
-    cx.update(|_, app| crate::delu_settings::seed_local_probing(app));
-    draw(cx, &ws, (1440., 900.));
-    assert!(cx.debug_bounds("reader-local-status").is_some());
-    assert!(
-        cx.debug_bounds("reader-local-retry").is_none(),
-        "no Try again while looking"
-    );
-    crate::theme::set_dark(was_dark);
-}
-
-/// First open with nothing saved: the default kind is Custom with an empty
-/// address, which must read as discovery's states (looking, not found, found),
-/// never as a refused saved address. The custom field stays closed until an
-/// address is actually saved.
-#[gpui::test]
-fn first_open_local_states(cx: &mut TestAppContext) {
-    use crate::delu_settings::{LocalKind, Provider};
-
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| {
-        w.open_settings(crate::settings::Page::Reader, cx)
-    });
-    // Fresh saved choice per state: On this computer chosen, default kind, no address typed.
-    let found = |kind: delu_llm::LocalServerKind| delu_llm::DiscoveredLocalServer {
-        kind,
-        root: match kind {
-            delu_llm::LocalServerKind::Ollama => delu_llm::OLLAMA_ROOT.into(),
-            _ => delu_llm::LMSTUDIO_ROOT.into(),
-        },
-        models: vec![delu_llm::LocalModelInfo {
-            id: "some-model".into(),
-            size_bytes: None,
-            context_length: None,
-        }],
-    };
-    for (name, seed) in [
-        ("nothing running", None),
-        (
-            "Ollama running",
-            Some(found(delu_llm::LocalServerKind::Ollama)),
-        ),
-        (
-            "LM Studio running",
-            Some(found(delu_llm::LocalServerKind::LmStudio)),
-        ),
-        // Both running: discovery answers Ollama first (its order is pinned in
-        // delu-llm); the page shows that one found state.
-        (
-            "both running",
-            Some(found(delu_llm::LocalServerKind::Ollama)),
-        ),
-    ] {
-        ws.update(cx, |w, cx| {
-            w.set_pref(
-                |p| {
-                    p.reader.provider = Provider::OnThisComputer;
-                    p.reader.local_kind = LocalKind::Custom;
-                    p.reader.local_address = String::new();
-                    p.reader.model = String::new();
-                },
-                cx,
-            );
-        });
-        cx.update(|_, app| crate::delu_settings::seed_local_probe(app, seed.clone()));
-        draw(cx, &ws, (1440., 900.));
-        assert!(
-            cx.debug_bounds("reader-local-status").is_some(),
-            "{name}: the status line draws (never a refusal for a fresh save)"
-        );
-        assert!(
-            cx.debug_bounds("reader-local-custom-toggle").is_some(),
-            "{name}: the toggle draws"
-        );
-        assert!(
-            cx.debug_bounds("reader-local-use").is_none(),
-            "{name}: no saved address, so the custom field stays closed"
-        );
-        assert_eq!(
-            cx.debug_bounds("reader-model").is_some(),
-            seed.is_some(),
-            "{name}: the model field draws only once something is found"
-        );
-    }
-}
-
-/// Stopped later: a server found at open, then gone (a failed read un-finds
-/// it): the panel drops to the not-found state, model field hidden again.
-#[gpui::test]
-fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
-    use crate::delu_settings::{LocalKind, Provider};
-
-    let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
-    ws.update(cx, |w, cx| {
-        w.open_settings(crate::settings::Page::Reader, cx)
-    });
-    ws.update(cx, |w, cx| {
-        w.set_pref(
-            |p| {
-                p.reader.provider = Provider::OnThisComputer;
-                p.reader.local_kind = LocalKind::Ollama;
-                p.reader.local_address = String::new();
-                p.reader.model = "some-model".into();
-            },
-            cx,
-        );
-    });
-    cx.update(|_, app| {
-        crate::delu_settings::seed_local_probe(
-            app,
-            Some(delu_llm::DiscoveredLocalServer {
-                kind: delu_llm::LocalServerKind::Ollama,
-                root: delu_llm::OLLAMA_ROOT.into(),
-                models: vec![delu_llm::LocalModelInfo {
-                    id: "some-model".into(),
-                    size_bytes: None,
-                    context_length: None,
-                }],
-            }),
-        );
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("reader-model").is_some(),
-        "found: the model field draws"
-    );
-    // The server stops; a failed read un-finds it (glue calls the same
-    // transition through `ReaderUi::note_unreachable`).
-    cx.update(|_, app| {
-        app.global_mut::<crate::delu_settings::ReaderUi>()
-            .note_unreachable();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert!(cx.debug_bounds("reader-local-status").is_some());
-    assert!(
-        cx.debug_bounds("reader-model").is_none(),
-        "stopped later: not found again, model field hidden"
-    );
-    assert!(
-        cx.debug_bounds("reader-local-retry").is_some(),
-        "stopped later: Try again draws"
-    );
-}
 /// The first ⌘Q with a half-typed own comment open saves the comment and
 /// quits at once: the platform's close step (`simulate_close`, what a real
 /// terminate or Dock quit runs through the window's should-close handler)
@@ -6238,5 +6224,282 @@ fn an_own_highlight_on_deleted_words_stands_in_the_detached_list(cx: &mut TestAp
     assert!(
         ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
         "the deleted highlight stands in the Detached list"
+    );
+}
+/// On this computer at 1440, light and dark, in every probe state: found (with sizes
+/// in the picker data), not found, found with no models, a custom server, and probing.
+/// The web build cannot reach a loopback server, so this native render is the picture:
+/// each state draws its status line, Try again where it belongs, and no fake Test.
+#[gpui::test]
+fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    let was_dark = crate::theme::dark();
+
+    let info = |id: &str, size: Option<u64>| delu_llm::LocalModelInfo {
+        id: id.to_owned(),
+        size_bytes: size,
+        context_length: None,
+    };
+    let states: Vec<(
+        &str,
+        Option<delu_llm::DiscoveredLocalServer>,
+        LocalKind,
+        &str,
+        bool,
+    )> = vec![
+        (
+            "found",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![
+                    info("llama3.1:8b", Some(4_661_222_400)),
+                    info("qwen2.5:7b", None),
+                ],
+            }),
+            LocalKind::Ollama,
+            "llama3.1:8b",
+            false,
+        ),
+        ("not found", None, LocalKind::Custom, "", false),
+        (
+            "no models",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::LmStudio,
+                root: delu_llm::LMSTUDIO_ROOT.into(),
+                models: vec![],
+            }),
+            LocalKind::LmStudio,
+            "",
+            true,
+        ),
+        (
+            "custom",
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Custom,
+                root: "http://127.0.0.1:8080/v1".into(),
+                models: vec![info("local-model", Some(2_000_000_000))],
+            }),
+            LocalKind::Custom,
+            "local-model",
+            false,
+        ),
+    ];
+    for (name, found, kind, model, no_models) in states {
+        for dark in [false, true] {
+            crate::theme::set_dark(dark);
+            let found_now = found.clone();
+            let kind_now = kind;
+            let model_now = model.to_owned();
+            ws.update(cx, |w, cx| {
+                w.set_pref(
+                    |p| {
+                        p.reader.provider = Provider::OnThisComputer;
+                        p.reader.local_kind = kind_now;
+                        p.reader.local_address = if kind_now == LocalKind::Custom {
+                            "http://127.0.0.1:8080/v1".into()
+                        } else {
+                            String::new()
+                        };
+                        p.reader.model = model_now;
+                    },
+                    cx,
+                );
+            });
+            // Try again draws only with nothing settled to show: not found, or a
+            // found server with no models yet. A found server with models hides it.
+            let settled = found_now.as_ref().is_some_and(|f| !f.models.is_empty());
+            cx.update(|_, app| {
+                crate::delu_settings::seed_local_probe(app, found_now);
+            });
+            draw(cx, &ws, (1440., 900.));
+            let status = cx
+                .debug_bounds("reader-local-status")
+                .unwrap_or_else(|| panic!("{name} dark={dark}: the probe status draws"));
+            assert!(status.size.width > px(0.), "{name}: status has room");
+            assert_eq!(
+                cx.debug_bounds("reader-local-retry").is_some(),
+                !settled,
+                "{name} dark={dark}: Try again only when nothing is settled"
+            );
+            // The custom address sits behind its toggle: the field and Use draw
+            // only while a custom address is in use (or the section was opened).
+            assert!(
+                cx.debug_bounds("reader-local-custom-toggle").is_some(),
+                "{name} dark={dark}: the custom toggle draws"
+            );
+            assert_eq!(
+                cx.debug_bounds("reader-local-use").is_some(),
+                kind_now == LocalKind::Custom,
+                "{name} dark={dark}: the custom field draws only for a custom address"
+            );
+            assert!(
+                cx.debug_bounds("reader-test").is_none(),
+                "{name}: no fake Test button anywhere"
+            );
+            // No models line of its own: the status line carries it, and the model
+            // field stays hidden until a server with models answers.
+            assert!(
+                cx.debug_bounds("reader-local-no-models").is_none(),
+                "{name} dark={dark}: no separate no-models line"
+            );
+            assert_eq!(
+                cx.debug_bounds("reader-model").is_some(),
+                settled && !no_models,
+                "{name} dark={dark}: the model field draws only with models to pick"
+            );
+        }
+    }
+    // Probing: status draws, Try again does not.
+    crate::theme::set_dark(false);
+    cx.update(|_, app| crate::delu_settings::seed_local_probing(app));
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("reader-local-status").is_some());
+    assert!(
+        cx.debug_bounds("reader-local-retry").is_none(),
+        "no Try again while looking"
+    );
+    crate::theme::set_dark(was_dark);
+}
+
+/// First open with nothing saved: the default kind is Custom with an empty
+/// address, which must read as discovery's states (looking, not found, found),
+/// never as a refused saved address. The custom field stays closed until an
+/// address is actually saved.
+#[gpui::test]
+fn first_open_local_states(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    // Fresh saved choice per state: On this computer chosen, default kind, no address typed.
+    let found = |kind: delu_llm::LocalServerKind| delu_llm::DiscoveredLocalServer {
+        kind,
+        root: match kind {
+            delu_llm::LocalServerKind::Ollama => delu_llm::OLLAMA_ROOT.into(),
+            _ => delu_llm::LMSTUDIO_ROOT.into(),
+        },
+        models: vec![delu_llm::LocalModelInfo {
+            id: "some-model".into(),
+            size_bytes: None,
+            context_length: None,
+        }],
+    };
+    for (name, seed) in [
+        ("nothing running", None),
+        (
+            "Ollama running",
+            Some(found(delu_llm::LocalServerKind::Ollama)),
+        ),
+        (
+            "LM Studio running",
+            Some(found(delu_llm::LocalServerKind::LmStudio)),
+        ),
+        // Both running: discovery answers Ollama first (its order is pinned in
+        // delu-llm); the page shows that one found state.
+        (
+            "both running",
+            Some(found(delu_llm::LocalServerKind::Ollama)),
+        ),
+    ] {
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.provider = Provider::OnThisComputer;
+                    p.reader.local_kind = LocalKind::Custom;
+                    p.reader.local_address = String::new();
+                    p.reader.model = String::new();
+                },
+                cx,
+            );
+        });
+        cx.update(|_, app| crate::delu_settings::seed_local_probe(app, seed.clone()));
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            cx.debug_bounds("reader-local-status").is_some(),
+            "{name}: the status line draws (never a refusal for a fresh save)"
+        );
+        assert!(
+            cx.debug_bounds("reader-local-custom-toggle").is_some(),
+            "{name}: the toggle draws"
+        );
+        assert!(
+            cx.debug_bounds("reader-local-use").is_none(),
+            "{name}: no saved address, so the custom field stays closed"
+        );
+        assert_eq!(
+            cx.debug_bounds("reader-model").is_some(),
+            seed.is_some(),
+            "{name}: the model field draws only once something is found"
+        );
+    }
+}
+
+/// Stopped later: a server found at open, then gone (a failed read un-finds
+/// it): the panel drops to the not-found state, model field hidden again.
+#[gpui::test]
+fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, Provider};
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::OnThisComputer;
+                p.reader.local_kind = LocalKind::Ollama;
+                p.reader.local_address = String::new();
+                p.reader.model = "some-model".into();
+            },
+            cx,
+        );
+    });
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "some-model".into(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-model").is_some(),
+        "found: the model field draws"
+    );
+    // The server stops; a failed read un-finds it (glue calls the same
+    // transition through `ReaderUi::note_unreachable`).
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>()
+            .note_unreachable();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("reader-local-status").is_some());
+    assert!(
+        cx.debug_bounds("reader-model").is_none(),
+        "stopped later: not found again, model field hidden"
+    );
+    assert!(
+        cx.debug_bounds("reader-local-retry").is_some(),
+        "stopped later: Try again draws"
     );
 }

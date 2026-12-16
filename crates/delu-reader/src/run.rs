@@ -36,6 +36,10 @@ pub struct PendingRun {
     /// run as [`RunOutcome::TooLong`] so the paragraph is not asked about again until
     /// its text changes.
     pub(crate) too_long: bool,
+    /// Every kind a local model may raise is turned off: never sent, and
+    /// `finish` fails it as [`ReaderError::NoKinds`](crate::ReaderError::NoKinds)
+    /// so the person is told instead of a silent nothing.
+    pub(crate) no_kinds: bool,
 }
 
 impl PendingRun {
@@ -70,6 +74,11 @@ impl PendingRun {
         &self,
         llm: &'a L,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if self.no_kinds {
+            return Box::pin(future::ready(Err(LlmError::Unsupported(
+                "all kinds are off".into(),
+            ))));
+        }
         if self.too_long {
             return Box::pin(future::ready(Err(LlmError::Unsupported(
                 "the note does not fit this model".into(),
@@ -93,6 +102,12 @@ impl PendingRun {
         llm: &'a L,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if self.no_kinds {
+            let _ = sink;
+            return Box::pin(future::ready(Err(LlmError::Unsupported(
+                "all kinds are off".into(),
+            ))));
+        }
         if self.too_long {
             let _ = sink;
             return Box::pin(future::ready(Err(LlmError::Unsupported(

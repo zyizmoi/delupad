@@ -1041,6 +1041,11 @@ impl Workspace {
         // local provider at launch has had no settings change to apply yet, and its
         // runs must record no dollars from the first read on.
         self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
+        // A local choice with no model yet (saved pick empty, no probe answer
+        // this session): look once, so the shown default is the one used.
+        if choice.model.is_empty() && choice.provider.is_local() {
+            self.reader_fetch_local_models(cx);
+        }
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
@@ -1804,10 +1809,44 @@ impl Workspace {
         }
     }
 
+    /// Says why a press sent nothing, in one place only: on the note's line
+    /// when the comments column stands beside the text where it can be
+    /// read, else as a lingering toast. Never both at once.
+    fn say_press_reason(&mut self, key: &str, why: String, failed: bool, cx: &mut Context<Self>) {
+        if crate::delu_mobile::metrics::beside() {
+            if failed {
+                self.reader_trouble_at(key, why, cx);
+            } else {
+                self.reader.set_line_at(key, Some(why));
+            }
+        } else {
+            self.reader_press_said(why, failed, cx);
+        }
+    }
+
+    /// A press that sent nothing, said out loud: a lingering toast in every
+    /// width (the note line alone was missed when the bar folded its words).
+    fn reader_press_said(&mut self, why: String, failed: bool, cx: &mut Context<Self>) {
+        log::warn!("reader: press sent nothing: {why}");
+        let mut toast = crate::design::Toast::new(
+            if failed {
+                crate::ui::ToastKind::Error
+            } else {
+                crate::ui::ToastKind::Info
+            },
+            why,
+        )
+        .lingering();
+        if failed {
+            toast = toast.worried();
+        }
+        self.show_toast_with(toast, cx);
+    }
+
     /// The chosen provider cannot run (no provider connected, no key, not signed in): Delu was
-    /// asked and could not. The status words can be folded away on a narrow bar, so the refusal
-    /// also comes as a toast whose button opens Settings at the key field (the key is typed
-    /// there, never read here). Check me and Argue back both say it this way.
+    /// asked and could not. The refusal also comes as a toast whose button opens Settings at
+    /// the key field (the key is typed there, never read here). Check me and Argue back both
+    /// say it this way.
     fn reader_refusal(&mut self, why: &str, cx: &mut Context<Self>) {
         let wants_key = why.contains("key");
         let ws = cx.entity().downgrade();
@@ -1844,7 +1883,7 @@ impl Workspace {
         // Three notes at most are read at once. A fourth press says so and stops nothing.
         if !self.reader.note_active(&key) && self.reader.active_notes() >= MAX_RUNS {
             let busy = delu_reader::ReaderError::Engine(delu_ai::EngineError::Busy).friendly();
-            self.reader.set_line_at(&key, Some(busy));
+            self.say_press_reason(&key, busy, false, cx);
             cx.notify();
             return;
         }
@@ -1853,6 +1892,7 @@ impl Workspace {
         crate::delu_face::play(crate::delu_face::Moment::Hop, cx);
         // A vault a newer Delupad changed: read it, write nothing; the status line says why.
         if self.reader.read_only {
+            self.say_press_reason(&key, delu_annot::UPDATE_NOTICE.to_owned(), true, cx);
             cx.notify();
             return;
         }
@@ -1898,20 +1938,31 @@ impl Workspace {
                 }
                 self.reader_start(run, cx)
             }
-            // "not now" is said plainly; anything else is a failure, and Delu looks worried
+            // "not now" is said plainly; anything else is a failure, and Delu looks worried.
+            // Every press that sends nothing says so on screen too, in every
+            // width and long enough to read: lines alone were missed.
             Some(Err(e)) if e.is_not_now() => {
-                self.reader
-                    .set_line_at(&key, Some(self.reader_friendly(&e)));
+                let why = self.reader_friendly(&e);
+                self.say_press_reason(&key, why, false, cx);
                 cx.notify();
             }
             Some(Err(e)) => {
                 if let super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(le)) = &e {
                     self.reader_note_model_refused(le, cx);
                 }
-                self.reader_trouble_at(&key, self.reader_friendly(&e), cx);
+                let why = self.reader_friendly(&e);
+                self.say_press_reason(&key, why, true, cx);
                 cx.notify();
             }
-            None => {}
+            None => {
+                self.say_press_reason(
+                    &key,
+                    "Delu is not ready yet. Try again in a moment.".into(),
+                    false,
+                    cx,
+                );
+                cx.notify();
+            }
         }
     }
 
@@ -2055,7 +2106,14 @@ impl Workspace {
         use delu_ai::{CardStream, StreamEvent};
         use futures::StreamExt;
 
+        let key_early = self.reader_key_for(run.path().as_str());
         let Some(client) = self.reader.bridge.as_ref().map(|b| b.client()) else {
+            self.say_press_reason(
+                &key_early,
+                "Delu is not ready yet. Try again in a moment.".into(),
+                false,
+                cx,
+            );
             return;
         };
         let model = run.request().model.model.clone();
@@ -2452,6 +2510,7 @@ impl Workspace {
             self.reader_clear_stopped(cx);
         }
         let mut trouble = None;
+        let mut declined = false;
         let mut hint: Option<String> = None;
         let mut settled_calm = false;
         let mut empty_validated: Option<usize> = None;
@@ -2465,8 +2524,15 @@ impl Workspace {
                     }) => {
                         let raw_dropped: usize = drops.iter().map(|(_, n)| n).sum();
                         if validated > 0 || raw_dropped > 0 {
+                            // Cards shown while streaming were already stored
+                            // (finish_card), so the stored count is theirs.
                             super::decide::log_drops(
-                                "critique", model, validated, unlocated, 0, &drops,
+                                "critique",
+                                model,
+                                validated,
+                                unlocated,
+                                streamed_cards,
+                                &drops,
                             );
                         }
                         if manual && validated == 0 && raw_dropped > 0 {
@@ -2525,7 +2591,30 @@ impl Workspace {
                         }
                     }
                     Ok(_) => {}
-                    Err(e) => trouble = Some(self.reader_friendly(&e)),
+                    Err(e) => {
+                        // Every finish leaves a drops line, counts and reason
+                        // only: a failure before or during the call is named
+                        // here instead of vanishing from the log.
+                        super::decide::log_drops(
+                            task,
+                            model,
+                            0,
+                            0,
+                            streamed_cards,
+                            &vec![(llm_error_label(&e), 1)],
+                        );
+                        // All kinds off refuses before anything was sent: it
+                        // is said on the line, never as a failure.
+                        if matches!(
+                            &e,
+                            super::bridge::BridgeError::Reader(delu_reader::ReaderError::NoKinds)
+                        ) {
+                            declined = true;
+                            self.reader.set_line_at(key, Some(self.reader_friendly(&e)));
+                        } else {
+                            trouble = Some(self.reader_friendly(&e));
+                        }
+                    }
                 }
             } else {
                 let _ = b.finish(
@@ -2538,6 +2627,7 @@ impl Workspace {
         }
         if trouble.is_none()
             && !settled_calm
+            && !declined
             && let Some(why) = failed_call.as_deref()
         {
             trouble = Some(why.to_owned());
@@ -2564,6 +2654,8 @@ impl Workspace {
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
                 self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
             }
+            // A declined run (all kinds off) already said its reason on the line.
+            None if declined => {}
             None => self.reader.set_line_at(key, None),
         }
         // A manual failure is also a toast with one action the person can choose. Nothing retries
@@ -2631,15 +2723,17 @@ impl Workspace {
         // Not while another read is already running (the pill says so), and
         // not when the note has no comments yet: the bar's "nothing new"
         // already says it there, and a toast on top would double it.
-        if manual
-            && open
-            && live
-            && trouble.is_none()
-            && !added
-            && empty_validated.is_some()
-            && !self.reader.busy()
-            && self.reader.live().count() > 0
-        {
+        if nothing_to_add_toast(
+            manual,
+            open,
+            live,
+            trouble.is_none(),
+            added,
+            empty_validated.is_some(),
+            self.reader.busy(),
+            self.reader.live().count(),
+            streamed_cards,
+        ) {
             self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing to add", cx);
         }
     }
@@ -4825,6 +4919,27 @@ mod hint_tests {
     use super::*;
 
     #[test]
+    fn nothing_to_add_never_beside_a_card_this_check_made() {
+        // (manual, open, live, trouble_none, added, empty, busy, live_cards, streamed)
+        let base = (true, true, true, true, false, true, false, 1, 0);
+        assert!(nothing_to_add_toast(
+            base.0, base.1, base.2, base.3, base.4, base.5, base.6, base.7, base.8
+        ));
+        // Cards streamed in by this very check: never "nothing to add".
+        assert!(!nothing_to_add_toast(
+            base.0, base.1, base.2, base.3, base.4, base.5, base.6, base.7, 1
+        ));
+        // A card landed at finish: not empty either.
+        assert!(!nothing_to_add_toast(
+            base.0, base.1, base.2, base.3, true, base.5, base.6, base.7, base.8
+        ));
+        // Automatic reads stay silent.
+        assert!(!nothing_to_add_toast(
+            false, base.1, base.2, base.3, base.4, base.5, base.6, base.7, base.8
+        ));
+    }
+
+    #[test]
     fn uncertain_hint_names_where_the_note_sits_now() {
         assert_eq!(
             Workspace::uncertain_hint(Some("The objection I keep dodging".into())),
@@ -4835,5 +4950,62 @@ mod hint_tests {
             Workspace::uncertain_hint(None),
             "Two paragraphs read alike."
         );
+    }
+}
+
+/// Whether a finished manual check says "Nothing to add" out loud: asked
+/// for by the person, on screen, landed nothing new, nothing running, the
+/// note already has comments (so the bar alone would double it) — and this
+/// very check did not just stream cards in, which would put the toast
+/// beside a card it made itself.
+fn nothing_to_add_toast(
+    manual: bool,
+    open: bool,
+    live: bool,
+    trouble_none: bool,
+    added: bool,
+    empty: bool,
+    busy: bool,
+    live_cards: usize,
+    streamed_cards: usize,
+) -> bool {
+    manual
+        && open
+        && live
+        && trouble_none
+        && !added
+        && empty
+        && !busy
+        && live_cards > 0
+        && streamed_cards == 0
+}
+
+/// The drops-log reason for a failed finish: a short label for the error
+/// kind, never the error's own text.
+fn llm_error_label(e: &super::bridge::BridgeError) -> &'static str {
+    use delu_ai::LlmError;
+    match e {
+        super::bridge::BridgeError::Reader(re) => match re {
+            delu_reader::ReaderError::NoKinds => "no_kinds",
+            delu_reader::ReaderError::Response(_) => "unreadable",
+            delu_reader::ReaderError::Llm(LlmError::InvalidResponse(_)) => "unreadable",
+            delu_reader::ReaderError::Llm(LlmError::Truncated) => "truncated",
+            delu_reader::ReaderError::Llm(LlmError::Auth) => "auth",
+            delu_reader::ReaderError::Llm(LlmError::Network(_)) => "network",
+            delu_reader::ReaderError::Llm(LlmError::QuotaExceeded(_)) => "quota",
+            delu_reader::ReaderError::Llm(LlmError::RateLimited { .. }) => "rate_limited",
+            delu_reader::ReaderError::Llm(LlmError::ProviderRefused { .. }) => "provider_refused",
+            delu_reader::ReaderError::Llm(LlmError::SchemaRefused) => "schema_refused",
+            delu_reader::ReaderError::Llm(LlmError::ReasoningRefused) => "reasoning_refused",
+            delu_reader::ReaderError::Llm(LlmError::Unavailable { .. }) => "unavailable",
+            delu_reader::ReaderError::Llm(LlmError::ModelRefused { .. }) => "model_refused",
+            delu_reader::ReaderError::Llm(LlmError::Unsupported(_)) => "unsupported",
+            delu_reader::ReaderError::Engine(_) => "engine",
+            _ => "other",
+        },
+        super::bridge::BridgeError::Core(_) => "core",
+        super::bridge::BridgeError::Path(_) => "path",
+        super::bridge::BridgeError::NotReady => "not_ready",
+        super::bridge::BridgeError::NotFound => "not_found",
     }
 }

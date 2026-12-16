@@ -1169,11 +1169,21 @@ impl ReaderPrefs {
             .filter(|(_, on)| *on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
+        // The kinds turned off with a switch, by name: a local run asks for
+        // its tier kinds minus these, so tier kinds without a switch
+        // (question, evidence gap, ambiguity) stay on for local models.
+        let disabled_kinds = KINDS
+            .iter()
+            .zip(self.kinds)
+            .filter(|(_, on)| !*on)
+            .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
+            .collect();
         delu_ai::ReaderSettings {
             mode,
             max_per_run: usize::from(self.max_notes),
             on_battery_manual_only: self.battery_on_ask,
             enabled_kinds,
+            disabled_kinds,
             on_save: self.on_save_check,
             ..delu_ai::ReaderSettings::default()
         }
@@ -1827,6 +1837,20 @@ pub(crate) fn effective_provider(prefs: &ReaderPrefs) -> Provider {
 /// The one place a saved choice becomes the running one: a dev-proxy pick this
 /// build does not list, and any provider this platform cannot run (the local
 /// row on web or Android, carried there by synced prefs), both count as not
+/// The provider whose detail the Settings page shows: the row being looked
+/// at when there is one, else the effective (active) provider. Looking is
+/// not using: the active provider changes only on connect or on choosing a
+/// connected row.
+pub(crate) fn viewed_provider(cx: &App, prefs: &ReaderPrefs) -> Provider {
+    if cx.has_global::<ReaderUi>()
+        && let Some(v) = cx.global::<ReaderUi>().viewed
+        && v != Provider::NotConnected
+    {
+        return v;
+    }
+    effective_provider(prefs)
+}
+
 /// connected. Nothing downstream then renders its detail, probes for it, or
 /// writes the saved choice back.
 fn effective_from(p: Provider, available: bool, dev_listed: bool) -> Provider {
@@ -2413,6 +2437,10 @@ pub(crate) enum LocalProbe {
 
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
 pub(crate) struct ReaderUi {
+    /// The provider row being looked at (its detail is shown); `None` looks
+    /// at the active provider. Looking never activates: a provider becomes
+    /// active when connected, or when chosen while already connected.
+    pub(crate) viewed: Option<Provider>,
     secrets: Secrets,
     field: Entity<TextField>,
     editing: bool,
@@ -2654,6 +2682,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         _ => {}
     });
     cx.set_global(ReaderUi {
+        viewed: None,
         secrets,
         field,
         editing: false,
@@ -3709,8 +3738,9 @@ impl Workspace {
         };
         // Effective, not raw: a saved choice this platform cannot run (the local
         // row on web or Android, synced there) renders as not connected, probes
-        // nothing, and is never written back from here.
-        let p = effective_provider(&prefs);
+        // nothing, and is never written back from here. A row being looked at
+        // shows its own detail without becoming the active provider.
+        let p = viewed_provider(cx, &prefs);
         // Opening this page looks once for a server on this computer when the row is
         // chosen: nothing at launch, and no polling while the page stays closed (the
         // state flips synchronously here so a re-render cannot spawn a second probe).
@@ -4087,7 +4117,7 @@ impl Workspace {
         flow: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let on = q == prefs.provider;
+        let on = q == viewed_provider(cx, prefs);
         let keyed = has_key(secrets, q) || builtin::present(q);
         let check = if cx.has_global::<ReaderUi>() {
             cx.global::<ReaderUi>().key_checks.get(&q)
@@ -4128,12 +4158,26 @@ impl Workspace {
             // it visible (or saveable) under another provider.
             let field = cx.global::<ReaderUi>().field.clone();
             field.update(cx, |f, cx| f.set_text("", cx));
-            let ui = cx.global_mut::<ReaderUi>();
-            ui.model_open = false;
-            ui.editing = false;
-            ui.store_failed = false;
-            ui.removing = false;
-            w.set_pref(|p| p.reader.pick_provider(q), cx);
+            let prefs_now = crate::settings::prefs().reader;
+            let ready = crate::delu_settings::provider_ready(cx, q)
+                || (q == Provider::OnThisComputer
+                    && ((cx.global::<ReaderUi>().local_found.is_some()
+                        && cx
+                            .global::<ReaderUi>()
+                            .local_found
+                            .as_ref()
+                            .is_some_and(|f| !f.models.is_empty()))
+                        || Provider::custom_address_in_use(&prefs_now)));
+            {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.model_open = false;
+                ui.editing = false;
+                ui.store_failed = false;
+                ui.removing = false;
+                // Looking at a row never changes what Delu uses: only a
+                // connected provider becomes active on this click.
+                ui.viewed = Some(q);
+            }
             if q == Provider::OnThisComputer {
                 // Choosing (or re-choosing) the local row asks again, once:
                 // a server found earlier may have stopped since. The old
@@ -4141,8 +4185,11 @@ impl Workspace {
                 // already running is not duplicated (the probe's own guard).
                 w.reader_probe_local_now(cx);
             }
-            if q.is_remote() && crate::delu_settings::provider_ready(cx, q) {
-                crate::delu_consent::key_saved(w, cx);
+            if ready {
+                w.set_pref(|p| p.reader.pick_provider(q), cx);
+                if q.is_remote() {
+                    crate::delu_consent::key_saved(w, cx);
+                }
             }
             // Picking a row makes no call: the field shows the last check
             // result stored for this provider (in `ReaderUi::key_checks`,
@@ -4348,7 +4395,7 @@ impl Workspace {
             let found = order.remove(at);
             order.insert(0, found);
         }
-        let picked = effective_provider(&prefs);
+        let picked = viewed_provider(cx, &prefs);
         // One search, one state: showing the chosen local row opens the same
         // discovery the Settings page opens, first run included (the due
         // check flips Probing synchronously, so re-renders never re-spawn).
@@ -4377,7 +4424,8 @@ impl Workspace {
             picked == Provider::OnThisComputer
                 && ((ui.local_found.is_some()
                     && ui.local_found.as_ref().map_or(0, |f| f.models.len()) == 1)
-                    || (ui.local_found.is_none() && ui.local_probe == LocalProbe::Probing))
+                    || (ui.local_found.is_none()
+                        && ui.local_probe == LocalProbe::Probing))
         };
         let reserve_h = if td() { 91. } else { 77. };
         let mut out: Vec<AnyElement> = Vec::new();
@@ -4467,7 +4515,7 @@ impl Workspace {
     ) -> Option<AnyElement> {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let p = effective_provider(&prefs);
+        let p = viewed_provider(cx, &prefs);
         // The bare local detail is empty while looking and with one found
         // model (the tile already says so): no detail row at all then, so
         // the picked tile neither stretches alone on its row nor leaves a
@@ -5534,7 +5582,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let prefs_now = crate::settings::prefs().reader;
-        let save: Option<(LocalKind, Option<String>)> = {
+        let save: (Option<LocalKind>, Option<String>) = {
             let ui = cx.global_mut::<ReaderUi>();
             if ui.local_probe_gen != generation {
                 return;
@@ -5549,34 +5597,38 @@ impl Workspace {
                     ui.local_probe = LocalProbe::Found;
                     ui.local_error = None;
                     // A valid typed address is never overwritten by discovery.
-                    (prefs_now.provider == Provider::OnThisComputer
-                        && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
-                        && !Provider::custom_address_in_use(&prefs_now))
-                    .then(|| {
-                        let kind = match found.kind {
-                            delu_llm::LocalServerKind::Ollama => LocalKind::Ollama,
-                            delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
-                            delu_llm::LocalServerKind::Custom => LocalKind::Custom,
-                        };
-                        let model = (!ids.is_empty()
-                            && !ids.iter().any(|id| id == &prefs_now.model))
+                    // The shown default model (the first the server lists) is
+                    // saved whenever the saved pick is missing there — what
+                    // Settings shows is then what a relaunch uses, whichever
+                    // row is active.
+                    let model = (!ids.is_empty() && !ids.iter().any(|id| id == &prefs_now.model))
                         .then(|| ids.first().cloned())
                         .flatten();
-                        (kind, model)
-                    })
+                    let kind = (prefs_now.provider == Provider::OnThisComputer
+                        && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
+                        && !Provider::custom_address_in_use(&prefs_now))
+                    .then_some(match found.kind {
+                        delu_llm::LocalServerKind::Ollama => LocalKind::Ollama,
+                        delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
+                        delu_llm::LocalServerKind::Custom => LocalKind::Custom,
+                    });
+                    (kind, model)
                 }
                 None => {
                     ui.local_probe = LocalProbe::NotFound;
                     ui.local_found = None;
-                    None
+                    (None, None)
                 }
             }
         };
-        if let Some((kind, model)) = save {
+        if save.0.is_some() || save.1.is_some() {
+            let (kind, model) = save;
             self.set_pref(
                 |p| {
-                    p.reader.local_kind = kind;
-                    p.reader.local_address.clear();
+                    if let Some(k) = kind {
+                        p.reader.local_kind = k;
+                        p.reader.local_address.clear();
+                    }
                     if let Some(m) = model {
                         p.reader.model = m;
                     }
@@ -5977,6 +6029,12 @@ impl Workspace {
         col.into_any_element()
     }
 
+    /// Looks once for a local server's models (the sync path's one look when
+    /// the choice has no model yet): the probe the Settings page would run.
+    pub(crate) fn reader_fetch_local_models(&mut self, cx: &mut Context<Self>) {
+        self.reader_fetch_models(Provider::OnThisComputer, cx);
+    }
+
     /// Fetches the provider's live model list once per session, when the picker opens
     /// (F16): one GET to the picked provider with the saved key, no note text. Failure
     /// leaves the bundled snapshot standing.
@@ -6125,7 +6183,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         use crate::design::{MenuItem, Popover};
-        let provider = effective_provider(prefs);
+        let provider = viewed_provider(cx, prefs);
         // No provider, no model to pick: the field (and its "No models yet" face) stays hidden.
         if provider == Provider::NotConnected {
             return div().hidden().into_any_element();
@@ -7699,12 +7757,126 @@ mod tests {
         };
         p.kinds[2] = false;
         let s = p.to_settings();
+        assert_eq!(s.disabled_kinds, vec![delu_ai::Kind::Fallacy]);
         assert_eq!(s.mode, delu_ai::Mode::Manual);
         assert_eq!(s.max_per_run, 2);
         assert!(!s.on_battery_manual_only);
         assert_eq!(s.enabled_kinds.len(), 4);
         assert!(!s.enabled_kinds.contains(&delu_ai::Kind::Fallacy));
         assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 5);
+        assert!(
+            ReaderPrefs::default()
+                .to_settings()
+                .disabled_kinds
+                .is_empty()
+        );
+        // Assumption is KINDS[3]: with it off, a local run keeps the three
+        // switchless tier kinds; with every switch off, all five are disabled.
+        let mut p = ReaderPrefs::default();
+        p.kinds[3] = false;
+        assert_eq!(
+            p.to_settings().disabled_kinds,
+            vec![delu_ai::Kind::Assumption]
+        );
+        let mut p = ReaderPrefs::default();
+        p.kinds = [false; 5];
+        assert_eq!(p.to_settings().disabled_kinds.len(), 5);
+        assert!(p.to_settings().enabled_kinds.is_empty());
+    }
+
+    /// Through the real Settings switches: every switch off sends nothing
+    /// locally and says so; one switch on keeps the switchless tier kinds.
+    #[test]
+    fn everything_off_from_the_real_switches_sends_nothing_locally() {
+        use std::sync::Arc;
+
+        use delu_ai::{
+            CompletionRequest, CompletionResponse, LlmClient, LlmFuture, ModelRef, ProviderKind,
+            Usage,
+        };
+        use delu_core::Workspace;
+        use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
+        use delu_reader::{BlockRef, ReaderSession};
+
+        #[derive(Default)]
+        struct Capture {
+            seen: std::sync::Mutex<Vec<CompletionRequest>>,
+        }
+        impl LlmClient for Capture {
+            fn complete(
+                &self,
+                req: CompletionRequest,
+            ) -> LlmFuture<'_, Result<CompletionResponse, delu_ai::LlmError>> {
+                self.seen.lock().expect("seen").push(req);
+                Box::pin(futures::future::ready(Ok(CompletionResponse {
+                    text: "{\"annotations\":[],\"nothing_to_flag\":true}".into(),
+                    usage: Usage::default(),
+                    model: "mock".into(),
+                })))
+            }
+        }
+        let run_with = |prefs: &ReaderPrefs| {
+            let vault = MemoryVault::new();
+            vault
+                .put(
+                    "n.md",
+                    "# Title\n\nEveryone always agrees with this claim here.\n",
+                )
+                .unwrap();
+            let mut ws = futures::executor::block_on(Workspace::open(
+                vault,
+                FixedClock::new(0),
+                SeqIdGen::new("id"),
+            ))
+            .unwrap();
+            let capture = Arc::new(Capture::default());
+            let mut session = ReaderSession::new(
+                Arc::clone(&capture),
+                ModelRef {
+                    provider: ProviderKind::Ollama,
+                    model: "mock".into(),
+                },
+                prefs.to_settings(),
+            );
+            let path = VaultPath::new("n.md").unwrap();
+            session.open_note(&ws, &path).unwrap();
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let outcome = futures::executor::block_on(session.run(&mut ws, run, 2_000));
+            (capture, outcome)
+        };
+        // Every switch off: nothing sent, and told.
+        let mut prefs = ReaderPrefs::default();
+        prefs.kinds = [false; 5];
+        let (capture, outcome) = run_with(&prefs);
+        assert!(
+            matches!(outcome, Err(delu_reader::ReaderError::NoKinds)),
+            "told: {outcome:?}"
+        );
+        assert_eq!(capture.seen.lock().expect("seen").len(), 0, "no check runs");
+        // One switch on (Counterpoint), Assumption off: the switchless
+        // tier kinds are asked for, assumption is not.
+        let mut prefs = ReaderPrefs::default();
+        prefs.kinds = [true, false, false, false, false];
+        let (capture, outcome) = run_with(&prefs);
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let seen = capture.seen.lock().expect("seen");
+        assert_eq!(seen.len(), 1);
+        let kinds = seen[0]
+            .json_schema
+            .as_ref()
+            .and_then(|s| s.pointer("/properties/annotations/items/properties/kind/enum"))
+            .and_then(serde_json::Value::as_array)
+            .map_or_else(Vec::new, |a| {
+                a.iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned)
+                    .collect::<Vec<_>>()
+            });
+        let mut sorted = kinds.clone();
+        sorted.sort();
+        assert_eq!(sorted, ["ambiguity", "evidence_gap", "question"]);
     }
 
     #[test]

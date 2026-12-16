@@ -13,6 +13,7 @@ use crate::prompt::{BlockText, EarlierBlock};
 use crate::schema::{Confidence, FallacyName, Kind, Severity, Source};
 use crate::text::{
     find_quote, fingerprint, normalise_key, short_quote, strip_url_schemes, truncate_words,
+    unescape_line_breaks,
 };
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
@@ -150,12 +151,44 @@ pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
 /// Model text as the margin stores it: whitespace and controls or `<` `>` dropped (so it cannot
 /// forge prompt tags or markup), URL schemes dropped (so no renderer can linkify it), cut to
 /// `max_words` words.
-fn clean(s: &str, max_words: usize) -> String {
-    let filtered: String = s
+fn clean_local(s: &str, max_words: usize, local: bool) -> String {
+    clean_words(s, max_words, true, local)
+}
+
+fn clean_plain(s: &str, max_words: usize, local: bool) -> String {
+    clean_words(s, max_words, false, local)
+}
+
+fn clean_words(s: &str, max_words: usize, sentences: bool, local: bool) -> String {
+    // Local models only: a field that runs into the reply's JSON skeleton
+    // or a repeated fragment is cut there; what is then no whole sentence
+    // is left out entirely (another field can still carry the card).
+    let worked = if local {
+        crate::text::cut_json_rubbish(s)
+    } else {
+        s.to_owned()
+    };
+    let cut_happened = worked.len() < s.len();
+    let filtered: String = unescape_line_breaks(&worked)
         .chars()
         .filter(|c| c.is_whitespace() || !(c.is_control() || matches!(c, '<' | '>')))
         .collect();
-    truncate_words(&strip_url_schemes(&filtered), max_words)
+    let result = truncate_words(&strip_url_schemes(&filtered), max_words, sentences);
+    if local && cut_happened && !result.is_empty() && !ends_sentence(&result) {
+        return String::new();
+    }
+    result
+}
+
+/// Whether the text ends a sentence (allowing a closing quote or bracket
+/// after the end mark).
+fn ends_sentence(s: &str) -> bool {
+    let last = s
+        .trim_end()
+        .trim_end_matches(['"', '\'', '\u{2019}', '\u{201d}', ')', ']'])
+        .chars()
+        .last();
+    matches!(last, Some('.' | '?' | '!' | '。' | '！' | '？'))
 }
 
 fn proposes_wording(text: &str) -> bool {
@@ -242,12 +275,40 @@ fn locate_in_reviewed<'a>(
     {
         return Err(DropReason::ShortRepeat);
     }
+    // Local models only: case-blind, then the nearest passage inside the
+    // named block (their quotes are nearly right, rarely exact). The
+    // anchor is always the note's own text.
+    if ctx.plan.local_limit
+        && let Some(pb) = named
+        && let Some(nb) = ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id)
+        && let Some(r) = crate::text::find_quote_insensitive(&nb.text, quote)
+            .or_else(|| crate::text::find_quote_fuzzy(&nb.text, quote))
+    {
+        return Ok((pb, nb.text.as_str(), r));
+    }
     let mut hits = ctx
         .plan
         .blocks
         .iter()
         .filter_map(|pb| in_block(ctx, pb, quote));
     let Some(first) = hits.next() else {
+        // Local models only: the quote is nearly right and the block id is
+        // wrong (or the quote is not in the named block). Look in the other
+        // blocks sent in this request by the looser rules; exactly one
+        // match may anchor, on the note's own text as always.
+        if ctx.plan.local_limit {
+            let mut loose = ctx.plan.blocks.iter().filter_map(|pb| {
+                let nb = ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id)?;
+                let r = crate::text::find_quote_insensitive(&nb.text, quote)
+                    .or_else(|| crate::text::find_quote_fuzzy(&nb.text, quote))?;
+                Some((pb, nb.text.as_str(), r))
+            });
+            if let Some(only) = loose.next()
+                && loose.next().is_none()
+            {
+                return Ok(only);
+            }
+        }
         return Err(if named.is_none() {
             DropReason::ParagraphNotFound
         } else {
@@ -284,6 +345,10 @@ pub enum DropReason {
     Muted,
     /// Already shown, already dismissed, or the same card twice.
     Duplicate,
+    /// The reply itself could not be read as JSON at all (one per reply).
+    Unreadable,
+    /// The card landed outside what this run was asked to review.
+    OutsideScope,
 }
 
 impl DropReason {
@@ -301,6 +366,8 @@ impl DropReason {
             Self::Cap => "cap",
             Self::Muted => "muted",
             Self::Duplicate => "duplicate",
+            Self::Unreadable => "unreadable",
+            Self::OutsideScope => "outside_scope",
         }
     }
 }
@@ -382,6 +449,29 @@ fn named_kind(item: &Value) -> Option<Kind> {
     str_field(item, "type").and_then(Kind::parse)
 }
 
+/// The question line, unless the body already asks it (compared without
+/// case, spacing and end marks): then it shows once, in the body only.
+fn unrepeat_question(body: &str, question: String) -> String {
+    if question.is_empty() {
+        return question;
+    }
+    let norm = |s: &str| {
+        s.to_lowercase()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches(['.', '?', '!'])
+            .to_owned()
+    };
+    let nq = norm(&question);
+    let padded_body = format!(" {} ", norm(body));
+    if !nq.is_empty() && padded_body.contains(&format!(" {nq} ")) {
+        String::new()
+    } else {
+        question
+    }
+}
+
 /// A card's kind: as written (forgivingly spelled) when readable; a real
 /// quote with an actual question but no readable kind becomes a question.
 /// A merely declarative `note`/`text` field is not a question: the item
@@ -417,6 +507,89 @@ fn kind_title(kind: Kind) -> String {
     }
 }
 
+/// The card's title and question line: a title cleaned (synthesized from
+/// the kind's name when the model gave none), the content floor (a card
+/// needs actual words in body or question), and no question twice.
+fn card_title_and_question(
+    item: &Value,
+    ctx: &Ctx<'_>,
+    kind: Kind,
+    body: &str,
+    question: String,
+) -> Result<(String, String), DropReason> {
+    let mut title = clean_plain(
+        str_field(item, "title").unwrap_or_default(),
+        TITLE_WORDS,
+        ctx.plan.local_limit,
+    );
+    if !has_words(body) && !has_words(&question) {
+        return Err(DropReason::MissingField);
+    }
+    if title.is_empty() {
+        title = kind_title(kind);
+    }
+    let question = unrepeat_question(body, question);
+    Ok((title, question))
+}
+
+/// Whether the text is exactly one question: ends with a question mark and
+/// has no sentence end before it.
+fn is_single_question(s: &str) -> bool {
+    let t = s.trim();
+    if !t.ends_with(['?', '\u{ff1f}']) {
+        return false;
+    }
+    let inner = &t[..t.len() - t.chars().last().map_or(0, char::len_utf8)];
+    !inner
+        .chars()
+        .any(|c| matches!(c, '.' | '?' | '!' | '。' | '！' | '？'))
+}
+
+/// An item's kind (after the local tier gate, the fallacy downgrade and
+/// the plan's own kind list and mutes), its cleaned body and question.
+fn item_kind_body_question(
+    item: &Value,
+    ctx: &Ctx<'_>,
+) -> Result<(Kind, String, String, Option<FallacyName>), DropReason> {
+    let note_text = field_str(item, &["note", "text"]);
+    let asked = str_field(item, "question_for_author").is_some_and(has_words);
+    let question_text = field_str(item, &["question_for_author"]).or_else(|| note_text.clone());
+    let mut kind = resolve_kind(item, question_text.as_deref(), asked)?;
+    let body_raw = field_str(item, &["body", "note", "text"]).unwrap_or_default();
+    let body = clean_local(&body_raw, BODY_WORDS, ctx.plan.local_limit);
+    let question = clean_local(
+        question_text.as_deref().unwrap_or_default(),
+        QUESTION_WORDS,
+        ctx.plan.local_limit,
+    );
+    // A local tier never shows a kind outside its list as written, and never
+    // a fallacy or a steelman at all. Decided by what the item says: a
+    // question-shaped body (a question for the author, or ending in "?")
+    // shows as a question; anything else is dropped with its own reason.
+    if ctx.plan.local_limit && !crate::LOCAL_TIER_KINDS.contains(&kind) {
+        let interrogative =
+            asked || body.trim_end().ends_with('?') || question.trim_end().ends_with('?');
+        if kind == Kind::Fallacy || !interrogative {
+            return Err(DropReason::KindNotAllowed);
+        }
+        kind = Kind::Question;
+    }
+    let mut fallacy_name = None;
+    if kind == Kind::Fallacy {
+        fallacy_name = str_field(item, "fallacy_name").and_then(FallacyName::parse);
+        if fallacy_name.is_none() {
+            kind = Kind::Assumption;
+        }
+    }
+    if !ctx.plan.kinds.contains(&kind) {
+        return Err(DropReason::KindNotAllowed);
+    }
+    if ctx.feedback.is_muted(&ctx.plan.note_id, kind, ctx.now) {
+        return Err(DropReason::Muted);
+    }
+    Ok((kind, body, question, fallacy_name))
+}
+
 fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, DropReason> {
     let id = named_block_id(item).ok_or(DropReason::MissingField)?;
     let quote_owned = field_str(item, &["quote"]).ok_or(DropReason::MissingField)?;
@@ -450,38 +623,7 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
         return Err(DropReason::QuoteNotFound);
     }
 
-    let note_text = field_str(item, &["note", "text"]);
-    let asked = str_field(item, "question_for_author").is_some_and(has_words);
-    let question_text = field_str(item, &["question_for_author"]).or_else(|| note_text.clone());
-    let mut kind = resolve_kind(item, question_text.as_deref(), asked)?;
-    let body_raw = field_str(item, &["body", "note", "text"]).unwrap_or_default();
-    let body = clean(&body_raw, BODY_WORDS);
-    let question = clean(question_text.as_deref().unwrap_or_default(), QUESTION_WORDS);
-    // A local tier never shows a kind outside its list as written, and never
-    // a fallacy or a steelman at all. Decided by what the item says: a
-    // question-shaped body (a question for the author, or ending in "?")
-    // shows as a question; anything else is dropped with its own reason.
-    if ctx.plan.local_limit && !crate::LOCAL_TIER_KINDS.contains(&kind) {
-        let interrogative =
-            asked || body.trim_end().ends_with('?') || question.trim_end().ends_with('?');
-        if kind == Kind::Fallacy || !interrogative {
-            return Err(DropReason::KindNotAllowed);
-        }
-        kind = Kind::Question;
-    }
-    let mut fallacy_name = None;
-    if kind == Kind::Fallacy {
-        fallacy_name = str_field(item, "fallacy_name").and_then(FallacyName::parse);
-        if fallacy_name.is_none() {
-            kind = Kind::Assumption;
-        }
-    }
-    if !ctx.plan.kinds.contains(&kind) {
-        return Err(DropReason::KindNotAllowed);
-    }
-    if ctx.feedback.is_muted(&ctx.plan.note_id, kind, ctx.now) {
-        return Err(DropReason::Muted);
-    }
+    let (mut kind, mut body, question, fallacy_name) = item_kind_body_question(item, ctx)?;
 
     let severity = str_field(item, "severity")
         .and_then(Severity::parse)
@@ -492,14 +634,13 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
         .and_then(Confidence::parse)
         .unwrap_or(Confidence::Medium);
 
-    let mut title = clean(str_field(item, "title").unwrap_or_default(), TITLE_WORDS);
-    // A card needs content: body or question with actual words (any route).
-    if !has_words(&body) && !has_words(&question) {
-        return Err(DropReason::MissingField);
+    // Local models only: a body that is itself one question beside the
+    // question line shows the question line only, never two near-equal
+    // questions.
+    if ctx.plan.local_limit && !question.is_empty() && is_single_question(&body) {
+        body.clear();
     }
-    if title.is_empty() {
-        title = kind_title(kind);
-    }
+    let (title, question) = card_title_and_question(item, ctx, kind, &body, question)?;
     if proposes_wording(&format!("{title} {body} {question}")) {
         return Err(DropReason::Wording);
     }
@@ -584,7 +725,9 @@ pub fn process_response(
     .unwrap_or_default()
 }
 
-/// Like [`process_response`] but reports why a reply was unreadable.
+/// Like [`process_response`] but reports why a reply was unreadable. The
+/// drop counts ride along even on the error path (an unreadable reply
+/// counts once as `unreadable`), so no exit goes uncounted.
 ///
 /// # Errors
 /// [`ProcessError`] when the reply is too large, not JSON, or has no `annotations` array.
@@ -604,7 +747,7 @@ pub fn try_process_response(
         feedback,
         now_ms,
     )
-    .map(|(out, _)| out)
+    .0
 }
 
 /// The complete per-item objects of a truncated reply: scans the items
@@ -677,9 +820,12 @@ pub fn try_process_response_counted(
     earlier_blocks: &[EarlierBlock],
     feedback: &Feedback,
     now_ms: u64,
-) -> Result<(Vec<ValidatedAnnotation>, DropCounts), ProcessError> {
+) -> (Result<Vec<ValidatedAnnotation>, ProcessError>, DropCounts) {
     if response_json.len() > MAX_RESPONSE_BYTES {
-        return Err(ProcessError::TooLarge(response_json.len()));
+        return (
+            Err(ProcessError::TooLarge(response_json.len())),
+            vec![(DropReason::Unreadable.as_str(), 1)],
+        );
     }
     // A reply cut off at the output limit loses the whole answer to the
     // JSON extractor; the items that arrived whole before the cut are
@@ -690,21 +836,29 @@ pub fn try_process_response_counted(
             // that way when no schema was sent).
             let items = match root.as_array() {
                 Some(arr) => arr.clone(),
-                None => root
-                    .get("annotations")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .ok_or(ProcessError::MissingAnnotations)?,
+                None => match root.get("annotations").and_then(Value::as_array) {
+                    Some(arr) => arr.clone(),
+                    None => {
+                        return (
+                            Err(ProcessError::MissingAnnotations),
+                            vec![(DropReason::Unreadable.as_str(), 1)],
+                        );
+                    }
+                },
             };
-            if root.get("nothing_to_flag").and_then(Value::as_bool) == Some(true) {
-                return Ok((Vec::new(), Vec::new()));
+            // Nothing to flag counts only when it comes with no items: a
+            // reply carrying cards is judged on its cards, each drop named.
+            if items.is_empty()
+                && root.get("nothing_to_flag").and_then(Value::as_bool) == Some(true)
+            {
+                return (Ok(Vec::new()), Vec::new());
             }
             (items, false)
         }
         Err(e) => {
             let items = salvage_items(response_json);
             if items.is_empty() {
-                return Err(e);
+                return (Err(e), vec![(DropReason::Unreadable.as_str(), 1)]);
             }
             (items, true)
         }
@@ -760,7 +914,7 @@ pub fn try_process_response_counted(
             bump(DropReason::Duplicate);
         }
     }
-    Ok((out, sorted_counts(&drops)))
+    (Ok(out), sorted_counts(&drops))
 }
 
 #[cfg(test)]
@@ -1038,8 +1192,9 @@ mod tests {
         // A wording proposal on the last card.
         items[3]["body"] = json!("Consider writing this instead: hello");
         let j = json!({"annotations": items, "nothing_to_flag": false}).to_string();
-        let (out, drops) =
-            try_process_response_counted(&p, &j, &p.blocks, &[], &Feedback::default(), 99).unwrap();
+        let (res, drops) =
+            try_process_response_counted(&p, &j, &p.blocks, &[], &Feedback::default(), 99);
+        let out = res.unwrap();
         assert!(out.is_empty());
         let get = |k: &str| drops.iter().find(|(n, _)| *n == k).map_or(0, |(_, c)| *c);
         assert_eq!(get("quote_not_found"), 1, "{drops:?}");
@@ -1093,9 +1248,9 @@ mod tests {
         p.local_limit = true;
         p.kinds = Kind::ALL.to_vec();
         let phi3 = include_str!("../../delu-reader/tests/fixtures/phi3-default-content.txt");
-        let (out, drops) =
-            try_process_response_counted(&p, phi3, &p.blocks, &[], &Feedback::default(), 99)
-                .expect("whole items before the cut are salvaged, not an error");
+        let (res, drops) =
+            try_process_response_counted(&p, phi3, &p.blocks, &[], &Feedback::default(), 99);
+        let out = res.expect("whole items before the cut are salvaged, not an error");
         let by = |label: &str| {
             drops
                 .iter()
@@ -1113,9 +1268,9 @@ mod tests {
         assert_eq!(out.len(), 2, "two salvaged cards, as questions: {out:?}");
         assert!(out.iter().all(|a| a.kind == Kind::Question), "{out:?}");
         let gemma = include_str!("../../delu-reader/tests/fixtures/gemma3-default-content.txt");
-        let (out, drops) =
-            try_process_response_counted(&p, gemma, &p.blocks, &[], &Feedback::default(), 99)
-                .expect("valid empty");
+        let (res, drops) =
+            try_process_response_counted(&p, gemma, &p.blocks, &[], &Feedback::default(), 99);
+        let out = res.expect("valid empty");
         assert!(
             out.is_empty() && drops.is_empty(),
             "nothing-to-flag, shown as nothing new"
@@ -1183,14 +1338,13 @@ mod tests {
             "Congestion charges should reach the suburbs",
         )];
         snapshot.extend(p.blocks.iter().cloned());
-        // The captures also carry nothing_to_flag: true, which wins before
-        // locating; flip it to reach the locate rule this test is about.
+        // The captures carry nothing_to_flag: true together with an item:
+        // the item is judged on its cards and its drop is counted.
         let congestion =
-            include_str!("../../delu-reader/tests/fixtures/gemma3-congestion-content.txt")
-                .replace("\"nothing_to_flag\": true", "\"nothing_to_flag\": false");
-        let (out, drops) =
-            try_process_response_counted(&p, &congestion, &snapshot, &[], &Feedback::default(), 99)
-                .expect("parses");
+            include_str!("../../delu-reader/tests/fixtures/gemma3-congestion-content.txt");
+        let (res, drops) =
+            try_process_response_counted(&p, congestion, &snapshot, &[], &Feedback::default(), 99);
+        let out = res.expect("parses");
         assert!(out.is_empty(), "title card must not land: {out:?}");
         assert_eq!(
             drops
@@ -1200,12 +1354,507 @@ mod tests {
             1,
             "{drops:?}"
         );
-        let four_day = include_str!("../../delu-reader/tests/fixtures/gemma3-four-day-content.txt")
-            .replace("\"nothing_to_flag\": true", "\"nothing_to_flag\": false");
-        let (out, _) =
-            try_process_response_counted(&p, &four_day, &snapshot, &[], &Feedback::default(), 99)
-                .expect("parses");
+        let four_day = include_str!("../../delu-reader/tests/fixtures/gemma3-four-day-content.txt");
+        let (res, _) =
+            try_process_response_counted(&p, four_day, &snapshot, &[], &Feedback::default(), 99);
+        let out = res.expect("parses");
         assert!(out.is_empty(), "title card must not land: {out:?}");
+    }
+
+    /// Double-escaped line breaks from a model become real breaks in the
+    /// fields the model wrote (body, title, question); a backslash-n inside
+    /// inline code or a path stays as written.
+    #[test]
+    fn escaped_line_breaks_become_real_ones() {
+        let p = plan();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["title"] = json!("Trees\\n\\ncheap?");
+        a["body"] =
+            json!("First line here.\\n\\nSecond para follows. See `a\\nb` and C:\\notes\\today.");
+        a["question_for_author"] = json!("Who disagrees?\\nReally?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].body,
+            "First line here.\n\nSecond para follows. See `a\\nb` and C:\\notes\\today.",
+            "{}",
+            out[0].body
+        );
+        assert_eq!(
+            out[0].question_for_author, "Who disagrees?\nReally?",
+            "{}",
+            out[0].question_for_author
+        );
+        assert!(
+            !out[0].title.contains("\\n"),
+            "title unescaped: {}",
+            out[0].title
+        );
+    }
+
+    /// When the body already asks the question, the separate question line
+    /// repeats it: show it once. Comparison ignores case, spacing and end
+    /// marks.
+    #[test]
+    fn a_question_already_in_the_body_shows_once() {
+        let p = plan();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!("The claim needs support. who   disagrees?");
+        a["question_for_author"] = json!("Who disagrees");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].question_for_author, "",
+            "question already in body: {}",
+            out[0].question_for_author
+        );
+        // A distinct question still shows.
+        let mut b = ann("b1", "Everyone always", "question", "minor", "high");
+        b["body"] = json!("The claim needs support.");
+        b["question_for_author"] = json!("Who disagrees?");
+        let out = run(&p, vec![b], &Feedback::default());
+        assert_eq!(out[0].question_for_author, "Who disagrees?");
+    }
+
+    /// A body over the word limit stops at the end of its last whole
+    /// sentence, never mid-sentence.
+    #[test]
+    fn a_long_body_cuts_at_a_sentence_end() {
+        let p = plan();
+        let words: Vec<String> = (0..80).map(|i| format!("word{i}")).collect();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!(format!(
+            "{} First sentence here. {} What evidence supports this claim and more words follow on and on.",
+            words[..30].join(" "),
+            words[30..].join(" ")
+        ));
+        a["question_for_author"] = json!("Which evidence?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.ends_with('.') || out[0].body.ends_with('?') || out[0].body.ends_with('!'),
+            "ends at a sentence end: {:?}",
+            out[0].body
+        );
+        assert!(
+            !out[0].body.contains("supports this claim and more"),
+            "not cut mid-sentence: {}",
+            out[0].body
+        );
+    }
+
+    /// A short question that is only part of a body word is a different
+    /// question: whole words compare, not substrings.
+    #[test]
+    fn a_question_inside_a_body_word_still_shows() {
+        let p = plan();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!("Whatever the data shows, the claim holds for now.");
+        a["question_for_author"] = json!("What?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].question_for_author, "What?");
+    }
+
+    /// Titles cut at the word limit, never at sentences.
+    #[test]
+    fn titles_are_never_sentence_cut() {
+        let p = plan();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["title"] = json!("Dr. Smith argues that cities should grow fast now");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].title,
+            "Dr. Smith argues that cities should grow fast"
+        );
+    }
+
+    /// A reply that is not JSON at all still counts: one `unreadable`.
+    #[test]
+    fn an_unreadable_reply_counts_once() {
+        let p = plan();
+        let (res, drops) = try_process_response_counted(
+            &p,
+            "not json at all",
+            &p.blocks,
+            &[],
+            &Feedback::default(),
+            99,
+        );
+        assert!(res.is_err(), "{res:?}");
+        assert_eq!(drops, vec![("unreadable", 1)], "{drops:?}");
+    }
+
+    /// The two raw gemma3 captures: nearly-right quotes anchor on the
+    /// note's own words locally, JSON rubbish is cut from the fields, and
+    /// the card lands. Unrelated quotes still drop, counted.
+    #[test]
+    fn raw_gemma_answers_land_locally() {
+        let local_plan = |note: &str| {
+            let mut p = plan();
+            p.local_limit = true;
+            p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
+            p.blocks = vec![BlockText::new("b1", note.to_owned())];
+            p
+        };
+        let one_note = include_str!("../../delu-reader/tests/fixtures/gemma3-raw-one-note.txt");
+        let one_reply = include_str!("../../delu-reader/tests/fixtures/gemma3-raw-one-reply.txt");
+        let p = local_plan(one_note);
+        let (res, drops) =
+            try_process_response_counted(&p, one_reply, &p.blocks, &[], &Feedback::default(), 99);
+        let out = res.expect("parses");
+        assert_eq!(
+            out.len(),
+            1,
+            "nearly-right quote anchors: {out:?} drops {drops:?}"
+        );
+        assert!(
+            one_note.contains(&out[0].quote),
+            "the anchor is the note's own text: {}",
+            out[0].quote
+        );
+        assert!(
+            out[0]
+                .quote
+                .contains("teenagers learn better when they are rested"),
+            "the note's sentence, not the model's wording: {}",
+            out[0].quote
+        );
+
+        let two_note = include_str!("../../delu-reader/tests/fixtures/gemma3-raw-two-note.txt");
+        let two_reply = include_str!("../../delu-reader/tests/fixtures/gemma3-raw-two-reply.txt");
+        let p = local_plan(two_note);
+        let (res, drops) =
+            try_process_response_counted(&p, two_reply, &p.blocks, &[], &Feedback::default(), 99);
+        let out = res.expect("parses");
+        assert_eq!(
+            out.len(),
+            1,
+            "case-only quote difference anchors: {out:?} drops {drops:?}"
+        );
+        assert!(
+            out[0]
+                .question_for_author
+                .starts_with("What percentage of the population is truly"),
+            "rubbish cut at the JSON remains: {}",
+            out[0].question_for_author
+        );
+        assert!(
+            !out[0].question_for_author.contains("_to_flag"),
+            "no skeleton left: {}",
+            out[0].question_for_author
+        );
+
+        // An unrelated quote in the same block still drops, counted.
+        let mut a = ann(
+            "b1",
+            "Quantum widgets fiscal bananas",
+            "question",
+            "minor",
+            "high",
+        );
+        a["body"] = json!("What supports this claim?");
+        let (res, drops) = try_process_response_counted(
+            &p,
+            &json!({"annotations":[a]}).to_string(),
+            &p.blocks,
+            &[],
+            &Feedback::default(),
+            99,
+        );
+        let out = res.expect("parses");
+        assert!(out.is_empty(), "{out:?}");
+        assert!(
+            drops.iter().any(|(d, _)| *d == "quote_not_found"),
+            "counted: {drops:?}"
+        );
+    }
+
+    /// The before/after table over the saved captures (run with
+    /// `DELU_MODELS_DIR` set; prints one line per capture/file pair).
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one table run over every saved capture, printed in full"
+    )]
+    fn capture_table_before_after() {
+        let Ok(dir) = std::env::var("DELU_MODELS_DIR") else {
+            return;
+        };
+        let count = |note: &str, reply: &str, local: bool| -> (usize, DropCounts) {
+            let mut p = plan();
+            p.local_limit = local;
+            p.kinds = if local {
+                crate::LOCAL_TIER_KINDS.to_vec()
+            } else {
+                Kind::ALL.to_vec()
+            };
+            let paras: Vec<&str> = note.split("\n\n").collect();
+            p.blocks = paras
+                .iter()
+                .enumerate()
+                .map(|(i, t)| BlockText::new(format!("b{}", i + 1), t.to_string()))
+                .collect();
+            let (res, drops) =
+                try_process_response_counted(&p, reply, &p.blocks, &[], &Feedback::default(), 99);
+            (res.map_or(0, |v| v.len()), drops)
+        };
+        let phi3_note = include_str!("../../delu-reader/tests/fixtures/phi3-note.md");
+        let pairs: [(&str, &str, &str); 4] = [
+            (
+                "phi3-live",
+                phi3_note,
+                include_str!("../../delu-reader/tests/fixtures/phi3-live-content.txt"),
+            ),
+            (
+                "phi3-default",
+                phi3_note,
+                include_str!("../../delu-reader/tests/fixtures/phi3-default-content.txt"),
+            ),
+            (
+                "gemma-raw-one",
+                include_str!("../../delu-reader/tests/fixtures/gemma3-raw-one-note.txt"),
+                include_str!("../../delu-reader/tests/fixtures/gemma3-raw-one-reply.txt"),
+            ),
+            (
+                "gemma-raw-two",
+                include_str!("../../delu-reader/tests/fixtures/gemma3-raw-two-note.txt"),
+                include_str!("../../delu-reader/tests/fixtures/gemma3-raw-two-reply.txt"),
+            ),
+        ];
+        for (name, note, reply) in pairs {
+            let (before, bd) = count(note, reply, false);
+            let (after, ad) = count(note, reply, true);
+            eprintln!(
+                "TABLE {name}: before={before} after={after} before_drops={bd:?} after_drops={ad:?}"
+            );
+        }
+        // Captures without a saved note: item counts in the replies only.
+        let read_dir = std::fs::read_dir(&dir).expect("models dir");
+        let mut names: Vec<String> = read_dir
+            .filter_map(|e| e.ok().map(|e| e.file_name().to_string_lossy().into_owned()))
+            .filter(|n| {
+                std::path::Path::new(n)
+                    .extension()
+                    .is_some_and(|e| e == "txt" || e == "json")
+            })
+            .collect();
+        names.sort();
+        for name in names {
+            let path = std::path::Path::new(&dir).join(&name);
+            let raw = std::fs::read_to_string(&path).unwrap_or_default();
+            let mut content = String::new();
+            for line in raw.lines() {
+                let line = line.trim();
+                let data = line.strip_prefix("data: ").unwrap_or(line);
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(data) {
+                    if let Some(c) = v
+                        .get("message")
+                        .and_then(|m| m.get("content"))
+                        .and_then(serde_json::Value::as_str)
+                    {
+                        content.push_str(c);
+                    }
+                    for ch in v
+                        .get("choices")
+                        .and_then(serde_json::Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(c) = ch
+                            .pointer("/delta/content")
+                            .and_then(serde_json::Value::as_str)
+                        {
+                            content.push_str(c);
+                        }
+                    }
+                }
+            }
+            let items = extract_json(&content)
+                .ok()
+                .and_then(|root| {
+                    root.get("annotations")
+                        .and_then(serde_json::Value::as_array)
+                        .map(Vec::len)
+                        .or_else(|| root.as_array().map(Vec::len))
+                })
+                .unwrap_or(0);
+            eprintln!(
+                "TABLE file {name}: items={items} content_chars={}",
+                content.len()
+            );
+        }
+    }
+
+    /// Legitimate local text survives the rubbish cut intact (braces in
+    /// prose, tripled short words); a field cut to nothing leaves the
+    /// other field to carry the card.
+    #[test]
+    fn legitimate_local_text_survives_the_rubbish_cut() {
+        let mut p = plan();
+        p.local_limit = true;
+        p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!("The syntax uses }] in prose and very very very big claims.");
+        a["question_for_author"] = json!("Which syntax?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].body,
+            "The syntax uses }] in prose and very very very big claims."
+        );
+        // Body reduced to skeleton only: nothing left, question carries.
+        let mut b = ann("b1", "Everyone always", "question", "minor", "high");
+        b["body"] = json!("\"}] 0_to_flag=true");
+        b["question_for_author"] = json!("Which syntax is meant here?");
+        let out = run(&p, vec![b], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].question_for_author, "Which syntax is meant here?");
+    }
+
+    /// Local only: a nearly-right quote under a wrong (or unknown) block
+    /// id anchors in the one other block it matches; ambiguous or cloud
+    /// runs drop it as before, counted.
+    #[test]
+    fn local_quotes_find_their_block_across_blocks() {
+        let mut p = plan();
+        p.local_limit = true;
+        p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
+        p.blocks = vec![
+            BlockText::new("b1", "Alpha paragraph about rivers and bridges in spring."),
+            BlockText::new(
+                "b2",
+                "Schools should start later because teenagers learn better when rested.",
+            ),
+        ];
+        let mut a = ann(
+            "b9",
+            "teenagers learn better rested",
+            "question",
+            "minor",
+            "high",
+        );
+        a["body"] = json!("What supports this claim?");
+        let (res, drops) = try_process_response_counted(
+            &p,
+            &json!({"annotations":[a]}).to_string(),
+            &p.blocks,
+            &[],
+            &Feedback::default(),
+            99,
+        );
+        let out = res.expect("parses");
+        assert_eq!(
+            out.len(),
+            1,
+            "unique loose match in b2: {out:?} drops {drops:?}"
+        );
+        assert_eq!(out[0].block_id.as_str(), "b2");
+        assert!(p.blocks[1].text.contains(&out[0].quote));
+
+        // Cloud keeps the old strictness.
+        let mut cloud = plan();
+        cloud.blocks = p.blocks.clone();
+        let mut a = ann(
+            "b9",
+            "teenagers learn better rested",
+            "question",
+            "minor",
+            "high",
+        );
+        a["body"] = json!("What supports this claim?");
+        let (res, _) = try_process_response_counted(
+            &cloud,
+            &json!({"annotations":[a]}).to_string(),
+            &cloud.blocks,
+            &[],
+            &Feedback::default(),
+            99,
+        );
+        assert!(res.expect("parses").is_empty(), "cloud unchanged");
+    }
+
+    /// Local only: a body that is itself one question beside the question
+    /// line shows the question line only; prose-plus-question bodies and
+    /// cloud runs keep both.
+    #[test]
+    fn a_body_question_shows_the_question_line_only_locally() {
+        let mut p = plan();
+        p.local_limit = true;
+        p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!("What specific evidence shows the benefits outweigh the risks?");
+        a["question_for_author"] = json!("What evidence shows benefits outweigh risks?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].body, "",
+            "body question not shown twice: {}",
+            out[0].body
+        );
+        assert_eq!(
+            out[0].question_for_author,
+            "What evidence shows benefits outweigh risks?"
+        );
+
+        let mut b = ann("b1", "Everyone always", "question", "minor", "high");
+        b["body"] = json!("The claim is broad. What specific evidence shows it?");
+        b["question_for_author"] = json!("What evidence shows it?");
+        let out = run(&p, vec![b], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.contains("The claim is broad."),
+            "prose kept: {}",
+            out[0].body
+        );
+    }
+
+    /// The c6 gemma3 captures: exact quotes land; the case-different quote
+    /// anchors by the local loose rules; the title quote in cities drops
+    /// counted (the title is context, not under review).
+    #[test]
+    fn c6_gemma_captures_land() {
+        let plan_for = |blocks: &str, reviewed: &[&str]| {
+            let mut p = plan();
+            p.local_limit = true;
+            p.kinds = vec![Kind::Question, Kind::EvidenceGap, Kind::Ambiguity];
+            let all: Vec<BlockText> = blocks
+                .split("\n\n")
+                .enumerate()
+                .map(|(i, t)| BlockText::new(format!("b{}", i + 1), t.to_owned()))
+                .collect();
+            p.blocks = all
+                .iter()
+                .filter(|b| reviewed.contains(&b.block_id.as_str()))
+                .cloned()
+                .collect();
+            (p, all)
+        };
+        let cnote = include_str!("../../delu-reader/tests/fixtures/c6-gemma-congestion-note.txt");
+        let creply = include_str!("../../delu-reader/tests/fixtures/c6-gemma-congestion-reply.txt");
+        let (p, snapshot) = plan_for(cnote, &["b2", "b3", "b4"]);
+        let (res, drops) =
+            try_process_response_counted(&p, creply, &snapshot, &[], &Feedback::default(), 99);
+        let out = res.expect("parses");
+        assert_eq!(out.len(), 3, "all three land: {out:?} drops {drops:?}");
+        assert!(
+            out.iter()
+                .any(|a| a.quote.starts_with("a fee that is clear")),
+            "{out:?}"
+        );
+
+        let tnote = include_str!("../../delu-reader/tests/fixtures/c6-gemma-cities-note.txt");
+        let treply = include_str!("../../delu-reader/tests/fixtures/c6-gemma-cities-reply.txt");
+        let (p, snapshot) = plan_for(tnote, &["b2", "b3", "b4"]);
+        let (res, drops) =
+            try_process_response_counted(&p, treply, &snapshot, &[], &Feedback::default(), 99);
+        let out = res.expect("parses");
+        assert!(out.is_empty(), "title quote never lands: {out:?}");
+        assert!(
+            drops.iter().any(|(d, _)| *d == "paragraph_not_found"),
+            "counted: {drops:?}"
+        );
     }
 
     #[test]
@@ -1500,8 +2149,16 @@ mod tests {
     #[test]
     fn nothing_to_flag_wins() {
         let p = plan();
-        let j = json!({"annotations": [ann("b1", "Everyone", "question", "minor", "high")], "nothing_to_flag": true}).to_string();
+        // No items: the flag is the whole answer.
+        let j = json!({"annotations": [], "nothing_to_flag": true}).to_string();
         assert!(process_response(&p, &j, &p.blocks, &[], &Feedback::default(), 0).is_empty());
+        // Items beside the flag are judged on their cards (and counted when
+        // dropped): the flag never silently swallows an item.
+        let j = json!({"annotations": [ann("b1", "Everyone", "question", "minor", "high")], "nothing_to_flag": true}).to_string();
+        assert_eq!(
+            process_response(&p, &j, &p.blocks, &[], &Feedback::default(), 0).len(),
+            1
+        );
     }
 
     #[test]
