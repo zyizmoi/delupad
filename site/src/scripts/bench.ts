@@ -45,21 +45,24 @@ if (bench) {
     if (tree) tree.innerHTML = treeHtml(notes, open);
   };
 
+  const fill = (name: string) => {
+    el("title").textContent = name;
+    el("tags").innerHTML = notes[name]!.tags.map((t) => `<span>#${esc(t)}</span>`).join("");
+    el("body").innerHTML = bodyHtml(notes, name);
+    const back = names.filter((x) => x !== name && linksOf(notes, x).includes(name));
+    el("back").innerHTML = back.length
+      ? `<b>Linked here</b>${back.map((x) => `<button type="button" data-go="${esc(x)}">${esc(x)}</button>`).join("")}`
+      : "";
+  };
+
   const drawNote = (animate = false) => {
-    const n = notes[open]!;
-    el("title").textContent = open;
-    el("tags").innerHTML = n.tags.map((t) => `<span>#${esc(t)}</span>`).join("");
+    fill(open);
     const body = el("body");
-    body.innerHTML = bodyHtml(notes, open);
     if (animate && !still) {
       body.classList.remove("is-new");
       void body.offsetWidth;
       body.classList.add("is-new");
     }
-    const back = names.filter((x) => x !== open && linksOf(notes, x).includes(open));
-    el("back").innerHTML = back.length
-      ? `<b>Linked here</b>${back.map((x) => `<button type="button" data-go="${esc(x)}">${esc(x)}</button>`).join("")}`
-      : "";
     showRaw();
     bench.querySelectorAll<HTMLButtonElement>("[data-ask]").forEach((c) => {
       const k = c.dataset.ask as AskKey;
@@ -70,6 +73,31 @@ if (bench) {
   const drawMap = () => {
     el("lines").innerHTML = linesHtml(notes, asked, fresh);
     el("nodes").innerHTML = nodesHtml(notes, asked, open);
+  };
+
+  // Notes differ in length. Beside the map the card keeps the height of the longest, so opening
+  // another one moves nothing. In one column that height would be a hole above the map, so the
+  // card is as tall as its note, and `keep` holds the map still under the finger.
+  const card = bench.querySelector<HTMLElement>(".bench__note")!;
+  const map = bench.querySelector<HTMLElement>(".bench__map")!;
+  const columns = matchMedia("(min-width: 60em)");
+  const reserve = () => {
+    card.style.minHeight = "";
+    if (!columns.matches) return;
+    card.style.alignSelf = "start";
+    const tall = Math.max(...names.map((name) => { fill(name); return card.getBoundingClientRect().height; }));
+    card.style.alignSelf = "";
+    card.style.minHeight = `${Math.ceil(tall)}px`;
+    fill(open);
+  };
+
+  const keep = (anchor: HTMLElement, change: () => void) => {
+    const root = document.documentElement;
+    root.style.overflowAnchor = "none"; // or the browser's own anchoring moves it a second time
+    const top = anchor.getBoundingClientRect().top;
+    change();
+    scrollBy({ top: anchor.getBoundingClientRect().top - top, behavior: "instant" });
+    requestAnimationFrame(() => { root.style.overflowAnchor = ""; });
   };
 
   const draw = (animate = false) => { drawNote(animate); drawMap(); };
@@ -227,14 +255,16 @@ if (bench) {
   bench.addEventListener("click", (e) => {
     const target = e.target as Element;
     const askBtn = target.closest<HTMLElement>("[data-ask]");
-    if (askBtn) { ask(askBtn.dataset.ask as AskKey); return; }
+    // The question goes into the note above, which may grow a line: the chip stays where it is.
+    if (askBtn) { keep(askBtn, () => ask(askBtn.dataset.ask as AskKey)); return; }
     const goBtn = target.closest<HTMLElement>("[data-go]");
     if (!goBtn) return;
     if (dragged) { dragged = false; return; }
     const wasNode = goBtn.classList.contains("node");
     const from = open;
     const wasBack = !wasNode && Boolean(goBtn.closest("[data-b-back]"));
-    go(goBtn.dataset.go!);
+    if (wasNode) keep(map, () => go(goBtn.dataset.go!));
+    else go(goBtn.dataset.go!);
     // Opening a note redraws the body and the Linked here row, destroying the button that
     // had focus. Put focus back on the same kind of control in the new note: the matching
     // cite or back-link when there is one, else the current note on the map.
@@ -262,8 +292,9 @@ if (bench) {
     }
   });
 
-  // The map: pointing at a note nudges its neighbours, dragging a note moves it (and its
-  // lines). Keyboard and touch keep the button behaviour: choose a note to open it.
+  // The map: pointing at a note nudges its neighbours, dragging a note with the mouse moves it
+  // (and its lines). Keyboard and touch keep the button behaviour: choose a note to open it. A
+  // finger that lands on a note is usually scrolling the page, so it never drags.
   const nudge = (node: HTMLElement) => {
     if (still) return;
     const x = notes[node.dataset.go ?? ""]?.x;
@@ -290,7 +321,7 @@ if (bench) {
   });
   bench.addEventListener("pointerdown", (e) => {
     const node = (e.target as Element).closest<HTMLElement>(".node");
-    if (!node || e.pointerType === "mouse" && e.button !== 0) return;
+    if (!node || e.pointerType !== "mouse" || e.button !== 0) return;
     dragName = node.dataset.go ?? null;
     dragMoved = false;
     startX = e.clientX;
@@ -301,13 +332,19 @@ if (bench) {
     if (!dragName) return;
     if (!dragMoved && Math.hypot(e.clientX - startX, e.clientY - startY) < 5) return;
     dragMoved = true;
-    const map = bench.querySelector<HTMLElement>(".bench__map")!;
+    const node = bench.querySelector<HTMLElement>(`.node[data-go="${CSS.escape(dragName)}"]`);
+    if (!node) return;
     const r = map.getBoundingClientRect();
     const note = notes[dragName]!;
-    note.x = Math.min(96, Math.max(4, ((e.clientX - r.left) / r.width) * 100));
-    note.y = Math.min(94, Math.max(6, ((e.clientY - r.top) / r.height) * 100));
-    const node = bench.querySelector<HTMLElement>(`.node[data-go="${CSS.escape(dragName)}"]`);
-    if (node) { node.style.left = `${note.x}%`; node.style.top = `${note.y}%`; }
+    // The name hangs under its dot: both stay inside the map.
+    const name = node.querySelector("span")!.getBoundingClientRect();
+    const side = name.width / 2 + 4;
+    const under = name.bottom - (r.top + (note.y / 100) * r.height) + 4;
+    const within = (at: number, from: number, to: number, size: number) => (Math.min(size - to, Math.max(from, at)) / size) * 100;
+    note.x = within(e.clientX - r.left, side, side, r.width);
+    note.y = within(e.clientY - r.top, 16, under, r.height);
+    node.style.left = `${note.x}%`;
+    node.style.top = `${note.y}%`;
     el("lines").innerHTML = linesHtml(notes, asked, fresh);
   });
   const endDrag = (e: PointerEvent) => {
@@ -325,14 +362,20 @@ if (bench) {
   bench.addEventListener("pointerup", endDrag);
   bench.addEventListener("pointercancel", endDrag);
 
-  // Show the found pair. The opening question is already in its note, and the page already
-  // renders the pair (so it is there with no script, at its final height: re-rendering the
-  // same pair when the section arrives cannot shift the page). When the section first comes
-  // into view untouched, it re-renders and the two questions slide together.
+  // The page already renders the found pair (so it is there with no script, at its final
+  // height). When the section first comes into view untouched, the two questions slide
+  // together. The same words are not written again: the pair is a live region, and a screen
+  // reader would read it out a second time. Another open note does change the words.
   const pairBox = el("pair");
-  const showPair = () => { pairBox.innerHTML = pairHtml(ASK_AT_START, open); };
+  const showPair = () => {
+    const two = pairBox.querySelector<HTMLElement>(".twoq");
+    if (open !== OPEN_AT_START || !two) { pairBox.innerHTML = pairHtml(ASK_AT_START, open); return; }
+    two.classList.remove("is-new");
+    void two.offsetWidth;
+    two.classList.add("is-new");
+  };
   if (still) {
-    showPair();
+    // Nothing moves: the pair is as the page rendered it.
   } else if ("IntersectionObserver" in window) {
     const io = new IntersectionObserver((entries) => {
       for (const entry of entries) {
@@ -343,9 +386,19 @@ if (bench) {
     }, { threshold: 0.4 });
     const askedEl = bench.querySelector<HTMLElement>(".bench__asked");
     if (askedEl) io.observe(askedEl);
-  } else {
-    showPair();
   }
 
   draw();
+  // Once, when the fonts are in (before motion.ts, which waits for the same, measures the page),
+  // and again only if the width changes.
+  let width = 0;
+  const resized = new ResizeObserver(([entry]) => {
+    const now = Math.round(entry!.contentRect.width);
+    if (now !== width) { width = now; reserve(); }
+  });
+  void document.fonts.ready.then(() => {
+    width = Math.round(bench.getBoundingClientRect().width);
+    reserve();
+    resized.observe(bench);
+  });
 }

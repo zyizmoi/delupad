@@ -167,7 +167,7 @@ Write the script to a file and run `delu run script.js`; short ones go in
 `delu run -e '…'`, and `delu run -` reads it from stdin.
 Top-level `await` and `return` work; a returned value is printed. `help()` and
 `help("name")` print this section from inside a script.
-Over MCP both tools only preview a write until the call passes `apply: true`: a `delu` write command runs as `--dry-run` and prints what would change, and a `delu_run` script previews its changes; and it cannot empty the trash; `lib.call` runs only operations inside the library (no `export`, `import`).
+Over MCP the server is read-only as started (`delu mcp` without `--allow-changes`): both tools only preview a write — a `delu` write command runs as `--dry-run` and prints what would change, a `delu_run` script previews its changes — and `apply: true` is refused with a sentence naming `--allow-changes`. Only the person can permit writes, by starting the server with `--allow-changes`; even then a call previews until it passes `apply: true`. The tools carry MCP annotations for their mode (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`). It cannot empty the trash in either mode; `lib.call` runs only operations inside the library (no `export`, `import`).
 
 - `lib.ls(folder?, {recursive, kind})` → `[{path, id, title, kind, modified}]` (no folder: the top folders, `{path, top, dir, key, available, documents?, error?, default?}`)
 - `lib.find(words, {folder, limit})` → `{total, results: [{path, title, rev, hits: [{ref, kind, text}]}]}`
