@@ -142,7 +142,12 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
         let new = match id {
             Some(id) => delu_md::frontmatter_set(&text, "delu-id", id.as_str()),
-            None => delu_md::frontmatter_remove(&text, "delu-id"),
+            // Mirror only: both keys go, so a stripped duplicate loser
+            // (legacy `id:` included) reads id-less here while its file
+            // keeps every line.
+            None => {
+                delu_md::frontmatter_remove(&delu_md::frontmatter_remove(&text, "delu-id"), "id")
+            }
         };
         if new == text {
             return Ok(false);

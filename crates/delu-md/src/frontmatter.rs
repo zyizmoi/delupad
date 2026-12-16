@@ -642,6 +642,36 @@ pub fn own_note_id(text: &str) -> Option<String> {
     frontmatter_get(text, "delu-id").filter(|v| is_safe_note_id(v))
 }
 
+/// The legacy identity key beta.2 wrote: an `id:` value in the ULID
+/// shape beta.2 minted (26 Crockford-base32 characters). Beta.2
+/// libraries carry these lines in their files with logs named by
+/// them, so reading falls back to them; writing never does (the
+/// modern line is `delu-id:`, and the author's own `id:` — any other
+/// shape — is theirs alone and never read as identity).
+#[must_use]
+pub fn legacy_note_id(text: &str) -> Option<String> {
+    frontmatter_get(text, "id").filter(|v| is_ulid_shape(v))
+}
+
+/// Whether `v` has the ULID shape the app mints: 26 Crockford-base32
+/// characters, the first at most `7` (timestamp overflow bound).
+#[must_use]
+pub fn is_ulid_shape(v: &str) -> bool {
+    let b = v.as_bytes();
+    b.len() == 26
+        && (b'0'..=b'7').contains(&b[0])
+        && b.iter().all(|&c| {
+            matches!(c, b'0'..=b'9' | b'A'..=b'H' | b'J' | b'K' | b'M' | b'N' | b'P'..=b'T' | b'V'..=b'Z')
+        })
+}
+
+/// The note identity a text carries: the modern `delu-id:` when
+/// present, else the legacy beta.2 `id:`.
+#[must_use]
+pub fn identity_note_id(text: &str) -> Option<String> {
+    own_note_id(text).or_else(|| legacy_note_id(text))
+}
+
 /// True when the note opens with a `---` fence that never closes: its front
 /// matter does not parse, and a splice must leave the file alone rather
 /// than prepend a second block above the broken one.

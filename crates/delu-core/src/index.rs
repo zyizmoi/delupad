@@ -28,11 +28,12 @@ pub struct NoteMeta {
     pub word_count: usize,
 }
 
-/// The note's own id: its `delu-id:` value when safe
-/// ([`delu_md::own_note_id`]). A person's own `id:` is never read here:
-/// Delupad has never written that key into a file, on any build.
+/// The note's identity: its `delu-id:` value when safe, else the
+/// legacy beta.2 `id:` it wrote itself
+/// ([`delu_md::identity_note_id`]). Reading the legacy key keeps
+/// beta.2 libraries whole; writing still only ever writes `delu-id:`.
 fn own_id(text: &str) -> Option<NoteId> {
-    delu_md::own_note_id(text).map(NoteId::from)
+    delu_md::identity_note_id(text).map(NoteId::from)
 }
 
 /// The frontmatter `aliases:` names: trimmed, without blanks, sorted and unique.
