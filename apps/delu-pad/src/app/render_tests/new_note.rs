@@ -232,8 +232,9 @@ fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContex
     // The library screen: the footer's pill, one tap, the same result. (The
     // guard's window is aged first: two deliberate taps in one test would
     // otherwise read as one double tap -- that case has its own test below.)
-    ws.update(cx, |w, _| {
-        w.last_new_note_press = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+    ws.update(cx, |w, cx| {
+        w.last_new_note_press =
+            Some(cx.background_executor().now() - std::time::Duration::from_secs(1));
     });
     ws.update(cx, |w, cx| w.show_view(View::Default, cx));
     draw(cx, &ws, (360., 844.));
