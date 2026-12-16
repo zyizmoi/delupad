@@ -5324,8 +5324,20 @@ pub(super) fn activate(cx: &mut VisualTestContext, ws: &Entity<Workspace>, key: 
 #[gpui::test]
 fn the_keyboard_opens_the_graph_menu_and_returns(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_two_notes(cx);
+    // A screen reader is connected before the Graph opens.
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
     draw_graph_until_ready(cx, &ws, (1440., 900.));
+    // The Graph's bar is a cached view: only a full redraw lists its nodes.
+    let tree = cx
+        .update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+            window.debug_a11y_tree_json()
+        })
+        .expect("the accessibility tree");
+    assert!(tree.contains("Graph options"), "the dots have a name");
     tab_to(cx, &ws, "gx-more");
     activate(cx, &ws, "enter");
     assert!(cx.debug_bounds("gx-more-count").is_some(), "Enter opens it");

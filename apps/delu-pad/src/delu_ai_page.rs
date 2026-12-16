@@ -715,6 +715,7 @@ impl Workspace {
                 window,
                 cx,
             )
+            .role(gpui::Role::Button)
             .aria_label(format!("Remove {folder}"))
             .on_click(cx.listener(move |w, _, _, cx| {
                 // The last chip's × goes with it; the others' place takes the next one.

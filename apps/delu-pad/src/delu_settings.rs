@@ -3597,6 +3597,8 @@ fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
     let t = td();
     div()
         .id(id)
+        // A div's accessible name is only read when it has a role.
+        .role(gpui::Role::Button)
         .debug_selector(move || id.to_owned())
         .w(px(if t { 44. } else { 28. }))
         .h(px(if t { 44. } else { 26. }))
@@ -8608,6 +8610,7 @@ impl Workspace {
                     div()
                         .id("reader-less")
                         .debug_selector(|| "reader-less".into())
+                        .role(gpui::Role::Button)
                         .aria_label("Fewer comments per check")
                         .w(px(if t { 44. } else { 28. }))
                         .h(px(if t { 44. } else { 26. }))
@@ -8638,6 +8641,7 @@ impl Workspace {
                     div()
                         .id("reader-more")
                         .debug_selector(|| "reader-more".into())
+                        .role(gpui::Role::Button)
                         .aria_label("More comments per check")
                         .w(px(if t { 44. } else { 28. }))
                         .h(px(if t { 44. } else { 26. }))
