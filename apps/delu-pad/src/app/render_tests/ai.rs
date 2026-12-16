@@ -10,7 +10,7 @@ use super::{
     PermGuard, SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw,
     fake_bridge_http, finger, full_return_press, held_key_press, long_note, note_markdown,
     note_snapshot, open_files, open_with_note, open_with_text, ready_remote, ready_remote_as,
-    select_text, select_words, text_block,
+    select_text, select_words, text_block, text_blocks,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -3354,6 +3354,180 @@ fn held_return_on_the_save_failed_dialog_never_reaches_the_note(cx: &mut TestApp
     assert_eq!(note_snapshot(&ws, cx), snap0, "dialog: note byte for byte");
     check_none(&ws, cx, "dialog");
     frozen.thaw();
+}
+
+fn ctrl_key(key: &str) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            control: true,
+            ..gpui::Modifiers::none()
+        },
+        key: key.into(),
+        key_char: None,
+    }
+}
+
+fn alt_key(key: &str) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            alt: true,
+            ..gpui::Modifiers::none()
+        },
+        key: key.into(),
+        key_char: None,
+    }
+}
+
+fn cmd_key(key: &str) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            platform: true,
+            ..gpui::Modifiers::none()
+        },
+        key: key.into(),
+        key_char: None,
+    }
+}
+
+fn caret_at(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (delu_doc::model::BlockId, usize) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        (e.core.sel.head.block, e.core.sel.head.offset)
+    })
+}
+
+/// Held Ctrl+B, F, P, N, H and D (the Emacs chords) keep moving and
+/// deleting: the place that applies a key claims the press being handled,
+/// whatever key it arrived under, so a held chord repeats like a held
+/// arrow. The plain arrows' claims were never in doubt; the chords were.
+#[gpui::test]
+fn held_emacs_chords_keep_moving_and_deleting(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "alpha beta gamma delta\n\nsecond paragraph here\n\nthird paragraph here\n",
+    );
+    draw(cx, &ws, SURFACE_SIZE);
+    let (block, _) = text_block(&ws, cx);
+    let press = |ws: &Entity<Workspace>,
+                 cx: &mut VisualTestContext,
+                 key: gpui::Keystroke,
+                 repeats: usize| {
+        set_caret(ws, cx, block, 9);
+        held_key_press(ws, cx, SURFACE_SIZE, key, repeats, true);
+        caret_at(ws, cx)
+    };
+    for (name, key, forward) in [("Ctrl+B", "b", false), ("Ctrl+F", "f", true)] {
+        let one = press(&ws, cx, ctrl_key(key), 0);
+        let held = press(&ws, cx, ctrl_key(key), 3);
+        if forward {
+            assert!(
+                held.1 > one.1,
+                "{name} held keeps moving right: one {one:?}, held {held:?}"
+            );
+        } else {
+            assert!(
+                held.1 < one.1,
+                "{name} held keeps moving left: one {one:?}, held {held:?}"
+            );
+        }
+    }
+    let one = press(&ws, cx, ctrl_key("n"), 0);
+    let held = press(&ws, cx, ctrl_key("n"), 3);
+    assert_ne!(
+        held.0, one.0,
+        "Ctrl+N held keeps moving down: one {one:?}, held {held:?}"
+    );
+    let last = text_blocks(&ws, cx).last().expect("paragraphs").0;
+    let press_up = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, repeats: usize| {
+        set_caret(ws, cx, last, 0);
+        held_key_press(ws, cx, SURFACE_SIZE, ctrl_key("p"), repeats, true);
+        caret_at(ws, cx)
+    };
+    let one = press_up(&ws, cx, 0);
+    let held = press_up(&ws, cx, 3);
+    assert_ne!(
+        held.0, one.0,
+        "Ctrl+P held keeps moving up: one {one:?}, held {held:?}"
+    );
+    let len = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        body_text(ws, cx, block).chars().count()
+    };
+    let len0 = len(&ws, cx);
+    set_caret(&ws, cx, block, 9);
+    held_key_press(&ws, cx, SURFACE_SIZE, ctrl_key("h"), 0, true);
+    let one = len(&ws, cx);
+    set_caret(&ws, cx, block, 9);
+    held_key_press(&ws, cx, SURFACE_SIZE, ctrl_key("h"), 3, true);
+    let held = len(&ws, cx);
+    assert_eq!(len0 - one, 1, "Ctrl+H once deletes one character");
+    assert_eq!(
+        one - held,
+        4,
+        "Ctrl+H held keeps deleting ({one} -> {held})"
+    );
+    set_caret(&ws, cx, block, 9);
+    held_key_press(&ws, cx, SURFACE_SIZE, ctrl_key("d"), 0, true);
+    let one = len(&ws, cx);
+    set_caret(&ws, cx, block, 9);
+    held_key_press(&ws, cx, SURFACE_SIZE, ctrl_key("d"), 3, true);
+    let held = len(&ws, cx);
+    assert_eq!(
+        one - held,
+        4,
+        "Ctrl+D held keeps deleting forward ({one} -> {held})"
+    );
+}
+
+/// Held Option and Command arrows: word moves repeat, and the line-edge
+/// moves leave the note byte for byte as they were.
+#[gpui::test]
+fn held_option_and_command_arrows_keep_their_press(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "alpha beta gamma delta\n\nsecond paragraph here\n");
+    draw(cx, &ws, SURFACE_SIZE);
+    let (block, block_len) = text_block(&ws, cx);
+    let press = |ws: &Entity<Workspace>,
+                 cx: &mut VisualTestContext,
+                 key: gpui::Keystroke,
+                 start: usize,
+                 repeats: usize| {
+        set_caret(ws, cx, block, start);
+        held_key_press(ws, cx, SURFACE_SIZE, key, repeats, true);
+        caret_at(ws, cx)
+    };
+    let one = press(&ws, cx, alt_key("left"), 16, 0);
+    let held = press(&ws, cx, alt_key("left"), 16, 2);
+    assert!(
+        held.1 < one.1,
+        "Option+Left held keeps moving by words: one {one:?}, held {held:?}"
+    );
+    let one = press(&ws, cx, alt_key("right"), 0, 0);
+    let held = press(&ws, cx, alt_key("right"), 0, 2);
+    assert!(
+        held.1 > one.1,
+        "Option+Right held keeps moving by words: one {one:?}, held {held:?}"
+    );
+    let snap0 = note_snapshot(&ws, cx);
+    set_caret(&ws, cx, block, 16);
+    held_key_press(&ws, cx, SURFACE_SIZE, cmd_key("left"), 3, true);
+    assert_eq!(
+        caret_at(&ws, cx),
+        (block, 0),
+        "⌘← held ends at the line start"
+    );
+    held_key_press(&ws, cx, SURFACE_SIZE, cmd_key("right"), 3, true);
+    assert_eq!(
+        caret_at(&ws, cx),
+        (block, block_len),
+        "⌘→ held ends at the line end"
+    );
+    assert_eq!(
+        note_snapshot(&ws, cx),
+        snap0,
+        "the Command arrows left the note byte for byte"
+    );
 }
 
 #[gpui::test]
