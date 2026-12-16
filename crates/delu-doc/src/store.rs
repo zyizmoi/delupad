@@ -524,11 +524,34 @@ pub struct Store {
     >,
     /// `not_utf8` sorted by path, [`Self::not_utf8`]'s slice; built again only when it changed.
     not_utf8_list: Vec<crate::not_utf8::NotUtf8File>,
+    /// Note ids reserved in memory (by an open check or comment) for notes
+    /// whose files carry no `delu-id:` yet, by ENTRY id (the document's id
+    /// in the index): a rename in this top keeps the reservation, and a
+    /// move records it so settle can follow the note by id.
+    pub(crate) reserved_ids: HashMap<String, String>,
+    /// Per note id, the (end top, source length, source mtime) last settled
+    /// from this top (derived data, may be lost): an unchanged source log
+    /// whose note still ends in the same top costs no read of the target.
+    pub(crate) settled_lens: HashMap<String, (PathBuf, u64, String)>,
+    /// Each log's recorded home (id → note path in this top), scanned at
+    /// open: a note counts as its id's carrier here through its home
+    /// even when its file carries no `delu-id:` line.
+    pub(crate) log_homes: HashMap<String, String>,
+    /// Telling quotes per log (up to three), scanned with the homes:
+    /// quote evidence for carrier checks.
+    pub(crate) log_quotes: HashMap<String, Vec<String>>,
+    /// The bridge's evidence index as read at open (`.delu/identity.jsonl`):
+    /// file identity + text fingerprint per id.
+    pub(crate) evidence: HashMap<String, delu_annot::EvidenceRecord>,
     /// `not_utf8_list` no longer matches `not_utf8`.
     not_utf8_due: bool,
     /// `.xml` files looked inside (`shown::ours`) this session, by path:
     /// ours (`None`), or not as the file was then (its time and size).
     checked: HashMap<String, Option<(web_time::SystemTime, u64)>>,
+    /// Stamps of files this store itself last wrote (by path): an outside
+    /// change is one whose stamp no longer matches, distinguishable from
+    /// our own saves without reading the file.
+    written_stamp: std::cell::RefCell<HashMap<PathBuf, (web_time::SystemTime, u64)>>,
     /// Each listed page's and folder's file as `list` last found it or this library last wrote
     /// it, by id (`file_ids`): a file renamed or moved outside this library (in the Finder, or
     /// through a top-level folder nested in or holding this one) is known by it where it turns
@@ -669,6 +692,13 @@ pub struct ListProgress {
 #[derive(Clone, Default)]
 struct Parsed {
     title: String,
+    /// The note's `delu-id:` as parsed from its frontmatter: what the
+    /// index holds of identity, so repair triggers need no file reads.
+    delu_id: Option<String>,
+    /// Fingerprint of the file's text (`delu-id:` lines removed): the
+    /// text evidence that this file is the note a log's home names,
+    /// computed at parse so settle needs no file reads.
+    fingerprint: String,
     icon: Option<String>,
     body: std::sync::Arc<str>,
     reminders: Vec<crate::model::InlineReminder>,
@@ -684,7 +714,7 @@ struct Parsed {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 7;
+const PARSED_CACHE: u32 = 10;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -703,6 +733,10 @@ struct CachedDoc {
     links: Vec<(String, usize, Vec<(String, Option<String>)>)>,
     #[serde(default)]
     files: Vec<String>,
+    #[serde(default)]
+    delu_id: Option<String>,
+    #[serde(default)]
+    fingerprint: String,
 }
 
 /// `ParsedCache` as written: the same JSON, borrowed from `Store::parsed` (`Store::save_parsed`).
@@ -737,6 +771,8 @@ impl Serialize for DocsRef<'_> {
                         .map(|l| (l.target.as_str(), l.block, l.line.as_slice()))
                         .collect(),
                     files: &p.files,
+                    delu_id: p.delu_id.as_deref(),
+                    fingerprint: &p.fingerprint,
                 },
             )
         }))
@@ -754,6 +790,8 @@ struct CachedDocRef<'a> {
     reminders: Vec<(i64, i64, bool, bool)>,
     links: Vec<(&'a str, usize, &'a [(String, Option<String>)])>,
     files: &'a [String],
+    delu_id: Option<&'a str>,
+    fingerprint: &'a str,
 }
 
 /// A document's plain links to files, and its `[[…]]` links (`delu-wiki:`, which a move may
@@ -955,7 +993,10 @@ pub use save_order::Superseded;
 mod subdocs;
 #[path = "welcome_import.rs"]
 mod welcome_import;
-pub use across::Place;
+pub use across::{
+    MoveRecord, Place, SettleJob, carry_orphaned_logs, read_evidence_index, read_move_records,
+    resolve_move_chain, scan_log_homes, settle_job_file,
+};
 
 #[derive(Serialize, Deserialize)]
 struct FormatMarker {
@@ -2805,6 +2846,8 @@ impl Store {
         ));
         let v5 = !flat && Self::format_at(&root) >= 5;
         let v6 = v5 && Self::format_at(&root) >= 6;
+        let (log_homes, log_quotes) = across::scan_log_homes(&root);
+        let evidence = across::read_evidence_index(&root);
         let mut store = Store {
             file_changes: vec![],
             top_dir: root,
@@ -2821,8 +2864,14 @@ impl Store {
             parsed: HashMap::new(),
             not_utf8: HashMap::new(),
             not_utf8_list: vec![],
+            reserved_ids: HashMap::new(),
+            settled_lens: HashMap::new(),
+            log_homes,
+            log_quotes,
+            evidence,
             not_utf8_due: false,
             checked: HashMap::new(),
+            written_stamp: std::cell::RefCell::new(HashMap::new()),
             inodes: Default::default(),
             inodes_due: Default::default(),
             writes: Default::default(),
@@ -2905,6 +2954,13 @@ impl Store {
                     Err(e) => format!("The recovered copy is still at {}: {e}", path.display()),
                 });
             }
+        }
+        if recover {
+            // A move to another top-level folder that a crash cut short:
+            // resolve it from its journal before anything lists the tops.
+            // Settling left-behind logs is NOT done here: it runs in slices
+            // from the repair sweep, so opening never waits on a backlog.
+            store.recover_move_journal();
         }
         Ok(store)
     }
@@ -4385,7 +4441,9 @@ impl Store {
     /// Write a document's file; in a batch its folder is synced at the end.
     fn write_file(&self, path: &Path, bytes: &[u8]) -> Result<()> {
         if self.batch.lock.is_none() {
-            return write_atomic(path, bytes);
+            write_atomic(path, bytes)?;
+            self.record_written(path);
+            return Ok(());
         }
         self.write_file_expected(path, bytes, None)
     }
@@ -4403,9 +4461,12 @@ impl Store {
         expected: Option<&[u8]>,
     ) -> Result<()> {
         if self.batch.lock.is_none() {
-            return write_atomic_checked(path, bytes, expected);
+            write_atomic_checked(path, bytes, expected)?;
+            self.record_written(path);
+            return Ok(());
         }
         write_atomic_then(path, bytes, false)?;
+        self.record_written(path);
         if let Some(dir) = path.parent() {
             let mut dirs = self.batch.dirs.borrow_mut();
             if !dirs.iter().any(|d| d == dir) {
@@ -4609,6 +4670,8 @@ impl Store {
                     let doc = self.parse_doc(&id, &text).unwrap_or_default();
                     let body = doc.plain_text();
                     let parsed = Parsed {
+                        delu_id: delu_md::identity_note_id(&text),
+                        fingerprint: delu_annot::text_fingerprint(&text),
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
                         body: body.into(),
@@ -5746,6 +5809,8 @@ impl Store {
                     let doc = self.parse_doc(&id, &text).unwrap_or_default();
                     let body = doc.plain_text();
                     let parsed = Parsed {
+                        delu_id: delu_md::identity_note_id(&text),
+                        fingerprint: delu_annot::text_fingerprint(&text),
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
                         body: body.into(),
@@ -6097,6 +6162,8 @@ impl Store {
                     d.len,
                     Parsed {
                         title: d.title,
+                        delu_id: d.delu_id,
+                        fingerprint: d.fingerprint,
                         icon: d.icon,
                         body: d.body.into(),
                         reminders,
@@ -7010,6 +7077,118 @@ impl Store {
         // double-BOM note has no front matter.
         let layout = delu_md::locate(&text);
         crate::markdown::front_matter_without_bom(&layout).to_string()
+    }
+
+    /// Sets (or, with `None`, removes) a Markdown note's `delu-id:` — the
+    /// reader's durable note identity, the only frontmatter key that is
+    /// ours — touching nothing else in the
+    /// file. The editor's loaded baseline follows, so its next save
+    /// neither refuses over the change nor drops the line (saves preserve
+    /// the frontmatter on disk). No version snapshot: this is metadata,
+    /// not an edit to the author's text. `true` when the file changed.
+    /// A note that is not a library Markdown file is left alone (`false`).
+    pub fn set_note_id(&mut self, id: &str, note_id: Option<&str>) -> Result<bool> {
+        let _lock = self.begin_write()?;
+        let Some(m) = self.index.get(id) else {
+            return Ok(false);
+        };
+        if !m.markdown || m.local() || m.attachment() {
+            return Ok(false);
+        }
+        let path = self.path(id);
+        // Left alone: a symlink (the atomic write would replace the link
+        // with a regular file), a read-only file (the write would bypass
+        // the author's intent), and anything whose `delu-id:` appears
+        // twice (frontmatter_set/remove touch only the first).
+        let link_meta = path.as_path().fs_symlink_metadata();
+        if link_meta
+            .as_ref()
+            .is_ok_and(|mm| mm.file_type().is_symlink())
+        {
+            return Ok(false);
+        }
+        if link_meta
+            .as_ref()
+            .is_ok_and(|mm| mm.permissions().readonly())
+        {
+            return Ok(false);
+        }
+        let text = crate::vfs::read_to_string(&path)?;
+        // Frontmatter that does not parse (an unclosed fence) is left
+        // alone, byte for byte: no second block is prepended above it.
+        if delu_md::frontmatter_broken(&text) {
+            return Ok(false);
+        }
+        if delu_md::frontmatter_key_count(&text, "delu-id") > 1 {
+            return Ok(false);
+        }
+        // Ours is `delu-id:` only. A person's own `id:` — any shape,
+        // block-scalar and list values included — is never read here.
+        let new = match note_id {
+            Some(v) => delu_md::frontmatter_set(&text, "delu-id", v),
+            None => delu_md::frontmatter_remove(&text, "delu-id"),
+        };
+        if new == text {
+            return Ok(false);
+        }
+        // Changed under us (an outside edit between the read and the
+        // write): leave it; the next repair pass splices again.
+        if crate::vfs::read_to_string(&path)? != text {
+            return Ok(false);
+        }
+        // The time the file had before the splice, to put back after:
+        // the added/removed line alone must not make the note look
+        // edited (lists order by it). Captured at the read above.
+        let was_secs = link_meta
+            .as_ref()
+            .ok()
+            .and_then(|mm| mm.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
+        self.write_file(&path, new.as_bytes())?;
+        // Nobody else wrote in between (the text is still exactly what
+        // the splice wrote): put the file's time back.
+        if was_secs > 0 && crate::vfs::read_to_string(&path).is_ok_and(|t| t == new) {
+            let _ = crate::vfs::set_modified(&path, was_secs);
+        }
+        self.gates.note_written(id, new.clone());
+        if self.loaded.borrow().contains_key(id) {
+            self.loaded.borrow_mut().insert(id.to_string(), new);
+        }
+        self.parsed.remove(id);
+        Ok(true)
+    }
+
+    /// The remembered stamp of a file this store last wrote (see
+    /// `written_stamp_matches`).
+    fn record_written(&self, path: &Path) {
+        if let Ok(m) = crate::vfs::metadata(path)
+            && let Ok(t) = m.modified()
+        {
+            self.written_stamp
+                .borrow_mut()
+                .insert(path.to_path_buf(), (t, m.len()));
+        }
+    }
+
+    /// True when the file's current stamp is the one this store itself
+    /// last wrote: our own save, as opposed to an outside change. One
+    /// metadata look-up, no file read. False when we never wrote it or
+    /// it changed under us.
+    pub fn written_stamp_matches(&self, id: &str) -> bool {
+        let path = self.path(id);
+        let Some(want) = self.written_stamp.borrow().get(&path).cloned() else {
+            return false;
+        };
+        crate::vfs::metadata(&path)
+            .is_ok_and(|m| m.modified().is_ok_and(|t| t == want.0) && m.len() == want.1)
+    }
+
+    /// The note's `delu-id:` from the parsed cache: `None` (outer) when
+    /// the note was not parsed yet (its identity is unknown without a
+    /// read), otherwise its id as the index holds it.
+    pub fn cached_note_id(&self, id: &str) -> Option<Option<String>> {
+        self.parsed.get(id).map(|c| c.2.delu_id.clone())
     }
 
     /// Where a 本机文件 is.
@@ -10215,6 +10394,232 @@ mod tests {
             crate::markdown::parse_file(held, "Note？", None).title.text,
             "Note?"
         );
+    }
+
+    /// The reader's `id:` splice: only that line changes, the editor's next
+    /// save keeps it (and does not refuse over the baseline moving), and
+    /// removing it restores the author's bytes.
+    #[test]
+    fn set_note_id_splices_only_the_id_line_and_survives_a_save() {
+        let text = "---\ntags: [x]\n---\n\nBody words.\n";
+        let (lib, mut s) = lib_with("note-id", &[("Note.md", text)]);
+        let id = id_of(&mut s, "Note.md");
+        let mut d = s.load_for_edit(&id, false).unwrap();
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert_eq!(
+            now,
+            "---\ntags: [x]\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\n\nBody words.\n"
+        );
+        assert!(
+            !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap(),
+            "idempotent"
+        );
+        // The editor's own save after the splice: baseline followed, line kept.
+        d.title = crate::model::RichText::plain("Note");
+        s.save_editor(&id, &d).unwrap();
+        let (_, now) = only_md(&lib);
+        assert!(
+            now.contains("\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n"),
+            "{now:?}"
+        );
+        assert!(s.set_note_id(&id, None).unwrap());
+        let (_, now) = only_md(&lib);
+        assert!(!now.contains("01ARZ3NDEKTSV4RRFFQ69G5FAV"), "{now:?}");
+        assert!(now.contains("Body words."), "{now:?}");
+    }
+
+    /// The splice preserves bytes: CRLF, BOM, no final newline, comments
+    /// and key order survive; a foreign `id:` is never touched (ours goes
+    /// beside it as `delu-id:` and removal takes only ours); frontmatter
+    /// that does not parse is left alone; the listing's Edited does not
+    /// move.
+    #[test]
+    fn set_note_id_preserves_bytes_and_never_touches_a_foreign_id() {
+        let (lib, mut s) = lib_with(
+            "note-id-bytes",
+            &[(
+                "Note.md",
+                "---\r\n# keep me\r\ntags: [x]\r\n---\r\n\r\nBody.\r\n",
+            )],
+        );
+        let id = id_of(&mut s, "Note.md");
+        let listed_before = s
+            .list()
+            .into_iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .meta
+            .modified;
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert_eq!(
+            now,
+            "---\r\n# keep me\r\ntags: [x]\r\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\r\n---\r\n\r\nBody.\r\n"
+        );
+        let listed_after = s
+            .list()
+            .into_iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .meta
+            .modified;
+        assert_eq!(listed_after, listed_before, "Edited did not move");
+        assert!(s.set_note_id(&id, None).unwrap());
+        let (_, now) = only_md(&lib);
+        assert_eq!(now, "---\r\n# keep me\r\ntags: [x]\r\n---\r\n\r\nBody.\r\n");
+
+        // BOM and no final newline.
+        let (lib, mut s) = lib_with("note-id-bom", &[("Note.md", "\u{feff}# T\n\nBody")]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert!(now.starts_with('\u{feff}'), "{now:?}");
+        assert!(now.ends_with("Body"), "{now:?}");
+        assert!(
+            now.contains("delu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            "{now:?}"
+        );
+
+        // Foreign id: ours goes beside it; removal takes only ours.
+        let foreign = "---\nid: project-x\n---\nBody\n";
+        let (lib, mut s) = lib_with("note-id-foreign", &[("Note.md", foreign)]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert!(now.contains("\nid: project-x\n"), "{now:?}");
+        assert!(
+            now.contains("\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n"),
+            "{now:?}"
+        );
+        assert!(s.set_note_id(&id, None).unwrap());
+        let (_, now) = only_md(&lib);
+        assert_eq!(now, foreign);
+        assert!(
+            !s.set_note_id(&id, None).unwrap(),
+            "nothing of ours to remove"
+        );
+
+        // Frontmatter that does not parse (unclosed fence): left alone.
+        let broken = "---\nid: project-x\n\nBody without a closing fence\n";
+        let (lib, mut s) = lib_with("note-id-broken", &[("Note.md", broken)]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        assert!(!s.set_note_id(&id, None).unwrap());
+        let (_, now) = only_md(&lib);
+        assert_eq!(now, broken);
+    }
+
+    /// Left alone: a symlink (target untouched, link intact), a read-only
+    /// file, a duplicated `delu-id:` key; a block-scalar author `id:` is
+    /// never touched (ours is beside it, removal takes only ours).
+    #[test]
+    fn set_note_id_leaves_symlinks_readonly_and_duplicate_keys_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        // Block-scalar author id.
+        let folded = "---\nid: >\n  folded author value\n---\nBody\n";
+        let (lib, mut s) = lib_with("note-id-block", &[("Note.md", folded)]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        let (_, now) = only_md(&lib);
+        assert!(now.contains("id: >\n  folded author value\n"), "{now:?}");
+        assert!(
+            now.contains("delu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV"),
+            "{now:?}"
+        );
+        assert!(s.set_note_id(&id, None).unwrap());
+        assert_eq!(only_md(&lib).1, folded);
+
+        // Duplicate delu-id keys.
+        let dup = "---\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\nBody\n";
+        let (lib, mut s) = lib_with("note-id-dup", &[("Note.md", dup)]);
+        let id = id_of(&mut s, "Note.md");
+        assert!(
+            !s.set_note_id(&id, Some("01BX6F3KP00000000000000000"))
+                .unwrap()
+        );
+        assert!(!s.set_note_id(&id, None).unwrap());
+        assert_eq!(only_md(&lib).1, dup);
+
+        // Read-only file.
+        let (lib, mut s) = lib_with("note-id-ro", &[("Note.md", "Body\n")]);
+        let id = id_of(&mut s, "Note.md");
+        let (file, _) = only_md(&lib);
+        let path = lib.0.join(&file);
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        assert!(
+            !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        assert_eq!(only_md(&lib).1, "Body\n");
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+
+        // Symlink: target untouched, link intact.
+        let (lib, mut s) = lib_with("note-id-link", &[("Note.md", "Body\n")]);
+        let id = id_of(&mut s, "Note.md");
+        let (file, _) = only_md(&lib);
+        let path = lib.0.join(&file);
+        let target = lib.0.join("elsewhere.md");
+        std::fs::write(&target, "Target body\n").unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert!(
+            !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
+                .unwrap()
+        );
+        assert!(path.symlink_metadata().unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "Target body\n");
+    }
+
+    /// Own saves match the written stamp (no read needed to know), an
+    /// outside edit does not; the parsed cache holds each note's
+    /// `delu-id:` from its last parse.
+    #[test]
+    fn written_stamp_and_cached_note_id_track_saves_and_outside_edits() {
+        let (_lib, mut s) = lib_with(
+            "stamp-match",
+            &[(
+                "Note.md",
+                "---\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\nBody.\n",
+            )],
+        );
+        let id = id_of(&mut s, "Note.md");
+        s.list();
+        assert_eq!(
+            s.cached_note_id(&id),
+            Some(Some("01ARZ3NDEKTSV4RRFFQ69G5FAV".to_string()))
+        );
+        // Our own save (what an autosave does) matches the stamp.
+        s.load_for_edit(&id, false).unwrap();
+        let typed = crate::markdown::parse_file(
+            "---\ndelu-id: 01ARZ3NDEKTSV4RRFFQ69G5FAV\n---\nBody, typed by an autosave.\n",
+            "Note",
+            None,
+        );
+        s.save_editor(&id, &typed).unwrap();
+        assert!(s.written_stamp_matches(&id), "own save matches");
+        // An outside edit does not.
+        std::fs::write(s.path(&id), "Outside words, longer than before.\n").unwrap();
+        assert!(!s.written_stamp_matches(&id), "outside edit differs");
     }
 
     /// `My Post.md` with `title: My Post` (Obsidian, Hugo, Jekyll): a rename leaves the key.
@@ -14769,8 +15174,14 @@ mod tests {
             parsed: HashMap::new(),
             not_utf8: HashMap::new(),
             not_utf8_list: vec![],
+            reserved_ids: HashMap::new(),
+            settled_lens: HashMap::new(),
+            log_homes: HashMap::new(),
+            log_quotes: HashMap::new(),
+            evidence: HashMap::new(),
             not_utf8_due: false,
             checked: HashMap::new(),
+            written_stamp: std::cell::RefCell::new(HashMap::new()),
             inodes: Default::default(),
             inodes_due: Default::default(),
             writes: Default::default(),

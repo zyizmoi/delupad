@@ -753,6 +753,16 @@ fn trash_title_is_localized(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_second_press_on_the_model_field_closes_its_list(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    // A saved key, so the model menu exists in the row's detail (no model
+    // control before a key), and the row opened to show it: the person
+    // path to the trigger is look at the row, then press its model field.
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::Anthropic,
+            "sk-ant-test-0000",
+        );
+    });
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| p.reader.provider = crate::delu_settings::Provider::Anthropic,
@@ -760,6 +770,20 @@ fn a_second_press_on_the_model_field_closes_its_list(cx: &mut TestAppContext) {
         );
         w.open_settings(Page::Reader, cx)
     });
+    draw(cx, &ws, (1360., 900.));
+    // Seed the check answer so opening the menu fetches nothing live (a
+    // real fetch completing on the llm thread aborts the test scheduler).
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            crate::delu_settings::Provider::Anthropic,
+            crate::delu_settings::KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+    });
+    draw(cx, &ws, (1360., 900.));
+    let tile = cx.debug_bounds("Anthropic").expect("the Anthropic row");
+    cx.simulate_click(tile.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1360., 900.));
     second_press_closes_by(
         &ws,
         cx,

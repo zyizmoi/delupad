@@ -28,6 +28,11 @@ pub struct Workspace<V, C, I> {
     pub(crate) clock: C,
     pub(crate) ids: I,
     pub(crate) index: Index,
+    /// Ids minted by this workspace since it opened: a first annotation
+    /// on such a note records its home at once (the mint is this moment's,
+    /// even when an `ensure_note_id` for a check ran just before), while
+    /// an id the file already carried waits for the full-list plan.
+    pub(crate) session_minted: std::collections::HashSet<NoteId>,
 }
 
 /// True for Markdown files outside `.delu`, `.git` and `.obsidian`.
@@ -69,6 +74,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             clock,
             ids,
             index,
+            session_minted: std::collections::HashSet::new(),
         })
     }
 
@@ -92,9 +98,12 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         self.index.get(path).map(|e| &e.meta)
     }
 
-    /// The note with this frontmatter ID.
+    /// The note with this `delu-id:` (or an unfiled id minted this session
+    /// for a note whose frontmatter does not parse).
     pub fn note_by_id(&self, id: &NoteId) -> Option<&NoteMeta> {
-        self.notes().find(|n| n.id.as_ref() == Some(id))
+        self.notes()
+            .find(|n| n.id.as_ref() == Some(id))
+            .or_else(|| self.index.unfiled_path(id).and_then(|p| self.note(p)))
     }
 
     /// Note IDs held by more than one note (a file copied with its frontmatter), each with the
@@ -113,6 +122,40 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             .filter(|(_, paths)| paths.len() > 1)
             .map(|(id, paths)| (id.clone(), paths))
             .collect()
+    }
+
+    /// Sets or removes a note's `delu-id:` line (mirror-side, for repair
+    /// application) WITHOUT re-anchoring: an id line coming or going must
+    /// never write a log event or mark a card stale by itself. Returns
+    /// whether the text changed.
+    ///
+    /// # Errors
+    /// [`Error::NoSuchNote`] or a port failure.
+    pub async fn set_own_id_line(
+        &mut self,
+        path: &VaultPath,
+        id: Option<&NoteId>,
+    ) -> Result<bool, Error> {
+        let text = self
+            .text(path)
+            .map(str::to_owned)
+            .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
+        let new = match id {
+            Some(id) => delu_md::frontmatter_set(&text, "delu-id", id.as_str()),
+            // Mirror only: both keys go, so a stripped duplicate loser
+            // (legacy `id:` included) reads id-less here while its file
+            // keeps every line.
+            None => {
+                delu_md::frontmatter_remove(&delu_md::frontmatter_remove(&text, "delu-id"), "id")
+            }
+        };
+        if new == text {
+            return Ok(false);
+        }
+        self.vault.write(path, new.as_bytes()).await?;
+        self.index.insert(path, new.clone());
+        self.index.forget_unfiled_if_parses(path, &new);
+        Ok(true)
     }
 
     /// A note's current text, as last read or written.
@@ -228,6 +271,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         let new = utf8(path, new_bytes.to_vec())?;
         let before = self.index.remove(path).map(|e| (e.text, e.meta.id));
         self.index.insert(path, new.clone());
+        self.index.forget_unfiled_if_parses(path, &new);
         match before {
             Some((old, id)) if old != new => {
                 let result = self.reanchor(id, path, &old, &new).await;
@@ -244,6 +288,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
     /// Handles a note deleted outside Delu. Its annotation log stays in the vault.
     pub fn external_remove(&mut self, path: &VaultPath) {
         self.index.remove(path);
+        self.index.forget_unfiled(path);
     }
 
     /// Moves a note in the vault and the index. Annotations follow, because they are keyed

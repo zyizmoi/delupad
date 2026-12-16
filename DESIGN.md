@@ -54,7 +54,7 @@ Three rules carry the visual system ([design-notes §1](design/design-notes.md))
 **Rules for UI strings**
 
 - British spelling: *defence*, *colour*, *kerb*, *generalisation*, *metres*, *licence* (noun).
-- Sentence case everywhere: "Bring your own key", "When Delu reads", "Strongest opposing view". No title case, no all caps.
+- Sentence case everywhere: "Bring your own key", "When Delu checks", "Strongest opposing view". No title case, no all caps.
 - No full stop on labels, buttons and row titles. Full stops on sentences in help text.
 - State facts, not feelings: "read to ¶5 · 4 notes · 1 open point", "saved", "266 words".
 - Status is lower case and set in mono: "reader idle · reads again when you finish a paragraph", "edited 2 min ago".

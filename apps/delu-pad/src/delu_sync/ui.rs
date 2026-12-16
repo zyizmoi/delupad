@@ -130,7 +130,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         return;
     }
     let p = prefs::get();
-    let make = |hint: &str, text: &str, mono: bool, cx: &mut Context<Workspace>| {
+    let make = |hint: &str, text: &str, mono: bool, masked: bool, cx: &mut Context<Workspace>| {
         let (text, hint) = (text.to_owned(), hint.to_owned());
         cx.new(|cx| {
             let mut f = TextField::new(hint, cx);
@@ -138,26 +138,47 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             f.size = 12.5;
             f.line_height = 18.;
             f.placeholder_color = delu::color(Token::Ink3);
+            // Secrets draw as dots only (typing, paste, screen readers).
+            f.masked = masked;
             f.set_text(&text, cx);
             f
         })
     };
-    let remote = make("https://github.com/you/notes.git", &p.remote, true, cx);
-    let user = make("git", &p.user, true, cx);
+    let remote = make(
+        "https://github.com/you/notes.git",
+        &p.remote,
+        true,
+        false,
+        cx,
+    );
+    let user = make("git", &p.user, true, false, cx);
     let device = make(
         &crate::delu_sync::prefs::default_device(),
         &p.device,
         false,
+        false,
         cx,
     );
-    let token = make("Paste an access token", "", true, cx);
-    let delu_server_own = make("https://sync.example.com", &p.delu_server_own, true, cx);
-    let delu_secret = make("Creation secret", "", true, cx);
-    let delu_vault = make("Vault ID", "", true, cx);
-    let delu_pairing = make("Pairing ID", "", true, cx);
-    let delu_code = make("8 digits", "", true, cx);
-    let delu_recovery = make("Paste or type it with or without dashes", "", true, cx);
-    let delu_delete = make("Type DELETE to begin", "", true, cx);
+    let token = make("Paste an access token", "", true, true, cx);
+    let delu_server_own = make(
+        "https://sync.example.com",
+        &p.delu_server_own,
+        true,
+        false,
+        cx,
+    );
+    let delu_secret = make("Creation secret", "", true, true, cx);
+    let delu_vault = make("Vault ID", "", true, false, cx);
+    let delu_pairing = make("Pairing ID", "", true, true, cx);
+    let delu_code = make("8 digits", "", true, true, cx);
+    let delu_recovery = make(
+        "Paste or type it with or without dashes",
+        "",
+        true,
+        true,
+        cx,
+    );
+    let delu_delete = make("Type DELETE to begin", "", true, false, cx);
     let mut subs = Vec::new();
     subs.push(cx.subscribe(&remote, |w, f, ev: &TextFieldEvent, cx| {
         if matches!(ev, TextFieldEvent::Changed) {
@@ -648,30 +669,17 @@ impl Workspace {
     pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
         let on = prefs::get().meaning_search;
         let ink3 = delu::color(Token::Ink3);
-        let reader = crate::settings::prefs().reader;
-        let target = if reader.provider.is_remote() {
-            reader.provider.host().to_owned()
-        } else {
-            String::new()
-        };
-        let goes = |what: &str| {
-            if target.is_empty() {
-                format!("{what} Nothing is sent anywhere.")
-            } else {
-                format!("{what} Matched passages can go with a Delu read to {target}.")
-            }
-        };
+        let armed = self.sync.embed_armed;
+        let ready = matches!(self.sync.embed, EmbedPhase::Ready);
+        // The switch shows the truth, not just the saved wish: off until the
+        // person turns it on (the saved default is only a wish), on while the
+        // model loads or is ready.
+        let shown_on = on && (armed || !matches!(self.sync.embed, EmbedPhase::Off));
         let download_pct =
             super::embed::percent_of(self.sync.embed_received, self.sync.embed_total);
-        let status = on.then(|| match &self.sync.embed {
-            EmbedPhase::Off if self.sync.embed_armed => {
-                ("Downloading from huggingface.co\u{2026}".to_owned(), false)
-            }
-            EmbedPhase::Off => (
-                "Not downloaded yet. Turn on to download it (30 MB, once), then it runs on this device.".to_owned(),
-                false,
-            ),
-            EmbedPhase::Downloading => (
+        let status: Option<(String, bool)> = match &self.sync.embed {
+            EmbedPhase::Failed(e) => Some((super::embed::failed_copy(e), true)),
+            EmbedPhase::Downloading => Some((
                 match download_pct {
                     Some(p) if self.sync.embed_verifying => {
                         format!("Checking the model on this device\u{2026} {p}%")
@@ -680,41 +688,68 @@ impl Workspace {
                     None => "Downloading from huggingface.co\u{2026}".to_owned(),
                 },
                 false,
-            ),
-            EmbedPhase::Verifying => (
+            )),
+            EmbedPhase::Verifying => Some((
                 "Checking the model on this device\u{2026}".to_owned(),
                 false,
-            ),
-            EmbedPhase::Loading => ("Loading the model on this device\u{2026}".to_owned(), false),
-            EmbedPhase::Ready => (goes("Ready. Search runs on this device."), false),
-            EmbedPhase::Failed(e) => (super::embed::failed_copy(e), true),
-        });
-        div().flex().flex_col().gap(px(2.))
+            )),
+            EmbedPhase::Loading => {
+                Some(("Loading the model on this device\u{2026}".to_owned(), false))
+            }
+            EmbedPhase::Ready => None,
+            EmbedPhase::Off => (!ready).then(|| ("One 30 MB download.".to_owned(), false)),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
             .child(
-                div().flex().items_center().gap(px(10.)).min_h(px(30.)).text_size(px(13.))
-                    .child(div().flex().items_baseline().child("Earlier-note search").child(
-                        div().ml(px(8.)).text_size(px(12.)).text_color(ink3).child("finds contradictions in your library"),
-                    ))
-                    .child(div().ml_auto().child(
-                        crate::settings::switch("search-meaning", on).on_click(cx.listener(move |w, _, _, cx| {
-                            let cur = prefs::get().meaning_search;
-                            let arm_only = cur
-                                && matches!(w.sync.embed, EmbedPhase::Off)
-                                && !w.sync.embed_armed;
-                            w.sync_set_meaning_search(!cur || arm_only, cx)
-                        })),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .min_h(px(30.))
+                    .text_size(px(13.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_baseline()
+                            .child("Earlier-note search")
+                            .child(
+                                div()
+                                    .ml(px(8.))
+                                    .whitespace_normal()
+                                    .text_size(px(12.))
+                                    .text_color(ink3)
+                                    .child("Finds contradictions in your library."),
+                            ),
+                    )
+                    .child(div().ml_auto().flex_none().child(
+                        crate::settings::switch("search-meaning", shown_on).on_click(cx.listener(
+                            move |w, _, _, cx| {
+                                let cur = prefs::get().meaning_search;
+                                let arm_only = cur
+                                    && matches!(w.sync.embed, EmbedPhase::Off)
+                                    && !w.sync.embed_armed;
+                                w.sync_set_meaning_search(!cur || arm_only, cx)
+                            },
+                        )),
                     )),
             )
-            .child(div().whitespace_normal().text_size(px(12.)).text_color(ink3).child(match &status {
-                Some((t, _)) => t.clone(),
-                None => if target.is_empty() {
-                    "Downloads a 30 MB model from huggingface.co once, then runs on this device. Nothing is sent anywhere.".to_owned()
-                } else {
-                    format!("Downloads a 30 MB model from huggingface.co once, then runs on this device. When it finds an earlier passage, that passage can go with a Delu read to {target}.")
-                },
+            .children(status.clone().map(|(t, _)| {
+                div()
+                    .whitespace_normal()
+                    .text_size(px(12.))
+                    .text_color(ink3)
+                    .child(t)
             }))
             .when(status.as_ref().is_some_and(|s| s.1), |d| {
-                d.child(crate::settings::button("search-retry", "Try again").on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))))
+                d.child(
+                    crate::settings::button("search-retry", "Try again")
+                        .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))),
+                )
             })
             .into_any_element()
     }
