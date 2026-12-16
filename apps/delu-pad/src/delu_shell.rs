@@ -181,7 +181,7 @@ fn c(t: Token) -> Hsla {
 /// and the title is cut only after all of those. The right-hand controls never move.
 /// Widths are measured in the frames (a headless render of
 /// design/mockup-navigation.html, 4 Dec 2026), see the test below.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BarPlan {
     pub folder: bool,
     /// The Connections button: the graph glyph and the word "Connections", whole or not at all.
@@ -199,6 +199,10 @@ pub(crate) struct BarPlan {
     /// its upgrade from leftover room.
     pub palette_field: bool,
     pub palette_icon: bool,
+    /// The palette field's chosen width (0 in icon form): the field gives up
+    /// width down to its minimum before the New note label folds (owner,
+    /// follow-up B1), then grows back with leftover room.
+    pub palette_w: f32,
     /// The labelled New note button (pen + words) in the top bar: asked after the
     /// palette trigger's field and before the status words, so the words fold
     /// first and the label next, to the pen alone. The pen itself never leaves.
@@ -212,6 +216,9 @@ pub(crate) struct Extras {
     pub mic_label: f32,
     pub palette_field: f32,
     pub palette_icon: f32,
+    /// The palette field's minimum total width, gap included like
+    /// `palette_field` (0: no minimum; the field is asked whole, as before).
+    pub palette_min: f32,
     /// The labelled New note button's word and gap beyond its pen (the pen itself
     /// is in the fixed right side, never folded).
     pub new_label: f32,
@@ -390,14 +397,36 @@ fn bar_plan_for(
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
     }
-    // The fold order from here (owner): the status words fold first, then the
-    // labelled New note to its pen, then the palette field to its icon -- so the
-    // asks run field upgrade, then the label, then the words last. (Before the
-    // mic left the bar, its spend ahead of the words folded them for free and
-    // the icon always fit; with it gone the words took the icon's room instead.)
-    let palette_field = search_icon && take(&mut room, extras.palette_field - extras.palette_icon);
+    // The fold order from here (owner, B1): the status words fold first,
+    // then the palette field gives up width down to its minimum before the
+    // labelled New note folds to its pen, then the field to its icon -- so
+    // the asks run field-to-its-minimum, label, field growth back to full,
+    // then words last. Below the minimum the order is unchanged (the label
+    // ask runs, then the icon). With no minimum asked, the whole field is
+    // asked at the minimum's place, as before. (Before the mic left the
+    // bar, its spend ahead of the words folded them for free and the icon
+    // always fit; with it gone the words took the icon's room instead.)
+    let field_full = extras.palette_field;
+    let field_min = extras.palette_min.min(field_full);
+    let ask_min = if field_min > 0. {
+        field_min
+    } else {
+        field_full
+    };
+    let mut palette_w = 0.;
+    if search_icon && ask_min > 0. && take(&mut room, (ask_min - extras.palette_icon).max(0.)) {
+        palette_w = ask_min;
+    }
+    let palette_field = palette_w > 0.;
     let palette_icon = search_icon && !palette_field;
     let new_label = extras.new_label > 0. && take(&mut room, extras.new_label);
+    // The field grows back before the words are asked, so the folds run
+    // words, field width, label, icon (B1).
+    if palette_field && field_min > 0. && field_full > field_min {
+        let grow = room.min(field_full - field_min);
+        palette_w += grow;
+        room -= grow;
+    }
     // Zero-cost words (already charged as a fixed cost by the caller) show
     // even when the spends above took the room below nothing.
     let words = words_extra <= 0. || take(&mut room, words_extra);
@@ -410,6 +439,7 @@ fn bar_plan_for(
         mic_label,
         palette_field,
         palette_icon,
+        palette_w,
         new_label,
     }
 }
@@ -2487,6 +2517,9 @@ impl Workspace {
         if show_palette {
             extras.palette_field = (if touch { 200. } else { 216. }) + gap;
             extras.palette_icon = bh + gap;
+            // The field's minimum (B1): icon, padding and the start of the
+            // placeholder; it ellipsizes beyond that (min_w_0 in the trigger).
+            extras.palette_min = 120. + gap;
         }
         // The labelled New note's words beyond its pen (pen + gap + padding +
         // word, measured): asked after the palette field and before the status
@@ -2683,34 +2716,64 @@ impl Workspace {
                             .text_color(ink)
                             .child(line),
                     );
-                pop = pop.child(
-                    div().flex().justify_end().child(match action {
-                        Some(crate::delu_reader::state::StatusAction::OpenAiSettings) => {
+                // One button that does what it says (follow-up H1): Stop
+                // while a read runs, none on a read-only note.
+                let btn_row = match action {
+                    Some(crate::delu_reader::state::StatusAction::OpenAiSettings) => div()
+                        .flex()
+                        .justify_end()
+                        .child(
                             crate::design::Button::primary("reader-status-setup")
                                 .label("Set up")
                                 .on_click(cx.listener(move |w, _, window, cx| {
                                     w.reader.status_open = false;
                                     w.dismiss_soft_keyboard(window, cx);
                                     w.open_reader_settings(false, window, cx);
-                                }))
-                        }
-                        Some(crate::delu_reader::state::StatusAction::ReviewConsent) => {
+                                })),
+                        )
+                        .into_any_element(),
+                    Some(crate::delu_reader::state::StatusAction::ReviewConsent) => div()
+                        .flex()
+                        .justify_end()
+                        .child(
                             crate::design::Button::primary("reader-status-consent")
                                 .label("Review permission")
                                 .on_click(cx.listener(move |w, _, _, cx| {
                                     w.reader.status_open = false;
                                     crate::delu_consent::review(cx);
-                                }))
-                        }
-                        _ => crate::design::Button::primary("reader-status-check")
-                            .label("Check me")
-                            .on_click(cx.listener(move |w, _, window, cx| {
-                                w.reader.status_open = false;
-                                w.dismiss_soft_keyboard(window, cx);
-                                w.reader_check_me(cx);
-                            })),
-                    }),
-                );
+                                })),
+                        )
+                        .into_any_element(),
+                    Some(crate::delu_reader::state::StatusAction::Stop) => div()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            crate::design::Button::primary("reader-status-stop")
+                                .label("Stop")
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.reader.status_open = false;
+                                    w.dismiss_soft_keyboard(window, cx);
+                                    w.reader_stop_run();
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                    Some(_) => div()
+                        .flex()
+                        .justify_end()
+                        .child(
+                            crate::design::Button::primary("reader-status-check")
+                                .label("Check me")
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.reader.status_open = false;
+                                    w.dismiss_soft_keyboard(window, cx);
+                                    w.reader_check_me(cx);
+                                })),
+                        )
+                        .into_any_element(),
+                    None => div().into_any_element(),
+                };
+                pop = pop.child(btn_row);
                 let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
                 deferred(
                     anchored()
@@ -2731,7 +2794,10 @@ impl Workspace {
         // The palette trigger in the plan's form: field when the room allows, else the
         // search glyph at bar height. Absent beside the sidebar and on the phone bar.
         let palette_el: Option<AnyElement> = if plan.palette_field {
-            Some(crate::folder_page::header::palette_trigger(cx))
+            Some(crate::folder_page::header::palette_trigger(
+                cx,
+                plan.palette_w,
+            ))
         } else if plan.palette_icon {
             // Tab reachable like its field form (F5): the shared focus path's tab
             // stop and ring, reporting its bounds for the keys. It is the only
@@ -3604,6 +3670,7 @@ mod tests {
                 mic_label: false,
                 palette_field: false,
                 palette_icon: false,
+                palette_w: 0.,
                 new_label: false,
             }
         );
@@ -3628,6 +3695,7 @@ mod tests {
                 mic_label: false,
                 palette_field: false,
                 palette_icon: false,
+                palette_w: 0.,
                 new_label: false,
             }
         );
@@ -3653,6 +3721,7 @@ mod tests {
                 mic_label: false,
                 palette_field: false,
                 palette_icon: false,
+                palette_w: 0.,
                 new_label: false,
             }
         );
@@ -3686,6 +3755,7 @@ mod tests {
                 mic_label: false,
                 palette_field: false,
                 palette_icon: false,
+                palette_w: 0.,
                 new_label: false,
             }
         );
@@ -3704,45 +3774,67 @@ mod tests {
         // the measured widths of the folder and Links
         assert!((folder_w("Essays") - 76.).abs() < 6.);
         assert!((folder_w("Reading notes") - 119.).abs() < 6.);
-        assert!((links_w() - 76.).abs() < 6.);
+        assert!((links_w() - 120.).abs() < 6.);
     }
 
-    /// The owner's fold order (2026-12-15): the status words fold first, then
-    /// the labelled New note to its pen, then the palette field to its icon --
-    /// and the icon itself never leaves while the sidebar is closed: its width
-    /// is in the caller's fixed right side, so `room` here is already past it
-    /// and the icon shows at any room. The asks that remain run field upgrade
-    /// (188), label (110), words (90); each step's boundary is pinned below.
+    /// The owner's fold order (2026-12-15, width stage added by follow-up B1):
+    /// the status words fold first, then the palette field gives up width
+    /// down to its minimum (150 here) before the labelled New note folds to
+    /// its pen, then the field to its icon -- and the icon itself never
+    /// leaves while the sidebar is closed: its width is in the caller's
+    /// fixed right side, so `room` here is already past it and the icon
+    /// shows at any room. The asks run field-to-minimum (150-38=112 spend),
+    /// label (110), the field growing back to 226, then words (90); each
+    /// step's boundary is pinned below.
     #[test]
-    fn the_status_words_fold_first_then_new_note_then_the_search_field() {
+    fn the_status_words_fold_first_then_the_field_shrinks_then_new_note_then_the_icon() {
         use super::*;
         let links = links_w();
         let extras = Extras {
             palette_field: 226.,
             palette_icon: 38.,
+            palette_min: 150.,
             new_label: 110.,
             ..Default::default()
         };
         let words = 90.;
-        // room for Links and the whole field, but not the label: the pen alone stays
-        let p = bar_plan(links + 226., 0., 0., words, links, extras);
+        // Room for Links, the field at its minimum and the label, but not
+        // the words: the label stays (B1) and the field sits at its minimum.
+        let p = bar_plan(links + 112. + 110., 0., 0., words, links, extras);
         assert!(
-            p.links && p.palette_field && !p.new_label && !p.words,
+            p.links && p.palette_field && p.palette_w == 150. && p.new_label && !p.words,
             "{p:?}"
         );
         // each cumulative step, one pixel short and at the step
         let p = bar_plan(0., 0., 0., words, 0., extras);
         assert!(
-            p.palette_icon && !p.palette_field && !p.new_label && !p.words,
+            p.palette_icon && !p.palette_field && p.palette_w == 0. && !p.new_label && !p.words,
             "{p:?}"
         );
-        assert!(!bar_plan(187., 0., 0., words, 0., extras).palette_field);
-        assert!(bar_plan(188., 0., 0., words, 0., extras).palette_field);
-        assert!(!bar_plan(297., 0., 0., words, 0., extras).new_label);
-        let p = bar_plan(298., 0., 0., words, 0., extras);
-        assert!(p.new_label && !p.words, "{p:?}");
+        // Below the minimum the label ask still runs (old order): at 111 the
+        // field is the icon and the label fits.
+        let p = bar_plan(111., 0., 0., words, 0., extras);
+        assert!(p.palette_icon && p.new_label && !p.words, "{p:?}");
+        let p = bar_plan(112., 0., 0., words, 0., extras);
+        assert!(
+            p.palette_field && p.palette_w == 150. && !p.new_label,
+            "{p:?}"
+        );
+        assert!(!bar_plan(221., 0., 0., words, 0., extras).new_label);
+        let p = bar_plan(222., 0., 0., words, 0., extras);
+        assert!(p.new_label && !p.words && p.palette_w == 150., "{p:?}");
+        // The field grows back before the words are asked: at 311 it is
+        // already full, and the words wait for the full sum (388).
+        let p = bar_plan(311., 0., 0., words, 0., extras);
+        assert!(!p.words && p.palette_w == 226., "{p:?}");
         assert!(!bar_plan(387., 0., 0., words, 0., extras).words);
-        assert!(bar_plan(388., 0., 0., words, 0., extras).words);
+        let p = bar_plan(388., 0., 0., words, 0., extras);
+        assert!(p.words && p.palette_w == 226., "{p:?}");
+        assert_eq!(bar_plan(900., 0., 0., words, 0., extras).palette_w, 226.);
+        // below the minimum the old order stands: the field ask fails at its
+        // minimum, then label (110 > room), then words (90 <= room)
+        let p = bar_plan(100., 0., 0., words, 0., extras);
+        assert!(p.palette_icon && !p.new_label && p.words, "{p:?}");
         // the icon survives even when the folder and Links would eat everything else
         let p = bar_plan(0., 0., 1000., words, 500., extras);
         assert!(p.palette_icon && !p.folder && !p.links && !p.words, "{p:?}");

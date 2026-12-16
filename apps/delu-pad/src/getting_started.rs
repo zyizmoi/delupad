@@ -3587,6 +3587,7 @@ impl Workspace {
                             // the sample answers Fair point and Dismiss only.
                             .child(
                                 div()
+                                    .when(live, |d| d.debug_selector(|| "gs-sample-argue".into()))
                                     .h(px(if compact { 48. } else { 32. }))
                                     .flex()
                                     .items_center()
