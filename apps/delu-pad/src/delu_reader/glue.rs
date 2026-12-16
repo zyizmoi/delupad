@@ -2156,6 +2156,29 @@ impl Workspace {
                     .set_line_at(&key, Some(delu_reader::NO_KINDS_LINE.into()));
                 cx.notify();
             }
+            // A gone model: the press sends nothing, and the window shows
+            // again (the stopped popover with Change model), instead of a
+            // call that can never succeed.
+            Some(Err(e))
+                if matches!(
+                    &e,
+                    super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(
+                        delu_ai::LlmError::ModelGone { .. }
+                    ))
+                ) =>
+            {
+                if let super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(le)) = &e {
+                    let now = super::clock::now_ms();
+                    let plain = delu_reader::plain_llm_failure(le, now, super::env::tz_offset_ms());
+                    self.reader.stopped = Some(super::state::Stopped::from_failure(
+                        &plain,
+                        delu_reader::stopped_until_ms(le, now),
+                    ));
+                    self.reader.stopped_open = true;
+                    self.reader_persist_stopped(cx);
+                }
+                cx.notify();
+            }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried.
             // Every press that sends nothing says so on screen too, in every
             // width and long enough to read: lines alone were missed.

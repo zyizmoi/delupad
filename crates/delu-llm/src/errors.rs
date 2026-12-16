@@ -171,8 +171,49 @@ pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &
     matches!(provider, ProviderKind::OpenCode) && model_unavailable(e, model)
 }
 
-/// [`map`] with the refused-model signal kept typed: an OpenCode refusal becomes
-/// [`LlmError::ModelRefused`] instead of the generic auth error a 403 maps to.
+/// True when the provider answered that the model itself is gone (retired or
+/// withdrawn), from the status and body alone. What each provider really
+/// sends, from its documentation (quoted in the tests below):
+/// - OpenCode Zen/Go: HTTP 410, body "Model <id> has been deprecated. Use
+///   <successor>…" (observed on the live Zen API); 410 is its retired-model
+///   status, so on OpenCode kinds 410 alone decides.
+/// - OpenAI: HTTP 404 with `error.code` `model_not_found`.
+/// - Anthropic: HTTP 404 `not_found_error` ("The requested resource was
+///   not found"), the body naming the model.
+/// - Google: HTTP 404, "model is not found for API version …".
+/// - OpenRouter: HTTP 404, "No endpoints found for model …" (no
+///   primary-docs page quoted for the body wording; the
+///   status-plus-named-model rule covers it).
+///
+/// A bare 404/410 that never names a model (a proxy or path miss) does not
+/// qualify outside the OpenCode kinds.
+pub(crate) fn model_gone(e: &ProviderError, provider: &ProviderKind, model: &str) -> bool {
+    let ProviderError::ProviderResponse(r) = e else {
+        return false;
+    };
+    let status = r.status.map_or(0, |s| s.as_u16());
+    let body = r.body.to_lowercase();
+    if status == 410 {
+        let named = !model.is_empty() && body.contains(&model.to_lowercase());
+        let words = ["deprecat", "gone", "retired", "unavailable", "no longer"]
+            .iter()
+            .any(|w| body.contains(w));
+        return named
+            || words
+            || matches!(provider, ProviderKind::OpenCode | ProviderKind::OpenCodeGo);
+    }
+    // OpenRouter names no model in this phrase's own words beyond the id it
+    // follows; the named check in `model_unavailable` covers its 404.
+    if status == 404 && (body.contains("no endpoints found") || body.contains("model_not_found")) {
+        return true;
+    }
+    model_unavailable(e, model)
+}
+
+/// [`map`] with the refused/gone-model signals kept typed: an OpenCode
+/// refusal becomes [`LlmError::ModelRefused`], a retired model on any
+/// provider becomes [`LlmError::ModelGone`], instead of the generic errors
+/// those statuses map to.
 pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str) -> LlmError {
     // A 400 refusing the schema or the reasoning setting keeps its typed
     // retryable meaning ([`map`]): its body names the model too, but the
@@ -501,6 +542,92 @@ mod tests {
     /// Google documents 404 "model is not found for API version …".
     /// OpenRouter answers 404 "No endpoints found for model …" (no primary
     /// docs page quoted for the wording; status plus named model decides).
+    #[test]
+    fn a_gone_model_is_typed_per_provider_body() {
+        let m = "muse-ember-1.1-free";
+        // Zen/Go 410 naming the model and its successor.
+        assert_eq!(
+            map_model(
+                &resp(
+                    410,
+                    "Model muse-ember-1.1-free has been deprecated. Use muse-ember-1.1 instead.",
+                    None
+                ),
+                &ProviderKind::OpenCodeGo,
+                m
+            ),
+            LlmError::ModelGone {
+                model: m.into(),
+                provider: "OpenCode Go".into()
+            }
+        );
+        // OpenAI 404 model_not_found.
+        assert!(matches!(
+            map_model(
+                &resp(
+                    404,
+                    r#"{"error":{"code":"model_not_found","message":"model 'muse-ember-1.1-free' does not exist"}}"#,
+                    None
+                ),
+                &ProviderKind::OpenAi,
+                m
+            ),
+            LlmError::ModelGone { .. }
+        ));
+        // Anthropic 404 not_found_error naming the model.
+        assert!(matches!(
+            map_model(
+                &resp(
+                    404,
+                    r#"{"type":"error","error":{"type":"not_found_error","message":"model: muse-ember-1.1-free"}}"#,
+                    None
+                ),
+                &ProviderKind::Anthropic,
+                m
+            ),
+            LlmError::ModelGone { .. }
+        ));
+        // Google 404 "is not found for API version".
+        assert!(matches!(
+            map_model(
+                &resp(
+                    404,
+                    "models/muse-ember-1.1-free is not found for API version v1beta",
+                    None
+                ),
+                &ProviderKind::Google,
+                m
+            ),
+            LlmError::ModelGone { .. }
+        ));
+        // OpenRouter 404 "No endpoints found for model".
+        assert!(matches!(
+            map_model(
+                &resp(
+                    404,
+                    "No endpoints found for model muse-ember-1.1-free",
+                    None
+                ),
+                &ProviderKind::OpenRouter,
+                m
+            ),
+            LlmError::ModelGone { .. }
+        ));
+        // A bare 404 (a path miss) and a bare 410 naming nothing never qualify.
+        assert_eq!(
+            map_model(
+                &resp(404, "nothing at this path", None),
+                &ProviderKind::OpenAi,
+                m
+            ),
+            LlmError::ProviderRefused { status: 404 }
+        );
+        assert_eq!(
+            map_model(&resp(410, "no such route", None), &ProviderKind::OpenAi, m),
+            LlmError::ProviderRefused { status: 410 }
+        );
+    }
+
     #[test]
     fn transport_and_encode_errors_do_not_panic() {
         assert!(matches!(
