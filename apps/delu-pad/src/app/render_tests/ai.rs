@@ -16,17 +16,15 @@ use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
-/// The Delu state word is readable wherever the owner's one rule gives it
-/// room: reading, nothing new, failed and stopped all draw the word with real
-/// width once it appears, and it never goes away again as the bar grows.
-/// Below that the search field's own steps come first; the mark and the
-/// tooltip still carry the state.
+/// The Delu state word is readable wherever the comment count is (owner,
+/// 2026-12-16): from 700 px up, reading, waiting, failed and stopped all draw
+/// the word in the count's slot, and no width takes it away again.
 #[gpui::test]
-fn state_word_readable_when_the_bar_has_room(cx: &mut TestAppContext) {
+fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
     let text = "# A rather long note title for the top bar\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all.\n";
     let (ws, cx) = open_with_text(cx, text);
     {
-        for state in ["reading", "nothing", "failed", "stopped"] {
+        for state in ["reading", "waiting", "failed", "stopped"] {
             ws.update(cx, |w, cx| {
                 w.sidebar_open = false;
                 w.reader_sync_client(cx);
@@ -35,6 +33,7 @@ fn state_word_readable_when_the_bar_has_room(cx: &mut TestAppContext) {
                 w.reader.runs.remove(&key);
                 w.reader.stopped = None;
                 w.reader.nothing_until = 0;
+                w.reader.wake_at = None;
                 w.reader.failures.remove(&key);
                 w.reader.errors.remove(&key);
                 match state {
@@ -47,8 +46,8 @@ fn state_word_readable_when_the_bar_has_room(cx: &mut TestAppContext) {
                             },
                         );
                     }
-                    "nothing" => {
-                        w.reader.nothing_until = now + 60_000;
+                    "waiting" => {
+                        w.reader.wake_at = Some(now + 60_000);
                     }
                     "failed" => {
                         w.reader
@@ -65,7 +64,6 @@ fn state_word_readable_when_the_bar_has_room(cx: &mut TestAppContext) {
                 }
                 let _ = cx;
             });
-            let mut seen_at: Option<f32> = None;
             for width in (700..=1600).step_by(20) {
                 let width = width as f32;
                 draw(cx, &ws, (width, 900.));
@@ -77,26 +75,15 @@ fn state_word_readable_when_the_bar_has_room(cx: &mut TestAppContext) {
                     )
                 });
                 let bounds = cx.update(|window, _| window.debug_bounds("reader-state-word"));
-                let drawn = bounds.is_some_and(|b| b.size.width > px(20.));
-                if drawn && seen_at.is_none() {
-                    seen_at = Some(width);
-                }
                 assert!(
-                    seen_at.is_none() || drawn,
-                    "state {state}: the word went away at {width} after {}",
-                    seen_at.unwrap_or_default()
+                    bounds.is_some_and(|b| b.size.width > px(20.)),
+                    "width {width} state {state}: the word shares the count's slot"
                 );
-                if drawn {
-                    assert!(
-                        !word.is_empty() && bridge && has_path,
-                        "width {width} state {state}: word {word:?} bridge {bridge} path {has_path}"
-                    );
-                }
+                assert!(
+                    !word.is_empty() && bridge && has_path,
+                    "width {width} state {state}: word {word:?} bridge {bridge} path {has_path}"
+                );
             }
-            assert!(
-                seen_at.is_some_and(|at| at <= 1600.),
-                "state {state}: the word was never drawn up to 1600"
-            );
         }
     }
 }

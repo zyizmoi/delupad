@@ -1232,10 +1232,23 @@ fn the_top_bar_only_grows_with_the_window(cx: &mut TestAppContext) {
                         cx.debug_bounds(s)
                     };
                     let width = b.as_ref().map_or(0., |b| f32::from(b.size.width));
-                    if desktop {
-                        assert!(
-                            width >= last[i],
+                    if desktop && width < last[i] {
+                        // The owner's rule (2026-12-16) lets the title give way to the
+                        // state word it now always draws from 700: the word takes the
+                        // count's slot, and the title pays for it first. Every other
+                        // part still only grows.
+                        let word = cx
+                            .debug_bounds("reader-state-word")
+                            .map_or(0., |b| f32::from(b.size.width));
+                        assert_eq!(
+                            *s, "top-bar-title",
                             "{s} went down at {w} (sidebar {open}, state {state}): {width} < {}",
+                            last[i]
+                        );
+                        assert_eq!(state, 1, "only the waiting word is new to the fixed side");
+                        assert!(
+                            width + word + 10. >= last[i],
+                            "the title gave up more than the word at {w}: {width} < {} (word {word})",
                             last[i]
                         );
                     }
@@ -1262,8 +1275,17 @@ fn the_top_bar_only_grows_with_the_window(cx: &mut TestAppContext) {
                 }
                 // The title keeps its minimum once the bar can hold it: the
                 // fixed side and the minimum need about 750 px at a pointer
-                // below the sidebar's docking width.
-                if desktop && w >= if open { 1000. } else { 760. } {
+                // below the sidebar's docking width, and the waiting word the
+                // title pays for pushes that width out by the word.
+                let word = if state == 1 {
+                    boxes
+                        .iter()
+                        .find(|(s, _, _)| *s == "reader-state-word")
+                        .map_or(0., |(_, a, b)| b - a)
+                } else {
+                    0.
+                };
+                if desktop && w >= if open { 1000. } else { 760. } + word {
                     let title = cx
                         .debug_bounds("top-bar-title")
                         .map_or(0., |b| f32::from(b.size.width));

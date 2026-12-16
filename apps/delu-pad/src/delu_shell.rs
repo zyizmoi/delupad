@@ -202,8 +202,8 @@ pub(crate) struct BarRoom {
     pub width: f32,
     /// Everything that never folds, its paddings and one gap per control
     /// included: the leading cluster, the spacer, the palette's icon, the
-    /// status mark and counter, the Connections glyph, Check me, the New note
-    /// pen and More.
+    /// status mark, counter and state word, the Connections glyph, Check me,
+    /// the New note pen and More.
     pub fixed: f32,
     /// The least room the title keeps ([`TITLE_MIN`]).
     pub title_min: f32,
@@ -342,7 +342,15 @@ pub(crate) fn folder_w(name: &str) -> f32 {
 pub(crate) fn bar_plan(room: BarRoom) -> BarPlan {
     // Step 1 is the caller's subtraction: the never-folding side and the
     // title's minimum are out of `width` before this runs.
-    let mut left = room.width - room.fixed - room.title_min;
+    //
+    // The state word is not a step (owner, 2026-12-16): it takes the count's
+    // slot, so wherever the count is readable the word is drawn too, and its
+    // cost comes off before any step starts. A longer word than the count is
+    // paid by the title's growth first: the title's own cap gives way by the
+    // word's width, then the steps after it take the rest.
+    let title_natural = room.title - (room.title - room.title_min).max(0.).min(room.words);
+    let words = room.words > 0.;
+    let mut left = room.width - room.fixed - room.title_min - room.words;
     // Whether every step so far got all it can use: a short step shuts the
     // later ones, so a part can never appear before the step above it did.
     let mut open = true;
@@ -378,8 +386,7 @@ pub(crate) fn bar_plan(room: BarRoom) -> BarPlan {
             }
         }
     }
-    // 5: the status words, the mic's word and Connections'.
-    let words = step(&mut left, &mut open, room.words);
+    // 5: the mic's word and Connections'.
     let mic_label =
         room.mic_first && room.mic_label > 0. && step(&mut left, &mut open, room.mic_label);
     let links = room.links > 0. && step(&mut left, &mut open, room.links);
@@ -396,7 +403,7 @@ pub(crate) fn bar_plan(room: BarRoom) -> BarPlan {
         // The title grows only once the folder is settled, so a folder
         // appearing at a wider bar can never take room the title had.
         if room.folder <= 0. || folder >= cap {
-            let grow = (room.title - room.title_min).max(0.).min(left.max(0.));
+            let grow = (title_natural - room.title_min).max(0.).min(left.max(0.));
             title += grow;
         }
     }
@@ -2420,10 +2427,14 @@ impl Workspace {
         } else {
             0.
         };
-        // The words the last steps can ask for, measured at their own size.
+        // The state word shares the count's slot (owner, 2026-12-16): one of the
+        // two is drawn, so the word is always drawn from 700 px. Only a word
+        // longer than the slot asks for more, and that extra is paid by the
+        // title first (bar_plan). Under 700 the mark and tooltip carry it.
+        let word_shown = reader && pane_w >= 700. && !held && !bare.word.is_empty();
         let words_w = if reader {
             let size = if touch { 13.5 } else { 12.5 };
-            let extra = if held {
+            if held {
                 let n = self.reader.comment_count();
                 let counter = if n == 1 {
                     "1 comment".to_owned()
@@ -2435,23 +2446,18 @@ impl Workspace {
                 } else {
                     status.clone()
                 };
-                (bar_text_w(window, &full, size, FontWeight(600.))
+                // the 8 px gap before the held words
+                let extra = (bar_text_w(window, &full, size, FontWeight(600.))
                     - bar_text_w(window, &counter, size, FontWeight(600.)))
-                .max(0.)
-            } else if bare.word.is_empty() {
-                0.
+                .max(0.);
+                if extra > 0. { 8. + extra } else { 0. }
+            } else if word_shown {
+                // the slot after the mark and its 8 px gap is 64 px wide: a word
+                // beyond it is the only extra
+                (bar_text_w(window, &bare.word, size, FontWeight(600.)) - 64.).max(0.)
             } else {
-                let extra = if self.reader.comment_count() > 0 {
-                    format!("\u{b7} {}", bare.word)
-                } else if long_status {
-                    format!("Delu \u{b7} {}", bare.word)
-                } else {
-                    bare.word.clone()
-                };
-                bar_text_w(window, &extra, size, FontWeight(600.))
-            };
-            // the 8 px gap between the count and the word
-            if extra > 0. { 8. + extra } else { 0. }
+                0.
+            }
         } else {
             0.
         };
@@ -2553,9 +2559,9 @@ impl Workspace {
             plan.mic_label = true;
         }
         let mic_label = plan.mic_label;
-        let (show_folder, show_status) = (plan.folder > 0. && folder_can_show, plan.words || held);
-        // The count always stands beside the mark, state word or no: the fold
-        // drops the word, never the count, and the face is the last thing left.
+        let (show_folder, show_status) = (plan.folder > 0. && folder_can_show, word_shown || held);
+        // The count keeps the slot when no state word does: the word takes its
+        // place (owner, 2026-12-16), and the face is the last thing left.
         let counter = reader
             .then(|| self.reader.comment_count())
             .filter(|n| *n > 0);
@@ -2957,73 +2963,41 @@ impl Workspace {
                         .text_color(ink3)
                         .whitespace_nowrap()
                         .child(glyph(delu_mark, ink2))
-                        .children(counter.filter(|_| !self.reader.consent_held).map(|n| {
-                            div()
-                                .font_weight(FontWeight(600.))
-                                .text_color(ink2)
-                                .child(if n == 1 {
-                                    "1 comment".to_string()
-                                } else {
-                                    format!("{n} comments")
-                                })
-                        }))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .items_center()
-                                .min_w_0()
-                                // with cards the count carries the line ("9 comments · waiting");
-                                // the name shows only with no cards ("Delu · waiting")
-                                .children(
-                                    (long_status && show_status && counter.is_none() && !held)
-                                        .then(|| {
-                                            div()
-                                                .font_weight(FontWeight(600.))
-                                                .text_color(ink2)
-                                                .child("Delu")
-                                        }),
-                                )
-                                .children((show_status && (held || !bare.word.is_empty())).then(
-                                    || {
-                                        div()
-                                            .debug_selector(|| "reader-state-word".into())
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(8.))
-                                            .min_w_0()
-                                            .overflow_hidden()
-                                            .when(held, |d| {
-                                                d.debug_selector(|| "reader-held".into())
-                                            })
-                                            .children(
-                                                held.then(|| {
-                                                    crate::design::icon("lock", 12., ink3)
-                                                }),
-                                            )
-                                            // Even gaps around the dot: gap, dot, gap, word.
-                                            .children(
-                                                (if held {
-                                                    long_status
-                                                } else {
-                                                    counter.is_some() || long_status
-                                                })
-                                                .then(|| div().child("\u{b7}")),
-                                            )
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .overflow_hidden()
-                                                    .text_ellipsis()
-                                                    .child(if held {
-                                                        status.clone()
-                                                    } else {
-                                                        bare.word.clone()
-                                                    }),
-                                            )
-                                    },
-                                )),
+                        .children(
+                            counter
+                                .filter(|_| !self.reader.consent_held && !word_shown)
+                                .map(|n| {
+                                    div().font_weight(FontWeight(600.)).text_color(ink2).child(
+                                        if n == 1 {
+                                            "1 comment".to_string()
+                                        } else {
+                                            format!("{n} comments")
+                                        },
+                                    )
+                                }),
                         )
+                        .child(div().flex().gap(px(8.)).items_center().min_w_0().children(
+                            (show_status && (held || !bare.word.is_empty())).then(|| {
+                                div()
+                                    .debug_selector(|| "reader-state-word".into())
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.))
+                                    .min_w_0()
+                                    .overflow_hidden()
+                                    .when(held, |d| d.debug_selector(|| "reader-held".into()))
+                                    .children(held.then(|| crate::design::icon("lock", 12., ink3)))
+                                    // Even gaps around the dot: gap, dot, gap, word.
+                                    .children((held && long_status).then(|| div().child("\u{b7}")))
+                                    .child(div().min_w_0().overflow_hidden().text_ellipsis().child(
+                                        if held {
+                                            status.clone()
+                                        } else {
+                                            bare.word.clone()
+                                        },
+                                    ))
+                            }),
+                        ))
                         .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
                         .when(bare.word != "stopped", |d| {
                             d.cursor_pointer().on_click(
@@ -3589,7 +3563,6 @@ mod tests {
             field_min: 120.,
             field_full: 200.,
             field_icon: 20.,
-            words: 40.,
             links: 30.,
             ..Default::default()
         };
@@ -3618,21 +3591,47 @@ mod tests {
         assert!(p.palette_field && p.palette_w == 120., "{p:?}");
         // 4: it grows to 200 (80 more) before any word starts.
         let p = at(TITLE_MIN + 50. + 100. + 79.);
-        assert!(p.palette_w == 199. && !p.words && !p.links, "{p:?}");
+        assert!(p.palette_w == 199. && !p.links, "{p:?}");
         assert_eq!(at(TITLE_MIN + 50. + 100. + 80.).palette_w, 200.);
-        // 5: the status words (40), then the Connections word (30).
-        assert!(!at(TITLE_MIN + 50. + 100. + 80. + 39.).words);
-        let p = at(TITLE_MIN + 50. + 100. + 80. + 40.);
-        assert!(p.words && !p.links, "{p:?}");
-        let p = at(TITLE_MIN + 50. + 100. + 80. + 40. + 30.);
-        assert!(p.words && p.links, "{p:?}");
+        // 5: the Connections word (30).
+        assert!(!at(TITLE_MIN + 50. + 100. + 80. + 29.).links);
+        let p = at(TITLE_MIN + 50. + 100. + 80. + 30.);
+        assert!(p.links, "{p:?}");
         // 6: the folder takes the rest up to its cap, then the title grows.
-        assert_eq!(
-            at(TITLE_MIN + 50. + 100. + 80. + 40. + 30. + 99.).folder,
-            99.
-        );
-        let p = at(TITLE_MIN + 50. + 100. + 80. + 40. + 30. + 200.);
+        assert_eq!(at(TITLE_MIN + 50. + 100. + 80. + 30. + 99.).folder, 99.);
+        let p = at(TITLE_MIN + 50. + 100. + 80. + 30. + 200.);
         assert_eq!((p.folder, p.title), (100., 300.), "{p:?}");
+        // The state word is no step: it is drawn from the bar's first pixel, and a
+        // longer word is paid by the title's growth before the steps after it.
+        let worded = |width: f32, words: f32| {
+            bar_plan(BarRoom {
+                width,
+                words,
+                ..base
+            })
+        };
+        let p = worded(TITLE_MIN, 40.);
+        assert!(p.words && p.title == TITLE_MIN, "{p:?}");
+        let p = worded(TITLE_MIN + 50., 60.);
+        assert!(
+            p.words && !p.new_label,
+            "the word comes before the New note words: {p:?}"
+        );
+        let roomy = BarRoom {
+            width: 600.,
+            title_min: TITLE_MIN,
+            title: 300.,
+            ..Default::default()
+        };
+        assert_eq!(
+            bar_plan(BarRoom {
+                words: 60.,
+                ..roomy
+            })
+            .title,
+            240.
+        );
+        assert_eq!(bar_plan(roomy).title, 300.);
         // A bar narrower than its fixed side keeps the title's minimum too.
         let p = bar_plan(BarRoom {
             width: 100.,
@@ -3654,8 +3653,16 @@ mod tests {
         let titles = [title_need(32, false), title_need(120, false)];
         let folders = [0., folder_w("Essays"), folder_w(&"f".repeat(60))];
         let fields = [(0., 0., 0.), (120., 216., 28.)];
-        // idle, comments, waiting, both: the status word and the Connections word
-        let word_options = [(0., 0.), (60., 0.), (0., 90.), (60., 90.)];
+        // no word, the four state words at a plausible drawn width, and Connections
+        // beside them: the plan must only grow for each
+        let word_options = [
+            (0., 0.),
+            (34., 0.),
+            (42., 0.),
+            (44., 0.),
+            (60., 0.),
+            (44., 90.),
+        ];
         let new_words = 70.;
         for title in titles {
             for folder in folders {
