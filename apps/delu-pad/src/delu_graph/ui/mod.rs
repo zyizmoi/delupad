@@ -1384,6 +1384,10 @@ impl Workspace {
         if crate::design::focus::typing(window) {
             return false;
         }
+        // ↩ on a focused button is that button's, not the page's.
+        if key == "enter" && crate::design::focus::on_button(window) {
+            return false;
+        }
         if self.gx.loose_open
             && matches!(self.gx.mode, Mode::Graph | Mode::Table)
             && self.gx_loose_key(key, window, cx)

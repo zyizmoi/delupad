@@ -9,6 +9,7 @@ use gpui::{AnyElement, Bounds, Context, Pixels, anchored, canvas, deferred, px};
 
 use crate::app::{View, Workspace};
 use crate::delu_theme::{Token, color as c};
+use crate::design::focus::focusable;
 use crate::design::{MenuItem, MenuSeparator, Popover, menu_w};
 use crate::settings::Preferences;
 
@@ -64,8 +65,9 @@ impl Workspace {
     /// The bar's "more" button, `size` square.
     pub(crate) fn gx_more_button(&self, size: f32, cx: &mut Context<Self>) -> AnyElement {
         let rec = self.gx.more.bounds.clone();
-        icon_btn("gx-more", "dots")
+        let button = icon_btn("gx-more", "dots")
             .debug_selector(|| "gx-more".into())
+            .aria_label("Graph options")
             .relative()
             .flex_none()
             .size(px(size))
@@ -74,7 +76,9 @@ impl Workspace {
                 canvas(move |b, _, _| rec.set(Some(b)), |_, _, _, _| {})
                     .absolute()
                     .inset_0(),
-            )
+            );
+        // In the tab order; the menu gives the focus back here when it closes.
+        focusable(button, 6.)
             .on_click(cx.listener(|w, _, _, cx| {
                 w.gx.more.open = !w.gx.more.open;
                 cx.notify();

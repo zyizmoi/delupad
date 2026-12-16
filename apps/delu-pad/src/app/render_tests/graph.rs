@@ -5287,3 +5287,105 @@ fn a_graph_open_carries_the_title(cx: &mut TestAppContext) {
     assert_eq!(travelling(&ws, cx), None, "the travel ended at landing");
     unfreeze();
 }
+
+/// Tab until the ring is round `id`: the control is in the tab order.
+fn tab_to(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: &'static str) {
+    for _ in 0..60 {
+        cx.simulate_keystrokes("tab");
+        draw(cx, ws, (1440., 900.));
+        let control = cx.debug_bounds(id).expect("drawn");
+        if cx
+            .debug_bounds("focus-ring")
+            .is_some_and(|ring| ring.center() == control.center())
+        {
+            return;
+        }
+    }
+    panic!("Tab never reached {id}");
+}
+
+/// A focused control is clicked on the key's release, which the test keyboard doesn't send.
+fn activate(cx: &mut VisualTestContext, ws: &Entity<Workspace>, key: &'static str) {
+    cx.simulate_keystrokes(key);
+    let keystroke = gpui::Keystroke::parse(key).expect("parses");
+    cx.update(|window, cx| {
+        use gpui::InputEvent as _;
+        window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+    draw(cx, ws, (1440., 900.));
+    draw(cx, ws, (1440., 900.));
+}
+
+/// H3: the keyboard opens the Graph's menu and gets its button back when the menu closes.
+#[gpui::test]
+fn the_keyboard_opens_the_graph_menu_and_returns(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    tab_to(cx, &ws, "gx-more");
+    activate(cx, &ws, "enter");
+    assert!(cx.debug_bounds("gx-more-count").is_some(), "Enter opens it");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("gx-more-count").is_none(), "Esc shuts it");
+    assert!(ws.read_with(cx, |w, _| w.view == View::Graph), "only it");
+    let button = cx.debug_bounds("gx-more").expect("drawn");
+    assert_eq!(
+        cx.debug_bounds("focus-ring").map(|r| r.center()),
+        Some(button.center()),
+        "the focus is back on the button"
+    );
+}
+
+/// H3: "Check the whole library" is reached and pressed by keyboard.
+#[gpui::test]
+fn the_keyboard_presses_check_the_whole_library(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    super::ai_page::connect(&ws, cx);
+    ws.update(cx, |w, cx| {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> =
+            std::sync::Arc::new(delu_ai::MockLlm::new());
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        // Held for the person's consent, so the press asks for it: the proof it arrived.
+        w.graph_push_llm(
+            crate::delu_graph::LlmHandle {
+                client: delu_reader::SharedLlm::new(client),
+                model: delu_ai::ModelRef {
+                    provider: delu_ai::ProviderKind::Anthropic,
+                    model: "mock".into(),
+                },
+                test_double: true,
+                refusal: None,
+                disclosure_held: true,
+                builtin_key: false,
+            },
+            cx,
+        );
+        w.gx_open(Mode::Tensions, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    let asked = std::rc::Rc::new(std::cell::Cell::new(false));
+    let seen = asked.clone();
+    let graph = ws.read_with(cx, |w, _| w.graph.clone());
+    let _sub = cx.update(|_, app| {
+        app.subscribe(
+            &graph,
+            move |_, event: &crate::delu_graph::model::GraphEvent, _| {
+                if matches!(event, crate::delu_graph::model::GraphEvent::Consent(_)) {
+                    seen.set(true);
+                }
+            },
+        )
+    });
+    tab_to(cx, &ws, "gx-pass");
+    assert!(!asked.get(), "Tab alone sends nothing");
+    activate(cx, &ws, "enter");
+    assert!(asked.get(), "Enter presses it");
+}
