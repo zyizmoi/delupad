@@ -2314,6 +2314,10 @@ impl Workspace {
         // the worried mark while the status says that something Delu tried went wrong
         let bare = self.reader.bar_status(cx, cx.entity_id());
         let delu_mark = crate::delu_face::mark(bare.worried);
+        // Pointing at the Delu mark says what is in use; nothing shows
+        // beside Check me at rest.
+        let header_sentence =
+            crate::delu_settings::in_use_sentence(cx, &crate::settings::prefs().reader);
         let status = if touch && !long_status {
             status
                 .split_once(" \u{b7} ")
@@ -2324,7 +2328,7 @@ impl Workspace {
         };
         // The hold is a state of the app, not a status line: the bar says it in the design's words
         // whatever the reader's status, and never folds it away (privacy-ux §3.3, QA 50 P2-1).
-        // "Delu · held until you choose" on the desktop bar, the lock and "held" on the tablet's.
+        // "Delu · needs your permission" on the desktop bar, the lock and "permission" on the tablet's.
         let held = self.reader.consent_held && reader;
         let held_short = matches!(
             env.layout,
@@ -2332,9 +2336,9 @@ impl Workspace {
         );
         let status = if held {
             if held_short {
-                "held".to_owned()
+                "permission".to_owned()
             } else {
-                "held until you choose".to_owned()
+                "needs your permission".to_owned()
             }
         } else {
             status
@@ -2887,7 +2891,17 @@ impl Workspace {
                         .text_size(px(if touch { 13.5 } else { 12.5 }))
                         .text_color(ink3)
                         .whitespace_nowrap()
-                        .child(glyph(delu_mark, ink2))
+                        .child(match &header_sentence {
+                            Some(s) => div()
+                                .id("reader-mark-tip")
+                                .debug_selector(|| "reader-mark-tip".into())
+                                .flex_none()
+                                .aria_label(SharedString::from(s.clone()))
+                                .tip(s.as_str(), None)
+                                .child(glyph(delu_mark, ink2))
+                                .into_any_element(),
+                            None => glyph(delu_mark, ink2).into_any_element(),
+                        })
                         .children(counter.filter(|_| !self.reader.consent_held).map(|n| {
                             div()
                                 .font_weight(FontWeight(600.))
