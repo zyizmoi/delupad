@@ -53,6 +53,7 @@ mod postprocess;
 mod prompt;
 mod provider;
 mod schema;
+mod stop;
 mod text;
 mod tiers;
 mod usage;

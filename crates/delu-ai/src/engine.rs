@@ -14,6 +14,7 @@ use crate::gate::{
 use crate::ids::{BlockId, NoteId};
 use crate::prompt::BlockText;
 use crate::schema::{Confidence, Kind, Severity};
+use crate::stop::{Stop, StopSubject};
 use crate::text::{has_alphanumeric, words_changed};
 
 const SETTLE_MS: u64 = 20_000;
@@ -62,17 +63,14 @@ pub struct ReaderSettings {
     pub disabled_kinds: Vec<Kind>,
     /// Lowest confidence shown from automatic runs.
     pub min_confidence_auto: Confidence,
-    /// Automatic calls stay stopped until this instant (after a quota,
-    /// plan, rate-limit, auth or model-gone failure). Carried in settings
-    /// so a rebuilt engine (note reopened) keeps the wait instead of
-    /// resending at once. Manual presses are never blocked by it (except
-    /// separately for a gone model, in the session).
-    pub stopped_until_ms: u64,
-    /// Models the provider no longer offers (learned from a ModelGone
-    /// answer, remembered by the host across sessions). Nothing is sent
-    /// to one of these, automatic or manual, until another model is
-    /// picked: the session refuses before any plan is built.
-    pub gone_models: Vec<crate::ModelRef>,
+    /// Stops raised by failures, kept as facts about what was asked
+    /// (provider, model, key fingerprint, reason, end). Whether one holds
+    /// is worked out when a call would go out, against what it would use
+    /// now: changing the model, key or provider ends it by itself. Carried
+    /// in settings so a rebuilt engine keeps what is still true. Manual
+    /// presses are not blocked by a timed stop (a gone model is refused
+    /// separately, in the session).
+    pub stops: Vec<crate::Stop>,
     /// Also read on an explicit save (the host calls
     /// [`ReaderEngine::on_save_request`] after a save lands). Additive to `mode`: it fires
     /// in every mode, under the same automatic gates and eligibility rule as a settled run.
@@ -91,8 +89,7 @@ impl Default for ReaderSettings {
             on_battery_manual_only: true,
             enabled_kinds: Kind::ALL.to_vec(),
             disabled_kinds: Vec::new(),
-            stopped_until_ms: 0,
-            gone_models: Vec::new(),
+            stops: Vec::new(),
             min_confidence_auto: Confidence::Medium,
             on_save: false,
         }
@@ -273,10 +270,9 @@ pub struct ReaderEngine {
     /// Blocks the gate skipped, valid until their text changes. Not the review ledger: a skip
     /// never hides a block from a manual or later run.
     gate_skipped: BTreeMap<BlockId, (u64, GateReason)>,
-    /// Automatic calls stopped until this instant (see
-    /// [`ReaderSettings::stopped_until_ms`]); seeded from settings and
-    /// raised by [`ReaderEngine::stop_until`] on failures.
-    stopped_until_ms: u64,
+    /// What a call would use now, matched against the stops in settings
+    /// (see [`Stop::holds`]). Set by the host when the choice changes.
+    subject: StopSubject,
 }
 
 impl fmt::Debug for ReaderEngine {
@@ -347,11 +343,10 @@ fn slice_baseline(old_text: &str, baseline: &str, start: usize, end: usize) -> S
 impl ReaderEngine {
     /// Creates an engine for one note.
     pub fn new(note_id: NoteId, settings: ReaderSettings) -> Self {
-        let stopped_until_ms = settings.stopped_until_ms;
         Self {
             note_id,
             settings,
-            stopped_until_ms,
+            subject: StopSubject::default(),
             blocks: BTreeMap::new(),
             reviewed_hashes: BTreeSet::new(),
             reviewed_hash_order: VecDeque::new(),
@@ -367,22 +362,45 @@ impl ReaderEngine {
         }
     }
 
-    /// Stops automatic calls until the instant (a failure's reset, or far
-    /// future for a gone model). Never moves the stop earlier.
-    pub fn stop_until(&mut self, until_ms: u64) {
-        self.stopped_until_ms = self.stopped_until_ms.max(until_ms);
+    /// What the next call would use, for matching stops. The host sets it
+    /// from the provider, model and credential fingerprint in use.
+    pub fn set_subject(&mut self, subject: &StopSubject) {
+        if self.subject != *subject {
+            self.subject.clone_from(subject);
+        }
     }
 
-    /// Sets the stop instant outright (settings applied on rebuild carry
-    /// the host's persisted wait, or 0 once it has been cleared).
-    pub fn set_stopped_until(&mut self, until_ms: u64) {
-        self.stopped_until_ms = until_ms;
+    /// Replaces the stop records (the host keeps the one list and pushes it
+    /// here; kept only when it differs).
+    pub fn set_stops(&mut self, stops: &[Stop]) {
+        if self.settings.stops != stops {
+            self.settings.stops.clear();
+            self.settings.stops.extend_from_slice(stops);
+        }
     }
 
-    /// When automatic calls may resume (0 when not stopped).
-    #[must_use]
-    pub fn stopped_until_ms(&self) -> u64 {
-        self.stopped_until_ms
+    /// Records a stop: one per subject and reason, a newer failure
+    /// replacing the older record.
+    pub fn raise_stop(&mut self, stop: Stop) {
+        self.settings.stops.retain(|s| {
+            !(s.provider == stop.provider
+                && s.model == stop.model
+                && s.key == stop.key
+                && s.reason == stop.reason)
+        });
+        self.settings.stops.push(stop);
+    }
+
+    /// The stop that holds for the current subject at `now_ms`, if any.
+    fn active_stop(&self, now_ms: u64) -> Option<&Stop> {
+        self.settings
+            .stops
+            .iter()
+            .filter(|s| s.holds(now_ms, &self.subject))
+            .min_by_key(|s| match s.end_from(now_ms) {
+                None => (0, 0),
+                Some(end) => (1, end),
+            })
     }
 
     /// Replaces the gate (the default is [`HeuristicGate`]). Earlier skips are forgotten.
@@ -510,7 +528,6 @@ impl ReaderEngine {
 
     /// Replaces the settings.
     pub fn set_settings(&mut self, settings: ReaderSettings) {
-        self.stopped_until_ms = settings.stopped_until_ms.max(self.stopped_until_ms);
         self.settings = settings;
     }
 
@@ -778,10 +795,10 @@ impl ReaderEngine {
     }
 
     fn gates_open_inner(&self, now_ms: u64, env: EnvState, manual_mode_blocks: bool) -> bool {
-        // A failure stop outranks every other gate, reopening included:
-        // automatic calls wait it out here, in this engine and in any
-        // rebuilt one seeded from settings.
-        if now_ms < self.stopped_until_ms {
+        // A stop that still holds for what a call would use outranks every
+        // other gate, reopening included. Worked out here, at this moment:
+        // a changed model, key or provider simply stops matching.
+        if self.active_stop(now_ms).is_some() {
             return false;
         }
         let s = &self.settings;
@@ -1021,6 +1038,12 @@ impl ReaderEngine {
         if self.in_flight.is_some() {
             return None;
         }
+        // A stop decides first: a gone model never wakes again, and a timed
+        // stop wakes when it ends (never before), on top of the usual due time.
+        let stop_end = match self.active_stop(now_ms) {
+            None => None,
+            Some(s) => Some(s.end_from(now_ms)?),
+        };
         let due = match self.settings.mode {
             Mode::Manual => return None,
             Mode::AfterParagraph => self
@@ -1043,6 +1066,9 @@ impl ReaderEngine {
             }
         };
         let mut at = due.max(now_ms);
+        if let Some(end) = stop_end {
+            at = at.max(end);
+        }
         if let Some(&last) = self.run_starts.last() {
             at = at.max(last.saturating_add(self.settings.cooldown_ms));
         }
