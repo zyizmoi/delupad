@@ -1727,13 +1727,24 @@ pub(crate) fn seed_test_key_check(cx: &mut App, p: Provider, check: KeyCheck) {
     if accepted && (pending || nothing_connected_in_use(cx, &crate::settings::prefs().reader)) {
         let prefs = crate::settings::prefs().reader;
         if prefs.provider != p {
-            let prev = prefs.provider;
+            let prev_pending = cx.global::<ReaderUi>().pending_activate.clone();
             let mut next = crate::settings::prefs();
             next.reader.pick_provider(p);
             crate::settings::set_prefs_for_test(next);
             let ui = cx.global_mut::<ReaderUi>();
             ui.switch_gen += 1;
-            ui.switch_undo = Some((ui.switch_gen, prev));
+            ui.switch_undo = Some(SwitchUndo {
+                generation: ui.switch_gen,
+                provider: p,
+                prev_provider: prefs.provider,
+                prev_model: prefs.model.clone(),
+                prev_picks: prefs.model_picks.clone(),
+                prev_consent_once: prefs.consent_once,
+                prev_consent_declined: prefs.consent_declined,
+                prev_consent_version: prefs.consent_version,
+                prev_pending,
+                toast_title: String::new().into(),
+            });
             ui.focus_sentence = true;
         }
     }
@@ -2305,9 +2316,13 @@ pub(crate) fn missing_pick_line(
     })
 }
 
-/// The model a provider's row, the sentence and the header hint show: its
-/// remembered pick when it has one (missing picks stay, flagged), else the
-/// first model its picker list offers. Returns (model id, missing).
+/// The one model name the sentence, the row and the Model box show, and
+/// the model the run really sends: for every provider except the two
+/// tier-mapped OpenCode rows it is exactly [`choice_model`]'s answer over
+/// the effective list (a missing saved pick stays, flagged, and the run
+/// refuses it at client build, so nothing is sent under a gone model).
+/// The OpenCode rows keep their display default: the tier map, not one
+/// model, decides what runs there. Returns (model id, missing).
 #[must_use]
 pub(crate) fn shown_model(cx: &App, prefs: &ReaderPrefs, p: Provider) -> (String, bool) {
     let saved = prefs.remembered_model(p).to_owned();
@@ -2315,11 +2330,14 @@ pub(crate) fn shown_model(cx: &App, prefs: &ReaderPrefs, p: Provider) -> (String
     if pick_missing(p, &saved, live.as_deref()) {
         return (saved, true);
     }
-    if !saved.is_empty() {
-        return (saved, false);
-    }
     let list = p.effective_models(live.as_deref(), &saved);
-    (list.first().cloned().unwrap_or_default(), false)
+    if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
+        if !saved.is_empty() {
+            return (saved, false);
+        }
+        return (list.first().cloned().unwrap_or_default(), false);
+    }
+    (choice_model(p, &saved, &list, false), false)
 }
 
 /// connected. Nothing downstream then renders its detail, probes for it, or
@@ -2526,19 +2544,17 @@ pub(crate) fn local_status_line(
         (Some(f), _) => {
             let label = local_server_label(f.kind);
             let line = if f.kind == delu_llm::LocalServerKind::Custom {
-                "That app has no models yet. Add one there, then look again.".into()
+                "That app has no models yet. Add one there.".into()
             } else {
-                format!("{label} has no models yet. Add one in {label}, then look again.")
+                format!("{label} has no models yet. Add one in {label}.")
             };
             (line, false)
         }
         (None, LocalProbe::Probing) => ("Looking for Ollama or LM Studio\u{2026}".into(), false),
         (None, _) => {
             let line = match prefs.local_kind {
-                LocalKind::LmStudio => {
-                    "Open LM Studio and turn on its local server, then look again."
-                }
-                _ => "Open Ollama or LM Studio, then look again.",
+                LocalKind::LmStudio => "Open LM Studio and turn on its local server.",
+                _ => "Open Ollama or LM Studio.",
             };
             (line.into(), false)
         }
@@ -2568,7 +2584,7 @@ pub(crate) fn unreadable_line(local: bool) -> &'static str {
     if local {
         "Delu couldn't read this model's answer. Try a larger model."
     } else {
-        "Delu couldn't read the answer. Try again."
+        "Delu couldn't read the answer."
     }
 }
 
@@ -2970,6 +2986,26 @@ fn notify_press_dropped(dropped: PressRecheck, cx: &mut Context<Workspace>) {
     });
 }
 
+/// What one switch changed, exactly as it was before it: Undo restores
+/// all of it (provider, model picks, consent answers, pending marks)
+/// and never opens the consent sheet. The toast's title rides along so
+/// a later switch or the removal of the switched-to key can take the
+/// offer away where it stands (review H3).
+#[derive(Clone)]
+pub(crate) struct SwitchUndo {
+    generation: u64,
+    /// The provider the switch moved to.
+    provider: Provider,
+    prev_provider: Provider,
+    prev_model: String,
+    prev_picks: Vec<(String, String)>,
+    prev_consent_once: bool,
+    prev_consent_declined: bool,
+    prev_consent_version: u8,
+    prev_pending: std::collections::HashSet<Provider>,
+    toast_title: SharedString,
+}
+
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
 pub(crate) struct ReaderUi {
     /// The provider row being looked at (its detail is shown); `None` looks
@@ -2986,13 +3022,13 @@ pub(crate) struct ReaderUi {
     /// and consent all use it, whatever row is looked at or comes into use
     /// while the field is open.
     pub(crate) key_provider: Option<Provider>,
-    secrets: Secrets,
+    pub(crate) secrets: Secrets,
     pub(crate) field: Entity<TextField>,
     pub(crate) editing: bool,
     /// The last automatic check per provider, with the generation that owns it:
     /// a slower earlier check never overwrites a newer key's answer.
     pub(crate) key_checks: std::collections::HashMap<Provider, KeyCheck>,
-    check_gens: std::collections::HashMap<Provider, u64>,
+    pub(crate) check_gens: std::collections::HashMap<Provider, u64>,
     /// On a refused check, the provider whose key this looks like by prefix
     /// (set by the check path only; the key itself never reaches a view).
     wrong_service: std::collections::HashMap<Provider, Provider>,
@@ -3039,12 +3075,12 @@ pub(crate) struct ReaderUi {
     /// "Connect and use" (or a save while nothing connected is in use)
     /// switches to them when their check answers Works; a refused key
     /// changes nothing in use. Cleared when the check lands.
-    pending_activate: std::collections::HashSet<Provider>,
-    /// The last switch's undo: (generation, provider in use before it).
-    /// The toast's Undo carries the generation, so a newer switch
-    /// replaces the offer instead of undoing past it.
-    switch_undo: Option<(u64, Provider)>,
-    switch_gen: u64,
+    pub(crate) pending_activate: std::collections::HashSet<Provider>,
+    /// The last switch's undo snapshot. The toast's Undo carries the
+    /// generation, so a newer switch replaces the offer instead of
+    /// undoing past it.
+    pub(crate) switch_undo: Option<SwitchUndo>,
+    pub(crate) switch_gen: u64,
     /// A switch landed off-screen (a check answer, a probe): the next
     /// Settings render puts focus on the sentence.
     focus_sentence: bool,
@@ -3121,6 +3157,19 @@ fn td() -> bool {
 
 fn ink(t: Token) -> Hsla {
     delu::color(t)
+}
+
+/// A key from the clipboard, cleaned exactly as a paste into the field
+/// is (`sanitize_paste_token`, review L5): surrounding quotes and breaks
+/// cut away, anything with whitespace or controls inside refused. The
+/// `Err` is the plain sentence the detail shows instead.
+fn clipboard_key(cx: &App) -> Result<String, &'static str> {
+    match cx.read_from_clipboard().and_then(|i| i.text()) {
+        Some(raw) if !raw.trim().is_empty() => {
+            crate::input::sanitize_paste_token(&raw).ok_or("That doesn't look like a key")
+        }
+        _ => Err("The clipboard holds no key"),
+    }
 }
 
 pub(crate) fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
@@ -3449,7 +3498,9 @@ impl Workspace {
         ui.account = None;
         ui.signin_error = None;
         ui.key_checks.remove(&Provider::ChatGpt);
-        ui.check_gens.remove(&Provider::ChatGpt);
+        // The generation only ever rises: removing it would let a stale
+        // in-flight answer match the next check's generation (review H1).
+        *ui.check_gens.entry(Provider::ChatGpt).or_insert(0) += 1;
         ui.pending_activate.remove(&Provider::ChatGpt);
         // Signing out of the provider in use leaves nothing in use.
         if crate::settings::prefs().reader.provider == Provider::ChatGpt {
@@ -3795,7 +3846,6 @@ fn provider_tile_copy(
     missing: bool,
     check: Option<&KeyCheck>,
 ) -> (String, RowRight) {
-    let first = q.models().first().copied().unwrap_or("");
     // A failed check must not look connected: only a Works answer (or no
     // check yet, for a key saved before this session) earns the
     // Connected sub. A refused key reads "Key refused" instead.
@@ -3812,7 +3862,7 @@ fn provider_tile_copy(
         )
     ) && !builtin::present(q);
     let refused = matches!(check, Some(KeyCheck::Refused)) && !builtin::present(q);
-    let shown_label = q.label_for(if shown.is_empty() { first } else { shown });
+    let shown_label = q.label_for(shown);
     let connected = |label: &str| -> String {
         if label.is_empty() {
             "Saved key".to_owned()
@@ -4499,13 +4549,13 @@ impl Workspace {
                 .child(
                     div()
                         .debug_selector({
-                            let t = format!("{sname} isn't running. Open it, then look again.");
+                            let t = format!("{sname} isn't running. Open it.");
                             let t2 = t.clone();
                             move || t2
                         })
                         .font_weight(FontWeight(650.))
                         .text_color(ink(Token::Ink))
-                        .child(format!("{sname} isn't running. Open it, then look again.")),
+                        .child(format!("{sname} isn't running. Open it.")),
                 )
                 .child(look_again)
                 .into_any_element(),
@@ -5731,11 +5781,7 @@ impl Workspace {
         } else if store_failed {
             // One plain sentence for the one button below: the save did
             // not land (nothing about keeping is claimed beyond that).
-            (
-                Some("This key was not saved. Try again.".into()),
-                false,
-                true,
-            )
+            (Some("This key was not saved.".into()), false, true)
         } else {
             match &check {
                 Some(KeyCheck::Checking) => (
@@ -5754,7 +5800,7 @@ impl Workspace {
                     false,
                 ),
                 Some(KeyCheck::Unconfirmed) => (
-                    Some("Saved, but Delupad could not confirm this key. Try again.".into()),
+                    Some("Saved, but Delupad could not confirm this key.".into()),
                     false,
                     true,
                 ),
@@ -5845,8 +5891,11 @@ impl Workspace {
                         d.child(button("reader-check-retry", "Try again", 34.).on_click(
                             cx.listener(move |w, _, _, cx| {
                                 if store_failed {
-                                    // The store refused the key itself: try
-                                    // the save again from the field's dots.
+                                    // The store refused the save itself: try
+                                    // again from the field's text. An empty
+                                    // field means the failure was a remove
+                                    // (a successful save clears the field),
+                                    // so retry removes (review L2).
                                     let t = retry_field.read(cx).text.clone();
                                     w.reader_save_key(p, &t, cx);
                                 } else {
@@ -6100,11 +6149,13 @@ impl Workspace {
                                     )
                                     .on_click(
                                         cx.listener(|w, _, _, cx| {
-                                            if let Some(t) =
-                                                cx.read_from_clipboard().and_then(|i| i.text())
-                                            {
-                                                let t = t.trim().to_owned();
-                                                if !t.is_empty() {
+                                            match clipboard_key(cx) {
+                                                Err(why) => {
+                                                    cx.global_mut::<ReaderUi>().key_error =
+                                                        Some(why.to_owned());
+                                                    cx.notify();
+                                                }
+                                                Ok(t) => {
                                                     let secrets =
                                                         cx.global::<ReaderUi>().secrets.clone();
                                                     let deliberate =
@@ -6384,10 +6435,14 @@ impl Workspace {
                             w.reader_save_key(p, &t, cx);
                             return;
                         }
-                        if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                            let t = t.trim().to_owned();
-                            if !t.is_empty() {
-                                w.reader_save_key(p, &t, cx);
+                        // The clipboard goes through the same cleaning as
+                        // a paste into the field (review L5), and says so
+                        // plainly when it holds no key.
+                        match clipboard_key(cx) {
+                            Ok(t) => w.reader_save_key(p, &t, cx),
+                            Err(why) => {
+                                cx.global_mut::<ReaderUi>().key_error = Some(why.to_owned());
+                                cx.notify();
                             }
                         }
                     }))
@@ -6560,10 +6615,36 @@ impl Workspace {
             return;
         }
         let prev = prefs_now.provider;
+        let found = local_found_for(cx, p);
+        let name = sentence_provider_name(p, &prefs_now, found.as_ref());
+        let (shown_id, _) = shown_model(cx, &prefs_now, p);
+        let model_label = p.label_for(&shown_id);
+        let title: SharedString = if model_label.is_empty() {
+            format!("Delu now uses {name}.").into()
+        } else {
+            format!("Delu now uses {name} with {model_label}.").into()
+        };
+        // Snapshot exactly what the switch changes, before it changes
+        // it; a newer switch takes the old offer (and its toast) away.
         let generation = {
             let ui = cx.global_mut::<ReaderUi>();
             ui.switch_gen += 1;
-            ui.switch_undo = Some((ui.switch_gen, prev));
+            let generation = ui.switch_gen;
+            let old_title = ui
+                .switch_undo
+                .replace(SwitchUndo {
+                    generation,
+                    provider: p,
+                    prev_provider: prev,
+                    prev_model: prefs_now.model.clone(),
+                    prev_picks: prefs_now.model_picks.clone(),
+                    prev_consent_once: prefs_now.consent_once,
+                    prev_consent_declined: prefs_now.consent_declined,
+                    prev_consent_version: prefs_now.consent_version,
+                    prev_pending: ui.pending_activate.clone(),
+                    toast_title: title.clone(),
+                })
+                .map(|o| o.toast_title);
             ui.focus_sentence = true;
             ui.pending_activate.remove(&p);
             ui.switch_gen
@@ -6572,15 +6653,6 @@ impl Workspace {
         if p.is_remote() {
             crate::delu_consent::key_saved(self, cx, p);
         }
-        let found = local_found_for(cx, p);
-        let name = sentence_provider_name(p, &prefs_now, found.as_ref());
-        let (shown_id, _) = shown_model(cx, &prefs_now, p);
-        let model_label = p.label_for(&shown_id);
-        let title = if model_label.is_empty() {
-            format!("Delu now uses {name}.")
-        } else {
-            format!("Delu now uses {name} with {model_label}.")
-        };
         let ws = cx.entity().downgrade();
         let toast = crate::design::Toast::new(crate::design::ToastTone::Success, title).action(
             "Undo",
@@ -6591,24 +6663,80 @@ impl Workspace {
         self.show_toast_with(toast, cx);
     }
 
-    /// Undo a switch (the toast's action): back to the provider in use
-    /// before it, generation-checked so a newer switch replaces the offer.
+    /// Undo a switch (the toast's action): restores exactly what the
+    /// switch changed (provider, model picks, consent answers, pending
+    /// marks), generation-checked so a newer switch replaces the offer.
+    /// Never opens the consent sheet: the restored provider was in use
+    /// before, under whatever answer stood then.
     pub(crate) fn reader_undo_switch(&mut self, generation: u64, cx: &mut Context<Self>) {
-        let prev = {
+        let snap = {
             let ui = cx.global_mut::<ReaderUi>();
-            match ui.switch_undo {
-                Some((g, prev)) if g == generation => {
-                    ui.switch_undo = None;
-                    Some(prev)
-                }
+            match &ui.switch_undo {
+                Some(s) if s.generation == generation => ui.switch_undo.take(),
                 _ => None,
             }
         };
-        let Some(prev) = prev else { return };
-        self.set_pref(|prefs| prefs.reader.pick_provider(prev), cx);
-        if prev.is_remote() {
-            crate::delu_consent::key_saved(self, cx, prev);
+        let Some(snap) = snap else { return };
+        self.set_pref(
+            |prefs| {
+                prefs.reader.provider = snap.prev_provider;
+                prefs.reader.model = snap.prev_model.clone();
+                prefs.reader.model_picks = snap.prev_picks.clone();
+                prefs.reader.consent_once = snap.prev_consent_once;
+                prefs.reader.consent_declined = snap.prev_consent_declined;
+                prefs.reader.consent_version = snap.prev_consent_version;
+            },
+            cx,
+        );
+        cx.global_mut::<ReaderUi>().pending_activate = snap.prev_pending.clone();
+        cx.notify();
+    }
+
+    /// Removes `p`'s key: the secret, its hint, consent, check state and
+    /// pending mark go; removing the key in use leaves nothing in use.
+    /// A store failure keeps the key and stands the detail back up with
+    /// `store_failed`, whose retry button removes again (review L2).
+    /// The switch toast dies with its key (review H3).
+    pub(crate) fn reader_remove_key(&mut self, p: Provider, cx: &mut Context<Self>) {
+        let secrets = cx.global::<ReaderUi>().secrets.clone();
+        if put_key(&secrets, p, "").is_err() {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.removing = false;
+            ui.store_failed = true;
+            cx.notify();
+            return;
         }
+        self.set_pref(
+            |prefs| {
+                prefs.reader.forget();
+                prefs.reader.set_key_hint(p, None);
+                // Removing the key in use leaves nothing in use; Delu never
+                // picks another by itself.
+                if prefs.reader.provider == p {
+                    prefs.reader.pick_provider(Provider::NotConnected);
+                }
+            },
+            cx,
+        );
+        let toast_title = {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.removing = false;
+            ui.store_failed = false;
+            ui.pending_activate.remove(&p);
+            ui.key_checks.remove(&p);
+            // Never reset the generation (review H1).
+            *ui.check_gens.entry(p).or_insert(0) += 1;
+            ui.wrong_service.remove(&p);
+            if ui.switch_undo.as_ref().is_some_and(|s| s.provider == p) {
+                ui.switch_undo.take().map(|s| s.toast_title)
+            } else {
+                None
+            }
+        };
+        if let Some(t) = toast_title {
+            crate::design::toast::dismiss_where(self.window, |_, title| title == &*t, cx);
+        }
+        self.reader_apply_prefs(cx);
         cx.notify();
     }
 
@@ -6616,7 +6744,11 @@ impl Workspace {
     /// opened for): hint, pending activation when this is a first connect
     /// for `p`, consent trigger, and the shared check. The field clears
     /// and closes on success; a store failure keeps it open with its text.
+    /// An empty text is never saved as a key (review L2).
     pub(crate) fn reader_save_key(&mut self, p: Provider, text: &str, cx: &mut Context<Self>) {
+        if text.trim().is_empty() {
+            return;
+        }
         let secrets = cx.global::<ReaderUi>().secrets.clone();
         let deliberate = !has_key(&secrets, p);
         if put_key(&secrets, p, text).is_err() {
@@ -6698,7 +6830,7 @@ impl Workspace {
         let Some(key) = resolve_key(&secrets, provider) else {
             let ui = cx.global_mut::<ReaderUi>();
             ui.key_checks.remove(&provider);
-            ui.check_gens.remove(&provider);
+            *ui.check_gens.entry(provider).or_insert(0) += 1;
             cx.notify();
             return;
         };
@@ -6716,6 +6848,9 @@ impl Workspace {
         // still inside its `SecretValue`, so no plain copy of the secret is
         // held across the await. The secret itself moves into `Auth` only.
         let suspected = wrong_service_for(provider, key.expose());
+        // The answer counts only for this very key (review H1): captured
+        // alongside the generation, compared again when it lands.
+        let asked_key = key.clone();
         auth.api_key = Some(key);
         let config =
             delu_ai::ProviderConfig::new(kind, provider.models().first().copied().unwrap_or(""));
@@ -6724,6 +6859,7 @@ impl Workspace {
             let result = delu_llm::check_key(&*http, &config, &auth).await;
             let _ = this.update(cx, |w, cx| {
                 let accepted = {
+                    let secrets_now = cx.global::<ReaderUi>().secrets.clone();
                     let ui = cx.global_mut::<ReaderUi>();
                     // A newer save owns this provider now; drop the stale answer.
                     if ui.check_gens.get(&provider) != Some(&generation) {
@@ -6772,9 +6908,15 @@ impl Workspace {
                 };
                 // Accepted (Works) only: a deliberate connect, or a save
                 // while nothing connected was in use, comes into use now.
-                // Any other answer clears the pending switch untouched.
+                // Any other answer (refused, failed, offline) clears the
+                // pending switch: it must not fire on a later retry's
+                // Works without a fresh deliberate press (review L3).
                 if accepted && w.reader_take_pending_activation(provider, cx) {
                     w.reader_activate(provider, cx);
+                } else if !accepted {
+                    cx.global_mut::<ReaderUi>()
+                        .pending_activate
+                        .remove(&provider);
                 }
                 cx.notify();
             });
@@ -7323,9 +7465,8 @@ impl Workspace {
                     34.,
                 )
                 .on_click(cx.listener(|w, _, _, cx| {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                        let text = text.trim().to_owned();
-                        if !text.is_empty() {
+                    match clipboard_key(cx) {
+                        Ok(text) => {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
                                 w.set_pref(
@@ -7669,15 +7810,38 @@ impl Workspace {
         });
         let alpha = opencode_builtin_form(provider, builtin::present(provider))
             && !has_key(&secrets, provider);
-        // A provider listing one model gets a static line, no menu (spec §2); only
-        // OpenCode (and the hidden multi-model providers) keep a picker.
+        // The choice list first: whether a menu exists at all follows how
+        // many choices there really are (the bundled list, the live list
+        // and a saved pick together), never the bundled list alone.
+        let saved_pick = prefs.remembered_model(provider).to_owned();
+        let live = live_models_for(cx, provider);
+        let list: Vec<String> = provider.effective_models(live.as_deref(), &saved_pick);
+        // Exactly one choice gets a plain static line, no menu and no
+        // input-shaped box (spec §2), named from the one source
+        // (`shown_model`, which is also what the run sends). The choice
+        // count is the bundled models, the live list and a saved pick
+        // together (review B2): more than one (OpenAI included, once its
+        // live list or a saved legacy pick widens it) gets the same menu
+        // as Anthropic. Catalogue extras ride in the menu but do not by
+        // themselves turn a one-model provider into a menu.
+        let choice_count = {
+            let mut ids: std::collections::HashSet<&str> =
+                provider.models().iter().copied().collect();
+            if let Some(ids_live) = live.as_ref() {
+                ids.extend(ids_live.iter().map(String::as_str));
+            }
+            if !saved_pick.is_empty() {
+                ids.insert(saved_pick.as_str());
+            }
+            ids.len()
+        };
         let static_line: Option<String> = if alpha {
             Some(ALPHA_MODEL_LINE.to_owned())
         } else if provider == Provider::OpenCode {
             None
-        } else if provider.models().len() == 1 {
-            let id = provider.models().first().copied().unwrap_or("");
-            let label = provider.label_for(id);
+        } else if choice_count == 1 {
+            let (shown_id, _) = shown_model(cx, prefs, provider);
+            let label = provider.label_for(&shown_id);
             Some(chatgpt_model_line(provider, plan_signed_in, free, &label))
         } else {
             None
@@ -7698,9 +7862,9 @@ impl Workspace {
                     .children(manage_usage)
                     .into_any_element();
             }
-            // The picker face in a row, as the mockup draws it: a flex row gives the
-            // face its full height (34, or 48 on touch); in a column its flex_1 basis
-            // would collapse it to the text height (review B3).
+            // The detail's one-model face is plain text under its caption,
+            // not a box that looks like an input (there is nothing to type
+            // at or press: exactly one choice).
             return div()
                 .flex()
                 .flex_col()
@@ -7713,7 +7877,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(input_face("reader-model").child(line))
+                        .child(div().flex_1().min_w_0().child(label(line)))
                         .children(manage_usage),
                 )
                 .children(local_kinds_note(provider))
@@ -7729,12 +7893,10 @@ impl Workspace {
         } else {
             Vec::new()
         };
-        let saved_pick = prefs.remembered_model(provider).to_owned();
-        let live = live_models_for(cx, provider);
         let list: Vec<String> = if provider == Provider::OpenCode {
             rows.iter().map(|r| r.id.clone()).collect()
         } else {
-            provider.effective_models(live.as_deref(), &saved_pick)
+            list
         };
         // A saved pick the provider no longer lists stays the pick, shown
         // as not found (and named so in the menu); it is never replaced.
@@ -10036,6 +10198,51 @@ mod tests {
         );
     }
 
+    /// Review B2, pure half: a legacy OpenAI pick widens the effective
+    /// list to two choices (so the menu exists), `choice_model` returns
+    /// exactly that pick (the one-source name `shown_model` displays),
+    /// and `pick_missing` flags it (the client build then sends nothing
+    /// under the gone model).
+    #[test]
+    fn a_legacy_pick_widens_the_list_and_is_the_sent_model() {
+        let live = ["gpt-6.1-terra".to_owned()];
+        let list = Provider::OpenAi.effective_models(Some(&live), "gpt-legacy-1");
+        assert!(
+            list.iter().any(|m| m == "gpt-6.1-terra") && list.len() > 1,
+            "bundled plus saved legacy: {list:?}"
+        );
+        assert_eq!(
+            choice_model(Provider::OpenAi, "gpt-legacy-1", &list, false),
+            "gpt-legacy-1",
+            "the shown name is the sent model"
+        );
+        assert!(
+            pick_missing(Provider::OpenAi, "gpt-legacy-1", Some(&live)),
+            "known gone: the build refuses it, nothing is sent"
+        );
+        // The row says so in plain words (fn-level: row subs carry no
+        // debug selector of their own).
+        let prefs = ReaderPrefs {
+            provider: Provider::OpenAi,
+            ..ReaderPrefs::default()
+        };
+        let (sub, right) = provider_tile_copy(
+            Provider::OpenAi,
+            &prefs,
+            LocalProbe::Idle,
+            None,
+            true,
+            false,
+            true,
+            false,
+            "gpt-legacy-1",
+            true,
+            Some(&KeyCheck::Works("gpt-6.1-terra".into())),
+        );
+        assert_eq!(sub, "Connected \u{b7} gpt-legacy-1 \u{b7} not found");
+        assert_eq!(right, RowRight::InUse);
+    }
+
     /// Consent versions: confirming stamps the current sheet version, an
     /// old yes (version 0) is stale for pairs but still consents reads,
     /// declining never confirms, and forgetting returns to no answer. A
@@ -10763,7 +10970,7 @@ mod tests {
         ));
         assert_eq!(
             bridge_failure_line(&cloud, &resp),
-            "Delu couldn't read the answer. Try again."
+            "Delu couldn't read the answer."
         );
         let unreadable = delu_reader::PlainFailure {
             line: "the model's answer didn't come through".into(),
@@ -10776,7 +10983,7 @@ mod tests {
         );
         assert_eq!(
             local_panel_line(&cloud, &unreadable),
-            "Delu couldn't read the answer. Try again."
+            "Delu couldn't read the answer."
         );
         for (line, want) in [
             (
@@ -10839,11 +11046,11 @@ mod tests {
         // Try again), never as a search that never ends.
         assert_eq!(
             local_status_line(None, LocalProbe::Idle, &prefs, false),
-            ("Open Ollama or LM Studio, then look again.".into(), false)
+            ("Open Ollama or LM Studio.".into(), false)
         );
         assert_eq!(
             local_status_line(None, LocalProbe::NotFound, &prefs, false),
-            ("Open Ollama or LM Studio, then look again.".into(), false)
+            ("Open Ollama or LM Studio.".into(), false)
         );
         prefs.local_kind = LocalKind::LmStudio;
         assert_eq!(

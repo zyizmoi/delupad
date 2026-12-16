@@ -141,6 +141,10 @@ pub(crate) struct GraphStatus {
 pub(crate) struct GraphModel {
     core: Option<GraphCore>,
     prefs: GraphPrefs,
+    /// The open library's earlier-comparison traces were read (review
+    /// H2): until then an unchosen relations choice holds its first
+    /// automatic comparison rather than guessing from the flag alone.
+    relations_traces_checked: bool,
     build_key: Option<(bool, bool, Vec<String>, usize)>,
     embedder: Option<(Arc<dyn Embedder>, String)>,
     annotations: (Vec<Annotation>, HashMap<String, NoteKey>),
@@ -270,6 +274,7 @@ impl GraphModel {
             gate: RelationGate::new(prefs.hourly_cap()),
             core: None,
             prefs,
+            relations_traces_checked: false,
             build_key: None,
             embedder: None,
             annotations: (Vec::new(), HashMap::new()),
@@ -320,6 +325,28 @@ impl GraphModel {
     }
 
     // ---- inputs
+
+    /// The open library's earlier-comparison traces, when the choice is
+    /// still unchosen and they were not read yet (review H2): `Some` is
+    /// what the disk says, `None` in the result is unreadable (hold).
+    pub(crate) fn relations_traces_if_needed(&self) -> Option<bool> {
+        if self.prefs.ai_relations_decided || self.relations_traces_checked {
+            return None;
+        }
+        self.core.as_ref().and_then(GraphCore::relations_traces)
+    }
+
+    /// The graph settings this model runs on (the section in Settings).
+    pub(crate) fn prefs(&self) -> &GraphPrefs {
+        &self.prefs
+    }
+
+    /// Marks the traces read and re-evaluates: an unchosen choice that
+    /// was held for the read may compare now (review H2).
+    pub(crate) fn mark_relations_traces_checked(&mut self, cx: &mut Context<Self>) {
+        self.relations_traces_checked = true;
+        self.evaluate_checks(cx);
+    }
 
     /// The folder of the open library.
     pub(crate) fn library(&self) -> Option<&Path> {
