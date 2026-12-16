@@ -3757,6 +3757,14 @@ impl Window {
         self.rendered_frame.debug_bounds.get(selector).copied()
     }
 
+    /// delu: every debug selector painted in the last rendered frame with its bounds, in
+    /// paint order (a selector painted twice appears twice), so a test can sweep a whole
+    /// page without listing each selector (`debug-selectors` builds only).
+    #[cfg(feature = "debug-selectors")]
+    pub fn debug_bounds_all(&self) -> &[(String, Bounds<Pixels>)] {
+        &self.rendered_frame.debug_bounds_records
+    }
+
     /// delu: the debug selectors under `position` in the last rendered frame's hit test, nearest
     /// first, so a probe can say what a tap there would reach (`debug-selectors` builds only).
     #[cfg(feature = "debug-selectors")]
