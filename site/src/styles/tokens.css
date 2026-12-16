@@ -24,16 +24,12 @@
   --color-pear-edge: oklch(80% 0.17 108);
   --color-pear-mark: oklch(92.5% 0.14 106);
   --color-pear-ink: oklch(27% 0.05 108);
-  --color-pear-ink-soft: oklch(42% 0.09 108);
   --color-focus: oklch(21% 0.012 70);
   --plum-night: oklch(74% 0.18 330); /* tension lines on night (Graph) */
   --night-3: oklch(34% 0.012 80); /* tiles on night (Graph key, bench map) */
   --color-thought: oklch(31% 0.012 80); /* the thought cloud's fill (Will it keep up?) */
 
   /* The five kinds of question: line, tint, ink */
-  --color-counter: oklch(56.3% 0.135 243);
-  --color-counter-tint: oklch(94.5% 0.028 240);
-  --color-counter-ink: oklch(38.6% 0.1 247);
   --color-steel: oklch(56.1% 0.131 158);
   --color-steel-tint: oklch(94.5% 0.034 158);
   --color-steel-ink: oklch(36.3% 0.087 156);
@@ -77,14 +73,11 @@
   --space-l: clamp(2.125rem, 2rem + 0.5556vw, 2.5rem);
   --space-xl: clamp(3.1875rem, 3rem + 0.8333vw, 3.75rem);
   --space-2xl: clamp(4.25rem, 4rem + 1.1111vw, 5rem);
-  --space-3xl: clamp(6.375rem, 6rem + 1.6667vw, 7.5rem);
-  --space-4xl: clamp(9.5625rem, 9rem + 2.5vw, 11.25rem);
   --space-s-l: clamp(1.0625rem, 0.5833rem + 2.1296vw, 2.5rem);
   --space-m-xl: clamp(1.5938rem, 0.875rem + 3.1944vw, 3.75rem);
   --space-l-2xl: clamp(2.125rem, 1.1667rem + 4.2593vw, 5rem);
   --space-xl-3xl: clamp(3.1875rem, 1.75rem + 6.3889vw, 7.5rem);
   --space-2xl-4xl: clamp(4.25rem, 1.9167rem + 10.3704vw, 11.25rem);
-  --space-3xl-4xl: clamp(6.375rem, 4.75rem + 7.2222vw, 11.25rem);
 
   --gutter: clamp(1.25rem, 0.4167rem + 3.7037vw, 3.75rem);
   --page: 76rem;
@@ -93,18 +86,14 @@
   --radius-s: 0.375rem;
   --radius-m: 0.75rem;
   --radius-l: clamp(1rem, 0.6667rem + 1.4815vw, 2rem);
-  --radius-pad: clamp(2rem, 0.6667rem + 5.9259vw, 6rem);
   --radius-pill: 999px;
   --rule-hair: 1px;
 
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-in: cubic-bezier(0.7, 0, 0.84, 0);
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --dur-micro: 120ms;
   --dur-short: 220ms;
-  --dur-long: 420ms;
 
-  --z-base: 1;
   --z-raised: 10;
   --z-sticky: 200;
 }
