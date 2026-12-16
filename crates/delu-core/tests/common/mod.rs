@@ -2,10 +2,10 @@
 #![allow(dead_code, reason = "each test binary uses a different part")]
 
 use delu_core::{VaultPath, Workspace};
-use delu_ports::{FixedClock, MemoryVault, SeqIdGen};
+use delu_ports::{FixedClock, MemoryVault, SeqUlidGen};
 use futures::executor::block_on;
 
-pub type Ws = Workspace<MemoryVault, FixedClock, SeqIdGen>;
+pub type Ws = Workspace<MemoryVault, FixedClock, SeqUlidGen>;
 
 pub const ESSAY: &str = "---\ntags: [housing, policy]\n---\n# Parking Essay\n\nDevelopers will build exactly as much parking as their tenants are willing to pay for. Scrap the mandates.\n\nSecond paragraph about [[Zoning]] and [[Missing Note]].\n";
 pub const QUOTE: &str = "exactly as much parking";
@@ -55,7 +55,7 @@ pub fn open(vault: MemoryVault) -> Ws {
     block_on(Workspace::open(
         vault,
         FixedClock::new(1_000),
-        SeqIdGen::new("id"),
+        SeqUlidGen::new(),
     ))
     .unwrap()
 }
