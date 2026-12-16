@@ -204,7 +204,8 @@ changing it. A keeps every combination a person has set (§7).
      Turn on beside it, which switches that row on.
      This switch is the only way to turn it off again; then open
      suggestions leave the list, marks and confirmed pairs stay, and the
-     answer of a call already sent is dropped.
+     answer of a call already sent is dropped. Switching it off here also
+     puts the line in the list away for good (§5.2).
    - *Find similar notes* (This device): "Notes about the same thing,
      and questions you asked twice. Found on this device."
      The download runs in its picture (§6.1). Similar and Same question are one thing to a person; their
@@ -354,10 +355,12 @@ ends with its last card, with no line and no empty space.
 |---|---|---|
 | No AI | Delu can spot these for you, with your own API key or a local model. | Set up, × |
 | No AI; build before 0.3.0, or a device that cannot run a local model (phones) | Delu can spot these for you, with your own API key. | Set up, × |
-| Comparing switched off, offer due | Delu can spot these for you. (+ "Needs 30 MB once." if similar notes are not there) | Turn on, × |
+| AI connected, comparing off, not put away | Delu can spot these for you. (+ "Needs 30 MB once." if similar notes are not there) | Turn on, × |
 | On, but the download waits on mobile data (§6.1) | Similar notes need a 30 MB download. | Download now |
 
-It scrolls with the list, so it never covers a card.
+The two offers are there from the start; nothing has to be marked first.
+Comparing is off when the agree row, its compare switch or Find similar
+notes is off. The line scrolls with the list, so it never covers a card.
 
 **Turn on works right there.** No trip to Settings and no sentence about
 something being off. It switches on whatever of these is off: the agree
@@ -390,22 +393,22 @@ card with the focus changes. A held Enter presses once, never the next
 control that gets the focus. The status at the foot is the live region
 (`role="status"`): it is read when its word changes, not at every MB.
 
-**How often.** Once is an offer, every day is nagging.
+**How long.** The same rule for Set up and Turn on: the line is there from
+the start, still and below everything, until the person answers it.
 
-- *No AI*: the line is simply the end of the list until × puts it away
-  for good. It is still, below everything, and asks nothing twice.
-- *Comparing off* (switched off by the person, or Not now on the sheet):
-  the offer comes **once**, in the list where the person marks a second
-  pair by hand. That is the moment they do the work Delu could do.
-  Changing one's mind about the same pair does not count. It goes when the
-  list closes, pressed or not, and never comes back. Settings has the
-  switch. Not now on the sheet makes no new offer by itself.
-- *Off only because it was off by default before this version* (§7): the
-  offer comes once, the first time the list opens after the update.
-- × always means for good, in every state, also after a new provider.
+- **Its button**: Delu works, so there is no line.
+- **×**: gone for good. It does not come back by itself, also not after an
+  update or with a new provider. The switch in Settings stays the way.
+- **Switching comparing off in Settings** is an answer too, and counts
+  as ×: no line then.
+- **Not now** on either sheet is no answer to the line: it stays, as Set up
+  after the first sheet and as Turn on after the consent sheet.
 
-Stored: `agree_hint` { pairs marked (stops at 2), offered, put away }.
-Counts and flags only, no note names.
+So Turn on is for people who have comparing off without having chosen that
+in this version (§7), or who said Not now.
+
+Stored: `agree_hint` { put away }. One flag, set by × and by switching
+off in Settings; no counters, no note names.
 
 ### 5.3 Set up, without leaving the note
 
@@ -415,8 +418,9 @@ replace a page with eight controls, and Delu's first work is on that note.
 
 1. **Choose your AI**: the rows of the Settings list (§4.1), one code
    path, no second list. Sign in, Add key or Choose opens in its row.
-   Not now closes the sheet; nothing is stored.
+   Not now closes the sheet; nothing is stored and the line stays.
 2. **The one yes** (§6). Then the line is gone and Delu starts, as in §5.2.
+   Not now here leaves the AI connected and all off; the line says Turn on.
 
 The sheet holds only the first connection. Model choice, More providers
 and Change stay in Settings. A key that fails its check says so in its
@@ -534,11 +538,12 @@ table is §10.2; the rules that decide it:
   | Old file | New value | What the person sees |
   |---|---|---|
   | `ai_relations` true | on | nothing changes |
-  | false, yes given (`consent_once`) | off | the offer, once, in the list (§5.2) |
+  | false, yes given (`consent_once`) | off | the line with Turn on, from the start, until Turn on or × (§5.2) |
   | false, no yes yet | unset | on after the yes; the sheet names it |
 
   The second row is the careful reading: it may have been a choice, so it
-  is treated as one. Turn on there needs no second sheet: the old one
+  is kept off. But it was not chosen in this version, so `agree_hint` starts
+  as not put away and the line is there. Turn on there needs no second sheet: the old one
   named passages from pairs of notes. The 30 MB, if missing, stands in
   the line. From then on every switch is saved only when a person
   presses it.
@@ -655,9 +660,13 @@ pictures checked against §4/§5 frames.
    no line and no space is left, the focus is on the last card and never
    on Confirm, the status alone is announced; a find changes card, count
    and Graph without scrolling the list; switching the row off in Settings
-   drops a late answer; a failure shows only in the footer; the offer at the second pair, once ever,
-   never after ×; after an update once; no line while comparing is on, except the
-   mobile-data download.
+   drops a late answer; a failure shows only in the footer.
+   The line: both offers there at the first opening with nothing marked,
+   and still there after closing the list and after a restart; gone after
+   ×, also after a restart, an update and a new provider; none after
+   switching comparing off in Settings; there after Not now on the consent
+   sheet; an old file with `ai_relations` false and the yes given shows
+   Turn on; no line while comparing is on, except the mobile-data download.
 
 ### 10.2 Full move table: old setting, new place, saved value
 
@@ -694,7 +703,7 @@ pictures checked against §4/§5 frames.
 | Footer fact (Graph page) | device sign + More privacy block | n/a |
 | (new) Questions row | — | `questions_enabled`, migration true |
 | (new) Agree row master | — | `tensions_row`, migration = Tension kind on |
-| (new) Last line of the list | Connections list (§5.2) | `agree_hint` |
+| (new) Last line of the list | Connections list (§5.2) | `agree_hint`: put away yes/no; missing = no |
 | (new) Journal notice | in-app one-time line | `skip_notice_seen` |
 
 Old builds ignore the new fields; new builds default them as tabled.
@@ -790,7 +799,9 @@ Approved by the owner, 16 Dec 2026:
   only, not after `@` (§5.1). The buttons on one card at a time
   (direction A) are dropped; git keeps them.
 - **Turn on right in the line**: "why not just allow users to toggle it on
-  right here" (§5.2). The offer to someone who switched it off comes once.
+  right here" (§5.2). It is there from the start when an AI is
+  connected and comparing is off, until Turn on or ×. Switching off in
+  Settings counts as ×.
 - **The line is there only when there is something to do** (§5.2): not while
   Delu works, not for what it found. Results show on the card, in the
   count and in the Graph; switching off lives only in Settings (§4.1).
