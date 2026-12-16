@@ -138,8 +138,6 @@ fn merge_drop_counts(
     base
 }
 
-/// (settled until the text changes); fresh blocks fail the run (left
-/// unchecked for one automatic retry) and are remembered.
 /// How a request came to fit a local model's window.
 #[derive(Default)]
 struct Fit {
@@ -211,6 +209,8 @@ fn prompt_was_cut(
     cut
 }
 
+/// (settled until the text changes); fresh blocks fail the run (left
+/// unchecked for one automatic retry) and are remembered.
 fn settle_weak_local(st: &mut NoteState, run: &PendingRun, run_id: u64) {
     use std::hash::{Hash, Hasher};
     let key = |b: &delu_ai::BlockText| {
