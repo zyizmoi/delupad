@@ -54,6 +54,19 @@ fn secs_to_ms(s: f64) -> u64 {
     (s.max(0.0) * 1000.0).round() as u64
 }
 
+/// A transport failure's message, with one case rewritten: a TLS
+/// certificate that cannot be checked (a self-signed local server, an
+/// untrusted chain) gets its own plain sentence instead of the raw
+/// client wording, so the app can say exactly that and nothing vaguer.
+/// Every other message passes through untouched.
+pub(crate) fn network_message(msg: String) -> String {
+    if msg.to_ascii_lowercase().contains("certificate") {
+        "the certificate could not be checked".to_owned()
+    } else {
+        msg
+    }
+}
+
 pub(crate) fn map(e: &ProviderError) -> LlmError {
     match e {
         ProviderError::InvalidAuthentication(_) => LlmError::Auth,
@@ -120,7 +133,7 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
             }
         }
         ProviderError::Http(_) | ProviderError::Stalled(_) | ProviderError::Truncated => {
-            LlmError::Network(e.to_string())
+            LlmError::Network(network_message(e.to_string()))
         }
         ProviderError::UnsupportedOption(o) => LlmError::Unsupported(o.to_string()),
         ProviderError::Request(_) | ProviderError::Url(_) => LlmError::Unsupported(e.to_string()),
@@ -545,6 +558,20 @@ mod tests {
             map(&ProviderError::Response("junk".into())),
             LlmError::InvalidResponse(_)
         ));
+    }
+
+    #[test]
+    fn a_certificate_failure_gets_its_own_sentence() {
+        assert_eq!(
+            network_message(
+                "error sending request: invalid peer certificate: UnknownIssuer".into()
+            ),
+            "the certificate could not be checked"
+        );
+        assert_eq!(
+            network_message("client error (Connect): tcp connect error".into()),
+            "client error (Connect): tcp connect error"
+        );
     }
 
     #[test]
