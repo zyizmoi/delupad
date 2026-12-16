@@ -3905,9 +3905,27 @@ impl Workspace {
             if self.reader.selected.is_none() && !self.reader.sheet_alone {
                 self.reader_toggle_notes(window, cx);
             }
+        } else if self.consent_banner_up(cx, cx.entity_id()) {
+            // the banner already says it: go straight to what it offers
+            crate::delu_consent::review(cx);
         } else {
             self.reader.stopped_open = true;
             cx.notify();
+        }
+    }
+
+    /// The bar's Delu while the permission banner is on screen: the review
+    /// opens. Comments tucked behind the margin toggle are shown instead.
+    pub(crate) fn reader_permission_press(
+        &mut self,
+        comments_tucked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if comments_tucked && self.reader.live().next().is_some() {
+            self.reader_toggle_margin(window, cx);
+        } else {
+            crate::delu_consent::review(cx);
         }
     }
 
@@ -3933,6 +3951,9 @@ impl Workspace {
             self.reader_select(None, window, cx);
         } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
             self.reader_select(Some(first), window, cx);
+        } else if self.reader.detached.is_empty() && self.consent_banner_up(cx, cx.entity_id()) {
+            // nothing to show and the banner says why: open the review
+            crate::delu_consent::review(cx);
         } else {
             self.reader.sheet_alone = true;
             // The keys go where Esc and the margin keys are heard, as a

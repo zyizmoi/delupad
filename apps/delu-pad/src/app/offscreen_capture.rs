@@ -1397,9 +1397,10 @@ fn ai_settings_offscreen() {
 }
 
 /// The comments sheet and the bar's sentence popover, one picture per row of
-/// the sentence table: 390 with and without comments, light and dark, and the
-/// desktop popover at 1440. `TONE_SHOT_DIR` names the folder (inert otherwise;
-/// a JSON beside each PNG records the sentence, action and drawn boxes).
+/// the sentence table: 390 and 320 with and without comments, the desktop
+/// popover at 1440, and the permission with its banner up (the bar and the
+/// phone), all light and dark. `TONE_SHOT_DIR` names the folder (inert
+/// otherwise; a JSON beside each PNG records the sentence, action and boxes).
 ///
 /// ```sh
 /// TONE_SHOT_DIR=target/shots/tone-live \
@@ -1561,134 +1562,270 @@ fn tone_sheet_offscreen() {
         Some("What keeps the lane clear enough that the bus arrives on time?".into());
     let card = Card::from_annotation(&annotation, &|_| None);
 
-    // The phone: the comments sheet at 390, with and without comments.
-    let (phone, phone_win) = open(&mut cx, (390., 844.));
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    for with_comments in [false, true] {
-        for dark in [false, true] {
-            let mut prefs = crate::settings::prefs();
-            prefs.appearance = if dark { "dark".into() } else { "light".into() };
-            crate::settings::set_prefs_for_test(prefs);
-            cx.update(|cx| {
-                crate::settings::sync_dark(cx);
-                crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
-            });
-            for (name, kind) in &states {
-                phone.update(&mut cx, |w, cx| {
-                    w.reader.set_core_kind_for_test(kind);
-                    w.reader.cards = if with_comments {
-                        vec![card.clone()]
-                    } else {
-                        Vec::new()
-                    };
-                    w.reader.selected = with_comments.then(|| card.id.clone());
-                    w.reader.sheet_alone = !with_comments;
-                    cx.notify();
-                });
-                settle(&mut cx, &phone, phone_win);
-                let (sentence, action, word) = cx.update(|app| {
-                    let r = phone.read(app);
-                    let (s, a) = r
-                        .reader
-                        .sentence(app, phone.entity_id())
-                        .unwrap_or_default();
-                    (
-                        s,
-                        a.map(|a| format!("{a:?}")).unwrap_or_default(),
-                        r.reader.bar_status(app, phone.entity_id()).word.clone(),
-                    )
-                });
-                let close = rect(&mut cx, phone_win, "sheet-close");
-                let sentence_box = rect(&mut cx, phone_win, "sheet-sentence");
-                let action_box = rect(&mut cx, phone_win, "sheet-sentence-action");
-                let theme = if dark { "dark" } else { "light" };
-                let comments = if with_comments {
-                    "with-comments"
-                } else {
-                    "no-comments"
-                };
-                let picture = format!("v5-{name}-{comments}-{theme}-390");
-                assert!(sentence_box.is_some(), "{picture}: the sentence is drawn");
-                assert_eq!(
-                    close.as_ref().map(|b| (b["w"].as_f64(), b["h"].as_f64())),
-                    Some((Some(44.), Some(44.))),
-                    "{picture}: the sheet's one close keeps its 44 px target"
-                );
-                if action_box.is_some() {
-                    assert_eq!(
-                        action_box.as_ref().map(|b| b["h"].as_f64()),
-                        Some(Some(48.)),
-                        "{picture}: the action is as tall as the sheet's buttons"
+    let dress = |cx: &mut HeadlessAppContext, dark: bool| {
+        let mut prefs = crate::settings::prefs();
+        prefs.appearance = if dark { "dark".into() } else { "light".into() };
+        crate::settings::set_prefs_for_test(prefs);
+        cx.update(|cx| {
+            crate::settings::sync_dark(cx);
+            crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        });
+    };
+    let themed = |dark: bool| if dark { "dark" } else { "light" };
+    let commented = |with: bool| if with { "with-comments" } else { "no-comments" };
+    // The banner's × (the window has drawn, so its sheet record exists).
+    let close_banner =
+        |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
+            frame(cx, ws, any);
+            cx.update(|app| crate::delu_consent::hide_banner(app, ws.entity_id()));
+            frame(cx, ws, any);
+        };
+    // How far inside its 16 px box the x's stroke ends (assets/icons/x.svg).
+    let ink_inset = 16. * (24. - 17.81) / 24.;
+    let n = |b: &serde_json::Value, k: &str| b[k].as_f64().unwrap_or_default();
+
+    // The phone: the comments sheet at 390 and 320, with and without comments,
+    // the banner closed (the sheet says the permission sentence itself).
+    for width in [390., 320.] {
+        // A window per width: a resized one keeps its first layout here.
+        let (phone, phone_win) = open(&mut cx, (width, 844.));
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        close_banner(&mut cx, &phone, phone_win);
+        for with_comments in [false, true] {
+            for dark in [false, true] {
+                dress(&mut cx, dark);
+                for (name, kind) in &states {
+                    phone.update(&mut cx, |w, cx| {
+                        w.reader.set_core_kind_for_test(kind);
+                        w.reader.cards = if with_comments {
+                            vec![card.clone()]
+                        } else {
+                            Vec::new()
+                        };
+                        w.reader.selected = with_comments.then(|| card.id.clone());
+                        w.reader.sheet_alone = !with_comments;
+                        cx.notify();
+                    });
+                    settle(&mut cx, &phone, phone_win);
+                    let (sentence, action) = cx.update(|app| {
+                        let r = phone.read(app);
+                        let (s, a) = r
+                            .reader
+                            .sentence(app, phone.entity_id())
+                            .unwrap_or_default();
+                        (s, a.map(|a| format!("{a:?}")).unwrap_or_default())
+                    });
+                    let close = rect(&mut cx, phone_win, "sheet-close");
+                    let glyph = rect(&mut cx, phone_win, "sheet-close-glyph");
+                    let sentence_box = rect(&mut cx, phone_win, "sheet-sentence");
+                    let action_box = rect(&mut cx, phone_win, "sheet-sentence-action");
+                    let pin = rect(&mut cx, phone_win, "card-pin");
+                    let picture = format!(
+                        "v6-{name}-{}-{}-{width}",
+                        commented(with_comments),
+                        themed(dark)
                     );
+                    shot(
+                        &mut cx,
+                        phone_win,
+                        &format!("{picture}.png"),
+                        serde_json::json!({
+                            "picture": picture, "sentence": sentence, "action": action,
+                            "close": close, "sentenceBox": sentence_box,
+                            "actionBox": action_box, "pin": pin,
+                        }),
+                    );
+                    let sentence_box = sentence_box.expect("the sentence is drawn");
+                    let sheet = rect(&mut cx, phone_win, "touch-sheet").expect("the sheet");
+                    assert_eq!(n(&sheet, "w"), f64::from(width), "{picture}: the width");
+                    let close = close.expect("the close");
+                    assert_eq!(
+                        (n(&close, "w"), n(&close, "h")),
+                        (44., 44.),
+                        "{picture}: the close keeps its 44 px target"
+                    );
+                    let glyph = glyph.expect("the glyph");
+                    let below = if with_comments { &pin } else { &action_box };
+                    if let Some(b) = below {
+                        let ink = n(&glyph, "x") + n(&glyph, "w") - ink_inset;
+                        assert!(
+                            (ink - n(b, "x") - n(b, "w")).abs() <= 0.5,
+                            "{picture}: the x lines up with the button below"
+                        );
+                    }
+                    if let Some(a) = &action_box {
+                        assert_eq!(
+                            n(a, "h"),
+                            if with_comments { 44. } else { 48. },
+                            "{picture}: the action's height"
+                        );
+                        if width == 390.
+                            && with_comments
+                            && matches!(*name, "reading" | "answer-unreadable")
+                        {
+                            assert!(
+                                n(a, "y") < n(&sentence_box, "y") + n(&sentence_box, "h"),
+                                "{picture}: one line in the real face"
+                            );
+                        }
+                    }
+                    phone.update(&mut cx, |w, cx| {
+                        w.reader.sheet_alone = false;
+                        w.reader.selected = None;
+                        cx.notify();
+                    });
+                    settle(&mut cx, &phone, phone_win);
                 }
-                shot(
-                    &mut cx,
-                    phone_win,
-                    &format!("{picture}.png"),
-                    serde_json::json!({
-                        "picture": picture, "state": name, "theme": theme,
-                        "comments": with_comments, "width": 390, "height": 844,
-                        "sentence": sentence, "action": action, "barWord": word,
-                        "close": close, "sentenceBox": sentence_box, "actionBox": action_box,
-                    }),
-                );
-                phone.update(&mut cx, |w, cx| {
-                    w.reader.sheet_alone = false;
-                    w.reader.selected = None;
-                    cx.notify();
-                });
-                settle(&mut cx, &phone, phone_win);
             }
         }
     }
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
 
-    // The desktop popover at 1440, once per row.
+    // The desktop popover at 1440, once per row (the banner closed).
     let (desk, desk_win) = open(&mut cx, (1440., 900.));
-    let mut prefs = crate::settings::prefs();
-    prefs.appearance = "dark".into();
-    crate::settings::set_prefs_for_test(prefs);
+    close_banner(&mut cx, &desk, desk_win);
+    for dark in [false, true] {
+        dress(&mut cx, dark);
+        for (name, kind) in &states {
+            frame(&mut cx, &desk, desk_win);
+            desk.update(&mut cx, |w, cx| {
+                w.reader.set_core_kind_for_test(kind);
+                w.reader.stopped_open = false;
+                cx.notify();
+            });
+            frame(&mut cx, &desk, desk_win);
+            desk.update(&mut cx, |w, cx| {
+                w.reader.stopped_open = true;
+                cx.notify();
+            });
+            settle(&mut cx, &desk, desk_win);
+            let popover = rect(&mut cx, desk_win, "reader-sentence");
+            let action_box = rect(&mut cx, desk_win, "reader-sentence-action");
+            let (sentence, action) = cx.update(|app| {
+                let r = desk.read(app);
+                let (s, a) = r.reader.sentence(app, desk.entity_id()).unwrap_or_default();
+                (s, a.map(|a| format!("{a:?}")).unwrap_or_default())
+            });
+            let picture = format!("v6-{name}-popover-{}-1440", themed(dark));
+            assert!(popover.is_some(), "{picture}: the popover is up");
+            shot(
+                &mut cx,
+                desk_win,
+                &format!("{picture}.png"),
+                serde_json::json!({
+                    "picture": picture, "sentence": sentence, "action": action,
+                    "popover": popover, "actionBox": action_box,
+                }),
+            );
+            desk.update(&mut cx, |w, cx| {
+                w.reader.stopped_open = false;
+                cx.notify();
+            })
+        }
+    }
+
+    // The permission with its banner up, from a real hold: a provider with a
+    // key and no yes. The bar, the phone's comments, and the review a press
+    // opens when there are none.
     cx.update(|cx| {
-        crate::settings::sync_dark(cx);
-        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
-    });
-    for (name, kind) in &states {
-        frame(&mut cx, &desk, desk_win);
-        desk.update(&mut cx, |w, cx| {
-            w.reader.set_core_kind_for_test(kind);
-            w.reader.stopped_open = false;
-            cx.notify();
-        });
-        frame(&mut cx, &desk, desk_win);
-        desk.update(&mut cx, |w, cx| {
-            w.reader.stopped_open = true;
-            cx.notify();
-        });
-        settle(&mut cx, &desk, desk_win);
-        let popover = rect(&mut cx, desk_win, "reader-sentence");
-        let action_box = rect(&mut cx, desk_win, "reader-sentence-action");
-        let (sentence, action) = cx.update(|app| {
-            let r = desk.read(app);
-            let (s, a) = r.reader.sentence(app, desk.entity_id()).unwrap_or_default();
-            (s, a.map(|a| format!("{a:?}")).unwrap_or_default())
-        });
-        let picture = format!("v5-{name}-popover-dark-1440");
-        assert!(popover.is_some(), "{picture}: the popover is up");
-        shot(
-            &mut cx,
-            desk_win,
-            &format!("{picture}.png"),
-            serde_json::json!({
-                "picture": picture, "state": name, "theme": "dark",
-                "width": 1440, "height": 900,
-                "sentence": sentence, "action": action,
-                "popover": popover, "actionBox": action_box,
-            }),
+        crate::delu_settings::use_test_secrets(cx);
+        crate::delu_settings::save_test_key(
+            cx,
+            crate::delu_settings::Provider::Anthropic,
+            "sk-test-000000000000",
         );
-        desk.update(&mut cx, |w, cx| {
-            w.reader.stopped_open = false;
-            cx.notify();
-        })
+    });
+    let hold = |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.provider = crate::delu_settings::Provider::Anthropic;
+                    p.reader.model.clear();
+                    p.reader.consent_once = false;
+                    p.reader.confirmed.clear();
+                },
+                cx,
+            );
+        });
+        settle(cx, ws, any);
+    };
+    for dark in [false, true] {
+        dress(&mut cx, dark);
+        for width in [720., 760., 900., 1440.] {
+            let (ws, win) = open(&mut cx, (width, 900.));
+            hold(&mut cx, &ws, win);
+            // The pref write puts the stored look back: dress after it.
+            dress(&mut cx, dark);
+            settle(&mut cx, &ws, win);
+            let words = rect(&mut cx, win, "reader-held-words");
+            let picture = format!("v6-permission-missing-bar-{}-{width}", themed(dark));
+            println!(
+                "{picture}: banner {} held {} words {}",
+                rect(&mut cx, win, "consent-banner").is_some(),
+                rect(&mut cx, win, "reader-held").is_some(),
+                words.is_some()
+            );
+            if width >= 900. {
+                assert!(
+                    rect(&mut cx, win, "consent-banner").is_some()
+                        && rect(&mut cx, win, "reader-held").is_some()
+                        && words.is_some(),
+                    "{picture}: held, with its banner and words"
+                );
+            }
+            shot(
+                &mut cx,
+                win,
+                &format!("{picture}.png"),
+                serde_json::json!({ "picture": picture, "words": words }),
+            );
+        }
+        for width in [390., 320.] {
+            for with_comments in [false, true] {
+                let (ws, win) = open(&mut cx, (width, 844.));
+                cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+                hold(&mut cx, &ws, win);
+                dress(&mut cx, dark);
+                if with_comments {
+                    ws.update(&mut cx, |w, cx| {
+                        w.reader.cards = vec![card.clone()];
+                        cx.notify();
+                    });
+                }
+                // the bar's Delu: the pill
+                cx.update_window(win, |_, window, cx| {
+                    ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+                })
+                .expect("the press");
+                settle(&mut cx, &ws, win);
+                let picture = format!(
+                    "v6-permission-missing-banner-{}-{}-{width}",
+                    commented(with_comments),
+                    themed(dark)
+                );
+                assert_eq!(
+                    rect(&mut cx, win, "touch-sheet").is_some(),
+                    with_comments,
+                    "{picture}: the sheet is for comments"
+                );
+                assert_eq!(
+                    cx.update(|app| crate::delu_consent::is_open(app, ws.entity_id())),
+                    !with_comments,
+                    "{picture}: with none the review opens"
+                );
+                assert!(
+                    rect(&mut cx, win, "sheet-sentence").is_none(),
+                    "{picture}: said once"
+                );
+                shot(
+                    &mut cx,
+                    win,
+                    &format!("{picture}.png"),
+                    serde_json::json!({ "picture": picture }),
+                );
+                cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+            }
+        }
     }
     let _ = std::fs::remove_dir_all(&lib);
 }

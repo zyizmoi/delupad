@@ -853,6 +853,8 @@ fn every_bar_state_opens_the_phone_sheet_with_its_sentence(cx: &mut TestAppConte
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
     draw(cx, &ws, (390., 844.));
+    // The sheet says the permission sentence only once the banner is closed.
+    close_banner(&ws, cx);
     let arrive = |cx: &mut VisualTestContext| {
         for _ in 0..10 {
             cx.run_until_parked();
@@ -4574,7 +4576,7 @@ fn the_held_panel_line_offers_choose_where_it_stands(cx: &mut TestAppContext) {
     );
     if let Some(tree) = cx.update(|window, _| window.debug_a11y_tree_json()) {
         assert!(
-            tree.contains("Delu needs your yes to compare notes"),
+            tree.contains(crate::delu_reader::state::say::PERMISSION),
             "plain words, no held: {tree}"
         );
     }
@@ -7981,6 +7983,8 @@ fn every_sentence_row_draws_its_sentence_and_action(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     for with_comments in [false, true] {
         let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+        draw(cx, &ws, (390., 844.));
+        close_banner(&ws, cx);
         if with_comments {
             mock_bridge(&ws, cx);
             let _ = a_card(&ws, cx);
@@ -8031,8 +8035,8 @@ fn every_sentence_row_draws_its_sentence_and_action(cx: &mut TestAppContext) {
                 if let Some(b) = cx.debug_bounds("sheet-sentence-action") {
                     assert_eq!(
                         f32::from(b.size.height),
-                        48.,
-                        "{name}: the action is as tall as the sheet's buttons"
+                        if with_comments { 44. } else { 48. },
+                        "{name} (comments {with_comments}): the action's height"
                     );
                 }
                 let at = format!("{name} (comments {with_comments}, dark {dark})");
@@ -8061,6 +8065,8 @@ fn every_sentence_row_draws_its_sentence_and_action(cx: &mut TestAppContext) {
     crate::theme::set_dark(false);
     {
         let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+        draw(cx, &ws, (1440., 900.));
+        close_banner(&ws, cx);
         crate::theme::set_dark(true);
         for (name, kind) in &states {
             ws.update(cx, |w, _| w.reader.set_core_kind_for_test(kind));
@@ -8091,4 +8097,415 @@ fn every_sentence_row_draws_its_sentence_and_action(cx: &mut TestAppContext) {
         }
         crate::theme::set_dark(false);
     }
+}
+
+// ---- the comments sheet: one main button, one close line, the permission once
+
+/// The banner's ×.
+#[cfg(not(target_family = "wasm"))]
+fn close_banner(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    let id = ws.entity_id();
+    cx.update(|_, app| {
+        crate::delu_consent::hide_banner(app, id);
+        ws.update(app, |_, cx| cx.notify());
+    });
+}
+
+/// A comment as the margin holds it.
+#[cfg(not(target_family = "wasm"))]
+fn a_comment() -> crate::delu_reader::state::Card {
+    use delu_annot::{Anchor, Annotation, Author, Kind};
+    let mut a = Annotation::new(
+        "a1",
+        "n1",
+        Kind::Counterpoint,
+        Author::Ai {
+            model: "mock".into(),
+        },
+        Anchor::from_range("Everyone always agrees", 0, 22),
+        0,
+    );
+    a.body = "A painted lane is cheap, but a stuck bus still arrives late.".into();
+    crate::delu_reader::state::Card::from_annotation(&a, &|_| None)
+}
+
+/// Opens the phone's sheet on the state `kind`, with or without a comment.
+#[cfg(not(target_family = "wasm"))]
+fn open_state_sheet(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    kind: &crate::delu_reader::state::CoreKind,
+    with_comment: bool,
+    size: (f32, f32),
+) {
+    ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+    ws.update(cx, |w, cx| {
+        w.reader.set_core_kind_for_test(kind);
+        w.reader.cards = if with_comment {
+            vec![a_comment()]
+        } else {
+            Vec::new()
+        };
+        w.reader.selected = with_comment.then(|| "a1".to_owned());
+        w.reader.sheet_alone = !with_comment;
+        cx.notify();
+    });
+    for _ in 0..10 {
+        draw(cx, ws, size);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    draw(cx, ws, size);
+}
+
+/// With a comment in the sheet, Fair point is the one main button: the state
+/// is one row with a second button, on the sentence's line where it fits and
+/// under it where it does not, never full width. Without one the button is
+/// full width, and Stop is a second button even there.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn beside_a_comment_the_state_has_no_main_button(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::CoreKind;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+    let states = [
+        (
+            "reading",
+            CoreKind::Reading("reading\u{2026}".into()),
+            Some(true),
+        ),
+        (
+            "answer-unreadable",
+            CoreKind::Line(crate::delu_settings::unreadable_line(false).into()),
+            None,
+        ),
+        (
+            "everything-off",
+            CoreKind::Line(delu_reader::NO_KINDS_LINE.into()),
+            Some(false),
+        ),
+        ("permission-missing", CoreKind::Consent, Some(false)),
+    ];
+    draw(cx, &ws, (390., 844.));
+    close_banner(&ws, cx);
+    for width in [390., 320.] {
+        for (name, kind, fits_at_390) in &states {
+            let at = format!("{name} at {width}");
+            open_state_sheet(&ws, cx, kind, true, (width, 844.));
+            let sentence = cx.debug_bounds("sheet-sentence").expect("the sentence");
+            let action = cx
+                .debug_bounds("sheet-sentence-action")
+                .expect("the action");
+            let close = cx.debug_bounds("sheet-close").expect("the close");
+            assert!(
+                cx.debug_bounds("sheet-action-second").is_some()
+                    && cx.debug_bounds("sheet-action-main").is_none(),
+                "{at}: a second button beside Fair point"
+            );
+            assert_eq!(f32::from(action.size.height), 44., "{at}: the touch target");
+            let sheet = cx.debug_bounds("touch-sheet").expect("the sheet");
+            // the handle is 5 px tall, 8 px down the sheet
+            assert!(
+                action.origin.y >= sheet.origin.y + px(8. + 5.),
+                "{at}: the button clears the sheet's handle: {action:?} {sheet:?}"
+            );
+            assert!(
+                action.size.width < px(width / 2.),
+                "{at}: never full width: {action:?}"
+            );
+            assert!(
+                action.right() <= close.origin.x + px(0.5) || action.origin.y >= close.bottom(),
+                "{at}: the button and the close do not overlap: {action:?} {close:?}"
+            );
+            let inline = action.origin.y < sentence.bottom();
+            // The test font is wider than the real one: only the rows that
+            // are clearly short or long are asked here (the pictures show
+            // the real face).
+            if width == 390.
+                && let Some(fits) = fits_at_390
+            {
+                assert_eq!(inline, *fits, "{at}: one line where it fits");
+            }
+            if inline {
+                assert_eq!(action.center().y, sentence.center().y, "{at}: one row");
+            } else {
+                assert_eq!(action.origin.x, sentence.origin.x, "{at}: under it");
+            }
+
+            open_state_sheet(&ws, cx, kind, false, (width, 844.));
+            let action = cx
+                .debug_bounds("sheet-sentence-action")
+                .expect("the action");
+            assert_eq!(
+                f32::from(action.size.width),
+                width - 36.,
+                "{at}: full width without comments"
+            );
+            assert_eq!(f32::from(action.size.height), 48., "{at}");
+            let stop = *name == "reading";
+            assert_eq!(
+                cx.debug_bounds("sheet-action-second").is_some(),
+                stop,
+                "{at}: only Stop is a second button without comments"
+            );
+        }
+    }
+    // the desktop popover: Stop is not its main button either
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+    for (name, kind, _) in &states {
+        ws.update(cx, |w, _| {
+            w.reader.cards.clear();
+            w.reader.sheet_alone = false;
+            w.reader.set_core_kind_for_test(kind);
+            w.reader.stopped_open = false;
+        });
+        draw(cx, &ws, (1440., 900.));
+        ws.update(cx, |w, _| w.reader.stopped_open = true);
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            cx.debug_bounds("reader-sentence-second").is_some(),
+            *name == "reading",
+            "{name}: the popover's button weight"
+        );
+    }
+}
+
+/// The close's × ends on the line the buttons below end on, and its target
+/// stays 44 px.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_sheets_close_lines_up_with_the_buttons_below(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::CoreKind;
+    // How far inside its 16 px box the x's stroke ends (assets/icons/x.svg).
+    const INSET: f32 = 16. * (24. - 17.81) / 24.;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+    let kind = CoreKind::Line(crate::delu_settings::unreadable_line(false).into());
+    for width in [390., 320.] {
+        for (with_comment, last_button) in [(false, "sheet-sentence-action"), (true, "card-pin")] {
+            open_state_sheet(&ws, cx, &kind, with_comment, (width, 844.));
+            let close = cx.debug_bounds("sheet-close").expect("the close");
+            let glyph = cx.debug_bounds("sheet-close-glyph").expect("its glyph");
+            let button = cx.debug_bounds(last_button).expect("the button below");
+            assert_eq!(
+                (f32::from(close.size.width), f32::from(close.size.height)),
+                (44., 44.),
+                "{width}: the target"
+            );
+            assert!(close.right() <= px(width), "{width}: inside the screen");
+            let ink_right = f32::from(glyph.right()) - INSET;
+            assert!(
+                (ink_right - f32::from(button.right())).abs() <= 0.5,
+                "{width} (comment {with_comment}): the x ends at {ink_right}, \
+                 the button at {:?}",
+                button.right()
+            );
+        }
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A provider that is ready but not yet allowed: the hold, with its banner.
+#[cfg(not(target_family = "wasm"))]
+fn held_with_banner(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+    draw(cx, ws, size);
+    ready_remote(ws, cx);
+    for _ in 0..3 {
+        draw(cx, ws, size);
+    }
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.consent_held),
+        "setup: held"
+    );
+    assert!(cx.debug_bounds("consent-banner").is_some(), "setup: banner");
+}
+
+/// A button clicks on the key's release, which `simulate_keystrokes` does not send.
+#[cfg(not(target_family = "wasm"))]
+fn press_enter(cx: &mut VisualTestContext) {
+    use gpui::InputEvent as _;
+    cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| {
+        let keystroke = gpui::Keystroke::parse("enter").expect("a key");
+        window.dispatch_event(gpui::KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+    cx.run_until_parked();
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn dismiss_review(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+    assert!(consent_open(ws, cx), "setup: the review is up");
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, ws, size);
+    assert!(!consent_open(ws, cx), "setup: dismissed");
+}
+
+/// While the banner says the sentence the popover does not: the bar's Delu
+/// opens the review, by pointer and by keyboard. With the banner closed the
+/// popover says it, with Review.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn under_the_banner_the_bars_delu_opens_the_review(cx: &mut TestAppContext) {
+    const SIZE: (f32, f32) = (1440., 900.);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    held_with_banner(&ws, cx, SIZE);
+
+    let delu = cx.debug_bounds("reader-status").expect("the bar's Delu");
+    cx.simulate_click(delu.center(), gpui::Modifiers::none());
+    draw(cx, &ws, SIZE);
+    assert!(cx.debug_bounds("reader-sentence").is_none(), "said once");
+    dismiss_review(&ws, cx, SIZE);
+
+    // Keyboard: Tab reaches the bar's Delu and the banner's Review.
+    for target in ["reader-status", "consent-banner-review"] {
+        let mut reached = false;
+        for _ in 0..60 {
+            cx.update(|window, cx| {
+                crate::design::focus::show(window);
+                window.focus_next(cx);
+            });
+            draw(cx, &ws, SIZE);
+            let b = cx.debug_bounds(target).expect("drawn");
+            if cx
+                .debug_bounds("focus-ring")
+                .is_some_and(|r| r.center() == b.center())
+            {
+                reached = true;
+                break;
+            }
+        }
+        assert!(reached, "{target}: Tab reaches it");
+        press_enter(cx);
+        draw(cx, &ws, SIZE);
+        assert!(cx.debug_bounds("reader-sentence").is_none(), "{target}");
+        dismiss_review(&ws, cx, SIZE);
+    }
+
+    close_banner(&ws, cx);
+    draw(cx, &ws, SIZE);
+    let delu = cx.debug_bounds("reader-status").expect("the bar's Delu");
+    cx.simulate_click(delu.center(), gpui::Modifiers::none());
+    draw(cx, &ws, SIZE);
+    assert!(
+        cx.debug_bounds("reader-sentence").is_some()
+            && cx.debug_bounds("reader-sentence-action").is_some(),
+        "banner closed: the popover says it, with Review"
+    );
+    assert!(!consent_open(&ws, cx));
+}
+
+/// Phone: under the banner the pill opens the review when there are no
+/// comments, and the sheet shows only the comments when there are.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn under_the_banner_the_phones_sheet_never_repeats_it(cx: &mut TestAppContext) {
+    const SIZE: (f32, f32) = (390., 844.);
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, &long_note());
+    held_with_banner(&ws, cx, SIZE);
+    let arrive = |cx: &mut VisualTestContext| {
+        for _ in 0..10 {
+            draw(cx, &ws, SIZE);
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+        }
+        draw(cx, &ws, SIZE);
+    };
+    let press = |cx: &mut VisualTestContext| {
+        let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
+        cx.simulate_click(pill.center(), gpui::Modifiers::none());
+    };
+
+    press(cx);
+    arrive(cx);
+    assert!(cx.debug_bounds("touch-sheet").is_none(), "no empty sheet");
+    dismiss_review(&ws, cx, SIZE);
+
+    // the keyboard's Enter on the pill does what the tap does
+    cx.update(|window, cx| {
+        let f = ws.read(cx).reader.notes_pill_focus.clone();
+        window.focus(&f, cx);
+    });
+    draw(cx, &ws, SIZE);
+    press_enter(cx);
+    draw(cx, &ws, SIZE);
+    dismiss_review(&ws, cx, SIZE);
+
+    ws.update(cx, |w, cx| {
+        w.reader.cards = vec![a_comment()];
+        cx.notify();
+    });
+    draw(cx, &ws, SIZE);
+    press(cx);
+    arrive(cx);
+    assert!(cx.debug_bounds("touch-sheet").is_some(), "the comments");
+    assert!(cx.debug_bounds("sheet-close").is_some());
+    assert!(
+        cx.debug_bounds("sheet-sentence").is_none()
+            && cx.debug_bounds("sheet-sentence-action").is_none(),
+        "only the comments under the banner"
+    );
+    assert!(!consent_open(&ws, cx));
+
+    close_banner(&ws, cx);
+    arrive(cx);
+    assert!(
+        cx.debug_bounds("sheet-sentence").is_some()
+            && cx.debug_bounds("sheet-sentence-action").is_some(),
+        "banner closed: the sheet says it, with Review"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The bar says "needs your permission". Where it is too narrow the words go
+/// whole and the lock and the face stay, never a cut phrase.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_held_words_are_whole_or_gone(cx: &mut TestAppContext) {
+    assert_eq!(
+        crate::delu_reader::state::say::PERMISSION_SHORT,
+        "needs your permission"
+    );
+    let (ws, cx) = open_with_text(cx, &long_note());
+    held_with_banner(&ws, cx, (1440., 900.));
+    let whole = cx
+        .debug_bounds("reader-held-words")
+        .expect("the words at 1440")
+        .size
+        .width;
+    let mut gone = Vec::new();
+    for sidebar in [false, true] {
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = sidebar;
+            w.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        for width in (600..=1440).step_by(20) {
+            let width = width as f32;
+            draw(cx, &ws, (width, 900.));
+            draw(cx, &ws, (width, 900.));
+            // the phone's own top bar has no words
+            let Some(chip) = cx.debug_bounds("reader-held") else {
+                continue;
+            };
+            assert!(chip.size.width >= px(12.), "{width}: the lock stays");
+            match cx.debug_bounds("reader-held-words") {
+                Some(words) => assert_eq!(words.size.width, whole, "{width}: whole"),
+                None => gone.push((sidebar, width)),
+            }
+            let check = cx.debug_bounds("reader-check").expect("Check me");
+            assert!(check.right() <= px(width), "{width}: nothing pushed off");
+        }
+        for width in [900., 1440.] {
+            draw(cx, &ws, (width, 900.));
+            draw(cx, &ws, (width, 900.));
+            assert!(
+                cx.debug_bounds("reader-held-words").is_some(),
+                "{width} (sidebar {sidebar}): the words"
+            );
+        }
+    }
+    println!("held words gone at (sidebar, width): {gone:?}");
 }

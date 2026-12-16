@@ -2536,6 +2536,9 @@ impl Workspace {
             }),
             listening: self.voice.listening(),
             troubled: bare.worried,
+            review: self.reader.cards.is_empty()
+                && self.reader.detached.is_empty()
+                && self.consent_banner_up(cx, cx.entity_id()),
         };
         phone_bottom_bar(
             count,
