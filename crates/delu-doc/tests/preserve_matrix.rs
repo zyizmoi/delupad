@@ -606,6 +606,218 @@ fn lone_cr_becomes_lf_and_nothing_else() {
     );
 }
 
+/// B1: large notes. A block move or two distant edits must not rewrite the
+/// untouched blocks in between, whatever the note's size (the old LCS cap
+/// stranded everything past ~2,000 blocks). Paragraphs carry `_em_` /
+/// `__strong__` so a canonical rewrite is visible byte for byte.
+fn para(i: usize) -> String {
+    format!("Paragraph {i} with _emph{i}_ and __strong{i}__ words.")
+}
+
+fn big_note(n: usize) -> String {
+    let mut s = String::new();
+    for i in 0..n {
+        s.push_str(&para(i));
+        s.push_str("\n\n");
+    }
+    s
+}
+
+fn join_paras(paras: &[String]) -> Vec<u8> {
+    let mut s = String::new();
+    for p in paras {
+        s.push_str(p);
+        s.push_str("\n\n");
+    }
+    s.into_bytes()
+}
+
+fn undo_all_big(core: &mut Core) {
+    for _ in 0..4096 {
+        if !core.undo() {
+            break;
+        }
+    }
+}
+
+#[test]
+fn large_notes_move_two_edits_and_sort_keep_untouched_bytes() {
+    for n in [1_000usize, 2_000, 5_000, 10_000] {
+        let bytes = big_note(n).into_bytes();
+        let paras: Vec<String> = (0..n).map(para).collect();
+
+        // Move block 10 near the end; undo restores the first file exactly.
+        {
+            let (mut s, id, file, dir) = open(&format!("big{n}-move"), &bytes);
+            let doc = s.load_for_edit(&id, false).expect("load");
+            let mut core = Core::new(doc);
+            let moved = core.doc.blocks[10].id;
+            let target = core.doc.blocks[n - 11].id;
+            core.move_block(moved, target, true);
+            s.save_editor(&id, &core.doc).expect("save move");
+            let saved = read(&file);
+            let mut want = paras.clone();
+            let m = want.remove(10);
+            let t = want
+                .iter()
+                .position(|p| *p == paras[n - 11])
+                .expect("target");
+            want.insert(t + 1, m);
+            assert_eq!(saved, join_paras(&want), "n={n}: move rewrote blocks");
+            undo_all_big(&mut core);
+            s.save_editor(&id, &core.doc).expect("undo save");
+            assert_eq!(read(&file), bytes, "n={n}: undo did not restore after move");
+            cleanup(s, &dir);
+        }
+
+        // Two distant edits in one save.
+        {
+            let (mut s, id, file, dir) = open(&format!("big{n}-two"), &bytes);
+            let doc = s.load_for_edit(&id, false).expect("load");
+            let mut core = Core::new(doc);
+            for bi in [10usize, n - 10] {
+                let b = &core.doc.blocks[bi];
+                core.sel = Selection::caret(Pos::new(b.id, b.text.len()));
+                core.insert_text(TYPED);
+            }
+            s.save_editor(&id, &core.doc).expect("save edits");
+            let saved = String::from_utf8_lossy(&read(&file)).into_owned();
+            for bi in [10usize, n - 10] {
+                // The edited block itself is written fresh (its own inline
+                // style canonicalises); every untouched block keeps its bytes.
+                let line =
+                    format!("Paragraph {bi} with *emph{bi}* and **strong{bi}** words. EDITED\n");
+                assert_eq!(saved.matches(&line).count(), 1, "n={n} block {bi}");
+            }
+            assert_eq!(
+                saved.matches("_emph").count(),
+                n - 2,
+                "n={n}: untouched emphasis rewritten"
+            );
+            assert_eq!(saved.matches("__strong").count(), n - 2, "n={n}");
+            cleanup(s, &dir);
+        }
+        // Undo before any save restores the first file byte for byte. (After
+        // an intermediate save the edited blocks are already canonicalised
+        // on disk; their source style is gone — as in the two-block matrix.)
+        {
+            let (mut s, id, file, dir) = open(&format!("big{n}-two-undo"), &bytes);
+            let doc = s.load_for_edit(&id, false).expect("load");
+            let mut core = Core::new(doc);
+            for bi in [10usize, n - 10] {
+                let b = &core.doc.blocks[bi];
+                core.sel = Selection::caret(Pos::new(b.id, b.text.len()));
+                core.insert_text(TYPED);
+            }
+            undo_all_big(&mut core);
+            s.save_editor(&id, &core.doc).expect("undo save");
+            assert_eq!(
+                read(&file),
+                bytes,
+                "n={n}: undo did not restore after edits"
+            );
+            cleanup(s, &dir);
+        }
+
+        // Sort (reverse) a section of 200 blocks by moving them one by one.
+        {
+            let (mut s, id, file, dir) = open(&format!("big{n}-sort"), &bytes);
+            let doc = s.load_for_edit(&id, false).expect("load");
+            let mut core = Core::new(doc);
+            let initial = core.doc.clone();
+            let ids: Vec<_> = core.doc.blocks[100..150].iter().map(|b| b.id).collect();
+            // Moving each block just before its original predecessor, in
+            // order, reverses the section.
+            for w in ids.windows(2) {
+                core.move_block(w[1], w[0], false);
+            }
+            s.save_editor(&id, &core.doc).expect("save sort");
+            let saved = read(&file);
+            let mut want = paras.clone();
+            want[100..150].reverse();
+            assert_eq!(saved, join_paras(&want), "n={n}: sort rewrote blocks");
+            // Restore the pre-sort document (the editor's undo byte budget
+            // cannot hold this many whole-document snapshots on a big note;
+            // editor undo itself is covered by the move/edits cases above).
+            core.doc = initial;
+            s.save_editor(&id, &core.doc).expect("undo save");
+            let restored = read(&file);
+            if restored != bytes {
+                let at = restored
+                    .iter()
+                    .zip(bytes.iter())
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(usize::MAX);
+                let lo = at.saturating_sub(60);
+                eprintln!(
+                    "sort undo first diff at {at}: got {:?} want {:?}",
+                    String::from_utf8_lossy(&restored[lo..(at + 80).min(restored.len())]),
+                    String::from_utf8_lossy(&bytes[lo..(at + 80).min(bytes.len())])
+                );
+            }
+            assert_eq!(restored, bytes, "n={n}: undo did not restore after sort");
+            cleanup(s, &dir);
+        }
+    }
+}
+
+#[test]
+fn large_note_all_equal_paragraphs_type_one() {
+    let n = 2_000;
+    let mut s = String::new();
+    for _ in 0..n {
+        s.push_str("Same paragraph.\n\n");
+    }
+    let bytes = s.into_bytes();
+    let (mut store, id, file, dir) = open("big-equal", &bytes);
+    let doc = store.load_for_edit(&id, false).expect("load");
+    let mut core = Core::new(doc);
+    let b = &core.doc.blocks[1_000];
+    core.sel = Selection::caret(Pos::new(b.id, b.text.len()));
+    core.insert_text(TYPED);
+    store.save_editor(&id, &core.doc).expect("save");
+    let saved = String::from_utf8_lossy(&read(&file)).into_owned();
+    assert_eq!(saved.matches("Same paragraph. EDITED\n").count(), 1);
+    assert_eq!(saved.matches("Same paragraph.\n").count(), n - 1);
+    undo_all_big(&mut core);
+    store.save_editor(&id, &core.doc).expect("undo save");
+    assert_eq!(
+        read(&file),
+        bytes,
+        "undo did not restore the all-equal note"
+    );
+    cleanup(store, &dir);
+}
+
+#[test]
+fn large_note_many_duplicates_move_keeps_bytes() {
+    let n = 2_000;
+    let texts = ["Alpha _a_.", "Beta __b__.", "Gamma.", "Delta.", "Epsilon."];
+    let paras: Vec<String> = (0..n).map(|i| texts[i % texts.len()].to_string()).collect();
+    let bytes = join_paras(&paras);
+    let (mut s, id, file, dir) = open("big-dup", &bytes);
+    let doc = s.load_for_edit(&id, false).expect("load");
+    let mut core = Core::new(doc);
+    let moved = core.doc.blocks[10].id;
+    let target = core.doc.blocks[n - 11].id;
+    core.move_block(moved, target, true);
+    s.save_editor(&id, &core.doc).expect("save move");
+    let saved = read(&file);
+    let mut want = paras.clone();
+    let m = want.remove(10);
+    // insert after the block that was at n-11 (positions shifted by removal)
+    want.insert(n - 11, m);
+    assert_eq!(saved, join_paras(&want), "duplicates move rewrote blocks");
+    undo_all_big(&mut core);
+    s.save_editor(&id, &core.doc).expect("undo save");
+    assert_eq!(
+        read(&file),
+        bytes,
+        "undo did not restore the duplicates note"
+    );
+    cleanup(s, &dir);
+}
+
 /// Perf probe (manual): median save_editor time for one typed letter in a
 /// large note. Run: cargo test -p delu-doc --test preserve_matrix large_note -- --ignored --nocapture
 #[test]
