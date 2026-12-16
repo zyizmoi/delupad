@@ -585,12 +585,14 @@ impl TextField {
         }
     }
 
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
             if self.masked
                 && let Some(hook) = self.on_masked_paste.clone()
                 && hook(self, t.clone(), cx)
             {
+                // the paste saved the key (or refused it): a send, once per press
+                crate::app::press_took(cx, window, crate::app::PressTook::Once);
                 return;
             }
             self.replace(self.sel.clone(), &t, cx);

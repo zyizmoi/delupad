@@ -148,7 +148,8 @@ pub(crate) const TABLE: &[(&str, Held)] = &[
     ("field::SelectAll", Repeats),
     ("field::Copy", Once),
     ("field::Cut", Once),
-    ("field::Paste", Repeats),
+    // the empty key field's paste saves it at once: that one is once
+    ("field::Paste", ByPlace),
     ("field::Submit", ByPlace),
     ("field::ShiftSubmit", ByPlace),
     ("field::Cancel", Once),
