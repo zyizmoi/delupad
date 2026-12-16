@@ -1798,23 +1798,18 @@ impl Workspace {
         dropped.is_some()
     }
 
-    /// Stops the open note's Argue back reply on its way: its model call is
-    /// dropped and the reply count ends now. The author's own words are already
-    /// in the thread and stay. False when no reply is out.
+    /// Stops every Argue back answer on the open note: Stop names them as one,
+    /// so it takes them all. Their model calls are dropped and the reply count
+    /// ends now; the author's own words are already in the thread and stay, and
+    /// an answer that lands later is neither stored nor shown. False when none
+    /// is out.
     fn reader_cancel_reply(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(key) = self.reader.note_key().map(str::to_owned) else {
             return false;
         };
-        let Some(stop) = self
-            .reader
-            .replies
-            .get_mut(&key)
-            .and_then(|r| r.cancel.take())
-        else {
+        if !self.reader.stop_replies(&key) {
             return false;
-        };
-        let _ = stop.send(());
-        self.reader.end_reply(&key);
+        }
         self.reader_refresh(cx);
         true
     }
@@ -3268,12 +3263,9 @@ impl Workspace {
         self.reader.reply_drafts.remove(id);
         let client = b.client();
         let test_double = self.reader.test_double;
-        self.reader.begin_reply(&key, self.reader.top.clone());
-        self.reader.set_line_at(&key, None);
         let (stop, stopped) = futures::channel::oneshot::channel();
-        if let Some(replying) = self.reader.replies.get_mut(&key) {
-            replying.cancel = Some(stop);
-        }
+        let call_id = self.reader.begin_reply(&key, self.reader.top.clone(), stop);
+        self.reader.set_line_at(&key, None);
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
@@ -3303,11 +3295,7 @@ impl Workspace {
             };
             let Some(result) = result else {
                 // the stop already ended the reply in the UI
-                let _ = this.update(cx, |w, cx| {
-                    if w.reader.note_key() == Some(key.as_str()) {
-                        w.reader_refresh(cx);
-                    }
-                });
+                let _ = this.update(cx, |w, cx| w.reader_reply_stopped(&key, call_id, cx));
                 return;
             };
             if test_double {
@@ -3315,16 +3303,29 @@ impl Workspace {
             }
             let ms = super::clock::now_ms().saturating_sub(t0);
             let _ = this.update(cx, |w, cx| {
-                w.reader_reply_done(&key, pending, ms, result, cx)
+                w.reader_reply_done(&key, call_id, pending, ms, result, cx)
             });
         })
         .detach();
         true
     }
 
+    /// An answer's call ended because Stop took it: its place ends, and the line follows
+    /// the note it belonged to. Nothing is stored or shown.
+    fn reader_reply_stopped(&mut self, key: &str, call_id: u64, cx: &mut Context<Self>) {
+        self.reader.settle_reply(key, call_id);
+        if self.note_is_open(key) {
+            self.reader_refresh(cx);
+        }
+        self.reader.prune_parked();
+    }
+
+    /// One answer landed. After Stop it is late: the call is counted (it was made) but
+    /// neither stored nor shown; otherwise it joins its note's thread as before.
     fn reader_reply_done(
         &mut self,
         key: &str,
+        call_id: u64,
         pending: delu_reader::PendingReply,
         ms: u64,
         result: Result<delu_ai::CompletionResponse, delu_ai::LlmError>,
@@ -3332,7 +3333,7 @@ impl Workspace {
     ) {
         let open = self.note_is_open(key);
         let reply_top = self.reader.reply_top(key);
-        self.reader.end_reply(key);
+        let late = self.reader.settle_reply(key, call_id);
         let top = reply_top.unwrap_or_else(|| self.reader.top.clone());
         let model = result
             .as_ref()
@@ -3355,20 +3356,24 @@ impl Workspace {
                 cx,
             );
         }
-        let reply = self
-            .reader
-            .bridge_for(top.as_deref())
-            .map(|b| b.finish_reply(pending, result));
-        match reply {
-            Some(Ok(o)) => match o.ai_error {
-                Some(e) => {
-                    self.reader_note_model_refused(&e, cx);
-                    self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
-                }
-                None => self.reader.set_line_at(key, None),
-            },
-            Some(Err(e)) => self.reader_trouble_at(key, self.reader_friendly(&e), cx),
-            None => {}
+        // A late answer is counted above but never stored or shown: the person
+        // stopped it, and its own words are the last thing in the thread.
+        if !late {
+            let reply = self
+                .reader
+                .bridge_for(top.as_deref())
+                .map(|b| b.finish_reply(pending, result));
+            match reply {
+                Some(Ok(o)) => match o.ai_error {
+                    Some(e) => {
+                        self.reader_note_model_refused(&e, cx);
+                        self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
+                    }
+                    None => self.reader.set_line_at(key, None),
+                },
+                Some(Err(e)) => self.reader_trouble_at(key, self.reader_friendly(&e), cx),
+                None => {}
+            }
         }
         if open {
             self.reader_refresh(cx);

@@ -208,6 +208,16 @@ pub(crate) enum StatusAction {
     ReviewConsent,
 }
 
+/// One Argue back answer on its way: its number on the note, and the sender
+/// that drops its model call.
+#[derive(Debug)]
+pub(crate) struct ReplyCall {
+    /// Tells this answer from the others on the same note.
+    pub(crate) id: u64,
+    /// Drops this answer's call. Stop takes it; a second answer never does.
+    pub(crate) stop: Option<futures::channel::oneshot::Sender<()>>,
+}
+
 /// Argue back answers on their way for one note, as the note sees them.
 #[derive(Debug, Default)]
 pub(crate) struct Replying {
@@ -215,9 +225,9 @@ pub(crate) struct Replying {
     pub(crate) count: usize,
     /// The library folder whose bridge carries them (None for a note with no folder).
     pub(crate) top: Option<String>,
-    /// Stops the model call of the oldest answer: the status window's Stop
-    /// must do something, and a reply's call is droppable like a run's.
-    pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
+    /// One entry per answer on its way: each has its own call to drop, so a
+    /// second answer never takes the first one's Stop.
+    pub(crate) calls: Vec<ReplyCall>,
 }
 
 /// One model run that is out, as the note it belongs to sees it. Runs are kept per note (by the
@@ -557,6 +567,11 @@ pub(crate) struct DeluReader {
     /// bridge carries them (several replies can be out for one note; they never take that note's
     /// reader run's place).
     pub(crate) replies: HashMap<String, Replying>,
+    /// Answer ids Stop has already taken, kept until their call ends: an answer that lands
+    /// after Stop is neither stored nor shown.
+    pub(crate) stopped_replies: std::collections::HashSet<u64>,
+    /// The last answer id given out.
+    reply_seq: u64,
     /// The consent sheet is running the request it held: automatic work waits, so a due read
     /// cannot take that send's place (a reply and a due read never share a note's line).
     pub(crate) defer_auto: bool,
@@ -710,6 +725,8 @@ impl DeluReader {
             }),
             runs: HashMap::new(),
             replies: HashMap::new(),
+            stopped_replies: std::collections::HashSet::new(),
+            reply_seq: 0,
             defer_auto: false,
             app_alive: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             selected: None,
@@ -794,11 +811,11 @@ impl DeluReader {
             .is_some_and(|r| r.count > 0)
     }
 
-    /// Whether the open note's reply on its way can be stopped.
+    /// Whether the open note's replies on their way can be stopped.
     fn replying_stoppable(&self) -> bool {
         self.note_key()
             .and_then(|k| self.replies.get(k))
-            .is_some_and(|r| r.count > 0 && r.cancel.is_some())
+            .is_some_and(|r| r.count > 0 && r.calls.iter().any(|c| c.stop.is_some()))
     }
 
     /// True while the open note has any answer on its way (a read, or an Argue back reply): the
@@ -822,11 +839,24 @@ impl DeluReader {
         self.runs.len() + replies
     }
 
-    /// An Argue back answer was sent for `key` from `top`.
-    pub(crate) fn begin_reply(&mut self, key: &str, top: Option<String>) {
+    /// An Argue back answer was sent for `key` from `top`, with the sender that drops its
+    /// call: its id, for this answer's own end.
+    pub(crate) fn begin_reply(
+        &mut self,
+        key: &str,
+        top: Option<String>,
+        stop: futures::channel::oneshot::Sender<()>,
+    ) -> u64 {
+        self.reply_seq = self.reply_seq.wrapping_add(1);
+        let id = self.reply_seq;
         let replying = self.replies.entry(key.to_owned()).or_default();
         replying.count += 1;
         replying.top = top;
+        replying.calls.push(ReplyCall {
+            id,
+            stop: Some(stop),
+        });
+        id
     }
 
     /// The library folder whose bridge carries `key`'s replies, while any is out.
@@ -837,14 +867,41 @@ impl DeluReader {
             .map(|r| r.top.clone())
     }
 
-    /// An Argue back answer landed for `key`.
-    pub(crate) fn end_reply(&mut self, key: &str) {
-        if let Some(replying) = self.replies.get_mut(key) {
-            replying.count = replying.count.saturating_sub(1);
-            if replying.count == 0 {
-                self.replies.remove(key);
+    /// Stop on the note takes every answer on its way, since the one Stop names them all:
+    /// the count ends now, and each call still ends on its own. False when none was out.
+    pub(crate) fn stop_replies(&mut self, key: &str) -> bool {
+        let Some(replying) = self.replies.get_mut(key) else {
+            return false;
+        };
+        let mut any = false;
+        for mut call in replying.calls.drain(..) {
+            if let Some(stop) = call.stop.take() {
+                let _ = stop.send(());
+                self.stopped_replies.insert(call.id);
+                any = true;
             }
         }
+        if any {
+            replying.count = 0;
+            self.replies.remove(key);
+        }
+        any
+    }
+
+    /// One answer ended: its call leaves and the count falls. True when Stop had already
+    /// taken it, so a late answer is neither stored nor shown.
+    pub(crate) fn settle_reply(&mut self, key: &str, id: u64) -> bool {
+        let late = self.stopped_replies.remove(&id);
+        let mut done = false;
+        if let Some(replying) = self.replies.get_mut(key) {
+            replying.calls.retain(|c| c.id != id);
+            replying.count = replying.count.saturating_sub(1);
+            done = replying.count == 0;
+        }
+        if done {
+            self.replies.remove(key);
+        }
+        late
     }
 
     /// What the open note's line says that is not the facts (a failure, a hint, "stopped").

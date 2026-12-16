@@ -1016,9 +1016,404 @@ fn argue_back_lands_in_its_own_folder_when_another_is_open(cx: &mut TestAppConte
         assert!(card.thread[0].mine, "the author's own words first");
         assert!(!card.thread[1].mine, "Delu's answer after them");
         assert_eq!(w.reader.error(), None, "the answer did not fail");
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
     });
 }
 
+/// A model whose answers wait for the test: a call is held until its author's words
+/// are released, then gives what was planned for them. Lets Stop land between a
+/// reply's call and its end, on purpose and in order.
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone, Default)]
+struct ReplyGate {
+    inner: std::sync::Arc<std::sync::Mutex<GateInner>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Default)]
+struct GateInner {
+    planned: std::collections::HashMap<String, Result<String, delu_ai::LlmError>>,
+    waiting: std::collections::HashMap<String, futures::channel::oneshot::Sender<()>>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl ReplyGate {
+    /// The answer the call carrying `body` gives once released.
+    fn plan(&self, body: &str, result: Result<String, delu_ai::LlmError>) {
+        self.inner
+            .lock()
+            .unwrap()
+            .planned
+            .insert(body.to_owned(), result);
+    }
+
+    /// Lets one held answer through.
+    fn release(&self, body: &str) {
+        if let Some(tx) = self.inner.lock().unwrap().waiting.remove(body) {
+            let _ = tx.send(());
+        }
+    }
+
+    /// How many answers are held.
+    fn waiting(&self) -> usize {
+        self.inner.lock().unwrap().waiting.len()
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+struct GatedLlm {
+    gate: ReplyGate,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl delu_ai::LlmClient for GatedLlm {
+    fn complete(
+        &self,
+        req: delu_ai::CompletionRequest,
+    ) -> delu_ai::LlmFuture<'_, Result<delu_ai::CompletionResponse, delu_ai::LlmError>> {
+        let text: String = req
+            .messages
+            .iter()
+            .map(delu_ai::Message::joined_text)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let gate = self.gate.inner.clone();
+        let model = req.model.model.clone();
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let key = {
+            let mut g = gate.lock().unwrap();
+            let found = g
+                .planned
+                .keys()
+                .find(|k| text.contains(k.as_str()))
+                .cloned();
+            if let Some(k) = &found {
+                g.waiting.insert(k.clone(), tx);
+            }
+            found
+        };
+        Box::pin(async move {
+            let Some(key) = key else {
+                return Ok(delu_ai::CompletionResponse {
+                    text: "an answer".into(),
+                    usage: delu_ai::Usage::default(),
+                    model,
+                });
+            };
+            let _ = rx.await;
+            let result = gate
+                .lock()
+                .unwrap()
+                .planned
+                .remove(&key)
+                .unwrap_or_else(|| Ok("an answer".into()));
+            result.map(|text| delu_ai::CompletionResponse {
+                text,
+                usage: delu_ai::Usage::default(),
+                model,
+            })
+        })
+    }
+}
+
+/// The gated model behind the bridge, with no hold: each reply waits for the test.
+#[cfg(not(target_family = "wasm"))]
+fn gated_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> ReplyGate {
+    use std::sync::Arc;
+    let gate = ReplyGate::default();
+    let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> =
+        Arc::new(GatedLlm { gate: gate.clone() });
+    let client = crate::delu_egress::Egress::with_fake_llm_http(
+        shared,
+        delu_ports::ReplayHttp::new(),
+        false,
+    );
+    let hold = client.test_hold();
+    let built = crate::delu_egress::Built {
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Ollama,
+            model: "mock".into(),
+        },
+        test_double: false,
+        refusal: None,
+        hold: hold.clone(),
+        builtin_key: false,
+    };
+    ws.update(cx, |w, _| {
+        w.reader
+            .bridge
+            .as_mut()
+            .expect("the note has a bridge")
+            .set_client(&built);
+        w.reader.test_double = false;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
+    });
+    gate
+}
+
+/// A note read into cards: the setup every reply test shares.
+#[cfg(not(target_family = "wasm"))]
+fn note_with_cards(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, Vec<String>) {
+    let text = "# Reply home\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n\nNOTE-A another paragraph that always says the obvious thing for all of us.\n";
+    let (ws, cx) = open_files(cx, &[("Reply home".to_owned(), text.to_owned())]);
+    draw(cx, &ws, (1360., 900.));
+    let _log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle_reader(&ws, cx);
+    let cards = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .map(|c| c.id.clone())
+            .collect::<Vec<_>>()
+    });
+    assert!(!cards.is_empty(), "setup: Delu left a card to answer");
+    (ws, cx, cards)
+}
+
+/// The card `id`'s thread as (the person's lines, Delu's lines).
+#[cfg(not(target_family = "wasm"))]
+fn thread(w: &Workspace, id: &str) -> (usize, usize) {
+    let card = w
+        .reader
+        .cards
+        .iter()
+        .find(|c| c.id == id)
+        .unwrap_or_else(|| panic!("the card {id} is there"));
+    let mine = card.thread.iter().filter(|l| l.mine).count();
+    (mine, card.thread.len() - mine)
+}
+
+/// Two replies on one card: each has its own Stop, and both are answered.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn two_replies_on_one_card_both_answer(cx: &mut TestAppContext) {
+    let (ws, cx, cards) = note_with_cards(cx);
+    let card = cards[0].clone();
+    let gate = gated_bridge(&ws, cx);
+    gate.plan("my first words", Ok("the first answer".into()));
+    gate.plan("my second words", Ok("the second answer".into()));
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&card, "my first words", cx));
+        assert!(w.reader_reply(&card, "my second words", cx));
+        assert_eq!(
+            w.reader
+                .replies
+                .values()
+                .map(|r| r.calls.len())
+                .sum::<usize>(),
+            2,
+            "a second answer does not take the first one's stop"
+        );
+    });
+    cx.run_until_parked();
+    assert_eq!(gate.waiting(), 2, "both calls are out");
+    gate.release("my first words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(thread(w, &card), (2, 1), "the first answer landed alone");
+        assert!(w.reader.busy(), "the second is still on its way");
+    });
+    gate.release("my second words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(thread(w, &card), (2, 2), "both answered, both words kept");
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
+    });
+}
+
+/// Two replies on two cards are two answers, each ended by itself.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn replies_on_two_cards_both_answer(cx: &mut TestAppContext) {
+    let (ws, cx, cards) = note_with_cards(cx);
+    assert!(cards.len() >= 2, "setup: two cards");
+    let (a, b) = (cards[0].clone(), cards[1].clone());
+    let gate = gated_bridge(&ws, cx);
+    gate.plan("for the first card", Ok("answer one".into()));
+    gate.plan("for the second card", Ok("answer two".into()));
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&a, "for the first card", cx));
+        assert!(w.reader_reply(&b, "for the second card", cx));
+    });
+    cx.run_until_parked();
+    gate.release("for the first card");
+    cx.run_until_parked();
+    gate.release("for the second card");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(thread(w, &a), (1, 1));
+        assert_eq!(thread(w, &b), (1, 1));
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
+    });
+}
+
+/// Stop on the note takes every reply on its way: the count ends now, no late
+/// answer is stored or shown, and the person's own words stay.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn stop_takes_every_reply_on_the_note(cx: &mut TestAppContext) {
+    let (ws, cx, cards) = note_with_cards(cx);
+    let card = cards[0].clone();
+    let gate = gated_bridge(&ws, cx);
+    gate.plan("my first words", Ok("one".into()));
+    gate.plan("my second words", Ok("two".into()));
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&card, "my first words", cx));
+        assert!(w.reader_reply(&card, "my second words", cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(gate.waiting(), 2);
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_stop_anything(cx), "Stop takes them all");
+        assert!(!w.reader.busy(), "the count ends with Stop");
+        assert!(w.reader.replies.is_empty(), "nothing left waiting");
+    });
+    gate.release("my first words");
+    gate.release("my second words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(thread(w, &card), (2, 0), "no late answer, both words kept");
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
+        assert!(
+            w.reader.stopped_replies.is_empty(),
+            "every late answer ended itself"
+        );
+    });
+}
+
+/// The first reply failing ends only itself: the second still lands.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_failed_first_reply_does_not_take_the_second(cx: &mut TestAppContext) {
+    let (ws, cx, cards) = note_with_cards(cx);
+    let card = cards[0].clone();
+    let gate = gated_bridge(&ws, cx);
+    gate.plan(
+        "first words",
+        Err(delu_ai::LlmError::InvalidResponse("no answer".into())),
+    );
+    gate.plan("second words", Ok("the answer".into()));
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&card, "first words", cx));
+        assert!(w.reader_reply(&card, "second words", cx));
+    });
+    cx.run_until_parked();
+    gate.release("first words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.busy(), "the second is still on its way");
+    });
+    gate.release("second words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            thread(w, &card),
+            (2, 1),
+            "one answer landed, both words kept"
+        );
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
+    });
+}
+
+/// Stop in the same tick as the answer: the call is already back, and the
+/// answer still is neither stored nor shown.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn stop_in_the_same_tick_as_the_answer_drops_it(cx: &mut TestAppContext) {
+    let (ws, cx, cards) = note_with_cards(cx);
+    let card = cards[0].clone();
+    let gate = gated_bridge(&ws, cx);
+    gate.plan("my words", Ok("the late answer".into()));
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&card, "my words", cx));
+    });
+    cx.run_until_parked();
+    gate.release("my words");
+    // No frame runs in between: the call is ready and Stop comes first.
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_stop_anything(cx));
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(thread(w, &card), (1, 0), "the answer is dropped");
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
+        assert!(
+            w.reader.stopped_replies.is_empty(),
+            "the late answer ended itself"
+        );
+    });
+}
+
+/// A reply whose note is renamed before the answer lands still lands on it.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_reply_lands_on_its_note_after_a_rename(cx: &mut TestAppContext) {
+    let (ws, cx, cards) = note_with_cards(cx);
+    let card = cards[0].clone();
+    let gate = gated_bridge(&ws, cx);
+    gate.plan("my words", Ok("the answer".into()));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&card, "my words", cx));
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        w.rename_ahead(&id, &id, "Renamed while answering", cx)
+    });
+    cx.run_until_parked();
+    gate.release("my words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            thread(w, &card),
+            (1, 1),
+            "the answer landed after the rename"
+        );
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
+    });
+}
+
+/// A reply whose note is deleted before the answer lands leaves nothing stuck.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_reply_after_a_delete_leaves_nothing_stuck(cx: &mut TestAppContext) {
+    let (ws, cx, cards) = note_with_cards(cx);
+    let card = cards[0].clone();
+    let gate = gated_bridge(&ws, cx);
+    gate.plan("my words", Ok("the answer".into()));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&card, "my words", cx));
+    });
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| {
+        w.delete_docs(std::slice::from_ref(&id), window, cx)
+    });
+    cx.run_until_parked();
+    gate.release("my words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
+        assert!(
+            w.reader.stopped_replies.is_empty(),
+            "the answer ended itself"
+        );
+    });
+}
 /// A note opened and left and opened again while its check runs does not spend that check's one
 /// resume: a second App still finds the marker and sends it.
 #[cfg(not(target_family = "wasm"))]
