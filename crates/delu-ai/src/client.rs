@@ -355,6 +355,13 @@ impl CompletionResponse {
     }
 }
 
+/// The `InvalidResponse` text for a local server that refused a prompt as
+/// longer than its context window. One shared string: `delu-llm` writes
+/// it when it maps such a refusal, and `delu-reader` recognises it to
+/// settle the run as too long (the same outcome as a run the reader
+/// itself declined to send) instead of failing it.
+pub const PROMPT_TOO_LONG: &str = "prompt too long for this model";
+
 /// Errors from an LLM provider.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]

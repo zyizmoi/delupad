@@ -8,11 +8,11 @@
 //! Faults the suite would like fixed are written as the desired
 //! behaviour and marked `#[ignore]` with their finding number from
 //! `docs/research/local-model-servers.md` / the local-servers audit:
-//! F1 context cap unknown off the probed lists, F2 non-chat models
-//! offered, F3 no choice when two servers run, F4 schema/reasoning
-//! refusal wordings missed, F5 `<think>` text holding braces, F6
-//! Ollama reached as a custom `/v1` address without a sized context.
-//! Removing an `ignore` is the fix landing.
+//! F2 non-chat models offered, F3 no choice when two servers run, F4
+//! schema/reasoning refusal wordings missed, F5 `<think>` text holding
+//! braces, F6 Ollama reached as a custom `/v1` address without a sized
+//! context. Removing an `ignore` is the fix landing. Every wire shape
+//! here is quoted in the research doc's Quotes table (part 0).
 
 #![cfg(not(target_family = "wasm"))]
 
@@ -378,7 +378,12 @@ async fn lmstudio_profile_supplements_context_from_rest_list() {
     assert_eq!(
         chat_model.context_length,
         Some(32768),
-        "REST supplement merged"
+        "loaded window from the v1 REST list"
+    );
+    assert_eq!(
+        chat_model.max_context_length,
+        Some(131072),
+        "the maximum stays display-only, apart from the window"
     );
 
     let kind = ProviderKind::LmStudio;
@@ -484,6 +489,13 @@ async fn other_profile_schema_ignored_prose_reply_still_parses() {
         }
     })
     .await;
+
+    // A vLLM-shaped card carries its window: `max_model_len` is read as
+    // the window in use (quoted from vLLM's serving code).
+    let found = probe(&fake.root, LocalServerKind::Custom, 2_000)
+        .await
+        .expect("generic profile found");
+    assert_eq!(found.models[0].context_length, Some(32768));
 
     let kind = ProviderKind::OpenAiCompatible {
         base_url: format!("{}/v1", fake.root),
@@ -677,8 +689,8 @@ async fn error_bodies_map_without_panic_or_retry_storm() {
     );
     assert_eq!(
         run("toolong").await,
-        Err(LlmError::ProviderRefused { status: 400 }),
-        "prompt-too-long is a request refusal the reader can settle on"
+        Err(LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into())),
+        "a local too-long refusal maps to the shared marker the reader settles on"
     );
     fake.stop();
 }
@@ -835,6 +847,13 @@ async fn address_shapes_all_probe_the_same_server() {
                 "application/json",
                 r#"{"data":[{"id":"m"}]}"#.to_owned(),
             )
+        } else if req.first_line.starts_with("GET /api/v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"models":[{"type":"llm","key":"m","loaded_instances":[{"id":"m","config":{"context_length":8192}}],"max_context_length":16384}]}"#
+                    .to_owned(),
+            )
         } else if req.first_line.starts_with("GET /api/v0/models") {
             Resp::Json(
                 200,
@@ -858,6 +877,7 @@ async fn address_shapes_all_probe_the_same_server() {
             .unwrap_or_else(|e| panic!("{root} probes: {e}"));
         assert_eq!(found.models[0].id, "m", "{root}");
         assert_eq!(found.models[0].context_length, Some(8192), "{root}");
+        assert_eq!(found.models[0].max_context_length, Some(16384), "{root}");
     }
     fake.stop();
 }
@@ -900,15 +920,13 @@ async fn a_server_that_stops_between_probe_and_call_fails_plainly() {
 
 // ----------------------------------------------------- desired, not yet true
 
-/// F1: a llama.cpp-style server reports its context at `/props`
+/// F1: a llama.cpp-style server reports its window at `/props`
 /// (`default_generation_settings.n_ctx`, the quoted real field; there
-/// is no `default_context_size`); the probe never asks, so the reader's
-/// cap stays unknown and an over-long prompt is sent to be cut or
-/// refused by the server instead of settled as too long here. The fake
-/// asserts the probe asks with `autoload=false` (router mode loads the
-/// model otherwise) and answers the complete quoted `/props` shape.
+/// is no `default_context_size`). The probe asks without loading
+/// anything (`autoload=false`, asserted on the wire: router mode loads
+/// the model otherwise) and the fake answers the complete quoted
+/// `/props` shape.
 #[tokio::test]
-#[ignore = "F1: probe never reads /props, so llama/custom context stays unknown"]
 async fn llama_profile_reports_context_length_from_props() {
     let fake = start(|req: &Seen| {
         if req.first_line.starts_with("GET /props") {
@@ -933,6 +951,13 @@ async fn llama_profile_reports_context_length_from_props() {
         .await
         .expect("found");
     assert_eq!(found.models[0].context_length, Some(8192));
+    assert!(
+        fake.seen()
+            .iter()
+            .any(|s| s.first_line.contains("/props") && s.first_line.contains("autoload=false")),
+        "props asked without loading: {:?}",
+        fake.seen()
+    );
     fake.stop();
 }
 

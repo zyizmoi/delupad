@@ -9230,6 +9230,7 @@ mod tests {
             id: id.into(),
             size_bytes: None,
             context_length: None,
+            max_context_length: None,
         };
         let found = |kind, models: Vec<&str>| delu_llm::DiscoveredLocalServer {
             kind,

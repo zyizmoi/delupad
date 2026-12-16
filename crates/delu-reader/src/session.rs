@@ -1365,11 +1365,13 @@ impl<L: LlmClient> ReaderSession<L> {
         };
         let mut request = build(&plan.blocks);
         let mut too_long = false;
+        let mut shrunk_from = None;
         if model.provider.is_local()
             && let Some(cap) = self.local_context_cap
         {
             let cap = usize::try_from(cap).unwrap_or(usize::MAX);
             if crate::run::estimate_tokens(&request) > cap && plan.blocks.len() > 1 {
+                shrunk_from = Some(plan.blocks.len());
                 plan.blocks.truncate(1);
                 request = build(&plan.blocks);
             }
@@ -1390,6 +1392,7 @@ impl<L: LlmClient> ReaderSession<L> {
             earlier,
             allowed: Vec::new(),
             too_long,
+            shrunk_from,
             no_kinds,
         }
     }
@@ -1492,6 +1495,39 @@ impl<L: LlmClient> ReaderSession<L> {
             st.engine.run_completed(run_id);
             st.streaming = None;
             return Ok(RunOutcome::TooLong);
+        }
+        // A local server that refused the prompt as too long (its window was
+        // unknown here, so prepare sent it): settle exactly like the
+        // declined run above, never as a failure of the model or the note.
+        if run.request.model.provider.is_local()
+            && matches!(&result, Err(delu_ai::LlmError::InvalidResponse(m)) if m == delu_ai::PROMPT_TOO_LONG)
+        {
+            st.engine.run_completed(run_id);
+            st.streaming = None;
+            return Ok(RunOutcome::TooLong);
+        }
+        // A server that counted far fewer prompt tokens than were sent cut
+        // the prompt itself (Ollama truncates silently at its default
+        // window): the reply covers only part of the note, so it is not
+        // read-and-empty. It settles like a weak local answer, with the
+        // counts in the log for the next debugging round.
+        if run.request.model.provider.is_local()
+            && let Ok(reply) = &result
+            && reply.usage.input > 0
+        {
+            let estimate = crate::run::prompt_estimate_tokens(&run.request) as u64;
+            if estimate >= 64 && u64::from(reply.usage.input) * 2 < estimate {
+                log::warn!(
+                    "local server cut the prompt: sent ~{estimate} tokens, it counted {}",
+                    reply.usage.input
+                );
+                settle_weak_local(st, &run, run_id);
+                st.streaming = None;
+                return Ok(RunOutcome::NothingUsable {
+                    unlocated: 0,
+                    drops: Vec::new(),
+                });
+            }
         }
         let mut validate_drops: delu_ai::DropCounts = Vec::new();
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
@@ -2681,6 +2717,82 @@ mod tests {
             session.tick(&ws, 200_000, ENV).is_empty(),
             "the run settled its blocks instead of replanning them"
         );
+    }
+
+    /// Shrinking to fit the known window records how many blocks were
+    /// planned, so the host can say the read covered the first paragraph
+    /// only instead of looking whole.
+    #[test]
+    fn a_run_shrunk_to_the_window_records_what_it_covered() {
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let whole = session
+            .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+            .unwrap();
+        assert_eq!(whole.shrunk_from(), None);
+        let two = crate::run::estimate_tokens(whole.request()) as u32;
+        // A fresh session: the first prepare left a run in flight.
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        session.set_local_context_cap(Some(two - 1));
+        let shrunk = session
+            .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+            .unwrap();
+        assert_eq!(shrunk.shrunk_from(), Some(2));
+        assert_eq!(shrunk.plan().blocks.len(), 1);
+        assert!(
+            !shrunk.too_long_for_model(),
+            "the shrunk run fits: it is sent"
+        );
+    }
+
+    /// A local server's too-long refusal (unknown window, sent anyway)
+    /// settles as `TooLong` with its plain line, never as a failed run.
+    #[test]
+    fn a_local_too_long_refusal_settles_as_too_long() {
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_results([Err(delu_ai::LlmError::InvalidResponse(
+                delu_ai::PROMPT_TOO_LONG.into(),
+            ))]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 2_000).await.unwrap();
+            assert_eq!(outcome, RunOutcome::TooLong);
+        });
+    }
+
+    /// A reply whose reported prompt tokens are far below what was sent
+    /// means the server cut the prompt: the answer is not read-and-empty.
+    #[test]
+    fn a_server_that_counted_half_the_prompt_did_not_read_it() {
+        let (mut ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let reply = delu_ai::CompletionResponse {
+                text: "{\"nothing_to_flag\":true,\"annotations\":[]}".into(),
+                usage: delu_ai::Usage {
+                    input: 1,
+                    ..delu_ai::Usage::default()
+                },
+                model: "m".into(),
+            };
+            let outcome = session
+                .finish(&mut ws, run, Ok(reply), 2_000)
+                .await
+                .unwrap();
+            assert!(
+                matches!(outcome, RunOutcome::NothingUsable { .. }),
+                "cut prompt: {outcome:?}"
+            );
+        });
     }
 
     /// A weak local answer (broken JSON) settles as nothing usable: no error, no

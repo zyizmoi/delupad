@@ -399,17 +399,21 @@ pub async fn list_opencode_go_models(
 }
 
 /// One model a server on this computer offers, with what the server itself says about
-/// it. `size_bytes` and `context_length` appear only when the server reports them:
-/// Ollama's `/api/tags` reports the size on disk; LM Studio's REST list reports the
-/// loaded context length. Nothing here is guessed.
+/// it. Nothing here is guessed. `context_length` is the window in use when the
+/// server reports one (LM Studio's loaded instance, llama.cpp `/props`
+/// `n_ctx`, a vLLM card's `max_model_len`); `max_context_length` is a
+/// maximum the server reports beside it (LM Studio), for display only —
+/// it is never the window a run is sized against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalModelInfo {
     /// The model id, exactly as the server names it.
     pub id: String,
     /// Size on disk in bytes, when the server reports it.
     pub size_bytes: Option<u64>,
-    /// Context length in tokens, when the server reports it.
+    /// The context window in use, in tokens, when the server reports it.
     pub context_length: Option<u32>,
+    /// The largest context the server reports for this model, when it reports one.
+    pub max_context_length: Option<u32>,
 }
 
 /// Which kind of server on this computer answered a probe.
@@ -491,13 +495,15 @@ fn tags_infos(value: &Value) -> Vec<LocalModelInfo> {
                     .get("context_length")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
+                max_context_length: None,
             })
         })
         .collect()
 }
 
-/// An OpenAI-compatible list (`{"data": [{"id": ..}]}`), keeping a context length the
-/// reply happens to carry (`context_length`, or LM Studio REST's `max_context_length`).
+/// An OpenAI-compatible list (`{"data": [{"id": ..}]}`), keeping the window in use
+/// the reply happens to carry (`context_length`, or a vLLM card's
+/// `max_model_len`) and any maximum beside it (`max_context_length`).
 fn data_infos(value: &Value) -> Vec<LocalModelInfo> {
     let Some(items) = value.get("data").and_then(Value::as_array) else {
         return Vec::new();
@@ -513,12 +519,110 @@ fn data_infos(value: &Value) -> Vec<LocalModelInfo> {
                     .and_then(Value::as_u64),
                 context_length: m
                     .get("context_length")
-                    .or_else(|| m.get("max_context_length"))
+                    .or_else(|| m.get("max_model_len"))
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+                max_context_length: m
+                    .get("max_context_length")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
             })
         })
         .collect()
+}
+
+/// LM Studio's newer REST list (`GET /api/v1/models`): per model `key`,
+/// `max_context_length`, and `loaded_instances`[] whose first `config.context_length`
+/// is the window that instance loaded with (empty list when not loaded).
+fn lm_v1_infos(value: &Value) -> Vec<LocalModelInfo> {
+    let Some(items) = value.get("models").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let window = |m: &Value| {
+        m.get("loaded_instances")
+            .and_then(Value::as_array)
+            .and_then(|list| list.first())
+            .and_then(|one| one.pointer("/config/context_length"))
+            .and_then(Value::as_u64)
+            .and_then(|n| u32::try_from(n).ok())
+    };
+    items
+        .iter()
+        .filter_map(|m| {
+            Some(LocalModelInfo {
+                id: m.get("key").and_then(Value::as_str)?.to_owned(),
+                size_bytes: m.get("size_bytes").and_then(Value::as_u64),
+                context_length: window(m),
+                max_context_length: m
+                    .get("max_context_length")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+            })
+        })
+        .collect()
+}
+
+/// Percent-encode a query value (model ids carry `/` and `:`).
+fn url_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+/// The window one llama.cpp `/props` reply reports, when it does:
+/// `default_generation_settings.n_ctx` (there is no other spelling).
+fn props_n_ctx(value: &Value) -> Option<u32> {
+    value
+        .pointer("/default_generation_settings/n_ctx")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|n| *n > 0)
+}
+
+/// Fills in llama.cpp windows from `/props`, which a probe may ask without
+/// loading anything: always `autoload=false` (router mode loads the model
+/// for a bare `/props?model=…`). A single-model server answers `/props`
+/// with no model parameter; router mode needs the model named, so each
+/// listed model (bounded) is asked for once. Absence changes nothing.
+async fn enrich_llama_props(
+    http: &dyn HttpClient,
+    bare: &str,
+    models: &mut [LocalModelInfo],
+    api_key: Option<&str>,
+    timeout_ms: u64,
+) {
+    if models.len() == 1
+        && models[0].context_length.is_none()
+        && let Ok(v) = get_json(
+            http,
+            &format!("{bare}/props?autoload=false"),
+            api_key,
+            timeout_ms,
+        )
+        .await
+        && let Some(n) = props_n_ctx(&v)
+    {
+        models[0].context_length = Some(n);
+        return;
+    }
+    for m in models.iter_mut().take(8) {
+        if m.context_length.is_some() {
+            continue;
+        }
+        let url = format!("{bare}/props?model={}&autoload=false", url_encode(&m.id));
+        if let Ok(v) = get_json(http, &url, api_key, timeout_ms).await
+            && let Some(n) = props_n_ctx(&v)
+        {
+            m.context_length = Some(n);
+        }
+    }
 }
 
 /// Probes one loopback `root` as the server kind `hint` says. Ollama answers natively
@@ -557,15 +661,38 @@ pub async fn probe_local_server(
         LocalServerKind::LmStudio => {
             let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
             let mut models = data_infos(&v);
-            // LM Studio's REST list carries the context length each model loads with;
-            // the OpenAI-compatible list does not. Its absence changes nothing.
+            // The newer REST list (`/api/v1/models`) carries the window each loaded
+            // instance actually loaded with, beside its maximum; the maximum is
+            // display-only and never fills the window. The older v0 list (maximum
+            // only) is the fallback when v1 does not answer.
+            let mut supplemented = false;
             if let Ok(rest) =
-                get_json(http, &format!("{bare}/api/v0/models"), api_key, timeout_ms).await
+                get_json(http, &format!("{bare}/api/v1/models"), api_key, timeout_ms).await
+                && rest.get("models").is_some()
             {
-                for extra in data_infos(&rest) {
+                supplemented = true;
+                for extra in lm_v1_infos(&rest) {
                     if let Some(m) = models.iter_mut().find(|m| m.id == extra.id) {
                         if m.context_length.is_none() {
                             m.context_length = extra.context_length;
+                        }
+                        if m.max_context_length.is_none() {
+                            m.max_context_length = extra.max_context_length;
+                        }
+                        if m.size_bytes.is_none() {
+                            m.size_bytes = extra.size_bytes;
+                        }
+                    }
+                }
+            }
+            if !supplemented
+                && let Ok(rest) =
+                    get_json(http, &format!("{bare}/api/v0/models"), api_key, timeout_ms).await
+            {
+                for extra in data_infos(&rest) {
+                    if let Some(m) = models.iter_mut().find(|m| m.id == extra.id) {
+                        if m.max_context_length.is_none() {
+                            m.max_context_length = extra.max_context_length;
                         }
                         if m.size_bytes.is_none() {
                             m.size_bytes = extra.size_bytes;
@@ -582,7 +709,11 @@ pub async fn probe_local_server(
                 return Ok(found(LocalServerKind::Custom, tags_infos(&v)));
             }
             let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
-            Ok(found(LocalServerKind::Custom, data_infos(&v)))
+            let mut models = data_infos(&v);
+            // A llama.cpp-shaped server reports its window at `/props`;
+            // asking never loads a model (`autoload=false`).
+            enrich_llama_props(http, &bare, &mut models, api_key, timeout_ms).await;
+            Ok(found(LocalServerKind::Custom, models))
         }
     }
 }
@@ -1074,11 +1205,13 @@ mod tests {
                     id: "llama3.1:8b".into(),
                     size_bytes: Some(4_661_222_400),
                     context_length: None,
+                    max_context_length: None,
                 },
                 LocalModelInfo {
                     id: "qwen2.5:7b".into(),
                     size_bytes: Some(4_683_074_250),
                     context_length: None,
+                    max_context_length: None,
                 },
             ]
         );
@@ -1099,12 +1232,15 @@ mod tests {
     }
 
     #[test]
-    fn lmstudio_probe_merges_the_rest_context_length() {
+    fn lmstudio_probe_merges_the_loaded_window_not_the_maximum() {
+        // The v1 REST list comes first (first match wins): the loaded
+        // instance's window (8192) is the window in use; the maximum
+        // (32768) is kept only as the maximum.
         let http = Router::new(vec![
             (
-                "/api/v0/models",
+                "/api/v1/models",
                 200,
-                r#"{"data":[{"id":"qwen2.5-7b","max_context_length":32768}]}"#,
+                r#"{"models":[{"type":"llm","key":"qwen2.5-7b","size_bytes":4683074250,"loaded_instances":[{"id":"qwen2.5-7b","config":{"context_length":8192}}],"max_context_length":32768}]}"#,
             ),
             (
                 "/v1/models",
@@ -1112,8 +1248,9 @@ mod tests {
                 r#"{"data":[{"id":"qwen2.5-7b"},{"id":"llama-3.1-8b"}]}"#,
             ),
         ]);
+        let http = Arc::new(http);
         let found = futures::executor::block_on(probe_local_server(
-            &http,
+            &*http,
             LMSTUDIO_ROOT,
             LocalServerKind::LmStudio,
             None,
@@ -1122,8 +1259,41 @@ mod tests {
         .expect("found");
         assert_eq!(found.kind, LocalServerKind::LmStudio);
         assert_eq!(found.models.len(), 2);
-        assert_eq!(found.models[0].context_length, Some(32_768));
+        assert_eq!(found.models[0].context_length, Some(8_192), "loaded window");
+        assert_eq!(
+            found.models[0].max_context_length,
+            Some(32_768),
+            "maximum kept apart"
+        );
         assert_eq!(found.models[1].context_length, None);
+        assert_eq!(found.models[1].max_context_length, None);
+    }
+
+    #[test]
+    fn lmstudio_probe_falls_back_to_the_v0_maximum_only() {
+        // No v1 list: the v0 maximum must not become the window in use.
+        let http = Router::new(vec![
+            (
+                "/api/v0/models",
+                200,
+                r#"{"data":[{"id":"qwen2.5-7b","max_context_length":32768}]}"#,
+            ),
+            ("/v1/models", 200, r#"{"data":[{"id":"qwen2.5-7b"}]}"#),
+        ]);
+        let http = Arc::new(http);
+        let found = futures::executor::block_on(probe_local_server(
+            &*http,
+            LMSTUDIO_ROOT,
+            LocalServerKind::LmStudio,
+            None,
+            1_500,
+        ))
+        .expect("found");
+        assert_eq!(
+            found.models[0].context_length, None,
+            "maximum is not the window"
+        );
+        assert_eq!(found.models[0].max_context_length, Some(32_768));
     }
 
     #[test]

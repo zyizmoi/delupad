@@ -826,6 +826,7 @@ fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
                     id: "fake-model-0:latest".to_owned(),
                     size_bytes: None,
                     context_length: None,
+                    max_context_length: None,
                 }],
             }),
         );
@@ -7062,6 +7063,7 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
         id: id.to_owned(),
         size_bytes: size,
         context_length: None,
+        max_context_length: None,
     };
     let states: Vec<(
         &str,
@@ -7209,6 +7211,7 @@ fn first_open_local_states(cx: &mut TestAppContext) {
             id: "some-model".into(),
             size_bytes: None,
             context_length: None,
+            max_context_length: None,
         }],
     };
     for (name, seed) in [
@@ -7293,6 +7296,7 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
                     id: "some-model".into(),
                     size_bytes: None,
                     context_length: None,
+                    max_context_length: None,
                 }],
             }),
         );
