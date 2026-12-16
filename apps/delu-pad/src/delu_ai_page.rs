@@ -176,22 +176,33 @@ fn marked_sentence(marked: bool) -> Div {
     let line = crate::delu_reader::kinds::style(delu_annot::Kind::Contradiction)
         .hue()
         .line;
-    let under = move |word: &'static str| {
+    // Dashes are painted: a dashed border on a short word breaks into crumbs.
+    let under = move |words: &'static str| {
+        let dashes = canvas(
+            |_, _, _| {},
+            move |b, (), window, _| {
+                let mut x = b.left();
+                while x < b.right() {
+                    let w = px(5.).min(b.right() - x);
+                    let at = point(x, b.bottom() - px(2.));
+                    window.paint_quad(fill(gpui::Bounds::new(at, size(w, px(2.))), line));
+                    x += px(8.);
+                }
+            },
+        );
         div()
-            .border_b_2()
-            .border_dashed()
-            .border_color(line)
-            .child(word)
+            .relative()
+            .child(words)
+            .child(dashes.absolute().inset_0())
     };
-    // Word by word, so the line wraps with the sentence and the underline runs on.
+    // In pieces, so the sentence wraps and each piece keeps its underline.
     prose()
         .flex()
         .flex_wrap()
         .child("Rent\u{a0}")
         .child("rises\u{a0}")
         .child(under("because\u{a0}"))
-        .child(under("landlords\u{a0}"))
-        .child(div().flex().child(under("can")).child("."))
+        .child(div().flex().child(under("landlords can")).child("."))
 }
 
 /// Two notes joined by a dotted line, a link under it and one question tile.
