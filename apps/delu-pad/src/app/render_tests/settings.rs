@@ -982,8 +982,7 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
         "an unchecked key says it is saved but could not be checked from the browser"
     );
     assert!(
-        cx.debug_bounds("No internet. The key is saved; try again when you are back online.")
-            .is_none(),
+        cx.debug_bounds("No internet. The key is saved.").is_none(),
         "an unchecked key never reads as no internet"
     );
 }
@@ -1456,6 +1455,62 @@ fn static_model_line_is_plain_text_not_a_box(cx: &mut TestAppContext) {
             "the static model line fits the width at {w}: {b:?}"
         );
     }
+}
+
+/// Review B2: an upgraded OpenAI pick the provider no longer has. The
+/// effective list now holds two choices (the bundled model and the saved
+/// legacy pick), so OpenAI gets the menu like Anthropic; the row says in
+/// plain words that the saved model is not found, and the name shown
+/// everywhere is the saved pick (shown_model == choice_model), never the
+/// bundled model dressed as the pick. (That nothing is sent under the
+/// gone model is the client build's pick_missing refusal, pinned in the
+/// delu_settings unit tests.)
+#[gpui::test]
+fn a_legacy_openai_pick_gets_a_menu_and_says_not_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_note(cx);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.provider = Provider::OpenAi, cx);
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1440., 1200.));
+    // Seed first: the Works answer stamps its model as the pick, then the
+    // legacy saved pick goes back on top of it (the upgrade state).
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            crate::delu_settings::KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.set_model_for(Provider::OpenAi, "gpt-legacy-1"),
+            cx,
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("reader-model").is_some(),
+        "two choices (bundled + saved legacy): OpenAI gets the model menu"
+    );
+    assert!(
+        cx.debug_bounds("reader-model-static").is_none(),
+        "not the static one-choice line"
+    );
+    assert!(
+        cx.debug_bounds("Delu uses OpenAI with gpt-legacy-1 \u{b7} not found")
+            .is_some(),
+        "the sentence names the saved pick and says it is gone"
+    );
+    assert!(
+        cx.debug_bounds("gpt-legacy-1 \u{b7} not found").is_some(),
+        "the menu face names the saved pick and says it is gone"
+    );
 }
 
 /// M7: a long model list (>24) scrolls inside the window and filters as you
@@ -2790,8 +2845,7 @@ fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 1200.));
     assert!(
-        cx.debug_bounds("This key was not saved. Try again.")
-            .is_some(),
+        cx.debug_bounds("This key was not saved.").is_some(),
         "the failed-save line is drawn"
     );
     assert!(
@@ -2923,4 +2977,261 @@ fn header_mark_carries_the_in_use_sentence(cx: &mut TestAppContext) {
             "the mark's label is the sentence"
         );
     }
+}
+
+/// Review H1: the check generation never goes back. Removing a key bumps
+/// it (never removes it), so a stale in-flight answer can never match the
+/// next key's generation and land as its answer.
+#[gpui::test]
+fn removing_a_key_never_resets_the_check_generation(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-test-0000");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.provider = Provider::Anthropic, cx);
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| {
+        w.reader_start_key_check(Provider::Anthropic, cx)
+    });
+    let gen_of = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| {
+            app.global::<crate::delu_settings::ReaderUi>()
+                .check_gens
+                .get(&Provider::Anthropic)
+                .copied()
+        })
+    };
+    let before = gen_of(cx).expect("a check is running");
+    // Remove the key through the row's own buttons.
+    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    let after_remove = gen_of(cx).expect("the generation survives removal");
+    assert!(
+        after_remove > before,
+        "removing the key raised the generation ({before} -> {after_remove}), never reset it"
+    );
+    // A new key's check continues upward, never back to a stale answer's number.
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-test-1111");
+    });
+    ws.update(cx, |w, cx| {
+        w.reader_start_key_check(Provider::Anthropic, cx)
+    });
+    let after_resave = gen_of(cx).expect("the new check runs");
+    assert!(after_resave > after_remove, "generations only ever rise");
+}
+
+/// Review H3: Undo restores provider, model picks, consent answers and
+/// pending marks exactly as they stood, and never opens the consent
+/// sheet. Removing the switched-to key takes the toast offer away.
+#[gpui::test]
+fn undo_restores_the_exact_prior_state_and_dies_with_its_key(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1280., 1200.));
+    ready_remote(&ws, cx);
+    // Consent turns on below: the mock bridge must be in before any
+    // automatic paragraph check can fire a real send.
+    super::mock_bridge(&ws, cx);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1280., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    draw(cx, &ws, (1280., 1200.));
+    // After the seeds (which stamp their Works models): a distinct
+    // Anthropic pick to restore to, a stale-version yes, and a pending
+    // mark the switch's snapshot must carry.
+    ws.update(cx, |w, cx| {
+        cx.global_mut::<crate::delu_settings::ReaderUi>()
+            .pending_activate
+            .insert(Provider::OpenAi);
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.consent_version = 0;
+                p.reader
+                    .set_model_for(Provider::Anthropic, "claude-haiku-5-5");
+                p.reader.set_model_for(Provider::OpenAi, "gpt-6.1-terra");
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1280., 1200.));
+    // Switch Anthropic -> OpenAI by the row's Use.
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 1200.));
+    assert_eq!(crate::settings::prefs().reader.provider, Provider::OpenAi);
+    // The toast's Undo: exact restore, no sheet.
+    let clicked = cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo"));
+    assert!(clicked, "the switch toast offers Undo");
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 1200.));
+    let prefs = crate::settings::prefs().reader;
+    assert_eq!(prefs.provider, Provider::Anthropic, "provider restored");
+    assert_eq!(
+        prefs.remembered_model(Provider::Anthropic),
+        "claude-haiku-5-5",
+        "the model pick is restored exactly, not the seeded Works model"
+    );
+    assert_eq!(
+        prefs.remembered_model(Provider::OpenAi),
+        "gpt-6.1-terra",
+        "the other provider's pick is untouched"
+    );
+    assert_eq!(prefs.consent_version, 0, "consent answers restored exactly");
+    assert!(prefs.consent_once);
+    assert!(
+        cx.update(|_, app| app
+            .global::<crate::delu_settings::ReaderUi>()
+            .pending_activate
+            .contains(&Provider::OpenAi)),
+        "the pending mark is restored exactly"
+    );
+    assert!(
+        cx.debug_bounds("consent-sheet").is_none(),
+        "Undo never opens the consent sheet for a provider in use before"
+    );
+    // Switch again, then remove the switched-to key: the offer dies with it.
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 1200.));
+    assert_eq!(crate::settings::prefs().reader.provider, Provider::OpenAi);
+    let generation = cx.update(|_, app| app.global::<crate::delu_settings::ReaderUi>().switch_gen);
+    click_and_draw(cx, &ws, "reader-remove", (1280., 1200.));
+    click_and_draw(cx, &ws, "reader-remove-yes", (1280., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::NotConnected,
+        "removing the key in use leaves nothing in use"
+    );
+    assert!(
+        cx.update(|_, app| app
+            .global::<crate::delu_settings::ReaderUi>()
+            .switch_undo
+            .is_none()),
+        "the Undo offer died with its key"
+    );
+    ws.update(cx, |w, cx| w.reader_undo_switch(generation, cx));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::NotConnected,
+        "the dead offer cannot bring the removed key's switch back"
+    );
+}
+
+/// Review L2: an empty text is never saved as a key, and the retry button
+/// after a failed remove removes again (it does not save the empty field).
+#[gpui::test]
+fn retry_after_a_failed_remove_removes_and_empty_is_never_saved(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1280., 1200.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1280., 1200.));
+    // An empty save is a no-op: the key on file stays.
+    ws.update(cx, |w, cx| w.reader_save_key(Provider::Anthropic, "", cx));
+    assert!(
+        cx.update(|_, app| {
+            let ui = app.global::<crate::delu_settings::ReaderUi>();
+            crate::delu_settings::has_key(&ui.secrets, Provider::Anthropic)
+        }),
+        "an empty text never saves (and so never deletes) the key"
+    );
+    // Simulate the failed remove: store_failed stands, the field is empty
+    // (a successful save cleared it), the key is still on file.
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>()
+            .store_failed = true;
+    });
+    draw(cx, &ws, (1280., 1200.));
+    assert!(
+        cx.debug_bounds("reader-check-retry").is_some(),
+        "the failed state offers its one retry button"
+    );
+    click_and_draw(cx, &ws, "reader-check-retry", (1280., 1200.));
+    assert!(
+        !cx.update(|_, app| {
+            let ui = app.global::<crate::delu_settings::ReaderUi>();
+            crate::delu_settings::has_key(&ui.secrets, Provider::Anthropic)
+        }),
+        "retry after a failed remove removed the key"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::NotConnected,
+        "the key was in use: nothing is in use now"
+    );
+    assert!(
+        crate::settings::prefs()
+            .reader
+            .key_hint(Provider::Anthropic)
+            .is_none(),
+        "the hint went with the key (no empty hint stored)"
+    );
+}
+
+/// Review L5: the clipboard button cleans exactly like a paste into the
+/// field, and says so plainly when the clipboard holds no key.
+#[gpui::test]
+fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1280., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    // A quoted key on the clipboard: quotes cut away, the key itself saved.
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "  \"sk-quoted-key-9876\"  ".to_owned(),
+        ));
+    });
+    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
+    let hint = crate::settings::prefs()
+        .reader
+        .key_hint(Provider::OpenAi)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(
+        hint.ends_with("9876"),
+        "the cleaned key was saved (quotes cut): hint {hint:?}"
+    );
+    // Dirty clipboard text is not a key: refused plainly, nothing saved over.
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string("two words here".to_owned()));
+    });
+    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
+    assert!(
+        cx.debug_bounds("That doesn't look like a key").is_some(),
+        "a dirty clipboard is refused in plain words"
+    );
+    // An empty clipboard says so plainly too.
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    });
+    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
+    assert!(
+        cx.debug_bounds("The clipboard holds no key").is_some(),
+        "an empty clipboard is named plainly"
+    );
 }
