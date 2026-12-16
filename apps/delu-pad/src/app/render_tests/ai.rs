@@ -482,6 +482,22 @@ fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
         w.set_pref(|p| p.reader.kinds = [true; 5], cx);
     });
     draw(cx, &ws, (1360., 900.));
+    // The word follows the switches: one kind back on and it is gone,
+    // before any press, with no mouse move needed.
+    let (word, status) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+            w.reader.status_text(cx, ws.entity_id()),
+        )
+    });
+    assert_ne!(
+        word, "nothing switched on",
+        "word gone once a kind is on: {status:?}"
+    );
+    assert!(
+        !status.contains("Everything Delu looks for is switched off."),
+        "the line itself is gone: {status:?}"
+    );
     let calls = check_me_and_wait(&ws, cx, &mock);
     let (line2, reading2, choice2, run2) = ws.read_with(cx, |w, _| {
         let key = w.reader.note_key().expect("a note").to_owned();
@@ -603,6 +619,162 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
     });
     assert_eq!(word, "couldn't place it", "phone width word: {status:?}");
     assert!(status.contains("found nothing it could point to"));
+}
+
+/// A withdrawn model (HTTP 410 from the provider): the bar says the model
+/// is gone in its own words, pressing again shows the window and sends
+/// nothing, and picking another model lets the next read go out.
+#[gpui::test]
+fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Zebra crossings\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::Anthropic;
+                p.reader.model = "mock-gone".to_owned();
+            },
+            cx,
+        );
+    });
+    let gone = delu_ai::LlmError::ModelGone {
+        model: "mock-gone".into(),
+        provider: "Anthropic".into(),
+    };
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_results([
+        Err(gone),
+        Ok(r#"{"annotations":[],"nothing_to_flag":true}"#.to_owned()),
+    ]));
+    {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let hold = client.test_hold();
+        let built = crate::delu_egress::Built {
+            client: delu_reader::SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Anthropic,
+                model: "mock-gone".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: hold.clone(),
+            builtin_key: false,
+        };
+        ws.update(cx, |w, cx| {
+            if let Some(bridge) = w.reader.bridge.as_mut() {
+                bridge.set_client(&built);
+            }
+            w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+            w.reader.test_double = true;
+            w.reader.refusal = None;
+            w.reader.llm = Some((built.client.clone(), built.model.clone()));
+            w.reader.hold = Some(hold);
+            w.reader.consent_held = false;
+        });
+    }
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert_eq!(calls, 1, "the press went out once");
+    let (word, tip, status, action) = ws.read_with(cx, |w, cx| {
+        let bare = w.reader.bar_status(cx, ws.entity_id());
+        (
+            bare.word.clone(),
+            bare.tip.clone(),
+            w.reader.status_text(cx, ws.entity_id()),
+            w.reader.stopped.as_ref().map(|s| s.action),
+        )
+    });
+    assert_eq!(word, "model gone", "drawn word: {status:?}");
+    assert!(
+        tip.contains("Mock-gone is no longer offered by Anthropic."),
+        "the sentence, capitalised: {tip:?}"
+    );
+    assert!(
+        status.contains("no longer offered by Anthropic"),
+        "status: {status:?}"
+    );
+    assert_eq!(
+        action,
+        Some(delu_reader::FailureAction::ChangeModel),
+        "the window offers Change model, never Try again"
+    );
+    let gone_prefs = crate::settings::prefs().reader.gone_models.clone();
+    assert!(
+        gone_prefs.iter().any(|g| g == "Anthropic/mock-gone"),
+        "remembered on this device: {gone_prefs:?}"
+    );
+    // Pressing again shows the window and sends nothing.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), 1, "the second press sent nothing");
+    let open_again = ws.read_with(cx, |w, _| w.reader.stopped_open);
+    assert!(open_again, "the window shows again on the press");
+    // Pick another model: the stop clears with the choice stamp and the
+    // next press goes out (the mock is reinstalled for the new pick, as
+    // the real client would be rebuilt for it).
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.model = "mock-other".to_owned(), cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    let word = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).word.clone()
+    });
+    assert_ne!(
+        word, "model gone",
+        "the pick itself clears the stop: {word:?}"
+    );
+    {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let hold = client.test_hold();
+        let built = crate::delu_egress::Built {
+            client: delu_reader::SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Anthropic,
+                model: "mock-other".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: hold.clone(),
+            builtin_key: false,
+        };
+        ws.update(cx, |w, cx| {
+            if let Some(bridge) = w.reader.bridge.as_mut() {
+                bridge.set_client(&built);
+            }
+            w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+            w.reader.test_double = true;
+            w.reader.refusal = None;
+            w.reader.llm = Some((built.client.clone(), built.model.clone()));
+            w.reader.hold = Some(hold);
+            w.reader.consent_held = false;
+        });
+    }
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert_eq!(
+        calls, 2,
+        "the next read after picking another model went out"
+    );
+    let word = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).word.clone()
+    });
+    assert_ne!(
+        word, "model gone",
+        "the gone word is gone after the pick: {word:?}"
+    );
 }
 
 /// The saved model missing from the last answered list: the press asks the

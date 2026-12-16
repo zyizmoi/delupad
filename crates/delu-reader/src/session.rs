@@ -841,6 +841,17 @@ impl<L: LlmClient> ReaderSession<L> {
         self.check_blocks(ws, path, &refs, now, windows)
     }
 
+    /// The refusal for a model the provider no longer offers: nothing is
+    /// sent to it, automatic or manual, until another model is picked.
+    fn gone_refusal(&self) -> Option<ReaderError> {
+        self.settings.gone_models.contains(&self.model).then(|| {
+            ReaderError::from(delu_ai::LlmError::ModelGone {
+                model: self.model.model.clone(),
+                provider: self.model.provider.display_name().to_owned(),
+            })
+        })
+    }
+
     fn check_blocks<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &Workspace<V, C, I>,
@@ -3021,6 +3032,145 @@ mod tests {
             0,
             "nothing sent, cloud or local"
         );
+    }
+
+    /// A gone model stops everything: the failing read, the next press,
+    /// automatic ticks, three reopened sessions on the carried settings —
+    /// until another model is picked, whose next read goes out.
+    #[test]
+    fn a_gone_model_sends_nothing_again_until_another_is_picked() {
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "mock".into(),
+            provider: "OpenCode Go".into(),
+        };
+        let (mut ws, mut session, path, llm) = setup_with(
+            MockLlm::with_results([Err(gone), Ok(String::new())]),
+            ProviderKind::OpenCodeGo,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let refused = session.run(&mut ws, run, 2_000).await;
+            assert!(
+                matches!(
+                    refused,
+                    Err(ReaderError::Llm(delu_ai::LlmError::ModelGone { .. }))
+                ),
+                "the 410 read fails typed: {refused:?}"
+            );
+            assert_eq!(llm.calls(), 1);
+            // The next press refuses before sending.
+            let again = session.check_me(&ws, &path, &[BlockRef::Index(1)], 3_000);
+            assert!(
+                matches!(
+                    again,
+                    Err(ReaderError::Llm(delu_ai::LlmError::ModelGone { .. }))
+                ),
+                "press after 410 refuses: {again:?}"
+            );
+            assert!(
+                session.tick(&ws, 200_000, ENV).is_empty(),
+                "no automatic run"
+            );
+            assert_eq!(llm.calls(), 1, "nothing more sent");
+            // Three reopened sessions on the carried settings: still nothing.
+            let carried = session.settings().clone();
+            assert!(
+                carried.gone_models.iter().any(|m| m.model == "mock"),
+                "the session learned the gone model: {:?}",
+                carried.gone_models
+            );
+            for _ in 0..3 {
+                let mut reopened = ReaderSession::new(
+                    Arc::clone(&llm),
+                    ModelRef {
+                        provider: ProviderKind::OpenCodeGo,
+                        model: "mock".into(),
+                    },
+                    carried.clone(),
+                );
+                reopened.open_note(&ws, &path).unwrap();
+                assert!(
+                    reopened.tick(&ws, 300_000, ENV).is_empty(),
+                    "reopen sends nothing"
+                );
+                assert!(
+                    matches!(
+                        reopened.check_me(&ws, &path, &[BlockRef::Index(1)], 301_000),
+                        Err(ReaderError::Llm(delu_ai::LlmError::ModelGone { .. }))
+                    ),
+                    "reopen press refuses"
+                );
+            }
+            assert_eq!(llm.calls(), 1, "three reopens sent nothing");
+            // Another model picked: the next read goes out.
+            let mut switched = ReaderSession::new(
+                Arc::clone(&llm),
+                ModelRef {
+                    provider: ProviderKind::OpenCodeGo,
+                    model: "other-model".into(),
+                },
+                carried,
+            );
+            switched.open_note(&ws, &path).unwrap();
+            let run = switched
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 302_000)
+                .expect("the picked model reads");
+            let _ = switched.run(&mut ws, run, 303_000).await;
+            assert_eq!(
+                llm.calls(),
+                2,
+                "the next read after picking another model went out"
+            );
+        });
+    }
+
+    /// A quota failure's wait survives a reopened session (seeded from
+    /// settings, as the host carries it): automatic sends nothing during
+    /// the wait, and a manual press still goes out.
+    #[test]
+    fn a_quota_stop_waits_out_reopen_but_manual_still_sends() {
+        let quota = delu_ai::LlmError::QuotaExceeded("quota".into());
+        let (mut ws, mut session, path, llm) = setup_with(
+            MockLlm::with_results([Err(quota.clone()), Ok(String::new())]),
+            ProviderKind::Anthropic,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            assert!(session.run(&mut ws, run, 2_000).await.is_err());
+            assert_eq!(llm.calls(), 1);
+            assert!(
+                session.tick(&ws, 61_000, ENV).is_empty(),
+                "automatic waits out the stop in this session"
+            );
+            // Reopened: the host carries the stop instant in settings.
+            let mut carried = session.settings().clone();
+            carried.stopped_until_ms = crate::error::stopped_until_ms(&quota, 2_000);
+            let mut reopened = ReaderSession::new(
+                Arc::clone(&llm),
+                ModelRef {
+                    provider: ProviderKind::Anthropic,
+                    model: "mock".into(),
+                },
+                carried,
+            );
+            reopened.open_note(&ws, &path).unwrap();
+            assert!(
+                reopened.tick(&ws, 62_000, ENV).is_empty(),
+                "reopening does not bypass the wait"
+            );
+            assert_eq!(llm.calls(), 1, "nothing sent while stopped");
+            let run = reopened
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 63_000)
+                .expect("a press is never blocked by the stop");
+            let _ = reopened.run(&mut ws, run, 64_000).await;
+            assert_eq!(llm.calls(), 2, "the manual press went out");
+        });
     }
 
     /// An unreadable local answer (broken JSON) is not read-and-empty: the
