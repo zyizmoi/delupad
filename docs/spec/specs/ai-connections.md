@@ -1002,7 +1002,9 @@ pictures checked against §4/§5 frames.
    and pair check; §5.1 finds as ordinary cards and lines with Delu's
    question; everything in the table of §5.4 goes, with the texts named
    there; pair checks inside When; internal 6/hour throttle replaces the
-   setting. Merges together with the menu of slice 6: without it there is
+   setting. When stays usable while either of the two AI rows (ask
+   questions, agree or disagree) is on: with pair checks inside it, it is
+   no longer about questions alone. Merges together with the menu of slice 6: without it there is
    no way to say a find is wrong. Tests (delu-graph checks, delu-reader
    session, render):
    - **a low-confidence answer is not shown as a relation**: from a pair
