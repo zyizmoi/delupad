@@ -42,9 +42,10 @@ const LOCAL_MAX_TOKENS: u32 = 2048;
 /// short cards at most, and this is over a third more than the capture above.
 const LOCAL_MIN_TOKENS: u32 = 1280;
 
-/// A small known `window` gives the answer a third of it and the note the rest: at LM
-/// Studio's default 4,096 the full budget left only about 600 tokens of note beside the
-/// prompt, a third leaves about 1,300.
+/// What the note is fitted against. A small known `window` counts a third of itself for
+/// the answer and leaves the note the rest: at LM Studio's default 4,096 the full budget
+/// left only about 600 tokens of note beside the prompt, a third leaves about 1,300.
+/// [`answer_room`] then gives the answer what the chosen prompt did not use.
 fn output_tokens(local: bool, window: Option<u32>, thinking: delu_ai::Thinking) -> u32 {
     let answer = if local {
         window.map_or(LOCAL_MAX_TOKENS, |w| {
@@ -54,6 +55,15 @@ fn output_tokens(local: bool, window: Option<u32>, thinking: delu_ai::Thinking) 
         MAX_TOKENS
     };
     answer + delu_ai::thinking_headroom(thinking)
+}
+
+/// The output budget of a local request once its prompt is chosen: the room the prompt
+/// leaves in the window, up to the full budget and never under the window's own share.
+fn answer_room(cap: u32, request: &delu_ai::CompletionRequest, thinking: delu_ai::Thinking) -> u32 {
+    let prompt = u32::try_from(delu_ai::estimate_prompt_tokens(request)).unwrap_or(u32::MAX);
+    cap.saturating_sub(prompt)
+        .min(output_tokens(true, None, thinking))
+        .max(output_tokens(true, Some(cap), thinking))
 }
 
 /// Where reading has reached in the synced note text: the block holding the
@@ -1579,6 +1589,11 @@ impl<L: LlmClient> ReaderSession<L> {
             },
             build,
         );
+        // The window's share only decides what is sent: the answer then gets all the room
+        // that prompt leaves, so a note that fits is never cut for the window's sake.
+        if let Some(cap) = cap {
+            request.max_output_tokens = Some(answer_room(cap, &request, thinking));
+        }
         let part = self.settle_left_out(ws, path, &plan, &asked, &unsent, &oversize, &reread);
         // A manual Check me whose reply truncates at the tier cap retries once
         // with the cap raised toward the task ceiling (both attempts counted);
@@ -3209,7 +3224,8 @@ mod tests {
         assert_eq!(outcome, RunOutcome::TooLong);
     }
 
-    /// A small window gives the answer less and the note more; nothing else changes.
+    /// A small window counts the answer for less, so more of the note is sent; the answer
+    /// then gets the room that prompt leaves.
     #[test]
     fn a_small_window_gets_a_smaller_answer_budget() {
         let off = delu_ai::Thinking::Off;
@@ -3227,7 +3243,44 @@ mod tests {
             .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
             .unwrap();
         assert!(!run.too_long_for_model());
-        assert_eq!(run.request().max_output_tokens, Some(1365));
+        let prompt = u32::try_from(delu_ai::estimate_prompt_tokens(run.request())).unwrap();
+        assert!(prompt > 4096 - 2048, "the note needs the room: {prompt}");
+        assert_eq!(run.request().max_output_tokens, Some(4096 - prompt));
+    }
+
+    /// Every window from 2,048 to 8,192: the answer keeps the full budget wherever the
+    /// whole note fits beside it, which it always had before the budget followed the
+    /// window (then counted as a quarter of the bytes, plus 2,048). Only a note that needs
+    /// the room shrinks it, never under the window's own share.
+    #[test]
+    fn a_note_that_fits_gets_the_full_answer_at_every_window() {
+        let off = delu_ai::Thinking::Off;
+        for n in [2, 12, 60, 120] {
+            let note = parts_note(n, english);
+            let (ws, mut session, path, _llm) =
+                setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+            let whole = session.check_me(&ws, &path, &blocks(n), 0).unwrap();
+            let request = whole.request();
+            let parts = request.messages.iter().flat_map(|m| m.content.iter());
+            let bytes = request.system.len() + parts.map(|p| p.text.len()).sum::<usize>();
+            let fitted_from = u32::try_from(bytes / 4).unwrap() + LOCAL_MAX_TOKENS;
+            for window in (2048..=8192).step_by(64) {
+                let (ws, mut session, path, _llm) = windowed(&note, window);
+                let run = session.check_me(&ws, &path, &blocks(n), 0).unwrap();
+                let given = run.request().max_output_tokens.unwrap();
+                let at = format!("{n} paragraphs, window {window}");
+                if fitted_from <= window {
+                    assert_eq!(given, LOCAL_MAX_TOKENS, "{at}");
+                    assert_eq!(run.part(), None, "{at}");
+                }
+                if !run.too_long_for_model() {
+                    assert!(given >= output_tokens(true, Some(window), off), "{at}");
+                    assert!(given <= LOCAL_MAX_TOKENS, "{at}");
+                    let needs = delu_ai::estimate_request_tokens(run.request());
+                    assert!(needs <= window as usize, "{at}: needs {needs}");
+                }
+            }
+        }
     }
 
     /// H3: what a shrunk run did not send is still unread afterwards.
