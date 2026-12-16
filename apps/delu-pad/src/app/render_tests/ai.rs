@@ -9988,6 +9988,66 @@ fn the_sheets_close_lines_up_with_the_buttons_below(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// Under the banner the sheet has no sentence to say, so no row holds the × alone:
+/// it sits in the card's first row, beside "1 of 1". Below 360 px Argue back gives
+/// way to the reply field right above it, and every label keeps 8 px inside.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_phone_sheet_has_no_empty_row_and_its_actions_fit(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::CoreKind;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+    for width in [390., 360., 320.] {
+        // Twice: the banner's arrival shuts whatever sheet was up.
+        for _ in 0..2 {
+            open_state_sheet(&ws, cx, &CoreKind::Consent, true, (width, 844.));
+        }
+        assert!(
+            cx.debug_bounds("consent-banner").is_some(),
+            "{width}: banner"
+        );
+        assert!(
+            cx.debug_bounds("sheet-sentence").is_none(),
+            "{width}: the banner says it"
+        );
+        let close = cx.debug_bounds("sheet-close").expect("the close");
+        let tab = cx.debug_bounds("tab-a1").expect("the card's first row");
+        assert!(
+            close.origin.y < tab.bottom() && tab.origin.y < close.bottom(),
+            "{width}: the close shares the first row: {close:?} {tab:?}"
+        );
+        assert_eq!(
+            cx.debug_bounds("act-argue").is_some(),
+            width >= 360.,
+            "{width}: Argue back"
+        );
+        assert!(
+            cx.debug_bounds("reply-pill").is_some(),
+            "{width}: the field"
+        );
+        for (button, label) in [
+            ("act-fair", "act-fair-label"),
+            ("act-dismiss", "act-dismiss-label"),
+            ("act-argue", "act-argue-label"),
+        ] {
+            let Some(b) = cx.debug_bounds(button) else {
+                continue;
+            };
+            let l = cx.debug_bounds(label).expect("its label");
+            // The rule is about the narrow row. The test face is wider than the real
+            // one, so the pictures check the wider phones.
+            if width >= 360. {
+                continue;
+            }
+            assert!(
+                l.origin.x - b.origin.x >= px(8.) && b.right() - l.right() >= px(8.),
+                "{width}: {button} keeps 8 px inside: {l:?} in {b:?}"
+            );
+        }
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// A provider that is ready but not yet allowed: the hold, with its banner.
 #[cfg(not(target_family = "wasm"))]
 fn held_with_banner(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {

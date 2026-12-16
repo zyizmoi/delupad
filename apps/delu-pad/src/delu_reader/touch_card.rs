@@ -24,6 +24,8 @@ const SHEET_PAD: f32 = 18.;
 /// The sheet's close: a 16 px glyph in a 44 px touch target.
 const CLOSE_GLYPH: f32 = 16.;
 const CLOSE_TARGET: f32 = 44.;
+/// The narrowest phone whose action row holds Argue back beside the other buttons.
+const ARGUE_FROM: f32 = 360.;
 
 /// Which surface the card is drawn on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -668,10 +670,15 @@ impl MarginView {
             })
         };
         let btn = |key: &'static str, label: &'static str, primary: bool| {
+            let text = div()
+                .debug_selector(move || format!("act-{key}-label"))
+                .whitespace_nowrap()
+                .child(label);
             let d = div()
                 .id(SharedString::from(format!("{key}-{}", c.id)))
+                .debug_selector(move || format!("act-{key}"))
                 .h(px(if sheet { 48. } else { 44. }))
-                .px(px(if sheet { 6. } else { 16. }))
+                .px(px(if sheet { 8. } else { 16. }))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -685,12 +692,12 @@ impl MarginView {
                 d.bg(ink(Token::Ink))
                     .border_color(ink(Token::Ink))
                     .text_color(ink(Token::Paper))
-                    .child(label)
+                    .child(text)
             } else {
                 d.bg(ink(Token::Raised))
                     .border_color(ink(Token::Rule2))
                     .text_color(ink(Token::Ink))
-                    .child(label)
+                    .child(text)
             }
         };
         let rpl = c.id.clone();
@@ -732,18 +739,25 @@ impl MarginView {
             false,
         )
         .on_click(act(Action::KeepHere, c.id.clone()));
+        let phone = crate::delu_mobile::env(cx).size.0;
+        let argue_fits = phone >= ARGUE_FROM;
         if sheet {
             col = col.child(
                 div()
                     .mt(px(12.))
                     .flex()
-                    .gap(px(8.))
+                    // Under 390 px the labels need the room more than the gaps do.
+                    .gap(px(if phone < 390. { 6. } else { 8. }))
+                    // Each as wide as its label, the spare room shared: a label keeps
+                    // its 8 px while the row fits, and the pin stays on the edge.
                     .when(c.state == State::Uncertain, |row| {
-                        row.child(keep.flex_1().min_w_0())
+                        row.child(keep.flex_auto().min_w_0())
                     })
-                    .child(a.flex_1().min_w_0())
-                    .child(d.flex_1().min_w_0())
-                    .child(r.flex_1().min_w_0())
+                    .child(a.flex_auto().min_w_0())
+                    .child(d.flex_auto().min_w_0())
+                    // on a small phone the label runs over its border; the reply
+                    // field right above does the same
+                    .children(argue_fits.then(|| r.flex_auto().min_w_0()))
                     .child(pin),
             );
         } else {
@@ -845,7 +859,7 @@ impl MarginView {
                                             A::TryAgain => w.reader_check_me(cx),
                                             A::Review => crate::delu_consent::review(cx),
                                             A::Stop => {
-                                                w.reader_stop_run();
+                                                w.reader_stop_anything(cx);
                                             }
                                             _ => w.open_reader_settings(false, window, cx),
                                         }
@@ -863,38 +877,7 @@ impl MarginView {
                 .text_color(ink(Token::Ink2))
                 .child(sentence)
         });
-        // One close for the whole sheet, in the same place with and without
-        // comments, centred on the sentence's first line. Its target reaches
-        // the sheet's edge, so the glyph ends where the buttons below end.
-        let close = div()
-            .id("sheet-close")
-            .debug_selector(|| "sheet-close".into())
-            .role(Role::Button)
-            .aria_label("Close")
-            .flex_none()
-            .size(px(CLOSE_TARGET))
-            .mr(px(-SHEET_PAD))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(8.))
-            .cursor_pointer()
-            .hover(|s| s.bg(ink(Token::Paper3)))
-            .child(
-                div()
-                    .debug_selector(|| "sheet-close-glyph".into())
-                    .child(icon("x", CLOSE_GLYPH, ink(Token::Ink3))),
-            )
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                let _ = this.ws.update(cx, |w, cx| {
-                    if alone {
-                        w.reader_close_detached_sheet(window, cx)
-                    } else {
-                        w.reader_select(None, window, cx)
-                    }
-                });
-            }));
+        let close = self.sheet_close(alone, cx);
         if beside_comments {
             // No pull up into the handle here: the button is a full target tall.
             return div()
@@ -931,6 +914,49 @@ impl MarginView {
                     .child(close.when(has_sentence, |d| d.mt(px(-12.)))),
             )
             .children(button)
+    }
+
+    /// True when the sheet's head has something to say. Without it (the banner says the
+    /// permission sentence itself) there is no head row, and the close rides in the sheet's
+    /// own first row.
+    fn sheet_has_head(&self, cx: &mut Context<Self>) -> bool {
+        self.ws
+            .upgrade()
+            .is_some_and(|ws| ws.read(cx).bar_sentence(cx, ws.entity_id()).is_some())
+    }
+
+    /// The sheet's one close. Its target reaches the sheet's edge, so the glyph ends where
+    /// the buttons below end.
+    fn sheet_close(&self, alone: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("sheet-close")
+            .debug_selector(|| "sheet-close".into())
+            .role(Role::Button)
+            .aria_label("Close")
+            .flex_none()
+            .size(px(CLOSE_TARGET))
+            .mr(px(-SHEET_PAD))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .hover(|s| s.bg(ink(Token::Paper3)))
+            .child(
+                div()
+                    .debug_selector(|| "sheet-close-glyph".into())
+                    .child(icon("x", CLOSE_GLYPH, ink(Token::Ink3))),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let _ = this.ws.update(cx, |w, cx| {
+                    if alone {
+                        w.reader_close_detached_sheet(window, cx)
+                    } else {
+                        w.reader_select(None, window, cx)
+                    }
+                });
+            }))
     }
 
     /// The phone comments sheet with no living card to open on: the bar's
@@ -994,6 +1020,9 @@ impl MarginView {
                         })),
                 )
         });
+        // No sentence to head the sheet: the close rides in the list's heading.
+        let head = items.is_empty() || open_failed_el.is_some() || self.sheet_has_head(cx);
+        let heading_close = (!head).then(|| self.sheet_close(true, cx));
         let inner = div()
             .relative()
             .w(px(vw))
@@ -1022,16 +1051,24 @@ impl MarginView {
                     .mx_auto()
                     .mb(px(10.)),
             )
-            .child(self.sheet_head(true, cx))
+            .children(head.then(|| self.sheet_head(true, cx)))
             .children(open_failed_el)
             .when(!items.is_empty(), |d| {
                 d.child(
                     div()
                         .mb(px(12.))
-                        .text_size(px(15.5))
-                        .font_weight(FontWeight(700.))
-                        .text_color(ink(Token::Ink2))
-                        .child(format!("Detached ({})", items.len())),
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(15.5))
+                                .font_weight(FontWeight(700.))
+                                .text_color(ink(Token::Ink2))
+                                .child(format!("Detached ({})", items.len())),
+                        )
+                        .children(heading_close),
                 )
             })
             .when(!items.is_empty(), |d| {
@@ -1259,6 +1296,9 @@ impl MarginView {
             );
             let safe_b = env.safe.bottom;
             let (detached_items, detached_open) = detached;
+            let has_head = self.sheet_has_head(cx);
+            let close = (!has_head).then(|| self.sheet_close(false, cx));
+            let (tab_close, full_close) = if full { (None, close) } else { (close, None) };
             let inner = div()
                 .relative()
                 .w(px(vw))
@@ -1286,8 +1326,8 @@ impl MarginView {
                 // The bar's sentence and its helping button ride at the top
                 // of the sheet (the same words the desktop popover draws),
                 // whatever the state and however many comments there are.
-                .child(self.sheet_head(false, cx))
-                .when(!full, |d| d.child(tabs))
+                .children(has_head.then(|| self.sheet_head(false, cx)))
+                .when(!full, |d| d.child(tabs.children(tab_close)))
                 .when(full, |d| {
                     // Full height (replying or writing your own note): the tab row is
                     // hidden, so the position keeps a row of its own. The sheet's one
@@ -1295,10 +1335,18 @@ impl MarginView {
                     d.child(
                         div()
                             .mb(px(12.))
-                            .font_family(theme::MONO_FONT)
-                            .text_size(px(12.))
-                            .text_color(ink(Token::Ink3))
-                            .child(format!("{} of {}", pos.0, pos.1)),
+                            .flex()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .font_family(theme::MONO_FONT)
+                                    .text_size(px(12.))
+                                    .text_color(ink(Token::Ink3))
+                                    .child(format!("{} of {}", pos.0, pos.1)),
+                            )
+                            .children(full_close),
                     )
                 })
                 .children(quote)
