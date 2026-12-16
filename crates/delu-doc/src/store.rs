@@ -1295,15 +1295,21 @@ fn copy_extended_attributes(from: &Path, to: &Path) {
 /// `write_atomic`; without `sync_dir` the folder's entry is left for the
 /// caller to sync (a batch syncs each folder once, before its index).
 fn write_atomic_then(path: &std::path::Path, bytes: &[u8], sync_dir: bool) -> Result<()> {
-    write_atomic_with(path, bytes, sync_dir, Flush::Full)
+    write_atomic_with(path, bytes, sync_dir, Flush::Full, None)
 }
 
 /// `write_atomic_then` with the file synced as far as `flush` says before its rename.
+/// `verify`, when given, runs on the target path after the temp file is synced
+/// and immediately before the rename replaces it: the last moment an outside
+/// change can still be refused (audit H2). The window that remains is that
+/// check's own read plus the rename — milliseconds, against the whole
+/// serialization it used to span.
 pub(crate) fn write_atomic_with(
     path: &std::path::Path,
     bytes: &[u8],
     sync_dir: bool,
     flush: Flush,
+    verify: Option<&dyn Fn(&std::path::Path) -> Result<()>>,
 ) -> Result<()> {
     if held(path) {
         return Err(not_written(path));
@@ -1334,6 +1340,15 @@ pub(crate) fn write_atomic_with(
         if meta::crash_point() {
             anyhow::bail!("simulated crash before replacing {}", path.display())
         }
+        // Test hook (audit H2): runs after the temp file is synced, where an
+        // outside change landing mid-save lands; `verify` below then sees it.
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_RENAME.with(|h| h.borrow_mut().take()) {
+            hook(path);
+        }
+        if let Some(verify) = verify {
+            verify(path)?;
+        }
         replace(&tmp, path).with_context(|| format!("replacing {}", path.display()))?;
         #[cfg(unix)]
         if sync_dir && let Some(parent) = path.parent() {
@@ -1357,6 +1372,32 @@ pub(crate) fn write_atomic_with(
         let _ = crate::vfs::remove_file(&tmp);
     }
     result
+}
+
+/// An atomic write that refuses to land over a file that changed since
+/// `expected` was read (audit H2): the target's bytes are compared again
+/// after the temp file is synced, immediately before the rename. `None`
+/// expects no file there. A difference is `ChangedOnDisk`, exactly as a
+/// change that landed before the read is treated; the outside bytes stay.
+pub(crate) fn write_atomic_checked(
+    path: &std::path::Path,
+    bytes: &[u8],
+    expected: Option<&[u8]>,
+) -> Result<()> {
+    let verify = |p: &std::path::Path| -> Result<()> {
+        let now = crate::vfs::read(p).ok();
+        let unchanged = match (expected, now.as_deref()) {
+            (None, None) => true,
+            (Some(want), Some(got)) => want == got,
+            _ => false,
+        };
+        if unchanged {
+            Ok(())
+        } else {
+            Err(ChangedOnDisk::new("the note changed on disk while it was saving").into())
+        }
+    };
+    write_atomic_with(path, bytes, true, Flush::Full, Some(&verify))
 }
 
 /// A page's text with the ways a file name is written undone: Markdown
@@ -3628,13 +3669,30 @@ impl Store {
         recovery_dir_for(&self.key)
     }
 
-    pub fn recover_later(&self, doc: &Document) -> Result<()> {
+    /// Serialize `doc` into the recovery copies, without taking the library
+    /// write lock (atomic write only): safe at pause while a batch holds
+    /// the lock. Returns the copy's path so the caller can discard it once
+    /// a normal save has landed (the busy-pause landed flush); unconsumed
+    /// copies are restored as separate “(recovered copy)” notes at open
+    /// and never overwrite the original file.
+    pub fn recover_later(&self, doc: &Document) -> Result<PathBuf> {
+        self.write_recovery(&format!("{}.xml", uuid::Uuid::new_v4()), doc)
+    }
+
+    /// `recover_later` as one copy per note: the file is `<note_id>.xml`, so
+    /// a second pause copy of the same note replaces the first instead of
+    /// adding a second “(recovered copy)” at the next open. Written without
+    /// the library lock, like `recover_later`.
+    pub fn recover_later_for(&self, note_id: &str, doc: &Document) -> Result<PathBuf> {
+        self.write_recovery(&format!("{note_id}.xml"), doc)
+    }
+
+    fn write_recovery(&self, file: &str, doc: &Document) -> Result<PathBuf> {
         let dir = self.recovery_dir();
         crate::vfs::create_dir_all(&dir)?;
-        write_atomic(
-            &dir.join(format!("{}.xml", uuid::Uuid::new_v4())),
-            docxml::serialize(doc).as_bytes(),
-        )
+        let path = dir.join(file);
+        write_atomic(&path, docxml::serialize(doc).as_bytes())?;
+        Ok(path)
     }
 
     fn path(&self, id: &str) -> PathBuf {
@@ -4034,14 +4092,28 @@ impl Store {
         self.serialize_with_copies(id, doc, disk).0
     }
 
+    /// `serialize_doc`, and the refusal a preserving save would hit (audit
+    /// H3/later): link-rewriting writers must leave the file alone and say
+    /// so rather than write the candidate text over it.
+    fn serialize_doc_checked(
+        &self,
+        id: &str,
+        doc: &Document,
+        disk: Option<&str>,
+    ) -> (String, Option<String>) {
+        let (text, _copies, refusal) = self.serialize_with_copies(id, doc, disk);
+        (text, refusal)
+    }
+
     /// `serialize_doc`, and the library files a 本机文件 needs copied beside
-    /// it: (source, path relative to its folder).
+    /// it: (source, path relative to its folder). The third element refuses
+    /// the save (audit F2): writing would rewrite blocks nobody touched.
     fn serialize_with_copies(
         &self,
         id: &str,
         doc: &Document,
         disk: Option<&str>,
-    ) -> (String, Vec<(PathBuf, String)>) {
+    ) -> (String, Vec<(PathBuf, String)>, Option<String>) {
         self.serialize_as(id, doc, disk, self.is_markdown(id))
     }
 
@@ -4054,16 +4126,16 @@ impl Store {
         doc: &Document,
         disk: Option<&str>,
         markdown: bool,
-    ) -> (String, Vec<(PathBuf, String)>) {
+    ) -> (String, Vec<(PathBuf, String)>, Option<String>) {
         if !markdown {
             let portable = self.portable_sources(id, doc);
             let doc = portable.as_ref().unwrap_or(doc);
             if !self.flat && !doc.doc_links().is_empty() {
                 let mut doc = doc.clone();
                 self.links_to_paths(&self.doc_dir(id), &mut doc);
-                return (docxml::serialize(&doc), vec![]);
+                return (docxml::serialize(&doc), vec![], None);
             }
-            return (docxml::serialize(doc), vec![]);
+            return (docxml::serialize(doc), vec![], None);
         }
         let layout = delu_md::locate(disk.unwrap_or(""));
         let front = crate::markdown::front_matter_without_bom(&layout);
@@ -4130,7 +4202,11 @@ impl Store {
             },
             &layout,
         );
-        (format!("{}{}", layout.bom(), out.text), out.files)
+        (
+            format!("{}{}", layout.bom(), out.text),
+            out.files,
+            out.refusal,
+        )
     }
 
     /// Take the library's write lock and adopt what other copies wrote since
@@ -4351,6 +4427,24 @@ impl Store {
             write_atomic(path, bytes)?;
             self.record_written(path);
             return Ok(());
+        }
+        self.write_file_expected(path, bytes, None)
+    }
+
+    /// `write_file` for a note being saved over the bytes at `expected`
+    /// (the snapshot its serialization started from; `None` expects no file
+    /// there): a change from outside that landed while serializing is
+    /// refused at the rename instead of overwritten (audit H2). In batch
+    /// mode the write is queued and lands later whole; the editor's save
+    /// path is never batched.
+    fn write_file_expected(
+        &self,
+        path: &Path,
+        bytes: &[u8],
+        expected: Option<&[u8]>,
+    ) -> Result<()> {
+        if self.batch.lock.is_none() {
+            return write_atomic_checked(path, bytes, expected);
         }
         write_atomic_then(path, bytes, false)?;
         self.record_written(path);
@@ -6294,7 +6388,14 @@ impl Store {
             .get(id)
             .cloned()
             .or_else(|| self.read_doc_text(id).ok());
-        Ok(self.serialize_doc(id, doc, base.as_deref()))
+        // A refused serialization is reported as itself on the merge path,
+        // not flattened into the candidate text under changed-on-disk
+        // wording (review "later").
+        let (text, refusal) = self.serialize_doc_checked(id, doc, base.as_deref());
+        match refusal {
+            Some(why) => Err(anyhow::anyhow!(why)),
+            None => Ok(text),
+        }
     }
 
     /// Writes a merged text (H1) in place of the outside change a refused save
@@ -6618,7 +6719,12 @@ impl Store {
         disk: Option<String>,
         overwrite: bool,
     ) -> Result<Meta> {
-        let (xml, copies) = self.serialize_with_copies(id, doc, disk.as_deref());
+        let (xml, copies, refusal) = self.serialize_with_copies(id, doc, disk.as_deref());
+        // Audit F2: never write a form that rewrites untouched blocks. The
+        // editor keeps the words; the file stays as it was.
+        if let Some(why) = refusal {
+            anyhow::bail!(why);
+        }
         if !overwrite && let Some(previous) = self.loaded.borrow().get(id) {
             let disk = disk.as_deref().ok_or_else(|| {
                 anyhow::anyhow!(
@@ -6638,21 +6744,25 @@ impl Store {
                 return Err(ChangedOnDisk::new(message).into());
             }
         }
-        // A Markdown file whose content did not change is left alone: its
-        // formatting is the user's.
+        // A file whose content did not change is left alone — no write, no
+        // new modification time. For Markdown that is the user's formatting
+        // to keep: byte-identical, or the same title keys and a reparse that
+        // serializes to the same text. For our own DocxXML the serializer is
+        // deterministic, so byte-identical is the whole test (audit F4). An
+        // edited DocxXML note is still written whole — our format may be —
+        // and the tests pin that it reads back equal.
         // (The `title:` key is Delu's to keep up to date, so a text that differs in it is a change
         // even when the page reads back as itself.)
-        let same = self.is_markdown(id)
-            && disk.as_deref().is_some_and(|d| {
-                d == xml
-                    || (delu_md::frontmatter_key(d, "title")
-                        == delu_md::frontmatter_key(&xml, "title")
+        let same = disk.as_deref().is_some_and(|d| d == xml.as_str())
+            || (self.is_markdown(id)
+                && disk.as_deref().is_some_and(|d| {
+                    delu_md::frontmatter_key(d, "title") == delu_md::frontmatter_key(&xml, "title")
                         && delu_md::frontmatter_key(d, crate::markdown::DELU_TITLE)
                             == delu_md::frontmatter_key(&xml, crate::markdown::DELU_TITLE)
                         && self
                             .parse_doc(id, d)
-                            .is_ok_and(|was| self.serialize_doc(id, &was, Some(d)) == xml))
-            });
+                            .is_ok_and(|was| self.serialize_doc(id, &was, Some(d)) == xml)
+                }));
         if !same {
             // Images and attachments first, so the file never links to a missing one
             // (beside a 本机文件, or in an Obsidian vault's attachment folder).
@@ -6676,7 +6786,11 @@ impl Store {
                         .insert(src.clone(), rel.clone());
                 }
             }
-            self.write_file(&self.path(id), xml.as_bytes())?;
+            self.write_file_expected(
+                &self.path(id),
+                xml.as_bytes(),
+                disk.as_deref().map(str::as_bytes),
+            )?;
             // F3: the gate remembers this verbatim text, so a sibling save
             // that reads it from disk before `adopt_saved` lands it as this
             // library's baseline does not read it as an outside change.
@@ -8692,6 +8806,10 @@ thread_local! {
     pub(crate) static DISK_LOOKUPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Atomic writes synced to the disk (each one or two full syncs).
     pub(crate) static SYNCED_WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Run by the next atomic write after its temp file is synced, just
+    /// before the rename (audit H2's outside-change race, without sleeps).
+    pub(crate) static BEFORE_RENAME: std::cell::RefCell<Option<Box<dyn FnOnce(&std::path::Path)>>> =
+        const { std::cell::RefCell::new(None) };
     /// Documents `list` read and parsed (not taken from its cache).
     pub(crate) static DOC_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Run by the next `list` between walking the folders and taking the lock: a write made
@@ -9240,6 +9358,106 @@ mod tests {
             "refusal is ChangedOnDisk: {err:?}"
         );
         assert_eq!(crate::vfs::read_to_string(&file).unwrap(), outside);
+    }
+
+    /// H2 (review): an outside change that lands while the save serializes
+    /// (after the baseline check, before the rename) is refused at the
+    /// rename and its bytes stay. The `BEFORE_RENAME` hook lands the outside
+    /// write deterministically in that window — no sleeps.
+    #[test]
+    fn outside_change_during_serialize_is_refused_at_the_rename() {
+        let lib = Lib::new("editor-race-refused");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n\nSecond line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let outside = base.replace("Base line.", "External edit mid-save.");
+        let target = file.clone();
+        let arm = |target: std::path::PathBuf, outside: String| {
+            BEFORE_RENAME.with(|h| {
+                *h.borrow_mut() = Some(Box::new(move |path: &std::path::Path| {
+                    if path != target {
+                        // An earlier atomic write of this save (the version
+                        // snapshot): re-arm for the note write itself.
+                        let target2 = target.clone();
+                        let outside2 = outside.clone();
+                        BEFORE_RENAME.with(|h2| {
+                            *h2.borrow_mut() = Some(Box::new(move |p: &std::path::Path| {
+                                if p == target2 {
+                                    crate::vfs::write(p, &outside2).unwrap();
+                                }
+                            }));
+                        });
+                        return;
+                    }
+                    crate::vfs::write(path, &outside).unwrap();
+                }));
+            });
+        };
+        arm(target, outside.clone());
+        let editor = crate::markdown::parse_file("Locally typed.\n\nSecond line.\n", "Note", None);
+        let err = s.save_editor(&id, &editor).unwrap_err();
+        assert!(
+            err.downcast_ref::<ChangedOnDisk>().is_some(),
+            "refusal is ChangedOnDisk: {err:?}"
+        );
+        assert!(
+            err.to_string().contains("while it was saving"),
+            "the mid-save race is named: {err}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), outside);
+    }
+
+    /// H3 (review): the refusal itself is pinned — the save errors with the
+    /// refusal message, the file's bytes and modification time are
+    /// unchanged, the merge path (`editor_text`) reports the refusal as
+    /// itself, and the editor's words survive as a kept version. Removing
+    /// the bail in `write_doc_against` fails this test.
+    #[test]
+    fn refused_serialize_keeps_file_time_and_editor_words() {
+        let lib = Lib::new("editor-refusal-pinned");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        let mtime0 = crate::vfs::metadata(&file)
+            .and_then(|m| m.modified())
+            .unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let editor = crate::markdown::parse_file("Edited words here.\n", "Note", None);
+        crate::markdown::FORCE_REFUSAL.with(|f| f.set(true));
+        let merge_err = s.editor_text(&id, &editor).unwrap_err();
+        assert!(
+            merge_err.to_string().contains("could not save this note"),
+            "merge path names the refusal: {merge_err}"
+        );
+        let err = s.save_editor(&id, &editor).unwrap_err();
+        crate::markdown::FORCE_REFUSAL.with(|f| f.set(false));
+        assert!(
+            err.to_string().contains("could not save this note"),
+            "refusal message shown: {err}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), base);
+        assert_eq!(
+            crate::vfs::metadata(&file)
+                .and_then(|m| m.modified())
+                .unwrap(),
+            mtime0,
+            "a refused save does not touch the file's time"
+        );
+        // The editor's words are kept recoverable.
+        s.keep_unsaved(&id, &editor);
+        let vs = s.versions(&id);
+        assert!(!vs.is_empty(), "a version keeps the refused edit");
+        assert!(
+            vs.iter().any(|v| s
+                .version_text(&id, &v.name)
+                .is_ok_and(|t| t.contains("Edited words here"))),
+            "a kept version holds the editor's words"
+        );
     }
 
     /// H1: with no local edits the save still refuses; the caller reloads or
@@ -11450,6 +11668,107 @@ mod tests {
         drop(s);
         assert_eq!(lib.open().list().len(), 2);
         crate::vfs::remove_dir_all(recovery).unwrap();
+    }
+
+    /// Pause while a batch holds the lock (round-2 review Q3): the recovery
+    /// copy is written without the lock, comes back as a separate note
+    /// after the process dies inside the batch, never overwrites the
+    /// original (even when a newer save lands afterwards), and is
+    /// consumed (gone) at that open.
+    #[test]
+    fn recovery_written_under_the_batch_lock_comes_back_and_never_overwrites() {
+        let lib = Lib::new("recovery-busy");
+        let mut s = lib.open();
+        let id = s.create_from(&doc("disk v1")).unwrap();
+        let unsaved = Document {
+            title: crate::model::RichText::plain("disk v1"),
+            blocks: vec![crate::model::Block::text("unsaved words")],
+            ..Default::default()
+        };
+        s.begin_batch().unwrap();
+        let recovery = s.recover_later(&unsaved).unwrap();
+        assert!(recovery.is_file(), "recovery copy written under the lock");
+        // The process dies inside the batch: no save, store dropped.
+        drop(s);
+        let mut s = lib.open();
+        assert_eq!(
+            s.load(&id).unwrap().title.text,
+            "disk v1",
+            "the original file is untouched by the recovery copy"
+        );
+        assert!(!recovery.exists(), "the copy is consumed at open");
+        let recovered = s
+            .list()
+            .into_iter()
+            .find(|e| e.title == "disk v1 (recovered copy)")
+            .expect("the recovered copy came back as its own note");
+        assert_eq!(s.load(&recovered.id).unwrap().plain_text(), "unsaved words");
+        // A newer save of the original after the recovery still wins there.
+        let v2 = Document {
+            title: crate::model::RichText::plain("disk v1"),
+            blocks: vec![crate::model::Block::text("newer words")],
+            ..Default::default()
+        };
+        s.save(&id, &v2).unwrap();
+        assert_eq!(s.load(&id).unwrap().plain_text(), "newer words");
+        assert_eq!(
+            s.load(&recovered.id).unwrap().plain_text(),
+            "unsaved words",
+            "the recovered copy keeps its own text"
+        );
+        drop(s);
+        let mut s = lib.open();
+        assert_eq!(
+            s.list()
+                .iter()
+                .filter(|e| e.title == "disk v1 (recovered copy)")
+                .count(),
+            1,
+            "consumed once: no second recovered copy at the next open"
+        );
+        crate::vfs::remove_dir_all(s.recovery_dir()).unwrap();
+    }
+
+    /// Round-3 review: one recovery copy per note, replaced not added.
+    /// Two per-note copies written under the batch lock leave one file;
+    /// after the process dies in the batch, reopening brings back the
+    /// original and exactly one copy, holding the latest paused text.
+    #[test]
+    fn per_note_recovery_copy_is_replaced_and_comes_back_once_after_death() {
+        let lib = Lib::new("recovery-per-note");
+        let mut s = lib.open();
+        let id = s.create_from(&doc("disk")).unwrap();
+        let one = Document {
+            title: crate::model::RichText::plain("disk"),
+            blocks: vec![crate::model::Block::text("unsaved one")],
+            ..Default::default()
+        };
+        let two = Document {
+            title: crate::model::RichText::plain("disk"),
+            blocks: vec![crate::model::Block::text("unsaved two")],
+            ..Default::default()
+        };
+        s.begin_batch().unwrap();
+        let p1 = s.recover_later_for(&id, &one).unwrap();
+        let p2 = s.recover_later_for(&id, &two).unwrap();
+        assert_eq!(p1, p2, "the per-note copy is replaced, not added");
+        let xmls = crate::vfs::read_dir(s.recovery_dir())
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.path().extension().is_some_and(|x| x == "xml"))
+            .count();
+        assert_eq!(xmls, 1, "one recovery copy per note at a time");
+        drop(s);
+        let mut s = lib.open();
+        assert_eq!(s.load(&id).unwrap().title.text, "disk");
+        let copies: Vec<_> = s
+            .list()
+            .into_iter()
+            .filter(|e| e.title == "disk (recovered copy)")
+            .collect();
+        assert_eq!(copies.len(), 1, "exactly one copy comes back");
+        assert_eq!(s.load(&copies[0].id).unwrap().plain_text(), "unsaved two");
+        crate::vfs::remove_dir_all(s.recovery_dir()).unwrap();
     }
 
     #[test]

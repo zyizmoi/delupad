@@ -1,0 +1,49 @@
+{
+  "annotations": [
+    {
+      "block_id": "b1",
+      "quote": "Cities should plant more trees",
+      "kind": "counterpoint",
+      "fallacy_name": "",
+      "severity": "minor",
+      "confidence": "high",
+      "title": "The importance of urban forestry",
+      "body": "The author advocates for the expansion of urban greenery, specifically through the increased planting of trees in city areas, to enhance environmental quality and mitigate the urban heat island effect. This perspective, which implicitly understands the multifaceted benefits of urban trees, is commendable and aligns with widely recognized environmental strategies.",
+      "question_for_author": "Could you elaborate on the specific environmental benefits you expect from increasing urban tree coverage?","sources": [{"note_id": "b1", "block_id": "b1", "quote": "Cities should plant more trees"}
+    ]
+  },
+  {
+      "block_id": "b2",
+      "quote": "Trees are cheap infrastructure. A mature street tree shades the pavement, cools the air on a hot afternoon, and soaks up rain that would otherwise rush into the drains.",
+      "kind": "counterpoint",
+      "fallacy_name": "",
+      "severity": "major",
+      "confidence": "high",
+      "title": "The multifaceted benefits of urban trees",
+      "body": "The author highlights the economic, environmental, and urban planning advantages of trees, emphasizing their role in mitigating the urban heat island effect. Trees not only provide shade and reduce air temperatures but also manage stormwater, which is crucial for preventing urban flooding. This underscringed importance is generally acknowledged in sustainable urban planning.",
+      "question_for_author": "Given the environmental and infrastructural benefits, how do you propose cities can mitigate the costs associated with the maintenance and care of trees?",
+      "sources": [{"note_id": "b2", "block_id": "b2", "quote": "Trees are cheap infrastructure. A mature street tree shades the pavement, cools the air on a hot afternoon, and soaks up rain that would otherwise rush into the drains."}
+    ]
+  },
+  {
+      "block_id": "b3",
+      "quote": "The argument against is mostly about cost and mess. Roots lift pavements, leaves block gutters, and a branch that falls on a parked car becomes a claim someone has to pay.",
+      "kind": "contradiction",
+      "fallacy_name": "",
+      "severity": "major",
+      "confidence": "high",
+      "title": "The urban forestry cost-benefit analysis",
+      "body": "The author presents a counterargument based on the costs of tree maintenance, yet fails to address the full scope of benefits, such as air quality improvement, carbon sequestration, and the aesthetic and recreational value that trees bring to urban areas. The mention of potential downsides like lifted pavements and fallen branches suggests a need for a more comprehensive risk assessment and management strategy.",
+      "question_for_author": "Could you suggest a balanced approach that acknowledges both the benefits and risks associated with urban tree planting?",
+      "sources": [{"note_id": "b3", "block_id": "b3", "quote": "The argument against is mostly about cost and mess. Roots lift pavements, leaves block gutters, and a branch that falls on a parked car becomes a claim someone has to pay."}
+    ]
+  },
+  {
+      "block_id": "b4",
+      "quote": "My view is simple. A city should plant a tree on every street where one can grow, and it should start with the poorest neighbourhoods, which have the least shade and the hottest summers. It should also pay for watering in the first three years, because a tree that dies in its second year was never really planted.",
+      "kind": "steelman",
+      "fallacy_name": "",
+      "severity": "minor",
+      "confidence": "high",
+      "title": "Inclusive urban forestry plan",
+      "body": "The author puts forward a compelling argument for an inclus

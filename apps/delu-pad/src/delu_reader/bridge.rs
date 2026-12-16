@@ -331,6 +331,7 @@ impl Bridge {
                 chatgpt: false,
                 chatgpt_free: false,
                 builtin_key: false,
+                local_kind: None,
             },
             None,
             HoldFlag::new(),
@@ -1754,6 +1755,11 @@ impl Bridge {
     /// Puts the decision gate (or, with `None`, the heuristics) in front of every run.
     pub(crate) fn set_gate(&mut self, gate: Option<std::sync::Arc<dyn delu_ai::Gate>>) {
         self.session.set_gate(gate);
+    }
+
+    /// Sets the local model's known context cap (tokens), if the server reports one.
+    pub(crate) fn set_local_context_cap(&mut self, cap: Option<u32>) {
+        self.session.set_local_context_cap(cap);
     }
 
     /// Settled paragraphs of `path` the decision model has not been asked about.

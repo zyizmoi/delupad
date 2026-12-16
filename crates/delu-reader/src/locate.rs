@@ -5,6 +5,17 @@ use std::ops::Range;
 /// Characters Markdown adds around text; the plain-text quote does not carry them.
 const MARKUP: [char; 5] = ['*', '_', '~', '`', '\\'];
 
+/// A quote too short to tell its occurrences apart (same rule as delu-ai's
+/// `find_quote`): under about twelve characters or three words.
+fn short_quote(needle: &str) -> bool {
+    needle.trim().chars().count() < 12 || needle.split_whitespace().count() < 3
+}
+
+/// Byte offset of char index `n` in `s` (or the end when `n` runs past it).
+fn char_to_byte(s: &str, n: usize) -> usize {
+    s.char_indices().nth(n).map_or(s.len(), |(i, _)| i)
+}
+
 /// Char offsets (in the whole note) of `quote` inside the block at byte range `block`.
 ///
 /// The quote comes from the block's plain text, so it can differ from the source by emphasis
@@ -14,6 +25,20 @@ pub(crate) fn locate_quote(note: &str, block: Range<usize>, quote: &str) -> Opti
     let base = note.get(..block.start)?.chars().count();
     let slice = note.get(block)?;
     if let Some((s, e)) = delu_annot::quote_in_text(slice, quote) {
+        // The same short-quote rule as validation: repeated more than once
+        // in this block, a short quote marks nothing.
+        if short_quote(quote) {
+            let mut rest = &slice[char_to_byte(slice, e)..];
+            let mut occ = 1;
+            while let Some((s2, e2)) = delu_annot::quote_in_text(rest, quote) {
+                occ += 1;
+                if occ > 1 {
+                    return None;
+                }
+                rest = &rest[char_to_byte(rest, e2)..];
+                let _ = s2;
+            }
+        }
         return Some((base + s, base + e));
     }
     let needle: Vec<char> = quote
@@ -29,9 +54,14 @@ pub(crate) fn locate_quote(note: &str, block: Range<usize>, quote: &str) -> Opti
         .enumerate()
         .filter(|(_, c)| !MARKUP.contains(c))
         .collect();
-    let at = skeleton
+    let mut hits = skeleton
         .windows(needle.len())
-        .position(|w| w.iter().map(|(_, c)| c).eq(needle.iter()))?;
+        .enumerate()
+        .filter_map(|(i, w)| w.iter().map(|(_, c)| c).eq(needle.iter()).then_some(i));
+    let at = hits.next()?;
+    if hits.next().is_some() && short_quote(quote) {
+        return None;
+    }
     let first = skeleton.get(at)?.0;
     let last = skeleton.get(at + needle.len() - 1)?.0;
     Some((base + first, base + last + 1))

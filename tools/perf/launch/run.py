@@ -13,6 +13,8 @@ import argparse, json, os, re, shutil, signal, statistics, struct, subprocess, s
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parents[1]))
+from app_launch import app_env, resolve_binary
 
 # mode: 'first' copies the template for every run (the library seen for the first time by this
 # build: index, migration, the guides on an empty one); 'warm' keeps one copy, opened once
@@ -202,7 +204,11 @@ def prefs(lib, version):
 
 def one(args, label, app, name, sc, lib, work, tools, usage, keep_png):
     work.mkdir(parents=True, exist_ok=True)
-    exe = Path(app.rsplit('@', 1)[0]) / 'Contents/MacOS/delu-pad'
+    # Through the shared launcher: the bundle's exe must carry the switch
+    # (pre-switch bundles are refused) and the child env gets it forced back
+    # on after the DELU_* strip below. Bundles here are the named perf
+    # measurement, hence allow_release.
+    exe = resolve_binary(app.rsplit('@', 1)[0], allow_release=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith(('FDL_', 'QPERF_', 'DELU_'))}
     capture = sc.get('capture', args.capture)
     env.update(DELU_HOME=str(lib), DELU_NO_TELEMETRY='1', DO_NOT_TRACK='1', DELU_LOG_DIR=str(work / 'logs'),
@@ -216,6 +222,7 @@ def one(args, label, app, name, sc, lib, work, tools, usage, keep_png):
         env['QPERF_ALLOCS'] = '1'
     if args.malloc_stacks:
         env['MallocStackLogging'] = '1'
+    env = app_env(env)
     argv = [str(exe), '-ApplePersistenceIgnoreState', 'YES', *args.arg] + ([str(lib / sc['open'])] if sc.get('open') else [])
     with (work / 'app.out').open('w') as out:
         p = subprocess.Popen(argv, env=env, stdout=out, stderr=out)

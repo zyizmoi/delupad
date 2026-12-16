@@ -467,7 +467,18 @@ impl Store {
                     ));
                 }
             });
-            let out = self.serialize_doc(new, &doc, self.is_markdown(new).then_some(text.as_str()));
+            let (out, refusal) = self.serialize_doc_checked(
+                new,
+                &doc,
+                self.is_markdown(new).then_some(text.as_str()),
+            );
+            if let Some(why) = &refusal {
+                self.warnings.push(format!(
+                    "Could not update the links in a note ({}): {why}",
+                    m.rel
+                ));
+                continue;
+            }
             if out == text {
                 continue;
             }

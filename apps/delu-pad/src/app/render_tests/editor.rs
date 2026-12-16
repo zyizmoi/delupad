@@ -5,8 +5,8 @@
 use super::{
     block_with_text, body_text, caret_point, draw, full_key_press, full_return_press, long_note,
     note_markdown, note_snapshot, open, open_bytes_with, open_files, open_with_note,
-    open_with_text, overlap, painted_glyphs_at, quotes_of, select_text, select_words, shape_of,
-    text_block, text_blocks, utf16,
+    open_with_text, open_with_two_notes, overlap, painted_glyphs_at, quotes_of, select_text,
+    select_words, shape_of, text_block, text_blocks, utf16,
 };
 use crate::app::{View, Workspace};
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
@@ -609,6 +609,156 @@ fn an_explicit_flush_cancels_the_pending_autosave_timer(cx: &mut TestAppContext)
     });
     let saved = std::fs::read_to_string(&path).expect("read");
     assert!(saved.contains("CCC"), "{saved}");
+}
+
+/// Recovery copies on disk (this test's isolated data dir) whose XML
+/// carries `needle`.
+fn recovery_files_with(needle: &str) -> Vec<std::path::PathBuf> {
+    let root = delu_doc::app_dirs::data_dir().join("recovery");
+    let mut found = Vec::new();
+    let Ok(keys) = std::fs::read_dir(&root) else {
+        return found;
+    };
+    for key in keys.flatten() {
+        let Ok(files) = std::fs::read_dir(key.path()) else {
+            continue;
+        };
+        for f in files.flatten() {
+            let p = f.path();
+            if p.extension().is_some_and(|x| x == "xml")
+                && std::fs::read_to_string(&p).is_ok_and(|s| s.contains(needle))
+            {
+                found.push(p);
+            }
+        }
+    }
+    found
+}
+
+/// Type `CCC` (unsaved, autosave timer armed) into the open note of `ws`.
+fn type_ccc_unsaved(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("editor");
+        ed.update(cx, |e, _| {
+            let mut last = None;
+            e.core.doc.for_each_block(|b| {
+                if b.kind.has_text() {
+                    last = Some((b.id, b.text.len()));
+                }
+            });
+            let (id, n) = last.expect("a paragraph");
+            e.core.sel = Selection::caret(Pos::new(id, n));
+            e.core.insert_text("CCC");
+        });
+        w.schedule_save(window, cx);
+        assert!(w.save_task.is_some(), "the autosave timer is armed");
+    });
+}
+
+/// Pause (window inactive) with a tree write on its way (round-2 review
+/// Q3): no synchronous settle at pause (that could block behind a batch
+/// lock), a recovery copy is written at once without the lock, and the
+/// landed waiter flushes as soon as the write lands; the landed normal
+/// save discards the recovery copy. The observer body is exercised
+/// through `flush_on_window_inactive` — the test platform cannot be
+/// deactivated from this crate.
+#[gpui::test]
+fn window_inactive_with_a_tree_write_pending_recovers_then_flushes_when_landed(
+    cx: &mut TestAppContext,
+) {
+    use crate::tree_writes::{PendingRename, TreeWrite};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_ccc_unsaved(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        let (id, title) = {
+            let cur = w.current.clone().expect("open");
+            let t = w
+                .entries
+                .iter()
+                .find(|e| e.id == cur)
+                .map(|e| e.title.clone())
+                .unwrap_or_default();
+            (cur, t)
+        };
+        w.queue_tree_write(
+            TreeWrite::Rename(PendingRename {
+                id,
+                title,
+                gesture: None,
+            }),
+            cx,
+        );
+        assert!(
+            w.tree_writes_pending(),
+            "the rename write is on its way at pause"
+        );
+        w.flush_on_window_inactive(window, cx);
+        assert!(
+            w.unsaved,
+            "pause did not settle synchronously behind the pending write"
+        );
+        assert!(
+            !recovery_files_with("CCC").is_empty(),
+            "the recovery copy was written at once, without the lock"
+        );
+    });
+    cx.run_until_parked();
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCC"), "landed flush saved: {saved}");
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the landed normal save discarded its recovery copy"
+    );
+}
+
+/// Pause while a file task (folder import / many-delete batch) is busy:
+/// the recovery copy is written at once and pause does not block; when
+/// the batch guard drops, the landed waiter flushes and discards the
+/// recovery copy. Dying while busy is covered at the store level
+/// (`recovery_written_under_the_batch_lock_comes_back_and_never_overwrites`
+/// in delu-doc): the copy written here is the one that comes back.
+#[gpui::test]
+fn window_inactive_while_a_file_task_is_busy_recovers_without_blocking(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_ccc_unsaved(&ws, cx);
+    let guard = ws.update_in(cx, |w, window, cx| {
+        let guard = w
+            .store
+            .begin_file_task()
+            .expect("no file task is running yet");
+        assert!(w.store.file_task_busy());
+        w.flush_on_window_inactive(window, cx);
+        assert!(
+            w.unsaved,
+            "pause returned without waiting for the busy batch"
+        );
+        guard
+    });
+    assert!(
+        !recovery_files_with("CCC").is_empty(),
+        "the recovery copy was written at once while busy"
+    );
+    drop(guard);
+    cx.run_until_parked();
+    let still = ws.read_with(cx, |w, _| w.unsaved);
+    assert!(!still, "the landed waiter flushed when the batch ended");
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCC"), "landed flush saved: {saved}");
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the landed normal save discarded its recovery copy"
+    );
 }
 
 /// Two windows on one note (#488): the first has a background save on its way holding the text so far, types
@@ -1685,6 +1835,268 @@ fn writing_surface_an_inferred_mark_ends_on_space_and_shrinks_on_backspace(
     assert_eq!(marked, None, "the mark is gone once the word commits");
 }
 
+/// Round-7 review blocker 2, editor level (the seed-22 shape): typing `s`
+/// into "zzz juniper" at caret 3 marks the word-so-far; the following space
+/// diffs one place late (the existing space is consumed by the prefix), so
+/// it lands as a plain replace after the mark and the mark survives; the
+/// next letter's whole-word `replace_and_mark` carries the machine range
+/// (5..5). The editor must apply that range, not its stale live mark —
+/// replacing the mark gave "c  juniper" and ate the typed word.
+#[gpui::test]
+fn a_machine_range_wins_over_a_stale_live_mark(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nzzz juniper\n");
+    draw(cx, &ws, (1360., 900.));
+    let block = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.read(cx).core.units().last().expect("the body").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, 3));
+            e.changed(window, cx);
+            e.replace_and_mark_text_in_range(Some(0..3), "zzzs", Some(4..4), window, cx);
+            e.replace_text_in_range(Some(5..5), " ", window, cx);
+            e.replace_and_mark_text_in_range(Some(5..5), "c", Some(1..1), window, cx);
+        });
+    });
+    let (text, marked, caret) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        (
+            e.core
+                .text_of(block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            e.marked.clone(),
+            e.core.sel.head.offset,
+        )
+    });
+    assert_eq!(text, "zzzs c juniper", "the machine range lands: {text:?}");
+    assert_eq!(marked, Some((block, 5..6)), "the mark follows the range");
+    assert_eq!(caret, 6, "the caret sits after the applied letter");
+}
+
+/// Gboard's autocorrect arrives as deleteSurroundingText + commitText; when the two
+/// deliveries coalesce (recorded on the Pixel 7, 15 Dec 2026) the diff against the
+/// uncorrected word lands inside the marked word: "tommorow" -> "tomorrow " diffs to
+/// replacing "morow" with "orrow ". Typing that diff over the whole marked word lost
+/// its first letters ("orrow"); the splice must land at its own range instead.
+#[gpui::test]
+fn a_coalesced_autocorrect_diff_splices_inside_the_marked_word(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nA paragraph.\n");
+    draw(cx, &ws, (1360., 900.));
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = e.core.text_of(block).map_or(0, |t| t.len());
+        (block, end)
+    });
+    let read = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            let e = ed.read(cx);
+            (
+                e.core
+                    .text_of(block)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default(),
+                e.marked.clone(),
+            )
+        })
+    };
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+            e.replace_and_mark_text_in_range(Some(end..end), "tommorow", Some(8..8), window, cx);
+        });
+    });
+    // The coalesced correction: diff inside the marked word, not over it.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_text_in_range(Some(end + 3..end + 8), "orrow ", window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(
+        text, "A paragraph.tomorrow ",
+        "the correction lands whole: {text:?}"
+    );
+    assert_eq!(
+        marked, None,
+        "the correction commits the word: no mark survives for the next letter to replace over"
+    );
+    // The next letter starts a fresh mark at its own range, not over the word.
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.replace_and_mark_text_in_range(Some(end + 9..end + 9), "b", Some(1..1), window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(
+        text, "A paragraph.tomorrow b",
+        "the next letter lands after the word: {text:?}"
+    );
+    assert_eq!(marked, Some((block, end + 9..end + 10)));
+}
+
+/// F4: a replace range that strictly contains the mark replaces its whole
+/// range, not only the mark (review replay: `x word y`, mark on `word`,
+/// replace `0..8` with `NEW` gave `x NEW y`).
+#[gpui::test]
+fn a_range_containing_the_mark_replaces_the_whole_range(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nx \n");
+    draw(cx, &ws, (1360., 900.));
+    let block = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        e.core.units().last().expect("the body").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, 2));
+            e.changed(window, cx);
+            e.replace_and_mark_text_in_range(Some(2..2), "word", Some(4..4), window, cx);
+            e.replace_text_in_range(Some(0..6), "NEW", window, cx);
+        });
+    });
+    let text = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.read(cx)
+            .core
+            .text_of(block)
+            .map(|t| t.text.clone())
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        text, "NEW",
+        "the whole containing range is replaced: {text:?}"
+    );
+}
+
+/// F5: a disjoint plain replace leaves the composition mark in place
+/// (shifted when the edit lands before it); the underline survives until a
+/// composing delivery re-marks or ends it.
+#[gpui::test]
+fn a_disjoint_replace_keeps_the_mark(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nx\n");
+    draw(cx, &ws, (1360., 900.));
+    let block = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        e.core.units().last().expect("the body").id
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, 1));
+            e.changed(window, cx);
+            e.replace_and_mark_text_in_range(Some(1..1), "tommorow", Some(8..8), window, cx);
+            e.replace_text_in_range(Some(0..0), "Zz", window, cx);
+        });
+    });
+    let (text, marked) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        (
+            e.core
+                .text_of(block)
+                .map(|t| t.text.clone())
+                .unwrap_or_default(),
+            e.marked.clone(),
+        )
+    });
+    assert_eq!(
+        text, "Zzxtommorow",
+        "the disjoint edit lands at its range: {text:?}"
+    );
+    assert_eq!(
+        marked,
+        Some((block, 3..11)),
+        "the mark shifts with the edit and survives"
+    );
+}
+
+/// The same autocorrect as two deliveries (the usual case): deleteSurroundingText
+/// removes the marked word, commitText inserts the correction. Recorded companion
+/// to the coalesced diff above (Pixel 7, 15 Dec 2026).
+#[gpui::test]
+fn a_delete_then_commit_autocorrect_lands_whole(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    use gpui::EntityInputHandler as _;
+    // The trailing space is load-bearing (the word follows it); markdown trims
+    // it at a paragraph end, so the fixture carries a letter after the caret.
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nwe will x\n");
+    draw(cx, &ws, (1360., 900.));
+    let (block, end) = ws.read_with(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let e = ed.read(cx);
+        let block = e.core.units().last().expect("the body").id;
+        let end = 8; // byte offset just after "we will "
+        (block, end)
+    });
+    let read = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let ed = w.editor.clone().expect("the note is open");
+            let e = ed.read(cx);
+            (
+                e.core
+                    .text_of(block)
+                    .map(|t| t.text.clone())
+                    .unwrap_or_default(),
+                e.marked.clone(),
+            )
+        })
+    };
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            e.changed(window, cx);
+            // Commit-per-letter "recieve", inferred as a whole-word mark.
+            e.replace_and_mark_text_in_range(Some(end..end), "recieve", Some(7..7), window, cx);
+        });
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            // deleteSurroundingText(7, 0), then commitText("receive ").
+            e.replace_text_in_range(Some(end..end + 7), "", window, cx);
+            e.replace_text_in_range(Some(end..end), "receive ", window, cx);
+        });
+    });
+    let (text, marked) = read(cx);
+    assert_eq!(
+        text, "we will receive x",
+        "both deliveries land whole: {text:?}"
+    );
+    assert_eq!(marked, None, "the committed correction is not marked");
+}
+
 /// An InputConnection reset with the keyboard up reported the body paragraph's 281 UTF-16
 /// units while the caret was in a 13-unit heading. The old clamp turned that into a full-block
 /// delete; a range the editor never reported must leave both text and caret alone.
@@ -2571,4 +2983,126 @@ async fn split_seam_survives_sibling_window_sync(cx: &mut TestAppContext) {
         );
     })
     .expect("merged in the sibling window");
+}
+
+/// Round-3 review: a busy pause's recovery copy must not survive a later
+/// normal save. Pause busy, come back, type more (the autosave timer
+/// replaces the landed waiter), save: no copy is left to resurrect as a
+/// second note at the next open.
+#[gpui::test]
+fn busy_pause_then_return_type_and_save_leaves_no_recovery_copy(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_ccc_unsaved(&ws, cx);
+    let guard = ws.update_in(cx, |w, window, cx| {
+        let guard = w
+            .store
+            .begin_file_task()
+            .expect("no file task is running yet");
+        w.flush_on_window_inactive(window, cx);
+        assert!(w.unsaved, "pause did not settle while busy");
+        guard
+    });
+    assert_eq!(
+        recovery_files_with("CCC").len(),
+        1,
+        "one recovery copy at the busy pause"
+    );
+    drop(guard);
+    // Return and type (no executor pump in between: the landed waiter
+    // never runs), then save explicitly.
+    type_ccc_unsaved(&ws, cx);
+    ws.update_in(cx, |w, _window, cx| {
+        assert!(w.flush(cx), "the save after returning");
+    });
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the normal save discarded the pause copy (one note at reopen)"
+    );
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCCCCC"), "{saved}");
+}
+
+/// Round-3 review: two busy pauses on the same note leave one copy,
+/// replaced not added; the landed flush then discards it.
+#[gpui::test]
+fn two_busy_pauses_leave_one_recovery_copy(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    let path = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        w.store.file_path(&id).expect("a file")
+    });
+    type_ccc_unsaved(&ws, cx);
+    let guard = ws.update_in(cx, |w, window, cx| {
+        let guard = w
+            .store
+            .begin_file_task()
+            .expect("no file task is running yet");
+        w.flush_on_window_inactive(window, cx);
+        w.flush_on_window_inactive(window, cx);
+        guard
+    });
+    assert_eq!(
+        recovery_files_with("CCC").len(),
+        1,
+        "one copy per note at a time, replaced not added"
+    );
+    drop(guard);
+    cx.run_until_parked();
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the landed save discarded the copy"
+    );
+    let saved = std::fs::read_to_string(&path).expect("read");
+    assert!(saved.contains("CCC"), "{saved}");
+}
+
+/// Round-3 review: pause busy on note A, switch to B and back in between;
+/// the switch save of A discards A's pause copy, so reopening later
+/// brings back one note A, not A plus a copy.
+#[gpui::test]
+fn busy_pause_copy_is_discarded_when_switching_notes_saves(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_two_notes(cx);
+    draw(cx, &ws, (1360., 900.));
+    let (id_a, id_b, path_a) = ws.read_with(cx, |w, _| {
+        let find = |title: &str| {
+            w.entries
+                .iter()
+                .find(|e| e.title == title)
+                .map(|e| e.id.clone())
+                .expect("a note")
+        };
+        let a = find("Parking");
+        let p = w.store.file_path(&a).expect("a file");
+        (a, find("Newsletter"), p)
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    type_ccc_unsaved(&ws, cx);
+    let guard = ws.update_in(cx, |w, window, cx| {
+        let guard = w
+            .store
+            .begin_file_task()
+            .expect("no file task is running yet");
+        w.flush_on_window_inactive(window, cx);
+        guard
+    });
+    assert_eq!(
+        recovery_files_with("CCC").len(),
+        1,
+        "copy at the busy pause"
+    );
+    drop(guard);
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    assert!(
+        recovery_files_with("CCC").is_empty(),
+        "the switch save of A discarded its pause copy"
+    );
+    let saved = std::fs::read_to_string(&path_a).expect("read");
+    assert!(saved.contains("CCC"), "{saved}");
 }

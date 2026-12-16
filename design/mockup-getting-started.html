@@ -22,6 +22,7 @@
   --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34); --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
   --k-assume:oklch(66% 0.15 62); --k-assume-tint:oklch(94.5% 0.04 72); --k-assume-ink:oklch(41% 0.10 58);
   --k-counter:oklch(56% 0.14 240);
+  --k-contra:oklch(54% 0.18 330); --k-contra-tint:oklch(95% 0.03 330); --k-contra-ink:oklch(41% 0.13 330);
 }
 [data-theme="dark"]{
   --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
@@ -33,6 +34,7 @@
   --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7); --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
   --k-assume:oklch(78% 0.13 68); --k-assume-tint:oklch(28% 0.045 68); --k-assume-ink:oklch(87% 0.09 72);
   --k-counter:oklch(74% 0.12 240);
+  --k-contra:oklch(74% 0.13 330); --k-contra-tint:oklch(26% 0.05 330); --k-contra-ink:oklch(88% 0.08 330);
 }
 :root{
   --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
@@ -141,7 +143,17 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .btn-outline{border-color:var(--rule-2);color:var(--ink);background:var(--raised)}
 .btn-ghost{color:var(--ink-3)}
 .btn-ghost:hover{color:var(--ink);background:var(--paper-3)}
-.btn-pear{background:var(--hl);color:var(--hl-ink);border-color:var(--hl-edge)}
+.btn-pear{background:var(--hl);color:var(--hl-ink);border-color:var(--hl-edge);font-family:var(--font-ui)}
+.wide-card .thumb .tname{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#v1d-s5 .airows{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.filesample{border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper-2);padding:var(--s3) var(--s2);margin-top:var(--s5)}
+.filesample .fs-head{display:flex;align-items:center;gap:var(--s2);font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);padding:2px 8px 6px}
+.filesample li{font-family:var(--font-mono);font-size:12.5px;color:var(--ink-2);padding:6px 8px;border-radius:var(--r-sm)}
+.filesample li.on{background:var(--paper-3);color:var(--ink);font-weight:600}
+.gs-legend span[hidden]{display:none}
+.link-picker .pickrow{display:flex;align-items:center;gap:var(--s2);width:100%;padding:7px 8px;border-radius:var(--r-sm);font-size:13.5px;min-height:36px;color:var(--ink-2)}
+.btn:active{transform:translateY(1px)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
 .seg{display:inline-flex;background:var(--paper-3);border-radius:var(--r-md);padding:3px;gap:2px;flex-wrap:wrap}
 .seg button{padding:6px 12px;border-radius:8px;font-size:13px;font-weight:600;color:var(--ink-2);min-height:32px}
 .seg button.on{background:var(--raised);color:var(--ink);box-shadow:var(--shadow-note);border:1px solid var(--rule-2)}
@@ -272,6 +284,101 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 @keyframes gnode-settle{from{opacity:0;transform:translateY(4px) scale(.9)}to{opacity:1;transform:none}}
 @keyframes gedge-in{from{opacity:0}to{opacity:1}}
 
+/* ---------- screens 4 and 5, two ways (owner, 15 Dec 2026) ---------- */
+/* Hallmark component check (universal subset, component scope): pre-emit P5 H4 E4 S5 R4 V5.
+ * Whole-flow redraw (15 Dec): version 1 (Meet Delu last) and version 2 (It asks, Add AI) as wide
+ * strips; same your AI pill beside Check me where a sample stands alone. Tokens only (--k-contra).
+ * States: @ chip and picker rows have default, hover, focus-visible, active; .btn gained active/disabled;
+ * switch and seg keep shipped states. Contrast: ink and ink-2 on paper, paper-2, paper-3 and contra tint
+ * all clear by lightness gap (DESIGN tokens). Reduced motion: direct line has no transition under reduce.
+ * Known board exceptions, pre-existing and by purpose: product window and phone frames are the product
+ * being drawn, and group panels sit inside the screen card as shipped hierarchy. No fabricated metrics.
+ */
+.aisign{display:inline-flex;align-items:center;gap:4px;font-family:var(--font-mono);font-size:10.5px;line-height:1;padding:3px 7px;border-radius:var(--r-pill);background:var(--paper-3);border:1px solid var(--rule);color:var(--ink-2);white-space:nowrap}
+.aisign svg{width:11px;height:11px;flex:none}
+.mnote .kindrow{display:flex;align-items:center;gap:var(--s2)}
+.mnote .kindrow .aisign{margin-left:auto}
+.gs4-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s4);align-items:start;margin-top:var(--s5)}
+.link-demo{display:flex;gap:var(--s4);align-items:flex-start;border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper);padding:var(--s4);font-family:var(--font-prose);font-size:16.5px;line-height:1.55;color:var(--ink);margin-top:var(--s5)}
+.link-demo p{margin:0}
+.link-demo .link-picker{margin-top:0;flex:0 0 232px}
+.link-demo p{flex:1 1 auto;min-width:0}
+.phone .link-demo{flex-direction:column}
+.phone .link-demo .link-picker{margin-top:var(--s3);width:100%;flex:none}
+.link-at{display:inline-grid;place-items:center;min-width:28px;min-height:28px;padding:2px 8px;border-radius:var(--r-sm);border:1px solid var(--rule-2);background:var(--paper-3);font-family:var(--font-mono);font-size:13px;font-weight:600;color:var(--ink);vertical-align:baseline}
+.link-at:hover{background:var(--raised)}
+.link-at:active{transform:translateY(1px)}
+.link-at:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.link-chip{display:inline-block;padding:1px 7px;border-radius:var(--r-sm);background:var(--paper-3);border:1px solid var(--rule);font-size:15px}
+.link-picker{margin-top:var(--s3);border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--raised);box-shadow:var(--shadow-note);padding:6px;display:none;max-width:272px;font-family:var(--font-ui)}
+.link-picker.show{display:block}
+.link-picker .ph2{font-size:12px;font-weight:650;color:var(--ink-3);padding:5px 8px 3px}
+.link-picker button{display:flex;align-items:center;gap:var(--s2);width:100%;text-align:left;padding:7px 8px;border-radius:var(--r-sm);font-size:13.5px;min-height:36px;border:0;background:none;font:inherit;color:inherit;cursor:pointer}
+.link-picker button:hover{background:var(--paper-3)}
+.link-picker button.on{background:var(--paper-3);font-weight:650}
+.link-picker button:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+.link-picker .hint2{margin-left:auto;font-family:var(--font-mono);font-size:10.5px;color:var(--ink-3)}
+.gs-directline{opacity:0;transition:opacity 240ms var(--ease-out)}
+.gs-directline.drawn{opacity:1}
+.tagpair{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);margin-top:var(--s3);font-size:13px;color:var(--ink-2)}
+.tagpair .linkline-sw{display:inline-block;width:22px;height:1.5px;background:var(--ink-3);flex:none}
+.gs-switchrow.below{border-top:1px solid var(--rule);padding-top:var(--s4)}
+.steps3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s3);margin-top:var(--s5)}
+.steppanel{border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper);padding:var(--s3);min-height:148px}
+.steppanel .sn{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);display:block;margin-bottom:var(--s2)}
+.steppanel .ssent{font-family:var(--font-prose);font-size:15.5px;line-height:1.5}
+.steppanel .link-picker{display:block;max-width:none;margin-top:0;box-shadow:none;border:0;padding:0;background:none}
+.steppanel svg{width:100%;height:auto;display:block}
+.steppanel .slab{font-family:var(--font-ui);font-weight:600;font-size:16px;fill:var(--ink)}
+.steppanel .link-picker .hint2{display:none}
+.phone .gs-foot{gap:6px;flex-wrap:nowrap}
+.phone .gs-foot .btn{padding:7px 10px}
+.ai-groups{margin-top:var(--s5);display:grid;gap:var(--s4)}
+.ai-ghead{display:flex;align-items:center;gap:var(--s2);font-size:13.5px;font-weight:650;flex-wrap:wrap}
+.ai-ghead .aisign{margin-left:auto}
+.ai-ledger{border-top:1px solid var(--rule)}
+.ai-ledger li{display:flex;align-items:center;gap:var(--s3);padding:8px 2px;border-bottom:1px solid var(--rule);font-size:14px;min-height:36px}
+.ai-ledger .sample{margin-left:auto;display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-2);flex-wrap:wrap;justify-content:flex-end}
+.ai-ledger .sample .u-assume{font-size:13px}
+.ai-skipnote{font-size:13px;color:var(--ink-2)}
+.ai-skipnote strong{color:var(--ink);font-weight:650}
+.ai-panels{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s4);margin-top:var(--s5)}
+.ai-panel{display:flex;flex-direction:column;border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper);padding:var(--s4)}
+.ai-panel .pfoot{margin-top:auto}
+.ai-panel .pcap{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-3);margin-top:6px}
+.gs-graph .gtag{font-family:var(--font-mono);font-size:11.5px;fill:var(--ink-3)}
+.gs-legend span.gs-same[hidden]{display:none}
+.gs-legend .sw.dash{height:0;background:none;border-top:1.5px dashed var(--ink-3)}
+.ai-panel.ai{background:var(--paper-2)}
+.ai-panel .ai-ghead{margin-bottom:var(--s3)}
+.ai-panel p{font-size:14px;line-height:1.5;color:var(--ink-2)}
+.ai-panel .psent{font-family:var(--font-prose);font-size:16px;line-height:1.55;color:var(--ink);margin:0 0 var(--s3)}
+.ai-panel .prow{display:flex;flex-wrap:wrap;gap:var(--s2);align-items:center;margin-top:var(--s3)}
+.ai-panel .pfoot{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s4);padding-top:var(--s3);border-top:1px solid var(--rule);font-size:13px;font-weight:600}
+.ai-panel .pfoot svg{width:15px;height:15px;flex:none}
+.relsample{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:650;padding:4px 9px;border-radius:var(--r-pill);border:1px solid var(--rule-2);background:var(--raised);color:var(--ink-2);white-space:nowrap}
+.relsample.contra{color:var(--k-contra-ink);background:var(--k-contra-tint);border-color:var(--k-contra)}
+.relsample .ne{font-weight:750}
+.ans-pair{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s6);align-items:start}
+.wide-strip{display:flex;gap:var(--s3);align-items:flex-start;position:relative;left:50%;transform:translateX(-50%);width:max-content}
+.wide-card{width:400px;flex:none}
+.wide-card .gs-mini{margin-top:0}
+.ans-pair .gs-mini{margin-top:0}
+.ans-note{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-top:var(--s2)}
+.gs-mini .link-demo{font-size:15px;padding:var(--s3)}
+.gs-mini .ai-ledger li{font-size:13px;padding:6px 2px}
+.gs-mini .ai-panel{padding:var(--s3)}
+.phone .gs4-grid,.phone .ai-panels{grid-template-columns:minmax(0,1fr)}
+.phone .steps3{grid-template-columns:minmax(0,1fr)}
+.phone .steppanel{min-height:0}
+.phone .link-picker button{min-height:48px}
+@media (max-width:900px){
+  .gs4-grid,.ai-panels,.ans-pair{grid-template-columns:minmax(0,1fr)}
+}
+@media (prefers-reduced-motion:reduce){
+  .gs-directline{transition:none}
+}
+
 /* ---------- static strips ---------- */
 .grid4{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s6)}
 .grid4>div{display:flex;flex-direction:column}
@@ -343,7 +450,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <header class="board-head">
     <div>
       <h1 class="wordmark">Getting<br><mark>started</mark></h1>
-      <p class="lede">Six screens: what Delupad does, how writing works, how the questions work, your notes as a Graph, how to connect AI, and how it looks. Every control works.</p>
+      <p class="lede">Six screens: what Delupad does, how writing works, how the questions work, your notes as a Graph, how to connect AI, and how it looks. Every control works. The flow here uses the chosen mix: screen 4 from answer A, screen 5 panels from answer B.</p>
       <div class="board-tools">
         <div class="seg" role="group" aria-label="Board theme">
           <button type="button" data-board-theme="light" class="on">Light</button>
@@ -354,7 +461,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     </div>
     <ul class="head-side">
       <li><span>Screens kept</span><strong>6</strong></li>
-      <li><span>Instructional copy</span><strong>84 words</strong></li>
+      <li><span>Word rule, spec §3</span><strong>title ≤6 words · two lines max</strong></li>
       <li><span>AI calls</span><strong>0</strong></li>
       <li><span>Appearance groups</span><strong>Look · Page · Text size · Dim other paragraphs</strong></li>
     </ul>
@@ -413,7 +520,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <p class="folder-line">Your notes will be saved in <span class="mono" id="demoFolderPath">Documents/Delupad/notes</span></p>
                 <button type="button" class="btn btn-outline folder-btn" id="demoPlaceBtn">Choose another place…</button>
                 <button type="button" class="btn btn-outline folder-btn" id="demoFolderBtn">Use a folder I already have…</button>
-                <p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p>
+                <p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p>
                 <p class="folder-note" id="demoFolderNote" hidden>No Markdown notes in this folder yet. You can keep this folder, or pick again.</p>
                 <div class="try-row" id="demoFolderActs" hidden>
                   <button type="button" class="btn btn-primary" id="demoFolderKeep">Keep this folder</button>
@@ -442,9 +549,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                   <li><span class="tile">•</span> Bulleted list</li>
                   <li><span class="tile">☐</span> To-do</li>
                 </ul>
+                <p id="demoLink" hidden>See <span class="link-chip">Rent control</span> for the other side.</p>
                 <div class="try-row">
                   <button type="button" class="try-chip" data-demo="heading" aria-pressed="false"># heading</button>
                   <button type="button" class="try-chip" data-demo="menu" aria-pressed="false">/ add more</button>
+                  <button type="button" class="try-chip" data-demo="link" aria-pressed="false">@ link to a note</button>
                 </div>
                 <p class="filechip"><span class="chip-mono">first-note.md</span></p>
               </div>
@@ -463,8 +572,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
               <div class="margin-demo">
                 <div class="mini-page">
-                  <p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p>
-                  <div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span></div>
+                  <p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p>
+                  <div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div>
                 </div>
                 <div class="mnote" id="heroNote">
                   <p class="kind">Unstated assumption</p>
@@ -489,38 +598,40 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <div class="gstep" data-step="4">
               <p class="gs-eyebrow">4 of 6</p>
               <h3 class="gs-title">Your notes, connected</h3>
-              <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
-              <p class="gs-line">Open it from the sidebar's Graph row, or <span class="chip-mono">⇧⌘G</span>.</p>
+              <p class="gs-line">Link notes yourself. No AI needed.</p>
+              <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
+                <div class="link-demo">
+                  <p>These rules shape who can live here, as <button type="button" class="link-at" id="heroAt" aria-expanded="false" aria-haspopup="true" aria-label="Link to a note">@</button><span id="heroAtChip" hidden> <span class="link-chip" id="heroAtChipText">Rent control</span></span> shows.</p>
+                  <div class="link-picker" id="heroPicker">
+                    <p class="ph2">Link to a note</p>
+                    <button type="button" data-pick="Rent control"><span>Rent control</span><span class="hint2">@ or [[</span></button>
+                    <div class="pickrow"><span>City budget</span></div>
+                  </div>
+                </div>
               <div class="gs-graph" aria-hidden="true">
-                <svg viewBox="0 0 640 262">
-                  <line class="gedge" style="--gi:2" x1="272" y1="131" x2="480" y2="66" stroke="var(--ink-3)" stroke-width="1.5"/>
-                  <line class="gedge" style="--gi:3" x1="200" y1="202" x2="480" y2="196" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
-                  <line class="gedge" style="--gi:3" x1="200" y1="131" x2="480" y2="196" stroke="var(--rule-2)" stroke-width="1"/>
-                  <g class="gs-same" hidden>
-                    <line x1="200" y1="131" x2="480" y2="66" stroke="var(--rule-3)" stroke-width="1" stroke-dasharray="2 3"/>
-                    <line x1="200" y1="131" x2="480" y2="196" stroke="var(--ink-3)" stroke-width="1"/>
-                  </g>
-                  <circle class="gnode" style="--gi:1" cx="200" cy="60" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                  <circle class="gnode" style="--gi:2" cx="272" cy="131" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:3" cx="200" cy="202" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:4" cx="128" cy="131" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:0" cx="200" cy="131" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                  <circle class="gnode" style="--gi:2" cx="480" cy="66" r="7" fill="var(--ink-3)"/>
-                  <circle class="gnode" style="--gi:3" cx="480" cy="196" r="7" fill="var(--ink-3)"/>
-                  <text class="gil-sel halo" x="200" y="44" text-anchor="middle">The bill arrives…</text>
-                  <text class="gnl halo" x="200" y="179" text-anchor="middle">Parking and the bill</text>
-                  <text class="gnl halo" x="480" y="50" text-anchor="middle">Rent control</text>
-                  <text class="gnl2 halo" x="480" y="222" text-anchor="middle">City budget</text>
+                <svg viewBox="0 0 640 240">
+                  <path class="gs-same" hidden d="M168 104 Q330 34 472 54" fill="none" stroke="var(--rule-3)" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round"/>
+                  <line x1="163" y1="128" x2="478" y2="186" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
+                  <line class="gs-directline" id="heroDirect" x1="166" y1="112" x2="476" y2="66" stroke="var(--ink)" stroke-width="2"/>
+                  <circle cx="150" cy="120" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="490" cy="60" r="7" fill="var(--ink-3)"/>
+                  <circle cx="490" cy="190" r="7" fill="var(--ink-3)"/>
+                  <text class="gnl halo" x="490" y="44" text-anchor="middle">Rent control</text>
+                  <text class="gnl halo" x="150" y="156" text-anchor="middle">Parking and the bill</text>
+                  <text class="gtag halo" x="150" y="176" text-anchor="middle">#housing</text>
+                  <text class="gtag halo" x="490" y="172" text-anchor="middle">#housing</text>
+                  <text class="gnl2 halo" x="490" y="216" text-anchor="middle">City budget</text>
                 </svg>
               </div>
-              <div class="gs-legend" hidden>
-                <span><i class="sw dot"></i>about the same topic</span>
-                <span><i class="sw"></i>asks the same question</span>
+              <div class="gs-legend">
+                <span id="heroLegendLink" hidden><i class="sw"></i>linked by hand</span>
+                <span><i class="sw dot"></i>shared tag</span>
+                <span class="gs-same" hidden><i class="sw dash"></i>similar notes</span>
               </div>
-              <div class="gs-switchrow">
+              <div class="gs-switchrow below">
                 <button type="button" class="switch" id="similarSwitch" role="switch" aria-checked="false" aria-label="Find notes about the same thing"></button>
                 <span class="gs-switchlabel">Find notes about the same thing</span>
-                <span class="gs-switchfact" id="similarFact">30 MB, once. Runs on this device.</span>
+                <span class="gs-switchfact" id="similarFact">30 MB, once. Runs on this device. No key needed.</span>
               </div>
               <div class="gs-foot">
                 <span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span>
@@ -535,6 +646,23 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <p class="gs-eyebrow">5 of 6</p>
               <h3 class="gs-title">Add AI</h3>
               <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+              <div class="ai-panels">
+                <div class="ai-panel">
+                  <p class="ai-ghead">Without AI</p>
+                  <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
+                  <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
+                  <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
+                  <p class="pcap">similar notes, on this device</p>
+                  <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
+                </div>
+                <div class="ai-panel ai">
+                  <p class="ai-ghead">With your AI</p>
+                  <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
+                  <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
+                  <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
+                  <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
+                </div>
+              </div>
               <div class="airows">
                 <div class="airow" data-airow>
                   <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
@@ -708,11 +836,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <div class="mp-screen" data-mp="3">
               <p class="gs-eyebrow">3 of 6</p><h3 class="gs-title">It asks, you answer</h3>
               <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
-              <div class="mp-sample"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p><p>Who carries the cost? — Delu, in the margin, underlining only.</p></div>
+              <div class="mp-sample"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><p>Who carries the cost? — Delu, underlining only. <span class="aisign">your AI</span></p></div>
             </div>
             <div class="mp-screen" data-mp="4">
               <p class="gs-eyebrow">4 of 6</p><h3 class="gs-title">Your notes, connected</h3>
-              <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
+              <p class="gs-line">Link notes yourself. No AI needed.</p>
               <svg class="mp-discs" viewBox="0 0 640 200" width="100%" height="200" aria-hidden="true">
                 <circle class="d" cx="200" cy="100" r="22" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
                 <circle class="d" cx="320" cy="40" r="16" fill="var(--paper)" stroke="var(--ink-3)" stroke-width="1.5" style="animation-delay:45ms"/>
@@ -726,11 +854,11 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <div class="mp-screen" data-mp="5">
               <p class="gs-eyebrow">5 of 6</p><h3 class="gs-title">Add AI</h3>
               <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
-              <div class="mp-row">ChatGPT <span>Continue with ChatGPT</span></div>
-              <div class="mp-row">OpenAI <span>API key</span></div>
-              <div class="mp-row">Anthropic <span>API key</span></div>
-              <div class="mp-row">OpenCode Zen <span>API key</span></div>
-              <div class="mp-row">OpenCode Go <span>API key</span></div>
+              <div class="mp-row">ChatGPT <span>Sign in</span></div>
+              <div class="mp-row">OpenAI <span>Paste a key</span></div>
+              <div class="mp-row">Anthropic <span>Paste a key</span></div>
+              <div class="mp-row">OpenCode Zen <span>Paste a key</span></div>
+              <div class="mp-row">OpenCode Go <span>Paste a key</span></div>
             </div>
             <div class="mp-screen" data-mp="6">
               <p class="gs-eyebrow">6 of 6</p><h3 class="gs-title">How it looks</h3>
@@ -770,7 +898,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
-            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
+            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
@@ -792,6 +920,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <li><span class="tile">H1</span> Heading</li>
                 <li><span class="tile">☐</span> To-do</li>
               </ul>
+              <p>See <span class="link-chip">Rent control</span> for the other side.</p>
               <p class="filechip"><span class="chip-mono">first-note.md</span></p>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -808,7 +937,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">It asks, you answer</h3>
             <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
             <div class="margin-demo" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
-              <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p></div>
+              <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div></div>
               <div class="mnote">
                 <p class="kind">Unstated assumption</p>
                 <p class="q">Who carries the cost?</p>
@@ -825,39 +954,43 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="figcap"><h3>4 · Your notes, connected</h3><span>desktop</span></div>
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
-          <div class="gs-mini">
+          <div class="gs-mini" id="stripA-d4">
             <p class="gs-eyebrow">4 of 6</p>
             <h3 class="gs-title">Your notes, connected</h3>
-            <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
-            <p class="gs-line">Open it from the sidebar's Graph row, or <span class="chip-mono">⇧⌘G</span>.</p>
+            <p class="gs-line">Link notes yourself. No AI needed.</p>
+            <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
+              <div class="link-demo">
+                <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
+                <div class="link-picker show">
+                  <p class="ph2">Link to a note</p>
+                  <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
+                  <button type="button" tabindex="-1"><span>City budget</span></button>
+                </div>
+              </div>
             <div class="gs-graph">
-              <svg viewBox="0 0 640 262">
-                <line x1="272" y1="131" x2="480" y2="66" stroke="var(--ink-3)" stroke-width="1.5"/>
-                <line x1="200" y1="202" x2="480" y2="196" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
-                <line x1="200" y1="131" x2="480" y2="196" stroke="var(--rule-2)" stroke-width="1"/>
-                <line x1="200" y1="131" x2="480" y2="66" stroke="var(--rule-3)" stroke-width="1" stroke-dasharray="2 3"/>
-                <line x1="200" y1="131" x2="480" y2="196" stroke="var(--ink-3)" stroke-width="1"/>
-                <circle cx="200" cy="60" r="5" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="272" cy="131" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="200" cy="202" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="128" cy="131" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="200" cy="131" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="480" cy="66" r="7" fill="var(--ink-3)"/>
-                <circle cx="480" cy="196" r="7" fill="var(--ink-3)"/>
-                <text class="gil-sel halo" x="200" y="44" text-anchor="middle">The bill arrives…</text>
-                <text class="gnl halo" x="200" y="179" text-anchor="middle">Parking and the bill</text>
-                <text class="gnl halo" x="480" y="50" text-anchor="middle">Rent control</text>
-                <text class="gnl2 halo" x="480" y="222" text-anchor="middle">City budget</text>
+              <svg viewBox="0 0 640 240">
+                <path d="M168 104 Q330 34 472 54" fill="none" stroke="var(--rule-3)" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round"/>
+                <line x1="163" y1="128" x2="478" y2="186" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
+                <line class="gs-directline drawn" x1="166" y1="112" x2="476" y2="66" stroke="var(--ink)" stroke-width="2"/>
+                <circle cx="150" cy="120" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="490" cy="60" r="7" fill="var(--ink-3)"/>
+                <circle cx="490" cy="190" r="7" fill="var(--ink-3)"/>
+                <text class="gnl halo" x="490" y="44" text-anchor="middle">Rent control</text>
+                <text class="gnl halo" x="150" y="156" text-anchor="middle">Parking and the bill</text>
+                <text class="gtag halo" x="150" y="176" text-anchor="middle">#housing</text>
+                <text class="gtag halo" x="490" y="172" text-anchor="middle">#housing</text>
+                <text class="gnl2 halo" x="490" y="216" text-anchor="middle">City budget</text>
               </svg>
             </div>
             <div class="gs-legend">
-              <span><i class="sw dot"></i>about the same topic</span>
-              <span><i class="sw"></i>asks the same question</span>
+              <span><i class="sw"></i>linked by hand</span>
+              <span><i class="sw dot"></i>shared tag</span>
+              <span><i class="sw dash"></i>similar notes</span>
             </div>
-            <div class="gs-switchrow">
+            <div class="gs-switchrow below">
               <span class="switch on"></span>
               <span class="gs-switchlabel">Find notes about the same thing</span>
-              <span class="gs-switchfact">On this device.</span>
+              <span class="gs-switchfact">On this device. No key needed.</span>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
@@ -868,26 +1001,43 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="figcap"><h3>5 · Add AI</h3><span>desktop</span></div>
         <div class="mini-stage" aria-hidden="true">
           <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
-          <div class="gs-mini">
+          <div class="gs-mini" id="stripA-d5">
             <p class="gs-eyebrow">5 of 6</p>
             <h3 class="gs-title">Add AI</h3>
             <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+            <div class="ai-panels">
+              <div class="ai-panel">
+                <p class="ai-ghead">Without AI</p>
+                <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
+                <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
+                <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
+                <p class="pcap">similar notes, on this device</p>
+                <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
+              </div>
+              <div class="ai-panel ai">
+                <p class="ai-ghead">With your AI</p>
+                <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
+                <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
+                <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
+                <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
+              </div>
+            </div>
             <div class="airows">
               <div class="airow">
-                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div>
               </div>
               <div class="airow on">
-                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div>
                 <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -952,7 +1102,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <h3 class="gs-title">Getting started</h3>
             <p class="gs-line">You write. Delupad asks questions.</p>
             <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
-            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates the notes folder when you continue. Or pick a folder that already holds your Markdown (.md) notes; it opens where it is and nothing is copied.</p></div>
+            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
             <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
           </div>
         </div>
@@ -969,6 +1119,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <div class="mini-page">
               <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
               <p>Type here. The page keeps up</p>
+              <p>See <span class="link-chip">Rent control</span> for the other side.</p>
               <p class="filechip"><span class="chip-mono">first-note.md</span></p>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -984,7 +1135,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
           <div class="gs-mini">
             <h3 class="gs-title">It asks, you answer</h3>
             <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
-          <div class="mini-page"><p>Scrap the mandates and <span class="hl-mark">builders will supply enough homes</span>; <span class="u-assume">if demand alone carries the cost</span>.</p></div>
+          <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div></div>
             <div class="mnote">
               <p class="kind">Unstated assumption</p>
               <p class="q">Who carries the cost?</p>
@@ -1001,32 +1152,35 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
           <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini">
+          <div class="gs-mini" id="stripA-p4">
             <h3 class="gs-title">Your notes, connected</h3>
-            <p class="gs-line">Your notes and their ideas, drawn in your own words.</p>
-            <p class="gs-line">Tap Graph in your library to open it.</p>
+            <p class="gs-line">Link notes yourself. No AI needed.</p>
+            <p class="gs-line">Tap Graph in your library.</p>
+            <div class="link-demo">
+              <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
+            </div>
             <div class="gs-graph">
-              <svg viewBox="0 0 340 195">
-                <line x1="140" y1="105" x2="268" y2="40" stroke="var(--ink-3)" stroke-width="1.5"/>
-                <line x1="40" y1="170" x2="268" y2="160" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
-                <line x1="90" y1="105" x2="268" y2="160" stroke="var(--rule-2)" stroke-width="1"/>
-                <circle cx="90" cy="50" r="4.4" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="140" cy="105" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="40" cy="170" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="30" cy="105" r="4.4" fill="var(--paper)" stroke="var(--ink-3)"/>
-                <circle cx="90" cy="105" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="268" cy="40" r="6" fill="var(--ink-3)"/>
-                <circle cx="268" cy="160" r="6" fill="var(--ink-3)"/>
-                <text class="gil-sel halo" x="90" y="36" text-anchor="middle">The bill arrives…</text>
-                <text class="gnl halo" x="90" y="148" text-anchor="middle">Parking and the bill</text>
-                <text class="gnl halo" x="268" y="26" text-anchor="middle">Rent control</text>
-                <text class="gnl2 halo" x="268" y="186" text-anchor="middle">City budget</text>
+              <svg viewBox="0 0 340 210">
+                <line x1="92" y1="110" x2="256" y2="164" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
+                <line class="gs-directline drawn" x1="94" y1="96" x2="256" y2="50" stroke="var(--ink)" stroke-width="2"/>
+                <circle cx="80" cy="102" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                <circle cx="268" cy="44" r="6" fill="var(--ink-3)"/>
+                <circle cx="268" cy="168" r="6" fill="var(--ink-3)"/>
+                <text class="gnl halo" x="268" y="28" text-anchor="middle">Rent control</text>
+                <text class="gnl halo" x="80" y="136" text-anchor="middle">Parking and the bill</text>
+                <text class="gtag halo" x="80" y="154" text-anchor="middle">#housing</text>
+                <text class="gtag halo" x="268" y="150" text-anchor="middle">#housing</text>
+                <text class="gnl2 halo" x="268" y="192" text-anchor="middle">City budget</text>
               </svg>
             </div>
-            <div class="gs-switchrow">
+            <div class="gs-legend">
+              <span><i class="sw"></i>linked by hand</span>
+              <span><i class="sw dot"></i>shared tag</span>
+            </div>
+            <div class="gs-switchrow below">
               <span class="switch"></span>
               <span class="gs-switchlabel">Find notes about the same thing</span>
-              <span class="gs-switchfact">30 MB, once. Runs on this device.</span>
+              <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
           </div>
@@ -1038,25 +1192,42 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="phone-frame" aria-hidden="true">
           <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
           <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini">
+          <div class="gs-mini" id="stripA-p5">
             <h3 class="gs-title">Add AI</h3>
             <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+            <div class="ai-panels">
+              <div class="ai-panel">
+                <p class="ai-ghead">Without AI</p>
+                <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
+                <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
+                <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
+                <p class="pcap">similar notes, on this device</p>
+                <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
+              </div>
+              <div class="ai-panel ai">
+                <p class="ai-ghead">With your AI</p>
+                <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
+                <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
+                <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
+                <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
+              </div>
+            </div>
             <div class="airows">
               <div class="airow">
-                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div>
               </div>
               <div class="airow on">
-                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div>
                 <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div><span class="btn" style="margin-top:8px">Paste</span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div>
               </div>
               <div class="airow">
-                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Not connected</span></div>
+                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div>
               </div>
             </div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
@@ -1104,14 +1275,582 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     </div>
   </figure>
 
+  <!-- ============ WHOLE FLOW REDRAWN: two versions (owner, 15 Dec) ============ -->
+  <figure class="shot" id="flowRedrawn">
+    <figcaption>
+      <h2>The whole flow, redrawn two ways</h2>
+      <p class="cap">Both versions put everything that works without AI first, in the same four screens. They differ only at the end. Version 1 joins the question sample and the connect rows on one last screen, Meet Delu, and drops the Without AI and With your AI panels: the order now says it, and the panels would repeat the Connect screen. Version 2 keeps It asks, you answer and Add AI as two screens, both at the end. In both, the card fits an 800 px high window with no row open: on desktop the sample and five closed rows fit whole; on a phone the middle scrolls and the footer stays. The last card in each strip is the reopened flow with AI already connected, counting only the screens shown.</p>
+    </figcaption>
+    <div class="figcap"><h3>Version 1 · five screens, Meet Delu last</h3><span>recommended</span></div>
+    <div class="wide-strip" id="v1wide">
+
+      <div class="wide-card"><div class="gs-mini" id="v1d-s1">
+        <p class="gs-eyebrow">1 of 5</p>
+        <h3 class="gs-title">Where your notes live</h3>
+        <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
+        <div class="filesample" aria-hidden="true">
+          <p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p>
+          <ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul>
+        </div>
+        <div class="gs-folder">
+          <p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p>
+          <span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span>
+          <p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
+      </div><p class="ans-note">1 · Where your notes live</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v1d-s2">
+        <p class="gs-eyebrow">2 of 5</p>
+        <h3 class="gs-title">Start typing</h3>
+        <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
+        <div class="mini-page">
+          <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
+          <p>Type here. The page keeps up</p>
+          <ul class="demo-menu show" style="display:block">
+            <li class="on"><span class="tile">T</span> Text</li>
+            <li><span class="tile">H1</span> Heading</li>
+            <li><span class="tile">☐</span> To-do</li>
+          </ul>
+          <p>See <span class="link-chip">Rent control</span> for the other side.</p>
+          <p class="filechip"><span class="chip-mono">first-note.md</span></p>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div><p class="ans-note">2 · Start typing</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v1d-s3">
+        <p class="gs-eyebrow">3 of 5</p>
+        <h3 class="gs-title">Your notes, connected</h3>
+        <p class="gs-line">Link notes yourself. No AI needed.</p>
+        <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
+        <div class="link-demo">
+          <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
+          <div class="link-picker show">
+            <p class="ph2">Link to a note</p>
+            <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
+            <button type="button" tabindex="-1"><span>City budget</span></button>
+          </div>
+        </div>
+        <div class="gs-graph">
+          <svg viewBox="0 0 640 240">
+            <line x1="163" y1="128" x2="478" y2="186" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
+            <line class="gs-directline drawn" x1="166" y1="112" x2="476" y2="66" stroke="var(--ink)" stroke-width="2"/>
+            <circle cx="150" cy="120" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+            <circle cx="490" cy="60" r="7" fill="var(--ink-3)"/>
+            <circle cx="490" cy="190" r="7" fill="var(--ink-3)"/>
+            <text class="gnl halo" x="490" y="44" text-anchor="middle">Rent control</text>
+            <text class="gnl halo" x="150" y="156" text-anchor="middle">Parking and the bill</text>
+            <text class="gtag halo" x="150" y="176" text-anchor="middle">#housing</text>
+            <text class="gtag halo" x="490" y="172" text-anchor="middle">#housing</text>
+            <text class="gnl2 halo" x="490" y="216" text-anchor="middle">City budget</text>
+          </svg>
+        </div>
+        <div class="gs-legend">
+          <span><i class="sw"></i>linked by hand</span>
+          <span><i class="sw dot"></i>shared tag</span>
+        </div>
+        <div class="gs-switchrow below">
+          <span class="switch"></span>
+          <span class="gs-switchlabel">Find notes about the same thing</span>
+          <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div><p class="ans-note">3 · Connect your notes yourself</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v1d-s4">
+        <p class="gs-eyebrow">4 of 5</p>
+        <h3 class="gs-title">How it looks</h3>
+        <p class="gs-line">Change any of these later in Settings.</p>
+        <div class="appr">
+          <div class="appr-groups" style="gap:var(--s4)">
+            <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
+            <div class="group"><span class="glabel">Page</span>
+              <div class="thumbs">
+                <span class="thumb on"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></span>
+                <span class="thumb"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></span>
+                <span class="thumb"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></span>
+                <span class="thumb"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></span>
+              </div>
+            </div>
+            <div class="group"><span class="glabel">Text size</span><div class="seg"><button type="button" tabindex="-1">Small</button><button type="button" class="on" tabindex="-1">Default</button><button type="button" tabindex="-1">Large</button></div></div>
+            <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
+          </div>
+          <div>
+            <div class="ppage fog-on" data-page="delu">
+              <h4>Notes on the rebuild</h4>
+              <p>The river path turns toward the water before the bridge.</p>
+              <p class="cur">This paragraph stays clear. The others fade.</p>
+              <p>The mill reopened in spring, smaller than remembered.</p>
+            </div>
+            <p class="ppage-cap">document theme Delu · text size default · dim other paragraphs on</p>
+          </div>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div><p class="ans-note">4 · How it looks</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v1d-s5">
+        <p class="gs-eyebrow">5 of 5</p>
+        <h3 class="gs-title">Meet Delu</h3>
+        <p class="gs-line">Delu asks questions about your writing. It never writes for you.</p><p class="gs-line">This part needs your AI. Everything so far works without it.</p>
+        <div class="margin-demo">
+          <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span></div></div>
+          <div class="mnote">
+            <p class="kind">Unstated assumption</p>
+            <p class="q">Who carries the cost?</p>
+            <p class="body">This holds only if the developer carries the whole cost.</p>
+            <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
+          </div>
+        </div>
+        <div class="airows">
+          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+      </div><p class="ans-note">5 · Meet Delu, the only AI screen</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v1d-conn">
+        <p class="gs-eyebrow">4 of 4</p>
+        <h3 class="gs-title">Meet Delu</h3>
+        <p class="gs-line">Connected: OpenAI</p>
+        <div class="margin-demo">
+          <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span></div></div>
+          <div class="mnote">
+            <p class="kind">Unstated assumption</p>
+            <p class="q">Who carries the cost?</p>
+            <p class="body">This holds only if the developer carries the whole cost.</p>
+            <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
+          </div>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+      </div><p class="ans-note">Reopened with AI connected: sample, no rows</p></div>
+
+    </div>
+
+    <div class="figcap" style="margin-top:var(--s6)"><h3>Version 2 · six screens, It asks then Add AI</h3><span>alternative</span></div>
+    <div class="wide-strip" id="v2wide">
+
+      <div class="wide-card"><div class="gs-mini" id="v2d-s1">
+        <p class="gs-eyebrow">1 of 6</p>
+        <h3 class="gs-title">Where your notes live</h3>
+        <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
+        <div class="filesample" aria-hidden="true">
+          <p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p>
+          <ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul>
+        </div>
+        <div class="gs-folder">
+          <p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p>
+          <span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span>
+          <p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Begin</span></div>
+      </div><p class="ans-note">1 · Where your notes live</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v2d-s2">
+        <p class="gs-eyebrow">2 of 6</p>
+        <h3 class="gs-title">Start typing</h3>
+        <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
+        <div class="mini-page">
+          <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
+          <p>Type here. The page keeps up</p>
+          <ul class="demo-menu show" style="display:block">
+            <li class="on"><span class="tile">T</span> Text</li>
+            <li><span class="tile">H1</span> Heading</li>
+            <li><span class="tile">☐</span> To-do</li>
+          </ul>
+          <p>See <span class="link-chip">Rent control</span> for the other side.</p>
+          <p class="filechip"><span class="chip-mono">first-note.md</span></p>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div><p class="ans-note">2 · Start typing</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v2d-s3">
+        <p class="gs-eyebrow">3 of 6</p>
+        <h3 class="gs-title">Your notes, connected</h3>
+        <p class="gs-line">Link notes yourself. No AI needed.</p>
+        <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
+        <div class="link-demo">
+          <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
+          <div class="link-picker show">
+            <p class="ph2">Link to a note</p>
+            <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
+            <button type="button" tabindex="-1"><span>City budget</span></button>
+          </div>
+        </div>
+        <div class="gs-graph">
+          <svg viewBox="0 0 640 240">
+            <line x1="163" y1="128" x2="478" y2="186" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
+            <line class="gs-directline drawn" x1="166" y1="112" x2="476" y2="66" stroke="var(--ink)" stroke-width="2"/>
+            <circle cx="150" cy="120" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+            <circle cx="490" cy="60" r="7" fill="var(--ink-3)"/>
+            <circle cx="490" cy="190" r="7" fill="var(--ink-3)"/>
+            <text class="gnl halo" x="490" y="44" text-anchor="middle">Rent control</text>
+            <text class="gnl halo" x="150" y="156" text-anchor="middle">Parking and the bill</text>
+            <text class="gtag halo" x="150" y="176" text-anchor="middle">#housing</text>
+            <text class="gtag halo" x="490" y="172" text-anchor="middle">#housing</text>
+            <text class="gnl2 halo" x="490" y="216" text-anchor="middle">City budget</text>
+          </svg>
+        </div>
+        <div class="gs-legend">
+          <span><i class="sw"></i>linked by hand</span>
+          <span><i class="sw dot"></i>shared tag</span>
+        </div>
+        <div class="gs-switchrow below">
+          <span class="switch"></span>
+          <span class="gs-switchlabel">Find notes about the same thing</span>
+          <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div><p class="ans-note">3 · Connect your notes yourself</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v2d-s4">
+        <p class="gs-eyebrow">4 of 6</p>
+        <h3 class="gs-title">How it looks</h3>
+        <p class="gs-line">Change any of these later in Settings.</p>
+        <div class="appr">
+          <div class="appr-groups" style="gap:var(--s4)">
+            <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
+            <div class="group"><span class="glabel">Page</span>
+              <div class="thumbs">
+                <span class="thumb on"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></span>
+                <span class="thumb"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></span>
+                <span class="thumb"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></span>
+                <span class="thumb"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></span>
+              </div>
+            </div>
+            <div class="group"><span class="glabel">Text size</span><div class="seg"><button type="button" tabindex="-1">Small</button><button type="button" class="on" tabindex="-1">Default</button><button type="button" tabindex="-1">Large</button></div></div>
+            <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
+          </div>
+          <div>
+            <div class="ppage fog-on" data-page="delu">
+              <h4>Notes on the rebuild</h4>
+              <p>The river path turns toward the water before the bridge.</p>
+              <p class="cur">This paragraph stays clear. The others fade.</p>
+              <p>The mill reopened in spring, smaller than remembered.</p>
+            </div>
+            <p class="ppage-cap">document theme Delu · text size default · dim other paragraphs on</p>
+          </div>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div><p class="ans-note">4 · How it looks</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v2d-s5">
+        <p class="gs-eyebrow">5 of 6</p>
+        <h3 class="gs-title">It asks, you answer</h3>
+        <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
+        <div class="margin-demo">
+          <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div></div>
+          <div class="mnote">
+            <p class="kind">Unstated assumption</p>
+            <p class="q">Who carries the cost?</p>
+            <p class="body">This holds only if the developer carries the whole cost.</p>
+            <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
+          </div>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div><p class="ans-note">5 · It asks, you answer</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v2d-s6">
+        <p class="gs-eyebrow">6 of 6</p>
+        <h3 class="gs-title">Add AI</h3>
+        <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+        <div class="airows">
+          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+      </div><p class="ans-note">6 · Add AI</p></div>
+
+      <div class="wide-card"><div class="gs-mini" id="v2d-conn">
+        <p class="gs-eyebrow">5 of 5</p>
+        <h3 class="gs-title">Add AI</h3>
+        <p class="gs-line">Connected: OpenAI</p>
+        <div class="airows">
+          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg> Connected</span></div></div>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+      </div><p class="ans-note">Reopened with AI connected: no rows to pick</p></div>
+
+    </div>
+
+    <div class="figcap" style="margin-top:var(--s6)"><h3>Version 1 · phone</h3><span>390</span></div>
+    <div class="phones">
+
+      <div class="phone"><div class="phone-frame" aria-hidden="true">
+        <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+        <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+        <div class="gs-mini" id="v1p-s1">
+          <h3 class="gs-title">Where your notes live</h3>
+        <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
+          <div class="filesample" aria-hidden="true">
+            <p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p>
+            <ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul>
+          </div>
+          <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
+          <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
+        </div>
+      </div><p class="ans-note">1 · Where your notes live</p></div>
+
+      <div class="phone"><div class="phone-frame" aria-hidden="true">
+        <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+        <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+        <div class="gs-mini" id="v1p-s2">
+          <h3 class="gs-title">Start typing</h3>
+          <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
+          <div class="mini-page">
+            <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
+            <p>Type here. The page keeps up</p>
+            <p>See <span class="link-chip">Rent control</span> for the other side.</p>
+            <p class="filechip"><span class="chip-mono">first-note.md</span></p>
+          </div>
+          <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+        </div>
+      </div><p class="ans-note">2 · Start typing</p></div>
+
+      <div class="phone"><div class="phone-frame" aria-hidden="true">
+        <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+        <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+        <div class="gs-mini" id="v1p-s3">
+          <h3 class="gs-title">Your notes, connected</h3>
+          <p class="gs-line">Link notes yourself. No AI needed.</p>
+          <p class="gs-line">Tap Graph in your library.</p>
+          <div class="link-demo"><p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p></div>
+          <div class="gs-graph">
+            <svg viewBox="0 0 340 210">
+              <line x1="92" y1="110" x2="256" y2="164" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
+              <line class="gs-directline drawn" x1="94" y1="96" x2="256" y2="50" stroke="var(--ink)" stroke-width="2"/>
+              <circle cx="80" cy="102" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+              <circle cx="268" cy="44" r="6" fill="var(--ink-3)"/>
+              <circle cx="268" cy="168" r="6" fill="var(--ink-3)"/>
+              <text class="gnl halo" x="268" y="28" text-anchor="middle">Rent control</text>
+              <text class="gnl halo" x="80" y="136" text-anchor="middle">Parking and the bill</text>
+              <text class="gtag halo" x="80" y="154" text-anchor="middle">#housing</text>
+              <text class="gtag halo" x="268" y="150" text-anchor="middle">#housing</text>
+              <text class="gnl2 halo" x="268" y="192" text-anchor="middle">City budget</text>
+            </svg>
+          </div>
+          <div class="gs-legend"><span><i class="sw"></i>linked by hand</span><span><i class="sw dot"></i>shared tag</span></div>
+          <div class="gs-switchrow below"><span class="switch"></span><span class="gs-switchlabel">Find notes about the same thing</span><span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span></div>
+          <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+        </div>
+      </div><p class="ans-note">3 · Connect your notes yourself</p></div>
+
+      <div class="phone"><div class="phone-frame" aria-hidden="true">
+        <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+        <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+        <div class="gs-mini" id="v1p-s4">
+          <h3 class="gs-title">How it looks</h3>
+          <p class="gs-line">Change any of these later in Settings.</p>
+          <div class="appr">
+            <div>
+              <div class="ppage fog-on" data-page="delu"><h4>Notes on the rebuild</h4><p>The river path turns toward the water before the bridge.</p><p class="cur">This paragraph stays clear. The others fade.</p><p>The mill reopened in spring, smaller than remembered.</p></div>
+              <p class="ppage-cap">document theme Delu · text size default · dim other paragraphs on</p>
+            </div>
+            <div class="appr-groups" style="gap:var(--s4)">
+              <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
+              <div class="group"><span class="glabel">Page</span><div class="thumbs"><span class="thumb on"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></span><span class="thumb"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></span><span class="thumb"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></span><span class="thumb"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></span></div></div>
+              <div class="group"><span class="glabel">Text size</span><div class="seg"><button type="button" tabindex="-1">Small</button><button type="button" class="on" tabindex="-1">Default</button><button type="button" tabindex="-1">Large</button></div></div>
+              <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
+            </div>
+          </div>
+          <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+        </div>
+      </div><p class="ans-note">4 · How it looks</p></div>
+
+      <div class="phone"><div class="phone-frame" aria-hidden="true">
+        <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+        <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+        <div class="gs-mini" id="v1p-s5">
+          <h3 class="gs-title">Meet Delu</h3>
+          <p class="gs-line">Delu asks questions about your writing. It never writes for you.</p><p class="gs-line">This part needs your AI. Everything so far works without it.</p>
+          <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span></div></div>
+          <div class="mnote">
+            <p class="kind">Unstated assumption</p>
+            <p class="q">Who carries the cost?</p>
+            <p class="body">This holds only if the developer carries the whole cost.</p>
+            <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
+          </div>
+          <div class="airows">
+            <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+            <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
+          </div>
+          <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
+        </div>
+      </div><p class="ans-note">5 · Meet Delu, the only AI screen</p></div>
+
+    </div>
+  </figure>
+
+  <!-- ============ ANSWER B: screens 4 and 5, the other idea ============ -->
+  <figure class="shot" id="answerB">
+    <figcaption>
+      <h2>Screens 4 and 5, answer B</h2>
+      <p class="cap">Kept for the record. Screen 4 here (three steps in a row) was not chosen; the flow above uses answer A revised: @ in the sentence, one clear line, the shared tag inside the graph. Screen 5 here is answer B, which was chosen, and ships in the flow above with the connect rows.</p>
+    </figcaption>
+    <div class="figcap"><h3>Answer B · desktop</h3><span>1440 class</span></div>
+    <div class="ans-pair">
+      <div class="gs-mini" id="ansB-d4">
+        <p class="gs-eyebrow">4 of 6</p>
+        <h3 class="gs-title">Your notes, connected</h3>
+        <p class="gs-line">Link notes yourself. No AI needed.</p>
+        <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
+        <div class="steps3">
+          <div class="steppanel"><span class="sn">1 · Type @</span><p class="ssent">Parking rules: who can live here? <span class="link-at" aria-hidden="true">@</span><span class="caret" aria-hidden="true"></span></p></div>
+          <div class="steppanel"><span class="sn">2 · Pick a note</span>
+            <div class="link-picker show">
+              <p class="ph2">Link to a note</p>
+              <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
+              <button type="button" tabindex="-1"><span>City budget</span></button>
+            </div>
+          </div>
+          <div class="steppanel"><span class="sn">3 · The line draws</span>
+            <svg viewBox="0 0 300 150" aria-hidden="true">
+              <line x1="62" y1="75" x2="228" y2="38" stroke="var(--ink)" stroke-width="2"/>
+              <line x1="62" y1="75" x2="228" y2="116" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
+              <circle cx="52" cy="75" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+              <circle cx="238" cy="38" r="6" fill="var(--ink-3)"/>
+              <circle cx="238" cy="116" r="6" fill="var(--ink-3)"/>
+              <text class="slab halo" x="238" y="24" text-anchor="middle">Rent control</text>
+              <text class="slab halo" x="52" y="104" text-anchor="middle">Parking</text>
+            </svg>
+          </div>
+        </div>
+        <div class="tagpair"><span class="chip-mono">#housing</span><span>Parking and the bill</span><span class="linkline-sw" aria-hidden="true"></span><span>Rent control</span><span class="chip-mono">#housing</span></div>
+        <div class="gs-switchrow below">
+          <span class="switch"></span>
+          <span class="gs-switchlabel">Find notes about the same thing</span>
+          <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div>
+      <div class="gs-mini" id="ansB-d5">
+        <p class="gs-eyebrow">5 of 6</p>
+        <h3 class="gs-title">Add AI</h3>
+        <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+        <div class="ai-panels">
+          <div class="ai-panel">
+            <p class="ai-ghead">Without AI</p>
+            <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
+            <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
+            <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
+            <p class="pcap">similar notes, on this device</p>
+            <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
+          </div>
+          <div class="ai-panel ai">
+            <p class="ai-ghead">With your AI</p>
+            <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
+            <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
+            <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
+            <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
+          </div>
+        </div>
+        <div class="airows">
+          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+          <div class="airow on"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div><div class="aidetail" style="display:block"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
+        </div>
+        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+      </div>
+    </div>
+    <p class="ans-note">Answer B desktop, both screens. Answer A is above.</p>
+
+    <div class="figcap" style="margin-top:var(--s6)"><h3>Answer B · phone</h3><span>390</span></div>
+    <div class="phones">
+      <div class="phone">
+        <div class="phone-frame" aria-hidden="true">
+          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+          <div class="gs-mini" id="ansB-p4">
+            <h3 class="gs-title">Your notes, connected</h3>
+            <p class="gs-line">Link notes yourself. No AI needed.</p>
+            <p class="gs-line">Tap Graph in your library.</p>
+            <div class="steps3">
+              <div class="steppanel"><span class="sn">1 · Type @</span><p class="ssent">Parking rules: who can live here? <span class="link-at" aria-hidden="true">@</span><span class="caret" aria-hidden="true"></span></p></div>
+              <div class="steppanel"><span class="sn">2 · Pick a note</span>
+                <div class="link-picker show">
+                  <p class="ph2">Link to a note</p>
+                  <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
+                  <button type="button" tabindex="-1"><span>City budget</span></button>
+                </div>
+              </div>
+              <div class="steppanel"><span class="sn">3 · The line draws</span>
+                <svg viewBox="0 0 300 150" aria-hidden="true">
+                  <line x1="62" y1="75" x2="228" y2="38" stroke="var(--ink)" stroke-width="2"/>
+                  <line x1="62" y1="75" x2="228" y2="116" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
+                  <circle cx="52" cy="75" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
+                  <circle cx="238" cy="38" r="6" fill="var(--ink-3)"/>
+                  <circle cx="238" cy="116" r="6" fill="var(--ink-3)"/>
+                  <text class="slab halo" x="238" y="24" text-anchor="middle">Rent control</text>
+                  <text class="slab halo" x="52" y="104" text-anchor="middle">Parking</text>
+                </svg>
+              </div>
+            </div>
+            <div class="tagpair"><span class="chip-mono">#housing</span><span>Parking and the bill</span><span class="linkline-sw" aria-hidden="true"></span><span>Rent control</span><span class="chip-mono">#housing</span></div>
+            <div class="gs-switchrow below">
+              <span class="switch"></span>
+              <span class="gs-switchlabel">Find notes about the same thing</span>
+              <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="phone">
+        <div class="phone-frame" aria-hidden="true">
+          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+          <div class="gs-mini" id="ansB-p5">
+            <h3 class="gs-title">Add AI</h3>
+            <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
+            <div class="ai-panels">
+              <div class="ai-panel">
+                <p class="ai-ghead">Without AI</p>
+                <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
+                <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
+                <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
+                <p class="pcap">similar notes, on this device</p>
+                <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
+              </div>
+              <div class="ai-panel ai">
+                <p class="ai-ghead">With your AI</p>
+                <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
+                <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
+                <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
+                <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
+              </div>
+            </div>
+            <div class="airows">
+              <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
+              <div class="airow on"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div><div class="aidetail" style="display:block"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div></div>
+              <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
+              <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
+              <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
+            </div>
+            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </figure>
+
   <footer class="foot-note">
     <div>
       <h3>Kept</h3>
       <ul>
         <li>Headings, lists and more with # and /</li>
         <li>Delupad asks questions, never writes for you</li>
-        <li>Notes and ideas drawn as a Graph, in your own words</li>
-        <li>Connect AI on screen 5 — sign in or paste a key, nothing sent yet</li>
+        <li>Link notes by hand with @ or a shared tag, no AI needed; notes and ideas drawn as a Graph, in your own words</li>
+        <li>Screen 5 shows what works without AI before your AI adds questions and found relations; sign in or paste a key, nothing sent yet</li>
         <li>Look, page theme, text size, dim other paragraphs</li>
       </ul>
     </div>
@@ -1185,9 +1924,9 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       simSwitch.setAttribute("aria-checked",on?"true":"false");
       simStep.querySelectorAll(".gs-same").forEach(function(g){ g.hidden=!on; });
       var legend=simStep.querySelector(".gs-legend");
-      if(legend) legend.hidden=!on;
+      if(legend) legend.hidden=false;
       if(simTimer){ clearInterval(simTimer); simTimer=null; }
-      if(!on){ simFact.textContent="30 MB, once. Runs on this device."; return; }
+      if(!on){ simFact.textContent="30 MB, once. Runs on this device. No key needed."; return; }
       var pct=0;
       simFact.textContent="Downloading · 0%";
       simTimer=setInterval(function(){
@@ -1243,6 +1982,27 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     });
   });
 
+  /* screen 4 hand linking: press @, pick a note, the line draws */
+  var heroAt=document.getElementById("heroAt"), heroPicker=document.getElementById("heroPicker"),
+      heroChip=document.getElementById("heroAtChip"), heroChipText=document.getElementById("heroAtChipText"),
+      heroDirect=document.getElementById("heroDirect");
+  if(heroAt){
+    heroAt.addEventListener("click",function(){
+      var showP=heroPicker.classList.toggle("show");
+      heroAt.setAttribute("aria-expanded", showP?"true":"false");
+    });
+    heroPicker.querySelectorAll("[data-pick]").forEach(function(b){
+      b.addEventListener("click",function(){
+        heroPicker.querySelectorAll("button").forEach(function(x){ x.classList.remove("on"); });
+        b.classList.add("on");
+        heroChipText.textContent=b.getAttribute("data-pick");
+        heroChip.hidden=false; heroAt.hidden=true; heroPicker.classList.remove("show");
+        var ll=document.getElementById("heroLegendLink"); if(ll) ll.hidden=false;
+        heroDirect.classList.add("drawn");
+      });
+    });
+  }
+
   /* screen 2 chips */
   document.querySelectorAll("[data-demo]").forEach(function(b){
     b.addEventListener("click",function(){
@@ -1250,6 +2010,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       b.setAttribute("aria-pressed", on?"true":"false");
       if(b.getAttribute("data-demo")==="heading") document.getElementById("demoHeading").classList.toggle("show",on);
       if(b.getAttribute("data-demo")==="menu") document.getElementById("demoMenu").classList.toggle("show",on);
+      if(b.getAttribute("data-demo")==="link") document.getElementById("demoLink").hidden=!on;
     });
   });
 
