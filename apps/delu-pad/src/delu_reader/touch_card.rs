@@ -10,7 +10,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::margin::MarginView;
-use super::state::Card;
+use super::state::{Card, CommentsTrouble};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, icon};
 use crate::theme;
@@ -106,20 +106,22 @@ impl MarginView {
                 "Not saved.".to_string()
             })
         });
-        let comments_open_failed = self
+        let comments_trouble = self
             .ws
             .upgrade()
-            .is_some_and(|ws| ws.read(cx).reader.comments_open_failed);
+            .map(|ws| ws.read(cx).reader.comments_trouble)
+            .unwrap_or(CommentsTrouble::None);
         let body_size = if sheet { 16.5 } else { 15.5 };
         let pad_l = if sheet { 0. } else { 30. };
         let mut col = div().flex().flex_col();
-        if comments_open_failed {
+        if let Some(sentence) = comments_trouble.sentence() {
+            let name = comments_trouble.name().unwrap_or("comments-open-failed");
             col = col.child(
                 div()
                     .ml(px(pad_l))
                     .mb(px(8.))
-                    .id("comments-open-failed")
-                    .debug_selector(|| "comments-open-failed".into())
+                    .id(name)
+                    .debug_selector(move || name.into())
                     .flex()
                     .flex_col()
                     .gap(px(6.))
@@ -128,12 +130,13 @@ impl MarginView {
                             .text_size(px(13.5))
                             .line_height(px(19.))
                             .text_color(ink(Token::Ink2))
-                            .child("Comments for this note could not be opened."),
+                            .child(sentence),
                     )
                     .child(
-                        Button::outline("comments-open-failed-retry")
+                        Button::outline(format!("{name}-retry"))
                             .when(cfg!(test), |b| {
-                                b.debug_selector(|| "comments-open-failed-retry".into())
+                                let name = name.to_owned();
+                                b.debug_selector(move || format!("{name}-retry"))
                             })
                             .label("Try again")
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -777,21 +780,22 @@ impl MarginView {
             .upgrade()
             .map(|ws| ws.read(cx).reader.selected.clone())
             .unwrap_or_default();
-        let (comments_open_failed, card_failed_id) = self
+        let (comments_trouble, card_failed_id) = self
             .ws
             .upgrade()
             .map(|ws| {
                 let r = ws.read(cx);
                 (
-                    r.reader.comments_open_failed,
+                    r.reader.comments_trouble,
                     r.reader.card_failed.as_ref().map(|(id, _)| id.clone()),
                 )
             })
-            .unwrap_or((false, None));
-        let open_failed_el = comments_open_failed.then(|| {
+            .unwrap_or((CommentsTrouble::None, None));
+        let open_failed_el = comments_trouble.sentence().map(|sentence| {
+            let name = comments_trouble.name().unwrap_or("comments-open-failed");
             div()
-                .id("comments-open-failed")
-                .debug_selector(|| "comments-open-failed".into())
+                .id(name)
+                .debug_selector(move || name.into())
                 .mb(px(10.))
                 .flex()
                 .flex_col()
@@ -801,12 +805,13 @@ impl MarginView {
                         .text_size(px(13.5))
                         .line_height(px(19.))
                         .text_color(ink(Token::Ink2))
-                        .child("Comments for this note could not be opened."),
+                        .child(sentence),
                 )
                 .child(
-                    Button::outline("comments-open-failed-retry")
+                    Button::outline(format!("{name}-retry"))
                         .when(cfg!(test), |b| {
-                            b.debug_selector(|| "comments-open-failed-retry".into())
+                            let name = name.to_owned();
+                            b.debug_selector(move || format!("{name}-retry"))
                         })
                         .label("Try again")
                         .on_click(cx.listener(|this, _, window, cx| {

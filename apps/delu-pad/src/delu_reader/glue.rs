@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, NOTHING_MS, UNDO_SECS};
+use super::state::{Card, CommentsTrouble, Detached, Hl, NOTHING_MS, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -761,7 +761,7 @@ impl Workspace {
                 self.graph_push_annotations(cx);
                 self.reader_maybe_repair(cx, &[]);
             }
-            Err(e) => self.reader_comments_open_failed(e.friendly(), cx),
+            Err(e) => self.reader_comments_failed(CommentsTrouble::NotOpened, e.friendly(), cx),
         }
     }
 
@@ -836,6 +836,11 @@ impl Workspace {
         if !self.reader_submit_editing(cx) {
             return;
         }
+        // The note being left gets one more try at what its last sync could
+        // not write (the sidecar and mirror only, never the note).
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.flush_pending_changes();
+        }
         self.reader_reset_note(cx);
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
@@ -885,7 +890,7 @@ impl Workspace {
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    self.reader_comments_open_failed(e.friendly(), cx);
+                    self.reader_comments_failed(CommentsTrouble::NotOpened, e.friendly(), cx);
                 }
             }
             self.reader.top = top;
@@ -893,8 +898,11 @@ impl Workspace {
         }
         if let Some(b) = &mut self.reader.bridge {
             match b.sync_note(&path, &md) {
-                Ok(_) => self.reader.comments_open_failed = false,
-                Err(e) => self.reader_comments_open_failed(e.friendly(), cx),
+                // The comments are on screen (the refresh after this loads
+                // them), so a failure here is a change not saved, not an
+                // open that failed.
+                Ok(_) => self.reader.comments_trouble = CommentsTrouble::None,
+                Err(e) => self.reader_comments_failed(CommentsTrouble::NotSaved, e.friendly(), cx),
             }
         }
         self.reader.path = Some(path);
@@ -1791,7 +1799,7 @@ impl Workspace {
             .map(|b| b.sync_note_with_map(&path, &md, &updates));
         match changed {
             Some(Ok(true)) => {
-                self.reader.comments_open_failed = false;
+                self.reader.comments_trouble = CommentsTrouble::None;
                 // A failure stays on the line through later edits; only a
                 // hint (or nothing) clears here.
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
@@ -1801,9 +1809,14 @@ impl Workspace {
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader_comments_open_failed(e.friendly(), cx),
+            Some(Err(e)) => {
+                self.reader_comments_failed(CommentsTrouble::NotSaved, e.friendly(), cx)
+            }
             Some(Ok(false)) => {
-                self.reader.comments_open_failed = false;
+                // The mirror already held this text and the bridge landed the
+                // work a past failure left pending (it errors if it could
+                // not), so the line can go.
+                self.reader.comments_trouble = CommentsTrouble::None;
                 // The mirror already held this text, but the sync's repair
                 // pass may have changed annotation states, and the panel
                 // classification follows the editor text at every refresh:
@@ -2728,25 +2741,32 @@ impl Workspace {
         self.reader_notify_margin(cx);
     }
 
-    /// Opening or syncing this note's comments failed: never silent, and
-    /// never the failed-read face either (nothing was read; no check
-    /// failed). One plain line stands where the comments would be, with
-    /// Try again; the log keeps the detail.
-    fn reader_comments_open_failed(&mut self, why: String, cx: &mut Context<Self>) {
-        crate::logging::write(&format!("Delu comments could not be opened: {why}"));
-        self.reader.comments_open_failed = true;
+    /// Opening this note's comments failed at `trouble`, or a change to the
+    /// ones on screen could not be saved: never silent, and never the
+    /// failed-read face either (nothing was read; no check failed). One
+    /// plain line stands where the comments are, with Try again; the log
+    /// keeps the detail.
+    fn reader_comments_failed(
+        &mut self,
+        trouble: CommentsTrouble,
+        why: String,
+        cx: &mut Context<Self>,
+    ) {
+        crate::logging::write(&format!("Delu comments failed: {why}"));
+        self.reader.comments_trouble = trouble;
         cx.notify();
         self.reader_notify_margin(cx);
     }
 
     /// Try again from that line: reopen the library if it never opened,
-    /// then the note (which re-syncs its comments).
+    /// then the note (which re-syncs its comments). The line stays until
+    /// that really lands: it is cleared by the open or save that succeeds,
+    /// not by the attempt.
     pub(crate) fn reader_retry_comments_open(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reader.comments_open_failed = false;
         if self.reader.bridge.is_none() {
             self.reader_open_library(cx);
         }
@@ -3913,7 +3933,9 @@ impl Workspace {
             self.reader_select(None, window, cx);
         } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
             self.reader_select(Some(first), window, cx);
-        } else if !self.reader.detached.is_empty() || self.reader.comments_open_failed {
+        } else if !self.reader.detached.is_empty()
+            || self.reader.comments_trouble != CommentsTrouble::None
+        {
             self.reader.detached_sheet = true;
             // The keys go where Esc and the margin keys are heard, as a
             // card opened by selecting it puts them there.
