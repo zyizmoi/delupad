@@ -215,6 +215,9 @@ pub(crate) struct Replying {
     pub(crate) count: usize,
     /// The library folder whose bridge carries them (None for a note with no folder).
     pub(crate) top: Option<String>,
+    /// Stops the model call of the oldest answer: the status window's Stop
+    /// must do something, and a reply's call is droppable like a run's.
+    pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
 }
 
 /// One model run that is out, as the note it belongs to sees it. Runs are kept per note (by the
@@ -791,6 +794,13 @@ impl DeluReader {
             .is_some_and(|r| r.count > 0)
     }
 
+    /// Whether the open note's reply on its way can be stopped.
+    fn replying_stoppable(&self) -> bool {
+        self.note_key()
+            .and_then(|k| self.replies.get(k))
+            .is_some_and(|r| r.count > 0 && r.cancel.is_some())
+    }
+
     /// True while the open note has any answer on its way (a read, or an Argue back reply): the
     /// line and the phone's mark follow this.
     pub(crate) fn busy(&self) -> bool {
@@ -1228,7 +1238,18 @@ impl DeluReader {
             );
         }
         match kind {
-            CoreKind::Reading(_) => (self.status_text(cx, window), Some(StatusAction::Stop)),
+            // Stop only where a press can stop something: a run, the reply on its
+            // way, or the press still waiting on its fresh look at the server
+            // (the moment before a read starts, when no run exists yet).
+            CoreKind::Reading(_) => {
+                let stoppable = self.run().is_some_and(|r| r.cancel.is_some())
+                    || self.replying_stoppable()
+                    || waiting;
+                (
+                    self.status_text(cx, window),
+                    stoppable.then_some(StatusAction::Stop),
+                )
+            }
             // By state, not by string (follow-up L1): the idle line with its
             // cadence and held suffixes becomes one plain sentence.
             CoreKind::Idle if self.comment_count() == 0 => {

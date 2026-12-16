@@ -1756,6 +1756,69 @@ impl Workspace {
         }
     }
 
+    /// The status window's Stop: stops whatever answer is on its way for the open
+    /// note -- the read, the reply to Argue back, or the press still waiting on its
+    /// fresh look at the local server (the moment before a read starts). False when
+    /// there is nothing that a press could stop.
+    pub(crate) fn reader_stop_anything(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.reader_stop_run() {
+            return true;
+        }
+        if self.reader_cancel_pending_press(cx) {
+            return true;
+        }
+        self.reader_cancel_reply(cx)
+    }
+
+    /// Drops the Check me press waiting on the local server's fresh look: the look
+    /// may still land, but it resumes nothing. False when no press of this
+    /// window's is waiting.
+    fn reader_cancel_pending_press(&mut self, cx: &mut Context<Self>) -> bool {
+        if !cx.has_global::<crate::delu_settings::ReaderUi>() {
+            return false;
+        }
+        let mine = cx
+            .global::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .as_ref()
+            .is_some_and(|p| {
+                p.window.upgrade().map(|w| w.entity_id()) == Some(cx.entity_id())
+                    && self.reader.note_key() == Some(p.note_key.as_str())
+            });
+        if !mine {
+            return false;
+        }
+        let dropped = cx
+            .global_mut::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .take();
+        if dropped.is_some() {
+            cx.notify();
+        }
+        dropped.is_some()
+    }
+
+    /// Stops the open note's Argue back reply on its way: its model call is
+    /// dropped and the reply count ends now. The author's own words are already
+    /// in the thread and stay. False when no reply is out.
+    fn reader_cancel_reply(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(key) = self.reader.note_key().map(str::to_owned) else {
+            return false;
+        };
+        let Some(stop) = self
+            .reader
+            .replies
+            .get_mut(&key)
+            .and_then(|r| r.cancel.take())
+        else {
+            return false;
+        };
+        let _ = stop.send(());
+        self.reader.end_reply(&key);
+        self.reader_refresh(cx);
+        true
+    }
+
     /// ⌘↵ and the Check me button: the whole note, always (BRIEF §5.2 lists it apart
     /// from "select text and ask"). The palette's scoped commands are the explicit
     /// choices; a leftover selection never narrows Check me, and its label never
@@ -3207,18 +3270,46 @@ impl Workspace {
         let test_double = self.reader.test_double;
         self.reader.begin_reply(&key, self.reader.top.clone());
         self.reader.set_line_at(&key, None);
+        let (stop, stopped) = futures::channel::oneshot::channel();
+        if let Some(replying) = self.reader.replies.get_mut(&key) {
+            replying.cancel = Some(stop);
+        }
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
-            #[cfg(not(target_family = "wasm"))]
-            let result = {
-                let p = pending.clone();
-                cx.background_executor()
-                    .spawn(async move { p.call(&*client).await })
-                    .await
+            let call = async {
+                #[cfg(not(target_family = "wasm"))]
+                {
+                    let p = pending.clone();
+                    cx.background_executor()
+                        .spawn(async move { p.call(&*client).await })
+                        .await
+                }
+                #[cfg(target_family = "wasm")]
+                {
+                    pending.call(&*client).await
+                }
             };
-            #[cfg(target_family = "wasm")]
-            let result = pending.call(&*client).await;
+            // The status window's Stop drops the call like a run's; the author's
+            // reply is already in the thread and stays.
+            let result = match futures::future::select(
+                std::pin::pin!(call),
+                std::pin::pin!(stopped),
+            )
+            .await
+            {
+                futures::future::Either::Left((result, _)) => Some(result),
+                futures::future::Either::Right(_) => None,
+            };
+            let Some(result) = result else {
+                // the stop already ended the reply in the UI
+                let _ = this.update(cx, |w, cx| {
+                    if w.reader.note_key() == Some(key.as_str()) {
+                        w.reader_refresh(cx);
+                    }
+                });
+                return;
+            };
             if test_double {
                 cx.background_executor().timer(TEST_LATENCY).await;
             }
