@@ -217,12 +217,12 @@ pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
 
 #[cfg(test)]
 mod tests {
-    use delu_ports::{FixedClock, MemoryVault, SeqIdGen};
+    use delu_ports::{FixedClock, MemoryVault, SeqUlidGen};
     use futures::executor::block_on;
 
     use super::*;
 
-    fn ws(files: &[(&str, &str)]) -> Workspace<MemoryVault, FixedClock, SeqIdGen> {
+    fn ws(files: &[(&str, &str)]) -> Workspace<MemoryVault, FixedClock, SeqUlidGen> {
         let vault = MemoryVault::new();
         for (p, t) in files {
             vault.put(p, t).unwrap();
@@ -230,7 +230,7 @@ mod tests {
         block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("i"),
+            SeqUlidGen::new(),
         ))
         .unwrap()
     }

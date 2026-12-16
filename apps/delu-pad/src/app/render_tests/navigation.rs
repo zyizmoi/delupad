@@ -1778,7 +1778,7 @@ fn a_sources_date_comes_from_its_library_file_inside_a_folder(cx: &mut TestAppCo
         ),
         (
             "Essays/Why I quit tracking habits".to_owned(),
-            "---\nid: 01SRCDATE\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
+            "---\ndelu-id: 01SRCDATE\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
         ),
     ];
     let (ws, cx) = open_files(cx, &files);
