@@ -647,6 +647,92 @@ async fn slow_first_chunk_a_loading_model_still_answers() {
     fake.stop();
 }
 
+/// F11: a server answering 503 "Loading model" (the quoted llama.cpp
+/// loading refusal) is waited for within the call's existing limit
+/// instead of failing the read at once.
+#[tokio::test]
+async fn loading_503_is_waited_out_on_the_complete_path() {
+    use std::sync::atomic::AtomicUsize;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen_calls = Arc::clone(&calls);
+    let fake = start(move |req: &Seen| {
+        if req.first_line.starts_with("POST /v1/chat/completions")
+            && seen_calls.fetch_add(1, Ordering::SeqCst) == 0
+        {
+            Resp::Json(
+                503,
+                "application/json",
+                r#"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#
+                    .to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::Json(200, "application/json", openai_reply("{}"))
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let reply = c
+        .complete(shaped(kind, "m"))
+        .await
+        .expect("loading wait answers");
+    assert_eq!(reply.text, "{}");
+    assert_eq!(calls.load(Ordering::SeqCst), 2, "one refusal, one answer");
+    fake.stop();
+}
+
+/// F11: on the streaming path the wait is announced (`StreamEvent::
+/// Loading`, for the header) before the retry that answers.
+#[tokio::test]
+async fn loading_503_is_announced_and_waited_out_on_the_stream_path() {
+    use std::sync::atomic::AtomicUsize;
+    let calls = Arc::new(AtomicUsize::new(0));
+    let seen_calls = Arc::clone(&calls);
+    let fake = start(move |req: &Seen| {
+        if req.first_line.starts_with("POST /v1/chat/completions")
+            && seen_calls.fetch_add(1, Ordering::SeqCst) == 0
+        {
+            Resp::Json(
+                503,
+                "application/json",
+                r#"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#
+                    .to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::Sse(format!(
+                "{}data: [DONE]\n\n",
+                sse_chunk(serde_json::json!({"content": "{}"}), Some("stop"), None)
+            ))
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let mut loading_seen = false;
+    let reply = c
+        .complete_stream(shaped(kind, "m"), &mut |e: StreamEvent| {
+            if matches!(e, StreamEvent::Loading) {
+                loading_seen = true;
+            }
+        })
+        .await
+        .expect("loading wait answers streamed");
+    assert_eq!(reply.text, "{}");
+    assert!(loading_seen, "the header was told the model is loading");
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    fake.stop();
+}
+
 #[tokio::test]
 async fn error_bodies_map_without_panic_or_retry_storm() {
     // One server keyed by the requested model name, so each call below
@@ -1017,7 +1103,7 @@ async fn a_server_that_stops_between_probe_and_call_fails_plainly() {
     );
 }
 
-// ----------------------------------------------------- desired, not yet true
+// ----------------------------------------------------- findings F1-F6, in order
 
 /// F1: a llama.cpp-style server reports its window at `/props`
 /// (`default_generation_settings.n_ctx`, the quoted real field; there
