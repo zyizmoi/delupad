@@ -421,11 +421,27 @@ fn open_in_subfolder_titled<'a>(
     &'a mut VisualTestContext,
     std::path::PathBuf,
 ) {
+    let root = format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple());
+    open_in_subfolder_root(cx, &root, title)
+}
+
+/// [`open_in_subfolder_titled`] with a chosen name for the library's top folder, the one the
+/// crumb shows: the bar's width walk needs short and long ones.
+fn open_in_subfolder_root<'a>(
+    cx: &'a mut TestAppContext,
+    root: &str,
+    title: &str,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    std::path::PathBuf,
+) {
     crate::test_state::fresh(cx);
-    let dir =
-        std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
+    // The top folder's name is the crumb's; the parent keeps parallel tests apart.
+    let parent = std::env::temp_dir().join(format!("delu-bar-{}", uuid::Uuid::new_v4().simple()));
+    let dir = parent.join(root);
     std::fs::create_dir_all(dir.join("Essays")).expect("temp library");
-    track_test_dir(&dir);
+    track_test_dir(&parent);
     // the title is the file's name in this library (a note's Markdown keeps no title in front
     // matter), so a long title means a long file name, as the demo library's fixture has
     std::fs::write(
@@ -652,6 +668,9 @@ struct SideMoveFrame {
     toggle: Option<gpui::Bounds<gpui::Pixels>>,
     /// The bar's title, for the landing check.
     title: Option<gpui::Bounds<gpui::Pixels>>,
+    /// The crumb row's origin (the folder when it shows, the title otherwise): the
+    /// part that glides. The folder's own width is a plan decision and may fold.
+    row: Option<gpui::Bounds<gpui::Pixels>>,
     p: f32,
     sb_w: f32,
     beside: bool,
@@ -722,6 +741,7 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, pinned: b
             items,
             toggle: get(cx, "sidebar-toggle"),
             title: get(cx, title_selector),
+            row: get(cx, "top-bar-crumb-row").or(get(cx, title_selector)),
             p,
             sb_w,
             beside,
@@ -802,8 +822,8 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, pinned: b
             crate::design::motion::freeze(Some(std::time::Duration::from_millis(ms)));
             let f = one(cx);
             check(&f, &format!("{what} {ms}"));
-            if let Some(now) = f.title
-                && let Some(before) = frames.last().and_then(|last| last.title)
+            if let Some(now) = f.row
+                && let Some(before) = frames.last().and_then(|last| last.row)
             {
                 if out {
                     assert!(
@@ -841,8 +861,8 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, pinned: b
     check(&closed_rest, "closed rest");
     assert_eq!(closed_rest.panel, None, "the sidebar is gone at rest");
     assert_eq!(
-        closing[0].title,
-        open_rest.title,
+        closing[0].row.map(|b| b.left()),
+        open_rest.row.map(|b| b.left()),
         "{}: the close moved the bar on its first frame",
         label("close 0")
     );
@@ -852,11 +872,11 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, pinned: b
         .find(|f| f.moving)
         .expect("a moving frame");
     assert!(
-        (landed.title.unwrap().left() - closed_rest.title.unwrap().left()).abs() <= px(1.),
-        "{}: the bar's title stepped on the landing frame: {:?} -> {:?}",
+        (landed.row.unwrap().left() - closed_rest.row.unwrap().left()).abs() <= px(1.),
+        "{}: the bar's row stepped on the landing frame: {:?} -> {:?}",
         label("close"),
-        landed.title,
-        closed_rest.title
+        landed.row,
+        closed_rest.row
     );
     // Opening: the same, backwards, from where the close landed.
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
@@ -867,8 +887,8 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, pinned: b
     let open_again = one(cx);
     check(&open_again, "open rest again");
     assert_eq!(
-        opening[0].title,
-        closed_rest.title,
+        opening[0].row.map(|b| b.left()),
+        closed_rest.row.map(|b| b.left()),
         "{}: the open moved the bar on its first frame",
         label("open 0")
     );
@@ -878,11 +898,11 @@ fn sidebar_frames_keep_their_edge(cx: &mut TestAppContext, width: f32, pinned: b
         .find(|f| f.moving)
         .expect("a moving frame");
     assert!(
-        (landed.title.unwrap().left() - open_again.title.unwrap().left()).abs() <= px(1.),
-        "{}: the bar's title stepped on the landing frame: {:?} -> {:?}",
+        (landed.row.unwrap().left() - open_again.row.unwrap().left()).abs() <= px(1.),
+        "{}: the bar's row stepped on the landing frame: {:?} -> {:?}",
         label("open"),
-        landed.title,
-        open_again.title
+        landed.row,
+        open_again.row
     );
     assert_eq!(
         open_again.title,

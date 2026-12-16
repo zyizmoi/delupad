@@ -5,7 +5,7 @@
 //! with the caret in the title.
 
 use super::{
-    draw, editor_focused, open_files_with, open_in_subfolder, open_in_subfolder_titled,
+    draw, editor_focused, open_files_with, open_in_subfolder, open_in_subfolder_root,
     open_with_note,
 };
 use crate::app::View;
@@ -134,10 +134,9 @@ fn top_bar_keeps_search_new_note_and_check_me_from_600_to_1600(cx: &mut TestAppC
 #[gpui::test]
 fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppContext) {
     for (w, h) in [(1024., 800.), (1440., 900.)] {
-        // In a folder with a person's name, not the temp library's own hashed
-        // directory name: the crumb measures the top folder, and the hash
-        // (41 chars) would eat the room this test is about (follow-up B1).
-        let (ws, cx, _path) = open_in_subfolder_titled(cx, "Parking");
+        // The old fixture the owner's decision was made on: the long hashed
+        // library root. The bar's rule keeps the words at 1440 with it.
+        let (ws, cx) = open_with_note(cx);
         for open in [true, false] {
             ws.update(cx, |v, cx| {
                 v.sidebar_open = open;
@@ -1177,6 +1176,99 @@ fn a_new_note_from_a_list_page_starts_empty_and_saves_only_what_was_typed(cx: &m
                     "body words here",
                     "the file on disk holds only the typed body {where_}: {disk:?}"
                 );
+            }
+        }
+    }
+}
+
+/// The bar's one rule, drawn: 360 to 1800 in 20 px steps, sidebar open and closed,
+/// idle, waiting and a held status. No part may go down as the window grows, the
+/// right-hand controls never overlap and stay inside the window, and the title
+/// keeps its minimum where the bar can hold it. Below 600 the phone's own bar is
+/// drawn, so only its fit is checked there; with the sidebar open the walk starts
+/// at 1000, where the page pane begins to shrink by the sidebar's width.
+#[gpui::test]
+fn the_top_bar_only_grows_with_the_window(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder_root(cx, "P", "Stop making cities build parking");
+    // "palette" is the field or its icon, whichever form is drawn: one part
+    // that only grows (the icon never shrinks while the field replaces it).
+    const PARTS: [&str; 6] = [
+        "top-bar-title",
+        "top-bar-crumb",
+        "palette",
+        "tb-conn-label",
+        "tb-new-note-label",
+        "reader-state-word",
+    ];
+    // The state passes: idle, waiting, and the held words (never folded).
+    for state in 0..3 {
+        ws.update(cx, |w, cx| {
+            w.reader.held = if state == 2 { "no provider ready" } else { "" };
+            w.reader.wake_at =
+                (state == 1).then(|| crate::delu_reader::clock::now_ms().saturating_add(60_000));
+            cx.notify();
+        });
+        for open in [false, true] {
+            ws.update(cx, |v, cx| {
+                v.sidebar_open = open;
+                v.sidebar_auto_hidden = false;
+                cx.notify();
+            });
+            let mut last = [0f32; PARTS.len()];
+            // The phone's bar below 600, then the desktop bar (600 and up with the
+            // sidebar closed, 1000 and up with it open).
+            let (from, to) = if open { (1000, 1800) } else { (360, 1800) };
+            for w in (from..=to).step_by(20) {
+                let w = w as f32;
+                draw(cx, &ws, (w, 900.));
+                draw(cx, &ws, (w, 900.));
+                let desktop = w >= 600.;
+                let mut boxes: Vec<(&str, f32, f32)> = Vec::new();
+                for (i, s) in PARTS.iter().enumerate() {
+                    let b = if *s == "palette" {
+                        cx.debug_bounds("palette-trigger")
+                            .or_else(|| cx.debug_bounds("palette-trigger-icon"))
+                    } else {
+                        cx.debug_bounds(s)
+                    };
+                    let width = b.as_ref().map_or(0., |b| f32::from(b.size.width));
+                    if desktop {
+                        assert!(
+                            width >= last[i],
+                            "{s} went down at {w} (sidebar {open}, state {state}): {width} < {}",
+                            last[i]
+                        );
+                    }
+                    last[i] = width;
+                    if let Some(b) = b {
+                        let (x0, x1) = (f32::from(b.origin.x), f32::from(b.origin.x) + width);
+                        assert!(
+                            x0 >= 0. && x1 <= w + 1.,
+                            "{s} outside the window at {w}: {x0}..{x1}"
+                        );
+                        boxes.push((s, x0, x1));
+                    }
+                }
+                for i in 0..boxes.len() {
+                    for j in i + 1..boxes.len() {
+                        let (a, b) = (boxes[i], boxes[j]);
+                        assert!(
+                            a.2 <= b.1 + 1. || b.2 <= a.1 + 1.,
+                            "{} and {} overlap at {w}: {a:?} vs {b:?}",
+                            a.0,
+                            b.0
+                        );
+                    }
+                }
+                // The title keeps its minimum once the bar can hold it: the
+                // fixed side and the minimum need about 750 px at a pointer
+                // below the sidebar's docking width.
+                if desktop && w >= if open { 1000. } else { 760. } {
+                    let title = cx
+                        .debug_bounds("top-bar-title")
+                        .map_or(0., |b| f32::from(b.size.width));
+                    assert!(title >= 200. - 1., "the title is {title} at {w}");
+                }
             }
         }
     }

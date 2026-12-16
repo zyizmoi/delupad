@@ -173,55 +173,89 @@ fn c(t: Token) -> Hsla {
     delu::color(t)
 }
 
-/// What the top bar can show beside the title when the pane is narrow (DESIGN.md 10b, navigation spec
-/// 11.3 item 5): the title keeps its whole width first ([`title_need`]); the search icon is
-/// reserved next (it never leaves while the sidebar is closed), then the crumb's folder,
-/// the Links button and the mic, the palette field's upgrade, the New note label and last
-/// the status words -- so the words fold first, then the label, then the field to its icon,
-/// and the title is cut only after all of those. The right-hand controls never move.
-/// Widths are measured in the frames (a headless render of
-/// design/mockup-navigation.html, 4 Dec 2026), see the test below.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The top bar's fold rule in one value (owner, 2026-12-16): the bar's width
+/// and the natural size of everything it could draw. The plan is a pure
+/// function of these numbers: it reads no window, store or theme.
+///
+/// Room is given out in a fixed order, and a step starts only when every step
+/// before it has all it can use (narrow to wide):
+/// 1. every icon, Check me and the title at its minimum: the never-folding
+///    side ([`BarRoom::fixed`]) and [`BarRoom::title_min`], already out of
+///    the width;
+/// 2. the words "New note" ([`BarRoom::new_words`]);
+/// 3. the search field at its minimum ([`BarRoom::field_min`], replacing the
+///    icon already counted in `fixed`; [`BarRoom::field_icon`]);
+/// 4. the search field grown to [`BarRoom::field_full`];
+/// 5. the status words ([`BarRoom::words`]) and the word of Connections
+///    ([`BarRoom::links`]); Speak's word comes before Connections' on the
+///    wide desktop bar, as its frame shows;
+/// 6. the folder name ([`BarRoom::folder`], at most [`FOLDER_MAX`] of text
+///    until the title is whole) and the rest of the title
+///    ([`BarRoom::title`]).
+///
+/// So every part only appears or grows as the width grows: nothing shrinks or
+/// goes away on the way up. Sizes are each element's own; the gaps between
+/// controls are all in `fixed`, counted once.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct BarRoom {
+    /// The bar's width (the page pane's).
+    pub width: f32,
+    /// Everything that never folds, its paddings and one gap per control
+    /// included: the leading cluster, the spacer, the palette's icon, the
+    /// status mark and counter, the Connections glyph, Check me, the New note
+    /// pen and More.
+    pub fixed: f32,
+    /// The least room the title keeps ([`TITLE_MIN`]).
+    pub title_min: f32,
+    /// The title's natural width, measured and capped at [`TITLE_MAX`].
+    pub title: f32,
+    /// The folder segment's natural width: its text, its padding, the chevron
+    /// and the gaps around it (0 when there is no folder).
+    pub folder: f32,
+    /// The labelled New note's words beyond its pen, its padding included.
+    pub new_words: f32,
+    /// The search field's own width at its minimum and at full, and the icon's
+    /// own width it replaces.
+    pub field_min: f32,
+    pub field_full: f32,
+    pub field_icon: f32,
+    /// The status words beyond the mark and the count.
+    pub words: f32,
+    /// The Connections word beyond its glyph.
+    pub links: f32,
+    /// The mic's icon and word (the voice build; 0 everywhere else).
+    pub mic_icon: f32,
+    pub mic_label: f32,
+    /// On the wide desktop bar Speak is asked before Connections.
+    pub mic_first: bool,
+}
+
+/// What [`bar_plan`] decided to draw. Every width is the element's own (the
+/// bar adds its gaps): a folder segment of 0 is none, the field is 0 in icon
+/// form, and the words are drawn only when their step ran.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct BarPlan {
-    pub folder: bool,
-    /// The Connections button: the graph glyph and the word "Connections", whole or not at all.
+    /// The title drawn: never under [`TITLE_MIN`].
+    pub title: f32,
+    /// The folder segment drawn (0: none), the chevron and gaps included.
+    pub folder: f32,
+    /// The Connections word (its glyph is fixed and always drawn).
     pub links: bool,
-    /// The Links button as its glyph alone, when the word does not fit:
-    /// it gives way before the status words do.
+    /// The Links button as its glyph alone, when the word does not fit.
     pub links_icon: bool,
     pub words: bool,
     /// The mic button, and whether it keeps its word ("Speak").
     pub mic: bool,
     pub mic_label: bool,
     /// The palette trigger (empty-states §6): field form, else icon form; only with the
-    /// sidebar closed. The icon is reserved before anything optional (it never
-    /// leaves: a keyboard-less user's only way into search, owner), the field is
-    /// its upgrade from leftover room.
+    /// sidebar closed. The icon is fixed, the field is its upgrade.
     pub palette_field: bool,
     pub palette_icon: bool,
-    /// The palette field's chosen width (0 in icon form): the field gives up
-    /// width down to its minimum before the New note label folds (owner,
-    /// follow-up B1), then grows back with leftover room.
+    /// The search field's own drawn width (0 in icon form): exactly its minimum or
+    /// between the minimum and full, never the minimum plus a gap.
     pub palette_w: f32,
-    /// The labelled New note button (pen + words) in the top bar: asked after the
-    /// palette trigger's field and before the status words, so the words fold
-    /// first and the label next, to the pen alone. The pen itself never leaves.
+    /// The labelled New note button (pen + words) in the top bar. The pen itself never leaves.
     pub new_label: bool,
-}
-
-/// The widths of the optional right-hand controls, 0 where the bar has none to offer.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Extras {
-    pub mic_icon: f32,
-    pub mic_label: f32,
-    pub palette_field: f32,
-    pub palette_icon: f32,
-    /// The palette field's minimum total width, gap included like
-    /// `palette_field` (0: no minimum; the field is asked whole, as before).
-    pub palette_min: f32,
-    /// The labelled New note button's word and gap beyond its pen (the pen itself
-    /// is in the fixed right side, never folded).
-    pub new_label: f32,
 }
 
 /// The widest title the bar keeps whole before it takes anything else away.
@@ -271,12 +305,6 @@ pub(crate) fn bar_text_w(window: &Window, text: &str, size: f32, weight: FontWei
 }
 /// How many measured strings the bar keeps.
 const BAR_TEXT_CACHE: usize = 16;
-/// What the bar's flex row spends that the plan's fixed widths do not name: the 6 px gaps
-/// between the controls beside the one [`BAR_GAP`] counts, the checker's 1 px border and the
-/// controls' rounding. Measured against the laid-out frames in
-/// `the_top_bars_title_is_whole_at_900_to_1440`; it is a reserve, so a little too much only drops
-/// an optional control earlier, while too little cuts the title.
-const BAR_EDGE: f32 = 40.;
 
 /// The room a title needs: 6.6 px a character at 13 px semibold (frames: 201 for 32), 7.4 at the
 /// touch size; never under [`TITLE_MIN`], never over [`TITLE_MAX`]. The frames' figures, for the
@@ -286,10 +314,14 @@ pub(crate) fn title_need(chars: usize, touch: bool) -> f32 {
     (chars as f32 * if touch { 7.4 } else { 6.9 }).clamp(TITLE_MIN, TITLE_MAX)
 }
 
-/// The least the title is cut to, to keep the crumb's folder beside it.
-const TITLE_FLOOR: f32 = 120.;
 /// The shortest title a bar keeps uncut: the frames' "Stop making cities build parking" is 201 wide.
 const TITLE_MIN: f32 = 200.;
+/// The most folder name the crumb shows (px of text) until the title is whole: a longer
+/// name is cut with an ellipsis and its full name rides the hover.
+const FOLDER_MAX: f32 = 160.;
+/// What the crumb spends around the folder's text: its 4 + 4 padding, the two 8 px gaps
+/// and the 16 px chevron.
+const FOLDER_CHROME: f32 = 40.;
 /// The least gap the bar keeps between the crumb and the right side (the bar's 16 px spacer).
 const BAR_GAP: f32 = 16.;
 /// The status folded to its counter: the mark and "12 notes".
@@ -300,145 +332,84 @@ const COUNTER_TEXT: f32 = 24.;
 /// chevron and two 8 px gaps (frames: "Essays" 76, "Reading notes" 119).
 #[cfg(test)]
 pub(crate) fn folder_w(name: &str) -> f32 {
-    6.6 * name.chars().count() as f32 + 32.
-}
-/// The status words: the mark, its gap and 5.6 px a character at 12.5 px (frames: 147 for
-/// "4 notes · 1 open point", 162 for "Delu · read to ¶3 · 1 note"); touch text is 14.5 px.
-#[cfg(test)]
-pub(crate) fn words_w(chars: usize, touch: bool) -> f32 {
-    26. + chars as f32 * if touch { 6.5 } else { 5.6 }
-}
-/// The Connections button with its gap: the 8 and 9 px padding, the 16 px graph glyph, the gap and
-/// the word "Connections" at 12.5 semibold. A test's estimate; the bar measures the word itself.
-#[cfg(test)]
-pub(crate) fn links_w() -> f32 {
-    39. + "Connections".len() as f32 * 7.4
+    6.6 * name.chars().count() as f32 + FOLDER_CHROME
 }
 
-/// `room`: the pane minus everything that never leaves (left side, Check me, More, the counter,
-/// the gap) and the whole title. What is left goes in [`bar_plan_for`]'s order: the search
-/// icon reserved, the folder, Links, the mic (its icon, then its word), the palette field's
-/// upgrade, the New note label, and the status words last; they leave in reverse, so the
-/// title is cut only after the words, the label and the field have folded.
-#[cfg(test)]
-pub(crate) fn bar_plan(
-    room: f32,
-    title_slack: f32,
-    folder: f32,
-    words_extra: f32,
-    links: f32,
-    extras: Extras,
-) -> BarPlan {
-    bar_plan_for(
-        room,
-        title_slack,
-        folder,
-        words_extra,
-        links,
-        if links > 0. { 39. } else { 0. },
-        extras,
-        false,
-    )
-}
-
-/// [`bar_plan`] with the wide desktop's order: there Speak outranks the
-/// Links button (design/voice/desktop-entry.png, 1440 with the library open, shows Speak and
-/// no Links button). Elsewhere Links comes first, as the owner asked for narrow bars.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "each bar input is a measured layout fact"
-)]
-fn bar_plan_for(
-    mut room: f32,
-    title_slack: f32,
-    folder: f32,
-    words_extra: f32,
-    links_w: f32,
-    links_icon_w: f32,
-    extras: Extras,
-    mic_first: bool,
-) -> BarPlan {
-    fn take(room: &mut f32, w: f32) -> bool {
-        let ok = *room >= w;
-        if ok {
-            *room -= w;
+/// Gives the bar's room out in the owner's fixed order (see [`BarRoom`]): each
+/// step takes all of its cost or is left for a wider bar, and once one is
+/// short no later step starts. Pure: the same numbers always give the same
+/// plan, and a wider bar never takes anything back.
+pub(crate) fn bar_plan(room: BarRoom) -> BarPlan {
+    // Step 1 is the caller's subtraction: the never-folding side and the
+    // title's minimum are out of `width` before this runs.
+    let mut left = room.width - room.fixed - room.title_min;
+    // Whether every step so far got all it can use: a short step shuts the
+    // later ones, so a part can never appear before the step above it did.
+    let mut open = true;
+    fn step(left: &mut f32, open: &mut bool, cost: f32) -> bool {
+        if !*open {
+            return false;
         }
-        ok
-    }
-    // The search icon never leaves while the sidebar is closed (owner,
-    // 2026-12-15): its width is in the fixed right side the caller measured
-    // (`room` here is already past it, and 0 beside the sidebar, where the
-    // sidebar's own field is the entry), so it is simply there; what the plan
-    // spends room on is its upgrade to the field form, asked below.
-    let search_icon = extras.palette_icon > 0.;
-    // The folder is asked next: it shows whenever it fits, the title giving up its slack
-    // (what it holds beyond [`TITLE_FLOOR`]) before the folder goes (QA 45 item 1).
-    let keep_folder = folder > 0. && room + title_slack.max(0.) >= folder;
-    if keep_folder {
-        room -= folder;
-    }
-    let links;
-    let mut links_icon = false;
-    let (mic, mic_label);
-    if mic_first {
-        mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
-        mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
-        links = links_w > 0. && take(&mut room, links_w);
-        if !links && links_w > 0. {
-            // A zero icon width means the caller already charged it as a
-            // fixed cost (the button itself never folds): show the glyph.
-            links_icon = links_icon_w <= 0. || take(&mut room, links_icon_w);
+        if cost <= 0. {
+            return true;
         }
-    } else {
-        links = links_w > 0. && take(&mut room, links_w);
-        if !links && links_w > 0. {
-            links_icon = links_icon_w <= 0. || take(&mut room, links_icon_w);
+        if *left >= cost {
+            *left -= cost;
+            true
+        } else {
+            *open = false;
+            false
         }
-        mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
-        mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
     }
-    // The fold order from here (owner, B1): the status words fold first,
-    // then the palette field gives up width down to its minimum before the
-    // labelled New note folds to its pen, then the field to its icon -- so
-    // the asks run field-to-its-minimum, label, field growth back to full,
-    // then words last. Below the minimum the order is unchanged (the label
-    // ask runs, then the icon). With no minimum asked, the whole field is
-    // asked at the minimum's place, as before. (Before the mic left the
-    // bar, its spend ahead of the words folded them for free and the icon
-    // always fit; with it gone the words took the icon's room instead.)
-    let field_full = extras.palette_field;
-    let field_min = extras.palette_min.min(field_full);
-    let ask_min = if field_min > 0. {
-        field_min
-    } else {
-        field_full
-    };
+    // 2: the words "New note".
+    let new_label = room.new_words > 0. && step(&mut left, &mut open, room.new_words);
+    // 3: the search field at its minimum (the icon is already in `fixed`).
     let mut palette_w = 0.;
-    if search_icon && ask_min > 0. && take(&mut room, (ask_min - extras.palette_icon).max(0.)) {
-        palette_w = ask_min;
+    if room.field_min > 0. && step(&mut left, &mut open, room.field_min - room.field_icon) {
+        palette_w = room.field_min;
+        // 4: it grows to full with what is left. A part-grown field has not
+        // had all it can use, so step 5 waits for a wider bar.
+        if room.field_full > room.field_min {
+            let grow = left.max(0.).min(room.field_full - room.field_min);
+            palette_w += grow;
+            left -= grow;
+            if grow < room.field_full - room.field_min {
+                open = false;
+            }
+        }
     }
-    let palette_field = palette_w > 0.;
-    let palette_icon = search_icon && !palette_field;
-    let new_label = extras.new_label > 0. && take(&mut room, extras.new_label);
-    // The field grows back before the words are asked, so the folds run
-    // words, field width, label, icon (B1).
-    if palette_field && field_min > 0. && field_full > field_min {
-        let grow = room.min(field_full - field_min);
-        palette_w += grow;
-        room -= grow;
+    // 5: the status words, the mic's word and Connections'.
+    let words = step(&mut left, &mut open, room.words);
+    let mic_label =
+        room.mic_first && room.mic_label > 0. && step(&mut left, &mut open, room.mic_label);
+    let links = room.links > 0. && step(&mut left, &mut open, room.links);
+    let mic_label = mic_label
+        || (!room.mic_first && room.mic_label > 0. && step(&mut left, &mut open, room.mic_label));
+    // 6: the folder first, up to its cap, then the title, then the folder's rest.
+    let (mut title, mut folder) = (room.title_min, 0.);
+    if open {
+        let cap = room.folder.min(FOLDER_CHROME + FOLDER_MAX);
+        if room.folder > 0. && left >= FOLDER_CHROME {
+            folder = cap.min(left);
+            left -= folder;
+        }
+        // The title grows only once the folder is settled, so a folder
+        // appearing at a wider bar can never take room the title had.
+        if room.folder <= 0. || folder >= cap {
+            let grow = (room.title - room.title_min).max(0.).min(left.max(0.));
+            title += grow;
+        }
     }
-    // Zero-cost words (already charged as a fixed cost by the caller) show
-    // even when the spends above took the room below nothing.
-    let words = words_extra <= 0. || take(&mut room, words_extra);
     BarPlan {
-        folder: keep_folder,
+        title,
+        folder,
         links,
-        links_icon,
+        links_icon: room.links > 0. && !links,
         words,
-        mic,
+        mic: room.mic_icon > 0.,
         mic_label,
-        palette_field,
-        palette_icon,
+        palette_field: palette_w > 0.,
+        palette_icon: room.field_icon > 0. && palette_w <= 0.,
         palette_w,
         new_label,
     }
@@ -2388,27 +2359,22 @@ impl Workspace {
         // there while the room moves and hands it to the sidebar's header at the same pixel when
         // it lands (`chrome::bar_move`).
         let (toggle_dx, group_dx) = crate::shell::chrome::bar_move(true);
-        // what room the bar has beside the title: the left side as it is laid out below, the
-        // right-hand controls (More, Check me with its key cap, the mic) and the gap
-        let mut arrows_on = !self.focus_mode.on();
-        // the measured left side: the shared cluster (toggle, pair) and the gap before the title
-        let mut left = f32::from(crate::shell::chrome::lead())
-            + crate::shell::chrome::leading_w(show_toggle, arrows_on)
-            + f32::from(crate::shell::chrome::gap());
-        // What the right side keeps in any case, and what goes as the room shortens, in the
-        // design's order (design/navigation/desktop-medium.png): the mic's word, then Links,
-        // then the folder and the status words; the title keeps its minimum. Phones keep all.
+        // What room the bar has: the pane less what never folds, given out in
+        // one fixed order by `bar_plan` (BarRoom). Every gap between controls
+        // is counted here, once, and every element enters at its own size.
+        let arrows_on = !self.focus_mode.on();
         let compact = env.layout == crate::delu_mobile::Layout::Compact;
         // Links shows on every bar but the phone's (its own top bar carries the same button).
-        // At 700 and up it is whole (glyph, word, count) or the glyph alone, never gone
-        // and never cut off (QA50, QA56): the glyph is a fixed cost, the word and count
-        // are the upgrade the plan asks for.
+        // At 700 and up it is whole (glyph, word) or the glyph alone, never gone and never
+        // cut off (QA50, QA56): the glyph is a fixed cost, the word is the upgrade.
         let chip_counts = self.gx_chip(cx).filter(|_| !compact);
         let has_links = chip_counts.is_some();
         let links_count = chip_counts.map(|(all, _, _)| all).unwrap_or(0);
-        let gap = if touch { 6. } else { 10. };
+        let gap = f32::from(crate::shell::chrome::gap());
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
-        // two-pane touch bar shows, 113 on the desktop (the frames' 112).
+        // two-pane touch bar shows, 113 on the desktop (the frames' 112). The key cap
+        // appears at 1000, so its width is reserved below that too: nothing the bar
+        // draws may shrink when a later control appears.
         let check_w = if touch && env.layout.docked() {
             131.
         } else if touch {
@@ -2416,8 +2382,7 @@ impl Workspace {
         } else {
             113.
         };
-        // Without the `voice` feature the mic takes no room at all: no icon width is
-        // reserved on any bar, so Links and the title keep the space it used.
+        // Without the `voice` feature the mic takes no room at all.
         let voice_on = cfg!(feature = "voice");
         let mic_full = if touch { 98. } else { 88. };
         let mic_icon = if !voice_on {
@@ -2430,123 +2395,35 @@ impl Workspace {
             28.
         };
         // The compact New note button stands in for the sidebar's row whenever
-        // no sidebar is beside the page (§11.3); like Check me its pen never
-        // leaves, so its width is part of the fixed right side the plan spends
-        // from. On an empty folder it stands down (the centred block owns the
-        // page there); the sidebar row stays.
-        let show_new = !compact
-            && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open)
-            && !self.empty_folder_showing();
-        let new_note_w = if show_new { bh + gap } else { 0. };
-        // The search icon joins the fixed right side too (owner, 2026-12-15): with
-        // the sidebar closed it never leaves, so its width is spent here, before
-        // the plan -- at 600 the plan's own room is already gone, and an icon
-        // charged to it would vanish exactly where it is needed most.
-        let show_palette =
-            !compact && !crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open);
-        let palette_icon_w = if show_palette { bh + gap } else { 0. };
-        // Check me, the counter and More never leave; phones keep the mic too (with `voice`)
-        let right_base = if touch { 10. + 44. } else { 14. + 28. }
-            + new_note_w
-            + palette_icon_w
-            + if reader {
-                check_w
-                    + COUNTER_W
-                    + COUNTER_TEXT
-                    + if compact && voice_on {
-                        mic_icon + gap
-                    } else if compact {
-                        0.
-                    } else {
-                        2. * gap
-                    }
-            } else {
-                0.
-            };
+        // no sidebar is beside the page (§11.3); its pen never leaves. On an
+        // empty folder it stands down (the centred block owns the page). The
+        // controls stay out for the whole of the sidebar's move, both ways: the
+        // room's width changes frame by frame, and a control coming back mid-way
+        // would fold the folder under a resting title (the motion tests pin it).
+        let beside = crate::delu_mobile::sidebar_beside(env.layout, self.sidebar_open)
+            || crate::delu_mobile::metrics::sidebar_moving();
+        let show_new = !compact && !beside && !self.empty_folder_showing();
+        // The search icon joins the fixed side too (owner, 2026-12-15): with the
+        // sidebar closed it never leaves; the field is its upgrade.
+        let show_palette = !compact && !beside;
         // Measured, not estimated: the same string is laid out by the same font at the same size
         // (QA 47: the estimate said the title fit at 1000 and the web's font cut it).
         let size = if touch { 14.5 } else { UI };
         let title_w =
             bar_text_w(window, &title, size, FontWeight(600.)).clamp(TITLE_MIN, TITLE_MAX);
         // The design's fold order (design/design-notes.md §11.3): below 1000 the folder leaves
-        // the crumb. It must then take no room either, or a hidden crumb costs the Links
-        // button its place (QA 56 P3-3: at 820 the pill kept only its count).
+        // the crumb, so it takes no room there.
         let folder_can_show = !medium && self.current.is_some() && !folder.is_empty();
         let crumb_w = if folder_can_show {
             // the folder, its 4 px padding, the 8 px gaps around the chevron and the chevron itself
-            bar_text_w(window, &folder, size, FontWeight::NORMAL) + 40.
+            bar_text_w(window, &folder, size, FontWeight::NORMAL) + FOLDER_CHROME
         } else {
             0.
         };
-        // Tight room: the arrows fold before the title is cut or the Links
-        // glyph is pushed out (neither may leave at 700 and up): their width
-        // goes back to the left side's room either way. Judged on the window
-        // width, not the pane's, so the sidebar's slide cannot flip it
-        // mid-animation and jump the title.
-        if arrows_on
-            && left
-                + right_base
-                + title_w
-                + BAR_GAP
-                + BAR_EDGE
-                + if has_links && window.viewport_size().width >= px(700.) {
-                    39.
-                } else {
-                    0.
-                }
-                > f32::from(window.viewport_size().width)
-        {
-            arrows_on = false;
-            left -= crate::shell::chrome::leading_w(show_toggle, true)
-                - crate::shell::chrome::leading_w(show_toggle, false);
-        }
-        let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
-        let mut extras = if reader && !compact && voice_on {
-            Extras {
-                mic_icon: mic_icon + gap,
-                mic_label: mic_full - mic_icon,
-                ..Default::default()
-            }
-        } else {
-            Extras::default()
-        };
-        // The palette trigger (docs/spec/specs/empty-states.md §6): only with the sidebar
-        // closed (beside the page, its field is the one labelled entry), never on the phone
-        // bar. Its icon's width is in the fixed right side above; the field is a
-        // leftover-room upgrade the plan asks for before the label and the words.
-        if show_palette {
-            extras.palette_field = (if touch { 200. } else { 216. }) + gap;
-            extras.palette_icon = bh + gap;
-            // The field's minimum (B1): icon, padding and the start of the
-            // placeholder; it ellipsizes beyond that (min_w_0 in the trigger).
-            extras.palette_min = 120. + gap;
-        }
-        // The labelled New note's words beyond its pen (pen + gap + padding +
-        // word, measured): asked after the palette field and before the status
-        // words, so the words fold first and the label next.
-        if show_new {
-            let word = bar_text_w(
-                window,
-                crate::settings::tr("新建笔记", "New note"),
-                if touch { 14.5 } else { 12.5 },
-                FontWeight(600.),
-            );
-            extras.new_label = word + 42. + gap;
-        }
-        // At 1100 and up the title may give up its slack so the folder stays (QA 45 item 1).
-        // Below that, and on touch layouts, the whole title still wins (QA 24 item 7).
-        let title_slack = if !touch {
-            (title_w - TITLE_FLOOR).max(0.)
-        } else {
-            0.
-        };
-        // The status words beyond the counter, measured at their own size. The
-        // counter is always reserved (COUNTER_W in the room), so the fold drops
-        // the state word first and the count stays; a held bar's words never
-        // fold (the fixed cost applied below).
-        let words_extra = if reader {
+        // The words the last steps can ask for, measured at their own size.
+        let words_w = if reader {
             let size = if touch { 13.5 } else { 12.5 };
-            if held {
+            let extra = if held {
                 let n = self.reader.comment_count();
                 let counter = if n == 1 {
                     "1 comment".to_owned()
@@ -2572,59 +2449,111 @@ impl Workspace {
                     bare.word.clone()
                 };
                 bar_text_w(window, &extra, size, FontWeight(600.))
-            }
+            };
+            // the 8 px gap between the count and the word
+            if extra > 0. { 8. + extra } else { 0. }
         } else {
             0.
         };
-        // The status words never fold away (held or not) at desktop widths:
-        // they are a fixed cost like Check me, so Links (to its glyph), the
-        // folder and the extra controls give way instead — below the widths
-        // where they folded, "reading"/"nothing new"/"failed"/"stopped"
-        // could not be read at all (QA 50 P2-1, then the narrow-window
-        // reports). A phone-width pane (< 700) keeps its own fold.
-        let (room, words_extra) = if held || window.viewport_size().width >= px(700.) {
-            (room - words_extra, 0.)
-        } else {
-            (room, words_extra)
-        };
-        // The Connections button measured: padding, the graph glyph, the gap and the word.
-        // (No count is drawn: slice D decided a dot, no badge. The number
-        // lives only in the button's name and tooltip.)
-        let links_w = if has_links {
-            bar_text_w(window, "Connections", 12.5, FontWeight(600.)) + 39.
+        // One gap between each pair of controls the row draws, groups' own
+        // rows included: the whole of what the flex row spends on gaps.
+        let target = crate::shell::chrome::target();
+        let toggle_w = if show_toggle { target } else { 0. };
+        let arrows_w = if arrows_on {
+            crate::shell::chrome::arrows_w()
         } else {
             0.
         };
-        // The Links glyph is a fixed cost too at desktop widths (charged
-        // here, asked at zero in the plan; the word is the upgrade, charged
-        // on top): the button itself never folds. Below 700 the phone fold
-        // keeps its own way.
-        let charged_icon = has_links && window.viewport_size().width >= px(700.);
-        let room = if charged_icon {
-            room - links_w.min(39.)
+        let status_base = if reader {
+            24. + COUNTER_W + COUNTER_TEXT
         } else {
-            room
+            0.
         };
-        let mut plan = bar_plan_for(
-            room,
-            title_slack,
-            crumb_w,
-            words_extra,
-            if charged_icon {
-                (links_w - 39.).max(0.)
+        let links_base = if has_links { 33. } else { 0. };
+        let more_w = if self.current.is_some() { target } else { 0. };
+        let pen_w = if show_new { bh } else { 0. };
+        let palette_icon = if show_palette { bh } else { 0. };
+        let mic_base = if reader && voice_on { mic_icon } else { 0. };
+        let widths = toggle_w
+            + arrows_w
+            + crate::shell::chrome::TITLE_GAP
+            + BAR_GAP
+            + palette_icon
+            + status_base
+            + links_base
+            + mic_base
+            + if reader { check_w } else { 0. }
+            + pen_w
+            + more_w;
+        let group_children = 2 + usize::from(arrows_on);
+        let row_children = 2 // the group and the spacer
+            + usize::from(show_toggle)
+            + usize::from(show_palette)
+            + usize::from(reader)
+            + usize::from(has_links)
+            + usize::from(mic_base > 0.)
+            + usize::from(reader)
+            + usize::from(show_new)
+            + usize::from(self.current.is_some());
+        // The held words are a state of the app, not a foldable status (privacy-ux
+        // §3.3): they are part of the fixed side, so they never go.
+        let held_w = if held { words_w } else { 0. };
+        let fixed = f32::from(crate::shell::chrome::lead())
+            + f32::from(crate::shell::chrome::bar_pr())
+            + widths
+            + held_w
+            + gap * ((row_children - 1) + (group_children - 1)) as f32;
+        let word_of =
+            |window: &mut Window, text: &str| bar_text_w(window, text, 12.5, FontWeight(600.));
+        let new_words = if show_new {
+            let word = bar_text_w(
+                window,
+                crate::settings::tr("新建笔记", "New note"),
+                if touch { 14.5 } else { 12.5 },
+                FontWeight(600.),
+            );
+            // the labelled button (10 + 16 + 6 + word + 10) beyond the pen
+            (word + 42. - bh).max(0.)
+        } else {
+            0.
+        };
+        let links_words = if has_links {
+            // the word beyond the glyph-only pill, its own 6 px gap included
+            word_of(window, "Connections") + 6.
+        } else {
+            0.
+        };
+        let room = BarRoom {
+            width: pane_w,
+            fixed,
+            title_min: TITLE_MIN,
+            title: title_w,
+            folder: crumb_w,
+            new_words,
+            field_min: if show_palette { 120. } else { 0. },
+            field_full: if show_palette {
+                if touch { 200. } else { 216. }
             } else {
-                links_w
+                0.
             },
-            if charged_icon { 0. } else { 39. },
-            extras,
-            env.layout.docked() && !touch,
-        );
+            field_icon: palette_icon,
+            words: if held { 0. } else { words_w },
+            links: links_words,
+            mic_icon: mic_base,
+            mic_label: if reader && voice_on {
+                (mic_full - mic_icon).max(0.)
+            } else {
+                0.
+            },
+            mic_first: env.layout.docked() && !touch,
+        };
+        let mut plan = bar_plan(room);
         if compact && voice_on {
             plan.mic = true;
             plan.mic_label = true;
         }
         let mic_label = plan.mic_label;
-        let (show_folder, show_status) = (plan.folder && folder_can_show, plan.words || held);
+        let (show_folder, show_status) = (plan.folder > 0. && folder_can_show, plan.words || held);
         // The count always stands beside the mark, state word or no: the fold
         // drops the word, never the count, and the face is the last thing left.
         let counter = reader
@@ -2753,7 +2682,7 @@ impl Workspace {
                                 .on_click(cx.listener(move |w, _, window, cx| {
                                     w.reader.status_open = false;
                                     w.dismiss_soft_keyboard(window, cx);
-                                    w.reader_stop_run();
+                                    w.reader_stop_anything(cx);
                                     cx.notify();
                                 })),
                         )
@@ -2980,11 +2909,16 @@ impl Workspace {
                             .debug_selector(|| "top-bar-crumb-row".into())
                             .flex_1()
                             .children(show_folder.then(|| {
+                                // The plan's segment, cut with an ellipsis: the
+                                // folder gives way by the rule, the title keeps
+                                // its minimum, and the full name is on hover.
                                 crate::shell::chrome::crumb_word(folder.clone())
                                     .id("top-bar-crumb")
                                     .no_drag()
+                                    .max_w(px((plan.folder - (FOLDER_CHROME - 8.)).max(0.)))
                                     .px(px(4.))
                                     .rounded(px(4.))
+                                    .tip(&folder, None)
                                     .debug_selector(|| "top-bar-crumb".into())
                                     .when_some(folder_page, |d, page| {
                                         d.cursor_pointer().hover(|s| s.text_color(ink)).on_click(
@@ -2996,10 +2930,12 @@ impl Workspace {
                                     })
                             }))
                             .children(show_folder.then(|| glyph("dl-chev-r", ink3)))
-                            .child(crate::shell::chrome::crumb_title_named(
-                                title,
-                                "top-bar-title",
-                            )),
+                            .child(
+                                crate::shell::chrome::crumb_title_named(title, "top-bar-title")
+                                    // The plan's title, exactly: room it did not
+                                    // give is room no later step may claim.
+                                    .max_w(px(plan.title)),
+                            ),
                     ),
             ))
             // 16 px stay between the title and the reader status
@@ -3638,283 +3574,320 @@ mod tests {
         );
     }
 
-    /// The plan against the widths measured in design/navigation (a headless render of
-    /// mockup-navigation.html, 4 Dec 2026): each frame's content at its pane width. The
-    /// schedule control has left the bar, so the frames'
-    /// 171 px cadence reserve is gone from the right side below.
+    /// The plan's own order: each step starts only when the one before it has
+    /// all it can use. One pixel short of a step leaves it and every later
+    /// step unstarted; at the step it starts whole.
     #[test]
-    fn top_bar_plan_matches_the_frames() {
+    fn the_bar_plan_gives_room_in_one_order() {
         use super::*;
-        // the frames have no mic button: More, Check me, the counter, two gaps
-        let desk_right = 14. + 28. + 112. + COUNTER_W + 20.;
-        let room = |pane: f32, left: f32, right: f32| pane - left - right - BAR_GAP - TITLE_MIN;
-        // desktop-expanded (pane 898, left 86): the status words and the folder, no Links
-        let status = words_w("4 notes · 1 open point".chars().count(), false);
-        assert!((status - 147.).abs() < 12., "{status}");
-        let p = bar_plan(
-            room(898., 86., desk_right),
-            0.,
-            folder_w("Essays"),
-            status - COUNTER_W,
-            0.,
-            Extras::default(),
-        );
-        assert_eq!(
-            p,
-            BarPlan {
-                folder: true,
-                links: false,
-                links_icon: false,
-                words: true,
-                mic: false,
-                mic_label: false,
-                palette_field: false,
-                palette_icon: false,
-                palette_w: 0.,
-                new_label: false,
-            }
-        );
-        // desktop-note (pane 1190, left 86, "Reading notes", Links): everything
-        let w = words_w("Delu · read to ¶3 · 1 note".chars().count(), false) - COUNTER_W;
-        let p = bar_plan(
-            room(1190., 86., desk_right),
-            0.,
-            folder_w("Reading notes"),
-            w,
-            links_w(),
-            Extras::default(),
-        );
-        assert_eq!(
-            p,
-            BarPlan {
-                folder: true,
-                links: true,
-                links_icon: false,
-                words: true,
-                mic: false,
-                mic_label: false,
-                palette_field: false,
-                palette_icon: false,
-                palette_w: 0.,
-                new_label: false,
-            }
-        );
-        // the folder is asked first (QA 45 item 1: it shows whenever it fits), then Links,
-        // then the words fold to the counter. At 910 the frame folded the words to keep the
-        // cadence list; with the list gone from the bar, everything fits.
-        let p = bar_plan(
-            room(910., 86., desk_right),
-            0.,
-            folder_w("Reading notes"),
-            w,
-            links_w(),
-            Extras::default(),
-        );
-        assert_eq!(
-            p,
-            BarPlan {
-                folder: true,
-                links: true,
-                links_icon: false,
-                words: true,
-                mic: false,
-                mic_label: false,
-                palette_field: false,
-                palette_icon: false,
-                palette_w: 0.,
-                new_label: false,
-            }
-        );
-        // a long status ("Delu · read to ¶10 · 5 notes · 1 open point") beside Links
-        let long = words_w(
-            "Delu · read to ¶10 · 5 notes · 1 open point"
-                .chars()
-                .count(),
-            false,
-        ) - COUNTER_W;
-        let links = links_w();
-        assert!(bar_plan(long + links + 1., 0., 0., long, links, Extras::default()).links);
-        assert!(bar_plan(links + 1., 0., 0., long, links, Extras::default()).links);
-        assert!(bar_plan(long + links + 1., 0., 0., long, links, Extras::default()).words);
-        let p = bar_plan(
-            room(780., 86., desk_right),
-            0.,
-            folder_w("Essays"),
-            status - COUNTER_W,
-            0.,
-            Extras::default(),
-        );
-        assert_eq!(
-            p,
-            BarPlan {
-                folder: true,
-                links: false,
-                links_icon: false,
-                words: true,
-                mic: false,
-                mic_label: false,
-                palette_field: false,
-                palette_icon: false,
-                palette_w: 0.,
-                new_label: false,
-            }
-        );
-        // tablet-portrait-note (pane 820, left 160, right with the counter; the cadence
-        // list's 203 is gone from this bar too, so the words now fit beside the counter)
-        let touch_right = 10. + 44. + 99. + 44. + COUNTER_W + 24.;
-        let p = bar_plan(
-            room(820., 160., touch_right),
-            0.,
-            0.,
-            words_w("4 notes".len(), true) - COUNTER_W,
-            0.,
-            Extras::default(),
-        );
-        assert!(p.words);
-        // the measured widths of the folder and Links
-        assert!((folder_w("Essays") - 76.).abs() < 6.);
-        assert!((folder_w("Reading notes") - 119.).abs() < 6.);
-        assert!((links_w() - 120.).abs() < 6.);
-    }
-
-    /// The owner's fold order (2026-12-15, width stage added by follow-up B1):
-    /// the status words fold first, then the palette field gives up width
-    /// down to its minimum (150 here) before the labelled New note folds to
-    /// its pen, then the field to its icon -- and the icon itself never
-    /// leaves while the sidebar is closed: its width is in the caller's
-    /// fixed right side, so `room` here is already past it and the icon
-    /// shows at any room. The asks run field-to-minimum (150-38=112 spend),
-    /// label (110), the field growing back to 226, then words (90); each
-    /// step's boundary is pinned below.
-    #[test]
-    fn the_status_words_fold_first_then_the_field_shrinks_then_new_note_then_the_icon() {
-        use super::*;
-        let links = links_w();
-        let extras = Extras {
-            palette_field: 226.,
-            palette_icon: 38.,
-            palette_min: 150.,
-            new_label: 110.,
+        let base = BarRoom {
+            width: TITLE_MIN,
+            title_min: TITLE_MIN,
+            title: 300.,
+            folder: 100.,
+            new_words: 50.,
+            field_min: 120.,
+            field_full: 200.,
+            field_icon: 20.,
+            words: 40.,
+            links: 30.,
             ..Default::default()
         };
-        let words = 90.;
-        // Room for Links, the field at its minimum and the label, but not
-        // the words: the label stays (B1) and the field sits at its minimum.
-        let p = bar_plan(links + 112. + 110., 0., 0., words, links, extras);
-        assert!(
-            p.links && p.palette_field && p.palette_w == 150. && p.new_label && !p.words,
+        let at = |width: f32| bar_plan(BarRoom { width, ..base });
+        // 1: the title's minimum, alone.
+        let p = at(TITLE_MIN);
+        assert_eq!(
+            (
+                p.title,
+                p.folder,
+                p.new_label,
+                p.palette_w,
+                p.words,
+                p.links
+            ),
+            (TITLE_MIN, 0., false, 0., false, false),
             "{p:?}"
         );
-        // each cumulative step, one pixel short and at the step
-        let p = bar_plan(0., 0., 0., words, 0., extras);
-        assert!(
-            p.palette_icon && !p.palette_field && p.palette_w == 0. && !p.new_label && !p.words,
-            "{p:?}"
+        // 2: the New note words, all or nothing.
+        assert!(!at(TITLE_MIN + 49.).new_label);
+        assert!(at(TITLE_MIN + 50.).new_label);
+        // 3: the field at its minimum replaces the icon (120 - 20 = 100 more).
+        let p = at(TITLE_MIN + 50. + 99.);
+        assert!(!p.palette_field && p.palette_icon, "{p:?}");
+        let p = at(TITLE_MIN + 50. + 100.);
+        assert!(p.palette_field && p.palette_w == 120., "{p:?}");
+        // 4: it grows to 200 (80 more) before any word starts.
+        let p = at(TITLE_MIN + 50. + 100. + 79.);
+        assert!(p.palette_w == 199. && !p.words && !p.links, "{p:?}");
+        assert_eq!(at(TITLE_MIN + 50. + 100. + 80.).palette_w, 200.);
+        // 5: the status words (40), then the Connections word (30).
+        assert!(!at(TITLE_MIN + 50. + 100. + 80. + 39.).words);
+        let p = at(TITLE_MIN + 50. + 100. + 80. + 40.);
+        assert!(p.words && !p.links, "{p:?}");
+        let p = at(TITLE_MIN + 50. + 100. + 80. + 40. + 30.);
+        assert!(p.words && p.links, "{p:?}");
+        // 6: the folder takes the rest up to its cap, then the title grows.
+        assert_eq!(
+            at(TITLE_MIN + 50. + 100. + 80. + 40. + 30. + 99.).folder,
+            99.
         );
-        // Below the minimum the label ask still runs (old order): at 111 the
-        // field is the icon and the label fits.
-        let p = bar_plan(111., 0., 0., words, 0., extras);
-        assert!(p.palette_icon && p.new_label && !p.words, "{p:?}");
-        let p = bar_plan(112., 0., 0., words, 0., extras);
-        assert!(
-            p.palette_field && p.palette_w == 150. && !p.new_label,
-            "{p:?}"
-        );
-        assert!(!bar_plan(221., 0., 0., words, 0., extras).new_label);
-        let p = bar_plan(222., 0., 0., words, 0., extras);
-        assert!(p.new_label && !p.words && p.palette_w == 150., "{p:?}");
-        // The field grows back before the words are asked: at 311 it is
-        // already full, and the words wait for the full sum (388).
-        let p = bar_plan(311., 0., 0., words, 0., extras);
-        assert!(!p.words && p.palette_w == 226., "{p:?}");
-        assert!(!bar_plan(387., 0., 0., words, 0., extras).words);
-        let p = bar_plan(388., 0., 0., words, 0., extras);
-        assert!(p.words && p.palette_w == 226., "{p:?}");
-        assert_eq!(bar_plan(900., 0., 0., words, 0., extras).palette_w, 226.);
-        // below the minimum the old order stands: the field ask fails at its
-        // minimum, then label (110 > room), then words (90 <= room)
-        let p = bar_plan(100., 0., 0., words, 0., extras);
-        assert!(p.palette_icon && !p.new_label && p.words, "{p:?}");
-        // the icon survives even when the folder and Links would eat everything else
-        let p = bar_plan(0., 0., 1000., words, 500., extras);
-        assert!(p.palette_icon && !p.folder && !p.links && !p.words, "{p:?}");
+        let p = at(TITLE_MIN + 50. + 100. + 80. + 40. + 30. + 200.);
+        assert_eq!((p.folder, p.title), (100., 300.), "{p:?}");
+        // A bar narrower than its fixed side keeps the title's minimum too.
+        let p = bar_plan(BarRoom {
+            width: 100.,
+            fixed: 500.,
+            title_min: TITLE_MIN,
+            title: 300.,
+            ..Default::default()
+        });
+        assert_eq!(p.title, TITLE_MIN);
     }
 
-    /// QA 45 item 1: the folder is kept while it fits, the title giving up room first.
+    /// The owner's one rule on every window: walk 360 to 1800, 1 px at a time,
+    /// across folders, titles, fields and states. No part may go down as the
+    /// window grows, the spends must fit, and the title never drops under its
+    /// minimum.
     #[test]
-    fn the_folder_is_kept_before_the_title_is_cut() {
+    fn every_part_only_grows_with_the_window() {
         use super::*;
-        // no room beyond the title, but the title could be cut by 100: the folder stays
-        assert!(bar_plan(0., 100., 90., 40., 60., Extras::default()).folder);
-        assert!(!bar_plan(0., 80., 90., 40., 60., Extras::default()).folder);
-        // and it does not wait for the status words
-        assert!(bar_plan(95., 0., 90., 40., 60., Extras::default()).folder);
+        let titles = [title_need(32, false), title_need(120, false)];
+        let folders = [0., folder_w("Essays"), folder_w(&"f".repeat(60))];
+        let fields = [(0., 0., 0.), (120., 216., 28.)];
+        // idle, comments, waiting, both: the status word and the Connections word
+        let word_options = [(0., 0.), (60., 0.), (0., 90.), (60., 90.)];
+        let new_words = 70.;
+        for title in titles {
+            for folder in folders {
+                for (field_min, field_full, field_icon) in fields {
+                    for (words, links) in word_options {
+                        let mut last = BarPlan {
+                            title: TITLE_MIN,
+                            ..Default::default()
+                        };
+                        for width in (360..=1800).map(|w| w as f32) {
+                            let p = bar_plan(BarRoom {
+                                width,
+                                title_min: TITLE_MIN,
+                                title,
+                                folder,
+                                new_words,
+                                field_min,
+                                field_full,
+                                field_icon,
+                                words,
+                                links,
+                                ..Default::default()
+                            });
+                            assert!(
+                                p.title >= last.title,
+                                "{width}: title {} under {}",
+                                p.title,
+                                last.title
+                            );
+                            assert!(
+                                p.folder >= last.folder,
+                                "{width}: folder {} under {}",
+                                p.folder,
+                                last.folder
+                            );
+                            assert!(
+                                p.palette_w >= last.palette_w,
+                                "{width}: field {} under {}",
+                                p.palette_w,
+                                last.palette_w
+                            );
+                            assert!(
+                                !last.new_label || p.new_label,
+                                "{width}: the New note words went"
+                            );
+                            assert!(!last.words || p.words, "{width}: the words went");
+                            assert!(!last.links || p.links, "{width}: Connections went");
+                            assert!(p.title >= TITLE_MIN, "{width}: title {}", p.title);
+                            let spent = p.title
+                                + p.folder
+                                + if p.new_label { new_words } else { 0. }
+                                + if p.palette_field {
+                                    p.palette_w - field_icon
+                                } else {
+                                    0.
+                                }
+                                + if p.words { words } else { 0. }
+                                + if p.links { links } else { 0. };
+                            assert!(spent <= width, "{width}: spent {spent}");
+                            last = p;
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    /// Links is whole or gone: one button, glyph and word together, with no count-only or
-    /// glyph-only fallback; all before the title is cut below its minimum.
+    /// The owner's guarantee: at 1440 and 1280 with the sidebar closed, the
+    /// words "New note" are there with any folder name.
     #[test]
-    fn the_links_button_is_whole_or_gone() {
+    fn new_note_words_stay_at_1440_and_1280_with_any_folder() {
         use super::*;
-        let links = links_w();
-        assert!(bar_plan(links + 1., 0., 0., 0., links, Extras::default()).links);
-        // one pixel short of the whole button: it goes, rather than shrinking
-        assert!(!bar_plan(links - 1., 0., 0., 0., links, Extras::default()).links);
-        assert!(!bar_plan(1., 0., 0., 0., links, Extras::default()).links);
-        // no Links (no open note): no button, and no room spent on it
-        assert!(!bar_plan(100., 0., 0., 0., 0., Extras::default()).links);
+        for width in [1280., 1440.] {
+            for folder in [folder_w("Essays"), folder_w(&"f".repeat(60))] {
+                let p = bar_plan(BarRoom {
+                    width,
+                    fixed: 560.,
+                    title_min: TITLE_MIN,
+                    title: 400.,
+                    folder,
+                    new_words: 80.,
+                    field_min: 120.,
+                    field_full: 216.,
+                    field_icon: 28.,
+                    words: 120.,
+                    links: 90.,
+                    ..Default::default()
+                });
+                assert!(p.new_label, "{width}, folder {folder}: {p:?}");
+            }
+        }
+    }
+
+    /// The folder is cut at 160 px of text (200 with the chevron and gaps) at
+    /// every width -- a fixed cap keeps the bar's motion still when the sidebar's
+    /// controls come and go -- and it can never take the New note words' room.
+    #[test]
+    fn the_folder_is_cut_at_160() {
+        use super::*;
+        let base = BarRoom {
+            width: 0.,
+            title_min: TITLE_MIN,
+            title: 300.,
+            folder: 500.,
+            new_words: 70.,
+            ..Default::default()
+        };
+        // The words come first: with room for them and less than the chevron,
+        // the folder waits.
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 70. + 39.,
+            ..base
+        });
+        assert!(p.new_label && p.folder == 0., "{p:?}");
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 70. + 200.,
+            ..base
+        });
+        assert_eq!(p.folder, 200., "the cap holds");
+        // Once the folder has its cap, the title takes its slack.
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 70. + 200. + 150.,
+            ..base
+        });
+        assert_eq!((p.title, p.folder), (300., 200.), "{p:?}");
+    }
+
+    /// The field is drawn at its own width: 120 at the minimum, 216 at full,
+    /// never a gap more (the bar adds the gaps itself).
+    #[test]
+    fn the_search_field_is_drawn_at_its_own_width() {
+        use super::*;
+        let base = BarRoom {
+            width: 0.,
+            title_min: TITLE_MIN,
+            title: 200.,
+            field_min: 120.,
+            field_full: 216.,
+            field_icon: 28.,
+            ..Default::default()
+        };
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 92.,
+            ..base
+        });
+        assert!(p.palette_field && p.palette_w == 120., "{p:?}");
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 92. + 50.,
+            ..base
+        });
+        assert!(p.palette_field && p.palette_w == 170., "{p:?}");
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 92. + 96.,
+            ..base
+        });
+        assert!(p.palette_field && p.palette_w == 216., "{p:?}");
+        // An icon and nothing more: no field, no word.
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN,
+            title_min: TITLE_MIN,
+            title: 200.,
+            field_icon: 28.,
+            field_min: 120.,
+            field_full: 216.,
+            ..Default::default()
+        });
+        assert!(
+            p.palette_icon && !p.palette_field && p.palette_w == 0.,
+            "{p:?}"
+        );
+    }
+
+    /// The Connections word is whole or gone; its glyph never leaves (it is fixed).
+    #[test]
+    fn the_links_word_is_whole_or_gone() {
+        use super::*;
+        let base = BarRoom {
+            width: 0.,
+            title_min: TITLE_MIN,
+            title: 200.,
+            links: 90.,
+            ..Default::default()
+        };
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 89.,
+            ..base
+        });
+        assert!(!p.links && p.links_icon, "{p:?}");
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 90.,
+            ..base
+        });
+        assert!(p.links && !p.links_icon, "{p:?}");
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN,
+            links: 0.,
+            ..base
+        });
+        assert!(!p.links && !p.links_icon, "{p:?}");
     }
 
     /// QA 55 D1: at 1440 with the library open the wide bar keeps Speak (with its word)
-    /// and the Links button gives way first (design/voice/desktop-entry.png,
-    /// which shows Speak and no Links button at that width).
+    /// and the Connections word gives way first (design/voice/desktop-entry.png).
     #[test]
     fn the_wide_bar_keeps_speak_before_links() {
         use super::*;
-        let extras = Extras {
+        let base = BarRoom {
+            width: 0.,
+            title_min: TITLE_MIN,
+            title: 200.,
             mic_icon: 38.,
             mic_label: 60.,
+            links: 90.,
+            mic_first: true,
             ..Default::default()
         };
-        let links = links_w();
-        // room for Speak with its word and Links, and one pixel less
-        let room = links + 38. + 60. - 1.;
-        let wide = bar_plan_for(room, 0., 0., 0., links, 39., extras, true);
-        assert!(wide.mic && wide.mic_label);
-        assert!(!wide.links);
-        // the same room in the medium order spends it on Links and loses Speak's word
-        let medium = bar_plan(room, 0., 0., 0., links, extras);
-        assert!(medium.links && medium.mic && !medium.mic_label);
-    }
-
-    /// QA 24 item 7: at medium widths the title is whole and Speak and Links go
-    /// before it is cut (design/navigation/desktop-medium.png).
-    #[test]
-    fn the_title_is_kept_whole_before_the_optional_controls() {
-        use super::*;
-        let title = title_need(
-            "A street is a room without a ceiling".chars().count(),
-            false,
-        );
-        assert!(title > TITLE_MIN && title <= TITLE_MAX, "{title}");
-        let extras = Extras {
-            mic_icon: 38.,
-            mic_label: 60.,
-            ..Default::default()
-        };
-        let links = links_w();
-        // plenty of room: everything
-        let p = bar_plan(900., 0., 80., 90., links, extras);
-        assert!(p.links && p.mic && p.mic_label && p.words && p.folder);
-        // short of room: the words, the mic's word and then the mic go first, Links last
-        let p = bar_plan(links + 38. + 10., 0., 0., 90., links, extras);
-        assert!(p.links && p.mic && !p.mic_label && !p.words);
-        let p = bar_plan(links + 10., 0., 0., 90., links, extras);
-        assert!(p.links && !p.mic);
-        let p = bar_plan(links - 1., 0., 0., 90., links, extras);
-        assert!(!p.links);
-        // no room left after the whole title: only Check me, the counter and More remain
-        let p = bar_plan(0., 0., 80., 90., links, extras);
-        assert!(!p.links && !p.mic && !p.words && !p.folder);
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 60. + 90.,
+            ..base
+        });
+        assert!(p.mic && p.mic_label && p.links, "{p:?}");
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 60. + 89.,
+            ..base
+        });
+        assert!(p.mic && p.mic_label && !p.links, "{p:?}");
+        // the medium order spends it on Connections and loses Speak's word
+        let p = bar_plan(BarRoom {
+            width: TITLE_MIN + 60. + 89.,
+            mic_first: false,
+            ..base
+        });
+        assert!(p.links && !p.mic_label, "{p:?}");
     }
 }
