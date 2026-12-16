@@ -8,7 +8,8 @@ PNGs in `target/mock/ai3-*.png`, every frame rendered and viewed.
 Approved by the owner 16 Dec: a small menu on every note (§5.1), Turn on
 right in the list, everything on after one yes (§6), the download inside
 that yes (§6.1), what Delu finds counts without a Confirm (§5.1), a link stays neutral and
-the menu says where a card comes from (§5.5). Clickable:
+the menu says where a card comes from (§5.5), one word above each title,
+the same from both notes (§5.1). Clickable:
 [`design/mockup-agree-yourself.html`](../../../design/mockup-agree-yourself.html).
 
 Owner, 15 Dec 2026: "combine connections, graphs, and delu ai together?
@@ -120,8 +121,9 @@ filter, a card and a Graph line. Findings:
 | Card | "≠ Disagrees with this note" ✓ | "≠ Tension" ✓ (quotes below say the rest) | "≠ Pulls against this note" ✓ clearest here |
 | Graph line | "disagrees" ✓ | "tension" ✓ | "pulls against" ✓ clearest here |
 
-Decided 15 Dec: **Tensions** everywhere, **Agrees with this note** for a
-supporting relation. Since 16 Dec there is no word for an unconfirmed
+Decided 15 Dec: **Tensions** everywhere it is counted. Decided 16 Dec: the
+card and the Graph line say **Disagrees** and **Agrees**, without "this
+note" or "it", because the owner found such sentences confusing (§5.1). Since 16 Dec there is no word for an unconfirmed
 state, because there is no such state (§5.1). Same words in the top bar, filters, cards, the
 Graph, Settings and Getting started. (Reason recorded: Tensions is the
 only candidate that works as the countable noun the bar and filter
@@ -132,14 +134,14 @@ need; "1 disagrees" and "1 pulls against" fail there.)
 | Provider persona / connection | Your AI; Delu in sentences | "your model", provider unnamed in feature copy |
 | Ask for a read now | Check me | (kept) |
 | Margin questions | (kind labels kept, except below) | "reader", "automatic runs" in user copy |
-| Disagreeing passages | Tensions (bar: "1 tension"; card: "This note disagrees with it", §5.1; line legend: tension) | Pulls against, Contradicts an earlier note, tension checks |
-| Supporting passages | Agrees (card: "This note agrees with it" or "It agrees with this note", §5.1; arrow shows direction; filter: Agrees) | Backs up (the arrow keeps the `supports:` direction) |
+| Disagreeing passages | Tensions where it is counted (bar: "1 tension"; filter, group, view); Disagrees on the card, in the menu, on the Graph line, in its legend and table | This note disagrees with it, It disagrees with this note, Pulls against, Contradicts an earlier note, tension checks |
+| Supporting passages | Agrees, everywhere (card, menu, Graph line, legend, table) | This note agrees with it, It agrees with this note, Agrees with this note, Backs up (the arrow keeps the `supports:` direction) |
 | Developing a note | Expands on | (kept; no plainer word exists) |
 | A relation Delu found | "Found by Delu", at the foot of the open menu, nowhere else | Proposed, Suggested, Confirm, "not yet confirmed", "counts only if you confirm it" |
 | Same subject, found on the device | Similar topic (card line, group heading, Graph legend and table); Find notes on a similar topic (Settings row); Similar topics (status and other sentences) | Similar, Similar notes, Similar passages, Similar while you write, Find notes about the same thing, earlier-note search, search model, by meaning; Near this paragraph as a feature name (group heading may stay) |
 | Asked twice | Same question, only as the "?" line's legend word | (kept) |
-| A link the person made | You link to it; It links here; Just a link in the menu. Filter, group and legend: Links, link | Linked here; Similar topic on a linked note |
-| Where a card comes from | One line at the foot of its open menu: From your link / Found on this device, no AI / Found by Delu (§5.5) | a sign on the card, "found by meaning 0.62" |
+| A link the person made | Linked (card, Graph line, legend, table); Just linked in the menu; Links where it is counted (filter, group) | You link to it, It links here, Linked here, Just a link; Similar topic on a linked note |
+| Where a card comes from | One line at the foot of its open menu: Linked in this note / Linked in <title> / Found on this device, no AI / Found by Delu / Marked in <title> (§5.5) | From your link, a sign on the card, "found by meaning 0.62" |
 | Agree/disagree pair work | Point out notes that agree or disagree (row) | Suggest how notes relate, relation checks, pairs compared |
 | Device work sign | This device | On this device · no network as a group banner over contradictory copy |
 | Provider work sign | Your AI | To api.openai.com per row (host named once, on the Your AI line) |
@@ -309,7 +311,7 @@ both) and the same words; its side panel is this panel. Changes from
 landing, words only:
 
 - The raised tension card with its buttons goes; a tension is a card like
-  every other, with the line "This note disagrees with it" (§5.1).
+  every other, with the word "Disagrees" (§5.1).
 - Bar chip: "12 connections · 1 tension" (already the landing form).
 - Palette: "Proposed relations" goes; "Tensions in Graph" stays. The
   Graph's Proposed count, view and queue go (§5.4).
@@ -330,27 +332,47 @@ after an `@` pick. Built after beta.3 with the rest of this spec (slice 6).
 Mockup: [`design/mockup-agree-yourself.html`](../../../design/mockup-agree-yourself.html)
 (clickable, every state). Marking uses no AI, no key, no consent, no cost.
 
-**The menu.** The line above each title says how the two notes are
-related, with the Graph's line as sample. Two are neutral: "You link to
-it" (or "It links here") for a link, "Similar topic" for what the device
-found (§5.5). Two say how: "This note agrees with it", "This note
-disagrees with it". It is a
-button with a small arrow. "This note" is the open note, "it" the note on
-the card. A card whose own note says it about this one reads "It agrees
-with this note" or "It disagrees with this note"; the menu still writes
-only to the open note.
+**The menu.** The line above each title says in one or two words how the
+two notes are related, with the Graph's line as sample. Two are neutral:
+**Linked**, and **Similar topic** for what the device found (§5.5). Two say
+how: **Agrees**, **Disagrees**. It is a button with a small arrow.
+
+The owner, 16 Dec: *"'it links here' and 'you link to it' sounds a little
+confusing to the user"*. Who is "it", where is "here"? So each word is the
+same from both notes, and no word on a card, in the menu or in its foot is
+"it" or "here" for a note. Which note holds the link or the mark stands in
+the foot of the open menu (§5.5). Direction stays in the file
+(`supports:` in one note) and in the Graph's arrow, which starts at the
+note that holds the mark.
+
+The menu writes only to the open note. So everything said in this note can
+be taken back in this note, and no other file changes unseen. (Today
+Confirm writes `supports:` into the note Delu found it in, also when that
+is the other note: `confirm.rs::confirm_relation`. That changes.)
 
 | Pick | What happens |
 |---|---|
-| This note agrees with it | `supports:` gets `[[Card note]]` in the open note; the Graph draws the arrow towards the card note |
-| This note disagrees with it | `pulls_against:` gets it; double plum line with "≠"; the Tensions count rises |
+| Agrees | `supports:` gets `[[Card note]]` in the open note; the Graph draws the arrow towards the card note |
+| Disagrees | `pulls_against:` gets it; double plum line with "≠"; the Tensions count rises |
 | The other one | One edit: the link leaves one key and enters the other |
-| Just a similar topic / Just a link | The mark leaves the key; the card is neutral again. A link in the text stays |
+| Just a similar topic / Just linked | The mark leaves the key; the card is neutral again. A link in the text stays |
 | Nothing | Nothing is written |
 
 - **The message**: "Marked as agreeing" or "Marked as disagreeing", with
   Undo, 8 s, also ⌘Z. Taking a mark back says "Mark removed". No key
   name and no word about properties, here or in any other message.
+- **A mark written in the other note** shows the same word. The menu ticks
+  it, its three choices are disabled, the foot says "Marked in <title>. The
+  mark can only be changed in that note." and a last row, **Open that
+  note**, goes there. Without this a pick would seem to do nothing: the
+  other note's mark would still stand.
+- **Marks in both notes.** The same word: the menu works for the mark in
+  this note, and the foot says "Also marked in <title>." Taken back, the
+  card keeps the word, now as the other note's mark, and the message says
+  "Mark removed in this note". Two different words: the card says
+  Disagrees (tension first, §3), the tick stands on this note's word, and
+  the foot says "Marked as agreeing in this note, as disagreeing in
+  <title>."
 - A failed write changes nothing and says "Could not save. Nothing
   changed." with Try again. A note that cannot be changed shows the words
   without the arrow, and no menu.
@@ -360,7 +382,15 @@ only to the open note.
   240 ms, the old one fades in 120 ms, the "≠" tile lands with
   `--spring-pop`. Off and reduced motion: at once.
 - Keyboard: ↑ ↓ between cards, Enter opens, ↑ ↓ in the menu, Enter picks,
-  Esc closes; focus stays on the card's line. Phone: every target is 48
+  Esc closes; focus stays on the card's line. Disabled choices can be
+  reached and are announced as such.
+- Screen readers: the button's name is a whole sentence that starts with
+  the word on it and names the open note: "Disagrees with Homes on car
+  parks, change"; "Linked with ..., change"; "Similar topic to ...,
+  change". For a mark of the other note the end is "marked in <title>"
+  instead of "change"; for a note that cannot be changed it is left out.
+  The card itself is named by its title.
+- Phone: every target is 48
   high. Near the bottom of the list the menu opens upwards.
 
 **What Delu finds simply counts.** The owner, 16 Dec, about Confirm on the
@@ -377,18 +407,18 @@ to be written into a note to show a relation.
   after the person picked the same relation.
 - **The note file is not touched by a find**, not one byte. Find, question
   and passages live in `.delu/` (Constitution, Article 5, points 3 and 4).
-- **Other kinds Delu finds** use their own words on the same card: "This
-  note expands on it", "Both ask the same question". Such a relation, or an
-  agreement that runs the other way ("It agrees with this note"), stands as
-  one more row, ticked, at the top of that card's menu.
+- **Other kinds Delu finds** use their own words on the same card: "Expands
+  on", "Same question". Such a relation stands as one more row, ticked, at
+  the top of that card's menu. An agreement that runs the other way is
+  simply "Agrees".
 
 **The menu on a find** has one row more, and a foot:
 
 | Pick on a find | What happens |
 |---|---|
-| The ticked relation | It becomes the person's: the key is written as in the table above, in the note the relation starts from. "Marked as disagreeing". Nothing on screen asks for this |
+| The ticked relation | It becomes the person's: the key is written as in the table above, always in the open note, so it can be taken back there. If Delu found that the other note supports this one, the arrow now starts at this note. "Marked as disagreeing". Nothing on screen asks for this |
 | The other one | The person's word replaces Delu's; the question goes |
-| Just a similar topic / Just a link | The relation goes, the card stays. "Marked as just a similar topic" or "Marked as just a link" |
+| Just a similar topic / Just linked | The relation goes, the card stays. "Marked as just a similar topic" or "Marked as just linked" |
 | Not related | The relation goes and the note leaves the list and this Graph; a note the text links to stays as a link. "Marked as not related" |
 
 One pick, one Undo: it brings back exactly what was there, question and
@@ -406,7 +436,7 @@ readers get the foot as the menu's description.
 
 **The person's word stands.** A marked pair is never checked again
 (`checks.rs::candidates`). After a mark is taken back, after Just a
-similar topic or Just a link and after Not related, Delu does not bring
+similar topic or Just linked and after Not related, Delu does not bring
 the pair back unless one of the two passages changes, as with today's Not related.
 
 ### 5.2 The last line of the list: only when there is something to do
@@ -439,9 +469,8 @@ the other switches, and nowhere else.
 2. One look at this note's pairs: one call, at most 5 pairs, inside the
    daily limit (§8). It also runs at Only when I ask: the press is the ask.
 3. What it finds shows where it belongs and counts at once (§5.1). The
-   card's own line changes from Similar topic or You link to it to agrees
-   or disagrees, with
-   Delu's question under the passage, and the card is lit where it stands
+   card's own word changes from Similar topic or Linked to Agrees or
+   Disagrees, with Delu's question under the passage, and the card is lit where it stands
    for 1.2 s (paper-3; the light goes in 240 ms, reduced motion: at
    once). The count on Tensions goes up. The Graph draws its full line. No sentence announces it. If the
    card is out of view, the count is the sign: the list never scrolls by
@@ -544,26 +573,30 @@ and the open menu says who knows it.
 
 | The card is there because | Line on the card | Graph line | Foot of the open menu |
 |---|---|---|---|
-| The open note links to it | You link to it | thin, solid | From your link, and the sentence with the link |
-| Its note links to this one | It links here | thin, solid | From your link, and the sentence in that note |
+| The open note links to the card's note | Linked | thin, solid | Linked in this note, and the sentence with the link |
+| The card's note links to the open note | Linked | thin, solid | Linked in <title of the card's note>, and the sentence in that note |
+| Both link to each other | Linked | one line, thin, solid | both of the above, this note first |
 | The device found the same subject | Similar topic | thin, dashed (2 3) | Found on this device, no AI |
-| Delu found a relation | This note disagrees with it, ... | the relation's line | Found by Delu, and the two passages |
-| The person marked it | This note agrees with it, ... | the relation's line | none: the tick is their own word |
+| Delu found a relation | Agrees, Disagrees, Expands on, Same question | the relation's line | Found by Delu, and the two passages |
+| The person marked it in this note | Agrees, Disagrees | the relation's line | none: the tick is their own word |
+| The person marked it in the other note | Agrees, Disagrees | the relation's line, the arrow starting there | Marked in <title>. The mark can only be changed in that note. |
 
 **A link wins over what the device finds.** A note the person links to is
-always "You link to it", also when the device finds its topic similar or
+always "Linked", also when the device finds its topic similar or
 the same question in it. One note, one card: it stands under Links, is
 counted once and has one thin solid line, never a dashed one beside it.
 Near this paragraph leaves linked notes out and fills its places with
-others. If both notes link to each other, the line is "You link to it".
-Embeds count as links. Several links to one note: the first sentence, up to
-two lines, with the link drawn as in the note.
+others. Both notes link to each other: still one card, and the foot
+shows both sentences. Embeds count as links. Several links from one note:
+its first sentence, up to two lines, with the link drawn as in the note.
+The foot writes out the title of the other note, never "it" or "here", in
+ink-2 at weight 600 so that it reads as a name; a long title wraps.
 
 - Only what is shown changes. The device keeps its own result, so a linked
   pair is still compared (`checks.rs::candidates`), and when the link is
   deleted the card becomes "Similar topic" at the next refresh.
 - A mark or a find on a linked note takes its place on the card, as on
-  every card. Taken back, the card is "You link to it" again.
+  every card. Taken back, the card is "Linked" again.
 - Filters: Links counts every linked note, also a marked one. Related is
   as before, similar topics and agreements.
 - The sentence is read from the open notes and the link index, when the
@@ -619,11 +652,12 @@ meaning." (`delu_sync/capability.rs` :33) and "Off in this browser build."
 `scene.rs` :37 (chip, legend, table), "Similar passages · by meaning"
 `panel.rs` :1686, "Similar passage" :3052, "Similar while you write" :3174
 and `ui/mod.rs` :87 (heading becomes Near this paragraph), "You link to it
-here" and "Linked here" `panel.rs` :1587, "found by meaning 0.62"
+here" and "Linked here" `panel.rs` :1587 (both become Linked), "found by meaning 0.62"
 `graph_view.rs` :1786, the notices :2757 to :2761, "Similar passages are off"
 `embed.rs` :42, the rows of `page.rs` :196 to :479 (§4) and the switch in
-`getting_started.rs` :3472. DESIGN.md's word table (:97) and line table
-(:786) change in the same commit.
+`getting_started.rs` :3472. DESIGN.md's word table (:97), the section label "Linked here"
+(:217), the line table (:786) and the compass (:828, "Backs up") change in
+the same commit.
 
 ## 6. Consent: one sheet, one yes
 
@@ -877,7 +911,7 @@ pictures checked against §4/§5 frames.
    Tests: write, switch, clear and undo round-trips; plain link
    unchanged when nothing is picked; a marked pair is never a candidate
    again; picking the relation Delu found writes the key once and the foot
-   of the menu goes; Just a similar topic, Just a link and Not related
+   of the menu goes; Just a similar topic, Just linked and Not related
    write nothing to a note,
    and the pair comes back by neither path until a passage changes; one
    Undo after each of the four picks restores card, question, margin note,
@@ -888,15 +922,28 @@ pictures checked against §4/§5 frames.
    and Graph without scrolling the list; switching the row off in Settings
    drops a late answer; a failure shows only in the footer.
    Where a card comes from (§5.5):
-   - a note that is linked and has a similar topic is one card, "You link
-     to it", under Links, one in the count and in the top bar, one thin
+   - a note that is linked and has a similar topic is one card, "Linked",
+     under Links, one in the count and in the top bar, one thin
      solid line and no dashed one; the same with a same question the
-     device found, for "It links here", and for an embed;
+     device found, when the other note has the link, when both have it, and
+     for an embed;
+   - opened from either note, the card has the same word for a link, a
+     similar topic, an agreement and a disagreement; "it links", "you link",
+     "links here", "this note agrees" and "this note disagrees" are on no
+     surface;
+   - a mark in the other note: the word, the tick, three disabled choices,
+     the foot with its title, Open that note; no pick changes a file; the
+     arrow starts at that note;
+   - marks in both notes, the same and different: the word, the tick and
+     the foot as in §5.1; taking back changes only the open note's file;
+   - picking an agreement Delu found in the other direction writes only to
+     the open note;
+   - the button's accessible name in each state (§5.1);
    - it is not in Near this paragraph, and is still a pair candidate;
    - link deleted: the card becomes "Similar topic"; link added: the
      reverse; a mark on it stays through both;
-   - the foot is right for each source: the sentence with the link from the
-     open note or the other one, "Found on this device, no AI", "Found by
+   - the foot is right for each source: "Linked in this note", "Linked in
+     <title>" or both, each with its own sentence, "Found on this device, no AI", "Found by
      Delu" with both passages, none on the person's own mark; opening it
      writes and sends nothing;
    - without the model, and with the row off: links and marks only, no
@@ -1006,8 +1053,10 @@ plain failure + action button. Success: footer "Up to date".
 arrow, no box. Hover: paper-3 at 60%, 90 ms. Focus: ring at once. Open:
 paper-3, menu raised with pop shadow, tick on the current one; on a find
 Not related as a fourth row. Foot under a hairline, sans ink-3, the
-writer's sentences serif: From your link, Found on this device, no AI, or
-Found by Delu; none on the person's own mark. Active:
+writer's sentences serif: Linked in this note, Linked in <title>, Found on
+this device, no AI, Found by Delu, or Marked in <title>; none on a mark
+made in this note. A mark of the other note: choices at 45%, the ticked one
+at full strength, Open that note below them. Active:
 1 px press. Disabled: words without arrow. Loading: n/a (written at
 once). Error: toast with Try again. Success: the words themselves, plum
 for disagrees, ink for agrees, plus the toast.
@@ -1037,7 +1086,8 @@ Nothing animates at rest; hover 90 ms only.
 
 - Page: **A**, three things Delu can do (§4). B removed; one line on
   why it lost is in §4.
-- Words: **Tensions**, **Agrees with this note** (§2), same in bar,
+- Words: **Tensions**, **Agrees with this note** (§2; since 16 Dec the card
+  says Agrees and Disagrees), same in bar,
   filters, cards, Graph, Settings and Getting started. "Suggested" as a
   state word was decided here too and dropped on 16 Dec.
 - **Folders Delu skips**: Delu never reads or sends a skipped note by
@@ -1050,9 +1100,13 @@ Nothing animates at rest; hover 90 ms only.
 
 Approved by the owner, 16 Dec 2026:
 
+- **One word, the same from both notes** (§5.1): "'it links here' and 'you
+  link to it' sounds a little confusing to the user". Linked, Similar
+  topic, Agrees, Disagrees. Which note holds the link or the mark stands
+  in the foot of the open menu, by title.
 - **A link is neutral and stays a link** (§5.5): "there should be a default
   neutral option that is not 'similar', since all we know is that the user
-  linked those notes, but not how they are linked right?" "You link to it"
+  linked those notes, but not how they are linked right?" "Linked"
   wins over what the device finds; "Similar" becomes "Similar topic"; the
   open menu says where a card comes from. The filter Related stays.
 - **What Delu finds simply counts** (§5.1): "why is it still asking the
