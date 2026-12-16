@@ -569,13 +569,13 @@ html:not(.js) .modes { display: none; }
   .cloud-svg--phone .bar-logo { transform: scale(0.75); }
 }
 /* Reduced motion and no JavaScript rest on the finished page: lines, caret, no clouds. */
-html:not(.motion) .speed-slot .thought-cloud, html:not(.motion) .speed-slot .fly-light,
+html:not(.motion) .speed-slot .thought-cloud, html:not(.motion) .speed-slot .trail-layer, html:not(.motion) .speed-slot .fly-light,
 html:not(.motion) .speed-slot .fly-dark { display: none; }
 /* With motion the sheet is brought in by speed.ts; its lines and caret appear as each
    thought lands. Without it they are the finished page. */
 html.motion .speed-slot .sheet { visibility: hidden; }
 /* Nothing is painted before the scene starts: no thought, and no word of one. */
-html.motion .speed-slot:not(.is-playing) :is(.thought-cloud, .fly-light, .fly-dark) { visibility: hidden; }
+html.motion .speed-slot:not(.is-playing) :is(.thought-cloud, .trail-layer, .fly-light, .fly-dark) { visibility: hidden; }
 html.motion .speed-slot :is(.home-line, .bullet, .caret) { opacity: 0; }
 /* A safe end for a resize in the middle of the scene, and a final resting state. */
 .speed-slot.is-done .sheet { opacity: 1 !important; visibility: visible !important; }
@@ -583,12 +583,11 @@ html.motion .speed-slot :is(.home-line, .bullet, .caret) { opacity: 0; }
 /* The one sign of life once the last word is down: the caret blinks a few times and rests. */
 html.motion .speed-slot.is-done .caret { opacity: 1; animation: caret-blink 1s steps(1) 3; }
 @keyframes caret-blink { 50% { opacity: 0; } }
-.speed-slot.is-done .thought-cloud, .speed-slot.is-done .fly-light, .speed-slot.is-done .fly-dark { display: none; }
+.speed-slot.is-done .thought-cloud, .speed-slot.is-done .trail-layer, .speed-slot.is-done .fly-light, .speed-slot.is-done .fly-dark { display: none; }
 @media (min-width: 60em) { .cloud-svg--wide { display: block; } .cloud-svg--phone { display: none; } }
 .speed-slot .sheet-body { fill: var(--color-raised); }
 .speed-slot .cloud-shape { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 2.5; stroke-linejoin: round; }
 .speed-slot .trail-bubble { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 2.5; }
-.speed-slot .shard { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 2.5; stroke-linejoin: round; }
 /* The cloud's own text is only measured; speed.ts flies a copy of each word. */
 .speed-slot .cloud-line { fill: var(--color-night-ink); text-anchor: middle; visibility: hidden; }
 .speed-slot .fly-word { text-anchor: start; }
