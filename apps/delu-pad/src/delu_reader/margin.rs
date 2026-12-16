@@ -142,6 +142,7 @@ impl Render for MarginView {
         let now = super::clock::now_ms() as i64;
         let has_selection = ws.read(cx).reader_has_selection(cx);
         let flashing = r.detached_hint_until > now.max(0) as u64;
+        let hint_id = r.detached_hint_id.clone();
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
@@ -708,6 +709,7 @@ impl Render for MarginView {
                 selected.clone(),
                 has_selection,
                 flashing,
+                hint_id.clone(),
                 compact,
                 (base, foot),
                 cx,
@@ -895,7 +897,7 @@ impl MarginView {
 /// This is the only styling the margin adds to model text. [`emphasis`] is where that is decided:
 /// never an underline, a colour or a link, and the schemes of any URL are already dropped when the
 /// reply is stored (`delu_ai::strip_url_schemes`), so nothing model-written can become a link.
-fn italics(s: &str) -> StyledText {
+pub(super) fn italics(s: &str) -> StyledText {
     let (plain, marks) = emphasis(s);
     StyledText::new(plain).with_highlights(marks)
 }
@@ -1319,7 +1321,7 @@ fn card(
                 .line_height(px(20.))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(ink(Token::Ink))
-                .child(q.clone()),
+                .child(italics(q)),
         );
     }
     for line in &c.thread {
@@ -1336,7 +1338,7 @@ fn card(
                 .text_size(px(13.5))
                 .line_height(px(20.))
                 .text_color(ink(Token::Ink2))
-                .child(line.body.clone())
+                .child(italics(&line.body))
         });
     }
     let meta = c.meta(now);
@@ -1651,6 +1653,7 @@ fn detached_section(
     selected: Option<String>,
     has_selection: bool,
     flashing: bool,
+    hint_id: Option<String>,
     compact: bool,
     (base, top): (f32, f32),
     cx: &mut Context<MarginView>,
@@ -1668,6 +1671,7 @@ fn detached_section(
             selected,
             has_selection,
             flashing,
+            hint_id,
             compact,
             cx,
         ))
@@ -1682,6 +1686,7 @@ pub(super) fn detached_group(
     selected: Option<String>,
     has_selection: bool,
     flashing: bool,
+    hint_id: Option<String>,
     compact: bool,
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
@@ -1825,7 +1830,7 @@ pub(super) fn detached_group(
                                         "reattach-{}",
                                         d.id
                                     )))
-                                    .sized(if crate::delu_mobile::touch_density() {
+                                    .sized(if crate::delu_mobile::touch_targets() {
                                         ButtonSize::Touch
                                     } else {
                                         ButtonSize::Xs
@@ -1847,7 +1852,7 @@ pub(super) fn detached_group(
                         )
                         .child(
                             Button::outline(SharedString::from(format!("drop-{}", d.id)))
-                                .sized(if crate::delu_mobile::touch_density() {
+                                .sized(if crate::delu_mobile::touch_targets() {
                                     ButtonSize::Touch
                                 } else {
                                     ButtonSize::Xs

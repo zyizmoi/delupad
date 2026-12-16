@@ -974,11 +974,12 @@ impl Workspace {
                 );
             }
             Err(e) => {
-                let detail = e
-                    .chain()
-                    .map(|cause| crate::settings::diagnostic(&cause.to_string()))
-                    .collect::<Vec<_>>()
-                    .join(": ");
+                let detail = crate::settings::plain_file_error(
+                    &e.chain()
+                        .map(|cause| cause.to_string())
+                        .collect::<Vec<_>>()
+                        .join(": "),
+                );
                 let msg = crate::localized_format!(
                     "恢复失败：{}",
                     "Restoring the note failed: {}",

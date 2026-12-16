@@ -171,11 +171,6 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
                         k::SelectAll,
                         OsAction::SelectAll,
                     ),
-                    MenuItem::separator(),
-                    MenuItem::action(
-                        tr("整理本文空格", "Add Spaces Between Chinese and English"),
-                        k::SpaceCjk,
-                    ),
                 ]
             },
             disabled: false,

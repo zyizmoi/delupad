@@ -537,10 +537,6 @@ pub struct Preferences {
     /// 退格键回到标题: Backspace at the start of the body merges the first
     /// paragraph into the title (the default); off keeps the caret in the body.
     pub backspace_to_title: bool,
-    /// 中英文之间自动加空格 (#293): typing puts a space between 汉字 and Latin
-    /// letters or digits. Off by default.
-    #[serde(default)]
-    pub cjk_spacing: bool,
     /// 外观's font lists: 收藏 (both lists share it) and the last families
     /// picked for each, newest first.
     #[serde(default)]
@@ -654,7 +650,6 @@ impl Default for Preferences {
             find_regex: false,
             // Off: joining the first paragraph into the title renames the file, too much for one key.
             backspace_to_title: false,
-            cjk_spacing: false,
             font_favorites: vec![],
             recent_doc_fonts: vec![],
             recent_ui_fonts: vec![],
@@ -4321,11 +4316,7 @@ impl Workspace {
                 row(tr("自动切换输入法", "Switch input method automatically"), None,
                     switch("pref-vim-ime", p.vim_ime).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.vim_ime = !p.vim_ime, cx)))).into_any_element()
             }))
-            // Needs the Edit menu's Add Spaces command, which the browser build lacks.
-            .chain((!cfg!(target_family = "wasm")).then(|| {
-                row(tr("中英文之间自动加空格", "Space between Chinese and English"), desc(tr("代码、链接和公式里不加。已有文字可用「编辑 › 整理本文空格」。", "No space in code, links or formulas. Existing text: Edit › Add Spaces Between Chinese and English.")),
-                    switch("pref-cjk-spacing", p.cjk_spacing).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.cjk_spacing = !p.cjk_spacing, cx)))).into_any_element()
-            })).collect()).into_any_element()]
+            .collect()).into_any_element()]
     }
 
     fn general_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -6366,6 +6357,27 @@ mod localization_tests {
         }
         scan(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"));
         assert_eq!(crate::settings::text("回收站"), "Trash");
+    }
+
+    #[test]
+    fn file_errors_read_plain_without_os_numbers() {
+        use super::plain_file_error;
+        // PO-FINDINGS 101, verbatim from the VM report.
+        let moved = plain_file_error("Permission denied (os error 13)");
+        assert!(!moved.contains("os error"), "no error number: {moved}");
+        assert!(
+            moved.contains("could not write") && moved.contains("try again"),
+            "what happened and what to do: {moved}"
+        );
+        let missing = plain_file_error("No such file or directory (os error 2)");
+        assert!(!missing.contains("os error"), "{missing}");
+        assert!(missing.contains("no longer there"), "{missing}");
+        let busy = plain_file_error("Device or resource busy (os error 16)");
+        assert!(!busy.contains("os error"), "numbers stripped: {busy}");
+        assert_eq!(busy, "Device or resource busy");
+        // The core's own sentences still come through the templates.
+        let exists = plain_file_error("已存在同名文件：Parking.md");
+        assert_eq!(exists, "A file with this name is already there: Parking.md");
     }
 
     #[test]

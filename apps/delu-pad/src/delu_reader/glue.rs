@@ -1743,8 +1743,12 @@ impl Workspace {
     /// Esc while this note's Check me run is out: stops it, as the button does. False when the open
     /// note has no run (another note's check is not Esc's to stop).
     pub(crate) fn reader_stop_run(&mut self) -> bool {
-        match self.reader.run_mut().and_then(|r| r.cancel.take()) {
+        let Some(run) = self.reader.run_mut() else {
+            return false;
+        };
+        match run.cancel.take() {
             Some(stop) => {
+                run.stopped_by_author = true;
                 let _ = stop.send(());
                 true
             }
@@ -2301,6 +2305,7 @@ impl Workspace {
                 progress: Some(super::state::Progress::new(super::clock::now_ms())),
                 started_at: Some(started),
                 cancel: Some(cancel),
+                stopped_by_author: false,
                 top: self.reader.top.clone(),
                 local: run.request().model.provider.is_local(),
                 reserved: delu_ai::MicroUsd(0),
@@ -2630,6 +2635,13 @@ impl Workspace {
         });
         if let Some(reserved) = run_ui.map(|r| r.reserved) {
             self.reader.spend.borrow_mut().release_auto(reserved);
+        }
+        // Stopped by hand, but the stream raced the cancel and landed as
+        // an error: it is a stop, said once on the note's line — never a
+        // failure line plus a toast on top of the bar's "stopped".
+        if stopped_by_author && result.is_err() {
+            self.reader_stopped(key, run, cx);
+            return;
         }
         let notes_before = self.reader.cards.len();
         // A fallback reply names the model that answered; the log and the spend ledger
@@ -4459,11 +4471,28 @@ impl Workspace {
         if self.reader_switched(cx) {
             return;
         }
-        let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
+        let Some(path) = self.reader.path.clone() else {
             return;
         };
-        if let Err(e) = b.remove(&path, &AnnotationId::new(id)) {
-            self.reader_trouble(self.reader_friendly(&e), cx);
+        let was_detached = self
+            .reader
+            .detached
+            .iter()
+            .any(|d| d.all_ids().iter().any(|x| x == id));
+        let removed = match self.reader.bridge.as_mut() {
+            Some(b) => b.remove(&path, &AnnotationId::new(id)),
+            None => return,
+        };
+        match removed {
+            Err(e) => self.reader_trouble(self.reader_friendly(&e), cx),
+            Ok(()) if was_detached => {
+                // The entry the failure was about is gone: its line goes
+                // with it instead of staying "failed" in the header.
+                if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                    self.reader.clear_trouble_at(&key);
+                }
+            }
+            Ok(()) => {}
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -4552,16 +4581,21 @@ impl Workspace {
             .any(|(_, r, _)| !r.is_empty())
     }
 
-    /// Flashes the detached panel's select-words sentence (ink colour for
-    /// one motion beat; reduced motion gets the colour only, which is all
-    /// this ever does) and redraws the margin when the beat ends.
-    fn flash_detached_hint(&mut self, cx: &mut Context<Self>) {
+    /// Flashes the select-words sentence inside the detached entry it
+    /// belongs to (PO-FINDINGS 80: said where the eye is, in the entry —
+    /// never as a bare "failed" in the header, and nothing is written to
+    /// the note's line here) and redraws the margin when the beat ends.
+    fn flash_detached_hint(&mut self, id: &str, cx: &mut Context<Self>) {
         let beat = crate::design::motion::BEAT;
+        self.reader.detached_hint_id = Some(id.to_owned());
         self.reader.detached_hint_until = super::clock::now_ms() + beat.as_millis() as u64;
         self.reader_notify_margin(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(beat).await;
-            let _ = this.update(cx, |w, cx| w.reader_notify_margin(cx));
+            let _ = this.update(cx, |w, cx| {
+                w.reader.detached_hint_id = None;
+                w.reader_notify_margin(cx);
+            });
         })
         .detach();
         cx.notify();
@@ -4582,9 +4616,10 @@ impl Workspace {
             .into_iter()
             .find(|(_, r, _)| !r.is_empty())
         else {
-            // Nothing selected: draw the eye to the panel's own sentence
-            // for one motion beat (its ink, announced), then let it be.
-            self.flash_detached_hint(cx);
+            // Nothing selected: say it in the entry itself for one motion
+            // beat, then let it be. The note's line is never touched, so
+            // the header never says "failed" for a missing selection.
+            self.flash_detached_hint(id, cx);
             return;
         };
         let Some(b) = self.reader.bridge.as_mut() else {

@@ -132,6 +132,54 @@ fn the_move_dialog_follows_the_sidebars_folder_order(cx: &mut TestAppContext) {
     assert_eq!(moving, sidebar, "the Move dialog");
 }
 
+/// PO-FINDINGS 79: after moving the open note from top folder One to Two,
+/// the header path line must say Two, not the folder it left.
+#[gpui::test]
+fn the_header_crumb_follows_a_note_moved_to_another_top_folder(cx: &mut TestAppContext) {
+    let f = |n: &str, t: &str| (n.to_owned(), t.to_owned());
+    let files = [
+        f("One/Note", "# Note\n\nWords here.\n"),
+        f("Two/Other", "# Other\n\nText.\n"),
+    ];
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    let note_id = ws
+        .read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.meta.rel == "One/Note.md")
+                .map(|e| e.id.clone())
+        })
+        .expect("the Note entry");
+    ws.update_in(cx, |w, window, cx| w.open(&note_id, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let two_id = ws
+        .read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| e.meta.rel == "Two" && e.meta.folder.is_some())
+                .map(|e| e.id.clone())
+        })
+        .expect("the Two folder");
+    ws.update(cx, |w, cx| w.move_into_folder(&note_id, &two_id, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let top_title = ws.read_with(cx, |w, _| {
+        w.ancestors(&note_id)
+            .iter()
+            .find(|e| crate::shared_store::top_of_row(&e.id).is_none())
+            .map(|e| e.title.clone())
+    });
+    assert_eq!(
+        top_title.as_deref(),
+        Some("Two"),
+        "the header crumb's folder is where the note now lives"
+    );
+}
+
 /// The sidebar's open folders are kept by path: a reload opens them again.
 #[gpui::test]
 fn the_open_folders_come_back_after_a_reload(cx: &mut TestAppContext) {
