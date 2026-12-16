@@ -176,19 +176,6 @@ impl PriceTable {
             })
             .max_by_key(|(k, _)| k.len())
             .map(|(_, p)| *p)
-            .or_else(|| {
-                // An OpenCode id ending in `-free` costs 0 by name (the free
-                // tier's ids carry their price in the suffix; the snapshot
-                // keeps them at $0 too). A bare id never inferred free here
-                // stays unknown, so the cap still counts it honestly.
-                m.ends_with("-free").then_some(ModelPrice {
-                    input: 0,
-                    output: 0,
-                    cache_read: 0,
-                    cache_write_5m: 0,
-                    cache_write_1h: 0,
-                })
-            })
     }
 
     /// The cost of `usage` on `model`, or `None` for an unknown model with no reported cost.
@@ -358,16 +345,25 @@ mod tests {
     }
 
     #[test]
-    fn free_suffixed_ids_cost_zero_and_bare_ids_stay_unknown() {
+    fn free_ids_price_from_the_catalogue_never_from_the_suffix() {
         let t = PriceTable::bundled();
-        // Any OpenCode id ending in `-free` is $0 by name, listed or not.
+        // Listed free on OpenCode: the catalogue's own $0 entry prices it.
         assert_eq!(
             t.price_for("subq-savant-1.4-free"),
             Some(price(0, 0, 0, 0, 0))
         );
+        // A paid provider's id that merely ends in `-free` is not inferred
+        // free: it stays unpriced, so the daily cap counts it at the fallback.
+        assert_eq!(t.price_for("some-new-model-free"), None);
         assert_eq!(
-            t.price_for("some-new-model-free"),
-            Some(price(0, 0, 0, 0, 0))
+            t.cost(
+                "some-new-model-free",
+                &Usage {
+                    input: 100_000,
+                    ..Usage::default()
+                }
+            ),
+            None
         );
         assert!(
             t.price_for("meta/muse-ember-1.1")
