@@ -714,7 +714,7 @@ struct Parsed {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 9;
+const PARSED_CACHE: u32 = 10;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -4591,7 +4591,7 @@ impl Store {
                     let doc = self.parse_doc(&id, &text).unwrap_or_default();
                     let body = doc.plain_text();
                     let parsed = Parsed {
-                        delu_id: delu_md::own_note_id(&text),
+                        delu_id: delu_md::identity_note_id(&text),
                         fingerprint: delu_annot::text_fingerprint(&text),
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),
@@ -5730,7 +5730,7 @@ impl Store {
                     let doc = self.parse_doc(&id, &text).unwrap_or_default();
                     let body = doc.plain_text();
                     let parsed = Parsed {
-                        delu_id: delu_md::own_note_id(&text),
+                        delu_id: delu_md::identity_note_id(&text),
                         fingerprint: delu_annot::text_fingerprint(&text),
                         title: doc.title.text.clone(),
                         icon: doc.icon.clone(),

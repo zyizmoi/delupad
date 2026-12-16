@@ -857,11 +857,11 @@ fn a_dated_margin_source_is_drawn_with_its_date(cx: &mut TestAppContext) {
     let files = [
         (
             "Essays/In defence of boring software".to_owned(),
-            format!("---\nid: 01QA48SELF\n---\n{note}"),
+            format!("---\ndelu-id: 01QA48SELF\n---\n{note}"),
         ),
         (
             "Essays/Why I quit tracking habits".to_owned(),
-            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+            "---\ndelu-id: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
                 .to_owned(),
         ),
         (

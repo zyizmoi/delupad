@@ -396,8 +396,11 @@ impl BuildJob {
                     } else {
                         content_hash(&text)
                     };
-                    self.seen
-                        .push((key.as_str().to_owned(), delu_md::own_note_id(&text), hash));
+                    self.seen.push((
+                        key.as_str().to_owned(),
+                        delu_md::identity_note_id(&text),
+                        hash,
+                    ));
                     self.data.add_note(
                         key.clone(),
                         delu_md::title(&text, key.title_hint()),

@@ -149,11 +149,23 @@ pub fn plan_repairs(notes: &[NoteSnapshot], logs: &[LogSnapshot]) -> RepairPlan 
         if delu_md::is_safe_note_id(log.id.as_str()) {
             let events = delu_annot::parse_jsonl(&log.text).events;
             let anns = delu_annot::fold(&events);
-            let home = if log.home_ok {
-                delu_annot::home_path(&events).map(str::to_owned)
-            } else {
-                None
-            };
+            let raw_home = delu_annot::home_path(&events).map(str::to_owned);
+            // A recorded home that fails evidence counts nowhere: when
+            // the home note is right there in this library, the log is
+            // not adopted to any note by this plan — it stays untouched
+            // on disk until its note proves itself again. (A home that
+            // is not among these notes moved away: the log follows by
+            // quote/line as before; a log with no home at all — beta.2 —
+            // adopts by quote below.)
+            if raw_home.is_some()
+                && !log.home_ok
+                && notes
+                    .iter()
+                    .any(|n| Some(n.path.as_str()) == raw_home.as_deref())
+            {
+                continue;
+            }
+            let home = if log.home_ok { raw_home } else { None };
             ctx.plan_log(&log.id, &anns, home.as_deref());
         }
     }
