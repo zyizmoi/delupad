@@ -4121,6 +4121,56 @@ fn a_jev_route_waits_for_consent(cx: &mut TestAppContext) {
     );
 }
 
+/// A yes to an older sheet (version 0, which did not name the pairs) does
+/// not cover relation checks: the pass asks again before anything is
+/// sent, answering stamps the current version, and ordinary reads meanwhile
+/// stay consented (no sheet for them).
+#[gpui::test]
+fn a_stale_consent_yes_is_asked_again_before_pairs_are_sent(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mock = fake_bridge(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.consent_version = 0;
+                p.reader.consent_declined = false;
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !consent_open(&ws, cx),
+        "reads stay consented on the old yes: no sheet opens for them"
+    );
+    ws.update(cx, |w, cx| {
+        let asked_by = cx.entity_id();
+        w.graph
+            .update(cx, |g, cx| g.start_library_pass(asked_by, cx))
+    });
+    assert!(
+        consent_open(&ws, cx),
+        "the stale yes is asked again before pairs are sent"
+    );
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Relations(ws.entity_id()))
+    );
+    assert_eq!(mock.calls(), 0, "no pair was sent on the stale yes");
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        crate::settings::prefs().reader.consent_version,
+        crate::delu_settings::CURRENT_CONSENT_VERSION,
+        "answering the current sheet stamps its version"
+    );
+    assert!(!consent_open(&ws, cx), "the sheet shut on the answer");
+}
+
 #[cfg(feature = "voice")]
 #[gpui::test]
 fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {

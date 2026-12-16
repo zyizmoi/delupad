@@ -166,6 +166,35 @@ mod tests {
     /// A file from before the decided marker (no key, or the automatic
     /// `false` old builds wrote on every save) reads as never chosen.
     #[test]
+    fn ai_relations_choice_is_tri_state() {
+        // Never chosen: fresh defaults and a file without the keys.
+        assert!(GraphPrefs::default().ai_relations_on());
+        let fresh: GraphPrefs = serde_json::from_str("{}").unwrap();
+        assert!(fresh.ai_relations_on(), "no keys in the file: never chosen");
+        // An old file: explicit false, no marker (written without asking).
+        let old: GraphPrefs = serde_json::from_str(r#"{"ai_relations":false}"#).unwrap();
+        assert!(old.ai_relations_on(), "an old file reads as never chosen");
+        // An old opt-in stays on.
+        let old_on: GraphPrefs = serde_json::from_str(r#"{"ai_relations":true}"#).unwrap();
+        assert!(old_on.ai_relations_on());
+        // Chosen off stays off, through a save round-trip.
+        let mut off = GraphPrefs::default();
+        off.set_ai_relations(false);
+        assert!(!off.ai_relations_on());
+        let saved = serde_json::to_string(&off).unwrap();
+        let back: GraphPrefs = serde_json::from_str(&saved).unwrap();
+        assert!(
+            !back.ai_relations_on(),
+            "chosen off survives the save: {saved}"
+        );
+        // Chosen on stays on.
+        let mut on = GraphPrefs::default();
+        on.set_ai_relations(false);
+        on.set_ai_relations(true);
+        assert!(on.ai_relations_on());
+    }
+
+    #[test]
     fn steps_stay_in_range_and_old_files_load() {
         let mut p = GraphPrefs::default();
         p.step_per_note(-9);

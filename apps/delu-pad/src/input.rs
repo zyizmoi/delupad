@@ -1021,9 +1021,10 @@ impl Render for TextField {
         // Ranges are real-text bytes; the dots are 3 bytes each, so a byte
         // offset maps through its char index (anything past the end clamps).
         let (display, sel_disp, caret_disp, marked_disp) = if self.masked {
-            let display = "*".repeat(self.text.chars().count());
-            let dlen = display.len();
-            let clamp = |r: Range<usize>| r.start.min(dlen)..r.end.min(dlen);
+            let display = "\u{2022}".repeat(self.text.chars().count());
+            let to_disp =
+                |b: usize| self.text[..b.min(self.text.len())].chars().count() * "\u{2022}".len();
+            let clamp = |r: Range<usize>| to_disp(r.start)..to_disp(r.end);
             (
                 display,
                 clamp(self.sel.clone()),

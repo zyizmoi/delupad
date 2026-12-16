@@ -5732,14 +5732,7 @@ impl Workspace {
             // One plain sentence for the one button below: the save did
             // not land (nothing about keeping is claimed beyond that).
             (
-                Some(
-                    if session_only {
-                        "The change was not saved. Nothing was kept; try again."
-                    } else {
-                        "The keychain did not take the change. Nothing was saved; try again."
-                    }
-                    .into(),
-                ),
+                Some("This key was not saved. Try again.".into()),
                 false,
                 true,
             )
@@ -6374,9 +6367,9 @@ impl Workspace {
             } else {
                 "Connect and use"
             };
-            row = row.child(
-                button("reader-paste", paste_label, 34.).on_click(cx.listener(
-                    move |w, _, _, cx| {
+            actions.push(
+                button("reader-paste", paste_label, 34.)
+                    .on_click(cx.listener(move |w, _, _, cx| {
                         // While editing, the button submits what was typed,
                         // exactly as Enter does. Otherwise it pastes the
                         // clipboard (and any typed draft dies with that
@@ -6397,8 +6390,8 @@ impl Workspace {
                                 w.reader_save_key(p, &t, cx);
                             }
                         }
-                    },
-                )),
+                    }))
+                    .into_any_element(),
             );
         }
         // Local rows make no check call of their own here: the probe (On this
@@ -6413,6 +6406,30 @@ impl Workspace {
                     .into_any_element(),
             );
         }
+        // At touch width the key field takes its own line and the actions
+        // sit beside each other under it: a wrapping row stranded Remove
+        // alone on its line, which reads as a second, lonelier choice.
+        let row: AnyElement = if td() {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().flex().items_center().child(face))
+                .children(
+                    (!actions.is_empty())
+                        .then(|| div().flex().items_center().gap(px(8.)).children(actions)),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(face)
+                .children(actions)
+                .into_any_element()
+        };
         // The one fact line before a key exists: where the key stays and
         // where paragraphs go. Nothing else says it before a key is
         // pasted; the full facts live in "What leaves this device".
@@ -7516,6 +7533,68 @@ impl Workspace {
         cx.notify();
     }
 
+    /// One model id split for the menu's order: its family (the word
+    /// tokens: `claude-sonnet-5-5` is family `claude-sonnet`, version
+    /// `[5, 5]`; `gpt-6.1-terra` is `gpt-terra`, `[6, 1]`), its version
+    /// tokens, and a trailing date token (`-20251001`) kept apart as the
+    /// tiebreak. No model names live here: the split reads only the shape
+    /// provider ids already have.
+    fn model_family_version(id: &str) -> (String, Vec<u64>, u64) {
+        let tokens: Vec<&str> = id
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let mut family: Vec<&str> = Vec::new();
+        let mut version: Vec<u64> = Vec::new();
+        let mut date = 0u64;
+        for (i, t) in tokens.iter().enumerate() {
+            if t.bytes().all(|b| b.is_ascii_digit()) {
+                if t.len() == 8 && i + 1 == tokens.len() {
+                    date = t.parse().unwrap_or(0);
+                } else {
+                    version.push(t.parse().unwrap_or(0));
+                }
+            } else {
+                family.push(t);
+            }
+        }
+        (family.join("-"), version, date)
+    }
+
+    /// The model menu's order: the provider's curated (recommended)
+    /// models first, in their listed order; then the rest by family
+    /// (a-z), newest version first inside each family (a trailing date
+    /// breaks the tie). A provider's own list order is never trusted
+    /// past the recommended group. Local lists keep the server's order:
+    /// their ids are the server's own names, not a catalogue's.
+    fn menu_model_order(provider: Provider, list: &[String]) -> Vec<String> {
+        if provider.is_local() || provider == Provider::OpenCode {
+            return list.to_vec();
+        }
+        let recommended: Vec<String> = provider
+            .models()
+            .iter()
+            .filter_map(|m| list.iter().find(|id| *id == m).cloned())
+            .collect();
+        let rec: std::collections::HashSet<&str> = recommended.iter().map(String::as_str).collect();
+        let mut rest: Vec<&String> = list
+            .iter()
+            .filter(|id| !rec.contains(id.as_str()))
+            .collect();
+        rest.sort_by(|a, b| {
+            let (fa, va, da) = Self::model_family_version(a);
+            let (fb, vb, db) = Self::model_family_version(b);
+            fa.cmp(&fb)
+                .then_with(|| vb.cmp(&va))
+                .then_with(|| db.cmp(&da))
+                .then_with(|| a.cmp(b))
+        });
+        recommended
+            .into_iter()
+            .chain(rest.into_iter().cloned())
+            .collect()
+    }
+
     fn model_field_for(
         &self,
         provider: Provider,
@@ -7796,6 +7875,36 @@ impl Workspace {
             let measure = |s: &str, size: f32| {
                 crate::delu_shell::bar_text_w(window, s, size, FontWeight(400.))
             };
+            let mut widest = 0f32;
+            for m in &shown {
+                widest = widest.max(measure(&provider.label_for(m), geo.text));
+            }
+            if saved_missing {
+                widest = widest.max(measure(
+                    &format!("{} \u{b7} not found", provider.label_for(&current)),
+                    geo.text,
+                ));
+            }
+            if provider == Provider::OpenCode {
+                for r in &rows {
+                    if !menu_long || matches_filter(&format!("{} {}", r.name, r.id)) {
+                        widest = widest.max(measure(&r.name, geo.text));
+                    }
+                }
+            }
+            if typed_entry {
+                widest = widest.max(measure(&filter, geo.text));
+            }
+            // Row padding either side, the gap, and the tick's 16pt slot.
+            let row_extras = geo.menu_pad * 2. + geo.menu_row_px * 2. + geo.menu_gap + 16.;
+            let avail =
+                (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE).max(0.);
+            let wrap_labels = widest + row_extras > avail;
+            let mut menu = Popover::new("reader-model-menu")
+                .menu()
+                // the field toggles the menu itself
+                .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
+                .keyboard(crate::docmenu::on_ws(cx, close));
             if menu_long {
                 let fh = {
                     let fresh = cx.focus_handle();
@@ -9875,6 +9984,124 @@ mod tests {
             "hidden for now, code kept"
         );
         assert!(!Provider::listed(true).any(|p| p == Provider::NotConnected));
+    }
+
+    /// The model menu's order: recommended (curated) first in listed
+    /// order, then the rest by family a-z, newest first in each family.
+    #[test]
+    fn the_model_menu_orders_recommended_then_family_newest_first() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let sorted = Workspace::menu_model_order(
+            Provider::Anthropic,
+            &ids(&[
+                "claude-sonnet-4-6",
+                "claude-fable-5",
+                "claude-opus-4-6",
+                "claude-sonnet-5-5",
+                "claude-fable-5-2",
+                "claude-haiku-4-5-20251001",
+                "claude-haiku-4-5",
+                "claude-haiku-5-5",
+                "claude-opus-5-5",
+                "claude-fable-5-1",
+            ]),
+        );
+        assert_eq!(sorted[0], "claude-haiku-5-5", "recommended first");
+        assert_eq!(
+            sorted[1], "claude-sonnet-5-5",
+            "recommended in listed order"
+        );
+        let pos = |id: &str| sorted.iter().position(|m| m == id).unwrap();
+        assert!(
+            pos("claude-fable-5-2") < pos("claude-fable-5-1")
+                && pos("claude-fable-5-1") < pos("claude-fable-5"),
+            "fable newest first: {sorted:?}"
+        );
+        assert!(
+            pos("claude-fable-5") < pos("claude-haiku-4-5-20251001")
+                && pos("claude-haiku-4-5-20251001") < pos("claude-haiku-4-5"),
+            "haiku after fable, dated build first: {sorted:?}"
+        );
+        assert!(
+            pos("claude-haiku-4-5") < pos("claude-opus-5-5")
+                && pos("claude-opus-5-5") < pos("claude-opus-4-6"),
+            "opus after haiku, newest first: {sorted:?}"
+        );
+        assert!(pos("claude-opus-4-6") < pos("claude-sonnet-4-6"));
+        // A local server's list keeps the server's own order.
+        let local = ids(&["qwen3:4b", "llama3.1:8b"]);
+        assert_eq!(
+            Workspace::menu_model_order(Provider::OnThisComputer, &local),
+            local
+        );
+    }
+
+    /// Consent versions: confirming stamps the current sheet version, an
+    /// old yes (version 0) is stale for pairs but still consents reads,
+    /// declining never confirms, and forgetting returns to no answer. A
+    /// provider change keeps a current yes.
+    #[test]
+    fn consent_version_gates_pairs_not_reads() {
+        use delu_ports::SecretValue;
+        let choice = |provider: Provider| crate::delu_reader::provider::Choice {
+            provider,
+            model: String::new(),
+            key: Some(SecretValue::new("sk-test")),
+            chatgpt: false,
+            chatgpt_free: false,
+            builtin_key: false,
+            local_kind: None,
+        };
+        let mut p = ReaderPrefs {
+            provider: Provider::Anthropic,
+            ..ReaderPrefs::default()
+        };
+        assert_eq!(p.consent_version, 0, "a fresh prefs has answered nothing");
+        assert!(
+            !relations_consent_stale(&p, Some(&choice(Provider::Anthropic))),
+            "never answered: the ordinary hold is the gate, not staleness"
+        );
+        // An old yes (an older sheet that did not name the pairs).
+        p.consent_once = true;
+        assert!(
+            relations_consent_stale(&p, Some(&choice(Provider::Anthropic))),
+            "a version-0 yes owes the current sheet before pairs are sent"
+        );
+        assert!(
+            !consent_held(&p, Some(&choice(Provider::Anthropic))),
+            "ordinary reads stay consented on the old yes"
+        );
+        assert!(
+            !relations_consent_stale(&p, None),
+            "no ready provider: nothing would be sent, nothing is stale"
+        );
+        // Answering the current sheet stamps the version.
+        p.confirm();
+        assert_eq!(p.consent_version, CURRENT_CONSENT_VERSION);
+        assert!(!relations_consent_stale(
+            &p,
+            Some(&choice(Provider::Anthropic))
+        ));
+        // A provider change keeps the current yes.
+        p.provider = Provider::OpenAi;
+        assert!(
+            !relations_consent_stale(&p, Some(&choice(Provider::OpenAi))),
+            "the current yes covers every provider"
+        );
+        // Declined is not confirmed, at any version.
+        let mut declined = ReaderPrefs {
+            provider: Provider::Anthropic,
+            ..ReaderPrefs::default()
+        };
+        declined.decline();
+        assert!(!declined.is_confirmed());
+        assert!(!relations_consent_stale(
+            &declined,
+            Some(&choice(Provider::Anthropic))
+        ));
+        // Forgetting (key removed) returns to no answer at version 0.
+        p.forget();
+        assert!(!p.consent_once && p.consent_version == 0);
     }
 
     /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
