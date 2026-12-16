@@ -211,7 +211,7 @@ pub fn host_is_loopback(host: &str, bracketed: bool) -> bool {
 #[non_exhaustive]
 pub enum ConfigError {
     /// The model name is empty.
-    #[error("choose a model")]
+    #[error("Choose a model in Settings \u{203a} Delu AI.")]
     NoModel,
     /// The provider needs the user to accept its warning first.
     #[error("{0}")]
