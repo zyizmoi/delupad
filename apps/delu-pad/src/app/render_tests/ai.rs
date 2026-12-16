@@ -8,9 +8,9 @@
 )]
 use super::{
     PermGuard, SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw,
-    fake_bridge_http, finger, full_return_press, long_note, note_markdown, note_snapshot,
-    open_files, open_with_note, open_with_text, ready_remote, ready_remote_as, select_text,
-    select_words, text_block,
+    fake_bridge_http, finger, full_return_press, held_key_press, long_note, note_markdown,
+    note_snapshot, open_files, open_with_note, open_with_text, ready_remote, ready_remote_as,
+    select_text, select_words, text_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -2909,6 +2909,517 @@ fn return_with_an_unsavable_comment_keeps_the_keys_and_retries(cx: &mut TestAppC
     assert_eq!(plain2, plain0, "the retry left the note text alone");
     assert_eq!(gen2, gen0, "the retry made no edit step");
     assert_eq!(bytes2, bytes0, "the retry left the file alone");
+}
+
+/// A Return press as the platform delivers it (see `held_key_press`).
+fn enter_keystroke() -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers::default(),
+        key: "enter".into(),
+        key_char: Some("\n".into()),
+    }
+}
+
+fn first_text_block(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> delu_doc::model::BlockId {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let mut found = None;
+        e.core.doc.for_each_block(|b| {
+            if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
+                found = Some(b.id);
+            }
+        });
+        found.expect("a text block")
+    })
+}
+
+fn set_caret(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    offset: usize,
+) {
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                crate::editor::core::Selection::caret(crate::editor::core::Pos::new(block, offset));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, ws, (1440., 900.));
+}
+
+/// B1 probe: hold Return after the slash pick. The fresh press picks the
+/// item and closes the menu; the held repeats are that press's own, not
+/// the note's — exactly one edit step and no split paragraph. Held Down
+/// first proves the menu's own arrows keep stepping (repeatable).
+#[gpui::test]
+fn held_return_after_a_slash_pick_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "Alpha beta gamma.\n");
+    draw(cx, &ws, (1440., 900.));
+    let b = first_text_block(&ws, cx);
+    set_caret(&ws, cx, b, 0);
+    cx.simulate_input("/");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .slash
+            .is_some()),
+        "setup: the slash menu is open"
+    );
+    // Holding Down steps the menu (fresh + three repeats = four steps).
+    held_key_press(
+        &ws,
+        cx,
+        (1440., 900.),
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "down".into(),
+            key_char: None,
+        },
+        3,
+        true,
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .slash
+            .as_ref()
+            .map(|s| s.selected)
+    });
+    assert_eq!(selected, Some(4), "the held Down kept stepping the menu");
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, (1440., 900.), enter_keystroke(), 3, true);
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .slash
+            .is_none()),
+        "the pick closed the menu"
+    );
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert_eq!(
+        plain1.lines().count(),
+        plain0.lines().count(),
+        "no paragraph was split by a repeat: {plain1:?} vs {plain0:?}"
+    );
+    assert!(
+        gen1 <= gen0 + 2,
+        "held repeats added no edit step beyond the pick's own (gen {gen0} -> {gen1})"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "no check started from the held Return"
+        )
+    });
+}
+
+/// B2 probe: ⌘Return in a field over a code block. The fresh press is the
+/// field's (nothing happens); the held repeats must never become the
+/// window's ⌘Return behind it (Check me) nor insert lines in the code.
+#[gpui::test]
+fn held_cmd_return_in_the_find_field_never_starts_check_me(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Code\n\n```rust\nfn main() {}\n```\n");
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.find_in_doc(false, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("main");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (plain0, gen0, bytes0) = note_snapshot(&ws, cx);
+    held_key_press(
+        &ws,
+        cx,
+        (1440., 900.),
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers {
+                platform: true,
+                ..Default::default()
+            },
+            key: "enter".into(),
+            key_char: None,
+        },
+        3,
+        true,
+    );
+    let (plain1, gen1, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(plain1, plain0, "the held ⌘Return left the code alone");
+    assert_eq!(gen1, gen0, "the held ⌘Return made no edit step");
+    assert_eq!(bytes1, bytes0, "the file is byte for byte the same");
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "no Check me started from a press that began in a field"
+        )
+    });
+}
+
+/// M1 probe: a physical Return saves the comment but its key-up is lost
+/// (the window switch that usually eats it). The window losing
+/// activation forgets the press, so the soft keyboard's honest Return
+/// afterwards — a bare "\n" commit with no key press — splits the
+/// paragraph instead of being swallowed by the stale record.
+#[gpui::test]
+fn a_soft_return_after_a_lost_key_up_is_not_swallowed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    // The saving Return, held, with its key-up lost.
+    held_key_press(&ws, cx, (1440., 900.), enter_keystroke(), 2, false);
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.editing.is_none(),
+            "setup: the comment saved and its field closed"
+        )
+    });
+    draw(cx, &ws, (1440., 900.));
+    // The window loses activation (the lost key-up's usual cause); the
+    // note then takes the keys again as a tap there would give them.
+    ws.update_in(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.deactivate_window();
+    cx.run_until_parked();
+    ws.update_in(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    let cleared =
+        cx.update(|window, cx| crate::app::press_tail_blocked(cx, window, "enter", false));
+    assert!(!cleared, "losing activation forgot the lost press");
+    let (b, _) = text_block(&ws, cx);
+    let end = body_text(&ws, cx, b).len();
+    set_caret(&ws, cx, b, end.saturating_sub(5));
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    cx.simulate_input("\n");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert!(
+        gen1 > gen0,
+        "the soft Return took effect (no stale record swallowed it)"
+    );
+    assert_ne!(plain1, plain0, "the paragraph split: {plain1:?}");
+}
+/// The surfaces table, walked one surface per test (a gpui test has one
+/// window; reopening inside one test shows the first note): every surface
+/// that can take Return, one held physical press each (down, three
+/// repeats, up). A press belongs to the place it began: the note's text
+/// and file stay byte for byte the same, no edit step is added beyond the
+/// surface's own single application, and no check starts. (Slash has its
+/// probe above; reply, edit-own-note, rename, title and search-as-text
+/// have their own held-press tests beside these.)
+fn check_none(ws: &Entity<Workspace>, cx: &mut VisualTestContext, surface: &str) {
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "{surface}: no check started from the held press"
+        )
+    });
+}
+
+const SURFACE_TEXT: &str = "# Parking\n\nCities copy the same parking quota from each other.\n";
+const SURFACE_SIZE: (f32, f32) = (1440., 900.);
+
+#[gpui::test]
+fn held_return_in_the_mention_picker_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    let (block, _) = text_block(&ws, cx);
+    let end = body_text(&ws, cx, block).len();
+    set_caret(&ws, cx, block, end);
+    cx.simulate_input("@");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .mention
+            .is_some()),
+        "setup: the mention picker is open"
+    );
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert_eq!(gen1, gen0 + 1, "mention: one pick, repeats added no step");
+    assert_eq!(
+        plain1.lines().count(),
+        plain0.lines().count(),
+        "mention: no split paragraph"
+    );
+    check_none(&ws, cx, "mention");
+}
+
+#[gpui::test]
+fn held_return_in_the_comment_field_never_reaches_the_note_from_any_surface(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.editing.is_none(),
+            "comment: the save closed the field"
+        )
+    });
+    assert_eq!(note_snapshot(&ws, cx), snap0, "comment: note byte for byte");
+    check_none(&ws, cx, "comment field");
+}
+
+#[gpui::test]
+fn held_return_in_the_find_field_never_reaches_the_note_from_any_surface(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    ws.update_in(cx, |w, window, cx| w.find_in_doc(false, window, cx));
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("parking");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert_eq!(note_snapshot(&ws, cx), snap0, "find: note byte for byte");
+    check_none(&ws, cx, "find field");
+}
+
+#[gpui::test]
+fn held_return_in_the_link_popup_never_reaches_the_note_from_any_surface(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    let (block, _) = text_block(&ws, cx);
+    let words = body_text(&ws, cx, block);
+    let start = words.find("parking quota").expect("the words");
+    let range = start..start + "parking quota".len();
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.open_link_panel(block, range.clone(), false, window, cx)
+        });
+    });
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("https://example.com/quota");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert_eq!(gen1, gen0 + 1, "link: one application, repeats no step");
+    assert_eq!(plain1, plain0, "link: the words themselves unchanged");
+    check_none(&ws, cx, "link popup");
+}
+
+#[gpui::test]
+fn held_return_in_the_title_never_reaches_the_note_from_any_surface(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    set_caret(&ws, cx, delu_doc::editor::core::TITLE, 7);
+    let (plain0, _, bytes0) = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    let (plain1, _, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(plain1, plain0, "title: body text alone");
+    assert_eq!(bytes1, bytes0, "title: file byte for byte");
+    check_none(&ws, cx, "title");
+}
+
+#[gpui::test]
+fn held_return_in_the_command_panel_never_reaches_the_note_from_any_surface(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, SURFACE_SIZE);
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("Parking");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(w.current.as_ref().expect("a note is open"))
+            .expect("the note file")
+    });
+    let bytes0 = std::fs::read(&path).expect("the note file reads");
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert!(
+        ws.read_with(cx, |w, _| !w.search_open),
+        "palette: the fresh press picked and closed"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("the note file reads"),
+        bytes0,
+        "palette: the note file byte for byte"
+    );
+    check_none(&ws, cx, "palette");
+}
+
+#[gpui::test]
+fn held_return_on_the_consent_sheet_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    ready_remote(&ws, cx);
+    draw(cx, &ws, SURFACE_SIZE);
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, SURFACE_SIZE);
+    assert!(consent_open(&ws, cx), "setup: the consent sheet is open");
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert_eq!(note_snapshot(&ws, cx), snap0, "consent: note byte for byte");
+    assert!(
+        !consent_open(&ws, cx),
+        "consent: the fresh press took the sheet"
+    );
+}
+
+#[gpui::test]
+fn held_return_on_getting_started_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.getting_started_seen = false, cx);
+        w.gs_open_at(4, false, cx);
+    });
+    draw(cx, &ws, SURFACE_SIZE);
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert_eq!(
+        note_snapshot(&ws, cx),
+        snap0,
+        "getting started: note byte for byte"
+    );
+    assert!(
+        crate::settings::prefs().getting_started_seen,
+        "getting started: the fresh press finished the flow"
+    );
+    check_none(&ws, cx, "getting started");
+}
+
+#[gpui::test]
+fn held_return_on_the_save_failed_dialog_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("unsavable words");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let mut frozen = sidecar_frozen(&ws, cx);
+    ws.update(cx, |w, cx| w.save_before(cx, |_, _, _| {}));
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    assert!(
+        ws.read_with(cx, |w, _| matches!(
+            w.confirm,
+            Some(crate::app::Confirm::CommentSaveFailed)
+        )),
+        "setup: the save-failed dialog is up"
+    );
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert_eq!(note_snapshot(&ws, cx), snap0, "dialog: note byte for byte");
+    check_none(&ws, cx, "dialog");
+    frozen.thaw();
+}
+
+#[gpui::test]
+fn held_keys_in_the_add_menu_never_reach_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    let block = first_text_block(&ws, cx);
+    set_caret(&ws, cx, block, 0);
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.menu = Some(crate::editor::view::Menu::Add { block, selected: 0 });
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, SURFACE_SIZE);
+    assert!(
+        ws.read_with(cx, |w, cx| matches!(
+            w.editor.as_ref().expect("the note").read(cx).menu,
+            Some(crate::editor::view::Menu::Add { .. })
+        )),
+        "setup: the add menu is open"
+    );
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(
+        &ws,
+        cx,
+        SURFACE_SIZE,
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "down".into(),
+            key_char: None,
+        },
+        3,
+        true,
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        match w.editor.as_ref().expect("the note").read(cx).menu {
+            Some(crate::editor::view::Menu::Add { selected, .. }) => Some(selected),
+            _ => None,
+        }
+    });
+    assert_eq!(selected, Some(4), "menu: held Down kept stepping the menu");
+    assert_eq!(
+        note_snapshot(&ws, cx),
+        snap0,
+        "menu: held Down stepped the menu only"
+    );
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert!(
+        ws.read_with(cx, |w, cx| !matches!(
+            w.editor.as_ref().expect("the note").read(cx).menu,
+            Some(crate::editor::view::Menu::Add { .. })
+        )),
+        "menu: the fresh press picked and closed it"
+    );
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert!(
+        plain1.lines().count() <= snap0.0.lines().count() + 1,
+        "menu: the pick added at most its one block, repeats added none: {plain1:?}"
+    );
+    assert!(
+        gen1 <= snap0.1 + 2,
+        "menu: at most the pick's own edit steps, repeats added none"
+    );
+    check_none(&ws, cx, "menu");
 }
 
 /// Return in the reply field sends the reply once; that press's tail and

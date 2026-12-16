@@ -3190,9 +3190,15 @@ impl Editor {
     // ---- action handlers
 
     fn on_move_left(&mut self, _: &k::MoveLeft, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.list_menu_key(ListKey::Left, window, cx) {
+        if !self.guard(window, cx) {
             return;
         }
+        if self.list_menu_key(ListKey::Left, window, cx) {
+            // The menu/list took this arrow: it may repeat as a step there.
+            crate::app::press_took(cx, window, "left", crate::app::PressTook::Repeatable);
+            return;
+        }
+        crate::app::press_took(cx, window, "left", crate::app::PressTook::NoteText);
         if self.core.in_block_mode() {
             self.core.block_sel_horizontal(false);
         } else {
@@ -3203,9 +3209,14 @@ impl Editor {
     }
 
     fn on_move_right(&mut self, _: &k::MoveRight, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.list_menu_key(ListKey::Right, window, cx) {
+        if !self.guard(window, cx) {
             return;
         }
+        if self.list_menu_key(ListKey::Right, window, cx) {
+            crate::app::press_took(cx, window, "right", crate::app::PressTook::Repeatable);
+            return;
+        }
+        crate::app::press_took(cx, window, "right", crate::app::PressTook::NoteText);
         if self.core.in_block_mode() {
             self.core.block_sel_horizontal(true);
         } else {
@@ -3216,9 +3227,14 @@ impl Editor {
     }
 
     fn on_move_up(&mut self, _: &k::MoveUp, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.list_menu_key(ListKey::Up, window, cx) {
+        if !self.guard(window, cx) {
             return;
         }
+        if self.list_menu_key(ListKey::Up, window, cx) {
+            crate::app::press_took(cx, window, "up", crate::app::PressTook::Repeatable);
+            return;
+        }
+        crate::app::press_took(cx, window, "up", crate::app::PressTook::NoteText);
         if self.core.in_block_mode() {
             self.core.block_sel_move(false, false);
         } else {
@@ -3228,9 +3244,14 @@ impl Editor {
     }
 
     fn on_move_down(&mut self, _: &k::MoveDown, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.guard(window, cx) || self.list_menu_key(ListKey::Down, window, cx) {
+        if !self.guard(window, cx) {
             return;
         }
+        if self.list_menu_key(ListKey::Down, window, cx) {
+            crate::app::press_took(cx, window, "down", crate::app::PressTook::Repeatable);
+            return;
+        }
+        crate::app::press_took(cx, window, "down", crate::app::PressTook::NoteText);
         if self.core.in_block_mode() {
             self.core.block_sel_move(true, false);
         } else {
@@ -3244,6 +3265,7 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        crate::app::press_took(cx, window, "left", crate::app::PressTook::NoteText);
         if !self.core.in_block_mode() {
             self.goal_x = None;
             self.move_h(false, false, true);
@@ -3256,6 +3278,7 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        crate::app::press_took(cx, window, "right", crate::app::PressTook::NoteText);
         if !self.core.in_block_mode() {
             self.goal_x = None;
             self.move_h(true, false, true);
@@ -3268,6 +3291,7 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        crate::app::press_took(cx, window, "up", crate::app::PressTook::NoteText);
         if self.core.in_block_mode() {
             self.core.block_sel_move(false, true);
         } else {
@@ -3281,6 +3305,7 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        crate::app::press_took(cx, window, "down", crate::app::PressTook::NoteText);
         if self.core.in_block_mode() {
             self.core.block_sel_move(true, true);
         } else {
@@ -3294,6 +3319,7 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        crate::app::press_took(cx, window, "left", crate::app::PressTook::NoteText);
         self.goal_x = None;
         self.move_h(false, true, false);
         self.changed(window, cx);
@@ -3304,6 +3330,7 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        crate::app::press_took(cx, window, "right", crate::app::PressTook::NoteText);
         self.goal_x = None;
         self.move_h(true, true, false);
         self.changed(window, cx);
@@ -3319,6 +3346,7 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        crate::app::press_took(cx, window, "left", crate::app::PressTook::NoteText);
         self.goal_x = None;
         self.move_h(false, true, true);
         self.changed(window, cx);
@@ -3334,6 +3362,7 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        crate::app::press_took(cx, window, "right", crate::app::PressTook::NoteText);
         self.goal_x = None;
         self.move_h(true, true, true);
         self.changed(window, cx);
@@ -3344,6 +3373,9 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        for k in ["left", "home", "a"] {
+            crate::app::press_took(cx, window, k, crate::app::PressTook::NoteText);
+        }
         self.goal_x = None;
         self.line_edge(false, false);
         self.changed(window, cx);
@@ -3354,6 +3386,9 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        for k in ["right", "end", "e"] {
+            crate::app::press_took(cx, window, k, crate::app::PressTook::NoteText);
+        }
         self.goal_x = None;
         self.line_edge(true, false);
         self.changed(window, cx);
@@ -3369,6 +3404,9 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        for k in ["left", "home", "a"] {
+            crate::app::press_took(cx, window, k, crate::app::PressTook::NoteText);
+        }
         self.goal_x = None;
         self.line_edge(false, true);
         self.changed(window, cx);
@@ -3384,6 +3422,9 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        for k in ["right", "end", "e"] {
+            crate::app::press_took(cx, window, k, crate::app::PressTook::NoteText);
+        }
         self.goal_x = None;
         self.line_edge(true, true);
         self.changed(window, cx);
@@ -3394,6 +3435,9 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        for k in ["up", "home"] {
+            crate::app::press_took(cx, window, k, crate::app::PressTook::NoteText);
+        }
         self.core.clear_block_sel();
         self.goal_x = None;
         self.set_caret(Pos::new(TITLE, 0), false);
@@ -3405,6 +3449,9 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        for k in ["down", "end"] {
+            crate::app::press_took(cx, window, k, crate::app::PressTook::NoteText);
+        }
         self.core.clear_block_sel();
         self.goal_x = None;
         if let Some(u) = self.core.units().last() {
@@ -3424,6 +3471,9 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        for k in ["up", "home"] {
+            crate::app::press_took(cx, window, k, crate::app::PressTook::NoteText);
+        }
         self.core.block_sel_to_edge(false);
         self.changed(window, cx);
     }
@@ -3438,6 +3488,9 @@ impl Editor {
             return;
         }
         self.list_menu_key(ListKey::CloseAndPass, window, cx);
+        for k in ["down", "end"] {
+            crate::app::press_took(cx, window, k, crate::app::PressTook::NoteText);
+        }
         self.core.block_sel_to_edge(true);
         self.changed(window, cx);
     }
@@ -3462,6 +3515,7 @@ impl Editor {
             self.vim
                 .note_inserted_key(delu_doc::editor::vim::InsertKey::Backspace);
         }
+        crate::app::press_took(cx, window, "backspace", crate::app::PressTook::NoteText);
         self.toolbar_hidden = true;
         self.changed(window, cx);
     }
@@ -3482,6 +3536,7 @@ impl Editor {
         } else {
             self.core.delete_forward();
         }
+        crate::app::press_took(cx, window, "delete", crate::app::PressTook::NoteText);
         self.toolbar_hidden = true;
         self.changed(window, cx);
     }
@@ -3506,6 +3561,7 @@ impl Editor {
             self.core.backspace_to_title = crate::settings::prefs().backspace_to_title;
             self.core.delete_word_back();
         }
+        crate::app::press_took(cx, window, "backspace", crate::app::PressTook::NoteText);
         self.changed(window, cx);
     }
 
@@ -3545,6 +3601,7 @@ impl Editor {
         } else {
             self.core.delete_selection();
         }
+        crate::app::press_took(cx, window, "delete", crate::app::PressTook::NoteText);
         self.changed(window, cx);
     }
 
@@ -3568,6 +3625,7 @@ impl Editor {
             self.core.backspace_to_title = crate::settings::prefs().backspace_to_title;
             self.core.delete_to_start();
         }
+        crate::app::press_took(cx, window, "backspace", crate::app::PressTook::NoteText);
         self.changed(window, cx);
     }
 
@@ -3578,6 +3636,11 @@ impl Editor {
         }
         if self.cropping() {
             return self.save_crop(true, window, cx);
+        }
+        // The title's Enter only moves into the body: it stays untaken, so
+        // its held repeats never split paragraphs there.
+        if self.core.sel.head.block != TITLE {
+            crate::app::press_took(cx, window, "enter", crate::app::PressTook::NoteText);
         }
         if self.core.in_block_mode() {
             self.core.enter_from_block_sel();
@@ -3613,6 +3676,7 @@ impl Editor {
         {
             return;
         }
+        crate::app::press_took(cx, window, "enter", crate::app::PressTook::NoteText);
         self.core.break_coalescing();
         self.core.insert_text("\n");
         self.core.break_coalescing();
@@ -3638,6 +3702,9 @@ impl Editor {
         if self.clash_tab_focus(window, cx) {
             return;
         }
+        if self.core.sel.head.block != TITLE {
+            crate::app::press_took(cx, window, "tab", crate::app::PressTook::NoteText);
+        }
         if !self.core.in_block_mode() && self.core.is_code(self.core.sel.head.block) {
             self.core.insert_text("    ");
         } else if self.core.in_block_mode() || !self.core.cell_step(true) {
@@ -3652,6 +3719,9 @@ impl Editor {
         }
         if self.clash_tab_focus(window, cx) {
             return;
+        }
+        if self.core.sel.head.block != TITLE {
+            crate::app::press_took(cx, window, "tab", crate::app::PressTook::NoteText);
         }
         if !self.core.in_block_mode() && self.core.is_code(self.core.sel.head.block) {
             // Remove up to 4 leading spaces of the current line.
@@ -4394,6 +4464,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.guard(window, cx) {
+            crate::app::press_took(cx, window, "up", crate::app::PressTook::NoteText);
             self.move_block_by(false, window, cx);
         }
     }
@@ -4405,6 +4476,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.guard(window, cx) {
+            crate::app::press_took(cx, window, "down", crate::app::PressTook::NoteText);
             self.move_block_by(true, window, cx);
         }
     }
@@ -4421,6 +4493,7 @@ impl Editor {
         if self.guard(window, cx) && !self.read_only {
             self.settle_armed_text_drag(cx);
             if self.core.move_selection_paragraph(false) {
+                crate::app::press_took(cx, window, "up", crate::app::PressTook::NoteText);
                 self.changed(window, cx);
             }
         }
@@ -4435,6 +4508,7 @@ impl Editor {
         if self.guard(window, cx) && !self.read_only {
             self.settle_armed_text_drag(cx);
             if self.core.move_selection_paragraph(true) {
+                crate::app::press_took(cx, window, "down", crate::app::PressTook::NoteText);
                 self.changed(window, cx);
             }
         }
@@ -4451,6 +4525,7 @@ impl Editor {
         if self.guard(window, cx) && !self.read_only {
             self.settle_armed_text_drag(cx);
             if self.core.move_lines(false) {
+                crate::app::press_took(cx, window, "up", crate::app::PressTook::NoteText);
                 self.changed(window, cx);
             }
         }
@@ -4465,6 +4540,7 @@ impl Editor {
         if self.guard(window, cx) && !self.read_only {
             self.settle_armed_text_drag(cx);
             if self.core.move_lines(true) {
+                crate::app::press_took(cx, window, "down", crate::app::PressTook::NoteText);
                 self.changed(window, cx);
             }
         }
@@ -4502,6 +4578,7 @@ impl Editor {
         if self.guard(window, cx) && !self.read_only {
             self.settle_armed_text_drag(cx);
             if self.core.delete_lines() {
+                crate::app::press_took(cx, window, "delete", crate::app::PressTook::NoteText);
                 self.changed(window, cx);
             }
         }
@@ -4516,6 +4593,7 @@ impl Editor {
         if self.guard(window, cx) && !self.read_only {
             self.settle_armed_text_drag(cx);
             if self.core.insert_line(false) {
+                crate::app::press_took(cx, window, "enter", crate::app::PressTook::NoteText);
                 self.changed(window, cx);
             }
         }
@@ -6075,10 +6153,10 @@ impl EntityInputHandler for Editor {
         // Enter already moved into the body): text still arriving for that
         // press is not the note's to take (PressGuard, app.rs). A soft
         // keyboard's Return arrives with no key press at all and passes.
-        let title_moved = self.core.sel.head.block != TITLE;
+        let in_title_now = self.core.sel.head.block == TITLE;
         if ((text == "\n" || text == "\r" || text == "\r\n")
-            && crate::app::press_swallowed_here(cx, window, "enter", title_moved))
-            || (text == "\t" && crate::app::press_swallowed_here(cx, window, "tab", title_moved))
+            && crate::app::press_tail_blocked(cx, window, "enter", in_title_now))
+            || (text == "\t" && crate::app::press_tail_blocked(cx, window, "tab", in_title_now))
         {
             return;
         }

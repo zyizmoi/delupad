@@ -5,8 +5,8 @@
 use super::settings::draw_until_view;
 use super::{
     PermGuard, assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready,
-    open_files, open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text,
-    phone_touch, select_text, sidebar_frames_keep_their_edge, text_blocks,
+    open_files, open_in_subfolder, open_with_note, open_with_text, phone_touch, select_text,
+    sidebar_frames_keep_their_edge, text_blocks,
 };
 use crate::app::View;
 use crate::delu_graph::ui::Mode;
