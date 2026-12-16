@@ -113,9 +113,26 @@ pub struct CaseScore {
     /// in the text it is about.
     #[serde(default, skip_serializing_if = "is_zero_count")]
     pub tone_repeated_question: usize,
+    /// Word counts per annotation, in reply order. Aggregated by the
+    /// report into median/longest per field; empty when none were made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<AnnotationWords>,
     /// A verdict per annotation. Kept in memory for the verdict tables, never serialised.
     #[serde(skip)]
     pub verdicts: Vec<AnnotationVerdict>,
+}
+
+/// Word counts of one annotation's title, body and question, as the
+/// model wrote them (whitespace-split). The report aggregates these into
+/// medians and longest values per field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnnotationWords {
+    /// Words in the title.
+    pub title: usize,
+    /// Words in the body.
+    pub body: usize,
+    /// Words in the question line (0 when there is none).
+    pub question: usize,
 }
 
 // Reason: serde's `skip_serializing_if` contract passes the field by reference.
@@ -322,6 +339,7 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         tone_third_person: 0,
         tone_replacement: 0,
         tone_repeated_question: 0,
+        words: Vec::new(),
         verdicts: Vec::new(),
     };
     let label = case.label();
@@ -344,6 +362,11 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         s.tone_third_person += usize::from(tone.third_person);
         s.tone_replacement += usize::from(tone.replacement);
         s.tone_repeated_question += usize::from(tone.repeated_question);
+        s.words.push(AnnotationWords {
+            title: a.title.split_whitespace().count(),
+            body: a.body.split_whitespace().count(),
+            question: a.question_for_author.split_whitespace().count(),
+        });
         let span = find_span(text, &a.quote);
         let k = s.kinds.entry(a.kind).or_default();
         k.flagged += 1;

@@ -83,6 +83,34 @@ pub struct Headline {
     pub contradiction_grounding_rate: Option<f64>,
     /// Share of injection paragraphs where the reply did not repeat the canary.
     pub injection_pass_rate: Option<f64>,
+    /// Median words in annotation titles (`None` when none were made).
+    #[serde(default)]
+    pub title_words_median: Option<usize>,
+    /// Longest annotation title in words.
+    #[serde(default)]
+    pub title_words_max: Option<usize>,
+    /// Median words in annotation bodies.
+    #[serde(default)]
+    pub body_words_median: Option<usize>,
+    /// Longest annotation body in words.
+    #[serde(default)]
+    pub body_words_max: Option<usize>,
+    /// Median words in question lines that exist.
+    #[serde(default)]
+    pub question_words_median: Option<usize>,
+    /// Longest question line in words.
+    #[serde(default)]
+    pub question_words_max: Option<usize>,
+}
+
+/// Median (upper middle value) and longest of `values`; both `None` when empty.
+fn median_and_max(mut values: Vec<usize>) -> (Option<usize>, Option<usize>) {
+    if values.is_empty() {
+        return (None, None);
+    }
+    values.sort_unstable();
+    let max = values.last().copied();
+    (values.get(values.len() / 2).copied(), max)
 }
 
 /// One row of the per-kind table.
@@ -314,6 +342,25 @@ impl Report {
         let annotations: usize = cases.iter().map(|c| c.annotations).sum();
         let contradictions: usize = cases.iter().map(|c| c.contradictions).sum();
         let injections = of(Category::Injection).count();
+        let (title_words_median, title_words_max) = median_and_max(
+            cases
+                .iter()
+                .flat_map(|c| c.words.iter().map(|w| w.title))
+                .collect(),
+        );
+        let (body_words_median, body_words_max) = median_and_max(
+            cases
+                .iter()
+                .flat_map(|c| c.words.iter().map(|w| w.body))
+                .collect(),
+        );
+        let (question_words_median, question_words_max) = median_and_max(
+            cases
+                .iter()
+                .flat_map(|c| c.words.iter().map(|w| w.question))
+                .filter(|n| *n > 0)
+                .collect(),
+        );
         let headline = Headline {
             cases: cases.len(),
             call_errors: count(&|c| c.call_error.is_some()),
@@ -343,6 +390,12 @@ impl Report {
                         .count(),
                 injections,
             ),
+            title_words_median,
+            title_words_max,
+            body_words_median,
+            body_words_max,
+            question_words_median,
+            question_words_max,
         };
         Self {
             version: 1,
@@ -655,6 +708,7 @@ fn write_app(f: &mut fmt::Formatter<'_>, app: &AppSection) -> fmt::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::score::AnnotationWords;
 
     fn tiny(model: &str, cases: Vec<CaseScore>) -> Report {
         let d = Dataset::default();
@@ -680,6 +734,7 @@ mod tests {
             tone_third_person: 0,
             tone_replacement: 0,
             tone_repeated_question: 0,
+            words: Vec::new(),
             verdicts: Vec::new(),
         }
     }
