@@ -533,6 +533,10 @@ pub struct Store {
     /// from this top (derived data, may be lost): an unchanged source log
     /// whose note still ends in the same top costs no read of the target.
     pub(crate) settled_lens: HashMap<String, (PathBuf, u64, String)>,
+    /// Each log's recorded home (id → note path in this top), scanned at
+    /// open: a note counts as its id's carrier here through its home
+    /// even when its file carries no `delu-id:` line.
+    pub(crate) log_homes: HashMap<String, String>,
     /// `not_utf8_list` no longer matches `not_utf8`.
     not_utf8_due: bool,
     /// `.xml` files looked inside (`shown::ours`) this session, by path:
@@ -977,7 +981,7 @@ mod subdocs;
 mod welcome_import;
 pub use across::{
     MoveRecord, Place, SettleJob, carry_orphaned_logs, read_move_records, resolve_move_chain,
-    settle_job_file,
+    scan_log_homes, settle_job_file,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -2787,6 +2791,7 @@ impl Store {
         ));
         let v5 = !flat && Self::format_at(&root) >= 5;
         let v6 = v5 && Self::format_at(&root) >= 6;
+        let log_homes = across::scan_log_homes(&root);
         let mut store = Store {
             file_changes: vec![],
             top_dir: root,
@@ -2805,6 +2810,7 @@ impl Store {
             not_utf8_list: vec![],
             reserved_ids: HashMap::new(),
             settled_lens: HashMap::new(),
+            log_homes,
             not_utf8_due: false,
             checked: HashMap::new(),
             written_stamp: std::cell::RefCell::new(HashMap::new()),
@@ -14815,6 +14821,7 @@ mod tests {
             not_utf8_list: vec![],
             reserved_ids: HashMap::new(),
             settled_lens: HashMap::new(),
+            log_homes: HashMap::new(),
             not_utf8_due: false,
             checked: HashMap::new(),
             written_stamp: std::cell::RefCell::new(HashMap::new()),

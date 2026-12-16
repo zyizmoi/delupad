@@ -53,6 +53,7 @@ impl Store {
             copied: Default::default(),
             reserved_ids: self.reserved_ids.clone(),
             settled_lens: self.settled_lens.clone(),
+            log_homes: self.log_homes.clone(),
             parsed: hash(&self.parsed, only),
             checked: if only.is_some() {
                 Default::default()
