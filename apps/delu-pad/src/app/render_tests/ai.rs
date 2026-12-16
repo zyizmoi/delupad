@@ -3816,6 +3816,58 @@ fn the_status_popover_names_the_state_and_the_fix(cx: &mut TestAppContext) {
         w.reader_stop_run();
     });
     cx.run_until_parked();
+    let key = ws.read_with(cx, |w, _| w.reader.note_key().expect("a note").to_owned());
+    // H1 residual: an Argue back reply on its way is Reading with no run.
+    // Stop must stop the reply (drop its call), not do nothing.
+    let (stop, stopped) = futures::channel::oneshot::channel();
+    ws.update(cx, |w, _| {
+        w.reader.replies.insert(
+            key.clone(),
+            crate::delu_reader::state::Replying {
+                count: 1,
+                top: None,
+                cancel: Some(stop),
+            },
+        );
+    });
+    let (line, act) = pop(&ws, cx);
+    assert_eq!(act, Some(StatusAction::Stop), "{line}");
+    ws.update(cx, |w, cx| assert!(w.reader_stop_anything(cx)));
+    let mut stopped = stopped;
+    assert!(
+        matches!(stopped.try_recv(), Ok(Some(()))),
+        "the reply's call is told to stop"
+    );
+    assert!(!ws.read_with(cx, |w, _| w.reader.replies.contains_key(&key)));
+    // The moment before a read starts: a press waiting on the server's fresh
+    // look is Reading with no run either. Stop cancels the wait. The press
+    // window lives in the settings page's session state, so it is opened.
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    cx.update(|_, cx| {
+        let provider = crate::delu_settings::effective_provider(&crate::settings::prefs().reader);
+        cx.global_mut::<crate::delu_settings::ReaderUi>()
+            .press_recheck = Some(crate::delu_settings::PressRecheck {
+            kind: crate::delu_reader::CheckKind::Whole,
+            probe_gen: 0,
+            started_ms: crate::delu_reader::clock::now_ms(),
+            note_key: key.clone(),
+            provider,
+            window: ws.downgrade(),
+        });
+    });
+    let (line, act) = pop(&ws, cx);
+    assert_eq!(act, Some(StatusAction::Stop), "{line}");
+    ws.update(cx, |w, cx| assert!(w.reader_stop_anything(cx)));
+    cx.update(|_, cx| {
+        assert!(
+            cx.global::<crate::delu_settings::ReaderUi>()
+                .press_recheck
+                .is_none(),
+            "the waiting press is dropped"
+        );
+    });
 }
 
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).
