@@ -1,9 +1,9 @@
 # Delupad closed beta — tester guide
 
 Thank you for testing Delupad. This beta is for **macOS, Linux and
-Windows**. The builds are unsigned tester builds
-(ad-hoc signed on Mac, not notarized), so the first launch needs one extra
-click — that is expected, and it is the only unusual step.
+Android**. These are tester builds from outside the app stores (ad-hoc signed
+on Mac, not notarized), so your device may ask you to confirm the first
+launch or the install. That is expected.
 
 Your build stamp looks like `0.2.0-beta.1+20261213T0602Z` (a numbered beta
 release: version, build time; a build straight from the tree also carries
@@ -15,8 +15,8 @@ every bug report.
 - Test with a **copy** of a notes folder, or a fresh folder. A new install
   defaults to `Documents/Delupad/notes`. Keep your original
   folder backed up until you trust the build.
-- Install the Mac build with the one-line installer below, or the Linux
-  build file you were sent by the person running the beta.
+- Install the Mac build with the one-line installer below. For Linux and
+  Android, use the file sent to you by the person running the beta.
 
 ## Getting a newer build
 
@@ -27,14 +27,15 @@ Delupad and run the one-line installer again (next section). There is no
 in-app updater in this beta build: the updater is built but switched off
 until Delupad is signed with an Apple Developer ID, so updating always
 means installing the new disk image or rerunning the one-line installer,
-exactly as below. Linux builds are sent directly by the person running the
-beta, by the same message or shared folder as this one.
+exactly as below. Linux and Android builds are sent directly by the person
+running the beta, by the same message or shared folder as this one.
 Builds made straight from the tree, like the ad-hoc packages behind
 this guide, carry a `beta` marker in the stamp (for example
 `0.1.0-beta+20261213T0602Z.<commit>`). To update by hand: check the
 stamp in **Settings → About**, then replace the app in Applications
-with the new one (Mac), or replace the AppImage file and make it
-executable again (Linux).
+with the new one (Mac), replace the AppImage file and make it
+executable again (Linux), or open the new `.apk` and install it over the
+old app (Android).
 
 ## Install on macOS (one line, recommended)
 
@@ -87,6 +88,21 @@ not notarized by Apple, which is expected for a tester build.
 
 The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
 
+## Install on Android
+
+You need a phone or tablet with Android 8 or newer and a 64-bit ARM
+processor (almost every one sold in recent years).
+
+1. Save the `.apk` file we sent you on the device and open it.
+2. Android asks you to allow installs from the app you opened it with (your
+   browser, mail or files app). Allow it, go back, and choose **Install**.
+   Play Protect may also ask you to confirm.
+3. Open Delupad.
+
+Your notes are kept inside the app, so **uninstalling Delupad on Android
+deletes them**. Install a newer build over the old one instead. To work with
+a folder that stays on the device, use **Add folder**.
+
 ## What this beta does not do yet
 
 - **No sync.** Settings → General (Sync section) shows both sync rows (git sync and
@@ -94,9 +110,9 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
   no account, and this build cannot start a sync round even if an older build
   left sync switched on in your settings. Your notes stay in the folder on
   this device.
-- **Delu uses mock readings by default.** The beta build ships with no AI
-  provider connected and carries no API keys. If you pick a real provider in
-  Settings → Delu and add your own key or sign in, the paragraphs Delu reads
+- **Delu does nothing until you connect an AI.** The beta build ships with
+  no AI provider connected and carries no API keys. If you pick a provider in
+  Settings → Delu AI and add your own key or sign in, the paragraphs Delu reads
   (and, for earlier-note search, up to five matched passages from earlier
   notes) go to that provider. That is the only way note text leaves this
   device, and only when you set it up.
@@ -108,7 +124,7 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
   by default; clicking one loads it).
   **Settings → General → Network and privacy → Every network path** lists
   each path in full.
-- Android and web are not part of this beta package.
+- Windows, iOS and web are not part of this beta yet; they are coming soon.
 
 ## Things to try
 
@@ -121,7 +137,7 @@ The Linux build targets glibc 2.35 and newer (Ubuntu 22.04 and later).
 
 ## Uninstalling and removing your data
 
-Deleting the app does not delete the data it made, so there is a button for
+On a computer, deleting the app does not delete the data it made, so there is a button for
 it: **Settings → About → Remove Delupad's data…**. The sheet it opens says
 what goes (your settings and preferences, saved sign-ins and keys, and the
 downloaded search model), lists the note folder paths that stay, and warns
@@ -135,9 +151,12 @@ the sheet says so and leaves it in place.
 
 Doing it by hand (for example after the app is already gone):
 
-1. Delete the app: **Delupad** from Applications (Mac), the AppImage file
-   (Linux), or Delupad from **Settings → Apps** on Windows (the installer
-   puts it in `%LOCALAPPDATA%\Programs\Delupad`).
+On Android, uninstall Delupad in the device's settings: that removes the app
+and everything it kept inside itself, **your notes there included**. Files in a
+folder you added stay. On Mac and Linux:
+
+1. Delete the app: **Delupad** from Applications (Mac), or the AppImage file
+   (Linux).
 2. Delete the data folder:
    - Mac: `~/Library/Containers/app.delu.pad/Data/Library/Application Support/delu-pad`
      (the current sandboxed build); older builds used
@@ -147,7 +166,6 @@ Doing it by hand (for example after the app is already gone):
      for the sandboxed build).
    - Linux: `~/.local/share/delu-pad` (the logs are in its `logs` folder),
      and the cache `~/.cache/delu-pad`.
-   - Windows: `%LOCALAPPDATA%\delu-pad` (the logs are in its `logs` folder).
 3. Delete the saved sign-ins and keys from your keychain. Delupad keeps
    everything under two service names you will recognise: `Delupad AI keys`
    (AI provider keys and the ChatGPT sign-in) and `Delupad sync and git`
@@ -159,15 +177,8 @@ Doing it by hand (for example after the app is already gone):
    of names to be sure nothing is left. On a Mac, open Keychain Access,
    search for each name, and delete every matching item. On Linux, open
    your keyring app (for example Seahorse on GNOME), search for the same
-   names under Passwords, and delete the matching entries. On Windows,
-   open **Credential Manager** (in the Control Panel, under **User
-   Accounts**), choose **Windows Credentials**, and delete every entry
-   whose target ends with `.Delupad AI keys` or `.Delupad sync and git`
-   (shown as `<your user name>.Delupad AI keys` and `<your user
-   name>.Delupad sync and git`), plus, from beta.1, every entry ending
-   with `.pad.delu.reader` or `.app.delu.pad` (shown as `<your user
-   name>.pad.delu.reader` and `<your user name>.app.delu.pad`). Do not
-   touch entries of other apps.
+   names under Passwords, and delete the matching entries. Do not touch
+   entries of other apps.
 
 Your notes folder and the `.delu` folders beside your notes are yours. If
 you delete them too, Delu's comments, the Graph data and the Trash in them
@@ -180,7 +191,7 @@ Send your report to the person who sent you this build, or file it on the
 Please include:
 
 - the **build stamp** from Settings → About;
-- Mac, Linux or Windows, `arm64` or `x86_64`, and the OS version;
+- Mac or Linux (`arm64` or `x86_64`), or your Android device, and the OS version;
 - the steps you took, what happened, and what you expected instead;
 - a screenshot for anything visual;
 - whether the app quit completely, or only part of it misbehaved.
