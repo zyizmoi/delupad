@@ -6702,6 +6702,64 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
     assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
 }
 
+/// PO-FINDINGS 80: R on a detached comment with nothing selected says
+/// "Select new words in the note first" inside the entry itself, never
+/// a bare "failed" in the header — and the line is still not failed
+/// after D deletes the entry.
+#[gpui::test]
+fn reattach_without_a_selection_says_so_in_the_entry_not_failed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    own_comment_on(&ws, cx, "quota");
+    select_words(&ws, cx, "quota");
+    cx.simulate_keystrokes("backspace");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    let entry = ws
+        .read_with(cx, |w, _| w.reader.detached.first().map(|d| d.id.clone()))
+        .expect("the detached entry");
+    let ids = ws.read_with(cx, |w, _| w.reader.detached[0].all_ids());
+    ws.update(cx, |w, _| {
+        w.reader.detached_open = true;
+        w.reader.selected = Some(entry.clone());
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_reattach_all(&ids, window, cx));
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.detached_hint_id.clone()),
+        Some(entry.clone()),
+        "the hint belongs to the entry that was pressed"
+    );
+    assert_ne!(
+        ws.read_with(cx, |w, cx| w.reader.bar_status(cx, ws.entity_id()).word),
+        "failed",
+        "no selection is never a failure in the header"
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("detached-entry-hint").is_some(),
+        "the sentence stands in the entry"
+    );
+    // D afterwards: still not failed, and the hint's entry is gone.
+    ws.update(cx, |w, cx| w.reader_delete_all(&ids, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_ne!(
+        ws.read_with(cx, |w, cx| w.reader.bar_status(cx, ws.entity_id()).word),
+        "failed",
+        "deleting the entry leaves no failed line behind"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.detached.is_empty()),
+        "the entry is deleted"
+    );
+}
+
 /// On a phone the sheet covers the writing, so selecting words for
 /// Re-attach cannot happen under it: tapping Re-attach with nothing
 /// selected lets the sheet go ("Select the words it belongs to"), and

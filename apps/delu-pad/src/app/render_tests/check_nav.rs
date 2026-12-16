@@ -1972,6 +1972,63 @@ fn a_failed_call_that_the_engine_discards_still_says_so(cx: &mut TestAppContext)
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// Double message (batch B): stopping a check by hand says "stopped"
+/// once — on the note's line, in the bar. A stream that then lands as
+/// an error (the cancel raced it) must not add a failure toast.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_check_stopped_by_hand_says_stopped_once(cx: &mut TestAppContext) {
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), a.to_owned())]);
+    draw(cx, &ws, (390., 844.));
+    let id_a = note_id(&ws, cx, "Untitled 5.md");
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let (key, run) = ws.update(cx, |w, _| {
+        let path = w.reader.path.clone().expect("the note has a path");
+        let run = w
+            .reader
+            .bridge
+            .as_mut()
+            .expect("a bridge")
+            .check_me(&path)
+            .expect("a run");
+        let key = w.reader.note_key().expect("a note key").to_owned();
+        (key, run)
+    });
+    ws.update(cx, |w, _| w.seed_run_for_test(&key));
+    // The author pressed stop (reader_stop_run's flag), then the stream
+    // landed as an error anyway.
+    ws.update(cx, |w, _| {
+        if let Some(r) = w.reader.runs.get_mut(&key) {
+            r.stopped_by_author = true;
+        }
+    });
+    ws.update(cx, |w, cx| {
+        w.reader_finish_for_test(
+            &key,
+            run,
+            "mock",
+            "check_me",
+            0,
+            Err(delu_ai::LlmError::Network("cancelled".into())),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.error().map(str::to_owned)),
+        Some("stopped".to_owned()),
+        "the line says stopped, once"
+    );
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles.is_empty(),
+        "no toast on top of the bar's stopped: {titles:?}"
+    );
+}
+
 /// A manual network failure offers one Try again action, and nothing calls the model until a
 /// person clicks it. Today there is no toast, so the click finds no action.
 #[cfg(not(target_family = "wasm"))]

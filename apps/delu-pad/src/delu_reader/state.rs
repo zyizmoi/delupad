@@ -212,6 +212,11 @@ pub(crate) struct Run {
     pub(crate) started_at: Option<Instant>,
     /// Stops this run: the Check me button on its own note, pressed again.
     pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
+    /// The author stopped this run by hand. A stream that ends as an
+    /// error after the stop raced through as a failure (line + toast) on
+    /// top of the bar's "stopped": the finish path reads this flag and
+    /// says "stopped" once, with no toast (double-message fix).
+    pub(crate) stopped_by_author: bool,
     /// The library folder the run's bridge covers (None for a note with no folder).
     pub(crate) top: Option<String>,
     /// The provider that started this run runs on this computer, captured at
@@ -572,6 +577,9 @@ pub(crate) struct DeluReader {
     /// Until when (ms) the detached panel's select-words sentence flashes
     /// its ink after R (or its button) with nothing selected.
     pub(crate) detached_hint_until: u64,
+    /// The detached entry that sentence belongs to: it is drawn inside
+    /// that entry, where the eye already is (PO-FINDINGS 80).
+    pub(crate) detached_hint_id: Option<String>,
     /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
     pub(crate) reserve: Rc<Cell<f32>>,
     /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
@@ -670,6 +678,7 @@ impl DeluReader {
             notes_pill_focus: cx.focus_handle(),
             reattach_pending: Vec::new(),
             detached_hint_until: 0,
+            detached_hint_id: None,
             editing: None,
             fresh: false,
             comment_failed: None,
@@ -857,6 +866,14 @@ impl DeluReader {
     pub(crate) fn set_trouble_at(&mut self, key: &str, why: String) {
         self.failures.insert(key.to_owned(), why.clone());
         self.errors.insert(key.to_owned(), why);
+    }
+
+    /// Drops a note's failure line outright: the person resolved the thing
+    /// it was about (deleting the detached comment it kept naming), so the
+    /// header must not keep saying "failed" after that (PO-FINDINGS 80).
+    pub(crate) fn clear_trouble_at(&mut self, key: &str) {
+        self.failures.remove(key);
+        self.errors.remove(key);
     }
 
     /// Whether a note's own line is still saying its failure (the worried mark).
