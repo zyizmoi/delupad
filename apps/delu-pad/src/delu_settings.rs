@@ -2595,7 +2595,7 @@ pub(crate) fn unreadable_line(local: bool) -> &'static str {
     if local {
         "Delu couldn't read this model's answer. Try a larger model."
     } else {
-        "Delu couldn't read the answer."
+        crate::delu_reader::state::say::UNREADABLE
     }
 }
 

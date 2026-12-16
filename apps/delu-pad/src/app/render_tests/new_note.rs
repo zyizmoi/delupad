@@ -4,7 +4,10 @@
 //! every form running `new_doc`, the ⌘N action, so each creates where ⌘N does
 //! with the caret in the title.
 
-use super::{draw, editor_focused, open_files_with, open_in_subfolder, open_with_note};
+use super::{
+    draw, editor_focused, open_files_with, open_in_subfolder, open_in_subfolder_root,
+    open_with_note,
+};
 use crate::app::View;
 use gpui::TestAppContext;
 
@@ -29,7 +32,7 @@ fn open_empty_folder(
 }
 
 /// The top bar from 600 to 1600 wide with the longest status the bar can carry
-/// ("idle · paused: no provider ready"): with the sidebar closed the search
+/// ("idle · paused until an AI is connected"): with the sidebar closed the search
 /// trigger (field or its icon), the New note pen and Check me are always there
 /// (owner, 2026-12-15 -- they never disappear); with the sidebar beside the
 /// page its search field and New note row are. No two right-hand controls
@@ -133,6 +136,8 @@ fn top_bar_keeps_search_new_note_and_check_me_from_600_to_1600(cx: &mut TestAppC
 #[gpui::test]
 fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppContext) {
     for (w, h) in [(1024., 800.), (1440., 900.)] {
+        // The old fixture the owner's decision was made on: the long hashed
+        // library root. The bar's rule keeps the words at 1440 with it.
         let (ws, cx) = open_with_note(cx);
         for open in [true, false] {
             ws.update(cx, |v, cx| {
@@ -1174,6 +1179,271 @@ fn a_new_note_from_a_list_page_starts_empty_and_saves_only_what_was_typed(cx: &m
                     "the file on disk holds only the typed body {where_}: {disk:?}"
                 );
             }
+        }
+    }
+}
+
+/// The bar's one rule, drawn: 360 to 1800 in 20 px steps, sidebar open and closed,
+/// idle, waiting, a held status, reading, failed and stopped. No part may go down as
+/// the window grows, the right-hand controls, Check me and More among them, never overlap and stay inside the window, and the title
+/// keeps its minimum where the bar can hold it. Below 600 the phone's own bar is
+/// drawn, so only its fit is checked there; with the sidebar open the walk starts
+/// at 1000, where the page pane begins to shrink by the sidebar's width.
+#[gpui::test]
+fn the_top_bar_only_grows_with_the_window(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_in_subfolder_root(cx, "P", "Stop making cities build parking");
+    // "palette" is the field or its icon, whichever form is drawn: one part
+    // that only grows (the icon never shrinks while the field replaces it).
+    const PARTS: [&str; 6] = [
+        "top-bar-title",
+        "top-bar-crumb",
+        "palette",
+        "tb-conn-label",
+        "tb-new-note-label",
+        "reader-state-word",
+    ];
+    // The state passes: idle, waiting, the held words (never folded), reading,
+    // failed and stopped.
+    for state in 0..6 {
+        let word_state = matches!(state, 1 | 3 | 4 | 5);
+        ws.update(cx, |w, cx| {
+            w.reader_sync_client(cx);
+            let key = w.reader.note_key().expect("a note").to_owned();
+            let now = crate::delu_reader::clock::now_ms();
+            w.reader.held = if state == 2 {
+                crate::delu_reader::state::Hold::NoProvider
+            } else {
+                crate::delu_reader::state::Hold::None
+            };
+            w.reader.wake_at = (state == 1).then(|| now.saturating_add(60_000));
+            w.reader.runs.remove(&key);
+            w.reader.failures.remove(&key);
+            w.reader.errors.remove(&key);
+            w.reader.stopped = None;
+            match state {
+                3 => {
+                    w.reader.runs.insert(
+                        key,
+                        crate::delu_reader::state::Run {
+                            progress: Some(crate::delu_reader::state::Progress::new(now)),
+                            ..Default::default()
+                        },
+                    );
+                }
+                4 => w
+                    .reader
+                    .set_trouble_at(&key, "Something went wrong.".into()),
+                5 => {
+                    w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+                        line: "plan limit used up".into(),
+                        action: delu_reader::FailureAction::ChangeModel,
+                        until_ms: now + 3_600_000,
+                        reset_ms: None,
+                        provider: String::new(),
+                        model: String::new(),
+                    });
+                }
+                _ => {}
+            }
+            cx.notify();
+        });
+        for open in [false, true] {
+            ws.update(cx, |v, cx| {
+                v.sidebar_open = open;
+                v.sidebar_auto_hidden = false;
+                cx.notify();
+            });
+            let mut last = [0f32; PARTS.len()];
+            // The phone's bar below 600, then the desktop bar (600 and up with the
+            // sidebar closed, 1000 and up with it open).
+            let (from, to) = if open { (1000, 1800) } else { (360, 1800) };
+            for w in (from..=to).step_by(20) {
+                let w = w as f32;
+                draw(cx, &ws, (w, 900.));
+                draw(cx, &ws, (w, 900.));
+                let desktop = w >= 600.;
+                let mut boxes: Vec<(&str, f32, f32)> = Vec::new();
+                for (i, s) in PARTS.iter().enumerate() {
+                    let b = if *s == "palette" {
+                        cx.debug_bounds("palette-trigger")
+                            .or_else(|| cx.debug_bounds("palette-trigger-icon"))
+                    } else {
+                        cx.debug_bounds(s)
+                    };
+                    let width = b.as_ref().map_or(0., |b| f32::from(b.size.width));
+                    if desktop && width < last[i] {
+                        // The owner's rule (2026-12-16) lets the title give way to the
+                        // state word it now always draws from 700: the word takes the
+                        // count's slot, and the title pays for it first. Every other
+                        // part still only grows.
+                        let word = cx
+                            .debug_bounds("reader-state-word")
+                            .map_or(0., |b| f32::from(b.size.width));
+                        assert_eq!(
+                            *s, "top-bar-title",
+                            "{s} went down at {w} (sidebar {open}, state {state}): {width} < {}",
+                            last[i]
+                        );
+                        assert!(word_state, "only a state word is new to the fixed side");
+                        assert!(
+                            width + word + 10. >= last[i],
+                            "the title gave up more than the word at {w}: {width} < {} (word {word})",
+                            last[i]
+                        );
+                    }
+                    last[i] = width;
+                    if let Some(b) = b {
+                        let (x0, x1) = (f32::from(b.origin.x), f32::from(b.origin.x) + width);
+                        assert!(
+                            x0 >= 0. && x1 <= w + 1.,
+                            "{s} outside the window at {w}: {x0}..{x1}"
+                        );
+                        boxes.push((s, x0, x1));
+                    }
+                }
+                // Check me and More do not grow, so they join for the overlap only.
+                for s in ["reader-check", "doc-more"] {
+                    if let Some(b) = cx.debug_bounds(s) {
+                        let (x0, x1) = (f32::from(b.left()), f32::from(b.right()));
+                        assert!(x0 >= 0. && x1 <= w + 1., "{s} outside at {w}: {x0}..{x1}");
+                        boxes.push((s, x0, x1));
+                    }
+                }
+                for i in 0..boxes.len() {
+                    for j in i + 1..boxes.len() {
+                        let (a, b) = (boxes[i], boxes[j]);
+                        assert!(
+                            a.2 <= b.1 + 1. || b.2 <= a.1 + 1.,
+                            "{} and {} overlap at {w}: {a:?} vs {b:?}",
+                            a.0,
+                            b.0
+                        );
+                    }
+                }
+                // The title keeps its minimum once the bar can hold it: the
+                // fixed side and the minimum need about 750 px at a pointer
+                // below the sidebar's docking width, and the waiting word the
+                // title pays for pushes that width out by the word.
+                let word = if word_state {
+                    boxes
+                        .iter()
+                        .find(|(s, _, _)| *s == "reader-state-word")
+                        .map_or(0., |(_, a, b)| b - a)
+                } else {
+                    0.
+                };
+                if desktop && w >= if open { 1000. } else { 760. } + word {
+                    let title = cx
+                        .debug_bounds("top-bar-title")
+                        .map_or(0., |b| f32::from(b.size.width));
+                    assert!(title >= 200. - 1., "the title is {title} at {w}");
+                }
+            }
+        }
+    }
+}
+
+/// With the sidebar closed the search field stands from Delu's face as far as
+/// Connections stands from the comment count, at a pointer and with touch controls.
+#[gpui::test]
+fn the_search_field_keeps_the_bars_gap_before_delus_face(cx: &mut TestAppContext) {
+    for touch in [false, true] {
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, touch));
+        let (ws, cx) = open_with_note(cx);
+        super::seed_comments(&ws, cx, 5);
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = false;
+            w.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        for w in [1440., 1280., 1100.] {
+            draw(cx, &ws, (w, 900.));
+            draw(cx, &ws, (w, 900.));
+            let mut at = |s: &'static str| {
+                cx.debug_bounds(s)
+                    .unwrap_or_else(|| panic!("{s} is drawn at {w} (touch {touch})"))
+            };
+            let before = f32::from(at("reader-status").left() - at("palette-trigger").right());
+            let after = f32::from(at("tb-conn").left() - at("reader-count").right());
+            assert!(
+                (before - after).abs() <= 0.5,
+                "{w} (touch {touch}): {before} before the face, {after} after the count"
+            );
+        }
+        // A state word takes the count's slot, so the same gap follows it.
+        ws.update(cx, |w, cx| {
+            w.reader_sync_client(cx);
+            w.reader.wake_at = Some(crate::delu_reader::clock::now_ms().saturating_add(60_000));
+            cx.notify();
+        });
+        for w in [1440., 900., 700.] {
+            draw(cx, &ws, (w, 900.));
+            draw(cx, &ws, (w, 900.));
+            let mut at = |s: &'static str| {
+                cx.debug_bounds(s)
+                    .unwrap_or_else(|| panic!("{s} is drawn at {w} (touch {touch})"))
+            };
+            let after = f32::from(at("tb-conn").left() - at("reader-state-word").right());
+            let want = if touch { 14. } else { 18. };
+            assert!(
+                (after - want).abs() <= 0.5,
+                "{w} (touch {touch}): {after} after the state word, want {want}"
+            );
+        }
+    }
+}
+
+/// 700 to 1600 in 10 px steps, sidebar closed, five comments, at a pointer and with
+/// touch controls: the wider gap before the face pushes nothing out of the window and
+/// nothing onto its neighbour.
+#[gpui::test]
+fn nothing_is_pushed_out_of_the_bar_from_700_up(cx: &mut TestAppContext) {
+    for touch in [false, true] {
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, touch));
+        let (ws, cx) = open_with_note(cx);
+        super::seed_comments(&ws, cx, 5);
+        ws.update(cx, |w, cx| {
+            w.sidebar_open = false;
+            w.sidebar_auto_hidden = false;
+            cx.notify();
+        });
+        for w in (700..=1600).step_by(10) {
+            let w = w as f32;
+            draw(cx, &ws, (w, 900.));
+            draw(cx, &ws, (w, 900.));
+            let mut boxes: Vec<(&str, f32, f32)> = Vec::new();
+            for s in [
+                "top-bar-crumb-row",
+                "palette-trigger",
+                "palette-trigger-icon",
+                "reader-status",
+                "tb-conn",
+                "reader-check",
+                "tb-new-note",
+                "doc-more",
+            ] {
+                if let Some(b) = cx.debug_bounds(s) {
+                    boxes.push((s, f32::from(b.left()), f32::from(b.right())));
+                }
+            }
+            for s in ["reader-status", "reader-check", "tb-new-note", "doc-more"] {
+                assert!(
+                    boxes.iter().any(|b| b.0 == s),
+                    "{s} is drawn at {w} (touch {touch})"
+                );
+            }
+            for pair in boxes.windows(2) {
+                assert!(
+                    pair[0].2 <= pair[1].1 + 0.5,
+                    "{w} (touch {touch}): {:?} runs into {:?}",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            assert!(
+                boxes.iter().all(|b| b.1 >= 0. && b.2 <= w + 0.5),
+                "{w} (touch {touch}): outside the window: {boxes:?}"
+            );
         }
     }
 }
