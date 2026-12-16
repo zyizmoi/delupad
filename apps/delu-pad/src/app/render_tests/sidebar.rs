@@ -5,8 +5,8 @@
 use super::settings::draw_until_view;
 use super::{
     assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready, open_files,
-    open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text, phone_touch,
-    select_text, sidebar_frames_keep_their_edge, text_blocks,
+    open_in_subfolder, open_with_note, open_with_text, phone_touch, select_text,
+    sidebar_frames_keep_their_edge, text_blocks,
 };
 use crate::app::View;
 use crate::delu_graph::ui::Mode;
@@ -941,18 +941,154 @@ fn the_links_button_is_the_designs(cx: &mut TestAppContext) {
     );
 }
 
-/// At 820 the folder leaves the crumb by design, so it must take no room; Links then shows
-/// whole (glyph and word) when it fits and is gone when it does not — never a bare glyph
-/// or a count.
+/// A temp library for the Links sweep: six main notes (short and long
+/// titles, each linking 0, 9 and 120 stub notes by wikilink), opened by
+/// path. Returns the window in the first note.
+#[cfg(not(target_family = "wasm"))]
+fn open_links_sweep_library(
+    cx: &mut TestAppContext,
+) -> (
+    gpui::Entity<crate::app::Workspace>,
+    &mut VisualTestContext,
+    std::path::PathBuf,
+) {
+    crate::test_state::fresh(cx);
+    let dir = std::env::temp_dir().join(format!(
+        "delu-links-sweep-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    super::track_test_dir(&dir);
+    let filler = |i: usize| {
+        format!(
+            "Alpha{i} bravo{i} charlie{i} delta{i} echo{i} foxtrot{i} golf{i} hotel{i} india{i} juliet{i}."
+        )
+    };
+    std::fs::create_dir_all(dir.join("Stubs")).expect("stubs dir");
+    for i in 1..=120 {
+        std::fs::write(
+            dir.join(format!("Stubs/Stub{i}.md")),
+            format!("# Stub{i}\n\n{}\n", filler(i)),
+        )
+        .expect("stub");
+    }
+    let long_title = "The parking quota keeps copying itself from city to city";
+    for (folder, links) in [("Zero", 0usize), ("Nine", 9), ("Full", 120)] {
+        std::fs::create_dir_all(dir.join(folder)).expect("main dir");
+        let wikilinks: Vec<String> = (1..=links).map(|i| format!("[[Stub{i}]]")).collect();
+        for title in ["Parking", long_title] {
+            std::fs::write(
+                dir.join(format!("{folder}/{title}.md")),
+                format!(
+                    "# {title}\n\n{} {}\n",
+                    filler(900 + links),
+                    wikilinks.join(" ")
+                ),
+            )
+            .expect("main note");
+        }
+    }
+    cx.update(|cx| {
+        crate::input::bind_keys(cx);
+        crate::editor::keymap::bind_keys(cx);
+        crate::app::bind_keys(cx);
+        crate::regions::bind_keys(cx);
+        crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        cx.set_global(crate::shared_store::SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<crate::shared_store::SharedStore>()
+            .add_folder(&dir)
+            .expect("added");
+    });
+    let (ws, cx) = cx.add_window_view(crate::app::Workspace::new);
+    cx.run_until_parked();
+    open_links_sweep_note(&ws, cx, "Zero/Parking.md");
+    (ws, cx, dir)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn open_links_sweep_note(
+    ws: &gpui::Entity<crate::app::Workspace>,
+    cx: &mut VisualTestContext,
+    rel: &str,
+) {
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let id = w
+                .entries
+                .iter()
+                .find(|e| e.meta.rel == rel)
+                .map(|e| e.id.clone())
+                .expect("the note is listed");
+            w.open(&id, window, cx);
+        })
+    });
+    cx.run_until_parked();
+}
+
+/// From 700 up, Links is whole (glyph, word, count) or the glyph alone —
+/// never gone, never cut off, never a lone count (QA50, QA56; this replaced
+/// the older "whole or not at all" contract, under which the button simply
+/// vanished at 820 and a person could not open the links there). Swept over
+/// every width 700..=1440, a short and a long title, 0/9/120 links, with
+/// and without a status word.
 #[gpui::test]
-fn a_narrow_bar_shows_links_whole_or_not_at_all(cx: &mut TestAppContext) {
-    let (ws, cx, _dir) = open_in_subfolder_titled(cx, "Parking");
-    draw(cx, &ws, (820., 1180.));
-    if let Some(chip) = cx.debug_bounds("tb-conn") {
-        assert!(
-            cx.debug_bounds("tb-conn-label").is_some() && f32::from(chip.size.width) > 60.,
-            "Links shows its word, not a bare glyph: {chip:?}"
-        );
+fn links_is_whole_or_the_glyph_never_gone_from_700_up(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = open_links_sweep_library(cx);
+    let long_title = "The parking quota keeps copying itself from city to city";
+    for (folder, seeded) in [("Zero", 0usize), ("Nine", 9), ("Full", 120)] {
+        for title in ["Parking", long_title] {
+            let rel = format!("{folder}/{title}.md");
+            open_links_sweep_note(&ws, cx, &rel);
+            let expected_all = ws.read_with(cx, |w, cx| w.gx_chip(cx).map(|(all, _, _)| all));
+            assert!(
+                expected_all.is_some_and(|all| all >= seeded),
+                "{rel}: panel counts at least the seeded links (got {expected_all:?})"
+            );
+            for failed in [false, true] {
+                ws.update(cx, |w, cx| {
+                    let key = w.reader.note_key().expect("a note").to_owned();
+                    if failed {
+                        w.reader
+                            .failures
+                            .insert(key, "Delu could not read it".into());
+                    } else {
+                        w.reader.failures.clear();
+                    }
+                    cx.notify();
+                });
+                for width in (700..=1440).step_by(20) {
+                    draw(cx, &ws, (width as f32, 1180.));
+                    let chip = cx.debug_bounds("tb-conn").unwrap_or_else(|| {
+                        panic!("Links present at {width} ({rel}, failed={failed})")
+                    });
+                    let whole = cx.debug_bounds("tb-conn-label").is_some();
+                    let count = cx.debug_bounds("tb-conn-count");
+                    if whole {
+                        assert!(
+                            f32::from(chip.size.width) > 55.,
+                            "Links whole at {width} ({rel}, failed={failed}): {chip:?}"
+                        );
+                        assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
+                        let want_count = expected_all.is_some_and(|all| all > 0);
+                        assert_eq!(
+                            count.is_some(),
+                            want_count,
+                            "count shown iff links exist at {width} ({rel}, failed={failed})"
+                        );
+                    } else {
+                        assert!(
+                            count.is_none(),
+                            "no lone count at {width} ({rel}, failed={failed})"
+                        );
+                        assert!(
+                            f32::from(chip.size.width) >= 28. && f32::from(chip.size.height) >= 28.,
+                            "the glyph alone keeps a 28 px target at {width} ({rel}, failed={failed}): {chip:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }
 
