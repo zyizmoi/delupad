@@ -610,3 +610,21 @@ fn general_has_the_rebuild(cx: &mut TestAppContext) {
     all(cx, &["graph-rebuild"]);
     press(&ws, cx, "graph-rebuild");
 }
+
+/// On a phone the daily line wraps beside its stepper, never under it.
+#[gpui::test]
+fn the_daily_line_keeps_clear_of_the_stepper_on_a_phone(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    for width in [390., 320.] {
+        show(&ws, cx, (width, 2600.));
+        let words = cx
+            .debug_bounds("Nothing sent today \u{b7} no AI connected")
+            .expect("the daily line");
+        let less = cx.debug_bounds("reader-cap-less").expect("the stepper");
+        assert!(
+            words.right() <= less.left(),
+            "at {width}: {words:?} {less:?}"
+        );
+    }
+}

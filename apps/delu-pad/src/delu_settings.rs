@@ -8739,7 +8739,17 @@ impl Workspace {
             .line_height(px(18.))
             .text_color(ink(Token::Ink2))
             .child(div().flex_1().min_w(px(200.)).child(
-                "Stopped. Daily limit reached. Delu reads again tomorrow. Check me still works.",
+                gpui::StyledText::new(
+                    "Stopped. Daily limit reached. Delu reads again tomorrow. Check me still works.",
+                )
+                .with_highlights([(
+                    0.."Stopped.".len(),
+                    gpui::HighlightStyle {
+                        font_weight: Some(gpui::FontWeight::BOLD),
+                        color: Some(ink(Token::Ink).into()),
+                        ..Default::default()
+                    },
+                )]),
             ))
             .child(
                 crate::design::Button::outline("reader-raise-limit")
@@ -8821,6 +8831,8 @@ impl Workspace {
                         let t = text.clone();
                         move || t
                     })
+                    // the line gives way to the stepper beside it on a phone
+                    .min_w_0()
                     .child(text),
             )
             .children(manage);
