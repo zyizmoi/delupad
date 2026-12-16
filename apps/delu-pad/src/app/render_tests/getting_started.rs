@@ -4460,8 +4460,9 @@ fn chatgpt_free_field_typing_saves_under_openai_only(cx: &mut TestAppContext) {
         Provider::Anthropic,
         "the unaccepted key changed nothing in use"
     );
-    // Acceptance of the deliberate Connect and use switches once, to the
-    // field's provider.
+    // The real check's failed answer (the test transport refuses) cleared
+    // the pending switch (review L3), so a later Works does not switch by
+    // itself; the deliberate choice stands until Use.
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
             app,
@@ -4471,8 +4472,8 @@ fn chatgpt_free_field_typing_saves_under_openai_only(cx: &mut TestAppContext) {
     });
     assert_eq!(
         crate::settings::prefs().reader.provider,
-        Provider::OpenAi,
-        "the accepted OpenAI key came into use"
+        Provider::Anthropic,
+        "the failed answer cleared the pending switch (L3)"
     );
     let checked = cx.update(|_, app| {
         app.global::<crate::delu_settings::ReaderUi>()

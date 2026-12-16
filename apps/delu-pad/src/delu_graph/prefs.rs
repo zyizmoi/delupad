@@ -85,6 +85,15 @@ impl GraphPrefs {
         self.ai_relations_decided = true;
     }
 
+    /// Whether relation checks may run yet: the choice above, and, while
+    /// it is still unchosen, the library's earlier-comparison traces have
+    /// been read (review H2). Until they are read, the first automatic
+    /// comparison holds rather than guessing from the flag alone.
+    #[must_use]
+    pub fn ai_relations_may_run(&self, traces_checked: bool) -> bool {
+        self.ai_relations_on() && (self.ai_relations_decided || traces_checked)
+    }
+
     /// Similar notes per note, within its range.
     #[must_use]
     pub fn per_note(&self) -> usize {
@@ -198,6 +207,8 @@ mod tests {
         assert!(on.ai_relations_on());
     }
 
+    /// The hold-until-read gate (review H2): an unchosen choice may not
+    /// run until the traces were read; a recorded choice needs no read.
     #[test]
     fn steps_stay_in_range_and_old_files_load() {
         let mut p = GraphPrefs::default();

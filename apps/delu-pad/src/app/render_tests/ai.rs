@@ -7310,10 +7310,19 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
                 cx.debug_bounds("reader-local-no-models").is_none(),
                 "{name} dark={dark}: no separate no-models line"
             );
+            // One choice draws plain text (review B2), more draw the menu:
+            // the menu trigger appears only when the choices pass one.
+            let multi = found.as_ref().is_some_and(|f| {
+                let mut ids: Vec<&str> = f.models.iter().map(|m| m.id.as_str()).collect();
+                if !model.is_empty() && !ids.contains(&model) {
+                    ids.push(model);
+                }
+                ids.len() > 1
+            });
             assert_eq!(
                 cx.debug_bounds("reader-model").is_some(),
-                settled && !no_models,
-                "{name} dark={dark}: the model field draws only with models to pick"
+                settled && !no_models && multi,
+                "{name} dark={dark}: the model menu draws only with more than one choice to pick"
             );
         }
     }
@@ -7399,8 +7408,8 @@ fn first_open_local_states(cx: &mut TestAppContext) {
         );
         assert_eq!(
             cx.debug_bounds("reader-model").is_some(),
-            seed.is_some(),
-            "{name}: the model field draws only once something is found"
+            seed.as_ref().is_some_and(|f| f.models.len() > 1),
+            "{name}: the model menu draws only once something with more than one model is found"
         );
     }
 }
@@ -7444,8 +7453,9 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("reader-model").is_some(),
-        "found: the model field draws"
+        cx.debug_bounds("reader-model-static").is_some()
+            && cx.debug_bounds("reader-model").is_none(),
+        "found with one choice: the model name draws as plain text, no menu"
     );
     // The server stops; a failed read un-finds it (glue calls the same
     // transition through `ReaderUi::note_unreachable`).
@@ -7457,7 +7467,7 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("reader-local-status").is_some());
     assert!(
         cx.debug_bounds("reader-model").is_none(),
-        "stopped later: not found again, model field hidden"
+        "stopped later: not found again, model menu hidden (the sentence still names the saved model)"
     );
     assert!(
         cx.debug_bounds("reader-local-retry").is_some(),

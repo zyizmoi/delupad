@@ -1404,15 +1404,15 @@ fn key_up_enter(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
-/// Review B3: the static model line (one-model providers) drew collapsed (~20 px)
-/// because its flex_1 face sat in a column. It is the picker face in a row now: full
-/// height (34 desktop, 48 touch) at both widths.
+/// Review B2: a one-choice provider's model line is plain text (no menu,
+/// no input-shaped box) at both widths; review B3's full-height box is
+/// gone by decision.
 #[gpui::test]
-fn static_model_line_is_full_height(cx: &mut TestAppContext) {
+fn static_model_line_is_plain_text_not_a_box(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    // A one-model provider: its model line is the static face this test measures (the default
-    // no-provider state has no model line at all). The model section shows
-    // once a key is saved (no model control before a key).
+    // A one-choice provider: its model line is plain text (exactly one
+    // choice, nothing to press), never an input-shaped box. The model
+    // section shows once a key is saved (no model control before a key).
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(
             app,
@@ -1426,7 +1426,7 @@ fn static_model_line_is_full_height(cx: &mut TestAppContext) {
             cx,
         );
     });
-    for (w, h, min_h) in [(1440., 1500., 34.), (390., 2100., 48.)] {
+    for (w, h) in [(1440., 1500.), (390., 2100.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
             cx.notify();
@@ -1436,9 +1436,21 @@ fn static_model_line_is_full_height(cx: &mut TestAppContext) {
             .debug_bounds("reader-model-static")
             .unwrap_or_else(|| panic!("the static model line at {w}"));
         assert!(
-            b.size.height >= px(min_h),
-            "the static model line is full height at {w}: {b:?} (want >= {min_h})"
+            b.size.height < px(34.),
+            "the static model line is plain text, not a full-height input box at {w}: {b:?}"
         );
+        assert!(
+            cx.debug_bounds("reader-model").is_none(),
+            "one choice: no model menu trigger at {w}"
+        );
+        if let Some(tree) = cx.update(|window, _| window.debug_a11y_tree_json()) {
+            assert!(
+                tree.contains(
+                    &crate::delu_settings::Provider::Google.label_for("gemini-3.8-flash")
+                ),
+                "the one model's name is shown as text at {w}: {tree}"
+            );
+        }
         assert!(
             b.origin.x >= px(0.) && b.origin.x + b.size.width <= px(w),
             "the static model line fits the width at {w}: {b:?}"
@@ -1636,13 +1648,8 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
                 "{sel} fits inside {w}x{h}: {b:?}"
             );
         }
-        if w < 600. {
-            let b = cx.debug_bounds("reader-model-static").expect("static line");
-            assert!(
-                b.size.height >= px(48.),
-                "compact controls are at least 48 high at {w}: {b:?}"
-            );
-        }
+        // The static model line is plain text now (review B2), not a
+        // compact control: no 48px height applies to it (bounds fit above).
     }
 }
 
@@ -2440,10 +2447,24 @@ fn typed_connect_and_use_switches_only_when_accepted(cx: &mut TestAppContext) {
             KeyCheck::Works("gpt-6.1-terra".into()),
         );
     });
+    // Review L3: the real check's failed answer (the test transport
+    // refuses) already cleared the pending switch, so this later Works
+    // does not switch by itself; a deliberate Use does.
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "the failed answer cleared the pending switch (L3)"
+    );
+    // The save opened the consent sheet over the page: dismiss it (Not
+    // now) so the row clicks land.
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
     assert_eq!(
         crate::settings::prefs().reader.provider,
         Provider::OpenAi,
-        "acceptance switched to OpenAI"
+        "deliberate Use switched to OpenAI"
     );
 }
 

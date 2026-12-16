@@ -3156,6 +3156,14 @@ impl Workspace {
                     None,
                     false,
                 ),
+                Phase::Ready if st.held == "held until you choose" => (
+                    // Plain words where the person stands, with its button
+                    // beside (review L4): no "held", the sheet is one press away.
+                    "Delu needs your yes to compare notes".to_owned(),
+                    false,
+                    None,
+                    false,
+                ),
                 Phase::Ready if !st.held.is_empty() => (
                     format!(
                         "Paused \u{b7} {}{}",
@@ -3258,6 +3266,20 @@ impl Workspace {
                 );
             }
             Some(_) => {}
+            None if st.held == "held until you choose" => {
+                out.push(
+                    btn("gx-foot-choose", "Choose")
+                        .h(px(22.))
+                        .px(px(8.))
+                        .text_size(px(11.))
+                        .flex_none()
+                        .debug_selector(|| "gx-foot-choose".into())
+                        .on_click(cx.listener(|_, _, _, cx| {
+                            crate::delu_consent::request_relations(cx);
+                        }))
+                        .into_any_element(),
+                );
+            }
             None if turn_on && off_line => {
                 // Leads to the existing consent, never around it: while consent is
                 // held the sheet opens; only when no consent is needed does the
