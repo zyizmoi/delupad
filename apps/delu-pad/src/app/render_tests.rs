@@ -2651,6 +2651,21 @@ fn full_key_press(
     size: (f32, f32),
     keystroke: gpui::Keystroke,
 ) {
+    held_key_press(ws, cx, size, keystroke, 1, true);
+}
+
+/// A physical press held down: the fresh key down and its text tail (as
+/// `full_key_press`), then `repeats` held repeats, then the key up —
+/// unless `release` is false, which loses the key-up the way a window
+/// switch does.
+fn held_key_press(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    keystroke: gpui::Keystroke,
+    repeats: usize,
+    release: bool,
+) {
     use gpui::EntityInputHandler as _;
     let down = |held: bool| {
         gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
@@ -2710,21 +2725,25 @@ fn full_key_press(
         cx.run_until_parked();
         draw(cx, ws, size);
     }
-    cx.update(|window, cx| {
-        window.dispatch_event(down(true), cx);
-    });
-    cx.run_until_parked();
-    draw(cx, ws, size);
-    cx.update(|window, cx| {
-        window.dispatch_event(
-            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
-                keystroke: keystroke.clone(),
-            }),
-            cx,
-        );
-    });
-    cx.run_until_parked();
-    draw(cx, ws, size);
+    for _ in 0..repeats {
+        cx.update(|window, cx| {
+            window.dispatch_event(down(true), cx);
+        });
+        cx.run_until_parked();
+        draw(cx, ws, size);
+    }
+    if release {
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                    keystroke: keystroke.clone(),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        draw(cx, ws, size);
+    }
 }
 
 /// A full Return press (see `full_key_press`).
