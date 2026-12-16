@@ -1625,10 +1625,16 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 1200.));
     let picked = || crate::settings::prefs().reader.provider;
+    let viewed = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            crate::delu_settings::viewed_provider(cx, &crate::settings::prefs().reader)
+        })
+    };
     assert_eq!(picked(), Provider::NotConnected, "no row chosen yet");
     // Tab through the stops; whenever focus is on the Connect list, Down + Enter
-    // picks the row below the stop. Other stops (cadence) ignore the provider, so
-    // the loop walks on until OpenAI is picked. No click is used.
+    // views the row below the stop (viewing an unconnected row never activates
+    // it). Other stops (cadence) ignore the provider, so the loop walks on
+    // until OpenAI is viewed. No click is used.
     let probe =
         |ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext, key: &str, want: Provider| {
             for _ in 0..48 {
@@ -1639,7 +1645,7 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
                 cx.simulate_keystrokes("enter");
                 key_up_enter(cx);
                 draw(cx, ws, (1440., 1200.));
-                if picked() == want {
+                if viewed(cx) == want {
                     return true;
                 }
                 if ws.read_with(cx, |w, _| w.view != View::Settings) {
@@ -1654,12 +1660,17 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
         };
     assert!(
         probe(&ws, cx, "down", Provider::OpenAi),
-        "Tab + arrows + Enter reached and picked OpenAI"
+        "Tab + arrows + Enter reached and viewed OpenAI"
+    );
+    assert_eq!(
+        picked(),
+        Provider::NotConnected,
+        "viewing OpenAI without a key did not activate it"
     );
     #[cfg(not(target_family = "wasm"))]
     assert!(
         probe(&ws, cx, "up", Provider::ChatGpt),
-        "Tab + Up + Enter reached and picked the row above OpenAI"
+        "Tab + Up + Enter reached and viewed the row above OpenAI"
     );
     let before_tab = picked();
     cx.simulate_keystrokes("tab");

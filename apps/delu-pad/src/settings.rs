@@ -749,6 +749,20 @@ pub(crate) fn read_json_or_set_aside<T: serde::de::DeserializeOwned>(p: &Path) -
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
     let mut p = read_json_or_set_aside::<Preferences>(&path()).unwrap_or_default();
+    // A preferences file from before the tour existed (a stamped seen_version
+    // but no getting_started_seen key) counts as seen, so an update never
+    // re-offers the first run. A current file always carries the key (false
+    // included: quit mid-tour re-offers), and a fresh install has no file.
+    let tour_stamped = !p.getting_started_seen
+        && !p.seen_version.is_empty()
+        && delu_doc::vfs::read(path())
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v.as_object().cloned())
+            .is_some_and(|o| !o.contains_key("getting_started_seen"));
+    if tour_stamped {
+        p.getting_started_seen = true;
+    }
     if let Some(root) = look_dir() {
         let look = crate::store::Store::look_at(&root);
         let d = Preferences::default();
@@ -765,10 +779,16 @@ pub fn load() {
     // alpha build moves to the Go row when the build supplies its Go key and
     // the library saved no key of its own on Zen. A no-op in shipped builds.
     let opencode_migrated = crate::delu_settings::migrate_alpha_opencode(&mut p.reader);
+    // The old Ollama / LM Studio rows fold into the one "On this computer" row.
+    let local_migrated = p.reader.migrate_local_server();
     // A file from before the schemas gets its written-out defaults moved, and is stamped at once.
     // This runs before the page-only web state below (the dev proxy pick belongs to this page,
     // not to the saved file). A failed write re-runs next launch, which is harmless.
-    if (migrate_prefs(&mut p) || consent_migrated || opencode_migrated)
+    if (migrate_prefs(&mut p)
+        || consent_migrated
+        || opencode_migrated
+        || local_migrated
+        || tour_stamped)
         && let Err(e) = write_prefs(&p)
     {
         log::warn!("settings: migrating preferences: {e:#}");
@@ -801,11 +821,32 @@ fn look_dir() -> Option<std::path::PathBuf> {
 
 /// Whether any top-level folder is open (none before first launch picks one).
 fn has_folders() -> bool {
-    HAS_FOLDERS.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        HAS_FOLDERS.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        HAS_FOLDERS.load(Ordering::Relaxed)
+    }
 }
+// Test builds isolate it per thread (like delu-doc's test-state root): parallel
+// tests setting it in fresh() must not clear another test's look mid-assert.
+#[cfg(test)]
+thread_local! {
+    static HAS_FOLDERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(not(test))]
 static HAS_FOLDERS: AtomicBool = AtomicBool::new(false);
 pub(crate) fn set_has_folders(on: bool) {
-    HAS_FOLDERS.store(on, Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        HAS_FOLDERS.with(|f| f.set(on));
+    }
+    #[cfg(not(test))]
+    {
+        HAS_FOLDERS.store(on, Ordering::Relaxed);
+    }
 }
 
 /// Another top-level folder came to the front: its own look (theme, document font,
@@ -1649,6 +1690,25 @@ fn swatch(bg: gpui::Hsla, line: gpui::Hsla, block: gpui::Hsla) -> Div {
 
 /// A `Switch` that takes the click (the switch itself only draws).
 pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
+    switch_inner(id, on, None)
+}
+
+/// As [`switch`], with the switch's name for assistive technology: the words
+/// sit in a sibling div, so without this the focusable track is announced
+/// as an unlabelled switch.
+pub(crate) fn switch_labeled(
+    id: impl Into<ElementId>,
+    on: bool,
+    label: impl Into<SharedString>,
+) -> crate::design::focus::Focusable {
+    switch_inner(id, on, Some(label.into()))
+}
+
+fn switch_inner(
+    id: impl Into<ElementId>,
+    on: bool,
+    label: Option<SharedString>,
+) -> crate::design::focus::Focusable {
     let id = id.into();
     // The element's own id, as a debug selector too: `__delu.hit(x, y)` can say that a tap at the
     // switch's painted box reaches it (QA 57 could not tell a missing hit box from a missed tap).
@@ -1658,6 +1718,7 @@ pub(crate) fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus
         div()
             .id(id.clone())
             .debug_selector(move || selector_id.to_string())
+            .when(label.is_some(), |d| d.aria_label(label.unwrap()))
             .flex_none()
             .flex()
             .items_center()
@@ -4012,6 +4073,12 @@ impl Workspace {
     }
 
     pub(crate) fn open_settings(&mut self, page: Page, cx: &mut Context<Self>) {
+        // Opening the AI panel earns one fresh look for a server on this
+        // computer (see `local_rechecked` in delu_settings): no polling.
+        if page == Page::Reader && cx.try_global::<crate::delu_settings::ReaderUi>().is_some() {
+            cx.global_mut::<crate::delu_settings::ReaderUi>()
+                .reset_recheck();
+        }
         self.cancel_shortcut_recording(cx);
         // a page asked for inside Settings is a browser entry of its own on the web, so Back
         // lands on the list (the phone) or the page before it (QA 48 A12, QA 49 D1)
@@ -4050,7 +4117,11 @@ impl Workspace {
         self.go(crate::nav_history::Dir::Back, window, cx);
     }
 
-    pub(crate) fn render_settings(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_settings(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
             && crate::delu_settings::phone_list_open(cx)
         {
@@ -6531,6 +6602,95 @@ mod preference_tests {
             current,
             "a current file is not rewritten"
         );
+    }
+
+    /// A beta.2-era preferences file (seen_version stamped, no tour key yet)
+    /// counts as tour-seen on update, stamped back once; a current file
+    /// carrying the key keeps its value untouched.
+    #[gpui::test]
+    fn pre_tour_preferences_stamp_the_tour_seen(cx: &mut gpui::TestAppContext) {
+        crate::test_state::fresh(cx);
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        std::fs::write(
+            &file,
+            r#"{"seen_version":"0.2.0-beta.2","hide_outline":true}"#,
+        )
+        .expect("writes the old fixture");
+        crate::settings::load();
+        assert!(
+            crate::settings::prefs().getting_started_seen,
+            "an updating user is not re-offered the first run"
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).expect("the stamped file")).expect("json");
+        assert_eq!(
+            saved["getting_started_seen"].as_bool(),
+            Some(true),
+            "stamped back to the file"
+        );
+
+        let current =
+            br#"{"prefs_schema":1,"seen_version":"0.2.0-beta.2","getting_started_seen":false}"#;
+        std::fs::write(&file, current).expect("writes the current fixture");
+        crate::settings::load();
+        assert!(
+            !crate::settings::prefs().getting_started_seen,
+            "an explicit false stays false"
+        );
+        assert_eq!(
+            std::fs::read(&file).expect("the current file"),
+            current,
+            "a current file is not rewritten for the tour"
+        );
+    }
+
+    /// Provider and model live in the one app-wide preferences file; a
+    /// library's own (old-style) preferences file carries only its look.
+    /// Two libraries in turn: the look follows the library, the reader
+    /// choice never does, so what Settings shows is what a read uses.
+    #[gpui::test]
+    fn reader_choice_is_app_wide_while_the_look_follows_the_library(cx: &mut gpui::TestAppContext) {
+        crate::test_state::fresh(cx);
+        let base = crate::store::Store::active_dir();
+        let mut app = crate::settings::Preferences::default();
+        app.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+        app.reader.model = "gemma3:4b".to_owned();
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        std::fs::write(&file, serde_json::to_vec_pretty(&app).expect("app prefs"))
+            .expect("writes the app file");
+
+        let library = |name: &str, model: &str, theme: &str| {
+            let lib = base.join(name);
+            let internal = lib.join(crate::store::INTERNAL);
+            std::fs::create_dir_all(&internal).expect("library dirs");
+            let body = format!(
+                "{{\"theme\":\"{theme}\",\"reader\":{{\"provider\":\"anthropic\",\"model\":\"{model}\"}}}}"
+            );
+            // Both layouts' homes for the file: whichever `look_at` reads,
+            // its reader fields must be ignored either way.
+            std::fs::write(internal.join("preferences.json"), &body).expect("library file");
+            std::fs::write(lib.join("preferences.json"), &body).expect("library file");
+            lib
+        };
+        let lib_a = library("lib-a", "qwen3:4b", "lib-a-theme");
+        let lib_b = library("lib-b", "llama3.2", "lib-b-theme");
+
+        crate::settings::set_has_folders(true);
+        for (lib, theme) in [(&lib_a, "lib-a-theme"), (&lib_b, "lib-b-theme")] {
+            crate::store::Store::set_active_dir(lib);
+            crate::settings::load();
+            let p = crate::settings::prefs();
+            assert_eq!(
+                p.reader.provider,
+                crate::delu_settings::Provider::OnThisComputer,
+                "provider counts from the app file ({theme})"
+            );
+            assert_eq!(
+                p.reader.model, "gemma3:4b",
+                "model counts from the app file, not the library's ({theme})"
+            );
+            assert_eq!(p.theme, theme, "the look follows the library");
+        }
     }
 
     /// Files from the days of an interface-language setting (`english`, `language`) still load.

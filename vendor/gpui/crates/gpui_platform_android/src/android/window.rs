@@ -51,7 +51,9 @@ impl PlatformAtlas for NoopAtlas {
         false
     }
 }
-use super::ime_edit::{compose_replacement, inferred_replacement, utf16_diff, utf16_len};
+use super::ime_edit::{
+    AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, PushReason, utf16_len,
+};
 use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
 use ndk::native_window::NativeWindow;
 use parking_lot::Mutex;
@@ -81,6 +83,46 @@ struct WindowCallbacks {
     back_sync: Option<Box<dyn FnMut()>>,
 }
 
+/// RAII depth guard for `dispatch_text_event` (round 5, spec step 3):
+/// decrements `text_dispatch_depth` and drains queued inputs even if the
+/// dispatch unwinds (a handler panic must not strand the queue).
+struct TextDispatchGuard<'w>(&'w AndroidWindow);
+
+impl<'w> TextDispatchGuard<'w> {
+    fn new(window: &'w AndroidWindow) -> Self {
+        window.state.borrow_mut().text_dispatch_depth += 1;
+        Self(window)
+    }
+}
+
+impl Drop for TextDispatchGuard<'_> {
+    fn drop(&mut self) {
+        let outermost = {
+            let mut state = self.0.state.borrow_mut();
+            state.text_dispatch_depth -= 1;
+            state.text_dispatch_depth == 0
+        };
+        if outermost {
+            loop {
+                let next = self.0.state.borrow_mut().deferred_inputs.pop_front();
+                let Some(event) = next else { break };
+                match event {
+                    DeferredInput::Input(event) => {
+                        self.0.dispatch_input(event);
+                    }
+                    DeferredInput::Text(state) => self.0.dispatch_text_event(state),
+                }
+            }
+        }
+    }
+}
+
+/// An input queued while a text dispatch runs (see `text_dispatch_depth`).
+enum DeferredInput {
+    Input(PlatformInput),
+    Text(TextInputState),
+}
+
 struct WindowState {
     bounds: Bounds<Pixels>,
     physical_size: Size<DevicePixels>,
@@ -104,10 +146,24 @@ struct WindowState {
     /// Most-recent `GpuSpecs` reported by wgpu, captured the first time the
     /// renderer initialised.
     gpu_specs: Option<GpuSpecs>,
-    /// Last `TextInputState` we *received* from the IME. Used to suppress
-    /// echo: when we apply an edit and Android re-broadcasts the resulting
-    /// state, the broadcast matches `last_ime_state` and we drop it.
-    last_ime_state: Option<TextInputStateSnapshot>,
+    /// delu 0174 android-ime-push-generation: the dispatch decision machine
+    /// (baseline, push generations, superseded bases). Every
+    /// `set_text_input_state` call goes through `note_push` here exactly once.
+    ime_dispatch: ImeDispatch,
+    /// Depth of nested `dispatch_text_event` calls (IME echoes reenter).
+    /// While > 0, key/motion/text inputs queue in `deferred_inputs` instead
+    /// of running: the foreground executor can flush queued inputs
+    /// reentrantly from editor handler calls inside a text dispatch, and an
+    /// Enter split (hardware Enter arrives as a "\n" TextState commit, not
+    /// only as a key event) landing between the machine's editor read and
+    /// its apply lost the edit on the wrong block (round 4: settle readback
+    /// editor_len=0, the trailing 'b' vanished). Drained in FIFO order when
+    /// the outermost dispatch exits.
+    text_dispatch_depth: u32,
+    deferred_inputs: std::collections::VecDeque<DeferredInput>,
+    /// Reentry guard for `drain_ime_store`: nested drains return at once
+    /// (the outer drain loop keeps polling until empty).
+    draining_store: bool,
     /// The focused field the last delivery was diffed for. A delivery whose handler's
     /// focus identity differs belongs to the previous field (see `dispatch_text_event`).
     last_handler_focus: Option<FocusId>,
@@ -177,33 +233,15 @@ struct WindowState {
     insets: WindowInsets,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct TextInputStateSnapshot {
-    text: String,
-    selection_start: usize,
-    selection_end: usize,
-    compose_start: Option<usize>,
-    compose_end: Option<usize>,
-}
-
-impl TextInputStateSnapshot {
-    fn compose_range(&self) -> Option<Range<usize>> {
-        match (self.compose_start, self.compose_end) {
-            (Some(start), Some(end)) => Some(start..end),
-            _ => None,
-        }
-    }
-}
-
-impl From<&TextInputState> for TextInputStateSnapshot {
-    fn from(state: &TextInputState) -> Self {
-        Self {
-            text: state.text.clone(),
-            selection_start: state.selection.start,
-            selection_end: state.selection.end,
-            compose_start: state.compose_region.as_ref().map(|s| s.start),
-            compose_end: state.compose_region.as_ref().map(|s| s.end),
-        }
+fn snapshot_of(state: &TextInputState) -> ImeSnapshot {
+    ImeSnapshot {
+        text: state.text.clone(),
+        selection: state.selection.start..state.selection.end,
+        compose: state
+            .compose_region
+            .as_ref()
+            .map(|span| span.start..span.end),
+        generation: state.generation,
     }
 }
 
@@ -304,7 +342,10 @@ impl AndroidWindow {
                 // the activity loop has delivered `MainEvent::InitWindow`.
                 sprite_atlas: Some(Arc::new(NoopAtlas) as Arc<dyn PlatformAtlas>),
                 gpu_specs: None,
-                last_ime_state: None,
+                ime_dispatch: ImeDispatch::default(),
+                text_dispatch_depth: 0,
+                deferred_inputs: std::collections::VecDeque::new(),
+                draining_store: false,
                 last_handler_focus: None,
                 keyboard_visible: false,
                 keyboard_dismissed: false,
@@ -569,18 +610,42 @@ impl AndroidWindow {
         // `PlatformWindow::modifiers` reports them too; input.rs folds them into each key event.
         let translated =
             super::input::translate(event, scale, &mut self.touches.borrow_mut(), &mut state.modifiers);
+        let defer = state.text_dispatch_depth > 0;
         drop(state);
         match translated {
             super::input::Translated::Motion(events) => {
-                for event in events {
-                    self.dispatch_input(event);
+                if defer {
+                    self.state
+                        .borrow_mut()
+                        .deferred_inputs
+                        .extend(events.into_iter().map(DeferredInput::Input));
+                } else {
+                    for event in events {
+                        self.dispatch_input(event);
+                    }
                 }
             }
             super::input::Translated::Key(event) => {
-                self.dispatch_input(event);
+                if defer {
+                    self.state
+                        .borrow_mut()
+                        .deferred_inputs
+                        .push_back(DeferredInput::Input(event));
+                } else {
+                    self.dispatch_input(event);
+                }
             }
             super::input::Translated::Back(pressed) => return self.dispatch_back(pressed),
-            super::input::Translated::TextState(state) => self.dispatch_text_event(state),
+            super::input::Translated::TextState(state) => {
+                if defer {
+                    self.state
+                        .borrow_mut()
+                        .deferred_inputs
+                        .push_back(DeferredInput::Text(state));
+                } else {
+                    self.dispatch_text_event(state);
+                }
+            }
             super::input::Translated::None => {}
         }
         true
@@ -685,245 +750,221 @@ impl AndroidWindow {
             state.compose_region,
             state.selection,
         );
-        let snapshot = TextInputStateSnapshot::from(&state);
-        // Take a snapshot of the last state and the handler so the
-        // PlatformInputHandler (which re-enters `state.borrow*` via the
-        // foreground executor) doesn't deadlock on our outer borrow.
-        let (previous, mut handler) = {
-            let mut state_borrow = self.state.borrow_mut();
-            if state_borrow.last_ime_state.as_ref() == Some(&snapshot) {
-                return;
-            }
-            let previous = state_borrow.last_ime_state.clone();
-            (previous, state_borrow.input_handler.take())
-        };
-        let Some(handler_ref) = handler.as_mut() else {
-            // A selection-only echo (delta zero) carries no text to lose. A real edit in this
-            // gap would be dropped, so it must not become the baseline for the next delivery.
-            let delta = self.state.borrow().last_ime_state.as_ref().map_or(0, |last| {
-                utf16_len(&state.text).abs_diff(utf16_len(&last.text))
-            });
-            log::debug!(
-                "dispatch_text_event: no input handler bound; utf16 delta {delta} (zero is a selection echo)"
-            );
-            log::warn!("dispatch_text_event: no input handler bound — text dropped");
-            return;
-        };
+        let snapshot = snapshot_of(&state);
+        // Serialize against key/motion/text inputs for the whole dispatch
+        // (see `text_dispatch_depth`): queued inputs drain at the outermost
+        // exit. RAII so an early exit or panic cannot strand the queue.
+        let _guard = TextDispatchGuard::new(self);
+        // Take the handler so the PlatformInputHandler (which re-enters
+        // `state.borrow*` via the foreground executor) doesn't deadlock on a
+        // borrow held across the machine call. Every early return in the old
+        // inline order now lives in `ImeDispatch::on_snapshot` (delu 0174);
+        // this function only reads the editor text the machine needs, executes
+        // its action, and pushes through `note_push` exactly once per push.
         // delu 0143 android-ime-handler-change: a delivery diffed against the previous
         // handler's baseline inserts the old field's text into the new one (the palette
         // opened preseeded with the sentence at the editor caret, UI audit F05). The
         // handler's focus identity is the seam: when it changes, this delivery belongs
-        // to the old field — drop it, push the new handler's state as the baseline.
-        let fid = handler_ref.focus_id();
-        let changed = {
+        // to the old field — the machine drops it and the new field's state is pushed.
+        // Round 5: read the focus identity before taking the handler, and
+        // drain the store first (focus change drains before it clears): the
+        // old field's queued snapshots dispatch against the old handler
+        // still installed, in arrival order ahead of this delivery.
+        let focus_changed = {
             let mut state_borrow = self.state.borrow_mut();
-            let changed = fid.is_some()
-                && state_borrow.last_handler_focus.is_some()
-                && state_borrow.last_handler_focus != fid;
-            if fid.is_some() {
-                state_borrow.last_handler_focus = fid;
+            match state_borrow.input_handler.as_mut() {
+                Some(handler_ref) => {
+                    let fid = handler_ref.focus_id();
+                    let changed = fid.is_some()
+                        && state_borrow.last_handler_focus.is_some()
+                        && state_borrow.last_handler_focus != fid;
+                    if fid.is_some() {
+                        state_borrow.last_handler_focus = fid;
+                    }
+                    changed
+                }
+                None => false,
             }
-            changed
         };
-        if changed {
-            log::info!(
-                "dispatch_text_event: focused field changed; stale delivery dropped, new field's state pushed"
-            );
-            self.state.borrow_mut().input_handler = handler;
-            if let Some(app) = super::android_app() {
-                self.push_editor_state_to_ime(&app);
-            }
-            return;
+        if focus_changed && let Some(app) = super::android_app() {
+            self.drain_ime_store(&app);
         }
-        // The first state of a connection is the IME's view of what the editor already holds (the
-        // app pushed it, or the IME read it from `getEditable`), not an edit. Diffing it against
-        // nothing inserted the whole focused block at the start on every launch and every
-        // reconnect whose push the IME missed, duplicating the paragraph.
-        let Some(previous) = previous else {
-            self.state.borrow_mut().input_handler = handler;
-            self.state.borrow_mut().last_ime_state = Some(snapshot);
-            return;
+        let mut handler = self.state.borrow_mut().input_handler.take();
+        let handler_present = handler.is_some();
+        // The editor text is only consulted when the baseline text differs or
+        // the snapshot was built on an older push (stale/crossed checks);
+        // reading it is a focused-block clone, so skip the common path.
+        let needs_editor = {
+            let state_borrow = self.state.borrow();
+            let machine = &state_borrow.ime_dispatch;
+            matches!(machine.baseline(), Some(base) if base.text != snapshot.text || snapshot.generation < machine.newest_gen())
         };
-
-        let prev_text = previous.text.as_str();
-        let prev_compose = previous.compose_range();
-        let new_text = state.text.as_str();
-        // Gboard resets its state to empty when the input connection closes (the keyboard hidden
-        // by Back). That reset is not an edit: it can arrive right after the next tap, when the
-        // editor already holds the old text, and applying it deletes the focused block; the
-        // reconnect then inserts the IME's copy at the start, duplicating it. A real select-all
-        // and delete with the keyboard up must still land, so this guard covers only the
-        // keyboard-down reset; the baseline check below handles the rest.
-        if new_text.is_empty()
-            && !prev_text.is_empty()
-            && super::ime::keyboard_bottom_inset() <= px(0.)
-        {
-            log::info!("dispatch_text_event: empty state with the keyboard down; connection reset ignored");
-            self.state.borrow_mut().input_handler = handler;
-            return;
-        }
-        // The IME's baseline can be stale after a focus move, a new connection, or a reset:
-        // diffing a text-changing delivery against text the editor no longer holds can delete
-        // words the user never deleted. Compare with the editor first, and re-baseline from it
-        // instead of applying the edit. One focused-block clone only on a text-changing
-        // delivery, never per frame or for a selection-only echo.
-        if prev_text != new_text {
+        let editor_text: String = if needs_editor && handler_present {
             let mut adjusted = None;
-            let editor_text = handler_ref
+            handler
+                .as_mut()
+                .expect("handler present when needs_editor")
                 .text_for_range(0..usize::MAX, &mut adjusted)
-                .unwrap_or_default();
-            if editor_text != prev_text {
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
+        // Queried lazily: the machine only consults it for an empty snapshot
+        // (the keyboard-down connection-reset guard).
+        let keyboard_up = !snapshot.text.is_empty() || super::ime::keyboard_bottom_inset() > px(0.);
+        let action = self.state.borrow_mut().ime_dispatch.on_snapshot(
+            snapshot.clone(),
+            &editor_text,
+            handler_present,
+            focus_changed,
+            keyboard_up,
+        );
+
+        // Debug builds only (delu round 4): cumulative letters in vs applied,
+        // lengths only, so a lost character shows up by itself in the log.
+        // Compiled only under --cfg delu_ime_counters (local trial builds);
+        // never into release, beta or default dev builds.
+        #[cfg(delu_ime_counters)]
+        {
+            let (kind, ins_len, del_len) = match &action {
+                ImeAction::Drop => ("drop", 0, 0),
+                ImeAction::SetBaseline => ("set-baseline", 0, 0),
+                ImeAction::PushEditorDrop(_) => ("push-drop", 0, 0),
+                ImeAction::UnmarkOnly => ("unmark", 0, 0),
+                ImeAction::ApplyPlain { range, inserted } => {
+                    ("plain", utf16_len(inserted), range.end - range.start)
+                }
+                ImeAction::ApplyMark { range, composed, .. } => {
+                    ("mark", utf16_len(composed), range.end - range.start)
+                }
+                ImeAction::ApplyCrossed { range, inserted } => {
+                    ("crossed", utf16_len(inserted), range.end - range.start)
+                }
+            };
+            let (in_ins, in_del, app_ins, app_del, drop_push, fallback) =
+                self.state.borrow().ime_dispatch.debug_counters();
+            log::info!(
+                target: "delu_pad::ime_counters",
+                "ime-counters: kind={kind} gen={} snap_len={} editor_len={} ins_len={ins_len} del_len={del_len} in_ins={in_ins} in_del={in_del} app_ins={app_ins} app_del={app_del} drop_push={drop_push} fallback={fallback}",
+                snapshot.generation,
+                utf16_len(&snapshot.text),
+                utf16_len(&editor_text),
+            );
+        }
+        match action {
+            ImeAction::Drop | ImeAction::SetBaseline => {
+                if !handler_present {
+                    // A selection-only echo (delta zero) carries no text to lose. A real edit in this
+                    // gap would be dropped, so it must not become the baseline for the next delivery.
+                    let delta = self
+                        .state
+                        .borrow()
+                        .ime_dispatch
+                        .baseline()
+                        .map_or(0, |last| utf16_len(&state.text).abs_diff(utf16_len(&last.text)));
+                    log::debug!(
+                        "dispatch_text_event: no input handler bound; utf16 delta {delta} (zero is a selection echo)"
+                    );
+                    log::warn!("dispatch_text_event: no input handler bound — text dropped");
+                }
+                self.state.borrow_mut().input_handler = handler;
+            }
+            ImeAction::PushEditorDrop(reason) => {
+                let why = match reason {
+                    PushReason::StaleBaseline => "stale baseline",
+                    PushReason::CrossedEdit => "crossed edit dropped with push",
+                    PushReason::UnknownBase => "unknown push base dropped with push",
+                };
                 log::info!(
-                    "dispatch_text_event: stale baseline (editor {}, ime {}); pushed the editor's state",
+                    "dispatch_text_event: {why}; editor utf16 {} snapshot utf16 {} generation {} newest {}",
                     utf16_len(&editor_text),
-                    utf16_len(prev_text),
+                    utf16_len(&state.text),
+                    snapshot.generation,
+                    self.state.borrow().ime_dispatch.newest_gen(),
                 );
-                // `editor_state` takes the handler again, so put it back before the push.
                 self.state.borrow_mut().input_handler = handler;
                 if let Some(app) = super::android_app() {
                     self.push_editor_state_to_ime(&app);
                 }
-                return;
             }
-        }
-        let new_compose = state
-            .compose_region
-            .as_ref()
-            .map(|span| span.start..span.end);
-
-        let (diff_range, inserted) = utf16_diff(prev_text, new_text);
-        let text_changed = !inserted.is_empty() || diff_range.start != diff_range.end;
-        let compose_changed = prev_compose != new_compose;
-
-        log::debug!(
-            "dispatch_text_event: diff range={:?} inserted utf16 {} compose_changed={}",
-            diff_range,
-            utf16_len(&inserted),
-            compose_changed,
-        );
-
-        let edited = if text_changed {
-            let inserted_utf16_len = utf16_len(&inserted);
-            let inserted_end_utf16 = diff_range.start + inserted_utf16_len;
-            // delu android-ime-compose-mark: a composing edit replaces the whole
-            // compose span with the whole composing text — the contract every
-            // EntityInputHandler is written against (macOS sends exactly that).
-            // Marking only an insertion the span exactly covers lost the mark on
-            // the second keystroke of a word: the span covers the word so far,
-            // the diff only the new letter, and the plain replace that followed
-            // cleared the marked range, so Gboard compositions never underlined
-            // on Android (android-sweep F3b).
-            let marking = new_compose
-                .as_ref()
-                .and_then(|c| {
-                    compose_replacement(
-                        new_text,
-                        utf16_len(prev_text),
-                        &prev_compose,
-                        c,
-                        &diff_range,
-                        inserted_end_utf16,
-                        state.selection.start,
-                    )
-                })
-                .or_else(|| {
-                    // delu android-ime-compose-mark: Gboard on this path never
-                    // composes — every tap arrives as its own commitText and the
-                    // delivered compose span is always None (Pixel logcat:
-                    // commitText per letter, zero setComposingText calls), so
-                    // there is no span to underline from. Infer it: a pure
-                    // word-char insertion ending at the caret is the composing
-                    // word so far. The editor ends or shrinks this mark on the
-                    // first plain replace after it (space, backspace, commit).
-                    inferred_replacement(
-                        new_text,
-                        &diff_range,
-                        &inserted,
-                        inserted_end_utf16,
-                        state.selection.start,
-                        state.selection.end,
-                    )
-                });
-            if let Some((old_range, composed, new_sel)) = marking {
-                handler_ref
-                    .replace_and_mark_text_in_range(Some(old_range), &composed, Some(new_sel));
-            } else {
-                handler_ref.replace_text_in_range(Some(diff_range), &inserted);
-                // The change sits outside the compose span (or there is none):
-                // plain replace, and the mark goes with it. The next composing
-                // delivery re-marks from its whole span.
-            }
-            true
-        } else if compose_changed && new_compose.is_none() {
-            // Pure compose-region clear (e.g. IME finalised without text
-            // change). Drop any existing marked range so subsequent edits
-            // don't keep underlining stale text.
-            handler_ref.unmark_text();
-            true
-        } else {
-            false
-        };
-
-        // After applying the IME's delta, check whether the editor's
-        // post-edit text actually matches what the IME sent us. If it
-        // does (the common case — normal typing), do nothing: the IME's
-        // view and the editor's view are already in sync, and pushing
-        // anything back would cancel the IME's composing state mid-word
-        // and make Samsung's keyboard re-commit its in-progress word as
-        // fresh text (random duplicate letters).
-        //
-        // If they differ — number-field filtering, max-length truncation,
-        // regex validation, etc. — push the editor's authoritative state
-        // so the next IME delta diffs against the editor's view, not the
-        // IME's stale buffer. Composition has to be cancelled in this
-        // path because the editor's post-filter content can't be a valid
-        // continuation of the IME's pre-filter compose region anyway.
-        let edited_state = if edited {
-            let mut adjusted: Option<Range<usize>> = None;
-            let editor_text = handler_ref
-                .text_for_range(0..usize::MAX, &mut adjusted)
-                .unwrap_or_default();
-            if editor_text == new_text {
-                None
-            } else {
+            ImeAction::UnmarkOnly | ImeAction::ApplyPlain { .. } | ImeAction::ApplyMark { .. } | ImeAction::ApplyCrossed { .. } => {
+                let handler_ref = handler.as_mut().expect("apply actions require a handler");
+                match &action {
+                    ImeAction::UnmarkOnly => handler_ref.unmark_text(),
+                    ImeAction::ApplyPlain { range, inserted } => {
+                        handler_ref.replace_text_in_range(Some(range.clone()), inserted)
+                    }
+                    ImeAction::ApplyMark { range, composed, selection } => {
+                        handler_ref.replace_and_mark_text_in_range(
+                            Some(range.clone()),
+                            composed,
+                            Some(selection.clone()),
+                        )
+                    }
+                    ImeAction::ApplyCrossed { range, inserted } => {
+                        handler_ref.replace_text_in_range(Some(range.clone()), inserted)
+                    }
+                    _ => unreachable!(),
+                }
+                // Settle against the editor's post-edit state: normally it now
+                // equals the snapshot and nothing is pushed back (pushing would
+                // cancel composing mid-word); on divergence (editor transforms,
+                // crossed edits) push the editor's authoritative state once.
+                // Key/motion inputs cannot interleave here: they queue while
+                // `text_dispatch_depth > 0` (see WindowState).
+                let mut adjusted = None;
+                let text = handler_ref
+                    .text_for_range(0..usize::MAX, &mut adjusted)
+                    .unwrap_or_default();
                 let selection = handler_ref
                     .selected_text_range(true)
                     .map(|s| s.range)
                     .unwrap_or(0..0);
-                let utf16_total = utf16_len(&editor_text);
-                let sel_start = selection.start.min(utf16_total);
-                let sel_end = selection.end.min(utf16_total);
-                Some(TextInputState {
-                    text: editor_text,
-                    selection: TextSpan {
-                        start: sel_start,
-                        end: sel_end,
-                    },
-                    compose_region: None,
-                })
+                let utf16_total = utf16_len(&text);
+                // Debug trial builds only: did the editor actually land the
+                // snapshot text? Lengths and a bool only, never text.
+                #[cfg(delu_ime_counters)]
+                log::info!(
+                    target: "delu_pad::ime_counters",
+                    "ime-settle: gen={} snap_len={} editor_len={utf16_total} equal={}",
+                    snapshot.generation,
+                    utf16_len(&snapshot.text),
+                    text == snapshot.text,
+                );
+                let editor_snap = ImeSnapshot {
+                    text,
+                    selection: selection.start.min(utf16_total)..selection.end.min(utf16_total),
+                    compose: None,
+                    generation: 0,
+                };
+                let after = self
+                    .state
+                    .borrow_mut()
+                    .ime_dispatch
+                    .finish_edit(&editor_snap);
+                // Restore the handler so the IME push (which can echo a TextEvent
+                // synchronously on some Android versions) can re-enter
+                // dispatch_text_event without panicking.
+                self.state.borrow_mut().input_handler = handler;
+                if after == AfterEdit::PushEditor
+                    && let Some(app) = super::android_app()
+                {
+                    let authoritative = TextInputState {
+                        text: editor_snap.text.clone(),
+                        selection: TextSpan {
+                            start: editor_snap.selection.start,
+                            end: editor_snap.selection.end,
+                        },
+                        compose_region: None,
+                        generation: 0,
+                    };
+                    self.state.borrow_mut().ime_dispatch.note_push(editor_snap);
+                    app.set_text_input_state(authoritative);
+                }
             }
-        } else {
-            None
-        };
-
-        // Restore the handler so the IME push (which can echo a TextEvent
-        // synchronously on some Android versions) can re-enter
-        // dispatch_text_event without panicking.
-        {
-            let mut state_borrow = self.state.borrow_mut();
-            state_borrow.input_handler = handler;
-            state_borrow.last_ime_state = Some(snapshot);
         }
-
-        if let Some(authoritative) = edited_state
-            && let Some(app) = super::android_app()
-        {
-            let our_snapshot = TextInputStateSnapshot::from(&authoritative);
-            app.set_text_input_state(authoritative);
-            // Treat our push as the new "last delivery" so the IME's echo
-            // diffs to a no-op instead of replaying the same edit.
-            self.state.borrow_mut().last_ime_state = Some(our_snapshot);
-        }
+        // (Queued inputs drain in TextDispatchGuard::drop at the outermost
+        // exit, after the handler is restored above.)
     }
 
     /// Whether GPUI has another frame to draw. The platform loop arms the display's frame clock
@@ -994,7 +1035,7 @@ impl AndroidWindow {
     }
 
     pub(crate) fn take_input_handler_inner(&self) -> Option<PlatformInputHandler> {
-        // Don't clear `last_ime_state` here — GPUI runs a take/set cycle on
+        // Don't clear the dispatch baseline here — GPUI runs a take/set cycle on
         // every paint, so resetting per-frame would defeat diff-based delta
         // application in `dispatch_text_event`. The state is reset instead
         // when the soft keyboard transitions hidden in
@@ -1026,7 +1067,8 @@ impl AndroidWindow {
             if state.ime_hidden_ticks >= 2 {
                 state.keyboard_visible = false;
                 state.keyboard_dismissed = true;
-                state.last_ime_state = None;
+                state.ime_dispatch.hide();
+                // (the companion queued-snapshot clear runs in hide_soft_keyboard)
                 state.ime_inset_seen = false;
                 state.ime_hidden_ticks = 0;
             }
@@ -1119,11 +1161,17 @@ impl AndroidWindow {
             // the editor's cursor is somewhere else entirely.
             self.push_editor_state_to_ime(&app);
         } else {
+            // Round 5: drain before hide/clear so queued snapshots land
+            // before the queue is cleared below.
+            self.drain_ime_store(&app);
             app.hide_soft_input(false);
             // Forget the IME's last state so the next time the keyboard
             // pops we re-baseline against the editor's *then-current* text
             // rather than diffing against a stale buffer.
-            self.state.borrow_mut().last_ime_state = None;
+            self.state.borrow_mut().ime_dispatch.hide();
+            if let Some(app) = super::android_app() {
+                app.clear_text_input_state_queue();
+            }
         }
         self.state.borrow_mut().keyboard_visible = want_visible;
     }
@@ -1146,17 +1194,70 @@ impl AndroidWindow {
                 end: selection.end.min(utf16_total),
             },
             compose_region: None,
+            generation: 0,
         })
+    }
+
+    /// Drain-before-destroy (spec round 5, step 3): poll the store until
+    /// empty, dispatching every queued snapshot through the normal input
+    /// path, so no push/clear/hide ever overwrites or discards text the
+    /// keyboard committed but the editor has not taken yet. Bounded
+    /// (4096 events per call) so a keyboard that keeps sending cannot
+    /// starve the frame; on bound exhaustion returns false and the caller
+    /// defers its push (the editor state is re-pushed by reconcile; text
+    /// stays queued in the store, nothing dropped). Nested calls return
+    /// true at once: the outer drain loop keeps polling until empty.
+    /// With nothing typed, the first iterator pass finds no event and this
+    /// is a no-op (no poll loop, no repaint).
+    pub(crate) fn drain_ime_store(&self, app: &android_activity::AndroidApp) -> bool {
+        if self.state.borrow().draining_store {
+            return true;
+        }
+        self.state.borrow_mut().draining_store = true;
+        let drained = (|| {
+            let mut iter = match app.input_events_iter() {
+                Ok(iter) => iter,
+                Err(_) => return false,
+            };
+            let mut consumed = 0usize;
+            loop {
+                let mut any = false;
+                let more = iter.next(|event| {
+                    any = true;
+                    consumed += 1;
+                    if self.handle_android_input(event) {
+                        android_activity::InputStatus::Handled
+                    } else {
+                        android_activity::InputStatus::Unhandled
+                    }
+                });
+                if !more {
+                    return true;
+                }
+                if consumed >= 4096 {
+                    log::warn!("ime-drain: store still delivering after 4096 events; push deferred");
+                    return false;
+                }
+                let _ = any;
+            }
+        })();
+        self.state.borrow_mut().draining_store = false;
+        drained
     }
 
     /// Send the editor's current text + selection to the IME so subsequent `TextInputState`
     /// deliveries diff against a known baseline.
     fn push_editor_state_to_ime(&self, app: &android_activity::AndroidApp) {
+        if !self.drain_ime_store(app) {
+            return;
+        }
         let Some(pushed) = self.editor_state() else { return };
-        let snapshot = TextInputStateSnapshot::from(&pushed);
+        // delu 0174: number the push in the dispatch machine exactly once for
+        // this `set_text_input_state` call (the native counter increments in
+        // lockstep inside GameTextInput_setState).
+        let snapshot = snapshot_of(&pushed);
+        self.state.borrow_mut().ime_dispatch.note_push(snapshot);
         app.set_text_input_state(pushed);
-        // Our own push is the new "last delivery", so the IME's echo diffs to a no-op.
-        self.state.borrow_mut().last_ime_state = Some(snapshot);
     }
 
     /// While the keyboard is up, the editor may move under the IME: a tap moves the caret, the
@@ -1179,15 +1280,15 @@ impl AndroidWindow {
             }
             state.ime_resynced_at = Some(now);
         }
-        let Some(last) = self.state.borrow().last_ime_state.clone() else { return };
-        if last.compose_range().is_some() {
+        let Some(last) = self.state.borrow().ime_dispatch.baseline().cloned() else {
+            return;
+        };
+        if last.compose.is_some() {
             return;
         }
         let Some(now) = self.editor_state() else { return };
-        if TextInputStateSnapshot::from(&now) != last {
-            let snapshot = TextInputStateSnapshot::from(&now);
-            app.set_text_input_state(now);
-            self.state.borrow_mut().last_ime_state = Some(snapshot);
+        if !snapshot_of(&now).same_buffer(&last) {
+            self.push_editor_state_to_ime(app);
         }
     }
 }
@@ -1520,6 +1621,10 @@ impl PlatformWindow for AndroidWindow {
     }
 
     fn hide_soft_keyboard(&self) {
+        // Round 5: drain before the hide clears queued snapshots below.
+        if let Some(app) = super::android_app() {
+            self.drain_ime_store(&app);
+        }
         // delu 0144: park the hide for the post-frame reconcile instead of
         // calling `hide_soft_input` here. Callers include render (the app's
         // drawer sync), where the synchronous Binder call can sleep tens of
@@ -1531,7 +1636,11 @@ impl PlatformWindow for AndroidWindow {
             let mut state = self.state.borrow_mut();
             state.keyboard_dismissed = true;
             state.ime_hide_pending = state.keyboard_visible;
-            state.last_ime_state = None;
+            state.ime_dispatch.hide();
+            // delu 0174 round 3: keyboard restart drops queued snapshots.
+            if let Some(app) = super::android_app() {
+                app.clear_text_input_state_queue();
+            }
             state.ime_inset_seen = false;
             state.ime_hidden_ticks = 0;
             state.ime_needs_push = false;

@@ -828,7 +828,7 @@ impl Workspace {
                 b.kbd(crate::shortcuts::keys("\u{2318}N").to_string())
             })
             .on_click(cx.listener(move |w, ev: &gpui::ClickEvent, window, cx| {
-                if w.button_new_allowed(ev.click_count()) {
+                if w.button_new_allowed(ev.click_count(), cx) {
                     w.create_doc(true, p1.clone(), window, cx);
                 }
             }));

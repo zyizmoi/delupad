@@ -1,6 +1,6 @@
 """置顶's own order and the top-level folders' order, dragged by hand (crates/delu-doc/src/pins.rs, src/pin_drag.rs).
 
-Build with --release --features devtools, then run this file. Two top-level folders, One
+Build with --features devtools, then run this file. Two top-level folders, One
 (Alpha, Beta) and Two (Gamma, Delta), listed in their own folders.json (`DELU_FOLDERS`):
 
   pin_new     Alpha, Gamma, Beta pinned in turn (row menu, "Pin"): each new pin on top (Beta, Gamma, Alpha) in
@@ -24,6 +24,8 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+from app_launch import app_env, resolve_binary
 work = Path(tempfile.mkdtemp(prefix="delu-pins-order-"))
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 
@@ -44,11 +46,12 @@ def run(name, script, src, tops=True, rows=False):
     folders = out / "folders.json"
     if tops: folders.write_text(json.dumps({"v": 1, "folders": [{"key": "k-one", "path": str(lib / "One"), "added": 1}, {"key": "k-two", "path": str(lib / "Two"), "added": 2}]}))
     (out / "s.txt").write_text("resize 1300 850\nwait 300\nmove 700 500\nwait 1200\n" + script + ("\nhoverrow __rows__\n" if rows else "") + "\nquit\n")
-    binary = os.environ.get("FDL_BIN") or str(here.parent.parent / "target" / "release" / "delu-pad")
+    binary = resolve_binary()
     env = {"HOME": os.path.expanduser("~"), "DELU_HOME": str(lib / "One" if tops else lib), "FDL_SCRIPT": str(out / "s.txt"), "FDL_SHOTS": str(out),
            "PATH": "/usr/bin:/bin", "FDL_NOBLINK": "1", "FDL_ANIMATE": "1"}
     if tops: env["DELU_FOLDERS"] = str(folders)
     if "TMPDIR" in os.environ: env["TMPDIR"] = os.environ["TMPDIR"]
+    env = app_env(env)
     code = subprocess.run(binary, env=env, cwd=out, stdout=open(out / "log", "w"), stderr=subprocess.STDOUT, timeout=180).returncode
     log = (out / "log").read_text(errors="replace")
     # `rows`: the script ends on a `hoverrow` that finds nothing, which logs the rows as drawn and exits with 3

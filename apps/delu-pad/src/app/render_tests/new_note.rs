@@ -232,8 +232,9 @@ fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContex
     // The library screen: the footer's pill, one tap, the same result. (The
     // guard's window is aged first: two deliberate taps in one test would
     // otherwise read as one double tap -- that case has its own test below.)
-    ws.update(cx, |w, _| {
-        w.last_new_note_press = Some(std::time::Instant::now() - std::time::Duration::from_secs(1));
+    ws.update(cx, |w, cx| {
+        w.last_new_note_press =
+            Some(cx.background_executor().now() - std::time::Duration::from_secs(1));
     });
     ws.update(cx, |w, cx| w.show_view(View::Default, cx));
     draw(cx, &ws, (360., 844.));
@@ -531,13 +532,33 @@ fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppCont
         before + 1,
         "the double press made exactly one note"
     );
+    // The window is the executor clock's: just inside it (399 ms) a press
+    // is still the double press; just outside (401 ms) it is a new one.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(399));
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 1,
+        "a press just inside the window makes no note"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(2));
+    cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        ws.update(cx, |w, _| w.store.list().len()),
+        before + 2,
+        "a press just outside the window makes its note"
+    );
     cx.simulate_keystrokes("cmd-n");
     cx.run_until_parked();
     cx.simulate_keystrokes("cmd-n");
     cx.run_until_parked();
     assert_eq!(
         ws.update(cx, |w, _| w.store.list().len()),
-        before + 3,
+        before + 4,
         "two deliberate ⌘N presses made two notes"
     );
 }

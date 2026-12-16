@@ -1,0 +1,58 @@
+{
+  "annotations": [
+    {
+      "block_id": "b0",
+      "quote": "Cities should plant more trees",
+      "kind": "assumption",
+      "fallacy_name": "",
+      "severity": "moderate",
+      "confidence": "high",
+      "title": "Assumption: Trees as Infrastructure",
+      "body": "Is it assumed that trees can be considered as infrastructure, and if so, how does this compare to traditional infrastructure investments?",
+      "question_for_author": "What are the tangible benefits of trees that justify their inclusion as a form of infrastructure investment?",
+      "sources": [
+        {
+          "note_id": "n1",
+          "block_id": "b1",
+          "quote": "Trees are cheap infrastructure. A mature street tree shades the pavement, cools the air on a hot afternoon, and soaks up rain that would otherwise rush into the drains."
+        }
+      ]
+    },
+    {
+      "block_id": "b1",
+      "quote": "Trees are cheap infrastructure. A mature street tree shades the pavement, cools the air on a hot afternoon, and soaks up rain that would otherwise rush into the drains.",
+      "kind": "evidence_gap",
+      "fallacy_name": "",
+      "severity": "minor",
+      "confidence": "high",
+      "title": "Evidence Gap: Cost-Benefit Analysis",
+      "body": "The argument lacks a detailed cost-benefit analysis comparing the long-term benefits of trees to the initial and maintenance costs.",
+      "question_for_author": "Can you provide a detailed cost-benefit analysis that supports the claim that trees are a cost-effective form of infrastructure?",
+      "sources": []
+    },
+    {
+      "block_id": "b2",
+      "quote": "The argument against is mostly about cost and mess. Roots lift pavements, leaves block gutters, and a branch that falls on a parked car becomes a claim someone has to pay.",
+      "kind": "question",
+      "fallacy_name": "",
+      "severity": "minor",
+      "confidence": "high",
+      "title": "Question: Addressing Concerns",
+      "body": "What measures can be taken to mitigate the issues of roots, leaves, and falling branches, and how do these measures compare to the costs of not planting trees?",
+      "question_for_author": "How can cities address the concerns about the potential mess and costs associated with planting and maintaining trees, and what are the long-term benefits that outweigh these concerns?",
+      "sources": []
+    },
+    {
+      "block_id": "b3",
+      "quote": "My view is simple. A city should plant a tree on every street where one can grow, and it should start with the poorest neighbourhoods, which have the least shade and the hottest summers.",
+      "kind": "assumption",
+      "fallacy_name": "",
+      "severity": "minor",
+      "confidence": "high",
+      "title": "Assumption: Planting Trees in Poorest Neighbourhoods",
+      "body": "The assumption is that planting trees in the poorest neighbourhoods will have the most significant impact on improving living conditions. However, is this assumption based on evidence, and are there other factors to consider?",
+      "question_for_author": "What evidence supports the idea that planting trees in the poorest neighbourhoods will have the most significant impact, and are there other factors that should be considered when deciding where to plant trees?",
+      "sources": []
+    }
+  ],"nothing_to_flag":false
+}

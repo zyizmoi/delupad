@@ -1,8 +1,9 @@
 """Measure CPU and peak physical footprint during the million-character frame benchmark on macOS.
 
 python3 tools/perf/gen_library.py /tmp/delu-edit-source
-python3 tools/perf/edit_probe.py target/release/delu-pad /tmp/delu-edit-source
-The binary must be built with --release --features devtools. Only a temporary copy is edited.
+python3 tools/perf/edit_probe.py --release target/release/delu-pad /tmp/delu-edit-source
+The binary must be built with --features devtools (a release one also needs --release).
+Only a temporary copy is edited.
 """
 import json
 import os
@@ -15,18 +16,22 @@ from threading import Event, Thread
 
 from idle_probe import Usage, stop_app
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from app_launch import app_env, resolve_binary
+
 
 def main():
-    if sys.platform != 'darwin' or len(sys.argv) != 3:
+    argv = [a for a in sys.argv[1:] if a != '--release']
+    if sys.platform != 'darwin' or len(argv) != 2:
         sys.exit(__doc__)
-    binary = Path(sys.argv[1]).resolve(strict=True)
+    binary = resolve_binary(argv[0], allow_release='--release' in sys.argv)
     if b'devtools: cannot read' not in binary.read_bytes():
         sys.exit('Build the binary with --features devtools.')
     meter = Usage()
     with tempfile.TemporaryDirectory(prefix='delu-edit-') as work:
         root = Path(work)
         library = root / 'library'
-        shutil.copytree(sys.argv[2], library)
+        shutil.copytree(argv[1], library)
         script = root / 'steps'
         script.write_text('''resize 1280 800
 wait 900
@@ -43,7 +48,7 @@ bench 100 wheel 900 500 40
 wait 400
 quit
 ''')
-        env = dict(os.environ, DELU_HOME=str(library), FDL_SCRIPT=str(script), DELU_NO_TELEMETRY='1')
+        env = app_env(dict(os.environ, DELU_HOME=str(library), FDL_SCRIPT=str(script), DELU_NO_TELEMETRY='1'))
         env.pop('DELU_FOLDERS', None)
         proc = subprocess.Popen([binary], env=env, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         samples = []
