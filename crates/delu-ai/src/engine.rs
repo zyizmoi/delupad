@@ -62,6 +62,17 @@ pub struct ReaderSettings {
     pub disabled_kinds: Vec<Kind>,
     /// Lowest confidence shown from automatic runs.
     pub min_confidence_auto: Confidence,
+    /// Automatic calls stay stopped until this instant (after a quota,
+    /// plan, rate-limit, auth or model-gone failure). Carried in settings
+    /// so a rebuilt engine (note reopened) keeps the wait instead of
+    /// resending at once. Manual presses are never blocked by it (except
+    /// separately for a gone model, in the session).
+    pub stopped_until_ms: u64,
+    /// Models the provider no longer offers (learned from a ModelGone
+    /// answer, remembered by the host across sessions). Nothing is sent
+    /// to one of these, automatic or manual, until another model is
+    /// picked: the session refuses before any plan is built.
+    pub gone_models: Vec<crate::ModelRef>,
     /// Also read on an explicit save (the host calls
     /// [`ReaderEngine::on_save_request`] after a save lands). Additive to `mode`: it fires
     /// in every mode, under the same automatic gates and eligibility rule as a settled run.
@@ -80,6 +91,8 @@ impl Default for ReaderSettings {
             on_battery_manual_only: true,
             enabled_kinds: Kind::ALL.to_vec(),
             disabled_kinds: Vec::new(),
+            stopped_until_ms: 0,
+            gone_models: Vec::new(),
             min_confidence_auto: Confidence::Medium,
             on_save: false,
         }
@@ -260,6 +273,10 @@ pub struct ReaderEngine {
     /// Blocks the gate skipped, valid until their text changes. Not the review ledger: a skip
     /// never hides a block from a manual or later run.
     gate_skipped: BTreeMap<BlockId, (u64, GateReason)>,
+    /// Automatic calls stopped until this instant (see
+    /// [`ReaderSettings::stopped_until_ms`]); seeded from settings and
+    /// raised by [`ReaderEngine::stop_until`] on failures.
+    stopped_until_ms: u64,
 }
 
 impl fmt::Debug for ReaderEngine {
@@ -330,9 +347,11 @@ fn slice_baseline(old_text: &str, baseline: &str, start: usize, end: usize) -> S
 impl ReaderEngine {
     /// Creates an engine for one note.
     pub fn new(note_id: NoteId, settings: ReaderSettings) -> Self {
+        let stopped_until_ms = settings.stopped_until_ms;
         Self {
             note_id,
             settings,
+            stopped_until_ms,
             blocks: BTreeMap::new(),
             reviewed_hashes: BTreeSet::new(),
             reviewed_hash_order: VecDeque::new(),
@@ -346,6 +365,24 @@ impl ReaderEngine {
             related: BTreeMap::new(),
             gate_skipped: BTreeMap::new(),
         }
+    }
+
+    /// Stops automatic calls until the instant (a failure's reset, or far
+    /// future for a gone model). Never moves the stop earlier.
+    pub fn stop_until(&mut self, until_ms: u64) {
+        self.stopped_until_ms = self.stopped_until_ms.max(until_ms);
+    }
+
+    /// Sets the stop instant outright (settings applied on rebuild carry
+    /// the host's persisted wait, or 0 once it has been cleared).
+    pub fn set_stopped_until(&mut self, until_ms: u64) {
+        self.stopped_until_ms = until_ms;
+    }
+
+    /// When automatic calls may resume (0 when not stopped).
+    #[must_use]
+    pub fn stopped_until_ms(&self) -> u64 {
+        self.stopped_until_ms
     }
 
     /// Replaces the gate (the default is [`HeuristicGate`]). Earlier skips are forgotten.
@@ -473,6 +510,7 @@ impl ReaderEngine {
 
     /// Replaces the settings.
     pub fn set_settings(&mut self, settings: ReaderSettings) {
+        self.stopped_until_ms = settings.stopped_until_ms.max(self.stopped_until_ms);
         self.settings = settings;
     }
 
@@ -740,6 +778,12 @@ impl ReaderEngine {
     }
 
     fn gates_open_inner(&self, now_ms: u64, env: EnvState, manual_mode_blocks: bool) -> bool {
+        // A failure stop outranks every other gate, reopening included:
+        // automatic calls wait it out here, in this engine and in any
+        // rebuilt one seeded from settings.
+        if now_ms < self.stopped_until_ms {
+            return false;
+        }
         let s = &self.settings;
         if (manual_mode_blocks && s.mode == Mode::Manual) || !env.focused || env.low_power {
             return false;

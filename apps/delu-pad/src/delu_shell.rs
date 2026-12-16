@@ -3000,7 +3000,10 @@ impl Workspace {
                         )
                         .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
                         .when(
-                            !wide && bare.word != "stopped" && bare.word != "nothing switched on",
+                            !wide
+                                && bare.word != "stopped"
+                                && bare.word != "model gone"
+                                && bare.word != "nothing switched on",
                             |d| {
                                 d.cursor_pointer().on_click(cx.listener(|w, _, window, cx| {
                                     w.reader_toggle_margin(window, cx)
@@ -3008,7 +3011,9 @@ impl Workspace {
                             },
                         )
                         .when(
-                            bare.word == "stopped" || bare.word == "nothing switched on",
+                            bare.word == "stopped"
+                                || bare.word == "model gone"
+                                || bare.word == "nothing switched on",
                             |d| {
                                 d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| {
                                     w.reader.stopped_open = !w.reader.stopped_open;

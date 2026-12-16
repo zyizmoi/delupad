@@ -2503,7 +2503,22 @@ impl Workspace {
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             }),
             notes: Rc::new(move |window: &mut Window, cx: &mut App| {
-                let _ = w2.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+                let _ = w2.update(cx, |w, cx| {
+                    // The status words that carry a sentence (everything off,
+                    // a gone model, stopped) open that sentence's popover
+                    // here too, not the notes sheet: one tap from the pill
+                    // to the words and their button.
+                    let word = w.reader.bar_status(cx, w2.entity_id()).word;
+                    if matches!(
+                        word.as_str(),
+                        "nothing switched on" | "model gone" | "stopped"
+                    ) {
+                        w.reader.stopped_open = !w.reader.stopped_open;
+                        cx.notify();
+                    } else {
+                        w.reader_toggle_notes(window, cx)
+                    }
+                });
             }),
             new_note: Rc::new(
                 move |window: &mut Window, cx: &mut App, click_count: usize| {

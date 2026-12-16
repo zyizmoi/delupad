@@ -91,6 +91,9 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
         E::ModelRefused { .. } => {
             "Delu couldn't use that model with this key. Pick another in Settings \u{203a} Delu AI.".into()
         }
+        E::ModelGone { model, provider } => {
+            format!("{model} is no longer offered by {provider}. Pick another in Settings \u{203a} Delu AI.")
+        }
         E::Network(_) => {
             "Delu couldn't reach the model. Check your connection and try again.".into()
         }
@@ -179,6 +182,13 @@ pub fn quota_reset_ms(e: &delu_ai::LlmError, now_ms: u64) -> Option<u64> {
 /// one hour from now when it gave none (unknown or past alike).
 #[must_use]
 pub fn stopped_until_ms(e: &delu_ai::LlmError, now_ms: u64) -> u64 {
+    // A gone model never comes back by waiting: automatic calls stay
+    // stopped for a year, and picking another model (a new choice stamp)
+    // is what resumes them, never the clock.
+    if matches!(e, delu_ai::LlmError::ModelGone { .. }) {
+        return duration_after(now_ms, 365 * 24 * 3_600_000)
+            .unwrap_or_else(|| now_ms.saturating_add(RESET_FALLBACK_MS));
+    }
     quota_reset_ms(e, now_ms).unwrap_or_else(|| now_ms.saturating_add(RESET_FALLBACK_MS))
 }
 
@@ -536,6 +546,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
         ),
         E::ModelRefused { .. } => plain(
             "that model was refused for this key",
+            FailureAction::ChangeModel,
+            None,
+        ),
+        E::ModelGone { model, provider } => plain(
+            &format!("{model} is no longer offered by {provider}."),
             FailureAction::ChangeModel,
             None,
         ),

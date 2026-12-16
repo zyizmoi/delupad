@@ -497,7 +497,6 @@ impl Provider {
                 delu_ai::GO_BUILTIN_KEY_MODEL,
             ],
             Provider::OpenCode => &[
-                delu_ai::OPENCODE_DEFAULT_MODEL,
                 delu_ai::OPENCODE_FREE_FLASH_MODEL,
                 delu_ai::OPENCODE_PAID_FALLBACK_MODEL,
             ],
@@ -581,7 +580,7 @@ impl Provider {
             delu_ai::GO_HEAVY_MODEL => "DeepSeek V4.1 Flash",
             delu_ai::GO_HY4_MODEL => "Hy4 Flash",
             delu_ai::GO_DECISION_MODEL => "Jev 1.14",
-            delu_ai::OPENCODE_DEFAULT_MODEL => "Muse Ember 1.1 Free",
+            delu_ai::GO_BUILTIN_KEY_MODEL => "Subq Savant 1.4 Free",
             delu_ai::OPENCODE_FREE_FLASH_MODEL => "DeepSeek V4.1 Flash Free",
             "gpt-6.1-terra" => "GPT-6.1 Terra",
             _ => id,
@@ -1035,6 +1034,10 @@ pub struct ReaderPrefs {
     pub stopped_reset_ms: Option<u64>,
     #[serde(default)]
     pub stopped_stamp: String,
+    /// Models the provider no longer offers, as "<provider display name>/<model id>":
+    /// nothing is sent to one of these again until another model is picked.
+    /// A saved pick of a gone model stays the pick (never moved by itself).
+    pub gone_models: Vec<String>,
     /// The decision gate's remembered limit refusal (until when, and the
     /// fingerprint it belongs to), device-local like the stop above.
     #[serde(default)]
@@ -1073,6 +1076,7 @@ impl Default for ReaderPrefs {
             stopped_until_ms: None,
             stopped_reset_ms: None,
             stopped_stamp: String::new(),
+            gone_models: Vec::new(),
             gate_refused_until_ms: None,
             gate_refused_stamp: String::new(),
         }
@@ -1197,6 +1201,25 @@ impl ReaderPrefs {
             .filter(|(_, on)| !*on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
+        // The persisted failure stop and the gone-model set ride along:
+        // stamp gating happens where the settings are applied (the stamp
+        // needs the current choice). Gone models keep their identity
+        // ("<catalogue-key>/<model id>"), so a rebuilt session refuses
+        // the same model again without sending.
+        let gone_models = self
+            .gone_models
+            .iter()
+            .filter_map(|entry| {
+                let (key, model) = entry.split_once('/')?;
+                let provider = delu_ai::ProviderKind::from_catalogue_key(key)
+                    .or_else(|| delu_ai::ProviderKind::from_display_name(key))?;
+                Some(delu_ai::ModelRef {
+                    provider,
+                    model: model.to_owned(),
+                })
+            })
+            .filter(|m| !m.model.is_empty())
+            .collect();
         delu_ai::ReaderSettings {
             mode,
             max_per_run: usize::from(self.max_notes),
@@ -1204,6 +1227,8 @@ impl ReaderPrefs {
             enabled_kinds,
             disabled_kinds,
             on_save: self.on_save_check,
+            stopped_until_ms: self.stopped_until_ms.unwrap_or(0),
+            gone_models,
             ..delu_ai::ReaderSettings::default()
         }
     }
