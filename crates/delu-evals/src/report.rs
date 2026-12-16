@@ -750,6 +750,21 @@ mod tests {
     }
 
     #[test]
+            AnnotationWords {
+                title: 2,
+                body: 10,
+                question: 8,
+            },
+            AnnotationWords {
+                title: 6,
+                body: 30,
+                question: 0,
+            },
+            AnnotationWords {
+                title: 4,
+                body: 20,
+                question: 12,
+            },
     fn false_alarms_count_flagged_controls_only() {
         let r = tiny(
             "m",
