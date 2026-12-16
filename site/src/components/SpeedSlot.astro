@@ -26,6 +26,7 @@ const THOUGHTS: { page: string; lines: [string, string] }[] = [
 ];
 
 const TITLE = "A home for everyone";
+const ESSAYS_EM = 3.05;
 const ALT = `A small Delupad editor. Four thoughts land as a list in the note “${TITLE}”: ${THOUGHTS.map((t) => t.page).join("; ")}.`;
 
 const rnd = (s: number) => { const x = Math.sin(s * 127.1) * 43758.5453; return x - Math.floor(x); };
@@ -144,13 +145,19 @@ function svgInner(L: Layout): string {
   const sheet = `M${sx + q} ${st}H${sr - q}A${q} ${q} 0 0 1 ${sr} ${st + q}V${sb - q}A${q} ${q} 0 0 1 ${sr - q} ${sb}H${sx + q}A${q} ${q} 0 0 1 ${sx} ${sb - q}V${st + q}A${q} ${q} 0 0 1 ${sx + q} ${st}Z`;
   // The bar: folder and note on the left as in the app, the mark on the right, a hairline.
   const mid = st + L.barH / 2, mark = L.barFs * 1.45, markX = sr - Math.min(L.textX - sx, 34) - mark;
-  const bar = `<text class="bar-t" x="${L.textX}" y="${r1(mid + L.barFs * 0.35)}" style="font-size:${L.barFs}px"><tspan class="bar-t__dim">Essays ›</tspan> ${TITLE}</text>`
-    + `<svg class="bar-mark" x="${r1(markX)}" y="${r1(mid - mark / 2)}" width="${r1(mark)}" height="${r1(mark)}" viewBox="${logoViewBox}">${logoPaths.map((p) => `<path class="logo__${p.part}" d="${p.d}" />`).join("")}</svg>`
+  // "Essays", the app's chevron (design/mockup.html #i-chev-r, a 16 px icon by 13 px text with
+  // 8 px gaps) and the note's name. ESSAYS_EM is the word's advance in Bricolage 500.
+  const ic = L.barFs * 16 / 13, gap = L.barFs * 8 / 13, chevX = L.textX + L.barFs * ESSAYS_EM + gap;
+  const origin = (x: number, y: number) => `style="transform-origin:${r1(x)}px ${r1(y)}px"`;
+  const bar = `<g class="bar-crumb" ${origin(L.textX, mid)}><text class="bar-t bar-t__dim" x="${L.textX}" y="${r1(mid + L.barFs * 0.35)}" style="font-size:${L.barFs}px">Essays</text>`
+    + `<svg class="bar-chev" x="${r1(chevX)}" y="${r1(mid - ic / 2)}" width="${r1(ic)}" height="${r1(ic)}" viewBox="0 0 24 24"><path d="m9 5.25 6.75 6.75L9 18.75" /></svg>`
+    + `<text class="bar-t" x="${r1(chevX + ic + gap)}" y="${r1(mid + L.barFs * 0.35)}" style="font-size:${L.barFs}px">${TITLE}</text></g>`
+    + `<g class="bar-logo" ${origin(markX + mark, mid)}><svg class="bar-mark" x="${r1(markX)}" y="${r1(mid - mark / 2)}" width="${r1(mark)}" height="${r1(mark)}" viewBox="${logoViewBox}">${logoPaths.map((p) => `<path class="logo__${p.part}" d="${p.d}" />`).join("")}</svg></g>`
     + `<path class="bar-rule" d="M${sx} ${st + L.barH}H${sr}" />`;
   const tagH = L.barFs * 1.6;
   const head = `<text class="note-t" x="${L.textX}" y="${st + L.titleY}" style="font-size:${L.titleFs}px">${TITLE}</text>`
-    + `<rect class="tag" x="${L.textX}" y="${st + L.tagY}" width="${r1(L.barFs * 5.7)}" height="${r1(tagH)}" rx="${r1(tagH / 2)}" />`
-    + `<text class="tag-t" x="${r1(L.textX + L.barFs * 2.85)}" y="${r1(st + L.tagY + tagH / 2 + L.barFs * 0.34)}" style="font-size:${L.barFs}px">#housing</text>`;
+    + `<g class="bar-tag" ${origin(L.textX, st + L.tagY)}><rect class="tag" x="${L.textX}" y="${st + L.tagY}" width="${r1(L.barFs * 5.7)}" height="${r1(tagH)}" rx="${r1(tagH / 2)}" />`
+    + `<text class="tag-t" x="${r1(L.textX + L.barFs * 2.85)}" y="${r1(st + L.tagY + tagH / 2 + L.barFs * 0.34)}" style="font-size:${L.barFs}px">#housing</text></g>`;
   // The lines are drawn where they rest, so no script and reduced motion show the finished
   // page. Under motion the whole page moves and each line is shown as its words land.
   const baselines = THOUGHTS.map((_, i) => r1(st + L.homeOff + i * L.step));
@@ -179,30 +186,30 @@ function svgInner(L: Layout): string {
 // reaches 185 units above and 120 below), so the four thoughts start spread from near the top
 // edge downwards, and the page runs off the bottom of the section.
 const wide: Layout = {
-  id: "wide", vbW: 600, vbH: 520, pageFs: 36, step: 56, lift: 88, homeOff: 204, ymin: -170,
-  finalTop: 40, lowTop: 40 + 4 * 88, hiddenTop: 790, textX: 22, homeX: 56,
+  id: "wide", vbW: 600, vbH: 520, pageFs: 36, step: 56, lift: 84, homeOff: 246, ymin: -170,
+  finalTop: 24, lowTop: 24 + 4 * 84, hiddenTop: 790, textX: 22, homeX: 56,
   sheetX: -20, sheetRight: 600, sheetBottom: 900, padR: 18,
-  barH: 56, barFs: 20, titleY: 110, titleFs: 46, tagY: 126,
+  barH: 56, barFs: 20, titleY: 133, titleFs: 46, tagY: 152,
   clouds: [
     { cx: 440, cy: 425, w: 322, h: 160, fs: 38, seed: 11, n: 7, bottom: 515, throwH: 157, ta: 142, tr: [13, 8, 5] },
     { cx: 130, cy: 290, w: 292, h: 156, fs: 38, seed: 23, n: 9, bottom: 376, throwH: 110, ta: 128, tr: [12, 8] },
     { cx: 436, cy: 145, w: 322, h: 152, fs: 37, seed: 37, n: 10, bottom: 228, throwH: 92, ta: 140, tr: [11, 7] },
-    { cx: 122, cy: -8, w: 284, h: 148, fs: 38, seed: 53, n: 8, bottom: 72, throwH: 74, ta: 125, tr: [12, 8] },
+    { cx: 122, cy: -8, w: 284, h: 148, fs: 37, seed: 29, n: 10, bottom: 72, throwH: 74, ta: 125, tr: [12, 8] },
   ],
 };
-// One column: the drawing sits below the text (nothing may rise above y = 0, ymin), the
-// thoughts in two columns so the page arrives under them, and the page ends inside the
-// drawing, one line below the caret.
+// One column: the drawing sits below the text (nothing may rise above y = 0, ymin). The four
+// thoughts are staggered in two columns, none touching another, their text clear of the right
+// gutter the words dive down; the page arrives under them and ends inside the drawing.
 const phone: Layout = {
-  id: "phone", vbW: 520, vbH: 500, pageFs: 32, step: 50, lift: 56, homeOff: 220, ymin: 4,
-  finalTop: 74, lowTop: 74 + 4 * 56, hiddenTop: 720, textX: 30, homeX: 62,
-  sheetX: 0, sheetRight: 520, sheetBottom: 74 + 422, padR: 22,
-  barH: 62, barFs: 25, titleY: 116, titleFs: 40, tagY: 132,
+  id: "phone", vbW: 520, vbH: 550, pageFs: 32, step: 50, lift: 52, homeOff: 244, ymin: 4,
+  finalTop: 112, lowTop: 112 + 4 * 52, hiddenTop: 720, textX: 30, homeX: 62,
+  sheetX: 0, sheetRight: 520, sheetBottom: 112 + 434, padR: 22,
+  barH: 62, barFs: 25, titleY: 130, titleFs: 40, tagY: 148,
   clouds: [
-    { cx: 388, cy: 240, w: 250, h: 124, fs: 33, seed: 5, n: 7, bottom: 304, throwH: 116, ta: 52, tr: [11, 7] },
-    { cx: 122, cy: 216, w: 236, h: 118, fs: 33, seed: 13, n: 9, bottom: 276, throwH: 34, ta: 128, tr: [10, 6] },
-    { cx: 390, cy: 104, w: 246, h: 118, fs: 32, seed: 29, n: 10, bottom: 164, throwH: 40, ta: 20, tr: [9, 6] },
-    { cx: 132, cy: 66, w: 222, h: 108, fs: 32, seed: 43, n: 8, bottom: 120, throwH: 30, ta: 160, tr: [9, 6] },
+    { cx: 336, cy: 280, w: 214, h: 94, fs: 25, seed: 5, n: 8, bottom: 338, throwH: 34, ta: 0, tr: [8, 5] },
+    { cx: 108, cy: 210, w: 214, h: 94, fs: 25, seed: 13, n: 9, bottom: 268, throwH: 22, ta: 180, tr: [8, 5] },
+    { cx: 336, cy: 140, w: 214, h: 94, fs: 25, seed: 29, n: 10, bottom: 198, throwH: 16, ta: 0, tr: [8, 5] },
+    { cx: 108, cy: 70, w: 214, h: 94, fs: 25, seed: 29, n: 10, bottom: 128, throwH: 10, ta: 180, tr: [8, 5] },
   ],
 };
 ---

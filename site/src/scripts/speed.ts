@@ -47,6 +47,8 @@ const GROW = 0.12;
 const LEAD_IN = 0.7; // pop-ins and the beat to read, before contact
 const POP_GAP = 0.065, POP = 0.17;
 const RISE = 0.12; // the page's shot up
+/** back.out(1.2): a gentler pop where the thoughts stand close (one column). */
+const popSoft = (x: number) => back(x);
 /** back.out(2.4): a thought popping in. */
 const popIn = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 + 3.4 * (x - 1) ** 3 + 2.4 * (x - 1) ** 2);
 
@@ -56,6 +58,10 @@ interface Word {
   el: SVGTextElement[]; path?: number[];
 }
 interface Cloud {
+  /** Sideways move out into the room beside a wide one-column layout; where the cloud is this frame. */
+  off: number; now: { x: number; y: number; r: number };
+  /** Half the height of its two lines of text. */
+  th: number;
   k: number; g: SVGGElement; pos: SVGGElement; shape: SVGPathElement; trail: SVGGElement;
   shards: { el: SVGPathElement; cx: number; cy: number; a: number; sp: number; spin: number; dl: number; life: number }[];
   pts: number[][]; u: number[][]; om: number[]; ps: number[]; cx: number; cy: number; hh: number; top: number; bottom: number; fs: number;
@@ -115,11 +121,17 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
       u: pts.map(([x, y]) => { const d = Math.hypot(x! - cx, y! - cy) || 1; return [(x! - cx) / d, (y! - cy) / d]; }),
       om: pts.map((_, j) => 18 + rnd(k * 31 + j) * 20), ps: pts.map((_, j) => rnd(k * 17 + j + 3) * 6.28),
       a: 8 + k * 0.8, b: 11 + k * 1.5, ph: [0, 1, 2, 3, 4].map((i) => rnd(k * 13 + i) * 6.28), ev: [],
-      burst: 9, words: [], gone: false, apLast: -1, ap: 0,
+      burst: 9, words: [], gone: false, apLast: -1, ap: 0, off: 0, now: { x: 0, y: 0, r: 0 }, th: num(g.dataset.fs) * 1.15,
     };
     return cl;
   });
   if (clouds.length !== 4 || clouds.some((c) => c.pts.length < 5)) return null;
+  const wide = sc > 0.95;
+  // One column wider than the capped page (a tablet): the thoughts take the room at the sides too. The
+  // right-hand ones move less, to leave the words' gutter free.
+  const ctm = svg.getScreenCTM(), outer = slot.parentElement;
+  const side = !wide && ctm && outer ? Math.max(0, (outer.clientWidth - slot.clientWidth) / 2 / ctm.a) : 0;
+  clouds.forEach((cl) => { cl.off = cl.cx < 260 ? -Math.min(90, side) : Math.min(24, side); });
 
   const ease = (x: number) => (x < 0.5 ? 0.5 * Math.pow(2 * x, 1.35) : 1 - 0.5 * Math.pow(2 * (1 - x), 1.8));
   clouds.forEach((cl) => {
@@ -144,7 +156,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
         (n ? flyDark : flyLight).appendChild(t);
         return t;
       });
-      return { k, i, text: p.text, lx: o.x, ly: o.y, w: p.w, tx: p.x, dep: DEP[k]! + i * IV[k]!, fl: FL[k]!, el };
+      return { k, i, text: p.text, lx: o.x + cl.off, ly: o.y, w: p.w, tx: p.x, dep: DEP[k]! + i * IV[k]!, fl: FL[k]!, el };
     });
     // The last word leaves, and a beat later the thought breaks into its lobes.
     cl.burst = DEP[k]! + (cl.words.length - 1) * IV[k]! + 0.05;
@@ -164,12 +176,12 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   };
   // Every thought is thrown, one after the other as if they touched: up and to its free side,
   // a turn, a squash against the next, then its own spring back (and on).
-  const wide = sc > 0.95;
-  const hxs = wide ? [16, -26, 40, -22] : [10, 36, -30, 50];
-  const vrs = [150, -330, 290, -260], qs = [0.2, 0.3, 0.26, 0.24], t_ = [0, 0.055, 0.115, 0.18];
-  clouds.forEach((cl, k) => kick(cl, t_[k]!, hxs[k]!, hxs[k]! * 9, -th[k]!, -th[k]! * (k ? 8 : 4.6), vrs[k]!, qs[k]!, k ? 0 : 1));
+  const hxs = wide ? [16, -26, 40, -22] : [10, -10, 8, -8];
+  const vrs = [150, -330, 290, -260], qs = wide ? [0.2, 0.3, 0.26, 0.24] : [0.14, 0.18, 0.16, 0.14], t_ = [0, 0.055, 0.115, 0.18];
+  clouds.forEach((cl, k) => kick(cl, t_[k]!, hxs[k]!, hxs[k]! * 9, -th[k]!, -th[k]! * (k ? 8 : 4.6), vrs[k]!, qs[k]!, k || !wide ? 0 : 1));
   // Every landing and every burst pushes the thoughts still there, nearer ones harder.
   const bump = (at: number, k: number, f: number) => {
+    if (!wide) f *= 0.5;
     for (let j = k + 1; j < 4; j++) {
       const s = (j + k) % 2 ? 1 : -1, d = j - k;
       kick(clouds[j]!, at + 0.025 * d, 0, (760 * s * f) / d, 0, (-1100 * f) / d, 180 * s * f, 0.1 / d);
@@ -220,7 +232,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     for (const s of sq) if (s[3]) anch += s[0]! * cl.hh;
     // Leaning towards the page just before its words go (and a pull on the outline).
     const lean = sm((T - DEP[cl.k]! + 0.15) / 0.15) * (1 - sm((T - cl.burst) / 0.1));
-    const tx = gx - cl.cx, ty = land - cl.cy, tn = Math.hypot(tx, ty) || 1;
+    const tx = gx - cl.cx - cl.off, ty = land - cl.cy, tn = Math.hypot(tx, ty) || 1;
     x += (lean * 26 * tx * sc) / tn;
     y += (lean * 16 * ty * sc) / tn;
     r += lean * (tx > 0 ? 5 : -5);
@@ -239,20 +251,41 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     const T = now - t0, c = T + LEAD_IN;
     const top = topAt(T);
 
-    // The thoughts.
+    // The thoughts: where each one is, then (one column) kept apart, then drawn.
+    const live: { cl: Cloud; bd: ReturnType<typeof body> }[] = [];
     for (const cl of clouds) {
       if (cl.gone) continue;
-      const ap = popIn((c - POP_GAP * cl.k) / POP);
-      cl.ap = ap;
+      const x01 = c01((c - POP_GAP * cl.k) / POP);
+      cl.ap = wide ? popIn(x01) : popSoft(x01);
       const bd = body(cl, c, T);
-      let y = bd.y;
+      let x = bd.x, y = bd.y, r = bd.r;
+      // One column: little sideways play, so the two columns of thoughts never meet.
+      if (!wide) { x = Math.max(-9, Math.min(9, x * 0.4)); y *= 0.3; r = Math.max(-4, Math.min(4, r)); }
       // The page is a floor: it never covers a thought, it pushes it. And the section's top
       // edge (on the phone, the text above) is a ceiling.
-      const bot = cl.bottom + y + bd.anch;
-      if (bot > top - 1.5) y -= (bot - top + 1.5) * 0.55;
-      const lim = top - 1.5 - y;
+      const pen = cl.bottom + y + bd.anch - top + 1.5;
+      if (pen > 0) y -= wide ? pen * 0.55 : Math.max(pen * 0.55, pen - 4);
       if (cl.top + y < ymin) y = ymin - cl.top;
-      cl.pos.setAttribute("transform", `translate(${r2(bd.x)} ${r2(y)}) rotate(${r2(bd.r)} ${cl.cx} ${cl.cy})` + (ap === 1 ? "" : ` translate(${cl.cx} ${cl.cy}) scale(${r2(ap)}) translate(${-cl.cx} ${-cl.cy})`));
+      cl.now = { x: x + cl.off, y, r };
+      live.push({ cl, bd });
+    }
+    if (!wide) {
+      // Two thoughts of one column never put their text on each other: the upper one gives way
+      // upwards, and if it is already at the ceiling the lower one stays down.
+      for (const [a, b] of [[0, 2], [1, 3]] as const) {
+        const lo = clouds[a]!, hi = clouds[b]!;
+        if (lo.gone || hi.gone || T - lo.burst >= 0) continue;
+        const need = lo.th + hi.th + 8 - (lo.cy + lo.now.y - hi.cy - hi.now.y);
+        if (need <= 0) continue;
+        const up = Math.max(0, Math.min(need, hi.top + hi.now.y - ymin));
+        hi.now.y -= up;
+        lo.now.y += need - up;
+      }
+    }
+    for (const { cl, bd } of live) {
+      const ap = cl.ap, { x, y, r } = cl.now;
+      const lim = top - 1.5 - y;
+      cl.pos.setAttribute("transform", `translate(${r2(x)} ${r2(y)}) rotate(${r2(r)} ${cl.cx} ${cl.cy})` + (ap === 1 ? "" : ` translate(${cl.cx} ${cl.cy}) scale(${r2(ap)}) translate(${-cl.cx} ${-cl.cy})`));
       if (cl.apLast < 0 || (cl.apLast === 0) !== (ap === 0)) {
         const o = ap > 0 ? "1" : "0";
         cl.g.setAttribute("opacity", o);
@@ -268,15 +301,15 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
         for (let j = 0; j < n; j++) {
           const [px, py] = cl.pts[j]!, [ux, uy] = cl.u[j]!;
           let k = (1 + 0.04 * Math.sin(cl.om[j]! * 0.2 * c + cl.ps[j]!));
-          for (const s of bd.sq) k += s[5]! * 0.32 * Math.exp(-4.5 * s[4]!) * Math.sin(cl.om[j]! * s[4]! + cl.ps[j]!);
+          for (const s of bd.sq) k += s[5]! * (wide ? 0.32 : 0.08) * Math.exp(-4.5 * s[4]!) * Math.sin(cl.om[j]! * s[4]! + cl.ps[j]!);
           const pull = Math.max(0, ux! * bd.dx + uy! * bd.dy);
-          k += bd.lean * 0.3 * pull * pull;
+          if (wide) k += bd.lean * 0.3 * pull * pull;
           let vx = (px! - cl.cx) * k, vy = (py! - cl.cy) * k, ay = 0;
           for (const s of bd.sq) {
             const al = vx * s[1]! + vy * s[2]!, q = s[0]!;
             vx += q * (0.5 * vx - 1.5 * al * s[1]!);
             vy += q * (0.5 * vy - 1.5 * al * s[2]!);
-            if (s[3]) ay += q * cl.hh;
+            if (s[3] && wide) ay += q * cl.hh;
           }
           // The page's edge flattens what it presses on, and the lobes bulge to the sides.
           let qy = cl.cy + vy + ay, qx = cl.cx + vx;
@@ -289,7 +322,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
         }
         cl.shape.setAttribute("d", d + "Z");
         const tl = body(cl, c - 0.04, T - 0.08);
-        cl.trail.setAttribute("transform", `translate(${r2(2.4 * Math.sin(1.3 * c + cl.ph[0]!) + (tl.x - bd.x) * 0.9)} ${r2(2 * Math.sin(1.7 * c + cl.ph[1]!) + (tl.y - bd.y) * 0.9)})`);
+        cl.trail.setAttribute("transform", `translate(${r2(2.4 * Math.sin(1.3 * c + cl.ph[0]!) + (tl.x - bd.x) * (wide ? 0.9 : 0))} ${r2(2 * Math.sin(1.7 * c + cl.ph[1]!) + (tl.y - bd.y) * (wide ? 0.9 : 0))})`);
       } else if (tb2 < 0.34) {
         if (!cl.burstOn) {
           // The thought lets go: its outline goes slack (a plain polygon, no edge) and shrinks
@@ -312,17 +345,20 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
 
     // The words.
     for (const cl of clouds) {
-      const lag = body(cl, c - 0.1, T);
+      const lag = wide ? body(cl, c - 0.1, T) : cl.now;
+
       const k0 = (lag.r * Math.PI) / 180, cs = Math.cos(k0), sn = Math.sin(k0);
       for (const w of cl.words) {
         const t = T - w.dep;
         let x: number, y: number, s: number, rot: number, x0 = 1, sx = 1, th_ = 0;
         if (t < w.fl) {
           // Where the word sits in its thought right now (swaying a beat behind the body).
-          const ox = (w.lx - cl.cx) * cl.ap, oy = (w.ly - cl.cy) * cl.ap;
+          const ox = (w.lx - cl.off - cl.cx) * cl.ap, oy = (w.ly - cl.cy) * cl.ap;
           const hx = cl.cx + ox * cs - oy * sn + lag.x, hy = cl.cy + ox * sn + oy * cs + lag.y;
           if (t < 0) {
-            x = hx; y = hy; s = (cl.fs / fs) * cl.ap; rot = lag.r * 0.6;
+            // Waiting, it rides exactly with its thought (where that is drawn, not a beat behind).
+            const { x: nx, y: ny, r: nr } = cl.now, k1 = (nr * Math.PI) / 180, c1 = Math.cos(k1), s1 = Math.sin(k1);
+            x = cl.cx + ox * c1 - oy * s1 + nx; y = cl.cy + ox * s1 + oy * c1 + ny; s = (cl.fs / fs) * cl.ap; rot = nr;
           } else {
             if (!w.path) {
               // The route is fixed when the word leaves, from where it is then: a swing out of
@@ -334,7 +370,10 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
               // the words of one thought fan out a little, so a swarm, not a stack
               const a = ((SWING[w.k]! + (w.i - 2) * 4) * Math.PI) / 180, l1 = (0.3 * Math.hypot(gxw - hx, gy - hy) + CLIMB[w.k]!) * (0.96 + 0.03 * w.i), l2 = 0.4 * Math.abs(gy - hy) + 40;
               const top = ymin + 30 * sc;
-              const p = [hx, hy, hx + Math.cos(a) * l1, Math.max(top, hy + Math.sin(a) * l1), gxw, Math.max(top, gy - l2), gxw, gy,
+              // One column: out and down into the gutter, never up across another thought.
+              const c1 = wide ? [hx + Math.cos(a) * l1, Math.max(top, hy + Math.sin(a) * l1)] : [hx + (gxw - hx) * 0.55, hy - 4];
+              const c2 = wide ? [gxw, Math.max(top, gy - l2)] : [gxw, hy + 16];
+              const p = [hx, hy, c1[0]!, c1[1]!, c2[0]!, c2[1]!, gxw, gy,
                 gxw, gy, gxw, land - 6, gxw - 44, land, w.tx, land, 0, cl.fs / fs, hx, hy];
               const len = (i: number) => Math.hypot(p[i + 2]! - p[i]!, p[i + 3]! - p[i + 1]!) + Math.hypot(p[i + 4]! - p[i + 2]!, p[i + 5]! - p[i + 3]!) + Math.hypot(p[i + 6]! - p[i + 4]!, p[i + 7]! - p[i + 5]!);
               p[16] = len(0) / (len(0) + len(8));
