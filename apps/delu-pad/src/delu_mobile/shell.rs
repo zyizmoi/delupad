@@ -2422,13 +2422,18 @@ impl Workspace {
                                             18.,
                                             ink,
                                         ))
-                                        .child(
-                                            div()
-                                                .when(cfg!(test), |d| {
-                                                    d.debug_selector(|| "phone-count-label".into())
-                                                })
-                                                .child(count.to_string()),
-                                        ),
+                                        // No number at zero (PO follow-up 3): the face alone stands.
+                                        .when(count > 0, |d| {
+                                            d.child(
+                                                div()
+                                                    .when(cfg!(test), |d| {
+                                                        d.debug_selector(|| {
+                                                            "phone-count-label".into()
+                                                        })
+                                                    })
+                                                    .child(count.to_string()),
+                                            )
+                                        }),
                                 )
                                 .on_click(
                                     cx.listener(|w, _, window, cx| {
