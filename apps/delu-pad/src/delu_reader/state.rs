@@ -937,11 +937,11 @@ impl DeluReader {
         if self.replying_here() {
             return CoreKind::Reading("reading\u{2026}".into());
         }
-        // A "nothing to ask" line from an empty read expires with its window
-        // (it becomes Nothing below); a failure stays until a new attempt.
-        if let Some(e) = self.error()
-            && !(e == "read \u{b7} nothing to ask" && now >= self.nothing_until)
-            && e != "read \u{b7} nothing to ask"
+        // A failure stays until a new attempt. A plain line (stopped, a hint,
+        // "select the new words first") is no failure however it reads: only
+        // a trouble line counts here.
+        if self.troubled()
+            && let Some(e) = self.note_key().and_then(|k| self.failures.get(k))
         {
             return CoreKind::Failure(e.to_owned());
         }

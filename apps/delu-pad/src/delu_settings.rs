@@ -1750,7 +1750,7 @@ pub(crate) mod builtin {
 
 /// The key to run `p` with: the app's own store first, then a key the build provides (a personal
 /// build's baked key).
-fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
+pub(crate) fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
     secret_of(secrets, p).or_else(|| builtin::key(p))
 }
 
@@ -1792,6 +1792,28 @@ pub(crate) fn viewed_provider(cx: &App, prefs: &ReaderPrefs) -> Provider {
         return v;
     }
     effective_provider(prefs)
+}
+
+/// The model a probe answer saves: the server's first, only when nothing is
+/// saved at all and the local row is the active provider (the same guard as
+/// the kind save). A saved pick is never overwritten by a probe.
+fn probe_model_save(saved: &str, ids: &[String], active_local: bool) -> Option<String> {
+    if !active_local || !saved.is_empty() || ids.is_empty() {
+        return None;
+    }
+    ids.first().cloned()
+}
+
+/// The refusal sentence for a saved local pick missing from the server's
+/// answered list: kept as the pick, shown as not found, named here.
+pub(crate) fn missing_saved_model(saved: &str, live: Option<&[String]>) -> Option<String> {
+    let live = live?;
+    if saved.is_empty() || live.is_empty() || live.iter().any(|m| m == saved) {
+        return None;
+    }
+    Some(format!(
+        "{saved} isn't on this computer any more. Choose a model in Settings \u{203a} Delu AI."
+    ))
 }
 
 /// connected. Nothing downstream then renders its detail, probes for it, or
@@ -1887,7 +1909,7 @@ fn wrong_service_for(p: Provider, key: &str) -> Option<Provider> {
 }
 
 /// The live `/models` ids already fetched for `provider` this session, if any.
-fn live_models_for(cx: &App, provider: Provider) -> Option<Vec<String>> {
+pub(crate) fn live_models_for(cx: &App, provider: Provider) -> Option<Vec<String>> {
     if !cx.has_global::<ReaderUi>() {
         return None;
     }
@@ -2386,19 +2408,23 @@ pub(crate) struct ReaderUi {
     /// at the active provider. Looking never activates: a provider becomes
     /// active when connected, or when chosen while already connected.
     pub(crate) viewed: Option<Provider>,
+    /// The provider the key field was opened for: save, hint, check, error
+    /// and consent all use it, whatever row is looked at or comes into use
+    /// while the field is open.
+    pub(crate) key_provider: Option<Provider>,
     secrets: Secrets,
-    field: Entity<TextField>,
-    editing: bool,
+    pub(crate) field: Entity<TextField>,
+    pub(crate) editing: bool,
     /// The last automatic check per provider, with the generation that owns it:
     /// a slower earlier check never overwrites a newer key's answer.
-    key_checks: std::collections::HashMap<Provider, KeyCheck>,
+    pub(crate) key_checks: std::collections::HashMap<Provider, KeyCheck>,
     check_gens: std::collections::HashMap<Provider, u64>,
     /// On a refused check, the provider whose key this looks like by prefix
     /// (set by the check path only; the key itself never reaches a view).
     wrong_service: std::collections::HashMap<Provider, Provider>,
     /// Saving or removing a key failed: the secret store refused it. Shown in the
     /// key field until the next save succeeds.
-    store_failed: bool,
+    pub(crate) store_failed: bool,
     /// The on-this-computer probe: idle until the Delu AI page opens (or the row is
     /// picked), then one short look at the well-known ports. No polling, no launch probe.
     local_probe: LocalProbe,
@@ -2582,7 +2608,13 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
     let sub = cx.subscribe(&field, |w, f, ev: &TextFieldEvent, cx| match ev {
         TextFieldEvent::Submit => {
             let text = f.read(cx).text.trim().to_owned();
-            let p = crate::settings::prefs().reader.provider;
+            // The provider this field was opened for, never whichever is in
+            // use now: the two can differ while a row is only being looked at.
+            let p = cx
+                .global::<ReaderUi>()
+                .key_provider
+                .filter(|p| *p != Provider::NotConnected)
+                .unwrap_or_else(|| crate::settings::prefs().reader.provider);
             let secrets = cx.global::<ReaderUi>().secrets.clone();
             if !text.is_empty() && put_key(&secrets, p, &text).is_err() {
                 // Keep the field open with the text in it, and say the save failed.
@@ -2599,13 +2631,14 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
                     |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&text))),
                     cx,
                 );
-                crate::delu_consent::key_saved(w, cx);
+                crate::delu_consent::key_saved(w, cx, p);
                 w.reader_apply_prefs(cx);
             }
             f.update(cx, |f, cx| f.set_text("", cx));
             {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.editing = false;
+                ui.key_provider = None;
                 ui.store_failed = false;
                 ui.removing = false;
             }
@@ -2618,13 +2651,16 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         }
         TextFieldEvent::Cancel => {
             f.update(cx, |f, cx| f.set_text("", cx));
-            cx.global_mut::<ReaderUi>().editing = false;
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.editing = false;
+            ui.key_provider = None;
             cx.notify();
         }
         _ => {}
     });
     cx.set_global(ReaderUi {
         viewed: None,
+        key_provider: None,
         secrets,
         field,
         editing: false,
@@ -2721,7 +2757,7 @@ impl Workspace {
                 match result {
                     Ok(who) => {
                         ui.account = Some(who);
-                        crate::delu_consent::key_saved(w, cx);
+                        crate::delu_consent::key_saved(w, cx, Provider::ChatGpt);
                     }
                     Err(e) => ui.signin_error = Some(format!("Sign-in did not finish: {e}")),
                 }
@@ -3621,9 +3657,12 @@ impl Workspace {
         if key {
             ensure_ui(cx);
             let field = {
+                let prefs_now = crate::settings::prefs().reader;
+                let viewed = viewed_provider(cx, &prefs_now);
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.editing = true;
                 ui.removing = false;
+                ui.key_provider = Some(viewed);
                 ui.field.clone()
             };
             window.focus(&field.focus_handle(cx), cx);
@@ -3749,10 +3788,12 @@ impl Workspace {
             false,
         );
         let model = self.model_field(&prefs, model_open, cx);
-        let keyed = has_key(&secrets, p)
-            || builtin::present(p)
-            || p.is_dev_proxy()
-            || (p.caps().auth == Auth::SignIn && signed_in);
+        // The sending lines follow the provider in use, never the looked-at one.
+        let in_use = effective_provider(&prefs);
+        let keyed = has_key(&secrets, in_use)
+            || builtin::present(in_use)
+            || in_use.is_dev_proxy()
+            || (in_use.caps().auth == Auth::SignIn && signed_in);
         let when = self.when_it_reads(&prefs, held, keyed, cx);
         let caps = advanced.then(|| self.reader_caps(&prefs, cx));
         let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed, cx));
@@ -3871,7 +3912,8 @@ impl Workspace {
         held: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = prefs.provider;
+        // What leaves follows the provider in use, never one only looked at.
+        let p = effective_provider(prefs);
         let keyed = has_key(secrets, p)
             || builtin::present(p)
             || p.is_dev_proxy()
@@ -3926,7 +3968,7 @@ impl Workspace {
         held: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = prefs.provider;
+        let p = effective_provider(prefs);
         let host = p.host();
         let first = self.privacy_line(prefs, secrets, held, cx);
         let goes: Option<String> = if p.is_remote() && !host.is_empty() {
@@ -4057,6 +4099,7 @@ impl Workspace {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.model_open = false;
                 ui.editing = false;
+                ui.key_provider = None;
                 ui.store_failed = false;
                 ui.removing = false;
                 // Looking at a row never changes what Delu uses: only a
@@ -4066,7 +4109,7 @@ impl Workspace {
             if ready {
                 w.set_pref(|p| p.reader.pick_provider(q), cx);
                 if q.is_remote() {
-                    crate::delu_consent::key_saved(w, cx);
+                    crate::delu_consent::key_saved(w, cx, q);
                 }
             }
             // Picking a row makes no call: the field shows the last check
@@ -4687,6 +4730,7 @@ impl Workspace {
                                             let f = {
                                                 let ui = cx.global_mut::<ReaderUi>();
                                                 ui.editing = true;
+                                                ui.key_provider = Some(Provider::OpenAi);
                                                 ui.field.clone()
                                             };
                                             window.focus(&f.focus_handle(cx), cx);
@@ -4739,7 +4783,7 @@ impl Workspace {
                                                         },
                                                         cx,
                                                     );
-                                                    crate::delu_consent::key_saved(w, cx);
+                                                    crate::delu_consent::key_saved(w, cx, Provider::OpenAi);
                                                     w.reader_apply_prefs(cx);
                                                     w.reader_start_key_check(
                                                         Provider::OpenAi,
@@ -4939,10 +4983,11 @@ impl Workspace {
                         },
                     ),
                 })
-                .on_click(cx.listener(|_, _, window, cx| {
+                .on_click(cx.listener(move |_, _, window, cx| {
                     let f = {
                         let ui = cx.global_mut::<ReaderUi>();
                         ui.editing = true;
+                        ui.key_provider = Some(p);
                         ui.field.clone()
                     };
                     window.focus(&f.focus_handle(cx), cx);
@@ -4981,7 +5026,7 @@ impl Workspace {
                                     |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&t))),
                                     cx,
                                 );
-                                crate::delu_consent::key_saved(w, cx);
+                                crate::delu_consent::key_saved(w, cx, p);
                                 w.reader_apply_prefs(cx);
                                 {
                                     let ui = cx.global_mut::<ReaderUi>();
@@ -5324,13 +5369,9 @@ impl Workspace {
                     ui.local_probe = LocalProbe::Found;
                     ui.local_error = None;
                     // A valid typed address is never overwritten by discovery.
-                    // The shown default model (the first the server lists) is
-                    // saved whenever the saved pick is missing there — what
-                    // Settings shows is then what a relaunch uses, whichever
-                    // row is active.
-                    let model = (!ids.is_empty() && !ids.iter().any(|id| id == &prefs_now.model))
-                        .then(|| ids.first().cloned())
-                        .flatten();
+                    // The shown default model is saved only into an empty pick,
+                    // under the same guard as the kind save: a saved pick is
+                    // never overwritten by a probe.
                     let kind = (prefs_now.provider == Provider::OnThisComputer
                         && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
                         && !Provider::custom_address_in_use(&prefs_now))
@@ -5339,6 +5380,7 @@ impl Workspace {
                         delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
                         delu_llm::LocalServerKind::Custom => LocalKind::Custom,
                     });
+                    let model = probe_model_save(&prefs_now.model, &ids, kind.is_some());
                     (kind, model)
                 }
                 None => {
@@ -5956,6 +5998,8 @@ impl Workspace {
             if provider == Provider::OpenCode && pending && live_models_for(cx, provider).is_none()
             {
                 "Reading your key\u{2019}s models\u{2026}".to_owned()
+            } else if saved_missing {
+                format!("{} \u{b7} not found", Provider::model_label(&current))
             } else if current.is_empty() {
                 "No models yet".to_owned()
             } else {
@@ -6095,9 +6139,10 @@ impl Workspace {
                             .label(row.name.clone())
                             .checked(row.id == current)
                             .description(desc);
-                    if row.go_only {
+                    if row.go_only || !menu_live {
                         // Go-plan chat models may serve decision calls only under a
-                        // user's own key: never a read pick (spec §4.3).
+                        // user's own key: never a read pick (spec §4.3). A provider
+                        // only being looked at never takes a pick either.
                         item = item.disabled(true);
                     } else {
                         let id = row.id.clone();
@@ -6133,11 +6178,15 @@ impl Workspace {
                     });
                     let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
                         .label(Provider::model_label(&m).to_owned())
-                        .checked(m == current)
-                        .on_click(cx.listener(move |w, _, _, cx| {
+                        .checked(m == current);
+                    if menu_live {
+                        item = item.on_click(cx.listener(move |w, _, _, cx| {
                             cx.global_mut::<ReaderUi>().model_open = false;
                             w.set_pref(|p| p.reader.model = m.clone(), cx);
                         }));
+                    } else {
+                        item = item.disabled(true);
+                    }
                     if let Some(n) = &note {
                         item = item.description(n.clone());
                     }
@@ -6180,7 +6229,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = td();
-        let p = prefs.provider;
+        let p = effective_provider(prefs);
         let hint: AnyElement = if held {
             div()
                 .id("cadence-held")
@@ -6622,7 +6671,7 @@ impl Workspace {
         keyed: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = prefs.provider;
+        let p = effective_provider(prefs);
         let rows = KINDS.iter().enumerate().map(|(i, &(kind, name))| {
             let st = kinds::style(kind);
             let hue = st.hue();
@@ -7623,6 +7672,8 @@ mod tests {
         assert_eq!(p.daily_cap_cents, 5_000);
     }
 
+    /// The probe never overwrites a saved pick; it saves the shown default
+    /// only into an empty pick while the local row is active.
     #[test]
     fn opencode_go_lists_readable_models_and_a_pick_persists() {
         let p = Provider::OpenCodeGo;
