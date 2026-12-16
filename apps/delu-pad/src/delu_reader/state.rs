@@ -200,6 +200,8 @@ pub(crate) struct BarStatus {
 pub(crate) enum StatusAction {
     /// Ask Delu to read the note now.
     CheckMe,
+    /// A read is running: stop it (its button must say so, never "Check me").
+    Stop,
     /// No AI is connected: open Delu AI settings to connect one.
     OpenAiSettings,
     /// Automatic reads wait on the consent sheet: reopen it.
@@ -1199,12 +1201,20 @@ impl DeluReader {
     /// to open (PO follow-up 2): one plain line for the state Delu is in,
     /// and the one button that moves it. Check me is offered only where a
     /// press can work; with no AI connected it cannot, so the button is
-    /// Set up (Delu AI settings) instead.
+    /// Set up (Delu AI settings) instead. While a read runs the button is
+    /// Stop (a Check me press there would stop it anyway, glue's press
+    /// path); on a read-only note there is no button, only the reason.
     pub(crate) fn status_popover(
         &self,
         cx: &gpui::App,
         window: gpui::EntityId,
     ) -> (String, Option<StatusAction>) {
+        let now = super::clock::now_ms();
+        let waiting = self.press_waiting(cx, window);
+        let kind = self.core_kind(now, waiting);
+        if matches!(kind, CoreKind::ReadOnly) {
+            return (self.status_text(cx, window), None);
+        }
         if self.consent_held {
             return (
                 "Delu reads this note only with your permission.".into(),
@@ -1217,14 +1227,25 @@ impl DeluReader {
                 Some(StatusAction::OpenAiSettings),
             );
         }
-        let line = self.status_text(cx, window);
-        // "idle" is our word, not a person's: with nothing read yet, say so.
-        let line = if line == "idle" && self.comment_count() == 0 {
-            "Delu has not read this note yet.".to_owned()
-        } else {
-            line
-        };
-        (line, Some(StatusAction::CheckMe))
+        match kind {
+            CoreKind::Reading(_) => (self.status_text(cx, window), Some(StatusAction::Stop)),
+            // By state, not by string (follow-up L1): the idle line with its
+            // cadence and held suffixes becomes one plain sentence.
+            CoreKind::Idle if self.comment_count() == 0 => {
+                let mut line = "Delu has not read this note yet".to_owned();
+                if let Some(s) = self.cadence_suffix() {
+                    line.push_str(" \u{b7} ");
+                    line.push_str(s);
+                }
+                if let Some(h) = self.held_suffix() {
+                    line.push_str(" \u{b7} ");
+                    line.push_str(h);
+                }
+                line.push('.');
+                (line, Some(StatusAction::CheckMe))
+            }
+            _ => (self.status_text(cx, window), Some(StatusAction::CheckMe)),
+        }
     }
 
     /// The schedule fact the status carries only off the default, short enough to fold away

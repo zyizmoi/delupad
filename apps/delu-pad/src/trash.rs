@@ -166,7 +166,14 @@ fn page_header_impl(
         let pw = f32::from(window.viewport_size().width)
             - if beside { ws.sidebar_w(window) } else { 0. };
         if pw >= 1000. {
-            crate::folder_page::header::palette_trigger(cx)
+            crate::folder_page::header::palette_trigger(
+                cx,
+                if crate::delu_mobile::touch_targets() {
+                    200.
+                } else {
+                    216.
+                },
+            )
         } else {
             crate::ui::header_icon("quick-search", "search")
                 .has_popup()
@@ -1092,7 +1099,7 @@ impl Workspace {
                             crate::localized_format!(
                                 "删除失败：{}",
                                 "Deleting the note failed: {}",
-                                crate::settings::diagnostic(e)
+                                crate::settings::plain_file_error(e)
                             )
                         })
                         .collect::<Vec<_>>()
@@ -1152,7 +1159,7 @@ impl Workspace {
             .description(crate::localized_format!(
                 "文件都保持原样：{}",
                 "Every file stays as it was: {}",
-                e
+                crate::settings::plain_file_error(&format!("{e:#}"))
             )),
             cx,
         );
