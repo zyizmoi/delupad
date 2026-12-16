@@ -2,8 +2,9 @@
 //! before anything is applied. The caller reads every note and every log
 //! off the window thread; if any read failed it does not call this at
 //! all, so a plan is only ever made with full knowledge. Applying a plan
-//! (in the bridge) appends events and splices `delu-id:` lines; until
-//! then the app shows the old state, never a wrong attachment.
+//! (in the bridge) appends events and assigns ids in the mirror; until
+//! then the app shows the old state, never a wrong attachment. No
+//! action writes a note file (Constitution, Article 7).
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -36,12 +37,14 @@ pub struct LogSnapshot {
 /// earlier) and a `Reattach` after a move targets the new log.
 #[derive(Debug, Clone, PartialEq)]
 pub enum RepairAction {
-    /// Write this `delu-id:` into the note (adoption, or a deterministic
-    /// mint for a move target that has none).
+    /// Give this note this `delu-id:` in the mirror (adoption, or a
+    /// deterministic mint for a move target that has none). The line
+    /// reaches the file only with the person's own action in the note
+    /// (Constitution, Article 7) — planning never writes files.
     AssignDeluId {
-        /// The note to splice.
+        /// The note to give the id.
         path: VaultPath,
-        /// The id to write.
+        /// The id to give.
         id: NoteId,
     },
     /// Append a `Home` event to this log recording `path` as its home
@@ -52,10 +55,13 @@ pub enum RepairAction {
         /// The path recorded as home.
         path: VaultPath,
     },
-    /// Remove the note's `delu-id:` line (it shares the id with the
-    /// keeper; its cards, if any are its own, moved by quote first).
+    /// Take this note's `delu-id:` away in the mirror (it shares the id
+    /// with the keeper; its cards, if any are its own, moved by quote
+    /// first). The file's line is never removed by the app; ownership
+    /// is decided in `.delu` until the person's own action there
+    /// writes the note's own line.
     StripDeluId {
-        /// The note to splice.
+        /// The note to take the id from (in the mirror).
         path: VaultPath,
     },
     /// Move one card to another note's log (append-only at apply). The

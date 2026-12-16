@@ -157,6 +157,42 @@ fn records_path(top: &Path) -> PathBuf {
     top.join(".delu").join("move-records.jsonl")
 }
 
+/// Every log's recorded home in this top (id → the note's path in its
+/// top), read once at open: only `Home` lines are parsed. This is the
+/// identity that lives in `.delu` when a note file carries no
+/// `delu-id:` line (the line is written only by the person's own
+/// action in the note — Constitution, Article 7).
+pub fn scan_log_homes(top: &Path) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let Ok(entries) = crate::vfs::read_dir(top.join(".delu/annotations")) else {
+        return out;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(did) = name.strip_suffix(".jsonl") else {
+            continue;
+        };
+        if did.is_empty() || did.contains('/') || did.contains('\\') {
+            continue;
+        }
+        let Ok(text) = crate::vfs::read_to_string(e.path()) else {
+            continue;
+        };
+        let mut homes: Vec<delu_annot::Event> = vec![];
+        for line in text.lines() {
+            if line.contains("\"home\"")
+                && let Ok(ev) = serde_json::from_str::<delu_annot::Event>(line)
+            {
+                homes.push(ev);
+            }
+        }
+        if let Some(home) = delu_annot::home_path(&homes) {
+            out.insert(did.to_owned(), home.to_owned());
+        }
+    }
+    out
+}
+
 /// A top's move records, oldest first; unreadable lines are skipped.
 pub fn read_move_records(top: &Path) -> Vec<MoveRecord> {
     let Ok(text) = crate::vfs::read_to_string(records_path(top)) else {
@@ -1340,10 +1376,12 @@ impl Store {
         // possible carrier, so clearing waits for a later pass).
         let mut carriers: HashSet<String> = HashSet::new();
         let mut unknown = false;
+        let mut rels: HashSet<&str> = HashSet::new();
         for k in self.index.keys() {
             if self.index[k].folder.is_some() {
                 continue;
             }
+            rels.insert(self.index[k].rel.as_str());
             match self.parsed.get(k) {
                 Some(p) => {
                     if let Some(d) = &p.2.delu_id {
@@ -1351,6 +1389,15 @@ impl Store {
                     }
                 }
                 None => unknown = true,
+            }
+        }
+        // A note whose file carries no `delu-id:` line (written only by
+        // the person's own action) still carries its log here through
+        // the log's recorded home (Article 7): clearing must not run
+        // while its note lives in this top.
+        for (did, home) in &self.log_homes {
+            if rels.contains(home.as_str()) || rels.contains(home.replace('\\', "/").as_str()) {
+                carriers.insert(did.clone());
             }
         }
         let clearable = |did: &str| !unknown && !carriers.contains(did) && self.trash.is_empty();
@@ -1603,7 +1650,11 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
     let mut per_top: Vec<std::collections::HashSet<String>> = vec![];
     for (ti, top) in tops.iter().enumerate() {
         let mut mine = std::collections::HashSet::new();
+        let mut rels: std::collections::HashSet<String> = std::collections::HashSet::new();
         for k in top.index.keys() {
+            if top.index[k].folder.is_none() {
+                rels.insert(top.index[k].rel.clone());
+            }
             match top.cached_note_id(k) {
                 Some(Some(d)) => {
                     mine.insert(d.clone());
@@ -1612,6 +1663,17 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
                 }
                 Some(None) => {}
                 None => return Ok(vec![]),
+            }
+        }
+        // A carrier through its log's recorded home (the note file may
+        // carry no `delu-id:` line — Article 7): counted once per top.
+        for (did, home) in &top.log_homes {
+            if !mine.contains(did)
+                && (rels.contains(home) || rels.contains(&home.replace('\\', "/")))
+            {
+                mine.insert(did.clone());
+                let e = carriers.entry(did.clone()).or_insert((0, ti));
+                e.0 += 1;
             }
         }
         per_top.push(mine);

@@ -1,7 +1,6 @@
 //! The workspace's side of Delu: feeding the editor's events in, starting runs,
 //! applying the author's answers, and pushing marks back into the editor.
 
-use delu_doc::vfs::PathExt as _;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -1094,8 +1093,13 @@ impl Workspace {
             return;
         }
         // Plan once for the whole top folder: every note read in full on
-        // the background executor; any read failure aborts the pass.
-        let mut files: Vec<(delu_ports::VaultPath, std::path::PathBuf)> = Vec::new();
+        // the background executor; any read failure aborts the pass. The
+        // mirror text is the planning view when the bridge holds the
+        // note: identity there is decided in `.delu` (a duplicate loser
+        // has no line in the mirror though the file still carries the
+        // shared one), so plans converge without touching files.
+        let mut files: Vec<(delu_ports::VaultPath, std::path::PathBuf, Option<String>)> =
+            Vec::new();
         for e in &self.entries {
             if Some(e.top.as_str()) != top.as_deref()
                 || !e.meta.markdown
@@ -1111,26 +1115,32 @@ impl Workspace {
             if let Some(p) = self.store.file_path(&e.id)
                 && let Ok(vp) = delu_ports::VaultPath::new(&rp)
             {
-                files.push((vp, p));
+                let mirror = b.text_of(&rp).map(str::to_owned);
+                files.push((vp, p, mirror));
             }
         }
         let snapshots = b.log_snapshots();
         self.reader.repair_in_flight = true;
         let planned = cx.background_executor().spawn(async move {
             let mut notes = Vec::with_capacity(files.len());
-            for (vp, path) in &files {
-                match delu_doc::vfs::read_to_string(path) {
-                    Ok(text) => notes.push(delu_core::NoteSnapshot {
-                        path: vp.clone(),
-                        text,
-                        modified: delu_doc::vfs::metadata(path)
-                            .and_then(|m| m.modified())
-                            .ok()
-                            .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
-                            .map_or(u64::MAX, |d| d.as_secs()),
-                    }),
-                    Err(_) => return None,
-                }
+            for (vp, path, mirror) in &files {
+                let modified = delu_doc::vfs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
+                    .map_or(u64::MAX, |d| d.as_secs());
+                let text = match mirror {
+                    Some(text) => text.clone(),
+                    None => match delu_doc::vfs::read_to_string(path) {
+                        Ok(text) => text,
+                        Err(_) => return None,
+                    },
+                };
+                notes.push(delu_core::NoteSnapshot {
+                    path: vp.clone(),
+                    text,
+                    modified,
+                });
             }
             let plan = delu_core::plan_repairs(&notes, &snapshots);
             Some((problems, snapshots, plan))
@@ -1147,11 +1157,10 @@ impl Workspace {
         .detach();
     }
 
-    /// Applies a finished repair plan on the store's own path: log events
-    /// and mirror splices in the bridge, real files through the store
-    /// drain (which refuses symlinks, read-only files and broken
-    /// frontmatter on its own; those are also filtered here so the
-    /// mirror never diverges from the file).
+    /// Applies a finished repair plan in the bridge: log events and
+    /// mirror splices only. No note file is touched (Article 7): the
+    /// `delu-id:` line follows with the person's next own action in
+    /// the note, through the store drain.
     pub(crate) fn reader_apply_repair(
         &mut self,
         problems: &[delu_annot::NoteId],
@@ -1159,11 +1168,10 @@ impl Workspace {
         plan: &delu_core::RepairPlan,
         cx: &mut Context<Self>,
     ) {
-        let guarded = self.repair_guard_filter(plan);
         let applied = match self.reader.bridge.as_mut() {
             Some(b) => {
-                let n = b.apply_repair_plan(&guarded).unwrap_or(0);
-                b.remember_unsolved(problems, snapshots, &guarded);
+                let n = b.apply_repair_plan(plan).unwrap_or(0);
+                b.remember_unsolved(problems, snapshots, plan);
                 n
             }
             None => 0,
@@ -1171,39 +1179,6 @@ impl Workspace {
         if applied > 0 {
             self.reader_drain_id_writes();
             self.reader_refresh(cx);
-        }
-    }
-
-    /// Drops id assignments/strips for files the store splice would
-    /// refuse (symlink, read-only), so mirror and file agree.
-    fn repair_guard_filter(&self, plan: &delu_core::RepairPlan) -> delu_core::RepairPlan {
-        use delu_core::RepairAction;
-        let refused = |path: &delu_ports::VaultPath| -> bool {
-            let Some(entry) = self
-                .entries
-                .iter()
-                .find(|e| reader_path(e) == path.as_str())
-            else {
-                return false;
-            };
-            let Some(file) = self.store.file_path(&entry.id) else {
-                return false;
-            };
-            file.as_path()
-                .fs_symlink_metadata()
-                .is_ok_and(|m| m.file_type().is_symlink() || m.permissions().readonly())
-        };
-        delu_core::RepairPlan {
-            actions: plan
-                .actions
-                .iter()
-                .filter(|a| match a {
-                    RepairAction::AssignDeluId { path, .. }
-                    | RepairAction::StripDeluId { path } => !refused(path),
-                    _ => true,
-                })
-                .cloned()
-                .collect(),
         }
     }
 
