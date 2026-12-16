@@ -1519,16 +1519,20 @@ fn own_card(
                     .text_size(px(11.))
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
-                    .when(failed, |d| {
-                        d.child(format!(
-                            "Not saved. Press {} to try again. ",
+                    // A failed save replaces the hint (the same key twice
+                    // would say nothing twice): one line, one instruction.
+                    .when(failed, |d| d.debug_selector(|| "note-save-failed".into()))
+                    .child(if failed {
+                        format!(
+                            "Not saved. {} to try again \u{b7} Esc cancels",
                             crate::shortcuts::keys("\u{21b5}")
-                        ))
-                    })
-                    .child(format!(
-                        "{} saves \u{b7} Esc cancels",
-                        crate::shortcuts::keys("\u{21b5}")
-                    )),
+                        )
+                    } else {
+                        format!(
+                            "{} saves \u{b7} Esc cancels",
+                            crate::shortcuts::keys("\u{21b5}")
+                        )
+                    }),
             );
     } else {
         col = col.child(words(c.body.clone()));

@@ -2493,6 +2493,43 @@ fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// A phone own-note save that cannot land: the sheet's line says to tap
+/// Done (no keyboard in hand), and the bar keeps its calm face.
+#[gpui::test]
+fn a_failed_own_note_save_on_a_phone_says_tap_done(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five six\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 7);
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("own-note-field").is_some(),
+        "setup: the sheet editor is open"
+    );
+    let field = ws.read_with(cx, |w, _| w.reader.note_field.clone());
+    field.update(cx, |f, cx| f.set_text("words that will not save", cx));
+    // No bridge: the save cannot land (the frozen sidecar's twin).
+    ws.update(cx, |w, _| w.reader.bridge = None);
+    ws.update(cx, |w, cx| w.reader_note_submit(cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("note-save-failed").is_some(),
+        "the sheet's failed line is drawn (Tap Done wording)"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.comment_failed.is_some(), "the failure is recorded");
+        assert!(
+            !w.reader.troubled(),
+            "no failed word for a local keeping failure"
+        );
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// QA3/F03 follow-up: with Gboard up, the peek sheet's Delete sat at the window's bottom
 /// edge behind the keyboard, so three taps landed in the text. The peek sheet now ends
 /// above the keyboard, and a tap at Delete's drawn centre deletes the note.
