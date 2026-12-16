@@ -217,6 +217,368 @@ fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
     );
 }
 
+/// The key field remembers the provider it was opened for: typed (and
+/// pasted, and replaced) for B while A is in use saves under B only, A's
+/// key is untouched, the check goes to B's address only, and A stays active.
+#[gpui::test]
+fn a_typed_key_saves_under_the_viewed_provider_only(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    let (_mock, http) = fake_bridge_http(&ws, cx);
+    let anthropic_key = cx
+        .update(|_, app| {
+            crate::delu_settings::resolve_key(
+                &crate::delu_settings::secrets(app),
+                Provider::Anthropic,
+            )
+            .map(|v| v.expose().to_owned())
+        })
+        .expect("Anthropic keyed by the remote helper");
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    let click = |cx: &mut VisualTestContext, name: &'static str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    };
+    // Look at OpenAI (no key): Anthropic stays in use.
+    click(cx, "OpenAI");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic
+    );
+    // Open its key field and type: saved under OpenAI, check to OpenAI only.
+    click(cx, "reader-key");
+    cx.simulate_input("sk-openai-typed-1111");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::Anthropic)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some(anthropic_key.as_str()),
+        "Anthropic's key untouched"
+    );
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-openai-typed-1111"),
+        "typed key saved under OpenAI"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "Anthropic still in use"
+    );
+    let _ = &http;
+    let checked = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .key_checks
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        checked.contains(&Provider::OpenAi),
+        "the saved key was checked for OpenAI: {checked:?}"
+    );
+    assert!(
+        !checked.contains(&Provider::Anthropic),
+        "never checked for Anthropic: {checked:?}"
+    );
+    // The save may have raised the consent sheet for OpenAI: dismiss it so the
+    // paste controls below are the ones clicked.
+    if consent_open(&ws, cx) {
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1360., 900.));
+    }
+    // Clipboard paste into the field also lands under OpenAI.
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "sk-openai-pasted-2222".to_owned(),
+        ));
+    });
+    let clip = cx.read_from_clipboard().and_then(|i| i.text());
+    assert_eq!(
+        clip.as_deref(),
+        Some("sk-openai-pasted-2222"),
+        "clipboard set"
+    );
+    draw(cx, &ws, (1360., 900.));
+    {
+        let b = cx.debug_bounds("reader-paste").expect("paste drawn");
+        cx.simulate_mouse_move(
+            b.center(),
+            None::<gpui::MouseButton>,
+            gpui::Modifiers::none(),
+        );
+        cx.simulate_mouse_down(b.center(), gpui::MouseButton::Left, gpui::Modifiers::none());
+        cx.simulate_mouse_up(b.center(), gpui::MouseButton::Left, gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    }
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    let prefs_now = crate::settings::prefs();
+    let hint_now = prefs_now.reader.key_hint(Provider::OpenAi);
+    let store_failed =
+        cx.update(|_, app| app.global::<crate::delu_settings::ReaderUi>().store_failed);
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-openai-pasted-2222"),
+        "pasted key saved under OpenAI (hint now {hint_now:?} store_failed {store_failed})"
+    );
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::Anthropic)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some(anthropic_key.as_str()),
+        "Anthropic still untouched after paste"
+    );
+    // Replace: type again through the field.
+    click(cx, "reader-key");
+    cx.simulate_input("sk-openai-replaced-3333");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+    }
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-openai-replaced-3333"),
+        "replaced key saved under OpenAI"
+    );
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::Anthropic)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some(anthropic_key.as_str()),
+        "Anthropic still untouched after replace"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic
+    );
+}
+
+/// At the button: all kinds off, press (said, nothing sent), kinds back
+/// on, press again on the same note: a request goes out.
+#[gpui::test]
+fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [false; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "mock".to_owned();
+            },
+            cx,
+        );
+    });
+    // A counting mock behind a local built client, installed after the prefs
+    // sync so the press-time sync sees the same choice and keeps it.
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::new());
+    {
+        let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+        let client = crate::delu_egress::Egress::with_fake_llm_http(
+            shared,
+            delu_ports::ReplayHttp::new(),
+            false,
+        );
+        let hold = client.test_hold();
+        let built = crate::delu_egress::Built {
+            client: delu_reader::SharedLlm::new(client),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+            test_double: true,
+            refusal: None,
+            hold: hold.clone(),
+            builtin_key: false,
+        };
+        ws.update(cx, |w, cx| {
+            if let Some(bridge) = w.reader.bridge.as_mut() {
+                bridge.set_client(&built);
+            }
+            w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+            w.reader.test_double = true;
+            w.reader.refusal = None;
+            w.reader.llm = Some((built.client.clone(), built.model.clone()));
+            w.reader.hold = Some(hold);
+            w.reader.consent_held = false;
+        });
+    }
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..20 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(mock.calls(), 0, "all kinds off: nothing sent");
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("All kinds are off")),
+        "the refusal is said on the line: {line:?}"
+    );
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.kinds = [true; 5], cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    let (line2, reading2, choice2, run2) = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        (
+            w.reader.errors.get(&key).cloned(),
+            w.reader.reading(),
+            format!("{:?}", w.reader.choice),
+            format!(
+                "{:?}",
+                w.reader.runs.get(&key).map(|r| r.progress.is_some())
+            ),
+        )
+    });
+    assert!(
+        calls >= 1,
+        "kinds back on: the press sends a request (calls {calls} line {line2:?} reading {reading2} choice {choice2} run {run2})"
+    );
+}
+
+/// R on a detached comment with no selection: the line says to select the
+/// new words; the header does not say failed.
+#[gpui::test]
+fn r_on_detached_without_selection_says_select_not_failed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .first()
+            .map(|c| c.quote.clone())
+            .expect("a card to detach")
+    });
+    select_words(&ws, cx, &quote);
+    cx.simulate_input("gone");
+    for _ in 0..8 {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "setup: the note is detached"
+    );
+    // A clean finished check clears any failure line the editing raised, so
+    // the header starts neutral for the R press itself.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let detached_id = ws.read_with(cx, |w, _| w.reader.detached.first().map(|d| d.id.clone()));
+    for _ in 0..12 {
+        cx.simulate_keystrokes("alt-]");
+        draw(cx, &ws, (1360., 900.));
+        if ws.read_with(cx, |w, _| w.reader.selected.clone()) == detached_id {
+            break;
+        }
+    }
+    let prep = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        format!(
+            "before-r word={} failures={:?} errors={:?}",
+            w.reader.bar_status().word,
+            w.reader.failures.get(&key).cloned(),
+            w.reader.errors.get(&key).cloned()
+        )
+    });
+    cx.simulate_keystrokes("r");
+    draw(cx, &ws, (1360., 900.));
+    let (line, failed_word) = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        (
+            w.reader
+                .errors
+                .get(&key)
+                .cloned()
+                .map(|l| format!("{l} || failures={:?}", w.reader.failures.get(&key).cloned())),
+            w.reader.bar_status().word.clone(),
+        )
+    });
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("Select the new words")),
+        "the line says to select first: {line:?} ({prep})"
+    );
+    assert_ne!(
+        failed_word, "failed",
+        "the header does not say failed ({prep}) line now: {line:?}"
+    );
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.detached.is_empty()),
+        "still detached: nothing re-attached without a selection"
+    );
+}
+
 /// Pictures of the reading state at 800 and 900, light and dark, when
 /// `DELU_NARROW_SHOTS` names the folder (skipped otherwise).
 #[gpui::test]
@@ -3142,7 +3504,9 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
         crate::settings::prefs().reader.consent_declined,
         "Not now is saved as the answer"
     );
-    ws.update(cx, crate::delu_consent::key_saved);
+    ws.update(cx, |w, cx| {
+        crate::delu_consent::key_saved(w, cx, crate::settings::prefs().reader.provider)
+    });
     assert!(
         !consent_open(&ws, cx),
         "a later key save does not reopen the sheet"
