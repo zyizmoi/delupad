@@ -747,6 +747,12 @@ pub(crate) fn admit(
     max_len: Option<usize>,
 ) -> String {
     let range = clamp_range(text, range.clone());
+    // A lone line break in a single-line field adds nothing: it is the text
+    // tail of a Return the field already handled as its own press (a failed
+    // save keeps the field and its words; a stray space would join them).
+    if !multiline && (s == "\n" || s == "\r" || s == "\r\n") {
+        return String::new();
+    }
     let mut s = if multiline {
         s.replace("\r\n", "\n").replace('\r', "\n")
     } else {

@@ -6056,6 +6056,18 @@ impl EntityInputHandler for Editor {
         if self.core.in_block_mode() || self.menu_holds_keys() {
             return;
         }
+        // The tail of a press that began in a field over the note (its Return
+        // submitted there and brought the keys here), or in the title (its
+        // Enter already moved into the body): text still arriving for that
+        // press is not the note's to take (PressGuard, app.rs). A soft
+        // keyboard's Return arrives with no key press at all and passes.
+        let title_moved = self.core.sel.head.block != TITLE;
+        if ((text == "\n" || text == "\r" || text == "\r\n")
+            && crate::app::press_swallowed_here(cx, window, "enter", title_moved))
+            || (text == "\t" && crate::app::press_swallowed_here(cx, window, "tab", title_moved))
+        {
+            return;
+        }
         // The soft keyboard sends Return as a text commit (`commitText("\n")`), not a key event:
         // Gboard's Return reached this diff as `inserted="\n"`, and `type_text` drops a bare
         // newline, so nothing happened on the phone. A block note has no newline character to

@@ -3360,6 +3360,7 @@ impl Window {
         action: Option<&dyn Action>,
         context_stack: Vec<KeyContext>,
         cx: &mut App,
+        is_held: bool,
     ) {
         cx.keystroke_observers.clone().retain(move |callback| {
             (callback)(
@@ -3368,6 +3369,7 @@ impl Window {
                     input_preference,
                     action: action.map(|action| action.boxed_clone()),
                     context_stack: context_stack.clone(),
+                    is_held,
                 },
                 self,
                 cx,
@@ -3381,6 +3383,7 @@ impl Window {
         input_preference: InputPreference,
         context_stack: Vec<KeyContext>,
         cx: &mut App,
+        is_held: bool,
     ) {
         cx.keystroke_interceptors.clone().retain(move |callback| {
             (callback)(
@@ -3389,6 +3392,7 @@ impl Window {
                     input_preference,
                     action: None,
                     context_stack: context_stack.clone(),
+                    is_held,
                 },
                 self,
                 cx,
@@ -8102,6 +8106,11 @@ impl Window {
         };
 
         let input_preference = self.input_preference(event, cx);
+        // delu: held repeats carry their press's origin with them (see
+        // `KeystrokeEvent::is_held`).
+        let is_held = event
+            .downcast_ref::<KeyDownEvent>()
+            .is_some_and(|e| e.is_held);
 
         cx.propagate_event = true;
         self.dispatch_keystroke_interceptors(
@@ -8109,6 +8118,7 @@ impl Window {
             input_preference,
             self.context_stack(),
             cx,
+            is_held,
         );
         if !cx.propagate_event {
             self.finish_dispatch_key_event(
@@ -8190,6 +8200,7 @@ impl Window {
                         Some(binding.action.as_ref()),
                         match_result.context_stack,
                         cx,
+                        is_held,
                     );
                     self.pending_input_changed(cx);
                     return;
@@ -8276,7 +8287,18 @@ impl Window {
         }
 
         if let Some(keystroke) = recognized_keystroke {
-            self.dispatch_keystroke_observers(keystroke, input_preference, None, context_stack, cx);
+            // delu: `is_held` as above.
+            let is_held = event
+                .downcast_ref::<KeyDownEvent>()
+                .is_some_and(|e| e.is_held);
+            self.dispatch_keystroke_observers(
+                keystroke,
+                input_preference,
+                None,
+                context_stack,
+                cx,
+                is_held,
+            );
         }
     }
 
@@ -8484,6 +8506,7 @@ impl Window {
                         Some(binding.action.as_ref()),
                         Vec::default(),
                         cx,
+                        false,
                     );
                     continue 'replay;
                 }

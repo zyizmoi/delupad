@@ -75,6 +75,16 @@ impl MarginView {
         let s = kinds::style(c.kind);
         let hue = s.hue();
         let mine = c.is_own();
+        // This note's save failed: its card carries the retry line, and
+        // nowhere else (no toast on top of it).
+        let failed = editing
+            && self.ws.upgrade().is_some_and(|ws| {
+                ws.read(cx)
+                    .reader
+                    .comment_failed
+                    .as_ref()
+                    .is_some_and(|(id, _, _)| id == &c.id)
+            });
         let body_size = if sheet { 16.5 } else { 15.5 };
         let pad_l = if sheet { 0. } else { 30. };
         let mut col = div().flex().flex_col();
@@ -276,6 +286,21 @@ impl MarginView {
                         .text_color(ink(Token::Ink))
                         .child(note_field.clone()),
                 );
+                if failed {
+                    col = col.child(
+                        div()
+                            .ml(px(pad_l))
+                            .mt(px(4.))
+                            .font_family(theme::MONO_FONT)
+                            .text_size(px(11.5))
+                            .line_height(px(16.))
+                            .text_color(ink(Token::Ink3))
+                            .child(format!(
+                                "Not saved. Press {} to try again.",
+                                crate::shortcuts::keys("\u{21b5}")
+                            )),
+                    );
+                }
             } else {
                 col = col.child(
                     div()
@@ -406,9 +431,19 @@ impl MarginView {
                         own_btn("own-done", "Done", true)
                             .flex_1()
                             .min_w_0()
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                let _ = this.ws.update(cx, |w, cx| w.reader_note_submit(cx));
+                                let saved = this
+                                    .ws
+                                    .update(cx, |w, cx| w.reader_note_submit(cx))
+                                    .unwrap_or(false);
+                                if !saved {
+                                    // The save failed: the keys stay with the words.
+                                    let _ = this.ws.update(cx, |w, cx| {
+                                        let f = w.reader.note_field.focus_handle(cx);
+                                        window.focus(&f, cx);
+                                    });
+                                }
                             })),
                     )
                     .child(

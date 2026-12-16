@@ -3,13 +3,48 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    SIZES, draw, note_markdown, open, open_files, open_page, open_with_note, open_with_two_notes,
-    second_press_closes, second_press_closes_by,
+    SIZES, draw, full_return_press, note_markdown, note_snapshot, open, open_files, open_page,
+    open_with_note, open_with_text, open_with_two_notes, second_press_closes,
+    second_press_closes_by,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
+
+/// Return in the command panel picks the row and closes it; that press's
+/// tail and held repeat must not edit the note it lands on.
+#[gpui::test]
+fn return_in_the_command_panel_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("Parking");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.search_open),
+        "setup: the panel is open"
+    );
+    let (plain0, gen0, bytes0) = note_snapshot(&ws, cx);
+    full_return_press(&ws, cx, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.search_open),
+        "the panel closed on Return"
+    );
+    let (plain1, gen1, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(
+        plain1, plain0,
+        "the panel's Return left the note text alone"
+    );
+    assert_eq!(gen1, gen0, "the panel's Return made no edit step");
+    assert_eq!(bytes1, bytes0, "the file is byte for byte the same");
+}
 
 #[gpui::test]
 fn palette_draws(cx: &mut TestAppContext) {
