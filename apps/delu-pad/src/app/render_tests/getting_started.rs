@@ -4095,6 +4095,9 @@ fn settings_local_found_while_anthropic_in_use_keeps_anthropic(cx: &mut TestAppC
         Provider::Anthropic,
         "looking at the found row did not switch away from Anthropic"
     );
+    // An open row carries no button of its own: close it, then Use.
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 1400.));
     click(cx, "reader-right-OnThisComputer");
     draw(cx, &ws, (1440., 1400.));
     assert_eq!(
