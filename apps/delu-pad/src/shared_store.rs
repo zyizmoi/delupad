@@ -1226,14 +1226,19 @@ impl SharedStore {
 
     /// Decides settle jobs for every open top (records, carriers, stamps
     /// only — no log contents read): the window thread's whole share.
-    /// `priority` (the shown note's id) goes first in its top.
-    pub fn plan_settle(&self, priority: Option<&str>) -> Vec<delu_doc::store::SettleJob> {
+    /// `priority` (the shown note's id) goes first in its top; `exclude`
+    /// (ids failed since the last fresh sweep) are left out entirely.
+    pub fn plan_settle(
+        &self,
+        priority: Option<&str>,
+        exclude: &std::collections::HashSet<String>,
+    ) -> Vec<delu_doc::store::SettleJob> {
         self.follow();
         let mut sh = self.0.borrow_mut();
         let mut out = vec![];
         for r in sh.tops.folders.iter_mut() {
             if let Some(s) = r.store.as_mut() {
-                out.extend(s.plan_settle(priority, 64));
+                out.extend(s.plan_settle(priority, 64, exclude));
             }
         }
         out

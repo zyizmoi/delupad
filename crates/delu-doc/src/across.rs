@@ -203,10 +203,12 @@ fn strip_move_records(top: &Path, token: &str) {
     rewrite_records_without(top, |r| r.token == token);
 }
 
-/// A cleared log's records go with it: a late event after that is an
-/// orphan's, under the strict adoption rule.
-fn remove_records_for(top: &Path, did: &str) {
-    rewrite_records_without(top, |r| r.did == did);
+/// Removes only the records a settle plan saw (by token): records of
+/// moves that happened while its job ran stay, with the chain they
+/// carry. A cleared log's records go with it: a late event after that
+/// is an orphan's, under the strict adoption rule.
+fn remove_records_for_tokens(top: &Path, did: &str, tokens: &[String]) {
+    rewrite_records_without(top, |r| r.did == did && tokens.contains(&r.token));
 }
 
 /// Where a note's log lives now, following `did`'s move records from
@@ -1326,7 +1328,12 @@ impl Store {
     /// carrier set only — no log contents. An unchanged (end, stamp) with
     /// a carrier here needs no job; with no carrier it still needs the
     /// clearing job. Set-aside logs from interrupted clearings lead.
-    pub fn plan_settle(&self, priority: Option<&str>, limit: usize) -> Vec<SettleJob> {
+    pub fn plan_settle(
+        &self,
+        priority: Option<&str>,
+        limit: usize,
+        exclude: &HashSet<String>,
+    ) -> Vec<SettleJob> {
         let mut jobs: Vec<SettleJob> = vec![];
         // Carriers of every id (one pass over the parsed cache only — no
         // file reads on the window thread; an unparsed page counts as a
@@ -1347,7 +1354,18 @@ impl Store {
             }
         }
         let clearable = |did: &str| !unknown && !carriers.contains(did) && self.trash.is_empty();
+        // This top's records once, up front: tokens and the resolve cache
+        // both read this snapshot.
+        let records = read_move_records(&self.top_dir);
+        let tokens_of = |did: &str| -> Vec<String> {
+            records
+                .iter()
+                .filter(|r| r.did == did)
+                .map(|r| r.token.clone())
+                .collect()
+        };
         let mut rec_cache: HashMap<PathBuf, Vec<MoveRecord>> = HashMap::new();
+        rec_cache.insert(self.top_dir.clone(), records.clone());
         // Set-aside logs first (interrupted clearings).
         let ann_dir = self.top_dir.join(".delu/annotations");
         if let Ok(entries) = crate::vfs::read_dir(&ann_dir) {
@@ -1359,7 +1377,7 @@ impl Store {
                 let Some(did) = name.split(".jsonl.move-aside-").next() else {
                     continue;
                 };
-                if did.is_empty() || did.contains('/') {
+                if did.is_empty() || did.contains('/') || exclude.contains(did) {
                     continue;
                 }
                 let end = resolve_with_cache(&self.top_dir, did, &mut rec_cache);
@@ -1378,11 +1396,10 @@ impl Store {
                     clear,
                     union_first: true,
                     stamp: (end, 0, String::new()),
+                    tokens: tokens_of(did),
                 });
             }
         }
-        let records = read_move_records(&self.top_dir);
-        rec_cache.insert(self.top_dir.clone(), records.clone());
         let mut dids: Vec<String> = vec![];
         for r in &records {
             if !dids.contains(&r.did) {
@@ -1397,6 +1414,9 @@ impl Store {
         for did in dids {
             if jobs.len() >= limit {
                 break;
+            }
+            if exclude.contains(&did) {
+                continue;
             }
             let end = resolve_with_cache(&self.top_dir, &did, &mut rec_cache);
             if end == self.top_dir || !end.fs_is_dir() {
@@ -1433,7 +1453,8 @@ impl Store {
                 aside_source: false,
                 clear,
                 union_first: !settled,
-                stamp: (end, stamp.0, stamp.1),
+                stamp: (end.clone(), stamp.0, stamp.1.clone()),
+                tokens: tokens_of(&did),
             });
         }
         jobs
@@ -1451,7 +1472,12 @@ impl Store {
         }
         if job.clear {
             self.settled_lens.remove(&job.did);
-            remove_records_for(&self.top_dir, &job.did);
+            // Only the records the plan saw, and only when the source log
+            // was not recreated while the job ran (a late writer there
+            // makes this clearing stale; the next plan settles it again).
+            if !job.src.fs_exists() {
+                remove_records_for_tokens(&self.top_dir, &job.did, &job.tokens);
+            }
         } else if job.aside.is_none() && job.main.is_none() {
             self.settled_lens.insert(job.did.clone(), job.stamp.clone());
         }
@@ -1476,7 +1502,7 @@ impl Store {
     }
 
     fn settle_inner(&mut self, limit: usize) {
-        let jobs = self.plan_settle(None, limit);
+        let jobs = self.plan_settle(None, limit, &HashSet::new());
         for job in &jobs {
             let ok = settle_job_file(job).is_ok();
             self.apply_settled(job, ok);
@@ -1507,6 +1533,9 @@ pub struct SettleJob {
     pub union_first: bool,
     /// `(end top, source length, source mtime)` to remember on apply.
     pub stamp: (PathBuf, u64, String),
+    /// Tokens of this id's records the plan saw (from this job's top):
+    /// only these are removed when a clearing lands.
+    pub tokens: Vec<String>,
 }
 
 /// Executes one settle job: file reads, unions and verifies only — no
@@ -2658,6 +2687,179 @@ mod tests {
         );
     }
 
+    /// A settle job that keeps failing (target log blocked) is tried once
+    /// per sweep, warned once, and never starves the jobs behind it: the
+    /// chain stops when only failures remain, and the next sweep (failed
+    /// set cleared) tries each once more.
+    #[test]
+    fn failing_jobs_are_tried_once_per_sweep_and_the_rest_settle() {
+        let (la, lb) = (Lib::new("fail-a"), Lib::new("fail-b"));
+        let did = |i: u64| format!("01M9XPQR080009Q59WX2PSCK{i:03}");
+        let mut records = String::new();
+        for i in 0..75u64 {
+            put_file(
+                &la,
+                &format!("N{i}.md"),
+                &format!("---\ndelu-id: {}\n---\n# N{i}\n\nbody {i}\n", did(i)),
+            );
+            put_file(
+                &la,
+                &format!(".delu/annotations/{}.jsonl", did(i)),
+                &format!(
+                    "{}\n",
+                    carry_line_for(&did(i), &format!("EV{i:03}E0"), "body")
+                ),
+            );
+            records.push_str(
+                &serde_json::to_string(&MoveRecord {
+                    token: format!("t{i}"),
+                    did: did(i),
+                    path: format!("N{i}.md"),
+                    dst_path: format!("N{i}.md"),
+                    target: lb.0.clone(),
+                    at: 1_700_000_000_000 + i as i64,
+                })
+                .unwrap(),
+            );
+            records.push('\n');
+        }
+        put_file(&la, ".delu/move-records.jsonl", &records);
+        // The first 70 targets are blocked by a directory ("disk full").
+        for i in 0..70u64 {
+            crate::vfs::create_dir_all(lb.0.join(format!(".delu/annotations/{}.jsonl", did(i))))
+                .unwrap();
+        }
+        let mut a = la.open();
+        let mut failed: HashSet<String> = HashSet::new();
+        let mut attempts: HashMap<String, usize> = HashMap::new();
+        let sweep =
+            |a: &mut Store, failed: &mut HashSet<String>, attempts: &mut HashMap<String, usize>| {
+                let mut rounds = 0u32;
+                loop {
+                    rounds += 1;
+                    assert!(rounds <= 4, "the sweep stops instead of spinning");
+                    let jobs = a.plan_settle(None, 64, failed);
+                    if jobs.is_empty() {
+                        // Only failures (or nothing) left: at rest.
+                        break;
+                    }
+                    for job in &jobs {
+                        *attempts.entry(job.did.clone()).or_default() += 1;
+                        let ok = settle_job_file(job).is_ok();
+                        if !ok {
+                            failed.insert(job.did.clone());
+                        }
+                        a.apply_settled(job, ok);
+                    }
+                }
+            };
+        sweep(&mut a, &mut failed, &mut attempts);
+        for i in 70..75u64 {
+            assert_eq!(attempts[&did(i)], 1, "good job {i} settled in sweep 1");
+            assert!(
+                lb.read(&format!(".delu/annotations/{}.jsonl", did(i)))
+                    .contains(&format!("EV{i:03}E0")),
+                "good log {i} landed"
+            );
+        }
+        for i in 0..70u64 {
+            assert_eq!(attempts[&did(i)], 1, "failing job {i} tried once");
+            assert_eq!(
+                a.warnings.iter().filter(|w| w.contains(&did(i))).count(),
+                1,
+                "failing job {i} warned once"
+            );
+        }
+        failed.clear();
+        sweep(&mut a, &mut failed, &mut attempts);
+        for i in 0..70u64 {
+            assert_eq!(attempts[&did(i)], 2, "failing job {i} retried next sweep");
+            assert_eq!(
+                a.warnings.iter().filter(|w| w.contains(&did(i))).count(),
+                2,
+                "failing job {i} warned once per sweep"
+            );
+        }
+        for i in 70..75u64 {
+            assert_eq!(attempts[&did(i)], 1, "settled job {i} not redone");
+        }
+    }
+
+    /// A clearing removes only the records its plan saw (by token), and
+    /// only when the source log was not recreated while the job ran: a
+    /// move back-and-forth during the background work keeps its new
+    /// record, and the late event in the recreated source settles next.
+    #[test]
+    fn clear_removes_only_planned_tokens_and_a_recreated_source_keeps_records() {
+        let (la, lb) = (Lib::new("tok-a"), Lib::new("tok-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        let p = entry_at(&mut a, "甲.md");
+        a.move_across(&mut b, &p, None, Place::Before(None))
+            .unwrap();
+        drop((a, b));
+        let mut a = la.open();
+        let jobs = a.plan_settle(None, 64, &HashSet::new());
+        let job = jobs
+            .iter()
+            .find(|j| j.did == CARRY_ID)
+            .expect("the clearing job is planned")
+            .clone();
+        assert!(job.clear, "no carrier here: the job clears");
+        settle_job_file(&job).unwrap();
+        assert!(
+            !job.src.fs_exists(),
+            "executed clearing took the source aside"
+        );
+        // While the job was out: a late writer recreates the source log
+        // and the note moves forth and back again (a new record token).
+        let late = carry_line("01M9XPQR080009Q59WX2PSCK4C", "late words");
+        crate::vfs::write(&job.src, format!("{late}\n").as_bytes()).unwrap();
+        append_move_records(
+            &la.0,
+            &[MoveRecord {
+                token: "t2".into(),
+                did: CARRY_ID.into(),
+                path: "甲.md".into(),
+                dst_path: "甲.md".into(),
+                target: lb.0.clone(),
+                at: 4_000_000_000_000,
+            }],
+        )
+        .unwrap();
+        a.apply_settled(&job, true);
+        let tokens: Vec<String> = read_move_records(&la.0)
+            .iter()
+            .filter(|r| r.did == CARRY_ID)
+            .map(|r| r.token.clone())
+            .collect();
+        assert!(
+            tokens.iter().any(|t| t == "t2"),
+            "the record added while the job ran survives apply: {tokens:?}"
+        );
+        assert!(job.src.fs_exists(), "the recreated source log untouched");
+        a.settle_move_records();
+        assert!(
+            crate::vfs::read_to_string(log_path(&lb))
+                .unwrap()
+                .contains("01M9XPQR080009Q59WX2PSCK4C"),
+            "the late event arrives in the target"
+        );
+        assert!(!job.src.fs_exists(), "the recreated log settles and clears");
+        assert!(
+            read_move_records(&la.0).iter().all(|r| r.did != CARRY_ID),
+            "a proper clearing takes every record of the id"
+        );
+    }
+
     /// Property: random appends (through record-following writers at
     /// random tops), moves, undos, crashes and reopens over three tops.
     /// At the end, after settling, every event id ever written is in the
@@ -3112,7 +3314,7 @@ mod tests {
             "open does not settle: the log is still here"
         );
         let t_plan = std::time::Instant::now();
-        let planned = a.plan_settle(None, 512);
+        let planned = a.plan_settle(None, 512, &HashSet::new());
         let plan_hold = t_plan.elapsed();
         eprintln!("NUMBERS plan_hold={plan_hold:?} jobs={}", planned.len());
         assert_eq!(planned.len(), 500, "every moved note planned");
