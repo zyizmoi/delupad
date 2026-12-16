@@ -1063,6 +1063,12 @@ fn a_withdrawn_model_is_marked_on_the_row_and_in_the_menu(cx: &mut TestAppContex
             },
             cx,
         );
+        // the list is already read, so nothing here goes out to fetch one
+        crate::delu_settings::seed_test_live_models(
+            cx,
+            Provider::Anthropic,
+            &["claude-sonnet-5-5"],
+        );
         w.open_settings(crate::settings::Page::Reader, cx)
     });
     for _ in 0..3 {
@@ -3294,7 +3300,7 @@ fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
     );
     click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
     assert!(
-        cx.debug_bounds("Nothing. Ollama runs on this computer.")
+        cx.debug_bounds("Nothing. Ollama is on this computer.")
             .is_some(),
         "the privacy block still follows the local provider in use"
     );
