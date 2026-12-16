@@ -6,7 +6,8 @@
 //! endpoint here and answers [`LlmError::Unsupported`].
 
 use delu_ai::{LlmError, ProviderConfig, ProviderKind};
-use delu_ports::{HttpClient, HttpMethod, HttpRequest, HttpResponse};
+use delu_ports::{HttpClient, HttpMethod, HttpRequest, HttpResponse, PortError, PortFuture};
+use futures::StreamExt as _;
 use serde_json::Value;
 
 use crate::auth::Auth;
@@ -401,9 +402,7 @@ pub async fn list_opencode_go_models(
 /// One model a server on this computer offers, with what the server itself says about
 /// it. Nothing here is guessed. `context_length` is the window in use when the
 /// server reports one (LM Studio's loaded instance, llama.cpp `/props`
-/// `n_ctx`, a vLLM card's `max_model_len`); `max_context_length` is a
-/// maximum the server reports beside it (LM Studio), for display only —
-/// it is never the window a run is sized against.
+/// `n_ctx`, a vLLM card's `max_model_len`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalModelInfo {
     /// The model id, exactly as the server names it.
@@ -412,26 +411,32 @@ pub struct LocalModelInfo {
     pub size_bytes: Option<u64>,
     /// The context window in use, in tokens, when the server reports it.
     pub context_length: Option<u32>,
-    /// The largest context the server reports for this model, when it reports one.
-    pub max_context_length: Option<u32>,
     /// Whether the server says this model can chat: `Some(true)` when it
     /// reports a chat/completion ability (LM Studio `type: "llm"`, Ollama
-    /// `capabilities` with `"completion"`, llama.cpp output modality
-    /// `"text"`), `Some(false)` when it reports only another ability
-    /// (embedding, decision, audio-only), `None` when it says nothing.
+    /// `capabilities` with `"completion"`), `Some(false)` when it reports only
+    /// another ability (embedding, decision, no text output), `None` when it
+    /// says nothing. Text output alone says nothing: a reranker has it too.
     /// Unknown stays offered; known non-chat is never offered as a choice.
     pub chat: Option<bool>,
 }
 
-/// The ids a picker may offer from `models`: every model except known
-/// non-chat ones. Unknown stays offered (older servers say nothing).
-#[must_use]
-pub fn chat_model_ids(models: &[LocalModelInfo]) -> Vec<String> {
-    models
-        .iter()
-        .filter(|m| m.chat != Some(false))
-        .map(|m| m.id.clone())
-        .collect()
+/// Leaves only what a picker may offer: every model except known non-chat
+/// ones. Unknown stays offered (older servers say nothing).
+///
+/// ```
+/// use delu_llm::{LocalModelInfo, retain_chat_models};
+/// let model = |id: &str, chat| LocalModelInfo {
+///     id: id.to_owned(),
+///     size_bytes: None,
+///     context_length: None,
+///     chat,
+/// };
+/// let mut models = vec![model("qwen", None), model("embed", Some(false))];
+/// retain_chat_models(&mut models);
+/// assert_eq!(models.len(), 1);
+/// ```
+pub fn retain_chat_models(models: &mut Vec<LocalModelInfo>) {
+    models.retain(|m| m.chat != Some(false));
 }
 
 /// Which kind of server on this computer answered a probe.
@@ -442,11 +447,38 @@ pub enum LocalServerKind {
     /// LM Studio (OpenAI-compatible `/v1/models`).
     LmStudio,
     /// llama.cpp (`llama-server` / `llama serve`), identified by its
-    /// `owned_by: "llamacpp"` model cards or its `/props` shape alone —
-    /// anything else on the port is left alone.
+    /// `owned_by: "llamacpp"` model cards or its `/props` shape.
     LlamaCpp,
-    /// Another server the person named, speaking the OpenAI API.
+    /// vLLM, identified by `owned_by: "vllm"`.
+    Vllm,
+    /// `KoboldCpp`, identified by `owned_by: "koboldcpp"`.
+    KoboldCpp,
+    /// `GPT4All`, identified by `owned_by: "humanity"`.
+    Gpt4All,
+    /// Another server speaking the `OpenAI` API.
     Custom,
+}
+
+impl LocalServerKind {
+    /// The app's own name, when what answered says which app it is.
+    ///
+    /// ```
+    /// use delu_llm::LocalServerKind;
+    /// assert_eq!(LocalServerKind::LlamaCpp.app_name(), Some("llama.cpp"));
+    /// assert_eq!(LocalServerKind::Custom.app_name(), None);
+    /// ```
+    #[must_use]
+    pub const fn app_name(self) -> Option<&'static str> {
+        match self {
+            Self::Ollama => Some("Ollama"),
+            Self::LmStudio => Some("LM Studio"),
+            Self::LlamaCpp => Some("llama.cpp"),
+            Self::Vllm => Some("vLLM"),
+            Self::KoboldCpp => Some("KoboldCpp"),
+            Self::Gpt4All => Some("GPT4All"),
+            Self::Custom => None,
+        }
+    }
 }
 
 /// What answered at one loopback root: the server kind, the root as probed, and its
@@ -467,8 +499,71 @@ pub const OLLAMA_ROOT: &str = "http://127.0.0.1:11434";
 pub const LMSTUDIO_ROOT: &str = "http://127.0.0.1:1234";
 /// llama.cpp's server-port default (`llama-server --port`).
 pub const LLAMACPP_ROOT: &str = "http://127.0.0.1:9931";
-/// The port `llama serve` examples and Docker runs commonly use.
+/// The port `llama serve` examples and Docker runs commonly use; `LocalAI` and MLX
+/// default to it too.
 pub const LLAMACPP_8080_ROOT: &str = "http://127.0.0.1:8080";
+
+/// Every default address a server on this computer listens on, with the server expected
+/// there, in the order they are offered. The ports are each project's documented default
+/// (docs/research/local-model-servers.md). Jan is left out: it answers nothing without
+/// its key, so it is reached through a typed address.
+pub const LOCAL_ROOTS: [(&str, LocalServerKind); 9] = [
+    (OLLAMA_ROOT, LocalServerKind::Ollama),
+    (LMSTUDIO_ROOT, LocalServerKind::LmStudio),
+    (LLAMACPP_ROOT, LocalServerKind::LlamaCpp),
+    (LLAMACPP_8080_ROOT, LocalServerKind::LlamaCpp),
+    ("http://127.0.0.1:8000", LocalServerKind::Vllm),
+    ("http://127.0.0.1:5001", LocalServerKind::KoboldCpp),
+    // text-generation-webui.
+    ("http://127.0.0.1:5000", LocalServerKind::Custom),
+    ("http://127.0.0.1:4891", LocalServerKind::Gpt4All),
+    // Docker Model Runner.
+    ("http://127.0.0.1:12434/engines/v1", LocalServerKind::Custom),
+];
+
+/// The most `/api/show` or `/props` questions in flight at once.
+const PARALLEL_DETAILS: usize = 8;
+
+/// One deadline for a whole look: every request gets at most what is left of it, so a
+/// server with many models, or one that never answers, cannot stretch the wait. (The
+/// browser has no timer; each request's own limit is the bound there.)
+struct Until<'a> {
+    http: &'a dyn HttpClient,
+    #[cfg(not(target_family = "wasm"))]
+    deadline: tokio::time::Instant,
+}
+
+impl<'a> Until<'a> {
+    fn new(http: &'a dyn HttpClient, timeout_ms: u64) -> Self {
+        #[cfg(target_family = "wasm")]
+        let _ = timeout_ms;
+        Self {
+            http,
+            #[cfg(not(target_family = "wasm"))]
+            deadline: tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms),
+        }
+    }
+}
+
+impl HttpClient for Until<'_> {
+    fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        #[cfg(not(target_family = "wasm"))]
+        let request = {
+            let left = self
+                .deadline
+                .saturating_duration_since(tokio::time::Instant::now());
+            let left = u64::try_from(left.as_millis()).unwrap_or(u64::MAX);
+            if left == 0 {
+                return Box::pin(std::future::ready(Err(PortError::Io(
+                    "the look ran out of time".into(),
+                ))));
+            }
+            let limit = request.timeout_ms.map_or(left, |t| t.min(left));
+            request.timeout_ms(limit)
+        };
+        self.http.send(request)
+    }
+}
 
 /// GETs `url` as JSON through `http`, mapping failures as [`list_models`] does. No note
 /// text is ever sent; `api_key` is the optional key of a server the person named.
@@ -529,7 +624,8 @@ async fn send_json(http: &dyn HttpClient, request: HttpRequest) -> Result<Value,
 /// Asks Ollama what each listed model can do (`POST /api/show`, answered
 /// from the manifest without loading the model): a `capabilities` list
 /// holding `"completion"` chats; a non-empty list without it does not.
-/// Any failure leaves the model unknown. One short call per model.
+/// Any failure leaves the model unknown. One short call per model, a few at
+/// a time.
 async fn enrich_ollama_caps(
     http: &dyn HttpClient,
     bare: &str,
@@ -537,21 +633,30 @@ async fn enrich_ollama_caps(
     api_key: Option<&str>,
     timeout_ms: u64,
 ) {
-    for m in models.iter_mut() {
-        if m.chat.is_some() {
-            continue;
-        }
-        let body = serde_json::json!({ "model": m.id }).to_string();
-        if let Ok(v) = post_json(
-            http,
-            &format!("{bare}/api/show"),
-            api_key,
-            timeout_ms,
-            body.as_bytes(),
-        )
-        .await
-            && let Some(caps) = v.get("capabilities").and_then(Value::as_array)
+    let url = format!("{bare}/api/show");
+    let url = url.as_str();
+    let asks = models
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.chat.is_none())
+        .map(|(i, m)| {
+            let body = serde_json::json!({ "model": m.id }).to_string();
+            async move {
+                let v = post_json(http, url, api_key, timeout_ms, body.as_bytes()).await;
+                (i, v.ok())
+            }
+        });
+    let answers: Vec<_> = futures::stream::iter(asks.collect::<Vec<_>>())
+        .buffer_unordered(PARALLEL_DETAILS)
+        .collect()
+        .await;
+    for (i, v) in answers {
+        if let Some(caps) = v
+            .as_ref()
+            .and_then(|v| v.get("capabilities"))
+            .and_then(Value::as_array)
             && !caps.is_empty()
+            && let Some(m) = models.get_mut(i)
         {
             m.chat = Some(caps.iter().any(|c| c.as_str() == Some("completion")));
         }
@@ -577,7 +682,6 @@ fn tags_infos(value: &Value) -> Vec<LocalModelInfo> {
                     .get("context_length")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
-                max_context_length: None,
                 chat: None,
             })
         })
@@ -586,10 +690,9 @@ fn tags_infos(value: &Value) -> Vec<LocalModelInfo> {
 
 /// An OpenAI-compatible list (`{"data": [{"id": ..}]}`), keeping the window in use
 /// the reply happens to carry (`context_length`, or a vLLM card's
-/// `max_model_len`) and any maximum beside it (`max_context_length`).
-/// A card whose `architecture.output_modalities` is present says whether
-/// it can chat: `"text"` among the outputs chats; anything else (audio- or
-/// decision-only) does not. Absent architecture says nothing (unknown).
+/// `max_model_len`). A card whose `architecture.output_modalities` has no
+/// `"text"` cannot chat; one with text may or may not (a reranker's has it too),
+/// so only its `type` says.
 fn data_infos(value: &Value) -> Vec<LocalModelInfo> {
     let Some(items) = value.get("data").and_then(Value::as_array) else {
         return Vec::new();
@@ -598,8 +701,9 @@ fn data_infos(value: &Value) -> Vec<LocalModelInfo> {
         if let Some(mods) = m
             .pointer("/architecture/output_modalities")
             .and_then(Value::as_array)
+            && !mods.iter().any(|x| x.as_str() == Some("text"))
         {
-            return Some(mods.iter().any(|x| x.as_str() == Some("text")));
+            return Some(false);
         }
         match m.get("type").and_then(Value::as_str) {
             Some("llm" | "vlm") => Some(true),
@@ -623,19 +727,15 @@ fn data_infos(value: &Value) -> Vec<LocalModelInfo> {
                     .or_else(|| m.get("max_model_len"))
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
-                max_context_length: m
-                    .get("max_context_length")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok()),
                 chat: chat_of(m),
             })
         })
         .collect()
 }
 
-/// LM Studio's newer REST list (`GET /api/v1/models`): per model `key`,
-/// `max_context_length`, and `loaded_instances`[] whose first `config.context_length`
-/// is the window that instance loaded with (empty list when not loaded).
+/// LM Studio's newer REST list (`GET /api/v1/models`): per model `key` and
+/// `loaded_instances`[] whose first `config.context_length` is the window that
+/// instance loaded with (empty list when not loaded).
 fn lm_v1_infos(value: &Value) -> Vec<LocalModelInfo> {
     let Some(items) = value.get("models").and_then(Value::as_array) else {
         return Vec::new();
@@ -660,10 +760,6 @@ fn lm_v1_infos(value: &Value) -> Vec<LocalModelInfo> {
                 id: m.get("key").and_then(Value::as_str)?.to_owned(),
                 size_bytes: m.get("size_bytes").and_then(Value::as_u64),
                 context_length: window(m),
-                max_context_length: m
-                    .get("max_context_length")
-                    .and_then(Value::as_u64)
-                    .and_then(|n| u32::try_from(n).ok()),
                 chat: chat_of(m),
             })
         })
@@ -734,17 +830,51 @@ async fn enrich_llama_props(
         models[0].context_length = Some(n);
         return;
     }
-    for m in models.iter_mut().take(8) {
-        if m.context_length.is_some() {
-            continue;
-        }
-        let url = format!("{bare}/props?model={}&autoload=false", url_encode(&m.id));
-        if let Ok(v) = get_json(http, &url, api_key, timeout_ms).await
-            && let Some(n) = props_n_ctx(&v)
+    let asks = models
+        .iter()
+        .take(PARALLEL_DETAILS)
+        .enumerate()
+        .filter(|(_, m)| m.context_length.is_none())
+        .map(|(i, m)| {
+            let url = format!("{bare}/props?model={}&autoload=false", url_encode(&m.id));
+            async move { (i, get_json(http, &url, api_key, timeout_ms).await.ok()) }
+        });
+    let answers = futures::future::join_all(asks.collect::<Vec<_>>()).await;
+    for (i, v) in answers {
+        if let Some(n) = v.as_ref().and_then(props_n_ctx)
+            && let Some(m) = models.get_mut(i)
         {
             m.context_length = Some(n);
         }
     }
+}
+
+/// Whether a list reply is the `OpenAI` shape (`"object": "list"` of `"model"` cards),
+/// which tells a model server from whatever else may hold a busy port.
+fn is_model_list(value: &Value) -> bool {
+    value.get("object").and_then(Value::as_str) == Some("list")
+        && value
+            .get("data")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .all(|m| m.get("object").and_then(Value::as_str) == Some("model"))
+            })
+}
+
+/// The app a list's cards name in `owned_by`, for the apps that sign them.
+fn signed_by(value: &Value) -> Option<LocalServerKind> {
+    let items = value.get("data").and_then(Value::as_array)?;
+    items
+        .iter()
+        .find_map(|m| match m.get("owned_by").and_then(Value::as_str)? {
+            "llamacpp" => Some(LocalServerKind::LlamaCpp),
+            "vllm" => Some(LocalServerKind::Vllm),
+            "koboldcpp" => Some(LocalServerKind::KoboldCpp),
+            "humanity" => Some(LocalServerKind::Gpt4All),
+            _ => None,
+        })
 }
 
 /// Probes one loopback `root` as the server kind `hint` says. Ollama answers natively
@@ -754,9 +884,12 @@ async fn enrich_llama_props(
 /// answering with the native tags shape is Ollama on another port and
 /// reports as [`LocalServerKind::Ollama`] (so it gets the native wire,
 /// the only one that sizes its context); anything else answering the
-/// OpenAI shape reports as [`LocalServerKind::Custom`]. An
-/// answered-but-empty model list is a found server with no models,
-/// never an error.
+/// OpenAI shape is named from its cards, or is [`LocalServerKind::Custom`].
+/// Every other hint accepts only an `OpenAI` model list (or llama.cpp's own
+/// signs), so something else on the port is left alone. An answered-but-empty
+/// model list is a found server with no models, never an error.
+///
+/// `timeout_ms` is the limit for the whole look, not for each request.
 ///
 /// # Errors
 /// As [`list_models`], from the last shape tried.
@@ -771,6 +904,8 @@ pub async fn probe_local_server(
     api_key: Option<&str>,
     timeout_ms: u64,
 ) -> Result<DiscoveredLocalServer, LlmError> {
+    let look = Until::new(http, timeout_ms);
+    let http: &dyn HttpClient = &look;
     let root = root.trim().trim_end_matches('/').to_owned();
     let bare = root.strip_suffix("/v1").unwrap_or(root.as_str()).to_owned();
     let found = |kind, models: Vec<LocalModelInfo>| DiscoveredLocalServer {
@@ -810,9 +945,6 @@ pub async fn probe_local_server(
                         if m.context_length.is_none() {
                             m.context_length = extra.context_length;
                         }
-                        if m.max_context_length.is_none() {
-                            m.max_context_length = extra.max_context_length;
-                        }
                         if m.size_bytes.is_none() {
                             m.size_bytes = extra.size_bytes;
                         }
@@ -828,9 +960,6 @@ pub async fn probe_local_server(
             {
                 for extra in data_infos(&rest) {
                     if let Some(m) = models.iter_mut().find(|m| m.id == extra.id) {
-                        if m.max_context_length.is_none() {
-                            m.max_context_length = extra.max_context_length;
-                        }
                         if m.size_bytes.is_none() {
                             m.size_bytes = extra.size_bytes;
                         }
@@ -842,44 +971,10 @@ pub async fn probe_local_server(
             }
             Ok(found(LocalServerKind::LmStudio, models))
         }
-        LocalServerKind::LlamaCpp => {
-            // Identified as llama.cpp only: its model cards carry
-            // `owned_by: "llamacpp"` (quoted in the research doc), or its
-            // `/props` answers with `default_generation_settings`. A
-            // different server on this port (8080 is busy land) is left
-            // alone: the probe simply fails.
-            let v = get_json(http, &format!("{bare}/v1/models"), None, timeout_ms).await?;
-            let identified = v
-                .get("data")
-                .and_then(Value::as_array)
-                .is_some_and(|items| {
-                    items
-                        .iter()
-                        .any(|m| m.get("owned_by").and_then(Value::as_str) == Some("llamacpp"))
-                });
-            let mut models = data_infos(&v);
-            if identified {
-                enrich_llama_props(http, &bare, &mut models, None, timeout_ms).await;
-                return Ok(found(LocalServerKind::LlamaCpp, models));
-            }
-            if let Ok(props) = get_json(
-                http,
-                &format!("{bare}/props?autoload=false"),
-                None,
-                timeout_ms,
-            )
-            .await
-                && props.get("default_generation_settings").is_some()
-            {
-                if let Some(n) = props_n_ctx(&props)
-                    && models.len() == 1
-                {
-                    models[0].context_length = Some(n);
-                }
-                return Ok(found(LocalServerKind::LlamaCpp, models));
-            }
-            Err(LlmError::Unsupported("not a llama.cpp server".into()))
-        }
+        LocalServerKind::LlamaCpp
+        | LocalServerKind::Vllm
+        | LocalServerKind::KoboldCpp
+        | LocalServerKind::Gpt4All => listed(http, &root, hint, timeout_ms).await,
         LocalServerKind::Custom => {
             // Candidate roots in order: as typed, with a trailing `/v1`
             // removed (the typed root may carry it), then `/engines/v1`
@@ -897,13 +992,22 @@ pub async fn probe_local_server(
                 {
                     let mut models = tags_infos(&v);
                     enrich_ollama_caps(http, b, &mut models, api_key, timeout_ms).await;
-                    return Ok(found(LocalServerKind::Ollama, models));
+                    return Ok(DiscoveredLocalServer {
+                        kind: LocalServerKind::Ollama,
+                        root: b.clone(),
+                        models,
+                    });
                 }
             }
-            let engines = format!("{bare}/engines/v1");
-            if !bases.contains(&engines) {
-                bases.push(engines);
-            }
+            bases.push(format!("{bare}/engines/v1"));
+            // `x` and `x/v1` name the same list: ask each list once.
+            let mut asked = Vec::new();
+            bases.retain(|b| {
+                let url = models_url(b);
+                let new = !asked.contains(&url);
+                asked.push(url);
+                new
+            });
             let mut last_err: Option<LlmError> = None;
             for b in &bases {
                 match get_json(http, &models_url(b), api_key, timeout_ms).await {
@@ -913,7 +1017,7 @@ pub async fn probe_local_server(
                         // `/props`; asking never loads a model.
                         enrich_llama_props(http, &bare, &mut models, api_key, timeout_ms).await;
                         return Ok(DiscoveredLocalServer {
-                            kind: LocalServerKind::Custom,
+                            kind: signed_by(&v).unwrap_or(LocalServerKind::Custom),
                             root: b.clone(),
                             models,
                         });
@@ -924,6 +1028,47 @@ pub async fn probe_local_server(
             Err(last_err.unwrap_or_else(|| LlmError::Network("no address tried".into())))
         }
     }
+}
+
+/// The look at a default port for a server that only speaks the `OpenAI` API: no key,
+/// and only a model list or llama.cpp's own signs count.
+async fn listed(
+    http: &dyn HttpClient,
+    root: &str,
+    hint: LocalServerKind,
+    timeout_ms: u64,
+) -> Result<DiscoveredLocalServer, LlmError> {
+    let bare = root.strip_suffix("/v1").unwrap_or(root);
+    let v = get_json(http, &models_url(root), None, timeout_ms).await?;
+    let mut models = data_infos(&v);
+    let found = |kind, models| DiscoveredLocalServer {
+        kind,
+        root: root.to_owned(),
+        models,
+    };
+    let signed = signed_by(&v);
+    if signed == Some(LocalServerKind::LlamaCpp) {
+        enrich_llama_props(http, bare, &mut models, None, timeout_ms).await;
+        return Ok(found(LocalServerKind::LlamaCpp, models));
+    }
+    // An unsigned list on a llama.cpp port may still be llama.cpp.
+    if signed.is_none() && hint == LocalServerKind::LlamaCpp {
+        let url = format!("{bare}/props?autoload=false");
+        if let Ok(props) = get_json(http, &url, None, timeout_ms).await
+            && props.get("default_generation_settings").is_some()
+        {
+            if let Some(n) = props_n_ctx(&props)
+                && let [only] = models.as_mut_slice()
+            {
+                only.context_length = Some(n);
+            }
+            return Ok(found(LocalServerKind::LlamaCpp, models));
+        }
+    }
+    if is_model_list(&v) {
+        return Ok(found(signed.unwrap_or(LocalServerKind::Custom), models));
+    }
+    Err(LlmError::Unsupported("not a model server".into()))
 }
 
 /// The models at a loopback root whose server kind is already known (the settings
@@ -943,43 +1088,31 @@ pub async fn list_local_models(
         .models)
 }
 
-/// Probes every `(root, kind)` at once with one short limit each and
-/// returns every server that answered, in the roots' order: no key, no
-/// note text, no model loaded (llama.cpp identification never autoloads).
-/// The roots are the caller's to choose — production passes the
-/// well-known ports ([`OLLAMA_ROOT`], [`LMSTUDIO_ROOT`], [`LLAMACPP_ROOT`],
-/// [`LLAMACPP_8080_ROOT`]); tests inject fake roots on free ports.
+/// Looks at every `(root, kind)` at once, all under one limit of `timeout_ms`, and returns
+/// every server that answered, in the roots' order: no key, no note text, no model loaded
+/// (llama.cpp identification never autoloads). The roots are the caller's to choose: the
+/// app passes [`LOCAL_ROOTS`], tests pass fake servers on free ports. A root hinted
+/// [`LocalServerKind::Custom`] is held to the same rule as the other default ports: only
+/// a model list counts.
 pub async fn discover_local_servers(
     http: &dyn HttpClient,
     roots: &[(String, LocalServerKind)],
     timeout_ms: u64,
 ) -> Vec<DiscoveredLocalServer> {
-    let probes = roots
-        .iter()
-        .map(|(root, kind)| probe_local_server(http, root, *kind, None, timeout_ms));
+    let probes = roots.iter().map(|(root, kind)| async move {
+        let root = root.trim_end_matches('/');
+        match kind {
+            LocalServerKind::Ollama | LocalServerKind::LmStudio => {
+                probe_local_server(http, root, *kind, None, timeout_ms).await
+            }
+            _ => listed(&Until::new(http, timeout_ms), root, *kind, timeout_ms).await,
+        }
+    });
     futures::future::join_all(probes)
         .await
         .into_iter()
         .filter_map(Result::ok)
         .collect()
-}
-
-/// Looks for a server on this computer at the two well-known loopback roots, Ollama
-/// first: one short probe each, no key, no note text. `None` when neither answers;
-/// a server with no models installed still answers and comes back with an empty list.
-pub async fn discover_local_server(
-    http: &dyn HttpClient,
-    timeout_ms: u64,
-) -> Option<DiscoveredLocalServer> {
-    for (root, kind) in [
-        (OLLAMA_ROOT, LocalServerKind::Ollama),
-        (LMSTUDIO_ROOT, LocalServerKind::LmStudio),
-    ] {
-        if let Ok(found) = probe_local_server(http, root, kind, None, timeout_ms).await {
-            return Some(found);
-        }
-    }
-    None
 }
 
 /// Google's list: `{"models": [{"name": "models/<id>", ...}]}` (chat models only).
@@ -1434,14 +1567,12 @@ mod tests {
                     id: "llama3.1:8b".into(),
                     size_bytes: Some(4_661_222_400),
                     context_length: None,
-                    max_context_length: None,
                     chat: None,
                 },
                 LocalModelInfo {
                     id: "qwen2.5:7b".into(),
                     size_bytes: Some(4_683_074_250),
                     context_length: None,
-                    max_context_length: None,
                     chat: None,
                 },
             ]
@@ -1465,8 +1596,8 @@ mod tests {
     #[test]
     fn lmstudio_probe_merges_the_loaded_window_not_the_maximum() {
         // The v1 REST list comes first (first match wins): the loaded
-        // instance's window (8192) is the window in use; the maximum
-        // (32768) is kept only as the maximum.
+        // instance's window (8192) is the window in use, never the maximum
+        // (32768) beside it.
         let http = Router::new(vec![
             (
                 "/api/v1/models",
@@ -1491,13 +1622,7 @@ mod tests {
         assert_eq!(found.kind, LocalServerKind::LmStudio);
         assert_eq!(found.models.len(), 2);
         assert_eq!(found.models[0].context_length, Some(8_192), "loaded window");
-        assert_eq!(
-            found.models[0].max_context_length,
-            Some(32_768),
-            "maximum kept apart"
-        );
         assert_eq!(found.models[1].context_length, None);
-        assert_eq!(found.models[1].max_context_length, None);
     }
 
     #[test]
@@ -1524,7 +1649,25 @@ mod tests {
             found.models[0].context_length, None,
             "maximum is not the window"
         );
-        assert_eq!(found.models[0].max_context_length, Some(32_768));
+    }
+
+    /// H2: text among the outputs is not proof of chat (a reranker has it too); no
+    /// text output is proof of none.
+    #[test]
+    fn only_what_the_server_says_decides_whether_a_model_chats() {
+        let cards = serde_json::json!({"data": [
+            {"id": "plain", "architecture": {"output_modalities": ["text"]}},
+            {"id": "ranker", "type": "reranker", "architecture": {"output_modalities": ["text"]}},
+            {"id": "vectors", "architecture": {"output_modalities": ["embeddings"]}},
+            {"id": "chat", "type": "llm"},
+        ]});
+        let models = data_infos(&cards);
+        let said: Vec<Option<bool>> = models.iter().map(|m| m.chat).collect();
+        assert_eq!(said, [None, Some(false), Some(false), Some(true)]);
+        let mut offered = models;
+        retain_chat_models(&mut offered);
+        let ids: Vec<&str> = offered.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["plain", "chat"]);
     }
 
     #[test]
@@ -1553,14 +1696,24 @@ mod tests {
     }
 
     #[test]
-    fn discovery_finds_nothing_when_neither_port_answers() {
+    fn discovery_asks_every_default_port_and_finds_nothing_there() {
         let http = Router::new(vec![]);
-        assert!(futures::executor::block_on(discover_local_server(&http, 200)).is_none());
+        let roots: Vec<(String, LocalServerKind)> = LOCAL_ROOTS
+            .iter()
+            .map(|(root, kind)| ((*root).to_owned(), *kind))
+            .collect();
+        let found = futures::executor::block_on(discover_local_servers(&http, &roots, 200));
+        assert_eq!(found, Vec::new());
         let seen = http.seen.lock().expect("lock");
-        assert!(
-            seen.iter().any(|u| u.contains("11434")) && seen.iter().any(|u| u.contains("1234")),
-            "{seen:?}"
-        );
+        for port in [
+            "11434", "1234", "9931", "8080", "8000", "5001", "5000", "4891", "12434",
+        ] {
+            assert!(
+                seen.iter()
+                    .any(|u| u.contains(&format!("127.0.0.1:{port}/"))),
+                "{port} was not asked: {seen:?}"
+            );
+        }
     }
 
     #[test]

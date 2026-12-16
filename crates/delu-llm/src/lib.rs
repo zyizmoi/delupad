@@ -59,9 +59,9 @@ pub use fetch_http::FetchHttp;
 pub use http_port::NativeHttp;
 pub use models::{
     DiscoveredLocalServer, KeyCheckError, LLAMACPP_8080_ROOT, LLAMACPP_ROOT, LMSTUDIO_ROOT,
-    LocalModelInfo, LocalServerKind, OLLAMA_ROOT, chat_model_ids, check_key, discover_local_server,
-    discover_local_servers, list_local_models, list_models, list_opencode_go_models,
-    probe_local_server,
+    LOCAL_ROOTS, LocalModelInfo, LocalServerKind, OLLAMA_ROOT, check_key, discover_local_servers,
+    list_local_models, list_models, list_opencode_go_models, probe_local_server,
+    retain_chat_models,
 };
 
 /// Per-call timeout for a cloud provider. (Not applied on wasm: tokio has no timer in the

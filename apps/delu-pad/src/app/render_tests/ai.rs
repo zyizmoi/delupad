@@ -1018,7 +1018,6 @@ fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
                     id: "fake-model-0:latest".to_owned(),
                     size_bytes: None,
                     context_length: None,
-                    max_context_length: None,
                     chat: None,
                 }],
             }),
@@ -7486,7 +7485,6 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
         id: id.to_owned(),
         size_bytes: size,
         context_length: None,
-        max_context_length: None,
         chat: None,
     };
     let states: Vec<(
@@ -7644,7 +7642,6 @@ fn first_open_local_states(cx: &mut TestAppContext) {
             id: "some-model".into(),
             size_bytes: None,
             context_length: None,
-            max_context_length: None,
             chat: None,
         }],
     };
@@ -7731,7 +7728,6 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
                     id: "some-model".into(),
                     size_bytes: None,
                     context_length: None,
-                    max_context_length: None,
                     chat: None,
                 }],
             }),
@@ -7758,5 +7754,218 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("reader-local-retry").is_some(),
         "stopped later: Try again draws"
+    );
+}
+
+// ---------------------------------------------------- servers on this computer
+
+/// Fake servers by port: each answer is picked by port, path ending and a word of the
+/// request body; a port that is not listed refuses the connection.
+struct Ports(Vec<(u16, &'static str, &'static str, &'static str)>);
+
+impl delu_ports::HttpClient for Ports {
+    fn send(
+        &self,
+        request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        let on = |port: u16| request.url.contains(&format!(":{port}/"));
+        let body = String::from_utf8_lossy(&request.body).into_owned();
+        let answer = self.0.iter().find(|(port, path, word, _)| {
+            on(*port) && request.url.ends_with(path) && body.contains(word)
+        });
+        let reply = match answer {
+            Some((.., json)) => Ok(delu_ports::HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: json.as_bytes().to_vec(),
+            }),
+            None if self.0.iter().any(|(port, ..)| on(*port)) => Ok(delu_ports::HttpResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: b"{}".to_vec(),
+            }),
+            None => Err(delu_ports::PortError::Io("connection refused".into())),
+        };
+        Box::pin(std::future::ready(reply))
+    }
+}
+
+const OLLAMA_TAGS: &str = r#"{"models":[{"name":"qwen3:4b","size":2500000000}]}"#;
+const CHATS: &str = r#"{"capabilities":["completion"]}"#;
+const LLAMA_LIST: &str =
+    r#"{"object":"list","data":[{"id":"m.gguf","object":"model","owned_by":"llamacpp"}]}"#;
+
+/// Settings open on the Delu AI page with "On this computer" in use, nothing chosen yet,
+/// and `ports` as this computer.
+fn open_local_page(
+    cx: &mut TestAppContext,
+    ports: Ports,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nEveryone always agrees about parking.\n");
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::OnThisComputer,
+            cx,
+        );
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(ports);
+    cx.update(|_, app| crate::delu_settings::set_local_http_for_test(app, Some(http)));
+    look(cx, &ws);
+    (ws, cx)
+}
+
+fn look(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    settle(cx);
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    settle(cx);
+    draw(cx, ws, (1360., 900.));
+}
+
+fn saved_server() -> (crate::delu_settings::LocalKind, String, String) {
+    let prefs = crate::settings::prefs().reader;
+    (
+        prefs.local_kind,
+        prefs.local_address.clone(),
+        prefs
+            .remembered_model(crate::delu_settings::Provider::OnThisComputer)
+            .to_owned(),
+    )
+}
+
+/// H1: with two servers running both are listed, and the chosen one keeps its address:
+/// saved, named, sent to, and not swapped back by the next look.
+#[gpui::test]
+fn two_local_servers_are_listed_and_the_chosen_one_is_kept(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalKind;
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![
+            (11434, "/api/tags", "", OLLAMA_TAGS),
+            (11434, "/api/show", "", CHATS),
+            (9931, "/v1/models", "", LLAMA_LIST),
+        ]),
+    );
+    assert_eq!(
+        saved_server(),
+        (LocalKind::Ollama, String::new(), "qwen3:4b".to_owned())
+    );
+    crate::app::render_tests::getting_started::click(cx, "reader-local-server-1");
+    look(cx, &ws);
+    let address = "http://127.0.0.1:9931/v1".to_owned();
+    assert_eq!(
+        saved_server(),
+        (LocalKind::Custom, address.clone(), "m.gguf".to_owned())
+    );
+    let prefs = crate::settings::prefs().reader;
+    assert_eq!(
+        crate::delu_settings::sentence_provider_name(prefs.provider, &prefs, None),
+        "llama.cpp"
+    );
+    let sent_to = cx.update(|_, app| crate::delu_settings::reader_choice(app).local_kind);
+    assert_eq!(
+        sent_to,
+        Some(delu_ai::ProviderKind::OpenAiCompatible { base_url: address })
+    );
+}
+
+/// H1: a saved server that stops answering is never swapped for another one.
+#[gpui::test]
+fn a_silent_saved_server_is_not_replaced_behind_the_persons_back(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalKind;
+    let (ws, cx) = open_local_page(cx, Ports(vec![(1234, "/v1/models", "", LLAMA_LIST)]));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.local_kind = LocalKind::Ollama;
+                p.reader.local_address.clear();
+            },
+            cx,
+        );
+    });
+    look(cx, &ws);
+    assert_eq!(saved_server().0, LocalKind::Ollama);
+    assert!(
+        cx.debug_bounds("reader-local-server-0").is_some(),
+        "the server that does answer is offered"
+    );
+}
+
+/// H1: an Ollama typed at another port stays Ollama there: its own wire, at its address.
+#[gpui::test]
+fn a_typed_ollama_address_stays_ollama_at_that_address(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalKind;
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![
+            (11999, "/api/tags", "", OLLAMA_TAGS),
+            (11999, "/api/show", "", CHATS),
+        ]),
+    );
+    cx.update(|_, app| crate::delu_settings::type_local_address(app, "127.0.0.1:11999"));
+    ws.update(cx, |w, cx| w.reader_use_local_address(cx));
+    settle(cx);
+    let address = "http://127.0.0.1:11999".to_owned();
+    assert_eq!(
+        saved_server(),
+        (LocalKind::Ollama, address.clone(), "qwen3:4b".to_owned())
+    );
+    let choice = cx.update(|_, app| crate::delu_settings::reader_choice(app));
+    assert_eq!(choice.local_kind, Some(delu_ai::ProviderKind::Ollama));
+    let target = crate::delu_reader::provider::target(&choice)
+        .expect("runs")
+        .expect("connected");
+    assert_eq!(target.auth.base_url, Some(address));
+}
+
+/// H2: a model that cannot chat is neither offered nor picked, however early it is
+/// listed; a saved pick that is gone is said to be gone.
+#[gpui::test]
+fn only_models_that_can_chat_are_offered_or_picked(cx: &mut TestAppContext) {
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![
+            (
+                11434,
+                "/api/tags",
+                "",
+                r#"{"models":[{"name":"nomic-embed-text"},{"name":"qwen3:4b"}]}"#,
+            ),
+            (
+                11434,
+                "/api/show",
+                "nomic",
+                r#"{"capabilities":["embedding"]}"#,
+            ),
+            (11434, "/api/show", "qwen3", CHATS),
+        ]),
+    );
+    let offered = cx.update(|_, app| crate::delu_settings::effective_local_models(app));
+    assert_eq!(offered, ["qwen3:4b"]);
+    assert_eq!(saved_server().2, "qwen3:4b");
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.set_model_for(
+                    crate::delu_settings::Provider::OnThisComputer,
+                    "nomic-embed-text",
+                );
+            },
+            cx,
+        );
+    });
+    look(cx, &ws);
+    assert_eq!(
+        saved_server().2,
+        "nomic-embed-text",
+        "a saved pick is never replaced"
+    );
+    let prefs = crate::settings::prefs().reader;
+    assert!(
+        crate::delu_settings::missing_saved_model(&prefs.model, Some(&offered))
+            .is_some_and(|line| line.contains("nomic-embed-text isn't on this computer"))
     );
 }
