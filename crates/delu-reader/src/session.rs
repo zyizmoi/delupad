@@ -320,6 +320,12 @@ pub struct ReaderSession<L> {
     /// unknown: local runs then go ahead unchecked. Only local runs consult it.
     local_context_cap: Option<u32>,
     settings: ReaderSettings,
+    /// A non-reversible fingerprint of the key or sign-in in use (never
+    /// the key): part of what a stop is matched against.
+    key: String,
+    /// What a call would use now (provider, model, key fingerprint),
+    /// pushed into every open note's engine so its gate can match stops.
+    subject: delu_ai::StopSubject,
     feedback: Feedback,
     notes: BTreeMap<VaultPath, NoteState>,
     meta: BTreeMap<AnnotationId, AnnotationMeta>,
@@ -349,6 +355,11 @@ impl<L> std::fmt::Debug for ReaderSession<L> {
 impl<L: LlmClient> ReaderSession<L> {
     /// A session with no open notes and an empty feedback ledger.
     pub fn new(llm: SharedLlm<L>, model: ModelRef, settings: ReaderSettings) -> Self {
+        let subject = delu_ai::StopSubject {
+            provider: Some(model.provider.clone()),
+            model: model.model.clone(),
+            key: String::new(),
+        };
         Self {
             llm,
             model,
@@ -357,6 +368,8 @@ impl<L: LlmClient> ReaderSession<L> {
             gate: None,
             local_context_cap: None,
             settings,
+            key: String::new(),
+            subject,
             feedback: Feedback::default(),
             notes: BTreeMap::new(),
             meta: BTreeMap::new(),
@@ -474,11 +487,121 @@ impl<L: LlmClient> ReaderSession<L> {
     pub fn set_llm(&mut self, llm: SharedLlm<L>, model: ModelRef) {
         self.llm = llm;
         self.model = model;
+        self.sync_engines();
+    }
+
+    /// Sets the non-reversible fingerprint of the key or sign-in in use
+    /// (never the key). A changed fingerprint ends the stops raised under
+    /// the old one by itself.
+    pub fn set_key_stamp(&mut self, key: String) {
+        if self.key != key {
+            self.key = key;
+            self.sync_engines();
+        }
+    }
+
+    /// What a call for `task` would use now: the effective model of the
+    /// choice (tiers included) and the credential fingerprint.
+    fn subject_for(&self, task: AiTask) -> delu_ai::StopSubject {
+        let (model, _) = self.model_for(task);
+        delu_ai::StopSubject {
+            provider: Some(model.provider),
+            model: model.model,
+            key: self.key.clone(),
+        }
+    }
+
+    /// Pushes the current subject and stops into every open note's engine,
+    /// so each gate matches against what a call would use now: nothing has
+    /// to be lowered when the choice changes.
+    fn sync_engines(&mut self) {
+        self.subject = self.subject_for(AiTask::Critique);
+        let subject = &self.subject;
+        let stops = &self.settings.stops;
+        for st in self.notes.values_mut() {
+            st.engine.set_subject(subject);
+            st.engine.set_stops(stops);
+        }
+    }
+
+    /// Holds a stop the clock pushed further off than its own length to one
+    /// length from `now`: done here, where the clock is, so a clock set back
+    /// cannot stretch a wait (the engines get the repaired list in
+    /// [`Self::sync_engines`]).
+    fn repair_stops(&mut self, now: u64) {
+        for s in &mut self.settings.stops {
+            s.repair(now);
+        }
+    }
+
+    /// Drops every stop that is no longer true for a successful call on
+    /// `model` with the key in use: the key and model just worked.
+    fn clear_stops_for(&mut self, model: &ModelRef, now: u64) {
+        let subject = delu_ai::StopSubject {
+            provider: Some(model.provider.clone()),
+            model: model.model.clone(),
+            key: self.key.clone(),
+        };
+        self.settings.stops.retain(|s| !s.holds(now, &subject));
+        let stops = &self.settings.stops;
+        for st in self.notes.values_mut() {
+            st.engine.set_stops(stops);
+        }
     }
 
     /// Whether later runs use the built-in key (see the field).
     pub fn set_builtin_key(&mut self, builtin_key: bool) {
         self.builtin_key = builtin_key;
+    }
+
+    /// The provider's own answer to "which models do I offer", for what the
+    /// next call would use: a model-gone stop for a model it names again is
+    /// no longer true (the provider offers it again), so it ends here.
+    /// `models` empty is no answer and ends nothing. Returns whether one
+    /// ended (the host then saves the shorter list).
+    pub fn set_listed_models(
+        &mut self,
+        provider: &delu_ai::ProviderKind,
+        models: &[String],
+    ) -> bool {
+        if models.is_empty() {
+            return false;
+        }
+        let before = self.settings.stops.len();
+        self.settings.stops.retain(|s| {
+            !(s.reason.is_model()
+                && &s.provider == provider
+                && models.iter().any(|m| m == &s.model))
+        });
+        let ended = self.settings.stops.len() != before;
+        if ended {
+            let stops = &self.settings.stops;
+            for st in self.notes.values_mut() {
+                st.engine.set_stops(stops);
+            }
+        }
+        ended
+    }
+
+    /// The person pressed Check me on what the next call would use: a
+    /// model-gone stop for exactly that provider and model no longer
+    /// refuses it, since they asked for it again by name. A model that is
+    /// still gone fails again and raises a fresh stop.
+    fn end_gone_stop_for_press(&mut self, task: AiTask) {
+        let subject = self.subject_for(task);
+        let Some(provider) = subject.provider else {
+            return;
+        };
+        let before = self.settings.stops.len();
+        self.settings.stops.retain(|s| {
+            !(s.reason.is_model() && s.provider == provider && s.model == subject.model)
+        });
+        if self.settings.stops.len() != before {
+            let stops = &self.settings.stops;
+            for st in self.notes.values_mut() {
+                st.engine.set_stops(stops);
+            }
+        }
     }
 
     /// The model every run asks.
@@ -576,6 +699,25 @@ impl<L: LlmClient> ReaderSession<L> {
         &self.settings
     }
 
+    /// Every note the session holds open (the host saves what each still
+    /// owes after a look).
+    pub fn open_paths(&self) -> Vec<VaultPath> {
+        self.notes.keys().cloned().collect()
+    }
+
+    /// What the next automatic call would use, for matching stops: the
+    /// effective critique model and the credential fingerprint (never the
+    /// key).
+    pub fn stop_subject(&self) -> delu_ai::StopSubject {
+        self.subject_for(AiTask::Critique)
+    }
+
+    /// The stop that holds for what the next automatic call would use now.
+    pub fn active_stop(&self, now: u64) -> Option<&delu_ai::Stop> {
+        let subject = self.stop_subject();
+        self.settings.stops.iter().find(|s| s.holds(now, &subject))
+    }
+
     /// Changes the settings for every open note and every note opened later.
     pub fn set_settings(&mut self, settings: ReaderSettings) {
         for st in self.notes.values_mut() {
@@ -660,6 +802,7 @@ impl<L: LlmClient> ReaderSession<L> {
             return Ok(());
         }
         let mut engine = ReaderEngine::new(key.clone(), self.settings.clone());
+        engine.set_subject(&self.subject);
         if let Some(g) = &self.gate {
             engine.set_gate(Arc::clone(g));
         }
@@ -879,6 +1022,24 @@ impl<L: LlmClient> ReaderSession<L> {
         self.check_blocks(ws, path, &refs, now, windows)
     }
 
+    /// The refusal for a model the provider no longer offers: nothing is
+    /// sent to it, automatic or manual, until another model is picked. Read
+    /// from the stops that still hold for what `task` would use now, so
+    /// picking another model (or going back to a still-gone one) needs no
+    /// stored switch.
+    fn gone_refusal(&self, task: AiTask, now: u64) -> Option<ReaderError> {
+        let subject = self.subject_for(task);
+        let stop = self
+            .settings
+            .stops
+            .iter()
+            .find(|s| s.reason.is_model() && s.holds(now, &subject))?;
+        Some(ReaderError::from(delu_ai::LlmError::ModelGone {
+            model: stop.model.clone(),
+            provider: stop.provider.display_name().to_owned(),
+        }))
+    }
+
     fn check_blocks<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &Workspace<V, C, I>,
@@ -887,6 +1048,12 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         windows: &[ScopeWindow],
     ) -> Result<PendingRun, ReaderError> {
+        // Their own press is a probe: a gone stop for this exact model does
+        // not refuse it (the model may have come back).
+        self.end_gone_stop_for_press(AiTask::CheckMe);
+        if let Some(refused) = self.gone_refusal(AiTask::CheckMe, now) {
+            return Err(refused);
+        }
         self.open_note(ws, path)?;
         self.sync(ws, path, None, now)?;
         let doc = delu_md::parse(ws.text(path).unwrap_or_default());
@@ -1012,6 +1179,11 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Result<Option<PendingRun>, ReaderError> {
+        self.repair_stops(now);
+        self.sync_engines();
+        if self.gone_refusal(AiTask::Critique, now).is_some() {
+            return Ok(None);
+        }
         self.open_note(ws, path)?;
         self.sync(ws, path, None, now)?;
         // The library hourly cap counts on-save reads too.
@@ -1047,6 +1219,11 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Vec<PendingRun> {
+        self.repair_stops(now);
+        self.sync_engines();
+        if self.gone_refusal(AiTask::Critique, now).is_some() {
+            return Vec::new();
+        }
         // Local retrieval runs before the gate: a paragraph the decision model would skip still
         // asks for contradiction when an earlier note is strongly related (it cannot see them).
         // Once per text of a block; embeddings only, so no model call and no tokens.
@@ -1264,8 +1441,10 @@ impl<L: LlmClient> ReaderSession<L> {
     /// else the local tier minus what the person has really turned off.
     /// Only a kind with a switch can be off (`disabled_kinds` comes from
     /// the switches); the tier kinds without a switch (question, evidence
-    /// gap, ambiguity) are on whenever any switch is on, even though they
-    /// never appear in a cloud run's kinds.
+    /// gap, ambiguity) are on whenever any switch is on. Cloud runs carry
+    /// them in `enabled_kinds` the same way (the settings layer adds them
+    /// when any switch is on), so a cloud reply naming one is no longer
+    /// dropped for its kind.
     fn local_kinds(disabled: &[delu_ai::Kind], any_switch_on: bool) -> Vec<delu_ai::Kind> {
         if !any_switch_on {
             return Vec::new();
@@ -1424,7 +1603,10 @@ impl<L: LlmClient> ReaderSession<L> {
         if plan.manual {
             request.truncated_retry_ceiling = Some(delu_ai::CHECK_ME_TRUNCATED_CEILING);
         }
-        let no_kinds = plan.local_limit && plan.kinds.is_empty();
+        // Empty kinds refuse before anything is sent, for cloud and local
+        // alike (the engine refuses manual requests the same way; this
+        // covers any plan that reached prepare by another path).
+        let no_kinds = plan.kinds.is_empty();
         PendingRun {
             path: path.clone(),
             plan,
@@ -1583,6 +1765,7 @@ impl<L: LlmClient> ReaderSession<L> {
             st.streaming = None;
             return Ok(RunOutcome::TooLong);
         }
+        let call_ok = result.is_ok();
         let mut validate_drops: delu_ai::DropCounts = Vec::new();
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
             let (processed, counts) = delu_ai::try_process_response_counted(
@@ -1637,6 +1820,22 @@ impl<L: LlmClient> ReaderSession<L> {
                 }
                 st.engine.run_failed(run_id);
                 st.streaming = None;
+                // A failure that says something about what was asked raises
+                // a stop: it holds only while the same provider, model and key
+                // would be used, so changing any of them ends it by itself.
+                if let ReaderError::Llm(l) = &e
+                    && let Some(stop) =
+                        crate::error::stop_for_failure(l, &run.request.model, &self.key, now)
+                {
+                    self.settings.stops.retain(|s| {
+                        !(s.provider == stop.provider
+                            && s.model == stop.model
+                            && s.key == stop.key
+                            && s.reason == stop.reason)
+                    });
+                    self.settings.stops.push(stop.clone());
+                    st.engine.raise_stop(stop);
+                }
                 return Err(e);
             }
         };
@@ -1707,6 +1906,11 @@ impl<L: LlmClient> ReaderSession<L> {
             && let Some(st) = self.notes.get_mut(&path)
         {
             st.frontier = Some(candidate);
+        }
+        if call_ok {
+            // The provider answered for this model and key: whatever a stop
+            // said about the same pair is no longer true.
+            self.clear_stops_for(&run.request.model, now);
         }
         outcome
     }
@@ -2190,6 +2394,9 @@ impl<L: LlmClient> ReaderSession<L> {
         body: &str,
         now: u64,
     ) -> Result<PendingReply, ReaderError> {
+        if let Some(refused) = self.gone_refusal(AiTask::ArgueBack, now) {
+            return Err(refused);
+        }
         let (found, kind, fp, key) = self.find_ai(ws, path, id).await?;
         let user_reply = ws.reply(path, id, Author::User, body).await?;
         self.feedback
@@ -2284,6 +2491,11 @@ pub struct PendingReply {
 }
 
 impl PendingReply {
+    /// The annotation being answered.
+    pub fn annotation_id(&self) -> &AnnotationId {
+        &self.id
+    }
+
     /// The request, ready to send.
     pub fn request(&self) -> &delu_ai::CompletionRequest {
         &self.request
@@ -2302,7 +2514,7 @@ impl PendingReply {
 mod tests {
     use super::*;
     use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind};
-    use delu_ports::{FixedClock, MemoryVault, SeqUlidGen};
+    use delu_ports::{FixedClock, MemoryVault, SeqIdGen, SeqUlidGen};
 
     type Ws = Workspace<MemoryVault, FixedClock, SeqUlidGen>;
     type Session = ReaderSession<MockLlm>;
@@ -3031,6 +3243,384 @@ mod tests {
             );
         }
         assert_eq!(capture.seen.lock().expect("seen").len(), 0, "nothing sent");
+    }
+
+    /// A cloud press with every kind off is refused by the engine before
+    /// any plan exists: nothing is sent and the refusal is told, not lost.
+    #[test]
+    fn a_cloud_press_with_every_kind_off_sends_nothing() {
+        use delu_ai::{EngineError, ProviderKind};
+        let vault = MemoryVault::new();
+        vault.put("n.md", TWO_PARAS).unwrap();
+        let ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let capture = std::sync::Arc::new(CaptureLlm::default());
+        let settings = delu_ai::ReaderSettings {
+            enabled_kinds: Vec::new(),
+            ..delu_ai::ReaderSettings::default()
+        };
+        let mut session = ReaderSession::new(
+            std::sync::Arc::clone(&capture),
+            ModelRef {
+                provider: ProviderKind::Anthropic,
+                model: "mock".into(),
+            },
+            settings,
+        );
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        let refused = session.check_me(&ws, &path, &[BlockRef::Index(1)], 1_000);
+        assert!(
+            matches!(refused, Err(ReaderError::Engine(EngineError::NoKinds))),
+            "refused at the press, told plainly: {refused:?}"
+        );
+        assert_eq!(
+            capture.seen.lock().expect("seen").len(),
+            0,
+            "nothing sent, cloud or local"
+        );
+    }
+
+    /// A gone model holds every automatic read (three reopened sessions on
+    /// the carried settings included) while a press always probes it.
+    #[test]
+    fn a_gone_model_sends_nothing_again_until_another_is_picked() {
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "mock".into(),
+            provider: "OpenCode Go".into(),
+        };
+        let empty = Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.to_owned());
+        let (mut ws, mut session, path, llm) = setup_with(
+            MockLlm::with_results([Err(gone), empty.clone(), empty]),
+            ProviderKind::OpenCodeGo,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let refused = session.run(&mut ws, run, 2_000).await;
+            assert!(
+                matches!(
+                    refused,
+                    Err(ReaderError::Llm(delu_ai::LlmError::ModelGone { .. }))
+                ),
+                "the 410 read fails typed: {refused:?}"
+            );
+            assert_eq!(llm.calls(), 1);
+            // The gone stop holds automatic reads, never for good: it is a day at most.
+            assert!(
+                session.tick(&ws, 200_000, ENV).is_empty(),
+                "no automatic run"
+            );
+            assert_eq!(llm.calls(), 1, "nothing more sent");
+            // Three reopened sessions on the carried settings: still nothing.
+            let carried = session.settings().clone();
+            assert!(
+                carried
+                    .stops
+                    .iter()
+                    .any(|s| s.reason == delu_ai::StopReason::ModelGone && s.model == "mock"),
+                "the session learned the gone model: {:?}",
+                carried.stops
+            );
+            for _ in 0..3 {
+                let mut reopened = ReaderSession::new(
+                    Arc::clone(&llm),
+                    ModelRef {
+                        provider: ProviderKind::OpenCodeGo,
+                        model: "mock".into(),
+                    },
+                    carried.clone(),
+                );
+                reopened.open_note(&ws, &path).unwrap();
+                assert!(
+                    reopened.tick(&ws, 300_000, ENV).is_empty(),
+                    "reopen sends nothing"
+                );
+            }
+            assert_eq!(llm.calls(), 1, "three reopens sent nothing");
+            // Their own press is a probe: it is never refused for good, and a
+            // model that answers again clears the stop.
+            let mut reopened = ReaderSession::new(
+                Arc::clone(&llm),
+                ModelRef {
+                    provider: ProviderKind::OpenCodeGo,
+                    model: "mock".into(),
+                },
+                carried.clone(),
+            );
+            reopened.open_note(&ws, &path).unwrap();
+            let run = reopened
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 301_000)
+                .expect("a press probes the model again");
+            assert!(reopened.run(&mut ws, run, 302_000).await.is_ok());
+            assert_eq!(llm.calls(), 2, "the press went out");
+            // Another model picked: the next read goes out.
+            let mut switched = ReaderSession::new(
+                Arc::clone(&llm),
+                ModelRef {
+                    provider: ProviderKind::OpenCodeGo,
+                    model: "other-model".into(),
+                },
+                carried,
+            );
+            switched.open_note(&ws, &path).unwrap();
+            let run = switched
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 302_000)
+                .expect("the picked model reads");
+            let _ = switched.run(&mut ws, run, 303_000).await;
+            assert_eq!(
+                llm.calls(),
+                3,
+                "the next read after picking another model went out"
+            );
+        });
+    }
+
+    /// A quota failure's wait survives a reopened session (seeded from
+    /// settings, as the host carries it): automatic sends nothing during
+    /// the wait, and a manual press still goes out.
+    #[test]
+    fn a_quota_stop_waits_out_reopen_but_manual_still_sends() {
+        let quota = delu_ai::LlmError::QuotaExceeded("quota".into());
+        let (mut ws, mut session, path, llm) = setup_with(
+            MockLlm::with_results([Err(quota.clone()), Ok(String::new())]),
+            ProviderKind::Anthropic,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            assert!(session.run(&mut ws, run, 2_000).await.is_err());
+            assert_eq!(llm.calls(), 1);
+            assert!(
+                session.tick(&ws, 61_000, ENV).is_empty(),
+                "automatic waits out the stop in this session"
+            );
+            // Reopened: the host carries the stop in settings.
+            let carried = session.settings().clone();
+            let mut reopened = ReaderSession::new(
+                Arc::clone(&llm),
+                ModelRef {
+                    provider: ProviderKind::Anthropic,
+                    model: "mock".into(),
+                },
+                carried,
+            );
+            reopened.open_note(&ws, &path).unwrap();
+            assert!(
+                reopened.tick(&ws, 62_000, ENV).is_empty(),
+                "reopening does not bypass the wait"
+            );
+            assert_eq!(llm.calls(), 1, "nothing sent while stopped");
+            let run = reopened
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 63_000)
+                .expect("a press is never blocked by the stop");
+            let _ = reopened.run(&mut ws, run, 64_000).await;
+            assert_eq!(llm.calls(), 2, "the manual press went out");
+        });
+    }
+    const ONE_PARA_BODY: &str = "Everyone always agrees that minimum parking mandates are \
+        essential for every growing city, and nobody has ever shown that they cause any harm \
+        to housing supply, so the debate is settled.";
+
+    /// A session with one paragraph owed a read, so the next tick can plan it:
+    /// these tests press nothing and only watch whether the automatic read goes.
+    fn owed_setup(llm: MockLlm, provider: ProviderKind) -> (Ws, Session, VaultPath, Arc<MockLlm>) {
+        let text = format!("# T\n\n{ONE_PARA_BODY}\n");
+        let (ws, mut session, path, llm) = setup_with(llm, provider, &text);
+        session
+            .restore_pending(&ws, &path, &[delu_ai::content_hash(ONE_PARA_BODY)], &[], 0)
+            .unwrap();
+        (ws, session, path, llm)
+    }
+
+    /// A quota stop belongs to the key it was raised under: another key ends it
+    /// in the open session, without anyone lowering a switch.
+    #[test]
+    fn a_key_stop_ends_when_the_key_changes() {
+        let quota = delu_ai::LlmError::QuotaExceeded("quota".into());
+        let (mut ws, mut session, _path, llm) = owed_setup(
+            MockLlm::with_results([
+                Err(quota),
+                Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.into()),
+            ]),
+            ProviderKind::Anthropic,
+        );
+        session.set_key_stamp("k1".into());
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            assert!(
+                session.tick(&ws, 200_000, ENV).is_empty(),
+                "the same key stays stopped"
+            );
+            session.set_key_stamp("k2".into());
+            let run = session
+                .tick(&ws, 200_000, ENV)
+                .pop()
+                .expect("a new key ends the stop by itself");
+            assert!(session.run(&mut ws, run, 201_000).await.is_ok());
+        });
+        assert_eq!(llm.calls(), 2);
+    }
+
+    /// The stop is about the model and provider too: changing either lets the
+    /// next automatic read out, and going back brings it back while it is true.
+    #[test]
+    fn a_stop_ends_when_the_model_or_provider_changes_and_returns_while_true() {
+        let quota = delu_ai::LlmError::QuotaExceeded("quota".into());
+        let (mut ws, mut session, _path, llm) = owed_setup(
+            MockLlm::with_results([Err(quota.clone()), Err(quota.clone()), Err(quota)]),
+            ProviderKind::Anthropic,
+        );
+        session.set_key_stamp("k1".into());
+        let pick = |session: &mut Session, provider, model: &str| {
+            session.set_llm(
+                llm.clone(),
+                ModelRef {
+                    provider,
+                    model: model.into(),
+                },
+            );
+        };
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            // Another model: the old stop no longer matches.
+            pick(&mut session, ProviderKind::Anthropic, "other");
+            let run = session
+                .tick(&ws, 200_000, ENV)
+                .pop()
+                .expect("another model ends the stop");
+            assert!(session.run(&mut ws, run, 201_000).await.is_err());
+            // Back: the first stop is still true.
+            pick(&mut session, ProviderKind::Anthropic, "mock");
+            assert!(
+                session.tick(&ws, 400_000, ENV).is_empty(),
+                "going back brings back what is still true"
+            );
+            // Another provider: nothing of the old stop applies.
+            pick(&mut session, ProviderKind::OpenAi, "mock");
+            let run = session
+                .tick(&ws, 600_000, ENV)
+                .pop()
+                .expect("another provider ends the stop");
+            assert!(session.run(&mut ws, run, 601_000).await.is_err());
+            pick(&mut session, ProviderKind::Anthropic, "mock");
+            assert!(
+                session.tick(&ws, 800_000, ENV).is_empty(),
+                "back on the provider, the stop is still true"
+            );
+        });
+    }
+
+    /// A gone model is held, not sealed: the provider listing it again ends
+    /// the stop, and the next automatic read goes.
+    #[test]
+    fn a_gone_model_listed_again_reads_again() {
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "mock".into(),
+            provider: "Anthropic".into(),
+        };
+        let (mut ws, mut session, _path, llm) = owed_setup(
+            MockLlm::with_results([
+                Err(gone),
+                Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.into()),
+            ]),
+            ProviderKind::Anthropic,
+        );
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            assert!(
+                session.tick(&ws, 100_000, ENV).is_empty(),
+                "held while the model is gone"
+            );
+            assert!(
+                !session.set_listed_models(&ProviderKind::Anthropic, &[]),
+                "no answer ends nothing"
+            );
+            assert!(
+                session.set_listed_models(&ProviderKind::Anthropic, &["mock".to_owned()]),
+                "the provider names it again: the stop ends"
+            );
+            let run = session
+                .tick(&ws, 200_000, ENV)
+                .pop()
+                .expect("listed again: the next automatic read goes");
+            assert!(session.run(&mut ws, run, 201_000).await.is_ok());
+        });
+        assert_eq!(llm.calls(), 2, "one failed read, one read after the list");
+    }
+
+    /// A gone model's stop is a day at most: after it, the automatic read is
+    /// tried again even with no list and no press.
+    #[test]
+    fn a_gone_model_stop_ends_after_a_day() {
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "mock".into(),
+            provider: "Anthropic".into(),
+        };
+        let (mut ws, mut session, _path, llm) = owed_setup(
+            MockLlm::with_results([
+                Err(gone),
+                Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.into()),
+            ]),
+            ProviderKind::Anthropic,
+        );
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            let just_before = 1_000 + crate::MODEL_GONE_MS - 1;
+            assert!(
+                session.tick(&ws, just_before, ENV).is_empty(),
+                "still held a millisecond before the day is up"
+            );
+            let run = session
+                .tick(&ws, 1_000 + crate::MODEL_GONE_MS, ENV)
+                .pop()
+                .expect("a day ends every stop");
+            assert!(session.run(&mut ws, run, just_before + 1).await.is_ok());
+        });
+        assert_eq!(llm.calls(), 2, "the day ended the stop");
+    }
+
+    /// A clock set back cannot stretch a stop past its own length: the record
+    /// is repaired to one length from the new now, then ends.
+    #[test]
+    fn a_clock_set_back_does_not_stretch_a_stop() {
+        let now0 = 1_800_000_000_000u64;
+        let quota = delu_ai::LlmError::QuotaExceeded("quota".into());
+        let (mut ws, mut session, _path, _llm) = owed_setup(
+            MockLlm::with_results([Err(quota), Ok(String::new())]),
+            ProviderKind::Anthropic,
+        );
+        // The stop alone decides: no cooldown in the way of the later check.
+        session.set_settings(delu_ai::ReaderSettings {
+            cooldown_ms: 0,
+            ..delu_ai::ReaderSettings::default()
+        });
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, now0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, now0 + 1_000).await.is_err());
+        });
+        let back = now0 - 365 * 24 * 3_600_000;
+        assert!(
+            session.tick(&ws, back, ENV).is_empty(),
+            "right after the setback the stop still holds"
+        );
+        assert_eq!(
+            session.tick(&ws, back + 3_600_001, ENV).len(),
+            1,
+            "one length later it is over, not a year later"
+        );
     }
 
     /// An unreadable local answer (broken JSON) is not read-and-empty: the

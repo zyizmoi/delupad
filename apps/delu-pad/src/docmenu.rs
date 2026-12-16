@@ -1218,12 +1218,13 @@ impl Workspace {
         let at = order.iter().position(|w| *w == current).unwrap_or(0);
         Popover::new("dm-width-panel")
             .debug_selector("dm-width-panel")
-            .on_key_down(cx.listener(move |ws, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(move |ws, ev: &KeyDownEvent, window, cx| {
                 let to = match ev.keystroke.key.as_str() {
                     "left" | "up" => at.checked_sub(1),
                     "right" | "down" => (at + 1 < order.len()).then_some(at + 1),
                     _ => return,
                 };
+                crate::app::press_list_key(cx, window, &ev.keystroke.key);
                 if let Some(i) = to {
                     ws.set_page_width(order[i], cx);
                 }

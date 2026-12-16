@@ -29,6 +29,8 @@ mod formatting;
 mod getting_started;
 mod graph;
 
+mod held_keys;
+
 mod history_scrub;
 
 mod history_pick;
@@ -94,9 +96,129 @@ fn track_test_dir(dir: &std::path::Path) {
         p.push(dir.to_path_buf());
         while p.len() > 8 {
             let old = p.remove(0);
+            // A folder a test froze and a panic left frozen cannot be
+            // removed (its dirs refuse the unlink); the error was swallowed
+            // and the path dropped from this list, so it stayed in the
+            // shared temp dir forever and once blocked deleting a whole
+            // worktree. Make it writable first (PermGuard below keeps new
+            // freezes from needing this).
+            make_removable(&old);
             let _ = std::fs::remove_dir_all(old);
         }
     });
+}
+
+/// Owner-writable again, recursively, so `remove_dir_all` can take the tree.
+/// Never follows a link: a symlinked entry is left alone entirely (its
+/// target may be a folder outside the test tree; `remove_dir_all` takes
+/// the link itself without following, which is all that is wanted).
+fn make_removable(dir: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::symlink_metadata(dir) else {
+            return;
+        };
+        if meta.file_type().is_symlink() {
+            return;
+        }
+        let add = if meta.is_dir() { 0o700 } else { 0o200 };
+        let _ = std::fs::set_permissions(
+            dir,
+            std::fs::Permissions::from_mode(meta.permissions().mode() | add),
+        );
+        if meta.is_dir()
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
+            for entry in entries.flatten() {
+                make_removable(&entry.path());
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+#[cfg(unix)]
+mod make_removable_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    /// M2: a symlinked folder inside the tree being made removable keeps
+    /// its target's permissions untouched (the link itself is all
+    /// `remove_dir_all` takes, and it does not follow).
+    #[test]
+    fn make_removable_never_follows_a_symlink() {
+        let base =
+            std::env::temp_dir().join(format!("delu-make-removable-test-{}", std::process::id()));
+        let victim = base.join("victim");
+        let tree = base.join("tree");
+        std::fs::create_dir_all(victim.join("sub")).expect("victim tree");
+        std::fs::write(victim.join("sub/file.txt"), "x").expect("victim file");
+        std::fs::create_dir_all(&tree).expect("tree");
+        std::os::unix::fs::symlink(&victim, tree.join("link")).expect("the link");
+        for p in [&victim, &victim.join("sub")] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o500))
+                .expect("victim dir frozen");
+        }
+        std::fs::set_permissions(
+            victim.join("sub/file.txt"),
+            std::fs::Permissions::from_mode(0o400),
+        )
+        .expect("victim file frozen");
+        super::make_removable(&tree);
+        for (p, mode) in [
+            (&victim, 0o500),
+            (&victim.join("sub"), 0o500),
+            (&victim.join("sub/file.txt"), 0o400),
+        ] {
+            let got = std::fs::metadata(p)
+                .expect("victim still there")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(got, mode, "{p:?} keeps its mode through the link");
+        }
+        super::make_removable(&base);
+        std::fs::remove_dir_all(&base).expect("the tree removes");
+    }
+}
+
+/// Permissions remembered and put back on drop, panic included. Declare it
+/// before freezing (and before anything that might panic), so the restore
+/// runs when the test ends or unwinds, ahead of the temporary library's
+/// removal above: a frozen folder left behind blocks deleting its tree.
+pub(crate) struct PermGuard {
+    saved: Vec<(std::path::PathBuf, std::fs::Permissions)>,
+}
+
+impl PermGuard {
+    pub(crate) fn new() -> Self {
+        Self { saved: Vec::new() }
+    }
+
+    /// Remember `path`'s permissions, then set `mode` (unix).
+    #[cfg(unix)]
+    pub(crate) fn freeze(&mut self, path: &std::path::Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            self.saved.push((path.to_path_buf(), meta.permissions()));
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .expect("the freeze lands");
+    }
+
+    /// Put everything back now (a mid-test thaw); drop then has nothing left.
+    pub(crate) fn thaw(&mut self) {
+        for (path, perms) in self.saved.drain(..).rev() {
+            let _ = std::fs::set_permissions(&path, perms);
+        }
+    }
+}
+
+impl Drop for PermGuard {
+    fn drop(&mut self) {
+        self.thaw();
+    }
 }
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
@@ -2614,6 +2736,144 @@ fn select_across(
             });
         }
     });
+}
+
+/// One physical key press through the window, as a platform delivers it:
+/// key down carrying its text, a frame (platforms draw after input), the
+/// text tail to the input handler that frame registered (the editor, a
+/// field beside it, or a popup field inside it, whichever holds the keys
+/// then), a held repeat, and key up.
+fn full_key_press(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    keystroke: gpui::Keystroke,
+) {
+    held_key_press(ws, cx, size, keystroke, 1, true);
+}
+
+/// A physical press held down: the fresh key down and its text tail (as
+/// `full_key_press`), then `repeats` held repeats, then the key up —
+/// unless `release` is false, which loses the key-up the way a window
+/// switch does.
+fn held_key_press(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    keystroke: gpui::Keystroke,
+    repeats: usize,
+    release: bool,
+) {
+    use gpui::EntityInputHandler as _;
+    let down = |held: bool| {
+        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: held,
+            prefer_character_input: false,
+        })
+    };
+    cx.update(|window, cx| {
+        window.dispatch_event(down(false), cx);
+    });
+    cx.run_until_parked();
+    draw(cx, ws, size);
+    if let Some(text) = keystroke.key_char.clone().filter(|t| !t.is_empty()) {
+        ws.update_in(cx, |w, window, cx| {
+            let editor_focused = w
+                .editor
+                .as_ref()
+                .is_some_and(|ed| ed.read(cx).focus.is_focused(window));
+            let field = if editor_focused {
+                None
+            } else if w.reader.note_field.read(cx).is_focused(window) {
+                Some(w.reader.note_field.clone())
+            } else if w.reader.reply_field.read(cx).is_focused(window) {
+                Some(w.reader.reply_field.clone())
+            } else if w.search.read(cx).is_focused(window) {
+                Some(w.search.clone())
+            } else if w
+                .rename
+                .as_ref()
+                .is_some_and(|r| r.field.read(cx).is_focused(window))
+            {
+                w.rename.as_ref().map(|r| r.field.clone())
+            } else {
+                w.editor.as_ref().and_then(|ed| {
+                    let e = ed.read(cx);
+                    [
+                        &e.link_field,
+                        &e.link_text_field,
+                        &e.find_field,
+                        &e.replace_field,
+                    ]
+                    .into_iter()
+                    .find(|f| f.read(cx).is_focused(window))
+                    .cloned()
+                })
+            };
+            if let Some(ed) = &w.editor
+                && editor_focused
+            {
+                let ed = ed.clone();
+                ed.update(cx, |e, cx| e.replace_text_in_range(None, &text, window, cx));
+            } else if let Some(f) = field {
+                f.update(cx, |f, cx| f.replace_text_in_range(None, &text, window, cx));
+            }
+        });
+        cx.run_until_parked();
+        draw(cx, ws, size);
+    }
+    for _ in 0..repeats {
+        cx.update(|window, cx| {
+            window.dispatch_event(down(true), cx);
+        });
+        cx.run_until_parked();
+        draw(cx, ws, size);
+    }
+    if release {
+        cx.update(|window, cx| {
+            window.dispatch_event(
+                gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                    keystroke: keystroke.clone(),
+                }),
+                cx,
+            );
+        });
+        cx.run_until_parked();
+        draw(cx, ws, size);
+    }
+}
+
+/// A full Return press (see `full_key_press`).
+fn full_return_press(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+    full_key_press(
+        ws,
+        cx,
+        size,
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "enter".into(),
+            key_char: Some("\n".into()),
+        },
+    );
+}
+
+/// The open note's text, edit generation and file bytes: the witnesses that
+/// a key press left the note byte for byte alone (the generation only moves
+/// on a change, so an unchanged one also means no new undo step).
+fn note_snapshot(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String, u64, Vec<u8>) {
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        let path = w
+            .store
+            .file_path(w.current.as_ref().expect("a note is open"))
+            .expect("the note file");
+        (
+            ed.core.doc.plain_text(),
+            ed.core.generation,
+            std::fs::read(path).expect("the note file reads"),
+        )
+    })
 }
 
 fn body_text(

@@ -1563,6 +1563,8 @@ impl Workspace {
                 .when(focused, |d| d.border_2().border_color(c(Token::Focus)))
                 .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        // held, it acts once
+                        crate::app::press_took(cx, window, crate::app::PressTook::Once);
                         w.gx_cite_open(&rel_k, &edge_k, &src_k, window, cx);
                     }
                 }))
@@ -1626,6 +1628,8 @@ impl Workspace {
                         .gap(px(8.))
                         .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
                             if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                // held, it acts once
+                                crate::app::press_took(cx, window, crate::app::PressTook::Once);
                                 w.gx_cite_open(&rel_k, &edge_k, &src_k, window, cx);
                             }
                         }))
@@ -2199,6 +2203,8 @@ impl Workspace {
                         let row = row.clone();
                         move |w, ev: &KeyDownEvent, window, cx| {
                             if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                // held, it acts once
+                                crate::app::press_took(cx, window, crate::app::PressTook::Once);
                                 w.gx_pick_or_open(row.clone(), window, cx);
                             }
                         }
@@ -2312,6 +2318,8 @@ impl Workspace {
                 let pick = row.clone();
                 move |w, ev: &KeyDownEvent, window, cx| {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        // held, it acts once
+                        crate::app::press_took(cx, window, crate::app::PressTook::Once);
                         w.gx_pick_or_open(pick.clone(), window, cx);
                     }
                 }
@@ -2714,8 +2722,10 @@ impl Workspace {
                     w.gx.panel_filter = value;
                     cx.notify();
                 }))
-                .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        // held, it acts once
+                        crate::app::press_took(cx, window, crate::app::PressTook::Once);
                         w.gx.panel_filter = value;
                         cx.notify();
                     }
@@ -3149,16 +3159,16 @@ impl Workspace {
                 ),
                 Phase::Off => ("No library index yet".to_owned(), false, None, false),
                 Phase::Ready if !ai_on => ("Tension checks are off".to_owned(), false, None, true),
-                Phase::Ready if st.held == "no provider ready" => (
-                    "Connect an AI in Settings \u{203a} Delu AI".to_owned(),
+                Phase::Ready if st.held == crate::delu_reader::state::say::PERMISSION => (
+                    // Plain words where the person stands, with Review
+                    // beside: no hold words, the sheet is one press away.
+                    crate::delu_reader::state::say::PERMISSION.to_owned(),
                     false,
                     None,
                     false,
                 ),
-                Phase::Ready if st.held == "needs your permission" => (
-                    // Plain words where the person stands, with its button
-                    // beside (review L4): no hold words, the sheet is one press away.
-                    crate::delu_consent::PERMISSION_LINE.to_owned(),
+                Phase::Ready if st.held == "no provider ready" => (
+                    crate::delu_reader::state::say::CONNECT_IN_SETTINGS.to_owned(),
                     false,
                     None,
                     false,
@@ -3166,7 +3176,8 @@ impl Workspace {
                 Phase::Ready if !st.held.is_empty() => (
                     format!(
                         "{}{}",
-                        crate::delu_reader::state::held_phrase(st.held)
+                        crate::delu_reader::state::Hold::from_reason(st.held)
+                            .and_then(crate::delu_reader::state::held_phrase)
                             .map(|p| {
                                 let mut c = p.chars();
                                 match c.next() {
@@ -3273,9 +3284,9 @@ impl Workspace {
                 );
             }
             Some(_) => {}
-            None if st.held == "needs your permission" => {
+            None if st.held == crate::delu_reader::state::say::PERMISSION => {
                 out.push(
-                    btn("gx-foot-choose", "Choose")
+                    btn("gx-foot-choose", "Review")
                         .h(px(22.))
                         .px(px(8.))
                         .text_size(px(11.))
@@ -3356,7 +3367,7 @@ impl Workspace {
                 "Drag to resize \u{b7} double-click for the default width",
                 None,
             )
-            .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.modifiers.modified() {
                     return;
                 }
@@ -3365,6 +3376,9 @@ impl Workspace {
                 } else {
                     16.
                 };
+                if matches!(ev.keystroke.key.as_str(), "left" | "right" | "home") {
+                    crate::app::press_list_key(cx, window, &ev.keystroke.key);
+                }
                 let next = match ev.keystroke.key.as_str() {
                     "left" => ws.connections_width + step,
                     "right" => ws.connections_width - step,

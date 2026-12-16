@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, NOTHING_MS, UNDO_SECS};
+use super::state::{Card, CommentsTrouble, Detached, Hl, NOTHING_MS, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -506,13 +506,15 @@ impl Workspace {
     /// Delu naps while the writer focuses or a gate holds the reader, and wakes after (design/motion.md
     /// section 5). A window that lost focus changes nothing: nobody is looking.
     fn reader_rest_delu(&self, cx: &mut Context<Self>) {
-        if self.reader.held == "window not focused" {
+        if self.reader.held == super::state::Hold::Window {
             return;
         }
         let nap = self.reader.calm
             || matches!(
                 self.reader.held,
-                "low-power mode" | "on battery" | "daily limit reached"
+                super::state::Hold::LowPower
+                    | super::state::Hold::Battery
+                    | super::state::Hold::DailyLimit
             );
         crate::delu_face::rest_state(nap, cx);
     }
@@ -750,7 +752,7 @@ impl Workspace {
             return;
         };
         let notes = self.reader_siblings_in(&top, "");
-        let settings = crate::settings::prefs().reader.to_settings();
+        let settings = self.reader_bridge_settings();
         match Bridge::open(&notes, Some(root), settings) {
             Ok(b) => {
                 self.reader.read_only = b.access().is_read_only();
@@ -761,7 +763,7 @@ impl Workspace {
                 self.graph_push_annotations(cx);
                 self.reader_maybe_repair(cx, &[]);
             }
-            Err(e) => self.reader_trouble(self.reader_friendly(&e), cx),
+            Err(e) => self.reader_comments_failed(CommentsTrouble::NotOpened, e.friendly(), cx),
         }
     }
 
@@ -792,7 +794,7 @@ impl Workspace {
         self.reader_stash_reply(cx);
         self.reader.cards.clear();
         self.reader.detached.clear();
-        self.reader.detached_sheet = false;
+        self.reader.sheet_alone = false;
         self.reader.reattach_pending.clear();
         self.reader.highlights.clear();
         self.reader.read_to = None;
@@ -838,6 +840,11 @@ impl Workspace {
         if !self.reader_submit_editing(cx) {
             return;
         }
+        // The note being left gets one more try at what its last sync could
+        // not write (the sidecar and mirror only, never the note).
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.flush_pending_changes();
+        }
         self.reader_reset_note(cx);
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
@@ -860,7 +867,7 @@ impl Workspace {
             let rebuilt = match self.reader.take_parked(top.as_deref()) {
                 Some(mut b) => {
                     // Parked settings age: the folder may have been left for minutes.
-                    b.apply_settings(crate::settings::prefs().reader.to_settings());
+                    b.apply_settings(self.reader_bridge_settings());
                     Ok(b)
                 }
                 None => {
@@ -869,7 +876,7 @@ impl Workspace {
                     // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
                     let root = top.as_deref().and_then(|t| self.store.top_path(t));
                     // What the Delu page saved: when it reads, notes per read, kinds, battery.
-                    let settings = crate::settings::prefs().reader.to_settings();
+                    let settings = self.reader_bridge_settings();
                     Bridge::open(&notes, root, settings)
                 }
             };
@@ -887,18 +894,20 @@ impl Workspace {
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    if let Some(key) = self.current.clone() {
-                        self.reader_trouble_at(&key, self.reader_friendly(&e), cx);
-                    }
+                    self.reader_comments_failed(CommentsTrouble::NotOpened, e.friendly(), cx);
                 }
             }
             self.reader.top = top;
             self.graph_push_annotations(cx);
         }
-        if let Some(b) = &mut self.reader.bridge
-            && let Err(e) = b.sync_note(&path, &md)
-        {
-            self.reader_trouble(self.reader_friendly(&e), cx);
+        if let Some(b) = &mut self.reader.bridge {
+            match b.sync_note(&path, &md) {
+                // The comments are on screen (the refresh after this loads
+                // them), so a failure here is a change not saved, not an
+                // open that failed.
+                Ok(_) => self.reader.comments_trouble = CommentsTrouble::None,
+                Err(e) => self.reader_comments_failed(CommentsTrouble::NotSaved, e.friendly(), cx),
+            }
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
@@ -907,6 +916,17 @@ impl Workspace {
         self.reader_attach(window, cx);
         self.reader_sync_client(cx);
         self.reader_refresh(cx);
+        // A read that landed nothing while this note was away starts its
+        // few calm seconds now, as it does when it lands on the open note —
+        // once: the stored line is consumed here, so opening this note
+        // again (same folder or after visiting another) never replays it.
+        if self.reader.error() == Some("read \u{b7} nothing to ask") {
+            self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+            self.reader_schedule_nothing_repaint(cx);
+            if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                self.reader.set_line_at(&key, None);
+            }
+        }
         self.reader_jump(cx);
         self.reader_evaluate(cx);
         // A note opened after an App was torn down may hold the manual check that App had in
@@ -1185,11 +1205,18 @@ impl Workspace {
         }
     }
 
+    /// The settings a bridge receives now: what the Delu page saved. The
+    /// stops in it are matched where a call would go out, never lowered here.
+    fn reader_bridge_settings(&self) -> delu_ai::ReaderSettings {
+        crate::settings::prefs().reader.to_settings()
+    }
+
     /// The Delu page changed: the running session follows it (settings, cap, provider).
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = crate::settings::prefs().reader;
+        let settings = self.reader_bridge_settings();
         if let Some(b) = &mut self.reader.bridge {
-            b.apply_settings(prefs.to_settings());
+            b.apply_settings(settings);
         }
         self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
         self.reader_sync_client(cx);
@@ -1214,76 +1241,86 @@ impl Workspace {
         }
     }
 
-    /// Clears the stopped state here and in the device-local preferences.
-    fn reader_clear_stopped(&mut self, cx: &mut Context<Self>) {
-        self.reader.stopped = None;
-        self.reader.stopped_open = false;
-        self.set_pref(
-            |p| {
-                p.reader.stopped_line = None;
-                p.reader.stopped_action = None;
-                p.reader.stopped_until_ms = None;
-                p.reader.stopped_reset_ms = None;
-                p.reader.stopped_stamp.clear();
-                p.reader.stopped_provider.clear();
-                p.reader.stopped_model.clear();
+    /// What the next automatic call would use, for matching stops (the
+    /// effective model and the credential fingerprint, never the key).
+    pub(crate) fn reader_stop_subject(&mut self, cx: &mut Context<Self>) -> delu_ai::StopSubject {
+        self.reader.bridge.as_ref().map_or_else(
+            || {
+                let choice = crate::delu_settings::reader_choice(cx);
+                delu_ai::StopSubject {
+                    provider: choice.provider.kind(),
+                    model: choice.model.clone(),
+                    key: credential_stamp(cx, &choice),
+                }
             },
-            cx,
-        );
+            super::bridge::Bridge::stop_subject,
+        )
     }
 
-    /// Remembers the stopped state on this device (never in the synced
-    /// library), under the current choice fingerprint.
-    pub(crate) fn reader_persist_stopped(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.reader.stopped.clone() else {
-            return;
-        };
-        let stamp = self.reader_stamp_now(cx);
-        self.set_pref(
-            |p| {
-                p.reader.stopped_line = Some(s.line.clone());
-                p.reader.stopped_action = Some(match s.action {
-                    delu_reader::FailureAction::ChangeModel => "change-model".to_owned(),
-                    delu_reader::FailureAction::TryAgain => "try-again".to_owned(),
-                    _ => "try-again".to_owned(),
-                });
-                p.reader.stopped_until_ms = Some(s.until_ms);
-                p.reader.stopped_reset_ms = s.reset_ms;
-                p.reader.stopped_stamp = stamp;
-                p.reader.stopped_provider = s.provider.clone();
-                p.reader.stopped_model = s.model.clone();
-            },
-            cx,
-        );
-    }
-
-    /// Restores a remembered stop that still belongs to this choice (a
-    /// model or key change clears it instead, in `reader_sync_client`).
-    pub(crate) fn reader_restore_stopped(&mut self, stamp: &str, cx: &mut Context<Self>) {
-        if self.reader.stopped.is_some() {
-            return;
-        }
-        let prefs = crate::settings::prefs().reader;
-        let Some(line) = prefs.stopped_line.clone() else {
-            return;
-        };
+    /// Shows the stop that still holds for the current choice, or none: the
+    /// stop list is the only record, so a model, key or provider change is
+    /// matched against it and nothing has to be cleared or lowered.
+    pub(crate) fn reader_refresh_stopped(&mut self, cx: &mut Context<Self>) {
         let now = super::clock::now_ms();
-        if prefs.stopped_stamp == stamp && prefs.stopped_until_ms.is_some_and(|t| t > now) {
-            self.reader.stopped = Some(super::state::Stopped {
-                line,
-                action: if prefs.stopped_action.as_deref() == Some("try-again") {
-                    delu_reader::FailureAction::TryAgain
-                } else {
-                    delu_reader::FailureAction::ChangeModel
-                },
-                until_ms: prefs.stopped_until_ms.unwrap_or(now),
-                reset_ms: prefs.stopped_reset_ms,
-                provider: prefs.stopped_provider.clone(),
-                model: prefs.stopped_model.clone(),
-            });
-        } else {
-            self.reader_clear_stopped(cx);
+        // The provider's own model list, when it answered this session: a
+        // model it names again is offered again, so its gone stop ends
+        // before the bar or a press reads it. No answer changes nothing.
+        let ended = match self.reader_stop_subject(cx).provider {
+            Some(provider) => {
+                let active =
+                    crate::delu_settings::effective_provider(&crate::settings::prefs().reader);
+                let listed = crate::delu_settings::live_models_for(cx, active);
+                match (self.reader.bridge.as_mut(), listed) {
+                    (Some(b), Some(models)) => b.set_listed_models(&provider, &models),
+                    _ => false,
+                }
+            }
+            None => false,
+        };
+        if ended {
+            let top = self.reader.top.clone();
+            self.reader_persist_stops(top.as_deref(), cx);
         }
+        let stop = match &self.reader.bridge {
+            Some(b) => b.active_stop(now).cloned(),
+            // No bridge (no note open): match the saved stops against the
+            // choice itself.
+            None => {
+                let subject = self.reader_stop_subject(cx);
+                crate::settings::prefs()
+                    .reader
+                    .stops
+                    .iter()
+                    .find(|s| s.holds(now, &subject))
+                    .cloned()
+            }
+        };
+        let shown = stop.as_ref().and_then(|s| {
+            super::state::Stopped::from_stop(s, now, super::env::tz_offset_at_ms(now))
+        });
+        if self.reader.stopped != shown {
+            self.reader.stopped = shown;
+            cx.notify();
+        }
+        // The popover belongs to any word with a sentence (the off line, a
+        // failure), not only a stop: close it only when there is nothing
+        // left to say.
+        if self.reader.bar_status(cx, cx.entity_id()).tip.is_empty() {
+            self.reader.stopped_open = false;
+        }
+    }
+
+    /// Copies the session's stops into the device-local preferences: the one
+    /// record that survives a restart, pruned and capped so it stays small.
+    fn reader_persist_stops(&mut self, top: Option<&str>, cx: &mut Context<Self>) {
+        let Some(stops) = self.reader.bridge_for(top).map(|b| b.stops()) else {
+            return;
+        };
+        let kept = delu_ai::retained_stops(&stops, super::clock::now_ms());
+        if crate::settings::prefs().reader.stops == kept {
+            return;
+        }
+        self.set_pref(|p| p.reader.stops = kept, cx);
     }
 
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
@@ -1306,8 +1343,10 @@ impl Workspace {
         let stamp = pending_stamp(&choice, &prefs, held);
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_pending_stamp(stamp.clone());
+            // What a stop is matched against follows the choice: a changed
+            // key or sign-in ends the stops raised under the old one.
+            b.set_key_stamp(credential_stamp(cx, &choice));
         }
-        self.reader_restore_stopped(&stamp, cx);
         // The local context cap can arrive after the client was built (the probe's
         // answer), so it follows the choice even when the client itself does not change.
         if let Some(b) = self.reader.bridge.as_mut() {
@@ -1370,8 +1409,9 @@ impl Workspace {
             }
         }
         if switched {
-            // The old provider's used-up plan says nothing about this one.
-            self.reader_clear_stopped(cx);
+            // The choice changed: what still holds is worked out from the
+            // stops, so another provider's used-up plan says nothing here.
+            self.reader_refresh_stopped(cx);
         }
         // A remembered gate refusal for this same choice silences the gate
         // again (a toggle away and back does not re-ask).
@@ -1434,34 +1474,29 @@ impl Workspace {
         let now = super::clock::now_ms();
         // A stopped plan whose reset time passed may be tried again: the
         // next automatic run is that try, and a fresh refusal stops it anew.
-        if self
-            .reader
-            .stopped
-            .as_ref()
-            .is_some_and(|s| s.until_ms <= now)
-        {
-            self.reader_clear_stopped(cx);
-        }
+        // The shown stop follows the stop list, never its own copy.
+        self.reader_refresh_stopped(cx);
         let sensed = self.reader_sense();
         let prefs = crate::settings::prefs().reader;
         // Cheap: Secrets caches every keychain read (delu_settings::Cached).
         self.reader_sync_client(cx);
+        use super::state::Hold;
         let held = if !sensed.focused {
-            "window not focused"
+            Hold::Window
         } else if sensed.low_power == Some(true) {
-            "low-power mode"
+            Hold::LowPower
         } else if prefs.battery_on_ask && sensed.on_battery == Some(true) {
-            "on battery"
+            Hold::Battery
         } else if !self.reader.spend.borrow().allows_auto(now) {
-            "daily limit reached"
+            Hold::DailyLimit
         } else if self.reader.stopped_active(now) {
-            "stopped"
+            Hold::Stopped
         } else if self.reader.consent_held {
-            "needs your permission"
+            Hold::Consent
         } else if self.reader.refusal.is_some() {
-            "no provider ready"
+            Hold::NoProvider
         } else {
-            ""
+            Hold::None
         };
         if self.reader.held != held {
             self.reader.held = held;
@@ -1471,7 +1506,7 @@ impl Workspace {
         // Cache the bar's waiting words before any gate ask: a paragraph
         // finished just now already reads as waiting, not idle. Under a
         // battery hold the look hashes every pending block: skip it.
-        if !matches!(held, "on battery" | "low-power mode") {
+        if !matches!(held, Hold::Battery | Hold::LowPower) {
             self.reader.wake_at = self.reader.bridge.as_ref().and_then(|b| b.next_wake(now));
         }
         let gate_was = self.reader.gate_nothing;
@@ -1482,7 +1517,7 @@ impl Workspace {
                 .any(|r| matches!(r, delu_ai::GateReason::RemoteSkip)),
             _ => false,
         };
-        if held == "needs your permission"
+        if held == Hold::Consent
             && !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id())
             && self
@@ -1497,7 +1532,7 @@ impl Workspace {
             crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx);
         }
         let mut ticked = false;
-        if held.is_empty() {
+        if held == Hold::None {
             // The decision gate answers first ("speak now?"); the tick follows when it has.
             if self.reader_ask_decision(now, cx) {
                 reader_dbg!("delu-reader evaluate: gate asked, returning without a wake");
@@ -1517,7 +1552,7 @@ impl Workspace {
         // Battery / low-power holds: the cheap re-check hashes nothing, so
         // the due-time look (which hashes every pending block) is skipped
         // and the cached wake stands until the hold lifts.
-        let power_held = matches!(held, "on battery" | "low-power mode");
+        let power_held = matches!(held, Hold::Battery | Hold::LowPower);
         let next = if power_held {
             None
         } else {
@@ -1526,10 +1561,10 @@ impl Workspace {
                 .as_ref()
                 .and_then(|b| b.next_wake(super::clock::now_ms()))
         };
-        // Stopped with a reset time: the wake waits for the later of the
-        // pending read's due time and the reset, never a busy recheck.
+        // Stopped: the wake waits for the later of the pending read's due
+        // time and the stop's end, never a busy recheck.
         let next = match (held, next, self.reader.stopped.as_ref().map(|s| s.until_ms)) {
-            ("stopped", n, Some(u)) => Some(n.map_or(u, |t| t.max(u))),
+            (Hold::Stopped, n, Some(u)) => Some(n.map_or(u, |t| t.max(u))),
             _ => next,
         };
         // The bar's waiting and nothing-to-ask words read this cache: the
@@ -1555,7 +1590,7 @@ impl Workspace {
         let sheet_may_open = !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id());
         let day_end =
-            (held == "daily limit reached").then(|| day_end_ms(now, super::env::tz_offset_ms()));
+            (held == Hold::DailyLimit).then(|| day_end_ms(now, super::env::tz_offset_ms()));
         let Some(delay) = wake_delay(held, next, now, ticked, sheet_may_open, day_end) else {
             reader_dbg!(
                 "delu-reader evaluate: no wake (held={held:?} next={next:?} ticked={ticked})"
@@ -1677,8 +1712,13 @@ impl Workspace {
                 window,
                 |w, _, ev: &crate::input::TextFieldEvent, window, cx| match ev {
                     crate::input::TextFieldEvent::Submit => {
-                        w.reader_note_submit(cx);
-                        w.reader_focus_editor(window, cx);
+                        // Only a saved note hands the keys back to the note:
+                        // a failed save keeps the field open, its words in
+                        // it and the keys in it (the card says so, and
+                        // Return there tries again).
+                        if w.reader_note_submit(cx) {
+                            w.reader_focus_editor(window, cx);
+                        }
                     }
                     crate::input::TextFieldEvent::Cancel => {
                         w.reader_note_cancel(cx);
@@ -1796,6 +1836,7 @@ impl Workspace {
             .map(|b| b.sync_note_with_map(&path, &md, &updates));
         match changed {
             Some(Ok(true)) => {
+                self.reader.comments_trouble = CommentsTrouble::None;
                 // A failure stays on the line through later edits; only a
                 // hint (or nothing) clears here.
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
@@ -1805,8 +1846,14 @@ impl Workspace {
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            Some(Err(e)) => {
+                self.reader_comments_failed(CommentsTrouble::NotSaved, e.friendly(), cx)
+            }
             Some(Ok(false)) => {
+                // The mirror already held this text and the bridge landed the
+                // work a past failure left pending (it errors if it could
+                // not), so the line can go.
+                self.reader.comments_trouble = CommentsTrouble::None;
                 // The mirror already held this text, but the sync's repair
                 // pass may have changed annotation states, and the panel
                 // classification follows the editor text at every refresh:
@@ -2453,6 +2500,55 @@ impl Workspace {
                 }
                 self.reader_start(run, cx)
             }
+            // Every kind off: the press sends nothing (the engine refuses,
+            // cloud and local alike). The off word is computed from the
+            // settings, and its sentence opens at once: never a failure
+            // header, and never a tap that does nothing.
+            Some(Err(e))
+                if matches!(
+                    &e,
+                    super::bridge::BridgeError::Reader(
+                        delu_reader::ReaderError::NoKinds
+                            | delu_reader::ReaderError::Engine(delu_ai::EngineError::NoKinds)
+                    )
+                ) =>
+            {
+                // In Compact the sentence rides at the top of the comments
+                // sheet: open that, never a flag nothing draws.
+                if self.layout_seen == crate::delu_mobile::Layout::Compact {
+                    if self.reader.selected.is_none() {
+                        self.reader.sheet_alone = true;
+                    }
+                } else {
+                    self.reader.stopped_open = true;
+                }
+                cx.notify();
+            }
+            // A gone model: the press sends nothing, and the window shows
+            // again (the stopped popover with Change model), instead of a
+            // call that can never succeed.
+            Some(Err(e))
+                if matches!(
+                    &e,
+                    super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(
+                        delu_ai::LlmError::ModelGone { .. }
+                    ))
+                ) =>
+            {
+                // The stop is already in the session and the preferences:
+                // show what still holds for this choice, and open it.
+                self.reader_refresh_stopped(cx);
+                // In Compact the sentence rides at the top of the comments
+                // sheet: open that, never a flag nothing draws.
+                if self.layout_seen == crate::delu_mobile::Layout::Compact {
+                    if self.reader.selected.is_none() {
+                        self.reader.sheet_alone = true;
+                    }
+                } else {
+                    self.reader.stopped_open = true;
+                }
+                cx.notify();
+            }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried.
             // Every press that sends nothing says so on screen too, in every
             // width and long enough to read: lines alone were missed.
@@ -2479,6 +2575,23 @@ impl Workspace {
                 cx.notify();
             }
         }
+        // Every press path repaints by itself: a line set here must be
+        // drawn now, not on the next mouse move.
+        cx.notify();
+    }
+
+    /// Repaints once when the "nothing to ask" seconds run out, so the
+    /// word leaves the bar by itself instead of on the next interaction.
+    fn reader_schedule_nothing_repaint(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    super::state::NOTHING_MS + 75,
+                ))
+                .await;
+            let _ = this.update(cx, |_w, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// After the app starts again in the same process (Android destroyed the Activity and kept
@@ -2779,6 +2892,84 @@ impl Workspace {
         self.reader_trouble_at(&key, why, cx);
     }
 
+    /// A failure of the local keeping, not of a read: the author's own words
+    /// could not be stored (their comment, reply, delete, re-attach), an
+    /// annotation action did not land, or the mirror could not sync. The
+    /// bar's "failed" word and worried face belong to a failed check, so
+    /// these only log; the card or field itself shows what did not happen
+    /// (the comment's card says so and Return there tries again).
+    fn reader_local_failure(&mut self, why: String, cx: &mut Context<Self>) {
+        crate::logging::write(&format!("Delu local keeping failed: {why}"));
+        // The card or field shows what did not happen, so the window must
+        // redraw to say it (the trouble line used to carry the notify,
+        // through the margin's own sync).
+        cx.notify();
+        self.reader_notify_margin(cx);
+    }
+
+    /// Opening this note's comments failed at `trouble`, or a change to the
+    /// ones on screen could not be saved: never silent, and never the
+    /// failed-read face either (nothing was read; no check failed). One
+    /// plain line stands where the comments are, with Try again; the log
+    /// keeps the detail.
+    fn reader_comments_failed(
+        &mut self,
+        trouble: CommentsTrouble,
+        why: String,
+        cx: &mut Context<Self>,
+    ) {
+        crate::logging::write(&format!("Delu comments failed: {why}"));
+        self.reader.comments_trouble = trouble;
+        cx.notify();
+        self.reader_notify_margin(cx);
+    }
+
+    /// Try again from that line: reopen the library if it never opened,
+    /// then the note (which re-syncs its comments). The line stays until
+    /// that really lands: it is cleared by the open or save that succeeds,
+    /// not by the attempt.
+    pub(crate) fn reader_retry_comments_open(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reader.bridge.is_none() {
+            self.reader_open_library(cx);
+        }
+        self.reader_open(window, cx);
+    }
+
+    /// A card action (reply, Fair point, Dismiss, delete, re-attach) could
+    /// not be saved: its card says so — the same wording the comment
+    /// field's line uses — and nowhere else. `field_open` when the reply
+    /// field itself is the thing to retry from.
+    fn reader_card_failed(
+        &mut self,
+        id: &str,
+        field_open: bool,
+        why: String,
+        cx: &mut Context<Self>,
+    ) {
+        crate::logging::write(&format!("Delu saving a card action failed: {why}"));
+        self.reader.card_failed = Some((id.to_owned(), field_open));
+        cx.notify();
+        self.reader_notify_margin(cx);
+    }
+
+    /// That action landed after all: its card's line goes.
+    fn reader_card_saved(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .reader
+            .card_failed
+            .as_ref()
+            .is_some_and(|(failed, _)| failed == id)
+        {
+            self.reader.card_failed = None;
+            cx.notify();
+            self.reader_notify_margin(cx);
+        }
+    }
+
     /// The same, kept on the note the failure belongs to: it is there when that note is opened.
     /// The worried face and the phone's mark change only while that note is on screen.
     fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
@@ -3010,43 +3201,9 @@ impl Workspace {
             self.reader_note_model_refused(e, cx);
         }
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
-        // A used-up plan stops automatic calls until a manual try works or
-        // the provider's reset time passes; Check me itself is never blocked.
-        // Only the picked model's limit stops Delu. A limit on the decision
-        // gate alone never lands here (gate failures fail open in
-        // `reader_decided`), so reads keep working through it.
-        // The stopped message names who was in use when it stopped.
-        let (stopped_provider, stopped_model) = {
-            let prefs = crate::settings::prefs().reader;
-            match crate::delu_settings::in_use_provider(cx, &prefs) {
-                Some(p) => (
-                    crate::delu_settings::sentence_provider_name(p, &prefs, None),
-                    p.label_for(&crate::delu_settings::shown_model(cx, &prefs, p).0),
-                ),
-                None => (String::new(), String::new()),
-            }
-        };
-        let stopped_now = result.as_ref().err().and_then(|e| {
-            let now = super::clock::now_ms();
-            match e {
-                delu_ai::LlmError::QuotaExceeded(_)
-                | delu_ai::LlmError::PlanRefused(_)
-                | delu_ai::LlmError::RateLimited { .. } => {
-                    let plain = delu_reader::plain_llm_failure(e, now, super::env::tz_offset_ms());
-                    let mut s = super::state::Stopped::from_failure(
-                        &plain,
-                        delu_reader::stopped_until_ms(e, now),
-                    );
-                    s.provider.clone_from(&stopped_provider);
-                    s.model.clone_from(&stopped_model);
-                    Some(s)
-                }
-                _ => None,
-            }
-        });
-        if result.is_ok() {
-            self.reader_clear_stopped(cx);
-        }
+        // A used-up plan, a refused key or a gone model leaves a stop in the
+        // session (matched against what a call would use, never a switch);
+        // it is saved below and the bar reads it back.
         let mut trouble = None;
         let mut declined = false;
         let mut hint: Option<String> = None;
@@ -3091,12 +3248,18 @@ impl Workspace {
                         } else if manual && validated == 0 && raw_dropped > 0 {
                             // The model did flag things and every card was
                             // dropped: that is unreadable, not read-and-empty.
-                            trouble = Some(
-                                crate::delu_settings::unreadable_line(
-                                    crate::settings::prefs().reader.provider.is_local(),
-                                )
-                                .into(),
-                            );
+                            // The wording follows the provider that ran this
+                            // read, captured at its start (`was_local`), not
+                            // the provider chosen now.
+                            trouble = Some(crate::delu_settings::unreadable_line(was_local).into());
+                        } else if validated == 0 && raw_dropped > 0 {
+                            // Automatic twin of the branch above: the model
+                            // flagged things and every card was dropped, so
+                            // the paid answer must not vanish without a
+                            // word. Calmly on the note's line, no toast: a
+                            // background read never interrupts.
+                            settled_calm = true;
+                            hint = Some(crate::delu_settings::unreadable_line(was_local).into());
                         } else if validated > 0 || raw_dropped == 0 {
                             empty_validated = Some(validated);
                         }
@@ -3131,13 +3294,19 @@ impl Workspace {
                         } else if manual {
                             // A press that got an unreadable answer says so like
                             // other manual failures: the note's line (until the
-                            // next attempt) and the toast below.
-                            trouble = Some(
-                                crate::delu_settings::unreadable_line(
-                                    crate::settings::prefs().reader.provider.is_local(),
-                                )
-                                .into(),
-                            );
+                            // next attempt) and the toast below. The wording
+                            // follows the provider that ran this read.
+                            trouble = Some(crate::delu_settings::unreadable_line(was_local).into());
+                        } else if unlocated > 0 && (drops.is_empty() || drops_all_placement(&drops))
+                        {
+                            // Automatic twin of the manual branch: validated
+                            // cards the checks could not place anywhere are a
+                            // paid answer that landed nothing, so the note's
+                            // line says so calmly instead of clearing. A
+                            // local answer that could not be read at all
+                            // (unlocated == 0) keeps the silent retry-once
+                            // settle above.
+                            hint = Some("Delu found nothing it could point to".into());
                         }
                     }
                     Ok(delu_reader::RunOutcome::Created { cards, drops }) => {
@@ -3172,7 +3341,13 @@ impl Workspace {
                             super::bridge::BridgeError::Reader(delu_reader::ReaderError::NoKinds)
                         ) {
                             declined = true;
-                            self.reader.set_line_at(key, Some(self.reader_friendly(&e)));
+                            if self.layout_seen == crate::delu_mobile::Layout::Compact {
+                                if self.reader.selected.is_none() {
+                                    self.reader.sheet_alone = true;
+                                }
+                            } else {
+                                self.reader.stopped_open = true;
+                            }
                         } else {
                             trouble = Some(self.reader_friendly(&e));
                         }
@@ -3195,10 +3370,8 @@ impl Workspace {
         {
             trouble = Some(why.to_owned());
         }
-        if let Some(s) = stopped_now {
-            self.reader.stopped = Some(s);
-            self.reader_persist_stopped(cx);
-        }
+        self.reader_persist_stops(run_top.as_deref(), cx);
+        self.reader_refresh_stopped(cx);
         // The line is the run's own note's: a failure waits for that note on return, and a note
         // that is not on screen never shows this run as its own. A read that
         // landed nothing says so on the line (until the next edit), instead
@@ -3211,11 +3384,16 @@ impl Workspace {
             // A streamed reply whose cards already landed is not "nothing":
             // the finish validates zero new cards because they streamed in.
             // The window's "nothing new" seconds belong to the note on
-            // screen: a late finish for another note only clears its line.
-            None if open && empty_validated.is_some() && streamed_cards == 0 => {
+            // screen, but the note's own line is set either way: a model
+            // that had nothing to say is said on its note, even when the
+            // read lands after the writer moved on.
+            None if empty_validated.is_some() && streamed_cards == 0 => {
                 self.reader
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
-                self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+                if open {
+                    self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+                    self.reader_schedule_nothing_repaint(cx);
+                }
             }
             // A declined run (all kinds off) already said its reason on the line.
             None if declined => {}
@@ -3368,8 +3546,17 @@ impl Workspace {
             action
         };
         if let Err(e) = b.act(&path, &ann, action) {
-            self.reader_trouble(self.reader_friendly(&e), cx);
+            self.reader_card_failed(id, false, e.friendly(), cx);
             return;
+        }
+        // The bridge borrow above is done; clear inline (the refresh below redraws).
+        if self
+            .reader
+            .card_failed
+            .as_ref()
+            .is_some_and(|(f, _)| f == id)
+        {
+            self.reader.card_failed = None;
         }
         crate::delu_face::play(
             match action {
@@ -3549,11 +3736,19 @@ impl Workspace {
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
             Ok(p) => p,
             Err(e) => {
-                self.reader_trouble(self.reader_friendly(&e), cx);
+                self.reader_card_failed(id, true, e.friendly(), cx);
                 self.reader_refresh(cx);
                 return false;
             }
         };
+        if self
+            .reader
+            .card_failed
+            .as_ref()
+            .is_some_and(|(f, _)| f == id)
+        {
+            self.reader.card_failed = None;
+        }
         // The words are in the note's log now; the session draft has done its job.
         self.reader.reply_drafts.remove(id);
         let client = b.client();
@@ -3654,6 +3849,7 @@ impl Workspace {
         // A late answer is counted above but never stored or shown: the person
         // stopped it, and its own words are the last thing in the thread.
         if !late {
+            let ann_id = pending.annotation_id().to_string();
             let reply = self
                 .reader
                 .bridge_for(top.as_deref())
@@ -3664,9 +3860,12 @@ impl Workspace {
                         self.reader_note_model_refused(&e, cx);
                         self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
                     }
-                    None => self.reader.set_line_at(key, None),
+                    None => {
+                        self.reader.set_line_at(key, None);
+                        self.reader_card_saved(&ann_id, cx);
+                    }
                 },
-                Some(Err(e)) => self.reader_trouble_at(key, self.reader_friendly(&e), cx),
+                Some(Err(e)) => self.reader_card_failed(&ann_id, false, e.friendly(), cx),
                 None => {}
             }
         }
@@ -3896,7 +4095,7 @@ impl Workspace {
         if self.reader.editing.is_some() && self.reader.editing != id {
             self.reader_note_submit(cx);
         }
-        self.reader.detached_sheet = false;
+        self.reader.sheet_alone = false;
         let opened = id.is_some() && self.reader.selected != id;
         let own = id
             .as_ref()
@@ -3923,6 +4122,40 @@ impl Workspace {
         self.reader_sync_marks(cx);
         self.reader_notify_margin(cx);
         cx.notify();
+    }
+
+    /// Shows the bar's sentence where it can be seen: the phone's comments
+    /// sheet (which carries it at the top, with or without comments), or
+    /// the sentence popover beside the desktop bar.
+    pub(crate) fn reader_show_sentence(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout_seen == crate::delu_mobile::Layout::Compact {
+            // The sheet already carries the sentence at its top; only open
+            // it when it is not up (a tap never closes what it was asked for).
+            if self.reader.selected.is_none() && !self.reader.sheet_alone {
+                self.reader_toggle_notes(window, cx);
+            }
+        } else if self.consent_banner_up(cx, cx.entity_id()) {
+            // the banner already says it: go straight to what it offers
+            crate::delu_consent::review(cx);
+        } else {
+            self.reader.stopped_open = true;
+            cx.notify();
+        }
+    }
+
+    /// The bar's Delu while the permission banner is on screen: the review
+    /// opens. Comments tucked behind the margin toggle are shown instead.
+    pub(crate) fn reader_permission_press(
+        &mut self,
+        comments_tucked: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if comments_tucked && self.reader.comment_count() > 0 {
+            self.reader_toggle_margin(window, cx);
+        } else {
+            crate::delu_consent::review(cx);
+        }
     }
 
     /// The Delu button in the header (the status cluster). It always does
@@ -3984,24 +4217,25 @@ impl Workspace {
         }
         self.dismiss_soft_keyboard(window, cx);
         // The phone's comments sheet: shut the open one, else open the
-        // first note's, else (nothing living left) the Detached list alone,
-        // else (item 41) say so instead of a tap that visibly does nothing.
-        if self.reader.selected.is_some() || self.reader.detached_sheet {
+        // first note's, else the sheet alone (the bar's sentence at its
+        // top, the Detached list under it): every tap opens something.
+        if self.reader.selected.is_some() || self.reader.sheet_alone {
             self.reader_select(None, window, cx);
         } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
             self.reader_select(Some(first), window, cx);
-        } else if !self.reader.detached.is_empty() {
-            self.reader.detached_sheet = true;
+        } else if self.reader.detached.is_empty()
+            && self.reader.comments_trouble == CommentsTrouble::None
+            && self.consent_banner_up(cx, cx.entity_id())
+        {
+            // nothing to show and the banner says why: open the review
+            crate::delu_consent::review(cx);
+        } else {
+            self.reader.sheet_alone = true;
             // The keys go where Esc and the margin keys are heard, as a
             // card opened by selecting it puts them there.
             window.focus(&self.reader.focus, cx);
             self.reader_notify_margin(cx);
             cx.notify();
-        } else {
-            // Nothing to open: say the state in one plain line instead of a
-            // bare "nothing here" (PO follow-up 2, the phone's small window).
-            let (line, _) = self.reader.status_popover(cx, cx.entity_id());
-            self.show_toast_kind(crate::ui::ToastKind::Info, &line, cx);
         }
     }
 
@@ -4012,7 +4246,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reader.detached_sheet = false;
+        self.reader.sheet_alone = false;
         self.reader_notify_margin(cx);
         window.focus(&self.reader.notes_pill_focus, cx);
         cx.notify();
@@ -4865,13 +5099,49 @@ impl Workspace {
     }
 
     /// Enter in the note field: keep the words (an empty new note is dropped).
-    pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) {
+    /// True when they are saved (or nothing was being written): the caller
+    /// may hand the keys back to the note. False when the save failed: the
+    /// field, its words and the keys stay where they are.
+    pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) -> bool {
         if self.reader_switched(cx) {
+            return false;
+        }
+        let id = self.reader.editing.clone();
+        if !self.reader_submit_editing(cx) {
+            return false;
+        }
+        self.reader_refresh(cx);
+        self.reader_caret_after_saved_note(id.as_deref(), cx);
+        true
+    }
+
+    /// After a saved note of your own, a plain caret at the end of the
+    /// commented words, nothing selected: typing or Return right after a
+    /// comment must not replace the words it sits on.
+    fn reader_caret_after_saved_note(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.clone() else {
             return;
-        }
-        if self.reader_submit_editing(cx) {
-            self.reader_refresh(cx);
-        }
+        };
+        ed.update(cx, |e, cx| {
+            let at = id.and_then(|id| {
+                e.margin.by_block.iter().find_map(|(block, ms)| {
+                    ms.iter()
+                        .find(|m| m.ann == id)
+                        .map(|m| (*block, m.range.end))
+                })
+            });
+            let caret = match at {
+                Some((block, end)) => {
+                    crate::editor::core::Pos::new(crate::model::BlockId(block), end)
+                }
+                None => e.core.sel.head,
+            };
+            e.core.block_sel = None;
+            e.core.cell_sel = None;
+            e.core.clear_extras();
+            e.core.sel = crate::editor::core::Selection::caret(caret);
+            cx.notify();
+        });
     }
 
     /// Keeps the note field's words in their own note (an empty new note is
@@ -4904,7 +5174,7 @@ impl Workspace {
         let Some(b) = self.reader.bridge.as_mut() else {
             let why =
                 crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
-            self.reader_trouble(why.clone(), cx);
+            self.reader_local_failure(why.clone(), cx);
             self.reader.comment_failed = Some((id.clone(), why, fresh));
             return false;
         };
@@ -4929,12 +5199,12 @@ impl Workspace {
                 true
             }
             Err(e) => {
-                // The comment could not be saved: say so where a flush
-                // can act on it (its dialog), keep the field's words
-                // and the note open for another try, and still leave
-                // the reason on the note's line through `trouble`.
+                // The comment could not be saved: the card carries the
+                // line (and a flush its dialog), the field keeps its
+                // words and the keys for another try. No trouble line:
+                // no read failed, and the bar stays as it was.
                 let why = e.friendly();
-                self.reader_trouble(why.clone(), cx);
+                self.reader_local_failure(why.clone(), cx);
                 self.reader.comment_failed = Some((id.clone(), why, fresh));
                 self.reader.editing = Some(id);
                 self.reader.fresh = fresh;
@@ -5022,15 +5292,22 @@ impl Workspace {
             None => return,
         };
         match removed {
-            Err(e) => self.reader_trouble(self.reader_friendly(&e), cx),
-            Ok(()) if was_detached => {
+            Err(e) => self.reader_card_failed(id, false, e.friendly(), cx),
+            Ok(()) => {
                 // The entry the failure was about is gone: its line goes
                 // with it instead of staying "failed" in the header.
-                if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                if was_detached && let Some(key) = self.reader.note_key().map(str::to_owned) {
                     self.reader.clear_trouble_at(&key);
                 }
+                if self
+                    .reader
+                    .card_failed
+                    .as_ref()
+                    .is_some_and(|(f, _)| f == id)
+                {
+                    self.reader.card_failed = None;
+                }
             }
-            Ok(()) => {}
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -5096,7 +5373,7 @@ impl Workspace {
             .all(|(_, r, _)| r.is_empty());
         if compact && no_selection && !ids.is_empty() {
             self.reader.reattach_pending = ids.to_vec();
-            self.reader.detached_sheet = false;
+            self.reader.sheet_alone = false;
             if self.reader.selected.is_some() {
                 self.reader_select(None, window, cx);
             } else {
@@ -5170,7 +5447,14 @@ impl Workspace {
             &text[..r.start],
             &text[r.end..],
         ) {
-            self.reader_trouble(self.reader_friendly(&e), cx);
+            self.reader_card_failed(id, false, e.friendly(), cx);
+        } else if self
+            .reader
+            .card_failed
+            .as_ref()
+            .is_some_and(|(f, _)| f == id)
+        {
+            self.reader.card_failed = None;
         }
         self.reader_refresh(cx);
     }
@@ -5260,7 +5544,7 @@ impl Workspace {
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),
             "detached": self.reader.detached.iter().map(|d| serde_json::json!({"id": d.id, "kind": format!("{:?}", d.kind), "quote": d.quote, "body": d.body})).collect::<Vec<_>>(),
             "editing": self.reader.editing,
-            "held": self.reader.held, "test_double": self.reader.test_double, "refusal": self.reader.refusal,
+            "held": self.reader.held.as_str(), "test_double": self.reader.test_double, "refusal": self.reader.refusal,
             "provider": self.reader.choice.as_ref().map(|c| format!("{:?}", c.provider)),
             "spend": self.reader.spend.borrow().summary(super::clock::now_ms()),
         })
@@ -5351,6 +5635,29 @@ fn pending_stamp(
     )
 }
 
+/// A non-reversible fingerprint of the credential a choice runs on (never
+/// the key): the saved key's hash, the signed-in account's hash, the
+/// built-in key's marker, or nothing when there is no credential. Stops are
+/// matched against it, so another key or sign-in ends them by itself.
+fn credential_stamp(cx: &mut gpui::App, choice: &super::provider::Choice) -> String {
+    #[cfg(target_family = "wasm")]
+    let _ = cx;
+    if let Some(k) = &choice.key {
+        return stamp_hash(k.expose());
+    }
+    if choice.chatgpt {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(account) = super::chatgpt::account(&crate::delu_settings::secrets(cx)) {
+            return stamp_hash(&account);
+        }
+        return "chatgpt".to_owned();
+    }
+    if choice.builtin_key {
+        return stamp_hash("builtin");
+    }
+    String::new()
+}
+
 fn stamp_hash(s: &str) -> String {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in s.bytes() {
@@ -5365,27 +5672,28 @@ fn stamp_hash(s: &str) -> String {
 /// timer at all, because only an event (an edit, focus, a key save, the sheet's answer) can change
 /// the outcome.
 fn wake_delay(
-    held: &str,
+    held: super::state::Hold,
     next: Option<u64>,
     now: u64,
     ticked: bool,
     sheet_may_open: bool,
     day_end: Option<u64>,
 ) -> Option<Duration> {
+    use super::state::Hold;
     Some(match (held, next) {
         // Battery / low power: a cheap 5-minute re-check (cached power only,
         // nothing hashed); the web also evaluates on `chargingchange`.
-        ("on battery" | "low-power mode", _) => HELD_RECHECK,
+        (Hold::Battery | Hold::LowPower, _) => HELD_RECHECK,
         // Daily cap: sleep to the day's end, when the cap resets.
-        ("daily limit reached", _) => {
+        (Hold::DailyLimit, _) => {
             Duration::from_millis(day_end.map_or(300_000, |t| t.saturating_sub(now)))
         }
         // A key save or a provider pick evaluates again (reader_apply_prefs): no recheck needed.
         // Stopped with nothing owed and no reset time: only a manual try reopens it.
-        (_, None) if held != "stopped" => return None,
-        ("no provider ready", _) => return None,
-        ("stopped", None) => return None,
-        ("", Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked {
+        (_, None) if held != Hold::Stopped => return None,
+        (Hold::NoProvider, _) => return None,
+        (Hold::Stopped, None) => return None,
+        (Hold::None, Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked {
             Duration::from_secs(1)
         } else {
             Duration::ZERO
@@ -5396,17 +5704,17 @@ fn wake_delay(
         // already due, no timer follows: the focus/visibility event that restores the
         // window evaluates at once (as the consent hold below relies on its answer).
         // One shot only — a recheck loop here would be polling while unfocused.
-        ("window not focused", Some(t)) if t > now => Duration::from_millis(t - now),
+        (Hold::Window, Some(t)) if t > now => Duration::from_millis(t - now),
         // Stopped on a used-up plan: wake when the pending read falls due
         // and, with a reset time, when it passes; with neither, a successful
         // Check me (which evaluates again) is the way back.
-        ("stopped", Some(t)) => Duration::from_millis(t.saturating_sub(now)),
-        ("window not focused", _) => return None,
+        (Hold::Stopped, Some(t)) => Duration::from_millis(t.saturating_sub(now)),
+        (Hold::Window, _) => return None,
         // Nothing ticks under the hold, so a due read stays due: waking for it again would poll.
         // The sheet is the first send, so wake once when a read falls due in the future (the
         // sheet opens then); a read due now has already asked for the sheet, and an open or
         // dismissed sheet waits for the person's answer, which evaluates again.
-        ("needs your permission", Some(t)) => {
+        (Hold::Consent, Some(t)) => {
             if !sheet_may_open || t <= now {
                 return None;
             }
@@ -5642,8 +5950,9 @@ pub(crate) enum CheckKind {
 #[cfg(test)]
 mod wake_tests {
     use super::*;
+    use crate::delu_reader::state::Hold;
 
-    const HOLD: &str = "needs your permission";
+    const HOLD: Hold = Hold::Consent;
 
     /// A09-01: under the consent hold a paragraph that is already due stays due (nothing ticks),
     /// so a floored timer re-armed every second for as long as the window was focused. Once the
@@ -5676,10 +5985,13 @@ mod wake_tests {
     #[test]
     fn stopped_wakes_at_the_due_time_and_never_polls_without_one() {
         assert_eq!(
-            wake_delay("stopped", Some(70_000), 10_000, false, true, None),
+            wake_delay(Hold::Stopped, Some(70_000), 10_000, false, true, None),
             Some(Duration::from_millis(60_000))
         );
-        assert_eq!(wake_delay("stopped", None, 10_000, false, true, None), None);
+        assert_eq!(
+            wake_delay(Hold::Stopped, None, 10_000, false, true, None),
+            None
+        );
     }
 
     #[test]
@@ -5717,7 +6029,7 @@ mod wake_tests {
     #[test]
     fn no_provider_ready_sets_no_recheck() {
         assert_eq!(
-            wake_delay("no provider ready", Some(5), 10, false, true, None),
+            wake_delay(Hold::NoProvider, Some(5), 10, false, true, None),
             None
         );
     }
@@ -5726,7 +6038,7 @@ mod wake_tests {
     /// sleeps to the day's end instead of polling.
     #[test]
     fn power_and_spend_gates_keep_the_slow_recheck() {
-        for held in ["on battery", "low-power mode"] {
+        for held in [Hold::Battery, Hold::LowPower] {
             assert_eq!(
                 wake_delay(held, Some(5), 10, false, true, None),
                 Some(HELD_RECHECK)
@@ -5735,14 +6047,7 @@ mod wake_tests {
         }
         let day_end = 10 + 86_400_000;
         assert_eq!(
-            wake_delay(
-                "daily limit reached",
-                Some(5),
-                10,
-                false,
-                true,
-                Some(day_end)
-            ),
+            wake_delay(Hold::DailyLimit, Some(5), 10, false, true, Some(day_end)),
             Some(Duration::from_millis(86_400_000))
         );
         assert_eq!(day_end_ms(10, 0), 86_400_000);
@@ -5752,19 +6057,19 @@ mod wake_tests {
         // evaluate must not lose it, beta.2 QA F5); one already due gets no timer at
         // all — the focus event re-evaluates, so no polling loop runs while unfocused.
         assert_eq!(
-            wake_delay("window not focused", Some(7_000), 10, false, true, None),
+            wake_delay(Hold::Window, Some(7_000), 10, false, true, None),
             Some(Duration::from_millis(6_990))
         );
         assert_eq!(
-            wake_delay("window not focused", Some(5), 10, false, true, None),
+            wake_delay(Hold::Window, Some(5), 10, false, true, None),
             None
         );
         assert_eq!(
-            wake_delay("", Some(15), 10, true, true, None),
+            wake_delay(Hold::None, Some(15), 10, true, true, None),
             Some(Duration::from_secs(1))
         );
         assert_eq!(
-            wake_delay("", Some(15), 10, false, true, None),
+            wake_delay(Hold::None, Some(15), 10, false, true, None),
             Some(Duration::from_millis(5))
         );
     }

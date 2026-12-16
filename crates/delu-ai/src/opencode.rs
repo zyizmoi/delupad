@@ -10,8 +10,9 @@
 //! for that answer. Models that train on your content are hidden outright (owner
 //! decision, 13 Dec 2026): they never appear as picker rows.
 
-/// The default read model when an OpenCode Console key first connects.
-pub const OPENCODE_DEFAULT_MODEL: &str = "muse-ember-1.1-free";
+/// The default read model when an OpenCode Console key first connects: the
+/// always-offered free Flash model.
+pub const OPENCODE_DEFAULT_MODEL: &str = "deepseek-v4.1-flash-free";
 /// The second free model always offered beside the paid ones.
 pub const OPENCODE_FREE_FLASH_MODEL: &str = "deepseek-v4.1-flash-free";
 /// The paid fallback the Not available state offers in one press.
@@ -38,13 +39,6 @@ pub struct OpenCodeModel {
 /// OpenCode's Console models page (spec §4.3); paid rows carry the same style from the
 /// published default (zero retention, no training) with named exceptions hidden.
 pub const OPENCODE_MODELS: &[OpenCodeModel] = &[
-    OpenCodeModel {
-        id: OPENCODE_DEFAULT_MODEL,
-        name: "Muse Ember 1.1 Free",
-        tag: "Free for a limited time \u{b7} No training \u{b7} Retained 30 days \u{b7} Some regions \u{b7} Daily limit",
-        trains_on_content: false,
-        go_only: false,
-    },
     OpenCodeModel {
         id: OPENCODE_FREE_FLASH_MODEL,
         name: "DeepSeek V4.1 Flash Free",
@@ -166,7 +160,7 @@ pub struct OpenCodePickerRow {
 /// ```
 /// use delu_ai::opencode_picker_rows;
 /// let rows = opencode_picker_rows(&["deepseek-v4.1-flash".into()], &["hy4-flash".into()]);
-/// assert_eq!(rows[0].id, "muse-ember-1.1-free");
+/// assert_eq!(rows[0].id, "deepseek-v4.1-flash-free");
 /// assert!(rows.iter().all(|r| r.id != "big-pickle"));
 /// let go = rows.iter().find(|r| r.id == "hy4-flash").unwrap();
 /// assert!(go.go_only);
@@ -258,11 +252,7 @@ mod tests {
     #[test]
     fn free_models_carry_their_verbatim_tags() {
         let rows = opencode_picker_rows(&[], &[]);
-        let ember = rows.iter().find(|r| r.id == "muse-ember-1.1-free").unwrap();
-        assert_eq!(
-            ember.tag,
-            "Free for a limited time \u{b7} No training \u{b7} Retained 30 days \u{b7} Some regions \u{b7} Daily limit"
-        );
+
         let flash = rows
             .iter()
             .find(|r| r.id == "deepseek-v4.1-flash-free")
@@ -325,11 +315,7 @@ mod tests {
             ],
             &["hy4-flash".into()],
         );
-        let ember = rows.iter().find(|r| r.id == "muse-ember-1.1-free").unwrap();
-        assert_eq!(
-            ember.tag,
-            "Free for a limited time \u{b7} No training \u{b7} Retained 30 days \u{b7} Some regions \u{b7} Daily limit"
-        );
+
         let flash_free = rows
             .iter()
             .find(|r| r.id == "deepseek-v4.1-flash-free")

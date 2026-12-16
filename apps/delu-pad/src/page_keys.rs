@@ -78,6 +78,7 @@ impl Workspace {
             .key_context("PageItems")
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 if w.page_key(&ev.keystroke, window, cx) {
+                    crate::app::press_list_key(cx, window, &ev.keystroke.key);
                     cx.stop_propagation()
                 }
             }))

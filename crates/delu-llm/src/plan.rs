@@ -76,7 +76,7 @@ fn takes_block_marks(model: &str) -> bool {
 
 /// True when OpenCode Go's model list offers `model` only over the Responses API (`"api":
 /// {"responses": ...}` with no chat-completions entry, `recommended_api: "responses"`; checked
-/// 13 Dec 2026 for `muse-ember-1.1-free`). Those models go over Responses; every other OpenCode
+/// for the built-in-key model). Those models go over Responses; every other OpenCode
 /// Go model keeps Chat Completions.
 fn responses_only(model: &str) -> bool {
     model == delu_ai::GO_BUILTIN_KEY_MODEL

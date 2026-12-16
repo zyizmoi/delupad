@@ -10,14 +10,22 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::margin::MarginView;
-use super::state::Card;
+use super::state::{Card, CommentsTrouble};
 use crate::delu_theme::{self as delu, Token};
-use crate::design::icon;
+use crate::design::{Button, icon};
 use crate::theme;
 
 fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
+
+/// The phone sheet's side padding: where its buttons end.
+const SHEET_PAD: f32 = 18.;
+/// The sheet's close: a 16 px glyph in a 44 px touch target.
+const CLOSE_GLYPH: f32 = 16.;
+const CLOSE_TARGET: f32 = 44.;
+/// The narrowest phone whose action row holds Argue back beside the other buttons.
+const ARGUE_FROM: f32 = 360.;
 
 /// Which surface the card is drawn on.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -75,9 +83,78 @@ impl MarginView {
         let s = kinds::style(c.kind);
         let hue = s.hue();
         let mine = c.is_own();
+        // This note's save failed: its card carries the retry line, and
+        // nowhere else (no toast on top of it).
+        let failed = editing
+            && self.ws.upgrade().is_some_and(|ws| {
+                ws.read(cx)
+                    .reader
+                    .comment_failed
+                    .as_ref()
+                    .is_some_and(|(id, _, _)| id == &c.id)
+            });
+        // A card action that could not be saved: its line, in this card only.
+        let tap_done = crate::delu_mobile::metrics::current().phone()
+            && !(crate::delu_mobile::touch_density() && crate::delu_mobile::shortcut_hints());
+        let card_failed_line = self.ws.upgrade().and_then(|ws| {
+            let (failed_id, field_open) = ws.read(cx).reader.card_failed.clone()?;
+            if failed_id != c.id {
+                return None;
+            }
+            Some(if field_open {
+                if tap_done {
+                    "Not saved. Tap Done to try again.".to_string()
+                } else {
+                    format!(
+                        "Not saved. Press {} to try again.",
+                        crate::shortcuts::keys("\u{21b5}")
+                    )
+                }
+            } else {
+                "Not saved.".to_string()
+            })
+        });
+        let comments_trouble = self
+            .ws
+            .upgrade()
+            .map(|ws| ws.read(cx).reader.comments_trouble)
+            .unwrap_or(CommentsTrouble::None);
         let body_size = if sheet { 16.5 } else { 15.5 };
         let pad_l = if sheet { 0. } else { 30. };
         let mut col = div().flex().flex_col();
+        if let Some(sentence) = comments_trouble.sentence() {
+            let name = comments_trouble.name().unwrap_or("comments-open-failed");
+            col = col.child(
+                div()
+                    .ml(px(pad_l))
+                    .mb(px(8.))
+                    .id(name)
+                    .debug_selector(move || name.into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .text_color(ink(Token::Ink2))
+                            .child(sentence),
+                    )
+                    .child(
+                        Button::outline(format!("{name}-retry"))
+                            .when(cfg!(test), |b| {
+                                let name = name.to_owned();
+                                b.debug_selector(move || format!("{name}-retry"))
+                            })
+                            .label("Try again")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let _ = this
+                                    .ws
+                                    .update(cx, |w, cx| w.reader_retry_comments_open(window, cx));
+                            })),
+                    ),
+            );
+        }
         // head: the in-flow card has the kind row; the sheet's tabs are drawn by the caller
         if !sheet {
             let small = |t: Token| {
@@ -279,6 +356,32 @@ impl MarginView {
                         .text_color(ink(Token::Ink))
                         .child(note_field.clone()),
                 );
+                if failed {
+                    // The retry is the Done button here, unless the
+                    // reviewer came with a keyboard (a phone shape with a
+                    // physical key seen): words follow the input in hand.
+                    let tap_done = crate::delu_mobile::metrics::current().phone()
+                        && !(crate::delu_mobile::touch_density()
+                            && crate::delu_mobile::shortcut_hints());
+                    col = col.child(
+                        div()
+                            .ml(px(pad_l))
+                            .mt(px(4.))
+                            .font_family(theme::MONO_FONT)
+                            .text_size(px(11.5))
+                            .line_height(px(16.))
+                            .text_color(ink(Token::Ink3))
+                            .debug_selector(|| "note-save-failed".into())
+                            .child(if tap_done {
+                                "Not saved. Tap Done to try again.".to_string()
+                            } else {
+                                format!(
+                                    "Not saved. Press {} to try again.",
+                                    crate::shortcuts::keys("\u{21b5}")
+                                )
+                            }),
+                    );
+                }
             } else {
                 col = col.child(
                     div()
@@ -335,6 +438,19 @@ impl MarginView {
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
                     .child(meta),
+            );
+        }
+        if let Some(line) = card_failed_line {
+            col = col.child(
+                div()
+                    .ml(px(pad_l))
+                    .mt(px(4.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(11.5))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .debug_selector(|| "card-save-failed".into())
+                    .child(line),
             );
         }
         // the Argue-back thread: the author in the prose face, the reader in sans
@@ -409,9 +525,19 @@ impl MarginView {
                         own_btn("own-done", "Done", true)
                             .flex_1()
                             .min_w_0()
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                let _ = this.ws.update(cx, |w, cx| w.reader_note_submit(cx));
+                                let saved = this
+                                    .ws
+                                    .update(cx, |w, cx| w.reader_note_submit(cx))
+                                    .unwrap_or(false);
+                                if !saved {
+                                    // The save failed: the keys stay with the words.
+                                    let _ = this.ws.update(cx, |w, cx| {
+                                        let f = w.reader.note_field.focus_handle(cx);
+                                        window.focus(&f, cx);
+                                    });
+                                }
                             })),
                     )
                     .child(
@@ -544,10 +670,15 @@ impl MarginView {
             })
         };
         let btn = |key: &'static str, label: &'static str, primary: bool| {
+            let text = div()
+                .debug_selector(move || format!("act-{key}-label"))
+                .whitespace_nowrap()
+                .child(label);
             let d = div()
                 .id(SharedString::from(format!("{key}-{}", c.id)))
+                .debug_selector(move || format!("act-{key}"))
                 .h(px(if sheet { 48. } else { 44. }))
-                .px(px(if sheet { 6. } else { 16. }))
+                .px(px(if sheet { 8. } else { 16. }))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -561,12 +692,12 @@ impl MarginView {
                 d.bg(ink(Token::Ink))
                     .border_color(ink(Token::Ink))
                     .text_color(ink(Token::Paper))
-                    .child(label)
+                    .child(text)
             } else {
                 d.bg(ink(Token::Raised))
                     .border_color(ink(Token::Rule2))
                     .text_color(ink(Token::Ink))
-                    .child(label)
+                    .child(text)
             }
         };
         let rpl = c.id.clone();
@@ -587,6 +718,7 @@ impl MarginView {
             } else {
                 ink(Token::Raised)
             })
+            .debug_selector(|| "card-pin".into())
             .child(icon("pin-tack", 20., ink(Token::Ink)))
             .on_click(act(Action::Pin, c.id.clone()));
         let (a, d, r) = (
@@ -607,18 +739,25 @@ impl MarginView {
             false,
         )
         .on_click(act(Action::KeepHere, c.id.clone()));
+        let phone = crate::delu_mobile::env(cx).size.0;
+        let argue_fits = phone >= ARGUE_FROM;
         if sheet {
             col = col.child(
                 div()
                     .mt(px(12.))
                     .flex()
-                    .gap(px(8.))
+                    // Under 390 px the labels need the room more than the gaps do.
+                    .gap(px(if phone < 390. { 6. } else { 8. }))
+                    // Each as wide as its label, the spare room shared: a label keeps
+                    // its 8 px while the row fits, and the pin stays on the edge.
                     .when(c.state == State::Uncertain, |row| {
-                        row.child(keep.flex_1().min_w_0())
+                        row.child(keep.flex_auto().min_w_0())
                     })
-                    .child(a.flex_1().min_w_0())
-                    .child(d.flex_1().min_w_0())
-                    .child(r.flex_1().min_w_0())
+                    .child(a.flex_auto().min_w_0())
+                    .child(d.flex_auto().min_w_0())
+                    // on a small phone the label runs over its border; the reply
+                    // field right above does the same
+                    .children(argue_fits.then(|| r.flex_auto().min_w_0()))
                     .child(pin),
             );
         } else {
@@ -645,9 +784,184 @@ pub(super) struct Open {
 }
 
 impl MarginView {
-    /// The phone comments sheet with no living card to open on: the
-    /// Detached list alone, as its only group.
-    pub(super) fn detached_sheet(
+    /// The head of the phone's comments sheet: the bar's sentence, the button
+    /// that helps and the sheet's one close. The same words and the same
+    /// button the desktop popover draws (see `Workspace::bar_sentence`).
+    ///
+    /// With no comment in the sheet the button is full width under the
+    /// sentence. Beside comments the state is one row: the sentence, a
+    /// secondary button and the close, the button going under the sentence
+    /// only where the row is too short for both.
+    fn sheet_head(&self, alone: bool, cx: &mut Context<Self>) -> Div {
+        let beside_comments = !alone;
+        let ws = self.ws.upgrade();
+        let speech = ws
+            .as_ref()
+            .and_then(|ws| ws.read(cx).bar_sentence(cx, ws.entity_id()));
+        let sentence = speech.as_ref().map(|(s, _)| s.clone());
+        let has_sentence = sentence.is_some();
+        let button = speech.and_then(|(_, a)| a).map(|a| {
+            use crate::delu_reader::state::SentenceAction as A;
+            let (id, label) = match a {
+                A::OpenSettings => ("sheet-sentence-settings", "Open Settings"),
+                A::SetUp => ("sheet-sentence-setup", "Set up"),
+                A::ChangeModel => ("sheet-sentence-change", "Change model"),
+                A::TryAgain => ("sheet-sentence-retry", "Try again"),
+                A::Review => ("sheet-sentence-review", "Review"),
+                A::Stop => ("sheet-sentence-stop", "Stop"),
+            };
+            let ws = self.ws.clone();
+            let button = if a.is_main(beside_comments) {
+                crate::design::Button::primary(id)
+            } else {
+                // The card's own second buttons (Dismiss, Argue back).
+                let b = crate::design::Button::outline(id)
+                    .border_color(ink(Token::Rule2))
+                    .bg(ink(Token::Raised))
+                    .shadow_none();
+                if beside_comments {
+                    b.rounded(px(10.))
+                        .px(px(16.))
+                        .text_size(px(14.5))
+                        .font_weight(FontWeight(600.))
+                } else {
+                    b
+                }
+            };
+            // Which weight was drawn, for the tests.
+            let weight = if a.is_main(beside_comments) {
+                "sheet-action-main"
+            } else {
+                "sheet-action-second"
+            };
+            div()
+                .debug_selector(|| "sheet-sentence-action".into())
+                .when(beside_comments, |d| d.flex_none())
+                .child(
+                    div()
+                        .debug_selector(move || weight.into())
+                        .flex()
+                        .flex_col()
+                        .child(
+                            button
+                                .label(label)
+                                // Alone, as tall as the sheet's other buttons; in the
+                                // row, the least touch target.
+                                .sized(if beside_comments {
+                                    crate::design::ButtonSize::SmTouch
+                                } else {
+                                    crate::design::ButtonSize::Touch
+                                })
+                                .on_click(cx.listener(move |_this, _, window, cx| {
+                                    let _ = ws.update(cx, |w, cx| {
+                                        w.reader.stopped_open = false;
+                                        match a {
+                                            A::TryAgain => w.reader_check_me(cx),
+                                            A::Review => crate::delu_consent::review(cx),
+                                            A::Stop => {
+                                                w.reader_stop_anything(cx);
+                                            }
+                                            _ => w.open_reader_settings(false, window, cx),
+                                        }
+                                    });
+                                })),
+                        ),
+                )
+        });
+        let sentence = sentence.map(|sentence| {
+            div()
+                .debug_selector(|| "sheet-sentence".into())
+                .min_w_0()
+                .text_size(px(14.))
+                .line_height(px(20.))
+                .text_color(ink(Token::Ink2))
+                .child(sentence)
+        });
+        let close = self.sheet_close(alone, cx);
+        if beside_comments {
+            // No pull up into the handle here: the button is a full target tall.
+            return div()
+                .mb(px(12.))
+                .flex()
+                .items_start()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_x(px(8.))
+                        // as tall as the button, so both centre on one line
+                        .children(sentence.map(|s| s.max_w_full().py(px(12.))))
+                        .children(button),
+                )
+                .child(close);
+        }
+        div()
+            .mb(px(12.))
+            .flex()
+            .flex_col()
+            .gap(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(8.))
+                    .when(!has_sentence, |d| d.child(div().flex_1()))
+                    .children(sentence.map(|s| s.flex_1()))
+                    .child(close.when(has_sentence, |d| d.mt(px(-12.)))),
+            )
+            .children(button)
+    }
+
+    /// True when the sheet's head has something to say. Without it (the banner says the
+    /// permission sentence itself) there is no head row, and the close rides in the sheet's
+    /// own first row.
+    fn sheet_has_head(&self, cx: &mut Context<Self>) -> bool {
+        self.ws
+            .upgrade()
+            .is_some_and(|ws| ws.read(cx).bar_sentence(cx, ws.entity_id()).is_some())
+    }
+
+    /// The sheet's one close. Its target reaches the sheet's edge, so the glyph ends where
+    /// the buttons below end.
+    fn sheet_close(&self, alone: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+        div()
+            .id("sheet-close")
+            .debug_selector(|| "sheet-close".into())
+            .role(Role::Button)
+            .aria_label("Close")
+            .flex_none()
+            .size(px(CLOSE_TARGET))
+            .mr(px(-SHEET_PAD))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(8.))
+            .cursor_pointer()
+            .hover(|s| s.bg(ink(Token::Paper3)))
+            .child(
+                div()
+                    .debug_selector(|| "sheet-close-glyph".into())
+                    .child(icon("x", CLOSE_GLYPH, ink(Token::Ink3))),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let _ = this.ws.update(cx, |w, cx| {
+                    if alone {
+                        w.reader_close_detached_sheet(window, cx)
+                    } else {
+                        w.reader_select(None, window, cx)
+                    }
+                });
+            }))
+    }
+
+    /// The phone comments sheet with no living card to open on: the bar's
+    /// sentence at its top, and the Detached list under it when there is one.
+    pub(super) fn sheet_alone(
         &self,
         items: &[super::state::Detached],
         open: bool,
@@ -665,6 +979,50 @@ impl MarginView {
             .upgrade()
             .map(|ws| ws.read(cx).reader.selected.clone())
             .unwrap_or_default();
+        let (comments_trouble, card_failed_id) = self
+            .ws
+            .upgrade()
+            .map(|ws| {
+                let r = ws.read(cx);
+                (
+                    r.reader.comments_trouble,
+                    r.reader.card_failed.as_ref().map(|(id, _)| id.clone()),
+                )
+            })
+            .unwrap_or((CommentsTrouble::None, None));
+        let open_failed_el = comments_trouble.sentence().map(|sentence| {
+            let name = comments_trouble.name().unwrap_or("comments-open-failed");
+            div()
+                .id(name)
+                .debug_selector(move || name.into())
+                .mb(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .line_height(px(19.))
+                        .text_color(ink(Token::Ink2))
+                        .child(sentence),
+                )
+                .child(
+                    Button::outline(format!("{name}-retry"))
+                        .when(cfg!(test), |b| {
+                            let name = name.to_owned();
+                            b.debug_selector(move || format!("{name}-retry"))
+                        })
+                        .label("Try again")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let _ = this
+                                .ws
+                                .update(cx, |w, cx| w.reader_retry_comments_open(window, cx));
+                        })),
+                )
+        });
+        // No sentence to head the sheet: the close rides in the list's heading.
+        let head = items.is_empty() || open_failed_el.is_some() || self.sheet_has_head(cx);
+        let heading_close = (!head).then(|| self.sheet_close(true, cx));
         let inner = div()
             .relative()
             .w(px(vw))
@@ -675,7 +1033,7 @@ impl MarginView {
             .border_color(ink(Token::Rule2))
             .rounded_t(px(22.))
             .shadow(crate::design::shadow::popover())
-            .px(px(18.))
+            .px(px(SHEET_PAD))
             .pt(px(8.))
             .pb(px(safe_b + 6.))
             .text_size(px(15.))
@@ -693,51 +1051,46 @@ impl MarginView {
                     .mx_auto()
                     .mb(px(10.)),
             )
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .mb(px(12.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(15.5))
-                            .font_weight(FontWeight(700.))
-                            .text_color(ink(Token::Ink2))
-                            .child(format!("Detached ({})", items.len())),
-                    )
-                    .child(
-                        div()
-                            .id("detached-sheet-close")
-                            .debug_selector(|| "detached-sheet-close".into())
-                            .size(px(48.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded(px(8.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(ink(Token::Paper3)))
-                            .child(icon("x", 16., ink(Token::Ink3)))
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                cx.stop_propagation();
-                                let _ = this
-                                    .ws
-                                    .update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .id("detached-sheet-scroll")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(super::margin::detached_group(
-                        items, open, selected, true, false, None, true, cx,
-                    )),
-            );
+            .children(head.then(|| self.sheet_head(true, cx)))
+            .children(open_failed_el)
+            .when(!items.is_empty(), |d| {
+                d.child(
+                    div()
+                        .mb(px(12.))
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(15.5))
+                                .font_weight(FontWeight(700.))
+                                .text_color(ink(Token::Ink2))
+                                .child(format!("Detached ({})", items.len())),
+                        )
+                        .children(heading_close),
+                )
+            })
+            .when(!items.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("detached-sheet-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(super::margin::detached_group(
+                            items,
+                            open,
+                            selected,
+                            true,
+                            false,
+                            None,
+                            true,
+                            card_failed_id,
+                            cx,
+                        )),
+                )
+            });
         let el = deferred(
             anchored()
                 .position(point(px(0.), px(vh)))
@@ -800,6 +1153,13 @@ impl MarginView {
                 r.detached_hint_id.clone(),
                 r.detached_hint_until > super::clock::now_ms(),
             )
+        });
+        let card_failed_id = self.ws.upgrade().and_then(|ws| {
+            ws.read(cx)
+                .reader
+                .card_failed
+                .as_ref()
+                .map(|(id, _)| id.clone())
         });
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let measure = {
@@ -900,27 +1260,6 @@ impl MarginView {
                         .text_size(px(12.))
                         .text_color(ink(Token::Ink3))
                         .child(format!("{} of {}", pos.0, pos.1)),
-                )
-                .child(
-                    div()
-                        .id("sheet-close")
-                        .debug_selector(|| "sheet-close".into())
-                        .ml(px(4.))
-                        .size(px(48.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(ink(Token::Paper3)))
-                        .child(icon("x", 16., ink(Token::Ink3)))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            let _ = this
-                                .ws
-                                .update(cx, |w, cx| w.reader_select(None, window, cx));
-                        })),
                 );
             let quote = full.then(|| {
                 div()
@@ -957,6 +1296,9 @@ impl MarginView {
             );
             let safe_b = env.safe.bottom;
             let (detached_items, detached_open) = detached;
+            let has_head = self.sheet_has_head(cx);
+            let close = (!has_head).then(|| self.sheet_close(false, cx));
+            let (tab_close, full_close) = if full { (None, close) } else { (close, None) };
             let inner = div()
                 .relative()
                 .w(px(vw))
@@ -967,7 +1309,7 @@ impl MarginView {
                 .border_color(ink(Token::Rule2))
                 .rounded_t(px(22.))
                 .shadow(crate::design::shadow::popover())
-                .px(px(18.))
+                .px(px(SHEET_PAD))
                 .pt(px(8.))
                 .pb(px(if full { 14. } else { safe_b + 6. }))
                 .text_size(px(15.))
@@ -981,48 +1323,30 @@ impl MarginView {
                         .mx_auto()
                         .mb(px(10.)),
                 )
-                .when(!full, |d| d.child(tabs))
+                // The bar's sentence and its helping button ride at the top
+                // of the sheet (the same words the desktop popover draws),
+                // whatever the state and however many comments there are.
+                .children(has_head.then(|| self.sheet_head(false, cx)))
+                .when(!full, |d| d.child(tabs.children(tab_close)))
                 .when(full, |d| {
-                    // full height (replying or writing your own note) keeps its ×: the tab row
-                    // it rides in is hidden here, and a sheet you cannot close is a trap (F03)
+                    // Full height (replying or writing your own note): the tab row is
+                    // hidden, so the position keeps a row of its own. The sheet's one
+                    // close stays in the head above.
                     d.child(
                         div()
+                            .mb(px(12.))
                             .flex()
                             .items_center()
                             .gap(px(8.))
-                            .mb(px(12.))
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w_0()
-                                    .whitespace_nowrap()
-                                    .overflow_hidden()
-                                    .text_ellipsis()
                                     .font_family(theme::MONO_FONT)
                                     .text_size(px(12.))
                                     .text_color(ink(Token::Ink3))
                                     .child(format!("{} of {}", pos.0, pos.1)),
                             )
-                            .child(
-                                div()
-                                    .id("sheet-close")
-                                    .debug_selector(|| "sheet-close".into())
-                                    .size(px(48.))
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(8.))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(ink(Token::Paper3)))
-                                    .child(icon("x", 16., ink(Token::Ink3)))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        let _ = this
-                                            .ws
-                                            .update(cx, |w, cx| w.reader_select(None, window, cx));
-                                    })),
-                            ),
+                            .children(full_close),
                     )
                 })
                 .children(quote)
@@ -1046,6 +1370,7 @@ impl MarginView {
                                 hint_flashing,
                                 hint_id.clone(),
                                 true,
+                                card_failed_id.clone(),
                                 cx,
                             )))
                         }),

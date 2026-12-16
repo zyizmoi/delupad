@@ -443,8 +443,15 @@ impl Editor {
                 self.scroll_to_current(window);
                 cx.notify();
             }
-            E::Submit => self.step_find(true, window, cx),
-            E::ShiftSubmit => self.step_find(false, window, cx),
+            // next and previous match: held, they go on
+            E::Submit => {
+                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                self.step_find(true, window, cx)
+            }
+            E::ShiftSubmit => {
+                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                self.step_find(false, window, cx)
+            }
             E::Cancel => self.close_find(window, cx),
             _ => {}
         }
