@@ -2287,6 +2287,15 @@ fn probe_model_save(saved: &str, ids: &[String], active_local: bool) -> Option<S
     ids.first().cloned()
 }
 
+/// How every refusal of a missing saved model ends (see [`names_missing_model`]).
+const CHOOSE_A_MODEL: &str = "Choose a model in Settings \u{203a} Delu AI.";
+
+/// Whether the refusal `why` names a saved model its provider lacks ([`missing_pick_line`]):
+/// an AI is connected there, so the line is what to say, not how to connect one.
+pub(crate) fn names_missing_model(why: &str) -> bool {
+    why.ends_with(CHOOSE_A_MODEL)
+}
+
 /// The refusal sentence for a saved local pick missing from the server's
 /// answered list: kept as the pick, shown as not found, named here.
 pub(crate) fn missing_saved_model(saved: &str, live: Option<&[String]>) -> Option<String> {
@@ -2295,7 +2304,7 @@ pub(crate) fn missing_saved_model(saved: &str, live: Option<&[String]>) -> Optio
         return None;
     }
     Some(format!(
-        "{saved} isn't on this computer any more. Choose a model in Settings \u{203a} Delu AI."
+        "{saved} isn't on this computer any more. {CHOOSE_A_MODEL}"
     ))
 }
 
@@ -2343,7 +2352,7 @@ pub(crate) fn missing_pick_line(
     }
     pick_missing(p, saved, live).then(|| {
         format!(
-            "{saved} is no longer offered by {}. Choose a model in Settings \u{203a} Delu AI.",
+            "{saved} is no longer offered by {}. {CHOOSE_A_MODEL}",
             p.name()
         )
     })
