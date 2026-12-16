@@ -657,6 +657,11 @@ impl MarginView {
             .min(env.size.1 - env.keyboard)
             .max(200.);
         let (vw, safe_b) = (env.size.0, env.safe.bottom);
+        let selected = self
+            .ws
+            .upgrade()
+            .map(|ws| ws.read(cx).reader.selected.clone())
+            .unwrap_or_default();
         let inner = div()
             .relative()
             .w(px(vw))
@@ -722,7 +727,7 @@ impl MarginView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(super::margin::detached_group(items, open, cx)),
+                    .child(super::margin::detached_group(items, open, selected, cx)),
             );
         let el = deferred(
             anchored()
@@ -773,6 +778,11 @@ impl MarginView {
             live.iter().position(|l| l.id == c.id).map_or(1, |i| i + 1),
             live.len(),
         );
+        let selected = self
+            .ws
+            .upgrade()
+            .map(|ws| ws.read(cx).reader.selected.clone())
+            .unwrap_or_default();
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let measure = {
             let (heights, id, editor, entity) = (
@@ -1013,6 +1023,7 @@ impl MarginView {
                             d.child(div().mt(px(12.)).child(super::margin::detached_group(
                                 detached_items,
                                 detached_open,
+                                selected,
                                 cx,
                             )))
                         }),
