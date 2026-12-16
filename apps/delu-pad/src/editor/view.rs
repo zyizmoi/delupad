@@ -4188,6 +4188,8 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.focus, cx);
+        let me = cx.entity_id();
+        crate::app::press_opens_note(cx, window, me);
         if redo {
             self.on_redo(&k::Redo, window, cx);
         } else {

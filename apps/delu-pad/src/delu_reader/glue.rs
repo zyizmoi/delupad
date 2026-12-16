@@ -1,6 +1,7 @@
 //! The workspace's side of Delu: feeding the editor's events in, starting runs,
 //! applying the author's answers, and pushing marks back into the editor.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 use web_time::Instant;
 
@@ -78,6 +79,28 @@ fn reader_path(e: &crate::store::Entry) -> String {
         e.meta.rel.clone()
     } else {
         format!("{}.md", e.id)
+    }
+}
+
+/// What one card's half-typed reply is now, seen from this window: `base` is the draft as this
+/// window last read or wrote the file, `mine` what it holds now, `disk` what the file says.
+/// A window that changed nothing takes the file (another window's words, or its send or discard);
+/// otherwise its own words stand, and newer words from elsewhere are never dropped: when both
+/// hold different new words, the saved ones come first, then this window's.
+fn merge_draft(
+    base: Option<&String>,
+    mine: Option<&String>,
+    disk: Option<&String>,
+) -> Option<String> {
+    if mine == base {
+        return disk.cloned();
+    }
+    if disk == base || disk == mine {
+        return mine.cloned();
+    }
+    match (mine, disk) {
+        (Some(mine), Some(disk)) => Some(format!("{disk} {mine}")),
+        (mine, disk) => mine.or(disk).cloned(),
     }
 }
 
@@ -767,6 +790,86 @@ impl Workspace {
         }
     }
 
+    /// Saves the open note's half-typed replies beside its comments and
+    /// brings back the ones kept there: words a person typed are never lost,
+    /// and never sent by themselves. Called wherever a half-typed comment is
+    /// saved, after a pause in typing a reply, when a draft goes, and when the
+    /// window comes forward. Another window may hold the same note, so each
+    /// draft is settled by [`merge_draft`], the open field's included.
+    pub(crate) fn reader_keep_replies(&mut self, cx: &mut gpui::App) {
+        self.reader_stash_reply(cx);
+        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+            return;
+        }
+        let (Some(path), Some(b)) = (self.reader.path.as_deref(), self.reader.bridge.as_ref())
+        else {
+            return;
+        };
+        let Some(note) = b.note_id_at(path) else {
+            return;
+        };
+        let base = self.reader.drafts_saved.remove(&note).unwrap_or_default();
+        // A file that cannot be read says nothing: as if no one else had written.
+        let disk = b.reply_drafts(&note).unwrap_or_else(|| base.clone());
+        let cards = b.annotations(path);
+        let mut ids: BTreeSet<String> = disk.keys().chain(base.keys()).cloned().collect();
+        ids.extend(cards.iter().map(|a| a.id.to_string()));
+        let mut next = BTreeMap::new();
+        let mut changed = false;
+        let mut open_field = None;
+        for id in ids {
+            let mine = self.reader.reply_drafts.get(&id);
+            let mut kept = merge_draft(base.get(&id), mine, disk.get(&id));
+            // A card dismissed past its undo is gone for good, its draft with it.
+            if cards
+                .iter()
+                .any(|a| a.id.as_str() == id && a.state == State::Dismissed)
+                && !self.reader.undo.iter().any(|(u, _)| *u == id)
+            {
+                kept = None;
+            }
+            if kept.as_ref() != mine {
+                changed = true;
+                if self.reader.replying.as_ref() == Some(&id) {
+                    open_field = Some(kept.clone().unwrap_or_default());
+                }
+                match &kept {
+                    Some(text) => self.reader.reply_drafts.insert(id.clone(), text.clone()),
+                    None => self.reader.reply_drafts.remove(&id),
+                };
+            }
+            if let Some(text) = kept {
+                next.insert(id, text);
+            }
+        }
+        // After a write that fails, what was read is the base: these words still
+        // count as new here, and the next save tries again.
+        let saved = if next == disk || b.set_reply_drafts(&note, &next) {
+            next
+        } else {
+            disk
+        };
+        if !saved.is_empty() {
+            self.reader.drafts_saved.insert(note, saved);
+        }
+        if let Some(text) = open_field {
+            self.reader
+                .reply_field
+                .update(cx, |f, cx| f.take_text(&text, cx));
+        }
+        if changed {
+            self.reader_notify_margin(cx);
+        }
+    }
+
+    /// A keystroke in the reply field: one save when the typing pauses.
+    fn reader_reply_typed(&mut self, cx: &mut Context<Self>) {
+        self.reader.drafts_due = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(crate::app::SAVE_DELAY).await;
+            let _ = this.update(cx, |w, cx| w.reader_keep_replies(cx));
+        }));
+    }
+
     /// Keeps the open reply field's words as that note's draft (an emptied
     /// field clears it). A reply is never sent by itself: it costs money,
     /// so leaving the note keeps the words instead of sending them.
@@ -789,9 +892,9 @@ impl Workspace {
     /// whenever a refresh finds the panel still holding another note's
     /// state, so no list can outlive the note it belongs to. The author's
     /// own words never leave with it: an open note field is submitted by
-    /// the caller first, and an open reply field is stashed here.
-    pub(crate) fn reader_reset_note(&mut self, cx: &gpui::App) {
-        self.reader_stash_reply(cx);
+    /// the caller first, and an open reply field is kept here.
+    pub(crate) fn reader_reset_note(&mut self, cx: &mut gpui::App) {
+        self.reader_keep_replies(cx);
         self.reader.cards.clear();
         self.reader.detached.clear();
         self.reader.sheet_alone = false;
@@ -820,7 +923,7 @@ impl Workspace {
     /// must not act for the note on screen. Every action that writes by
     /// annotation id under `path` starts here, so a late event from the
     /// note before can never touch the wrong note's sidecar.
-    pub(crate) fn reader_switched(&mut self, cx: &gpui::App) -> bool {
+    pub(crate) fn reader_switched(&mut self, cx: &mut gpui::App) -> bool {
         if self.reader.doc.as_deref() != self.current.as_deref() {
             self.reader_reset_note(cx);
             true
@@ -927,6 +1030,8 @@ impl Workspace {
                 self.reader.set_line_at(&key, None);
             }
         }
+        // The note's half-typed replies come back to their cards.
+        self.reader_keep_replies(cx);
         self.reader_jump(cx);
         self.reader_evaluate(cx);
         // A note opened after an App was torn down may hold the manual check that App had in
@@ -1317,8 +1422,17 @@ impl Workspace {
             return;
         };
         let kept = delu_ai::retained_stops(&stops, super::clock::now_ms());
-        if crate::settings::prefs().reader.stops == kept {
+        let prefs = crate::settings::prefs().reader;
+        if prefs.stops == kept {
             return;
+        }
+        // A model just found withdrawn: the list read before that no longer
+        // answers for it (it would end the stop at once). Only a list read
+        // from now on can say the model is offered again.
+        for s in &kept {
+            if s.reason == delu_ai::StopReason::ModelGone && !prefs.stops.contains(s) {
+                crate::delu_settings::forget_listed_model(cx, &prefs, s);
+            }
         }
         self.set_pref(|p| p.reader.stops = kept, cx);
     }
@@ -1481,7 +1595,10 @@ impl Workspace {
         // Cheap: Secrets caches every keychain read (delu_settings::Cached).
         self.reader_sync_client(cx);
         use super::state::Hold;
-        let held = if !sensed.focused {
+        // No AI first: nothing else holds a reader that has none, and every surface says so.
+        let held = if self.reader.refusal.is_some() {
+            Hold::NoProvider
+        } else if !sensed.focused {
             Hold::Window
         } else if sensed.low_power == Some(true) {
             Hold::LowPower
@@ -1493,8 +1610,6 @@ impl Workspace {
             Hold::Stopped
         } else if self.reader.consent_held {
             Hold::Consent
-        } else if self.reader.refusal.is_some() {
-            Hold::NoProvider
         } else {
             Hold::None
         };
@@ -1731,10 +1846,12 @@ impl Workspace {
                 &field,
                 |w, _, ev: &crate::input::TextFieldEvent, cx| match ev {
                     crate::input::TextFieldEvent::Submit => w.reader_submit_reply(cx),
+                    crate::input::TextFieldEvent::Changed => w.reader_reply_typed(cx),
                     crate::input::TextFieldEvent::Cancel => {
                         // Esc is the author's own discard: the draft goes too.
                         if let Some(id) = w.reader.replying.take() {
                             w.reader.reply_drafts.remove(&id);
+                            w.reader_keep_replies(cx);
                         }
                         w.reader_refresh(cx);
                     }
@@ -2262,14 +2379,12 @@ impl Workspace {
                     let _ = ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
                 },
             );
-        // A saved model the server no longer lists failed nothing and sent
-        // nothing: the toast says it, the header stays neutral.
-        if self.reader_missing_model(cx, why) {
-            if let Some(key) = self.reader.note_key().map(str::to_owned) {
-                self.reader.set_line_at(&key, Some(why.to_owned()));
-            }
-        } else {
-            self.reader_trouble(why.to_owned(), cx);
+        // Nothing was sent, so no read failed: the toast says it. A saved model the server no
+        // longer lists is also named on the note's line.
+        if self.reader_missing_model(cx, why)
+            && let Some(key) = self.reader.note_key().map(str::to_owned)
+        {
+            self.reader.set_line_at(&key, Some(why.to_owned()));
         }
         self.show_toast_with(toast, cx);
         cx.notify();
@@ -3533,6 +3648,8 @@ impl Workspace {
         if self.reader_switched(cx) {
             return;
         }
+        // Whatever the answer folds away, a half-typed reply is saved first.
+        self.reader_keep_replies(cx);
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -3566,13 +3683,16 @@ impl Workspace {
             },
             cx,
         );
+        // Fair point and Dismiss fold the card away with its reply field: the words wait as its
+        // draft, saved above (a dismissed card's goes with it once the undo window ends).
+        if matches!(action, Action::Accept | Action::Dismiss)
+            && self.reader.replying.as_deref() == Some(id)
+        {
+            self.reader.replying = None;
+        }
         // Fair point closes the card to its kind row and tick (DESIGN.md, "Accepted")
         if action == Action::Accept && self.reader.selected.as_deref() == Some(id) {
             self.reader.selected = None;
-            self.reader.replying = None;
-        }
-        if matches!(action, Action::Accept | Action::Dismiss) {
-            self.reader.reply_drafts.remove(id);
         }
         if action == Action::Dismiss {
             self.reader.undo.push((
@@ -3594,7 +3714,10 @@ impl Workspace {
                 cx.background_executor()
                     .timer(crate::design::motion::EXIT + Duration::from_millis(300))
                     .await;
-                let _ = this.update(cx, |w, cx| w.reader_refresh(cx));
+                let _ = this.update(cx, |w, cx| {
+                    w.reader_refresh(cx);
+                    w.reader_keep_replies(cx);
+                });
             })
             .detach();
         }
@@ -3650,7 +3773,7 @@ impl Workspace {
     ) {
         // The field being left keeps its words as that note's draft; the
         // field being opened shows its own draft again.
-        self.reader_stash_reply(cx);
+        self.reader_keep_replies(cx);
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = Some(id.to_owned());
         crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
@@ -3684,14 +3807,22 @@ impl Workspace {
         if body.trim().is_empty() {
             return;
         }
-        let sent = self.reader_reply(&id, &body, cx);
-        // Held for the consent sheet, refused for lack of a provider, or turned away by a full reader: keep the author's words.
-        if sent && !self.reader.consent_held {
-            self.reader.reply_drafts.remove(&id);
-            self.reader
-                .reply_field
-                .update(cx, |f, cx| f.set_text("", cx));
+        // Stored, the field clears itself; held for the consent sheet or refused, the words stay
+        // in it and are saved.
+        self.reader_reply(&id, &body, cx);
+        self.reader_keep_replies(cx);
+    }
+
+    /// Whether the note on screen holds the comment `id`.
+    pub(crate) fn reader_has_card(&mut self, id: &str, cx: &mut gpui::App) -> bool {
+        if self.reader_switched(cx) {
+            return false;
         }
+        let (Some(path), Some(b)) = (self.reader.path.as_deref(), self.reader.bridge.as_ref())
+        else {
+            return false;
+        };
+        b.annotations(path).iter().any(|a| a.id.as_str() == id)
     }
 
     /// Argue back: the author's words and the model's answer join the thread. These are the
@@ -3717,8 +3848,12 @@ impl Workspace {
             },
             cx,
         ) {
-            // The sheet owns the words now; no session draft may outlive it.
-            self.reader.reply_drafts.remove(id);
+            // Still the person's words until the reply is stored: kept as this card's draft,
+            // whatever they answer and whatever happens to the note meanwhile.
+            self.reader
+                .reply_drafts
+                .insert(id.to_owned(), body.to_owned());
+            self.reader_keep_replies(cx);
             cx.notify();
             return true;
         }
@@ -3749,13 +3884,25 @@ impl Workspace {
         {
             self.reader.card_failed = None;
         }
-        // The words are in the note's log now; the session draft has done its job.
-        self.reader.reply_drafts.remove(id);
         let client = b.client();
         let test_double = self.reader.test_double;
         let (stop, stopped) = futures::channel::oneshot::channel();
         let call_id = self.reader.begin_reply(&key, self.reader.top.clone(), stop);
         self.reader.set_line_at(&key, None);
+        // The words are in the note's log now: the draft has done its job, and a field still
+        // holding them clears (one typed on since keeps what it holds).
+        // Newer words for the same card (another window's) stay its draft.
+        if self.reader.reply_drafts.get(id).is_some_and(|d| d == body) {
+            self.reader.reply_drafts.remove(id);
+        }
+        if self.reader.replying.as_deref() == Some(id)
+            && self.reader.reply_field.read(cx).text == body
+        {
+            self.reader
+                .reply_field
+                .update(cx, |f, cx| f.set_text("", cx));
+        }
+        self.reader_keep_replies(cx);
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
@@ -4108,7 +4255,7 @@ impl Workspace {
         if self.reader.replying != self.reader.selected {
             // Choosing another card closes the reply field: its words stay
             // as that note's draft, to be shown again here.
-            self.reader_stash_reply(cx);
+            self.reader_keep_replies(cx);
             self.reader.replying = None;
         }
         if self.reader.selected.is_some() && own {
@@ -4252,7 +4399,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn reader_notify_margin(&self, cx: &mut Context<Self>) {
+    fn reader_notify_margin(&self, cx: &mut gpui::App) {
         // Deferred: this runs from the margin's own key and click handlers, which hold it mutably.
         if let Some(m) = self.reader.margin.clone() {
             cx.defer(move |cx| m.update(cx, |_, cx| cx.notify()));
@@ -5157,6 +5304,8 @@ impl Workspace {
     /// here. Only an explicit discard (`reader_drop_editing` at Give up,
     /// Esc in the field) lets the words go.
     pub(crate) fn reader_submit_editing(&mut self, cx: &mut Context<Self>) -> bool {
+        // A half-typed reply is kept at the same moments.
+        self.reader_keep_replies(cx);
         let Some(id) = self.reader.editing.clone() else {
             return true;
         };
@@ -5323,7 +5472,12 @@ impl Workspace {
         if self.reader.selected.as_deref() == Some(id) {
             self.reader.selected = None;
         }
+        // The card is gone for good: its field closes, and its draft goes.
+        if self.reader.replying.as_deref() == Some(id) {
+            self.reader.replying = None;
+        }
         self.reader.reply_drafts.remove(id);
+        self.reader_keep_replies(cx);
         self.reader_refresh(cx);
     }
 
@@ -5743,6 +5897,44 @@ fn moved_context(md: &str, exact: &str, prefix: &str, suffix: &str) -> Option<(S
 /// moved to another block (Enter), whose text the caret observer still needs from the old one.
 fn keeps_caret_text(remembered: Option<u64>, now: Option<u64>) -> bool {
     remembered.is_none() || remembered == now
+}
+
+#[cfg(test)]
+mod merge_draft_tests {
+    use super::merge_draft;
+
+    #[test]
+    fn every_order_of_two_windows() {
+        // (base, mine, disk) -> kept
+        for (base, mine, disk, kept) in [
+            // nothing changed here: the file wins
+            (None, None, None, None),
+            (None, None, Some("b"), Some("b")),
+            (Some("a"), Some("a"), Some("a"), Some("a")),
+            (Some("a"), Some("a"), Some("a b"), Some("a b")),
+            (Some("a"), Some("a"), None, None),
+            // changed here only: this window wins
+            (None, Some("m"), None, Some("m")),
+            (Some("a"), Some("a m"), Some("a"), Some("a m")),
+            (Some("a"), None, Some("a"), None),
+            // both changed: no new words are lost
+            (Some("a"), Some("a m"), Some("a b"), Some("a b a m")),
+            (None, Some("m"), Some("b"), Some("b m")),
+            (Some("a"), Some("a m"), Some("a m"), Some("a m")),
+            // sent or thrown away there, typed on here
+            (Some("a"), Some("a m"), None, Some("a m")),
+            // sent or thrown away here, typed on there
+            (Some("a"), None, Some("a b"), Some("a b")),
+            (Some("a"), None, None, None),
+        ] {
+            let [base, mine, disk] = [base, mine, disk].map(|s| s.map(str::to_owned));
+            assert_eq!(
+                merge_draft(base.as_ref(), mine.as_ref(), disk.as_ref()).as_deref(),
+                kept,
+                "base {base:?}, mine {mine:?}, disk {disk:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

@@ -121,7 +121,7 @@ Plain scrolling, arrow keys, clicks in the text, find-in-note (⌘F) next and pr
 
 - Opening and closing transient layers: the palette, menus, the slash menu, margin cards, the phone sheet, the drawer, dialogs, toasts. Esc and system back close these **before** touching history (§6.4).
 - Settings page changes inside Settings: they replace the Settings entry's page (§9.2).
-- Graph camera, focus, filter, layout switch ("Links · Meaning · Table"): they update the Graph entry's position.
+- Graph camera, focus, filter, layout switch ("Links · Table"): they update the Graph entry's position.
 - Undo, redo, a sync that changes the open note, a rename.
 - A step that fails: if the open note cannot be saved (`Confirm::SaveFailed`), nothing moves and both stacks stay as they were (the existing `a_step_counts_only_once_open` test).
 

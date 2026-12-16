@@ -169,7 +169,7 @@ Sizes: the panel width × 250 in the Graph's side panel (380 by default, §6.2);
 
 The editor pane becomes the graph. The sidebar stays. Anatomy:
 
-- **Top bar**, 44: breadcrumb "Graph", then a scope button "All notes ▾" (or a folder), a search field "Find a note" (220 wide, key /), a layout switch "Links · Meaning · Table" (Meaning is v1.1 and shows disabled until then; Table is §6.18), and on the right "Proposed 3" (only when there are proposals, §6.19), "Tensions 3" and the overflow menu.
+- **Top bar**, 44: breadcrumb "Graph", then a scope button "All notes ▾" (or a folder), a search field "Find a note" (220 wide, key /), a layout switch "Links · Table" (a "Meaning" layout between them is v1.1 and is not drawn until it works; Table is §6.18), and on the right "Proposed 3" (only when there are proposals, §6.19), "Tensions 3" and the overflow menu.
 - **Chip row**, 36: the relation filter chips (§6.8) and, at the right, "Only tensions". The row is also the legend.
 - **Canvas**, fills the pane, `--paper`.
 - **Side panel**, at the shared panel width (380 by default, §6.2), on the right, shown when a note is selected: title (Bricolage 650, 17), path in mono, word count and dates in mono, the local graph at panel width × 250 (no axis labels here), then the Connections groups as in §6.2. Buttons: "Open note" (Enter), "Focus" (Space), "Path from here" (P).
@@ -873,7 +873,7 @@ The mockup designer listed places where the first draft of this spec could not b
 | 13 | The settings frame was asked for at 1440 × 1100, the settings window is 1180 × 820 | The window keeps its size and scrolls; the frame is a 1440 × 1100 drawing | §6.17 |
 | 14 | "Glyph tile outlined" says nothing for relations with no tile | A dashed "+" tile on proposed Backs up and Expands on lines; the same dashed outline on proposal cards | §6.1, §6.20 |
 | 15 | Backs up and Expands on rows did not say which note backs up which | The same ← and → arrows as Links rows | §6.2 |
-| 16 | The layout switch was "Links · Meaning" in one section and gained "Table" in another | One switch: "Links · Meaning · Table", Meaning disabled until v1.1 | §6.4 |
+| 16 | The layout switch was "Links · Meaning" in one section and gained "Table" in another | One switch: "Links · Table"; Meaning is not drawn until it works (v1.1) | §6.4 |
 | 17 | Chips had no state for "not available yet" | An unavailable state for indexing and the empty library; key caps only when a keyboard is attached | §6.5, §6.8 |
 | 18 | The status strip counted connections while the canvas drew fewer lines | The strip names both, and every "hidden" message offers the way back | §6.6, §6.8 |
 | 19 | Tensions had no place for its own controls | A view row replaces the chip row in Tensions and in the Proposed queue | §6.12, §6.19 |

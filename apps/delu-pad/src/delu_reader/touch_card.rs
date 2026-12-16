@@ -93,6 +93,10 @@ impl MarginView {
                     .as_ref()
                     .is_some_and(|(id, _, _)| id == &c.id)
             });
+        let draft = self
+            .ws
+            .upgrade()
+            .and_then(|ws| ws.read(cx).reader.reply_drafts.get(&c.id).cloned());
         // A card action that could not be saved: its line, in this card only.
         let tap_done = crate::delu_mobile::metrics::current().phone()
             && !(crate::delu_mobile::touch_density() && crate::delu_mobile::shortcut_hints());
@@ -612,7 +616,16 @@ impl MarginView {
                             .text_color(ink(Token::Ink))
                             .child(field.clone())
                     })
-                    .when(!replying, |d| d.child("Argue back\u{2026}")),
+                    .when(!replying, |d| match draft {
+                        // half-typed words wait in the pill, as typed
+                        Some(words) => d
+                            .debug_selector(|| "reply-draft".into())
+                            .font_family(theme::PROSE_FONT)
+                            .text_size(px(17.))
+                            .text_color(ink(Token::Ink2))
+                            .child(words),
+                        None => d.child("Argue back\u{2026}"),
+                    }),
             )
             .child(
                 div()
@@ -742,17 +755,20 @@ impl MarginView {
         let phone = crate::delu_mobile::env(cx).size.0;
         let argue_fits = phone >= ARGUE_FROM;
         if sheet {
+            // A doubtful comment's "Keep here" has a line of its own above the row: five
+            // controls do not fit a phone's width.
+            let doubtful = c.state == State::Uncertain;
+            if doubtful {
+                col = col.child(div().mt(px(12.)).flex().child(keep.flex_1()));
+            }
             col = col.child(
                 div()
-                    .mt(px(12.))
+                    .mt(px(if doubtful { 8. } else { 12. }))
                     .flex()
                     // Under 390 px the labels need the room more than the gaps do.
                     .gap(px(if phone < 390. { 6. } else { 8. }))
                     // Each as wide as its label, the spare room shared: a label keeps
                     // its 8 px while the row fits, and the pin stays on the edge.
-                    .when(c.state == State::Uncertain, |row| {
-                        row.child(keep.flex_auto().min_w_0())
-                    })
                     .child(a.flex_auto().min_w_0())
                     .child(d.flex_auto().min_w_0())
                     // on a small phone the label runs over its border; the reply

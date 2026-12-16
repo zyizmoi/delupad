@@ -1429,6 +1429,46 @@ fn thread(w: &Workspace, id: &str) -> (usize, usize) {
     (mine, card.thread.len() - mine)
 }
 
+/// The phone sheet's own Stop, tapped with a reply out: the reply's call is dropped, nothing
+/// late lands, and the person's words stay.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_phone_sheets_stop_takes_a_reply_that_is_out(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx, cards) = note_with_cards(cx);
+    let card = cards[0].clone();
+    let gate = gated_bridge(&ws, cx);
+    gate.plan("my first words", Ok("one".into()));
+    draw(cx, &ws, (390., 844.));
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card.clone()), window, cx)
+    });
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&card, "my first words", cx));
+    });
+    for _ in 0..10 {
+        draw(cx, &ws, (390., 844.));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    assert_eq!(gate.waiting(), 1, "setup: the reply is out");
+    let stop = cx
+        .debug_bounds("sheet-sentence-action")
+        .expect("the sheet offers Stop");
+    cx.simulate_click(stop.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.replies.is_empty(), "the tap stopped the reply");
+        assert!(!w.reader.busy(), "not busy");
+    });
+    gate.release("my first words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(thread(w, &card), (1, 0), "no late answer, the words kept");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Two replies on one card: each has its own Stop, and both are answered.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]

@@ -452,8 +452,8 @@ fn held_once_keys_are_stopped_even_where_they_began(cx: &mut TestAppContext) {
                     if runs != Some(*action) {
                         return false;
                     }
-                    crate::app::press_fresh(cx, window, keystroke, &context, true, false);
-                    crate::app::press_repeat_blocked(cx, window, keystroke, true)
+                    crate::app::press_fresh(cx, window, keystroke, &context, None, true, false);
+                    crate::app::press_repeat_blocked(cx, window, keystroke, None, true)
                 })
             });
         if !stopped {
@@ -493,6 +493,11 @@ fn repeats_by_place(action: &str, decision: Held) -> bool {
     decision == Held::ByPlace && (action.starts_with("editor::") || action == "field::Paste")
 }
 
+/// Whether this walk expects the action to repeat.
+fn repeats(action: &str, decision: Held) -> bool {
+    matches!(decision, Held::Repeats | Held::Travels) || repeats_by_place(action, decision)
+}
+
 /// Every action that repeats, pressed for real where it applies: the place that applies it has
 /// claimed the press (or its field keeps the keys), so the repeats go through.
 #[gpui::test]
@@ -524,7 +529,7 @@ fn held_repeating_keys_go_on(cx: &mut TestAppContext) {
         for (action, decision) in TABLE {
             // where the handler decides, what is tried here repeats: the note's Enter, Tab and
             // Shift+Enter, and a paste into an ordinary field
-            if *decision != Held::Repeats && !repeats_by_place(action, *decision) {
+            if !repeats(action, *decision) {
                 continue;
             }
             let Some(binding) = bindings.iter().find(|b| {
@@ -570,8 +575,13 @@ fn held_repeating_keys_go_on(cx: &mut TestAppContext) {
             }
             down(cx, last, false);
             let blocked = cx.update(|window, cx| {
-                let in_title = false;
-                crate::app::press_repeat_blocked(cx, window, last, in_title)
+                let note = ws
+                    .read(cx)
+                    .editor
+                    .as_ref()
+                    .filter(|ed| ed.read(cx).focus.is_focused(window))
+                    .map(|ed| ed.entity_id());
+                crate::app::press_repeat_blocked(cx, window, last, note, false)
             });
             down(cx, last, true);
             up(cx, last);
@@ -598,10 +608,7 @@ fn held_repeating_keys_go_on(cx: &mut TestAppContext) {
         "held, these stop after once: {stopped:?}"
     );
     // every repeating action was tried somewhere
-    let repeating = TABLE
-        .iter()
-        .filter(|(a, d)| *d == Held::Repeats || repeats_by_place(a, *d))
-        .count();
+    let repeating = TABLE.iter().filter(|(a, d)| repeats(a, *d)).count();
     assert_eq!(tried, repeating, "each repeating action was pressed once");
 }
 

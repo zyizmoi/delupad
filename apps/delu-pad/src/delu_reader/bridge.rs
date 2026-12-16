@@ -5,7 +5,7 @@
 //! the reader never writes into the real note. Everything the mirror's vault does completes
 //! at once, so the async workspace calls are driven with [`drive`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::pin;
@@ -34,6 +34,10 @@ pub(crate) fn drive<F: Future>(f: F) -> Option<F::Output> {
         Poll::Ready(v) => Some(v),
         Poll::Pending => None,
     }
+}
+
+fn drafts_file(note: &str) -> Option<VaultPath> {
+    VaultPath::new(format!(".delu/drafts/{note}.json")).ok()
 }
 
 /// Why a bridge call failed.
@@ -1473,6 +1477,39 @@ impl Bridge {
         Ok(true)
     }
 
+    /// The half-typed replies of the note filed under `note`, by card id:
+    /// `.delu/drafts/<note id>.json`, beside its comments and never in the
+    /// note. The person's words, so they stay until sent, emptied, or the card
+    /// or the note is gone for good. `None` when the file is there and cannot
+    /// be read, which is not the same as no drafts.
+    pub(crate) fn reply_drafts(&self, note: &str) -> Option<BTreeMap<String, String>> {
+        let Some(file) = drafts_file(note) else {
+            return Some(BTreeMap::new());
+        };
+        match self.vault.read_current(&file) {
+            Some(b) => serde_json::from_slice(&b).ok(),
+            None => self.vault.is_absent(&file).then(BTreeMap::new),
+        }
+    }
+
+    /// Keeps `drafts` as that note's half-typed replies; an empty map removes
+    /// the file. False when it could not be written (the words are still in
+    /// memory, and the next save tries again).
+    pub(crate) fn set_reply_drafts(&self, note: &str, drafts: &BTreeMap<String, String>) -> bool {
+        let Some(file) = drafts_file(note) else {
+            return false;
+        };
+        if drafts.is_empty() {
+            return self.vault.drop_file(&file).is_ok();
+        }
+        serde_json::to_vec(drafts).is_ok_and(|json| {
+            matches!(
+                drive(delu_ports::Vault::write(&self.vault, &file, &json)),
+                Some(Ok(()))
+            )
+        })
+    }
+
     /// The pending-read sidecar of `path`: `.delu/pending/<note id>.txt`, three
     /// comma-separated lines (owed block hashes, recent run starts, and the
     /// waiting-conditions fingerprint). Hashes only, never note text, never a key.
@@ -2120,6 +2157,12 @@ impl Bridge {
             self.persist_pending(vp.as_str());
         }
         runs
+    }
+
+    /// Whether `path` has a paragraph that an automatic read still has to take: after a failed
+    /// read, the one that will be tried again.
+    pub(crate) fn owes_read(&self, path: &str) -> bool {
+        VaultPath::new(path).is_ok_and(|vp| !self.session.pending_reads(&vp, now_ms()).0.is_empty())
     }
 
     /// When an automatic run could next start (see `ReaderEngine::next_wake`).
