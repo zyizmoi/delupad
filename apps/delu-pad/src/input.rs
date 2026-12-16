@@ -585,26 +585,30 @@ impl TextField {
         }
     }
 
-    fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
+    fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
             if self.masked
                 && let Some(hook) = self.on_masked_paste.clone()
                 && hook(self, t.clone(), cx)
             {
+                // the paste saved the key (or refused it): a send, once per press
+                crate::app::press_took(cx, window, crate::app::PressTook::Once);
                 return;
             }
             self.replace(self.sel.clone(), &t, cx);
         }
     }
 
-    fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
+    fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
         if self.multiline {
             return self.replace(self.sel.clone(), "\n", cx);
         }
+        // sending, opening, naming: once per press; a subscriber that steps (find) claims it back
+        crate::app::press_took(cx, window, crate::app::PressTook::Once);
         cx.emit(TextFieldEvent::Submit);
     }
 
-    fn shift_submit(&mut self, _: &ShiftSubmit, _: &mut Window, cx: &mut Context<Self>) {
+    fn shift_submit(&mut self, _: &ShiftSubmit, window: &mut Window, cx: &mut Context<Self>) {
         if self.multiline {
             return self.replace(self.sel.clone(), "\n", cx);
         }
@@ -614,34 +618,47 @@ impl TextField {
             self.multiline = false;
             return;
         }
+        crate::app::press_took(cx, window, crate::app::PressTook::Once);
         cx.emit(TextFieldEvent::ShiftSubmit);
     }
 
     /// ⌘Z / ⌘⇧Z: the field's own steps. With none left a single-line field lets the keys go on (a table's
     /// cell: nowhere, its table waits until the cell is left), a multi-line one keeps them.
-    fn undo(&mut self, _: &Undo, _: &mut Window, cx: &mut Context<Self>) {
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        // held, it goes on through the field's steps
+        crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
         if !self.step(true, cx) && !self.multiline {
             cx.propagate();
         }
     }
 
-    fn redo(&mut self, _: &Redo, _: &mut Window, cx: &mut Context<Self>) {
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        // held, it goes on through the field's steps
+        crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
         if !self.step(false, cx) && !self.multiline {
             cx.propagate();
         }
     }
 
-    fn tab(&mut self, _: &Tab, _: &mut Window, cx: &mut Context<Self>) {
+    fn tab(&mut self, _: &Tab, window: &mut Window, cx: &mut Context<Self>) {
         match (self.tab_events, self.multiline) {
-            (true, _) => cx.emit(TextFieldEvent::Tab),
+            (true, _) => {
+                // the next or previous field: held, it goes on
+                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                cx.emit(TextFieldEvent::Tab)
+            }
             (false, false) => cx.propagate(),
             _ => {}
         }
     }
 
-    fn shift_tab(&mut self, _: &ShiftTab, _: &mut Window, cx: &mut Context<Self>) {
+    fn shift_tab(&mut self, _: &ShiftTab, window: &mut Window, cx: &mut Context<Self>) {
         match (self.tab_events, self.multiline) {
-            (true, _) => cx.emit(TextFieldEvent::ShiftTab),
+            (true, _) => {
+                // the next or previous field: held, it goes on
+                crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                cx.emit(TextFieldEvent::ShiftTab)
+            }
             (false, false) => cx.propagate(),
             _ => {}
         }
@@ -795,6 +812,12 @@ pub(crate) fn admit(
     max_len: Option<usize>,
 ) -> String {
     let range = clamp_range(text, range.clone());
+    // A lone line break in a single-line field adds nothing: it is the text
+    // tail of a Return the field already handled as its own press (a failed
+    // save keeps the field and its words; a stray space would join them).
+    if !multiline && (s == "\n" || s == "\r" || s == "\r\n") {
+        return String::new();
+    }
     let mut s = if multiline {
         s.replace("\r\n", "\n").replace('\r', "\n")
     } else {

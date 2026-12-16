@@ -8188,6 +8188,14 @@ impl Workspace {
                             if k.modifiers.modified() {
                                 return;
                             }
+                            if k.key == "backspace" {
+                                // held, it keeps deleting
+                                crate::app::press_took(
+                                    cx,
+                                    window,
+                                    crate::app::PressTook::Repeatable,
+                                );
+                            }
                             let ui = cx.global_mut::<ReaderUi>();
                             match k.key.as_str() {
                                 "backspace" => {

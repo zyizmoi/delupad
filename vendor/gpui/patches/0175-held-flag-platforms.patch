@@ -1,0 +1,169 @@
+held repeats keep their held flag on X11 and through the macOS IME
+
+X11 synthesizes auto-repeat as release+press pairs (the release is
+filtered in the poll loop) and hardcoded is_held: false, so every
+repeat looked fresh at whatever had focus then. Track keycodes
+currently down so a press whose keycode is already down is reported
+held; cleared on focus-out, where a release may never arrive.
+
+macOS do_command_by_selector reconstructed IME-routed keydowns with
+is_held: false. Stash the original event's held flag with the
+keystroke and carry it through.
+
+Not tested live on X11 (no X11 machine here): a unit test covers the
+held-key translation; the poll-loop pairing heuristic is upstream's.
+
+diff --git a/crates/gpui_platform_linux/src/linux/x11/client.rs b/crates/gpui_platform_linux/src/linux/x11/client.rs
+index d26242bc045980eafc0ca18cd0d4b304d8a770c3..b2fe581f285a0cb750149dfd39eb91b1a09efc8c 100644
+--- a/crates/gpui_platform_linux/src/linux/x11/client.rs
++++ b/crates/gpui_platform_linux/src/linux/x11/client.rs
+@@ -182,6 +182,31 @@ struct ScrollAxisState {
+     scroll_value: Option<f32>,
+ }
+ 
++/// Keycodes currently down, for reporting held repeats (delu: 0175
++/// x11-held-flag). Not tested on a live X11 server (no X11 machine in
++/// CI): X11's own pairing of auto-repeat release+press events happens in
++/// the poll loop; this covers only the held-flag translation of the
++/// press/release stream that reaches dispatch.
++#[derive(Default)]
++pub(crate) struct HeldKeys {
++    down: std::collections::HashSet<u8>,
++}
++
++impl HeldKeys {
++    /// A press of `keycode`: true when it was already down (a held repeat).
++    fn press(&mut self, keycode: u8) -> bool {
++        !self.down.insert(keycode)
++    }
++
++    fn release(&mut self, keycode: u8) {
++        self.down.remove(&keycode);
++    }
++
++    fn clear(&mut self) {
++        self.down.clear();
++    }
++}
++
+ pub struct X11ClientState {
+     /// A weak pointer to this state, for event-loop callbacks registered by its methods.
+     this: X11ClientStatePtr,
+@@ -228,6 +253,11 @@ pub struct X11ClientState {
+     pub(crate) pre_edit_text: Option<String>,
+     pub(crate) composing: bool,
+     pub(crate) pre_key_char_down: Option<Keystroke>,
++    // delu: 0175 x11-held-flag. Keycodes currently down: X11 synthesizes
++    // auto-repeat as release+press pairs (the release filtered in the
++    // poll loop above), so a press whose keycode is already down is a
++    // held repeat — reported with is_held like every other platform.
++    pub(crate) held_keys: HeldKeys,
+     pub(crate) cursor_handle: cursor::Handle,
+     pub(crate) cursor_styles: FxHashMap<xproto::Window, CursorStyle>,
+     pub(crate) cursor_cache: FxHashMap<CursorStyle, Option<xproto::Cursor>>,
+@@ -565,6 +595,7 @@ impl X11Connection {
+                 compose_state,
+                 pre_edit_text: None,
+                 pre_key_char_down: None,
++                held_keys: HeldKeys::default(),
+                 composing: false,
+ 
+                 cursor_handle,
+@@ -1116,6 +1147,7 @@ impl X11Client {
+                     compose_state.reset();
+                 }
+                 state.pre_edit_text.take();
++                state.held_keys.clear();
+                 state.restore_cursor_after_hide();
+                 drop(state);
+                 self.reset_ime();
+@@ -1183,6 +1215,12 @@ impl X11Client {
+                 let window = self.get_window(event.event)?;
+                 let mut state = self.0.borrow_mut();
+ 
++                // delu: 0175 x11-held-flag. A press for a keycode already
++                // down is an auto-repeat (its paired release was filtered
++                // in the poll loop); a genuine re-press within that same
++                // 20 ms pairing window is indistinguishable and counts
++                // as a repeat too.
++                let is_held = state.held_keys.press(event.detail);
+                 let modifiers = modifiers_from_state(event.state);
+                 state.modifiers = modifiers;
+                 state.pre_key_char_down.take();
+@@ -1239,13 +1277,14 @@ impl X11Client {
+                 drop(state);
+                 window.handle_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                     keystroke,
+-                    is_held: false,
++                    is_held,
+                     prefer_character_input: false,
+                 }));
+             }
+             Event::KeyRelease(event) => {
+                 let window = self.get_window(event.event)?;
+                 let mut state = self.0.borrow_mut();
++                state.held_keys.release(event.detail);
+ 
+                 let modifiers = modifiers_from_state(event.state);
+                 state.modifiers = modifiers;
+@@ -3069,6 +3108,19 @@ fn xkb_state_for_key_event(xkb: &xkbc::State, event_state: xproto::KeyButMask) -
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn held_keys_mark_only_repeats() {
++        let mut held = HeldKeys::default();
++        assert!(!held.press(36), "the fresh press of Enter");
++        assert!(held.press(36), "its auto-repeat (paired release filtered)");
++        assert!(held.press(36), "and again");
++        assert!(!held.press(50), "Shift's own fresh press");
++        held.release(36);
++        assert!(!held.press(36), "a press after the real release is fresh");
++        held.clear();
++        assert!(!held.press(50), "clear forgets Shift too: its next press is fresh");
++    }
++
+     fn test_keymap(layouts: &str) -> xkbc::Keymap {
+         test_keymap_with_variant(layouts, "")
+     }
+diff --git a/crates/gpui_platform_macos/src/window.rs b/crates/gpui_platform_macos/src/window.rs
+index 6c91cb313fe10eaa189234af770d659d52e0c593..e6d1abd31978002083e10c113da9ef38c63f91ce 100644
+--- a/crates/gpui_platform_macos/src/window.rs
++++ b/crates/gpui_platform_macos/src/window.rs
+@@ -691,7 +691,10 @@ struct MacWindowState {
+     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
+     transparent_titlebar: bool,
+     previous_modifiers_changed_event: Option<PlatformInput>,
+-    keystroke_for_do_command: Option<Keystroke>,
++    // delu: 0175 held-flag-platforms. The keystroke stashed for
++    // `do_command_by_selector` together with the original event's held
++    // flag, so a key routed through the IME keeps its repeat-ness.
++    keystroke_for_do_command: Option<(Keystroke, bool)>,
+     do_command_handled: Option<bool>,
+     external_files_dragged: bool,
+     // Whether the next left-mouse click is also the focusing click.
+@@ -3129,7 +3132,10 @@ extern "C" fn handle_key_event(
+             {
+                 {
+                     let mut lock = window_state.as_ref().lock();
+-                    lock.keystroke_for_do_command = Some(key_down_event.keystroke.clone());
++                    lock.keystroke_for_do_command = Some((
++                        key_down_event.keystroke.clone(),
++                        key_down_event.is_held,
++                    ));
+                     lock.do_command_handled.take();
+                     drop(lock);
+                 }
+@@ -4034,10 +4040,10 @@ extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, _: Sel) {
+     let mut event_callback = lock.event_callback.take();
+     drop(lock);
+ 
+-    if let Some((keystroke, callback)) = keystroke.zip(event_callback.as_mut()) {
++    if let Some(((keystroke, is_held), callback)) = keystroke.zip(event_callback.as_mut()) {
+         let handled = (callback)(PlatformInput::KeyDown(KeyDownEvent {
+             keystroke,
+-            is_held: false,
++            is_held,
+             prefer_character_input: false,
+         }));
+         state.as_ref().lock().do_command_handled = Some(!handled.propagate);

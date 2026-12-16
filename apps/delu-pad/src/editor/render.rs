@@ -3813,7 +3813,7 @@ impl Editor {
                 ed.settle_armed_text_drag(cx);
                 if ed.read_only {
                     if ed.focus.is_focused(window) {
-                        ed.read_only_key(ev, cx);
+                        ed.read_only_key(ev, window, cx);
                     }
                 } else {
                     ed.handle_vim_key(ev, window, cx);

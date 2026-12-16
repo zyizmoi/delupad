@@ -241,6 +241,8 @@ pub fn root<E: InteractiveElement>(e: E) -> E {
         {
             return;
         }
+        // held, Tab keeps walking
+        crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
         step(!ev.keystroke.modifiers.shift, None, window, cx);
         cx.stop_propagation();
     })
@@ -516,6 +518,8 @@ pub fn trap<E: InteractiveElement>(e: E, scope: &FocusHandle) -> E {
         {
             return;
         }
+        // held, Tab keeps walking
+        crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
         step(!ev.keystroke.modifiers.shift, Some(&s), window, cx);
         cx.stop_propagation();
     })
@@ -765,6 +769,8 @@ pub fn member(
             let Some(to) = super::menu::next_row(&on, at, step) else {
                 return;
             };
+            // held, the arrows keep moving
+            crate::app::press_list_key(cx, window, &k.key);
             let m = &g.now[to];
             window.focus(&m.handle, cx);
             show(window);

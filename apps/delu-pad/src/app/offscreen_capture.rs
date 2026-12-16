@@ -173,6 +173,14 @@ fn note_page_offscreen() {
         })
         .expect("the edited label");
     cx.run_until_parked();
+    // The app's own open callbacks are not run here: attach the reader once,
+    // so margin scenarios (NPE_MARGIN, NPE_COMMENTS) have their panel.
+    handle
+        .update(&mut cx, |workspace, window, cx| {
+            workspace.reader_open(window, cx);
+        })
+        .expect("the reader");
+    cx.run_until_parked();
 
     // `NPE_SIDEBAR`: pin the library beside the page (the tablet widths).
     if std::env::var_os("NPE_SIDEBAR").is_some() {
@@ -492,6 +500,33 @@ fn note_page_offscreen() {
                 cx.notify();
             })
             .expect("the detached scenario state");
+        cx.run_until_parked();
+        frame(&mut cx);
+        frame(&mut cx);
+    }
+
+    if let Ok(state) = std::env::var("NPE_COMMENTS") {
+        // The comments' failure line: `opened` (nothing loaded) or `saved`
+        // (a card is on screen, a change could not be written). `-sheet`
+        // opens the phone's comments sheet, where the line lives there.
+        handle
+            .update(&mut cx, |workspace, window, cx| {
+                workspace.reader.comments_trouble = match state.as_str() {
+                    "opened" | "opened-sheet" => {
+                        crate::delu_reader::state::CommentsTrouble::NotOpened
+                    }
+                    _ => crate::delu_reader::state::CommentsTrouble::NotSaved,
+                };
+                workspace.reader.margin_open = true;
+                if state.ends_with("-sheet") {
+                    workspace.reader_toggle_notes(window, cx);
+                }
+                if let Some(m) = workspace.reader.margin.clone() {
+                    m.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            })
+            .expect("the comments scenario state");
         cx.run_until_parked();
         frame(&mut cx);
         frame(&mut cx);
