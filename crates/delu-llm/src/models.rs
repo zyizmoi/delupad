@@ -474,6 +474,30 @@ async fn get_json(
     if let Some(k) = api_key.filter(|k| !k.is_empty()) {
         request = request.header("authorization", format!("Bearer {k}"));
     }
+    send_json(http, request).await
+}
+
+/// POSTs `body` as JSON to `url` through `http`, mapping failures as [`get_json`].
+/// Used for Ollama's `/api/show` (a model name, nothing else; it does not
+/// load the model).
+async fn post_json(
+    http: &dyn HttpClient,
+    url: &str,
+    api_key: Option<&str>,
+    timeout_ms: u64,
+    body: &[u8],
+) -> Result<Value, LlmError> {
+    let mut request = HttpRequest::new(HttpMethod::Post, url)
+        .timeout_ms(timeout_ms)
+        .body(body.to_vec())
+        .header("content-type", "application/json");
+    if let Some(k) = api_key.filter(|k| !k.is_empty()) {
+        request = request.header("authorization", format!("Bearer {k}"));
+    }
+    send_json(http, request).await
+}
+
+async fn send_json(http: &dyn HttpClient, request: HttpRequest) -> Result<Value, LlmError> {
     let response = http
         .send(request)
         .await
@@ -492,6 +516,38 @@ async fn get_json(
         });
     }
     serde_json::from_slice(&response.body).map_err(|e| LlmError::InvalidResponse(e.to_string()))
+}
+
+/// Asks Ollama what each listed model can do (`POST /api/show`, answered
+/// from the manifest without loading the model): a `capabilities` list
+/// holding `"completion"` chats; a non-empty list without it does not.
+/// Any failure leaves the model unknown. One short call per model.
+async fn enrich_ollama_caps(
+    http: &dyn HttpClient,
+    bare: &str,
+    models: &mut [LocalModelInfo],
+    api_key: Option<&str>,
+    timeout_ms: u64,
+) {
+    for m in models.iter_mut() {
+        if m.chat.is_some() {
+            continue;
+        }
+        let body = serde_json::json!({ "model": m.id }).to_string();
+        if let Ok(v) = post_json(
+            http,
+            &format!("{bare}/api/show"),
+            api_key,
+            timeout_ms,
+            body.as_bytes(),
+        )
+        .await
+            && let Some(caps) = v.get("capabilities").and_then(Value::as_array)
+            && !caps.is_empty()
+        {
+            m.chat = Some(caps.iter().any(|c| c.as_str() == Some("completion")));
+        }
+    }
 }
 
 /// Ollama's native list (`GET /api/tags`): `{"models": [{"name": .., "size": bytes}]}`.
