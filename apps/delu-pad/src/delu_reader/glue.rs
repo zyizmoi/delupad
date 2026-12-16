@@ -2745,12 +2745,10 @@ impl Workspace {
                         } else if manual && validated == 0 && raw_dropped > 0 {
                             // The model did flag things and every card was
                             // dropped: that is unreadable, not read-and-empty.
-                            trouble = Some(
-                                crate::delu_settings::unreadable_line(
-                                    crate::settings::prefs().reader.provider.is_local(),
-                                )
-                                .into(),
-                            );
+                            // The wording follows the provider that ran this
+                            // read, captured at its start (`was_local`), not
+                            // the provider chosen now.
+                            trouble = Some(crate::delu_settings::unreadable_line(was_local).into());
                         } else if validated == 0 && raw_dropped > 0 {
                             // Automatic twin of the branch above: the model
                             // flagged things and every card was dropped, so
@@ -2793,13 +2791,9 @@ impl Workspace {
                         } else if manual {
                             // A press that got an unreadable answer says so like
                             // other manual failures: the note's line (until the
-                            // next attempt) and the toast below.
-                            trouble = Some(
-                                crate::delu_settings::unreadable_line(
-                                    crate::settings::prefs().reader.provider.is_local(),
-                                )
-                                .into(),
-                            );
+                            // next attempt) and the toast below. The wording
+                            // follows the provider that ran this read.
+                            trouble = Some(crate::delu_settings::unreadable_line(was_local).into());
                         } else if unlocated > 0 && (drops.is_empty() || drops_all_placement(&drops))
                         {
                             // Automatic twin of the manual branch: validated

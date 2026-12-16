@@ -2949,6 +2949,46 @@ mod tests {
         assert_eq!(capture.seen.lock().expect("seen").len(), 0, "nothing sent");
     }
 
+    /// A cloud press with every kind off is refused by the engine before
+    /// any plan exists: nothing is sent and the refusal is told, not lost.
+    #[test]
+    fn a_cloud_press_with_every_kind_off_sends_nothing() {
+        use delu_ai::{EngineError, ProviderKind};
+        let vault = MemoryVault::new();
+        vault.put("n.md", TWO_PARAS).unwrap();
+        let ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let capture = std::sync::Arc::new(CaptureLlm::default());
+        let settings = delu_ai::ReaderSettings {
+            enabled_kinds: Vec::new(),
+            ..delu_ai::ReaderSettings::default()
+        };
+        let mut session = ReaderSession::new(
+            std::sync::Arc::clone(&capture),
+            ModelRef {
+                provider: ProviderKind::Anthropic,
+                model: "mock".into(),
+            },
+            settings,
+        );
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        let refused = session.check_me(&ws, &path, &[BlockRef::Index(1)], 1_000);
+        assert!(
+            matches!(refused, Err(ReaderError::Engine(EngineError::NoKinds))),
+            "refused at the press, told plainly: {refused:?}"
+        );
+        assert_eq!(
+            capture.seen.lock().expect("seen").len(),
+            0,
+            "nothing sent, cloud or local"
+        );
+    }
+
     /// An unreadable local answer (broken JSON) is not read-and-empty: the
     /// blocks stay unchecked for one automatic retry, then settle until
     /// their text changes; a manual press always reads again.

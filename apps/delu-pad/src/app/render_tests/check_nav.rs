@@ -1972,6 +1972,257 @@ fn a_failed_call_that_the_engine_discards_still_says_so(cx: &mut TestAppContext)
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The drawn automatic-unreadable line at phone width: word, tip and status.
+#[cfg(not(target_family = "wasm"))]
+fn assert_unreadable_drawn(ws: &Entity<Workspace>, cx: &mut VisualTestContext, where_: &str) {
+    draw(cx, ws, (390., 844.));
+    let (word, tip, status) = ws.read_with(cx, |w, cx| {
+        let bare = w.reader.bar_status(cx, ws.entity_id());
+        (
+            bare.word.clone(),
+            bare.tip.clone(),
+            w.reader.status_text(cx, ws.entity_id()),
+        )
+    });
+    assert_eq!(
+        word, "couldn't read",
+        "{where_}: phone word, status {status:?}"
+    );
+    assert!(
+        tip.contains("couldn't read the answer"),
+        "{where_}: the line beside the note: {tip:?}"
+    );
+    assert!(
+        status.contains("couldn't read the answer"),
+        "{where_}: drawn status: {status:?}"
+    );
+}
+
+/// An automatic read whose every card was dropped leaves its plain line
+/// drawn beside the note (desktop word and phone word alike), still there
+/// on returning to the note, and never as a toast (H1).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn an_automatic_unreadable_read_draws_its_line_here_and_on_return(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let b = "# Other\n\nNOTE-B something else entirely is written in this second note here now.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Other 6".to_owned(), b.to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    let id_a = note_id(&ws, cx, "Untitled 5.md");
+    let id_b = note_id(&ws, cx, "Other 6.md");
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let _log = recording_bridge(&ws, cx);
+    let (key, run) = ws.update(cx, |w, _cx| {
+        let path = w.reader.path.clone().expect("the note has a path");
+        let md = format!("{a}\nA short new paragraph about rent in this street.\n");
+        let bridge = w.reader.bridge.as_mut().expect("a bridge");
+        bridge.apply_settings(delu_ai::ReaderSettings {
+            on_save: true,
+            cooldown_ms: 0,
+            ..delu_ai::ReaderSettings::default()
+        });
+        bridge.sync_note(&path, &md).expect("syncs");
+        let run = bridge
+            .saved(
+                &path,
+                delu_ai::EnvState {
+                    focused: true,
+                    on_battery: false,
+                    low_power: false,
+                },
+            )
+            .expect("saved reads")
+            .expect("the new paragraph reads on save");
+        let key = w.reader.note_key().expect("a note key").to_owned();
+        (key, run)
+    });
+    assert!(!run.plan().manual, "the saved run is automatic");
+    let reply = r#"{"annotations":[{"block_id":"b1","quote":"words that are nowhere in the note at all","kind":"assumption","severity":"minor","confidence":"high","title":"Somewhere else","body":"This is about shoppers.","question_for_author":"What would you tell them?","sources":[]}],"nothing_to_flag":false}"#;
+    ws.update(cx, |w, _| w.seed_run_for_test(&key));
+    ws.update(cx, |w, cx| {
+        w.reader_finish_for_test(
+            &key,
+            run,
+            "mock",
+            "critique",
+            0,
+            Ok(delu_ai::CompletionResponse {
+                text: reply.to_owned(),
+                usage: delu_ai::Usage::default(),
+                model: "mock".into(),
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    assert_unreadable_drawn(&ws, cx, "on the note");
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        !titles.iter().any(|t| t.contains("couldn't read")),
+        "no toast for an automatic read: {titles:?}"
+    );
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    assert_unreadable_drawn(&ws, cx, "on return");
+    draw(cx, &ws, (1440., 900.));
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
+    assert!(
+        status.contains("couldn't read the answer"),
+        "desktop width draws the same line: {status:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// An automatic read that found nothing starts its few calm seconds when
+/// the note is returned to, if the read landed while it was away (H1).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn nothing_to_ask_shows_for_a_few_seconds_on_return(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let b = "# Other\n\nNOTE-B something else entirely is written in this second note here now.\n";
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Untitled 5".to_owned(), a.to_owned()),
+            ("Other 6".to_owned(), b.to_owned()),
+        ],
+    );
+    draw(cx, &ws, (390., 844.));
+    let id_a = note_id(&ws, cx, "Untitled 5.md");
+    let id_b = note_id(&ws, cx, "Other 6.md");
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    let _log = recording_bridge(&ws, cx);
+    let (key, run) = ws.update(cx, |w, _cx| {
+        let path = w.reader.path.clone().expect("the note has a path");
+        let md = format!("{a}\nA short new paragraph about rent in this street.\n");
+        let bridge = w.reader.bridge.as_mut().expect("a bridge");
+        bridge.apply_settings(delu_ai::ReaderSettings {
+            on_save: true,
+            cooldown_ms: 0,
+            ..delu_ai::ReaderSettings::default()
+        });
+        bridge.sync_note(&path, &md).expect("syncs");
+        let run = bridge
+            .saved(
+                &path,
+                delu_ai::EnvState {
+                    focused: true,
+                    on_battery: false,
+                    low_power: false,
+                },
+            )
+            .expect("saved reads")
+            .expect("the new paragraph reads on save");
+        let key = w.reader.note_key().expect("a note key").to_owned();
+        (key, run)
+    });
+    // Leave before the read lands: the finish happens with this note away.
+    ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+    cx.run_until_parked();
+    ws.update(cx, |w, _| w.seed_run_for_test(&key));
+    ws.update(cx, |w, cx| {
+        w.reader_finish_for_test(
+            &key,
+            run,
+            "mock",
+            "critique",
+            0,
+            Ok(delu_ai::CompletionResponse {
+                text: r#"{"annotations":[],"nothing_to_flag":true}"#.to_owned(),
+                usage: delu_ai::Usage::default(),
+                model: "mock".into(),
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    let (word, status) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+            w.reader.status_text(cx, ws.entity_id()),
+        )
+    });
+    assert_eq!(word, "nothing new", "phone word on return: {status:?}");
+    assert!(
+        status.contains("nothing to ask"),
+        "nothing-to-ask drawn on return: {status:?}"
+    );
+    draw(cx, &ws, (1440., 900.));
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
+    assert!(
+        status.contains("nothing to ask"),
+        "desktop width draws it too: {status:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A Check me press with every kind switched off sends nothing: the engine
+/// refuses (cloud and local alike; the cloud refusal is pinned in
+/// `delu-reader`'s session tests), and the note's plain line says why,
+/// drawn beside the note (H2).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_press_with_every_kind_off_sends_nothing_and_says_so(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), a.to_owned())]);
+    draw(cx, &ws, (390., 844.));
+    let _log = recording_bridge(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [false; 5];
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    assert!(
+        _log.notes().is_empty(),
+        "nothing sent with every switch off: {:?}",
+        _log.notes()
+    );
+    let (word, tip, status) = ws.read_with(cx, |w, cx| {
+        let bare = w.reader.bar_status(cx, ws.entity_id());
+        (
+            bare.word.clone(),
+            bare.tip.clone(),
+            w.reader.status_text(cx, ws.entity_id()),
+        )
+    });
+    assert_eq!(word, "off", "drawn word: {status:?}");
+    assert_eq!(tip, "Everything Delu looks for is switched off.");
+    assert!(
+        status.contains("Everything Delu looks for is switched off."),
+        "drawn status: {status:?}"
+    );
+    draw(cx, &ws, (1440., 900.));
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
+    assert!(
+        status.contains("Everything Delu looks for is switched off."),
+        "desktop width draws it too: {status:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// A manual network failure offers one Try again action, and nothing calls the model until a
 /// person clicks it. Today there is no toast, so the click finds no action.
 #[cfg(not(target_family = "wasm"))]

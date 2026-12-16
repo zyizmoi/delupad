@@ -584,6 +584,10 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
     });
     assert_eq!(word, "couldn't place", "drawn word: {status:?}");
     assert!(
+        tip.contains("found nothing it could point to"),
+        "tip: {tip:?}"
+    );
+    assert!(
         status.contains("found nothing it could point to"),
         "drawn status: {status:?}"
     );
