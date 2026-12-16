@@ -846,38 +846,67 @@ fn tabs_note_delete_paragraph_saves() {
     );
 }
 
-/// Perf probe (manual): median save_editor time for one typed letter in a
-/// large note. Run: cargo test -p delu-doc --test preserve_matrix large_note -- --ignored --nocapture
+/// Perf probe (manual): median save_editor time for one typed letter and
+/// for one block move, at ~170 KB and ~1 MB. Run:
+/// cargo test -p delu-doc --test preserve_matrix large_note -- --ignored --nocapture
 #[test]
 #[ignore = "perf probe"]
 fn large_note_save_time() {
-    let mut src = String::from("---\ntitle: Big\n---\n\n");
-    for i in 0..3000 {
-        src.push_str(&format!(
-            "Paragraph {i} with some words **bold** and a [[link]].\n\n"
-        ));
+    for paras in [3_000usize, 18_000] {
+        let mut src = String::from("---\ntitle: Big\n---\n\n");
+        for i in 0..paras {
+            src.push_str(&format!(
+                "Paragraph {i} with some words **bold** and a [[link]].\n\n"
+            ));
+        }
+        src.push_str("- a list\n- items\n\n| a | b |\n|---|---|\n| 1 | 2 |\n");
+        let bytes = src.as_bytes();
+        // Typing one letter in the first paragraph.
+        {
+            let (mut s, id, _file, dir) = open(&format!("large-type{paras}"), bytes);
+            let doc = s.load_for_edit(&id, false).expect("load");
+            let mut core = Core::new(doc);
+            let first = core.doc.blocks[1].id;
+            let len = core.doc.blocks[1].text.len();
+            core.sel = Selection::caret(Pos::new(first, len));
+            core.insert_text("X");
+            let mut times = Vec::new();
+            for _ in 0..5 {
+                let t = Instant::now();
+                s.save_editor(&id, &core.doc).expect("save");
+                times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            eprintln!(
+                "type ({} bytes): median {:.2} ms {:?}",
+                bytes.len(),
+                times[times.len() / 2],
+                times
+            );
+            cleanup(s, &dir);
+        }
+        // Moving block 10 near the end.
+        {
+            let (mut s, id, _file, dir) = open(&format!("large-move{paras}"), bytes);
+            let doc = s.load_for_edit(&id, false).expect("load");
+            let mut core = Core::new(doc);
+            let moved = core.doc.blocks[10].id;
+            let target = core.doc.blocks[core.doc.blocks.len() - 11].id;
+            core.move_block(moved, target, true);
+            let mut times = Vec::new();
+            for _ in 0..5 {
+                let t = Instant::now();
+                s.save_editor(&id, &core.doc).expect("save");
+                times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+            times.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            eprintln!(
+                "move ({} bytes): median {:.2} ms {:?}",
+                bytes.len(),
+                times[times.len() / 2],
+                times
+            );
+            cleanup(s, &dir);
+        }
     }
-    src.push_str("- a list\n- items\n\n| a | b |\n|---|---|\n| 1 | 2 |\n");
-    let bytes = src.as_bytes();
-    let (mut s, id, _file, dir) = open("large", bytes);
-    let doc = s.load_for_edit(&id, false).expect("load");
-    let mut core = Core::new(doc);
-    let first = core.doc.blocks[1].id;
-    let len = core.doc.blocks[1].text.len();
-    core.sel = Selection::caret(Pos::new(first, len));
-    core.insert_text("X");
-    let mut times = Vec::new();
-    for _ in 0..5 {
-        let t = Instant::now();
-        s.save_editor(&id, &core.doc).expect("save");
-        times.push(t.elapsed().as_secs_f64() * 1000.0);
-    }
-    times.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    eprintln!(
-        "large note ({} bytes): median save_editor {:.2} ms (times {:?})",
-        bytes.len(),
-        times[times.len() / 2],
-        times
-    );
-    cleanup(s, &dir);
 }
