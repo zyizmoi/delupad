@@ -1578,19 +1578,23 @@ pub(crate) const SESSION_ONLY_DEV: bool = cfg!(all(debug_assertions, not(feature
 /// must never prompt for it. The switch can only turn the keychain off: unset, or any value but
 /// `1`, keeps the profile's normal store. `cargo xtask guard no-keychain-dev` holds the runner
 /// side of this contract.
+#[cfg(not(target_family = "wasm"))]
 pub(crate) const IN_MEMORY_SECRETS_ENV: &str = "DELU_IN_MEMORY_SECRETS";
 
+#[cfg(not(target_family = "wasm"))]
 fn env_forces_memory(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
 /// Whether the environment forces session-only secrets (see [`IN_MEMORY_SECRETS_ENV`]).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn secrets_forced_memory() -> bool {
     env_forces_memory(std::env::var(IN_MEMORY_SECRETS_ENV).ok().as_deref())
 }
 
 /// Whether this run keeps secrets in memory only: every debug build, or any build the
 /// environment forced (see [`IN_MEMORY_SECRETS_ENV`]).
+#[cfg(not(target_family = "wasm"))]
 pub(crate) fn session_only() -> bool {
     SESSION_ONLY_DEV || secrets_forced_memory()
 }
