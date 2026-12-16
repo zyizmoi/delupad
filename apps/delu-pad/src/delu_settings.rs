@@ -4861,7 +4861,7 @@ impl Workspace {
         let when_held = if in_use_p.is_none() {
             Some("Needs an AI. Find similar notes works without one.")
         } else if !prefs.questions_enabled {
-            Some("Ask questions about my writing is off.")
+            Some("Turn on Ask questions about my writing to choose when.")
         } else if stopped && nothing {
             Some("Paused until you raise the limit.")
         } else if stopped {

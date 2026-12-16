@@ -384,7 +384,8 @@ fn all_off_keeps_the_sentences_and_holds_what_cannot_run(cx: &mut TestAppContext
             ASK,
             SIMILAR_NAMING_THE_OPTION,
             FIRST,
-            "Ask questions about my writing is off.",
+            // PO: what makes When usable again, not one of the three rows being off.
+            "Turn on Ask questions about my writing to choose when.",
         ],
     );
     assert!(!ws.read_with(cx, |w, _| w.similar_facts().row().on()));
