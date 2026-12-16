@@ -67,6 +67,7 @@ impl Workspace {
         let rec = self.gx.more.bounds.clone();
         let button = icon_btn("gx-more", "dots")
             .debug_selector(|| "gx-more".into())
+            .role(gpui::Role::Button)
             .aria_label("Graph options")
             .relative()
             .flex_none()

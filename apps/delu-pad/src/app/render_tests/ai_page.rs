@@ -750,6 +750,31 @@ fn the_folder_keys_go_back_to_add_folder(cx: &mut TestAppContext) {
     assert!(ringed(cx, "reader-folder-add"), "after Add");
 }
 
+/// Section 5: a screen reader hears what minus and plus do, not the signs.
+#[gpui::test]
+fn the_steppers_have_names(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_library(cx, &WITH_FOLDERS);
+    show(&ws, cx, WIDE);
+    let more = cx.debug_bounds("reader-advanced").expect("the More row");
+    cx.simulate_click(more.center(), gpui::Modifiers::none());
+    cx.simulate_accessibility_activation();
+    cx.run_until_parked();
+    draw(cx, &ws, WIDE);
+    let tree = cx
+        .update(|window, _| window.debug_a11y_tree_json())
+        .expect("the accessibility tree");
+    for name in [
+        "Lower the daily limit",
+        "Raise the daily limit",
+        "Fewer comments per check",
+        "More comments per check",
+        "Remove ",
+    ] {
+        assert!(tree.contains(name), "{name}");
+    }
+}
+
 /// PO: one button style on the page, the one "Add key" wears.
 #[gpui::test]
 fn every_button_on_the_page_is_the_add_key_button(cx: &mut TestAppContext) {
