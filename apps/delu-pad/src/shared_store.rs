@@ -1194,6 +1194,27 @@ impl SharedStore {
             }
         }
     }
+    /// Reserves `did` for the note at `rel` in `top` (minted in memory by
+    /// the bridge, not yet in the file): a move records it.
+    pub fn reserve_note_id(&self, top: &str, rel: &str, did: &str) {
+        self.follow();
+        let mut sh = self.0.borrow_mut();
+        if let Some(s) = sh.tops.store(top) {
+            s.reserve_note_id(rel, did);
+        }
+    }
+
+    /// The top-level folder key whose directory is `dir`, if known.
+    pub fn top_key_for_dir(&self, dir: &std::path::Path) -> Option<String> {
+        self.follow();
+        let sh = self.0.borrow();
+        sh.tops
+            .folders
+            .iter()
+            .find(|r| r.path == dir)
+            .map(|r| r.key.clone())
+    }
+
     /// Unions every open top's leftover logs into where their notes live
     /// now (move-record chains), clearing a source log only after its
     /// events are verified in the target.

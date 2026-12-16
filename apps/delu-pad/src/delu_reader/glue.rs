@@ -2161,6 +2161,7 @@ impl Workspace {
             Some(w) => b.check_scoped(&path, w),
             None => b.check_me(&path),
         });
+        self.reader_drain_reservations();
         match run {
             Some(Ok(run)) => {
                 self.reader.set_line_at(&key, None);
@@ -2705,6 +2706,7 @@ impl Workspace {
         }
         let mut trouble = None;
         let mut empty_validated: Option<usize> = None;
+        let finish_did = run.plan().note_id.clone();
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
                 match b.finish(run, result) {
@@ -2723,6 +2725,7 @@ impl Workspace {
         } else if live {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
+        self.reader_refresh_settled(finish_did.as_str(), &run_top);
         if trouble.is_none()
             && let Some(why) = failed_call.as_deref()
         {
@@ -3464,6 +3467,49 @@ impl Workspace {
     /// the file's frontmatter is the durable identity, the mirror only
     /// proposes. Best-effort and silent on the status line — a failure is
     /// logged; the annotation log still holds the cards.
+    /// Feeds the bridge's in-memory note-id reservations to the store, so
+    /// a move records the id even before its line reaches the file.
+    pub(crate) fn reader_drain_reservations(&mut self) {
+        let Some(top) = self.reader.top.clone() else {
+            return;
+        };
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
+        };
+        for (path, did) in b.take_reservations() {
+            self.store.reserve_note_id(&top, &path, &did);
+        }
+    }
+
+    /// A finished check's appends landed in `from_top`'s log and settle
+    /// carried them to where the note lives now: take them into that
+    /// top's open bridge at once, so the panel shows the new cards
+    /// without a restart.
+    pub(crate) fn reader_refresh_settled(&mut self, did: &str, from_top: &Option<String>) {
+        let Some(from) = from_top.as_deref() else {
+            return;
+        };
+        let Some(from_dir) = self.store.top_path(from) else {
+            return;
+        };
+        let end = delu_doc::store::resolve_move_chain(&from_dir, did);
+        if end == from_dir {
+            return;
+        }
+        let Some(dest_key) = self.store.top_key_for_dir(&end) else {
+            return;
+        };
+        let Some(db) = self.reader.bridge_for(Some(&dest_key)) else {
+            return;
+        };
+        db.refresh_log(did);
+        if let Some(path) = db.path_of_id(did)
+            && let Ok(text) = delu_doc::vfs::read_to_string(end.join(&path))
+        {
+            let _ = db.sync_note(&path, &text);
+        }
+    }
+
     pub(crate) fn reader_drain_id_writes(&mut self) {
         let Some(b) = self.reader.bridge.as_mut() else {
             return;
@@ -4057,6 +4103,7 @@ impl Workspace {
             self.reader.fresh = true;
             self.reader_begin_edit(id.as_str(), "", window, cx);
         }
+        self.reader_drain_reservations();
         why
     }
 

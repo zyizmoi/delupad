@@ -51,6 +51,8 @@ impl Store {
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),
+            reserved_ids: self.reserved_ids.clone(),
+            settled_lens: self.settled_lens.clone(),
             parsed: hash(&self.parsed, only),
             checked: if only.is_some() {
                 Default::default()
