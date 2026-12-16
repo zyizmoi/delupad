@@ -194,7 +194,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 <dt>What do the words mean?</dt><dd>Linked: one note links to the other. Similar topic: the same subject, found on this device without AI. Agrees and Disagrees: picked by you or found by Delu.</dd>
 <dt>What if Delu is wrong?</dt><dd>Press the word above the title and pick another, or Not related. You can undo it.</dd>
 <dt>Does this change my notes?</dt><dd>Only when you pick Agrees or Disagrees yourself. That adds one line to the header of the note you have open.</dd>
-<dt>What is sent?</dt><dd>Finding similar notes sends nothing. To compare two notes, Delu sends passages from both to the AI you chose. With a local model they stay on your computer.</dd>
+<dt>What is sent?</dt><dd>Finding similar notes sends nothing. To ask questions, Delu sends the paragraph you are writing and the note’s title. To compare two notes, Delu sends passages from both to the AI you chose. With a local model they stay on your computer.</dd>
 <dt>What is a local model?</dt><dd>One you run yourself, with Ollama or LM Studio. The 30 MB download for similar notes is separate and works on phones too.</dd>
 <dt>What does × do?</dt><dd>It hides the line until you switch one of the two on or off.</dd>
 </dl>
@@ -315,7 +315,7 @@ function tell(){$('#try').textContent=S.away?'The line stays hidden until you ch
  put('#sw','<div class="two"><span class="lb">Delu AI</span>'+fs('ai','Delu AI',[['none','No AI'],['on','AI on'],['off','AI switched off']],1)+'<span class="lb">Similar notes</span>'+fs('sim','Similar notes',[['on','On'],['off','Off']],1)+'</div>'+fs('theme','Look',[['light','Light'],['dark','Dark']],1)+(innerWidth>=640?fs('device','Size',[['desktop','Desktop'],['phone','Phone']],1):'')+'<button class="again" data-again>Start again</button>');
  put('#sw2',fs('files','30 MB download',[['no','Not on the device'],['yes','On the device']])+fs('net','Connection',[['wifi','Wi-Fi'],['mobile','Mobile data']])+fs('other','Other notes',[['none','As they are'],['empty','None yet'],['both','Bus lanes links back'],['marked','Library says Agrees']])+fs('local','Local models',[['yes','From 0.3.0'],['no','Before']]));
  const row=(n,t,ctl,s)=>'<div class="sr"><b id="'+n+'">'+t+'</b>'+ctl+'<span'+s+'</span></div>',sw=(n,on,d)=>'<button role="switch" aria-labelledby="'+n+'" aria-checked="'+on+'" data-do="'+d+'"><i></i></button>';
- put('#set','<small>In Settings, Delu AI</small>'+row('setS','Find similar notes',sw('setS',simOn(),'togs'),' id="simt">')+row('setA','Spot where notes agree or disagree',S.ai==='none'?'<button class="btn" data-do="setupS">Set up</button>':sw('setA',S.ai==='on','tog'),'>'+(S.ai==='none'?'Needs an AI.':!simOn()?'Needs Find similar notes.':'Delu compares similar notes, using your AI.')));simText()}
+ put('#set','<small>In Settings, Delu AI</small>'+row('setS','Find similar notes',sw('setS',simOn(),'togs'),' id="simt">')+row('setA','Spot where notes agree or disagree',S.ai==='none'?'<button class="btn" data-do="setupS">Set up</button>':sw('setA',S.ai==='on','tog'),'>'+(S.ai==='none'?'Needs an AI.':!simOn()?'Turn on Find similar notes first.':'Delu compares similar notes, using your AI.')));simText()}
 
 let tm,wk;
 const stop=()=>{clearTimeout(wk);clearInterval(wk)};

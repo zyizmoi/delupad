@@ -224,7 +224,7 @@ changing it. A keeps every combination a person has set (§7).
    - *Spot where notes agree or disagree* (Your AI): on or off, "Delu compares
      similar notes, using your AI." No AI: "Needs an AI." with a Set up button
      in the place of the switch; it goes to Your AI at the top of the page.
-     Similar notes off: "Needs Find similar notes."; the switch keeps its
+     Similar notes off: "Turn on Find similar notes first."; the switch keeps its
      position, and the row it needs is the one above.
      Covers tensions found
      while reading and pair checks (§3). Off means neither. On
