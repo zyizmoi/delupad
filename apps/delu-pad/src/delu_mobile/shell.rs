@@ -26,22 +26,27 @@ pub(crate) fn when_at(m: u64) -> String {
     crate::ui::when(m)
 }
 
-/// A phone library row's second line: the active note's reader notes, every other note's edited
+/// A phone library row's second line: the active note's comment count, every other note's edited
 /// time (owner Q7). No sidecar read per row; the count is the open note's in-memory one.
 fn note_meta(r: &crate::sidebar_model::TreeRow, active: bool, now_notes: usize) -> String {
     let when = when_at(r.modified);
     if active && now_notes > 0 {
-        // Item 9: pluralise the noun, not the whole phrase ("5 comments from
-        // Delu", never "5 comment from Delus"). The word is "comments", the
-        // one count word everywhere (PO-FINDINGS 49); this count stays
-        // Delu's own because the line says "from Delu".
+        // The one count word and number everywhere (PO-FINDINGS 49). Who made
+        // each comment shows in the note; the line has no room to say it.
         format!(
-            "{when} \u{b7} {} from Delu",
+            "{when} \u{b7} {}",
             crate::plural::counted(now_notes, "comment")
         )
     } else {
         when
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The second lines laid out on this test thread, to read back what they draw.
+    pub(crate) static SUB_LINES: std::cell::RefCell<Vec<gpui::TextLayout>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Row metrics: the phone's library rows and the tablet sidebar's, both at touch density.
@@ -699,7 +704,14 @@ impl Workspace {
                             }),
                     )
                     .children(sub.map(|s| {
+                        let text = gpui::StyledText::new(s);
+                        #[cfg(test)]
+                        SUB_LINES.with_borrow_mut(|lines| lines.push(text.layout().clone()));
                         div()
+                            // one line: what does not fit ends with an ellipsis,
+                            // never half a letter
+                            .overflow_hidden()
+                            .text_ellipsis()
                             .font_family(crate::theme::MONO_FONT)
                             .text_size(px(11.5))
                             .font_weight(if is_refused {
@@ -717,7 +729,7 @@ impl Workspace {
                             .when(cfg!(test) && is_refused, |d| {
                                 d.debug_selector(|| "refused-sentence".into())
                             })
-                            .child(s)
+                            .child(text)
                     })),
             )
             .children(match refused {
@@ -854,7 +866,11 @@ impl Workspace {
         phone: bool,
         cx: &mut Context<Self>,
     ) -> (AnyElement, AnyElement) {
-        let now_notes = if phone { self.reader.live().count() } else { 0 };
+        let now_notes = if phone {
+            self.reader.comment_count()
+        } else {
+            0
+        };
         let current = if self.view == View::Doc {
             self.current.clone()
         } else {
@@ -1185,7 +1201,7 @@ impl Workspace {
         let current = (self.view == View::Doc)
             .then(|| self.current.clone())
             .flatten();
-        let now_notes = self.reader.live().count();
+        let now_notes = self.reader.comment_count();
         self.mobile.library_built.set(0);
         list(
             state,
@@ -1274,7 +1290,7 @@ impl Workspace {
             });
         }
         let now_notes = if compact {
-            self.reader.live().count()
+            self.reader.comment_count()
         } else {
             0
         };
@@ -2572,7 +2588,7 @@ impl Workspace {
 mod touch_layout_tests {
     /// Item 9: the active row's reader count pluralises the noun, in plain words.
     #[test]
-    fn note_meta_says_comments_from_delu() {
+    fn note_meta_says_the_comment_count_and_no_more() {
         let row = crate::sidebar_model::TreeRow {
             id: "n".into(),
             title: "N".into(),
@@ -2584,9 +2600,12 @@ mod touch_layout_tests {
             modified: 0,
         };
         let meta = super::note_meta(&row, true, 5);
-        assert!(meta.contains("5 comments from Delu"), "{meta}");
-        assert!(!meta.contains("Delus"), "{meta}");
-        assert!(super::note_meta(&row, true, 1).contains("1 comment from Delu"));
+        let when = super::when_at(row.modified);
+        assert_eq!(meta, format!("{when} \u{b7} 5 comments"));
+        assert_eq!(
+            super::note_meta(&row, true, 1),
+            format!("{when} \u{b7} 1 comment")
+        );
     }
     use super::{TouchItem, TouchListLayout};
 

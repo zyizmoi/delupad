@@ -1530,6 +1530,38 @@ fn stop_takes_every_reply_on_the_note(cx: &mut TestAppContext) {
     });
 }
 
+/// A send right after Stop, before the stopped call has ended: its late end leaves the
+/// new answer's place alone, and the new answer lands.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_stopped_reply_ending_late_leaves_the_next_one_alone(cx: &mut TestAppContext) {
+    let (ws, cx, cards) = note_with_cards(cx);
+    let card = cards[0].clone();
+    let gate = gated_bridge(&ws, cx);
+    gate.plan("my first words", Ok("one".into()));
+    gate.plan("my second words", Ok("two".into()));
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_reply(&card, "my first words", cx));
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        assert!(w.reader_stop_anything(cx));
+        assert!(w.reader_reply(&card, "my second words", cx));
+    });
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.busy(), "the second send is still on its way");
+    });
+    gate.release("my first words");
+    gate.release("my second words");
+    cx.run_until_parked();
+    ws.read_with(cx, |w, _| {
+        assert_eq!(thread(w, &card), (2, 1), "only the second answer is stored");
+        assert!(!w.reader.busy(), "not busy");
+        assert!(w.reader.replies.is_empty(), "nothing stuck");
+    });
+}
+
 /// The first reply failing ends only itself: the second still lands.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]

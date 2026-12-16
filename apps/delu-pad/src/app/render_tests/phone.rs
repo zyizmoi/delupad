@@ -4110,3 +4110,40 @@ fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestApp
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// The line under the open note in the phone's drawer says how many comments it holds
+/// and no more, and where it does not fit it ends with an ellipsis, never mid-letter.
+#[gpui::test]
+fn the_drawers_second_line_ends_with_an_ellipsis(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    super::seed_comments(&ws, cx, 5);
+    let lines = |cx: &mut VisualTestContext, w: f32| {
+        draw(cx, &ws, (w, 800.));
+        ws.update(cx, |w, cx| {
+            w.mobile.drawer = true;
+            w.mobile.notify_layer(cx);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, 800.));
+        crate::delu_mobile::shell::SUB_LINES.with_borrow_mut(Vec::clear);
+        ws.update(cx, |w, cx| {
+            w.mobile.notify_layer(cx);
+            cx.notify();
+        });
+        draw(cx, &ws, (w, 800.));
+        crate::delu_mobile::shell::SUB_LINES
+            .with_borrow(|l| l.iter().map(gpui::TextLayout::text).collect::<Vec<_>>())
+    };
+    let wide = lines(cx, 390.);
+    assert!(
+        wide.last()
+            .is_some_and(|l| l.ends_with(" \u{b7} 5 comments")),
+        "the whole line where it fits: {wide:?}"
+    );
+    let narrow = lines(cx, 280.);
+    assert!(
+        narrow.last().is_some_and(|l| l.ends_with('\u{2026}')),
+        "cut with an ellipsis where it does not: {narrow:?}"
+    );
+}
