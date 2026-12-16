@@ -96,6 +96,9 @@ fn set_visible(on: bool, window: &mut Window) {
 pub fn ring(r: f32) -> Div {
     let o = RING_W + RING_OFFSET;
     div()
+        // Debug builds can ask where the ring was drawn (`__delu.bounds`,
+        // render tests): only a focused control paints one.
+        .debug_selector(|| "focus-ring".into())
         .absolute()
         .top(px(-o))
         .left(px(-o))

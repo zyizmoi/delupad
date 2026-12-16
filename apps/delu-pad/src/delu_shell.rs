@@ -2314,6 +2314,10 @@ impl Workspace {
         // the worried mark while the status says that something Delu tried went wrong
         let bare = self.reader.bar_status(cx, cx.entity_id());
         let delu_mark = crate::delu_face::mark(bare.worried);
+        // Pointing at the Delu mark says what is in use; nothing shows
+        // beside Check me at rest.
+        let header_sentence =
+            crate::delu_settings::in_use_sentence(cx, &crate::settings::prefs().reader);
         let status = if touch && !long_status {
             status
                 .split_once(" \u{b7} ")
@@ -2631,6 +2635,7 @@ impl Workspace {
                     };
                     crate::design::Button::primary(id)
                         .label(label)
+                        .debug_name("reader-sentence-action")
                         .on_click(cx.listener(move |w, _, window, cx| {
                             w.reader.stopped_open = false;
                             w.dismiss_soft_keyboard(window, cx);
@@ -2889,7 +2894,17 @@ impl Workspace {
                         .text_size(px(if touch { 13.5 } else { 12.5 }))
                         .text_color(ink3)
                         .whitespace_nowrap()
-                        .child(glyph(delu_mark, ink2))
+                        .child(match &header_sentence {
+                            Some(s) => div()
+                                .id("reader-mark-tip")
+                                .debug_selector(|| "reader-mark-tip".into())
+                                .flex_none()
+                                .aria_label(SharedString::from(s.clone()))
+                                .tip(s.as_str(), None)
+                                .child(glyph(delu_mark, ink2))
+                                .into_any_element(),
+                            None => glyph(delu_mark, ink2).into_any_element(),
+                        })
                         .children(counter.filter(|_| !self.reader.consent_held).map(|n| {
                             div()
                                 .font_weight(FontWeight(600.))
