@@ -1037,7 +1037,7 @@ impl Workspace {
             return None;
         }
         let phone = delu_mobile::metrics::current() == Layout::Compact;
-        let text = "Automatic reads are held. No draft leaves this device until you choose.";
+        let text = crate::delu_reader::state::say::PERMISSION;
         Some(
             div()
                 .id("consent-banner")

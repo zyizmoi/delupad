@@ -828,11 +828,12 @@ fn every_bar_state_opens_the_phone_sheet_with_its_sentence(cx: &mut TestAppConte
     }
     fn has_action(kind: &CoreKind) -> bool {
         match kind {
-            CoreKind::Stopped(_) => true,
-            CoreKind::Line(l) => l.as_str() == delu_reader::NO_KINDS_LINE,
+            CoreKind::Stopped(_) | CoreKind::Consent | CoreKind::Reading(_) => true,
+            CoreKind::Line(l) => {
+                l.as_str() == delu_reader::NO_KINDS_LINE
+                    || l.as_str() == crate::delu_settings::unreadable_line(false)
+            }
             CoreKind::ReadOnly
-            | CoreKind::Consent
-            | CoreKind::Reading(_)
             | CoreKind::Failure(_)
             | CoreKind::Waiting
             | CoreKind::Nothing
@@ -1869,7 +1870,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
             w.reader.bar_status(cx, ws.entity_id()).word.clone(),
         )
     });
-    assert_eq!(long, "held until you choose");
+    assert_eq!(long, crate::delu_reader::state::say::PERMISSION);
     assert_eq!(
         short, "",
         "the short word never claims waiting under consent"
@@ -4064,10 +4065,14 @@ fn no_provider_ready_the_status_says_automatic_reads_are_paused(cx: &mut TestApp
     cx.simulate_input("for all of us, every time.");
     cx.simulate_keystrokes("enter");
     pump_clock(cx, 20);
-    let held = ws.read_with(cx, |w, _| w.reader.held.to_owned());
+    let held = ws.read_with(cx, |w, _| w.reader.held);
     let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     crate::delu_reader::env::set_power_for_test(None);
-    assert_eq!(held, "no provider ready", "the evaluate named the hold");
+    assert_eq!(
+        held,
+        crate::delu_reader::state::Hold::NoProvider,
+        "the evaluate named the hold"
+    );
     assert!(
         status.contains("no provider ready"),
         "the bar says why Enter read nothing: {status}"
@@ -4918,7 +4923,7 @@ fn the_network_guide_closes_from_every_way_out(cx: &mut TestAppContext) {
     }
 }
 
-/// A held bar keeps "held until you choose" where a plain status line would fold into its counter.
+/// A held bar keeps the permission sentence where a plain status line would fold into its counter.
 /// QA 50 P2-1: at 1440 the Connections pill took the room, so the hold vanished from the top bar.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
@@ -5833,7 +5838,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         assert!(held(cx), "{at}: the hold is still on");
         let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
         assert!(
-            status.contains("held until you choose"),
+            status.contains(crate::delu_reader::state::say::PERMISSION),
             "{at}: the bar says the hold, not idle ({status})"
         );
         let (calls, http_seen) = sends(cx);
@@ -6071,7 +6076,7 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
         ws.read_with(cx, |w, cx| w
             .reader
             .status_text(cx, ws.entity_id())
-            .contains("held until you choose")),
+            .contains(crate::delu_reader::state::say::PERMISSION)),
         "the bar still describes the hold"
     );
     ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
@@ -6955,9 +6960,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
         ws.read_with(cx, |w, _| w.reader.sheet_alone),
         "setup: reopened again"
     );
-    let close = cx
-        .debug_bounds("detached-sheet-close")
-        .expect("the × is drawn");
+    let close = cx.debug_bounds("sheet-close").expect("the × is drawn");
     cx.simulate_click(close.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
@@ -7763,4 +7766,108 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
         cx.debug_bounds("reader-local-retry").is_some(),
         "stopped later: Try again draws"
     );
+}
+// ---- tone pictures: every row of the sentence table, phone and desktop
+
+/// Writes the window's frame as a PNG (only the tone pictures ask).
+#[cfg(not(target_family = "wasm"))]
+fn write_shot(cx: &mut VisualTestContext, dir: &std::path::Path, name: &str) {
+    let img = cx
+        .update(|window, _| window.render_to_image())
+        .expect("screenshot");
+    let mut png = Vec::new();
+    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+        .expect("encode");
+    std::fs::write(dir.join(name), png).expect("write shot");
+}
+
+/// Pictures of every row of the sentence table: the phone's comments sheet at
+/// 390 with and without comments, light and dark, and the desktop popover at
+/// 1440 once each. `DELU_TONE_SHOTS` names the folder (skipped otherwise).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn tone_sheet_shots(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::CoreKind;
+    let Ok(dir) = std::env::var("DELU_TONE_SHOTS") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir);
+    std::fs::create_dir_all(&dir).expect("shots dir");
+    let states: [(&str, CoreKind); 6] = [
+        ("reading", CoreKind::Reading("reading\u{2026}".into())),
+        ("nothing-to-ask", CoreKind::Nothing),
+        (
+            "answer-unreadable",
+            CoreKind::Line(crate::delu_settings::unreadable_line(false).into()),
+        ),
+        (
+            "everything-off",
+            CoreKind::Line(delu_reader::NO_KINDS_LINE.into()),
+        ),
+        ("permission-missing", CoreKind::Consent),
+        ("waiting", CoreKind::Waiting),
+    ];
+    let arrive = |cx: &mut VisualTestContext| {
+        for _ in 0..10 {
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(50));
+        }
+    };
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for with_comments in [false, true] {
+        let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+        if with_comments {
+            mock_bridge(&ws, cx);
+            let _ = a_card(&ws, cx);
+            assert!(ws.read_with(cx, |w, _| !w.reader.cards.is_empty()));
+        }
+        for dark in [false, true] {
+            crate::theme::set_dark(dark);
+            for (name, kind) in &states {
+                ws.update(cx, |w, _| w.reader.set_core_kind_for_test(kind));
+                draw(cx, &ws, (390., 844.));
+                let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
+                cx.simulate_click(pill.center(), gpui::Modifiers::none());
+                arrive(cx);
+                draw(cx, &ws, (390., 844.));
+                assert!(
+                    cx.debug_bounds("touch-sheet").is_some(),
+                    "{name} (comments {with_comments}): the sheet is up"
+                );
+                assert!(
+                    cx.debug_bounds("sheet-sentence").is_some(),
+                    "{name} (comments {with_comments}): the sentence is drawn"
+                );
+                let theme = if dark { "dark" } else { "light" };
+                let comments = if with_comments {
+                    "with-comments"
+                } else {
+                    "no-comments"
+                };
+                write_shot(cx, &dir, &format!("v5-{name}-{comments}-{theme}-390.png"));
+                ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+                arrive(cx);
+            }
+        }
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    crate::theme::set_dark(false);
+    {
+        let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+        crate::theme::set_dark(true);
+        for (name, kind) in &states {
+            ws.update(cx, |w, _| w.reader.set_core_kind_for_test(kind));
+            draw(cx, &ws, (1440., 900.));
+            ws.update(cx, |w, _| w.reader.stopped_open = true);
+            draw(cx, &ws, (1440., 900.));
+            assert!(
+                cx.debug_bounds("reader-sentence").is_some(),
+                "{name}: the desktop popover is up"
+            );
+            write_shot(cx, &dir, &format!("v5-{name}-popover-dark-1440.png"));
+            ws.update(cx, |w, _| w.reader.stopped_open = false);
+        }
+        crate::theme::set_dark(false);
+    }
 }

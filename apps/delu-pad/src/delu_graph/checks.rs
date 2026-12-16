@@ -504,7 +504,7 @@ pub(crate) fn held_reason(
     if !opted_in {
         "off"
     } else if disclosure_held {
-        "held until you choose"
+        crate::delu_reader::state::say::PERMISSION
     } else if !sensed.focused {
         "window not focused"
     } else if sensed.low_power == Some(true) {
@@ -788,7 +788,7 @@ mod tests {
         );
         assert_eq!(
             held_reason(s(true, false, false), false, true, true, None),
-            "held until you choose"
+            crate::delu_reader::state::say::PERMISSION
         );
         assert_eq!(
             held_reason(s(true, false, true), false, true, false, None),

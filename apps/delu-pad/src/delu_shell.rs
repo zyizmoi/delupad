@@ -2324,18 +2324,10 @@ impl Workspace {
         };
         // The hold is a state of the app, not a status line: the bar says it in the design's words
         // whatever the reader's status, and never folds it away (privacy-ux §3.3, QA 50 P2-1).
-        // "Delu · held until you choose" on the desktop bar, the lock and "held" on the tablet's.
+        // The bar has room for the short word only; the sentence is in its popover.
         let held = self.reader.consent_held && reader;
-        let held_short = matches!(
-            env.layout,
-            crate::delu_mobile::Layout::Compact | crate::delu_mobile::Layout::Overlay
-        );
         let status = if held {
-            if held_short {
-                "held".to_owned()
-            } else {
-                "held until you choose".to_owned()
-            }
+            crate::delu_reader::state::say::PERMISSION_SHORT.to_owned()
         } else {
             status
         };
@@ -2634,16 +2626,21 @@ impl Workspace {
                         A::OpenSettings => ("reader-off-settings", "Open Settings"),
                         A::ChangeModel => ("reader-stopped-change", "Change model"),
                         A::TryAgain => ("reader-stopped-retry", "Try again"),
+                        A::Review => ("reader-sentence-review", "Review"),
+                        A::Stop => ("reader-sentence-stop", "Stop"),
                     };
                     crate::design::Button::primary(id)
                         .label(label)
                         .on_click(cx.listener(move |w, _, window, cx| {
                             w.reader.stopped_open = false;
                             w.dismiss_soft_keyboard(window, cx);
-                            if a == A::TryAgain {
-                                w.reader_check_me(cx);
-                            } else {
-                                w.open_reader_settings(false, window, cx);
+                            match a {
+                                A::TryAgain => w.reader_check_me(cx),
+                                A::Review => crate::delu_consent::review(cx),
+                                A::Stop => {
+                                    w.reader_stop_run();
+                                }
+                                _ => w.open_reader_settings(false, window, cx),
                             }
                         }))
                         .into_any_element()

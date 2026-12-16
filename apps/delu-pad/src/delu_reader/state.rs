@@ -189,17 +189,72 @@ pub(crate) fn stopped_line(s: &Stopped, tz_offset_ms: i64) -> String {
     out
 }
 
+/// Why automatic reads are paused, as a state: the bar, the Graph and the
+/// consent surfaces match on it, never on the words drawn for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// Nothing holds the reader.
+    #[default]
+    None,
+    /// The window lost focus.
+    Window,
+    /// The system is in low-power mode.
+    LowPower,
+    /// On battery, with reads only when asked.
+    Battery,
+    /// The daily spend cap is used up.
+    DailyLimit,
+    /// A stop from the provider or the plan.
+    Stopped,
+    /// A remote provider is ready but where the text goes is not confirmed.
+    Consent,
+    /// No key or no provider.
+    NoProvider,
+}
+
+impl Hold {
+    /// The short form for debug output and logs.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Hold::None => "",
+            Hold::Window => "window not focused",
+            Hold::LowPower => "low-power mode",
+            Hold::Battery => "on battery",
+            Hold::DailyLimit => "daily limit reached",
+            Hold::Stopped => "stopped",
+            Hold::Consent => "consent",
+            Hold::NoProvider => "no provider ready",
+        }
+    }
+}
+
 /// Why automatic reads are paused, in the words the bar and the Connections
 /// panel share ("paused on battery"). `None` for holds with their own line
 /// (consent, a lost window) and for no hold.
-pub(crate) fn held_phrase(held: &str) -> Option<&'static str> {
+pub(crate) fn held_phrase(held: Hold) -> Option<&'static str> {
     match held {
-        "on battery" => Some("paused on battery"),
-        "low-power mode" => Some("paused in low-power mode"),
-        "daily limit reached" => Some("paused at the daily limit"),
-        "no provider ready" => Some("paused: no provider ready"),
+        Hold::Battery => Some("paused on battery"),
+        Hold::LowPower => Some("paused in low-power mode"),
+        Hold::DailyLimit => Some("paused at the daily limit"),
+        Hold::NoProvider => Some("paused: no provider ready"),
         _ => None,
     }
+}
+
+/// The one plain sentence each bar state says, shared by the bar's popover,
+/// the phone's comments sheet and the consent surfaces. Code matches the
+/// state, never these words.
+pub(crate) mod say {
+    /// A remote provider is ready, but where the text goes is not confirmed.
+    pub(crate) const PERMISSION: &str = "Delu needs your permission before it sends anything.";
+    /// The short bar word for the same state, where a sentence has no room.
+    pub(crate) const PERMISSION_SHORT: &str = "needs your yes";
+    /// A read is under way.
+    pub(crate) const READING: &str = "Delu is reading this note.";
+    /// A read landed no notes.
+    pub(crate) const NOTHING: &str = "Delu read this and has nothing to ask.";
+    /// The model's answer could not be read.
+    pub(crate) const UNREADABLE: &str = "Delu couldn't read the answer.";
 }
 
 /// The one reader state both formatters read (see `core_kind`).
@@ -253,6 +308,10 @@ pub(crate) enum SentenceAction {
     ChangeModel,
     /// Send the same check again (a stop that may pass).
     TryAgain,
+    /// Open the consent sheet (where the text goes).
+    Review,
+    /// Stop the read under way.
+    Stop,
 }
 
 /// The bar's short state beside the count: one word ("waiting", "reading",
@@ -446,6 +505,14 @@ pub(crate) fn in_about(now_ms: u64, at_ms: u64) -> String {
         60..=3599 => format!("in {} min", (s + 30) / 60),
         3600..=86_399 => format!("in {} h", (s + 1_800) / 3_600),
         _ => format!("in {} d", (s + 43_200) / 86_400),
+    }
+}
+
+/// The waiting state's one plain sentence: what it waits for, and when.
+fn waiting_sentence(now: u64, wake: Option<u64>) -> String {
+    match wake {
+        Some(t) if t > now => format!("Delu will read this note {}.", in_about(now, t)),
+        _ => "Delu will read this note in a moment.".into(),
     }
 }
 
@@ -704,8 +771,8 @@ pub(crate) struct DeluReader {
     pub(crate) test_double: bool,
     /// The client and model the session runs on, for the voice choice and title calls.
     pub(crate) llm: Option<(crate::delu_egress::SharedClient, delu_ai::ModelRef)>,
-    /// Why automatic runs are held right now ("" when none).
-    pub(crate) held: &'static str,
+    /// Why automatic runs are held right now.
+    pub(crate) held: Hold,
     /// A used-up plan: automatic calls stop, Check me can still be tried.
     pub(crate) stopped: Option<Stopped>,
     /// When the next automatic run could start (cached by `reader_evaluate`
@@ -810,7 +877,7 @@ impl DeluReader {
             decider: None,
             test_double: false,
             llm: None,
-            held: "",
+            held: Hold::None,
             stopped: None,
             wake_at: None,
             gate_nothing: false,
@@ -1105,7 +1172,7 @@ impl DeluReader {
         let waiting = self.press_waiting(cx, window);
         match self.core_kind(now, waiting) {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
-            CoreKind::Consent => return "held until you choose".into(),
+            CoreKind::Consent => return say::PERMISSION.into(),
             CoreKind::Stopped(line) => {
                 let s = self.stopped.as_ref().expect("stopped is active");
                 if line.contains("is no longer offered by") {
@@ -1253,6 +1320,13 @@ impl DeluReader {
             CoreKind::Line(line) if line.as_str() == delu_reader::NO_KINDS_LINE => {
                 Some(SentenceAction::OpenSettings)
             }
+            CoreKind::Line(line)
+                if line.as_str() == crate::delu_settings::unreadable_line(false) =>
+            {
+                Some(SentenceAction::TryAgain)
+            }
+            CoreKind::Consent => Some(SentenceAction::Review),
+            CoreKind::Reading(_) => Some(SentenceAction::Stop),
             CoreKind::Stopped(_) => self.stopped.as_ref().and_then(|s| match s.action {
                 delu_reader::FailureAction::ChangeModel => Some(SentenceAction::ChangeModel),
                 delu_reader::FailureAction::TryAgain => Some(SentenceAction::TryAgain),
@@ -1283,7 +1357,7 @@ impl DeluReader {
             // the short word stays empty so the pill never carries it.
             CoreKind::Consent => BarStatus {
                 word: String::new(),
-                tip: "held until you choose".into(),
+                tip: say::PERMISSION.into(),
                 worried,
             },
             CoreKind::Stopped(line) => {
@@ -1299,9 +1373,9 @@ impl DeluReader {
                     worried: true,
                 }
             }
-            CoreKind::Reading(msg) => BarStatus {
+            CoreKind::Reading(_) => BarStatus {
                 word: "reading".into(),
-                tip: msg,
+                tip: say::READING.into(),
                 worried: false,
             },
             CoreKind::Failure(e) => BarStatus {
@@ -1311,24 +1385,21 @@ impl DeluReader {
             },
             CoreKind::Line(line) => BarStatus {
                 word: line_word(&line).into(),
-                tip: line,
+                tip: if line == crate::delu_settings::unreadable_line(false) {
+                    say::UNREADABLE.into()
+                } else {
+                    line
+                },
                 worried: false,
             },
-            CoreKind::Waiting => {
-                let t = wake.unwrap_or(now);
-                BarStatus {
-                    word: "waiting".into(),
-                    tip: if t > now {
-                        format!("Waiting to read \u{b7} {}", in_about(now, t))
-                    } else {
-                        "Waiting to read\u{2026}".into()
-                    },
-                    worried: false,
-                }
-            }
+            CoreKind::Waiting => BarStatus {
+                word: "waiting".into(),
+                tip: waiting_sentence(now, wake),
+                worried: false,
+            },
             CoreKind::Nothing => BarStatus {
                 word: "nothing new".into(),
-                tip: "Read \u{b7} nothing to ask".into(),
+                tip: say::NOTHING.into(),
                 worried: false,
             },
             CoreKind::Idle => BarStatus {
@@ -1485,8 +1556,8 @@ mod tests {
             reset_ms: None,
         };
         assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
-        assert_eq!(held_phrase("on battery"), Some("paused on battery"));
-        assert_eq!(held_phrase("stopped"), None);
+        assert_eq!(held_phrase(Hold::Battery), Some("paused on battery"));
+        assert_eq!(held_phrase(Hold::Stopped), None);
     }
 
     /// Every word the bar can say carries its sentence: the popover and the
