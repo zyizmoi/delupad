@@ -41,16 +41,21 @@ impl Workspace {
         self.web_embed_kick(cx);
         #[cfg(target_family = "wasm")]
         self.web_dsync_kick(cx);
-        // Similar notes that are on come back with their files: nothing is fetched.
-        if self.similar_facts().wanted {
-            self.similar_check(cx);
+        // Nothing loads for opening a library. A copy another window loaded is taken, so
+        // this window's handle never takes similar notes out of a graph they share.
+        self.similar_drop_closed();
+        if matches!(self.sync.embed, crate::delu_sync::EmbedPhase::Off)
+            && self.similar_facts().wanted
+            && let Some(model) = crate::delu_sync::similar_model::ready(cx)
+        {
+            self.similar_take(model);
         }
         let embedder = self.graph_embedder();
         let spend = self.reader.spend.clone();
         let (traces, unchosen_off) = self.graph.update(cx, |g, cx| {
             g.set_prefs(prefs, cx);
             g.set_env(sensed, cx);
-            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), cx);
+            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), false, cx);
             g.set_battery_on_ask(reader.battery_on_ask, cx);
             g.set_spend(spend, cx);
             g.open_library(root, cx);
@@ -94,6 +99,7 @@ impl Workspace {
                 self.gx_changed(cx)
             }
             GraphEvent::NoteWritten(_) => {}
+            GraphEvent::NeedSimilar => self.similar_need(false, cx),
             GraphEvent::Consent(asked_by) => {
                 if *asked_by == cx.entity_id() {
                     let _ = crate::delu_consent::request_relations(cx);
@@ -126,11 +132,14 @@ impl Workspace {
         self.graph.update(cx, |g, cx| g.set_env(sensed, cx));
     }
 
-    /// The embedding model appeared or went away.
+    /// The embedding model appeared or went away. Its vectors are built at once only when
+    /// a person asked (a press, or opening Connections or the Graph); on battery they
+    /// otherwise wait for the Graph. Going away is always built at once.
     pub(crate) fn graph_push_embedder(&mut self, cx: &mut Context<Self>) {
         let embedder = self.graph_embedder();
+        let force = embedder.is_none() || self.sync.embed_armed || self.sync.similar_opened;
         self.graph.update(cx, |g, cx| {
-            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), cx)
+            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), force, cx)
         });
     }
 

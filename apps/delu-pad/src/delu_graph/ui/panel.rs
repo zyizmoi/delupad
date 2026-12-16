@@ -2823,6 +2823,7 @@ impl Workspace {
             return None;
         }
         let me = self.reader.path.clone()?;
+        self.gx_need_similar(cx);
         let counts = self.gx_panel_counts(&me, cx);
         let count = counts.all;
         // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png),
@@ -4005,11 +4006,18 @@ impl Workspace {
     ) -> Option<AnyElement> {
         use crate::delu_sync::capability::meaning_search;
         let hits: Vec<super::LiveHit> = self.gx_near_hits(me, cx);
+        // Looked for but not read yet is loading, never "isn't downloaded".
+        let phase = match self.sync.embed {
+            crate::delu_sync::EmbedPhase::Off if self.similar_coming() => {
+                crate::delu_sync::EmbedPhase::Loading
+            }
+            ref phase => phase.clone(),
+        };
         let state = live_state(
             meaning_search(self),
             crate::delu_sync::prefs::get().meaning_search,
             self.gx.live_consent,
-            &self.sync.embed.clone(),
+            &phase,
             crate::delu_sync::embed::percent_of(self.sync.embed_received, self.sync.embed_total),
             self.sync.embed_verifying,
             self.graph.read(cx).similar_ready(),

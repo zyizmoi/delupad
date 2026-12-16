@@ -23,6 +23,7 @@ pub(crate) mod capability;
 pub(crate) mod gate;
 pub(crate) mod model;
 pub(crate) mod prefs;
+pub(crate) mod similar_model;
 
 pub(crate) mod dsync;
 mod dsync_ui;
@@ -110,10 +111,15 @@ pub(crate) struct SyncState {
     /// at startup an unarmed on-switch only loads an already-cached model.
     pub(crate) embed_armed: bool,
     pub(crate) similar_files: SimilarFiles,
+    /// Something needs similar notes and waits for the look at the files.
+    pub(crate) similar_needed: bool,
+    /// A person opened Connections or the Graph this session: its vectors need not wait
+    /// for the battery.
+    pub(crate) similar_opened: bool,
     /// The web build's model embedder, once the OPFS load lands (slice E). Dropped
     /// with the switch, so the model costs 0 MB while off, as on desktop.
     #[cfg(target_family = "wasm")]
-    pub(crate) web_embedder: Option<std::sync::Arc<delu_embed::LazyEmbedder>>,
+    pub(crate) web_embedder: Option<std::sync::Arc<similar_model::Resident>>,
     /// Per-window sync state: the native git-sync fields (absent on web, where
     /// git sync does not exist) and Delu Sync's, which both builds share.
     pub(crate) native: Native,

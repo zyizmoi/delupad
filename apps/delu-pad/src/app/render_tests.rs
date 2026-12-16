@@ -64,6 +64,7 @@ mod region_counts;
 mod settings;
 
 mod sidebar;
+mod similar_load;
 
 mod surfaces;
 

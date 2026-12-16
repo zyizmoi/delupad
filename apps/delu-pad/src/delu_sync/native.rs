@@ -867,6 +867,7 @@ impl Workspace {
 
     /// Makes the model match the switch: fetched on first use, loaded lazily, dropped when off.
     fn sync_embed(&mut self, cx: &mut Context<Self>) {
+        self.similar_drop_closed();
         let want = prefs::get().meaning_search;
         match (want, self.sync.embed.clone()) {
             (false, EmbedPhase::Off) => {}
@@ -877,6 +878,7 @@ impl Workspace {
                 self.sync.embed_total = None;
                 self.sync.embed_verifying = false;
                 self.sync.native.embedder = None;
+                super::similar_model::release(cx);
                 self.sync_embed_push();
                 self.graph_push_embedder(cx);
                 cx.notify();
@@ -934,11 +936,6 @@ impl Workspace {
     /// Loads files already found on this device, without the network.
     pub(crate) fn similar_load_kept(&mut self, cx: &mut Context<Self>) {
         self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
-        // Tests stop at the phase: this machine's cache is never read.
-        if cfg!(test) {
-            self.sync.embed = EmbedPhase::Loading;
-            return;
-        }
         let generation = self.sync.embed_gen;
         self.sync_spawn_load(embed::cache_dir(), generation, cx);
     }
@@ -958,29 +955,52 @@ impl Workspace {
         self.show_toast_kind(crate::ui::ToastKind::Error, &text, cx);
     }
 
-    /// Loads the verified model in `dir` on the background executor and
-    /// installs it under generation `generation`.
+    /// Lets go of a copy that was switched off in another window.
+    pub(crate) fn similar_drop_closed(&mut self) {
+        let closed = self
+            .sync
+            .native
+            .embedder
+            .as_ref()
+            .is_some_and(|e| !e.available());
+        if closed {
+            self.sync.native.embedder = None;
+            self.sync.embed = EmbedPhase::Off;
+        }
+    }
+
+    /// Takes the copy another window loaded.
+    pub(crate) fn similar_take(&mut self, model: std::sync::Arc<super::similar_model::Resident>) {
+        self.sync.native.embedder = Some(model);
+        self.sync.embed = EmbedPhase::Ready;
+        self.sync.similar_files = SimilarFiles::Kept;
+        self.sync_embed_push();
+    }
+
+    /// Loads the verified model in `dir` on the background executor, or takes the copy
+    /// already loaded, and installs it under generation `generation`.
     fn sync_spawn_load(&mut self, dir: PathBuf, generation: u64, cx: &mut Context<Self>) {
         self.sync.embed = EmbedPhase::Loading;
+        // A test that handed no model in stops at the phase.
+        let Some(load) = super::similar_model::from_folder(dir) else {
+            return;
+        };
+        let loading = super::similar_model::load(cx, load);
         cx.spawn(async move |this, cx| {
-            let r = cx
-                .background_executor()
-                .spawn(async move { embed::load_model(&dir) })
-                .await;
+            let r = loading.await;
             let _ = this.update(cx, |w, cx| {
                 if w.sync.embed_gen != generation {
                     return;
                 }
                 match r {
                     Ok(model) if w.sync_embed_still(generation) => {
-                        w.sync.native.embedder = Some(model);
-                        w.sync.embed = EmbedPhase::Ready;
-                        w.sync.similar_files = SimilarFiles::Kept;
-                        w.sync_embed_push();
+                        super::similar_model::keep(cx, &model);
+                        w.similar_take(model);
                         w.graph_push_embedder(cx);
                     }
                     Ok(_) => w.sync.embed = EmbedPhase::Off,
                     Err(e) => {
+                        super::similar_model::load_failed(cx);
                         if w.sync_embed_still(generation) {
                             w.sync_embed_failed(e, cx);
                         } else {
@@ -1105,6 +1125,9 @@ impl Workspace {
             self.gx_live_clear();
         }
         self.sync.embed_armed = on;
+        if !on {
+            super::similar_model::release(cx);
+        }
         let _ = prefs::update(|p| {
             p.meaning_search = on;
             p.similar_started |= on;

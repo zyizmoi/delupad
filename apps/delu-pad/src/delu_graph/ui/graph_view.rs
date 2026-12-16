@@ -2703,6 +2703,7 @@ impl Workspace {
 
     /// The whole Graph screen, in place of the editor.
     pub(crate) fn gx_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.gx_need_similar(cx);
         let st = self.graph.read(cx).status();
         let notes = st.notes;
         let ready = notes >= 2;
@@ -2823,7 +2824,7 @@ impl Workspace {
     pub(crate) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::delu_sync::capability::{MeaningSearch, meaning_search};
         let capability = meaning_search(self);
-        if self.gx.notice_dismissed || capability == MeaningSearch::Ready {
+        if !self.gx_notice_shows() {
             return None;
         }
         let touch = self.gx_touch();
@@ -2902,15 +2903,20 @@ impl Workspace {
         )
     }
 
+    /// Whether the strip about missing similar notes is up.
+    fn gx_notice_shows(&self) -> bool {
+        !self.gx.notice_dismissed && !self.graph_embedder_on() && !self.similar_coming()
+    }
+
     /// First open with at least 12 notes (spec 6.16). Shown once: dismissing it is kept in the preferences.
     pub(crate) fn gx_onboarding(&self, notes: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.gx.onboarding_dismissed || crate::settings::prefs().graph.onboarded || notes < 12 {
             return None;
         }
-        let top = if self.gx.notice_dismissed || self.graph_embedder_on() {
-            16.
-        } else {
+        let top = if self.gx_notice_shows() {
             super::page::notice_h(self.gx_touch()) + 16.
+        } else {
+            16.
         };
         // a library with no areas gets the wording about loose notes; one with areas, the one about areas (never both)
         let loose = self
@@ -3078,6 +3084,17 @@ impl Workspace {
                 line,
             ))
             .into_any_element()
+    }
+
+    /// Connections or the Graph is on screen: ask for similar notes, outside the draw.
+    pub(crate) fn gx_need_similar(&mut self, cx: &mut Context<Self>) {
+        if !self.similar_wants_load(cx) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |w, cx| w.similar_need(true, cx));
+        })
+        .detach();
     }
 
     pub(crate) fn graph_embedder_on(&self) -> bool {

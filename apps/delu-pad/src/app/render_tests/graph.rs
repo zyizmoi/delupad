@@ -1313,6 +1313,7 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
                         as std::sync::Arc<dyn delu_embed::Embedder>,
                     "test-hashing".to_owned(),
                 )),
+                true,
                 cx,
             );
         });
@@ -1945,6 +1946,7 @@ fn graph_ready_rearms_the_live_query(cx: &mut TestAppContext) {
                         as std::sync::Arc<dyn delu_embed::Embedder>,
                     "test-hashing".to_owned(),
                 )),
+                true,
                 cx,
             );
         });
@@ -2621,6 +2623,7 @@ fn seed_hashing_embedder(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
                         as std::sync::Arc<dyn delu_embed::Embedder>,
                     "test-hashing".to_owned(),
                 )),
+                true,
                 cx,
             );
         });
@@ -3815,6 +3818,7 @@ fn a_landed_result_redraws_the_open_panel(cx: &mut TestAppContext) {
                         as std::sync::Arc<dyn delu_embed::Embedder>,
                     "test-hashing".to_owned(),
                 )),
+                true,
                 cx,
             );
         });
@@ -3902,6 +3906,7 @@ fn confirming_a_proposal_keeps_its_quotes_after_a_reload(cx: &mut TestAppContext
                         as std::sync::Arc<dyn delu_embed::Embedder>,
                     "test-hashing".to_owned(),
                 )),
+                true,
                 cx,
             );
         });
