@@ -4171,6 +4171,114 @@ fn a_stale_consent_yes_is_asked_again_before_pairs_are_sent(cx: &mut TestAppCont
     assert!(!consent_open(&ws, cx), "the sheet shut on the answer");
 }
 
+/// Review L4: where the panel stands paused for the yes, it says so in
+/// plain words with its button beside it, and the button opens the sheet.
+#[gpui::test]
+fn the_held_panel_line_offers_choose_where_it_stands(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let _mock = fake_bridge(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.consent_version = 0;
+                p.reader.consent_declined = false;
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        let asked_by = cx.entity_id();
+        w.graph
+            .update(cx, |g, cx| g.start_library_pass(asked_by, cx))
+    });
+    assert!(consent_open(&ws, cx), "the stale yes asks again");
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    // The note panel, once the build is ready, carries the held line:
+    // open the Graph page (as the panel fixtures do), wait for ready,
+    // then close back to the note with connections on.
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    for _ in 0..24 {
+        draw(cx, &ws, (1360., 900.));
+        cx.run_until_parked();
+        let ready = ws.read_with(cx, |w, cx| {
+            w.graph.read(cx).status().phase == crate::delu_graph::model::Phase::Ready
+        });
+        if ready {
+            break;
+        }
+    }
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("gx-foot-choose").is_some(),
+        "the held line carries its Choose button where it stands"
+    );
+    if let Some(tree) = cx.update(|window, _| window.debug_a11y_tree_json()) {
+        assert!(
+            tree.contains("Delu needs your yes to compare notes"),
+            "plain words, no held: {tree}"
+        );
+    }
+    let choose = cx
+        .debug_bounds("gx-foot-choose")
+        .expect("the Choose button");
+    cx.simulate_click(choose.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx), "Choose opens the consent sheet");
+    assert_eq!(
+        consent_pending(&ws, cx),
+        Some(crate::delu_consent::Action::Relations(ws.entity_id()))
+    );
+}
+
+/// Review H2: a stored off with no choice marker, in a library holding
+/// earlier comparison results, is a person who switched comparisons off
+/// before the marker existed: they stay off, marker written.
+#[gpui::test]
+fn relations_choice_migrates_from_library_traces(cx: &mut TestAppContext) {
+    let (ws, cx) = super::open_files_with(
+        cx,
+        &[
+            ("Parking".to_owned(), "# Parking\n\nx\n".to_owned()),
+            (".delu/graph/relations.jsonl".to_owned(), "{}\n".to_owned()),
+        ],
+        true,
+    );
+    draw(cx, &ws, (1280., 900.));
+    draw(cx, &ws, (1280., 900.));
+    let g = crate::settings::prefs().graph;
+    assert!(
+        g.ai_relations_decided && !g.ai_relations_on(),
+        "traces on disk: the pre-marker off was a choice, marker written"
+    );
+}
+
+/// Review H2, other side: no traces in the library means never chosen,
+/// so relations are on and no marker is written for them.
+#[gpui::test]
+fn relations_choice_without_traces_stays_never_chosen(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1280., 900.));
+    draw(cx, &ws, (1280., 900.));
+    let g = crate::settings::prefs().graph;
+    assert!(
+        !g.ai_relations_decided && g.ai_relations_on(),
+        "no traces: never chosen, on by default"
+    );
+}
+
 #[cfg(feature = "voice")]
 #[gpui::test]
 fn relation_and_voice_paths_wait_for_the_sheet(cx: &mut TestAppContext) {

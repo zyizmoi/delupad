@@ -5804,31 +5804,19 @@ impl Workspace {
                     false,
                     true,
                 ),
-                Some(KeyCheck::NoNetwork) => (
-                    Some(
-                        "No internet. The key is saved; try again when you are back online.".into(),
-                    ),
-                    false,
-                    true,
-                ),
-                Some(KeyCheck::TimedOut) => {
-                    (Some("Checking timed out. Try again.".into()), false, true)
+                Some(KeyCheck::NoNetwork) => {
+                    (Some("No internet. The key is saved.".into()), false, true)
                 }
-                Some(KeyCheck::Unavailable) => (
-                    Some("The service is busy right now. Try again.".into()),
-                    false,
-                    true,
-                ),
+                Some(KeyCheck::TimedOut) => (Some("Checking timed out.".into()), false, true),
+                Some(KeyCheck::Unavailable) => {
+                    (Some("The service is busy right now.".into()), false, true)
+                }
                 Some(KeyCheck::Unchecked) => (
                     Some("Saved. Couldn't check it from the browser.".into()),
                     false,
                     true,
                 ),
-                Some(KeyCheck::Failed) => (
-                    Some("Could not check this key. Try again.".into()),
-                    false,
-                    true,
-                ),
+                Some(KeyCheck::Failed) => (Some("Could not check this key.".into()), false, true),
                 None if p.is_local() => (
                     Some("Your writing stays on this computer.".into()),
                     true,
@@ -5897,6 +5885,13 @@ impl Workspace {
                                     // (a successful save clears the field),
                                     // so retry removes (review L2).
                                     let t = retry_field.read(cx).text.clone();
+                                    if t.trim().is_empty() {
+                                        let secrets = cx.global::<ReaderUi>().secrets.clone();
+                                        if has_key(&secrets, p) {
+                                            w.reader_remove_key(p, cx);
+                                            return;
+                                        }
+                                    }
                                     w.reader_save_key(p, &t, cx);
                                 } else {
                                     w.reader_start_key_check(p, cx);
@@ -6317,40 +6312,9 @@ impl Workspace {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            button("reader-remove-yes", "Remove", 34.).on_click(cx.listener(
-                                move |w, _, _, cx| {
-                                    let secrets = cx.global::<ReaderUi>().secrets.clone();
-                                    if put_key(&secrets, p, "").is_err() {
-                                        let ui = cx.global_mut::<ReaderUi>();
-                                        ui.removing = false;
-                                        ui.store_failed = true;
-                                        cx.notify();
-                                        return;
-                                    }
-                                    w.set_pref(
-                                        |prefs| {
-                                            prefs.reader.forget();
-                                            prefs.reader.set_key_hint(p, None);
-                                            // Removing the key in use leaves
-                                            // nothing in use; Delu never
-                                            // picks another by itself.
-                                            if prefs.reader.provider == p {
-                                                prefs.reader.pick_provider(Provider::NotConnected);
-                                            }
-                                        },
-                                        cx,
-                                    );
-                                    let ui = cx.global_mut::<ReaderUi>();
-                                    ui.removing = false;
-                                    ui.store_failed = false;
-                                    ui.pending_activate.remove(&p);
-                                    ui.key_checks.remove(&p);
-                                    ui.check_gens.remove(&p);
-                                    ui.wrong_service.remove(&p);
-                                    w.reader_apply_prefs(cx);
-                                    cx.notify();
-                                },
-                            )),
+                            button("reader-remove-yes", "Remove", 34.).on_click(
+                                cx.listener(move |w, _, _, cx| w.reader_remove_key(p, cx)),
+                            ),
                         )
                         .child(
                             button("reader-remove-no", "Cancel", 34.).on_click(cx.listener(
@@ -6647,7 +6611,10 @@ impl Workspace {
                 .map(|o| o.toast_title);
             ui.focus_sentence = true;
             ui.pending_activate.remove(&p);
-            ui.switch_gen
+            if let Some(old) = old_title {
+                crate::design::toast::dismiss_where(self.window, |_, t| t == &*old, cx);
+            }
+            generation
         };
         self.set_pref(|prefs| prefs.reader.pick_provider(p), cx);
         if p.is_remote() {
@@ -6863,6 +6830,15 @@ impl Workspace {
                     let ui = cx.global_mut::<ReaderUi>();
                     // A newer save owns this provider now; drop the stale answer.
                     if ui.check_gens.get(&provider) != Some(&generation) {
+                        return;
+                    }
+                    // And an answer counts only for the very key it was
+                    // asked with: the secret on file must still be it.
+                    if resolve_key(&secrets_now, provider)
+                        .as_ref()
+                        .map(|k| k.expose())
+                        != Some(asked_key.expose())
+                    {
                         return;
                     }
                     match &result {
@@ -7480,6 +7456,9 @@ impl Workspace {
                                 );
                                 w.reader_apply_prefs(cx);
                             }
+                        }
+                        Err(why) => {
+                            cx.global_mut::<ReaderUi>().local_error = Some(why.to_owned());
                         }
                     }
                     cx.notify();
@@ -10961,10 +10940,7 @@ mod tests {
             unreadable_line(true),
             "Delu couldn't read this model's answer. Try a larger model."
         );
-        assert_eq!(
-            unreadable_line(false),
-            "Delu couldn't read the answer. Try again."
-        );
+        assert_eq!(unreadable_line(false), "Delu couldn't read the answer.");
         let resp = BridgeError::Reader(delu_reader::ReaderError::Response(
             delu_ai::ProcessError::InvalidJson("x".into()),
         ));
@@ -11033,10 +11009,7 @@ mod tests {
         let none = found(delu_llm::LocalServerKind::Ollama, vec![]);
         assert_eq!(
             local_status_line(Some(&none), LocalProbe::Idle, &prefs, false),
-            (
-                "Ollama has no models yet. Add one in Ollama, then look again.".into(),
-                false
-            )
+            ("Ollama has no models yet. Add one in Ollama.".into(), false)
         );
         assert_eq!(
             local_status_line(None, LocalProbe::Probing, &prefs, false),
@@ -11055,10 +11028,7 @@ mod tests {
         prefs.local_kind = LocalKind::LmStudio;
         assert_eq!(
             local_status_line(None, LocalProbe::NotFound, &prefs, false),
-            (
-                "Open LM Studio and turn on its local server, then look again.".into(),
-                false
-            )
+            ("Open LM Studio and turn on its local server.".into(), false)
         );
         assert_eq!(
             local_status_line(Some(&three), LocalProbe::Idle, &prefs, true),

@@ -210,6 +210,17 @@ mod tests {
     /// The hold-until-read gate (review H2): an unchosen choice may not
     /// run until the traces were read; a recorded choice needs no read.
     #[test]
+    fn relations_hold_until_the_traces_are_read() {
+        let mut p = GraphPrefs::default();
+        assert!(!p.ai_relations_may_run(false), "unchosen: held until read");
+        assert!(p.ai_relations_may_run(true), "unchosen + read: on");
+        p.set_ai_relations(false);
+        assert!(!p.ai_relations_may_run(true), "chosen off: never");
+        p.set_ai_relations(true);
+        assert!(p.ai_relations_may_run(false), "chosen on: no read needed");
+    }
+
+    #[test]
     fn steps_stay_in_range_and_old_files_load() {
         let mut p = GraphPrefs::default();
         p.step_per_note(-9);
