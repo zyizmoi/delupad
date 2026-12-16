@@ -58,6 +58,8 @@ fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
                             action: delu_reader::FailureAction::ChangeModel,
                             until_ms: now + 3_600_000,
                             reset_ms: None,
+                            provider: String::new(),
+                            model: String::new(),
                         });
                     }
                 }
@@ -166,8 +168,8 @@ fn refused_press_says_reason_once_narrow(cx: &mut TestAppContext) {
     );
 }
 
-/// Looking at a provider row never activates it: only a connected
-/// provider becomes active on the click.
+/// Looking at a provider row never activates it: only its Use button
+/// (or an accepted deliberate connect) does.
 #[gpui::test]
 fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
@@ -205,15 +207,21 @@ fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
         Some(Provider::OpenAi),
         "its detail is being looked at"
     );
-    // Connected, the same click activates it.
+    // Connected (its key answered Works), Use activates it (the row click
+    // alone only looks: it closes the detail it was already showing).
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            crate::delu_settings::KeyCheck::Works("gpt-6.1-terra".into()),
+        );
     });
-    click(cx, "OpenAI");
+    click(cx, "reader-right-OpenAi");
     assert_eq!(
         crate::settings::prefs().reader.provider,
         Provider::OpenAi,
-        "chosen while connected: active"
+        "Use on the connected row: active"
     );
 }
 
@@ -964,6 +972,8 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
             action: delu_reader::FailureAction::ChangeModel,
             until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
             reset_ms: None,
+            provider: String::new(),
+            model: String::new(),
         });
     });
     select_words(&ws, cx, "for all of us.");
@@ -1012,6 +1022,8 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
             action: delu_reader::FailureAction::ChangeModel,
             until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
             reset_ms: None,
+            provider: String::new(),
+            model: String::new(),
         });
         w.reader.replying = Some("n1".into());
     });
@@ -1032,12 +1044,16 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
             action: delu_reader::FailureAction::ChangeModel,
             until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
             reset_ms: None,
+            provider: "Anthropic".into(),
+            model: "Claude Sonnet 5.5".into(),
         });
         w.reader_persist_stopped(cx);
         w.reader.stopped = None;
     });
     let saved = crate::settings::prefs().reader;
     assert_eq!(saved.stopped_line.as_deref(), Some("plan limit used up"));
+    assert_eq!(saved.stopped_provider, "Anthropic");
+    assert_eq!(saved.stopped_model, "Claude Sonnet 5.5");
     ws.update(cx, |w, cx| {
         let stamp = w.reader_stamp_now(cx);
         w.reader_restore_stopped(&stamp, cx);
@@ -1100,6 +1116,8 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
             action: delu_reader::FailureAction::ChangeModel,
             until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
             reset_ms: None,
+            provider: String::new(),
+            model: String::new(),
         });
     });
     ws.update(cx, |w, cx| w.reader_check_me(cx));
@@ -4955,7 +4973,8 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             .debug_bounds(name)
             .unwrap_or_else(|| panic!("{at}: {name} is drawn"));
         cx.simulate_click(b.center(), gpui::Modifiers::none());
-        draw(cx, &ws, (1360., 900.));
+        // Tall: the always-open provider list pushes More below a 900 fold.
+        draw(cx, &ws, (1360., 1500.));
     };
 
     let cadence_before = stored();
@@ -5001,7 +5020,8 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
     assert_still_held(cx, "sheet Not now");
-    // The caps and battery rows live behind Advanced now (slice 10).
+    // The caps and battery rows live behind More now.
+    draw(cx, &ws, (1360., 1500.));
     click(
         cx,
         "reader-advanced",
@@ -5037,47 +5057,25 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     ))
     .collect();
     let mut clicked = 0usize;
-    // A row click activates only a connected provider; looking at a keyless
-    // one leaves the active provider (and its hold) standing.
-    let mut active = crate::settings::prefs().reader.provider;
+    // A row click only looks: the provider in use (and its hold) stands
+    // whatever row is looked at, connected or not.
+    let active = crate::settings::prefs().reader.provider;
     for p in listed.iter().copied() {
         let at = format!("provider {}", p.name());
         click(cx, p.name(), &at);
         clicked += 1;
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
         assert_eq!(mock.calls(), 0, "{at}: nothing sent");
         assert!(http.seen().is_empty(), "{at}: nothing sent");
-        let ready = cx.update(|_, app| crate::delu_settings::provider_ready(app, p));
-        if ready
-            || (p == Provider::OnThisComputer
-                && cx.update(|_, app| crate::delu_settings::local_infos_for(app, p).is_some()))
-        {
-            active = p;
-        }
-        if active == Provider::Anthropic {
-            assert!(held(cx), "{at}: the keyed remote holds");
-            if consent_open(&ws, cx) {
-                ws.update(cx, |w, cx| w.consent_dismiss(cx));
-                draw(cx, &ws, (1360., 900.));
-            }
-        } else if active.is_remote()
-            && cx.update(|_, app| crate::delu_settings::provider_ready(app, active))
-        {
-            assert!(held(cx), "{at}: another keyed remote holds too");
-            if consent_open(&ws, cx) {
-                ws.update(cx, |w, cx| w.consent_dismiss(cx));
-                draw(cx, &ws, (1360., 900.));
-            }
-        } else {
-            assert!(
-                !held(cx),
-                "{at}: local or keyless, so the hold does not apply"
-            );
+        assert!(held(cx), "{at}: the keyed remote in use still holds");
+        if consent_open(&ws, cx) {
+            ws.update(cx, |w, cx| w.consent_dismiss(cx));
+            draw(cx, &ws, (1360., 1500.));
         }
         assert_eq!(
             crate::settings::prefs().reader.provider,
             active,
-            "{at}: picked"
+            "{at}: looking switched nothing"
         );
     }
     assert_eq!(
