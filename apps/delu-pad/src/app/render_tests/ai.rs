@@ -458,8 +458,22 @@ fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
     });
     assert!(
         line.as_deref()
-            .is_some_and(|l| l.contains("All kinds are off")),
+            .is_some_and(|l| l == "Everything Delu looks for is switched off."),
         "the refusal is said on the line: {line:?}"
+    );
+    let (word, tip, status) = ws.read_with(cx, |w, cx| {
+        let bare = w.reader.bar_status(cx, ws.entity_id());
+        (
+            bare.word.clone(),
+            bare.tip.clone(),
+            w.reader.status_text(cx, ws.entity_id()),
+        )
+    });
+    assert_eq!(word, "off", "drawn word beside the note: {status:?}");
+    assert_eq!(tip, "Everything Delu looks for is switched off.");
+    assert!(
+        status.contains("Everything Delu looks for is switched off."),
+        "drawn status: {status:?}"
     );
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.reader.kinds = [true; 5], cx);
@@ -558,6 +572,30 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
             .is_some_and(|l| l.contains("found nothing it could point to")),
         "the found-nothing line stands: {line:?}"
     );
+    // Drawn, not only stored: the bar word, its tip and the status words
+    // (what the desktop bar and the phone dock render) say the same.
+    let (word, tip, status) = ws.read_with(cx, |w, cx| {
+        let bare = w.reader.bar_status(cx, ws.entity_id());
+        (
+            bare.word.clone(),
+            bare.tip.clone(),
+            w.reader.status_text(cx, ws.entity_id()),
+        )
+    });
+    assert_eq!(word, "couldn't place", "drawn word: {status:?}");
+    assert!(
+        status.contains("found nothing it could point to"),
+        "drawn status: {status:?}"
+    );
+    draw(cx, &ws, (390., 844.));
+    let (word, status) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+            w.reader.status_text(cx, ws.entity_id()),
+        )
+    });
+    assert_eq!(word, "couldn't place", "phone width word: {status:?}");
+    assert!(status.contains("found nothing it could point to"));
 }
 
 /// The saved model missing from the last answered list: the press asks the

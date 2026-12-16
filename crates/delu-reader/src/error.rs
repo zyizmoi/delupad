@@ -1,5 +1,9 @@
 //! Crate error type.
 
+/// The plain line for "every kind is off": shown beside the note when a
+/// press (or a local run) is refused because nothing may be sent.
+pub const NO_KINDS_LINE: &str = "Everything Delu looks for is switched off.";
+
 /// Why a [`ReaderSession`](crate::ReaderSession) call failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -53,6 +57,9 @@ impl ReaderError {
                 "There is nothing to read yet. Write a paragraph first.".into()
             }
             Self::Engine(delu_ai::EngineError::NotNow(why)) => format!("Not now: {why}."),
+            Self::Engine(delu_ai::EngineError::NoKinds) | Self::NoKinds => {
+                format!("{NO_KINDS_LINE} Turn one back on in Settings \u{203a} Delu AI.")
+            }
             Self::Engine(_) => "Delu can't read right now. Try again in a moment.".into(),
             Self::Core(_) => "Delu could not use the note. Reopen it and try again.".into(),
             Self::NoteNotOpen(_) | Self::UnknownBlock(_) => {
@@ -60,9 +67,6 @@ impl ReaderError {
             }
             Self::NoSuchAnnotation(_) | Self::NotAiAnnotation(_) => {
                 "That note is gone or not Delu's to change.".into()
-            }
-            Self::NoKinds => {
-                "All kinds are off. Turn one back on in Settings \u{203a} Delu AI.".into()
             }
         }
     }

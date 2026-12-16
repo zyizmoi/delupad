@@ -904,6 +904,11 @@ impl Workspace {
         self.reader_attach(window, cx);
         self.reader_sync_client(cx);
         self.reader_refresh(cx);
+        // A read that landed nothing while this note was away starts its
+        // few calm seconds now, as it does when it lands on the open note.
+        if self.reader.error() == Some("read \u{b7} nothing to ask") {
+            self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+        }
         self.reader_jump(cx);
         self.reader_evaluate(cx);
         // A note opened after an App was torn down may hold the manual check that App had in
@@ -2110,6 +2115,22 @@ impl Workspace {
                 }
                 self.reader_start(run, cx)
             }
+            // Every kind off: the press sends nothing (the engine refuses,
+            // cloud and local alike) and the note's plain line says so, with
+            // the way to the list in its popover. Never a failure header.
+            Some(Err(e))
+                if matches!(
+                    &e,
+                    super::bridge::BridgeError::Reader(
+                        delu_reader::ReaderError::NoKinds
+                            | delu_reader::ReaderError::Engine(delu_ai::EngineError::NoKinds)
+                    )
+                ) =>
+            {
+                self.reader
+                    .set_line_at(&key, Some(delu_reader::NO_KINDS_LINE.into()));
+                cx.notify();
+            }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried.
             // Every press that sends nothing says so on screen too, in every
             // width and long enough to read: lines alone were missed.
@@ -2737,12 +2758,7 @@ impl Workspace {
                             // word. Calmly on the note's line, no toast: a
                             // background read never interrupts.
                             settled_calm = true;
-                            hint = Some(
-                                crate::delu_settings::unreadable_line(
-                                    crate::settings::prefs().reader.provider.is_local(),
-                                )
-                                .into(),
-                            );
+                            hint = Some(crate::delu_settings::unreadable_line(was_local).into());
                         } else if validated > 0 || raw_dropped == 0 {
                             empty_validated = Some(validated);
                         }
@@ -2828,7 +2844,8 @@ impl Workspace {
                             super::bridge::BridgeError::Reader(delu_reader::ReaderError::NoKinds)
                         ) {
                             declined = true;
-                            self.reader.set_line_at(key, Some(self.reader_friendly(&e)));
+                            self.reader
+                                .set_line_at(key, Some(delu_reader::NO_KINDS_LINE.into()));
                         } else {
                             trouble = Some(self.reader_friendly(&e));
                         }
