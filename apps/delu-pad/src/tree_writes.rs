@@ -104,6 +104,17 @@ struct Crossed {
     warnings: Vec<String>,
 }
 
+/// The whole error chain in plain words (PO-FINDINGS 101: no OS error
+/// numbers, and what to do next, in the toast itself).
+fn plain_chain(e: &anyhow::Error) -> String {
+    let full = e
+        .chain()
+        .map(|cause| cause.to_string())
+        .collect::<Vec<_>>()
+        .join(": ");
+    crate::settings::plain_file_error(&full)
+}
+
 /// The plain-words reason for a failed move's io error: what a person can
 /// fix, no error number (the detail goes to the log in `move_failed`).
 fn io_reason(io: &std::io::Error, dest: Option<&str>) -> String {
@@ -176,18 +187,14 @@ fn top_label(to: &str) -> String {
 }
 fn rename_failed(e: &anyhow::Error) -> String {
     crate::logging::write(&format!("Renaming failed: {e:#}"));
-    crate::localized_format!(
-        "重命名失败：{}",
-        "Renaming failed: {}",
-        crate::settings::diagnostic(&e.to_string())
-    )
+    crate::localized_format!("重命名失败：{}", "Renaming failed: {}", plain_chain(e))
 }
 fn name_not_followed(e: &anyhow::Error) -> String {
     crate::logging::write(&format!("Renaming the file after its title failed: {e:#}"));
     crate::localized_format!(
         "按标题重命名文件失败：{}",
         "Renaming the file after its title failed: {}",
-        crate::settings::diagnostic(&e.to_string())
+        plain_chain(e)
     )
 }
 
