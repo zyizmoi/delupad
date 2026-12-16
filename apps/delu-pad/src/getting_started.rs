@@ -3919,13 +3919,13 @@ impl Workspace {
         let fact: String = match &phase {
             EmbedPhase::Downloading => match pct {
                 Some(p) if self.sync.embed_verifying => {
-                    format!("Checking the model on this device\u{2026} {p}%")
+                    format!("Checking the files on this device\u{2026} {p}%")
                 }
                 Some(p) => format!("Downloading \u{b7} {p}%"),
                 None => "Downloading\u{2026}".to_owned(),
             },
-            EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
-            EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
+            EmbedPhase::Verifying => "Checking the files on this device\u{2026}".to_owned(),
+            EmbedPhase::Loading => "Loading similar notes on this device\u{2026}".to_owned(),
             EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
             EmbedPhase::Ready => {
                 tr("已在此设备上。无需密钥。", "On this device. No key needed.").to_owned()

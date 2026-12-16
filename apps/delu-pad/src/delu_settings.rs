@@ -501,7 +501,6 @@ impl Provider {
                 delu_ai::GO_BUILTIN_KEY_MODEL,
             ],
             Provider::OpenCode => &[
-                delu_ai::OPENCODE_DEFAULT_MODEL,
                 delu_ai::OPENCODE_FREE_FLASH_MODEL,
                 delu_ai::OPENCODE_PAID_FALLBACK_MODEL,
             ],
@@ -585,7 +584,7 @@ impl Provider {
             delu_ai::GO_HEAVY_MODEL => "DeepSeek V4.1 Flash",
             delu_ai::GO_HY4_MODEL => "Hy4 Flash",
             delu_ai::GO_DECISION_MODEL => "Jev 1.14",
-            delu_ai::OPENCODE_DEFAULT_MODEL => "Muse Ember 1.1 Free",
+            delu_ai::GO_BUILTIN_KEY_MODEL => "Subq Savant 1.4 Free",
             delu_ai::OPENCODE_FREE_FLASH_MODEL => "DeepSeek V4.1 Flash Free",
             "gpt-6.1-terra" => "GPT-6.1 Terra",
             _ => id,
@@ -1073,21 +1072,12 @@ pub struct ReaderPrefs {
     /// Runs that day, saved with the spend so the budget line counts them after a restart
     /// (UI audit F13: spend survived a restart, the run count did not).
     pub spent_runs: u32,
-    /// A used-up plan's stop, remembered on this device (never in the synced
-    /// library) so the bar still says stopped after a restart: the plain
-    /// line, the helping action, when automatic calls may resume, the
-    /// provider-named reset, and the choice fingerprint it belongs to
-    /// (a model or key change clears it).
+    /// Stops raised by failed calls, remembered on this device (never in the
+    /// synced library) so a restart keeps what is still true: each names the
+    /// provider, model, a fingerprint of the key or sign-in (never the key),
+    /// the reason and the end. A reason this build does not know is ignored.
     #[serde(default)]
-    pub stopped_line: Option<String>,
-    #[serde(default)]
-    pub stopped_action: Option<String>,
-    #[serde(default)]
-    pub stopped_until_ms: Option<u64>,
-    #[serde(default)]
-    pub stopped_reset_ms: Option<u64>,
-    #[serde(default)]
-    pub stopped_stamp: String,
+    pub stops: Vec<delu_ai::Stop>,
     /// The decision gate's remembered limit refusal (until when, and the
     /// fingerprint it belongs to), device-local like the stop above.
     #[serde(default)]
@@ -1138,11 +1128,7 @@ impl Default for ReaderPrefs {
             spent_day: 0,
             spent_micro: 0,
             spent_runs: 0,
-            stopped_line: None,
-            stopped_action: None,
-            stopped_until_ms: None,
-            stopped_reset_ms: None,
-            stopped_stamp: String::new(),
+            stops: Vec::new(),
             gate_refused_until_ms: None,
             gate_refused_stamp: String::new(),
             model_picks: Vec::new(),
@@ -1165,6 +1151,20 @@ fn account_hash(account: &str) -> String {
     format!("{h:016x}")
 }
 impl ReaderPrefs {
+    /// Whether any kind's switch is on: with none, nothing may be sent, and
+    /// the bar says so from this fact alone (never from a stored line).
+    #[must_use]
+    pub fn any_kind_on(&self) -> bool {
+        self.switched_kinds().contains(&true)
+    }
+
+    /// The kind switches as they count: the agree row holds the Tension one.
+    fn switched_kinds(&self) -> [bool; 5] {
+        let mut kinds = self.kinds;
+        kinds[crate::delu_ai_rows::TENSION_KIND] &= self.tensions_row;
+        kinds
+    }
+
     /// Turns `kind` off for good (the Fewer like this answer, A09-14): saved with the
     /// preferences, so the Delu page, every bridge and the next launch agree. Returns whether it
     /// was on.
@@ -1315,14 +1315,29 @@ impl ReaderPrefs {
         } else {
             delu_ai::Mode::Manual
         };
-        let mut kinds = self.kinds;
-        kinds[crate::delu_ai_rows::TENSION_KIND] &= self.tensions_row;
-        let enabled_kinds = KINDS
+        let kinds = self.switched_kinds();
+        let mut enabled_kinds: Vec<delu_ai::Kind> = KINDS
             .iter()
             .zip(kinds)
             .filter(|(_, on)| *on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
+        // Kinds without a switch (question, evidence gap, ambiguity) ride
+        // along whenever any switch is on, cloud runs included: the schema
+        // already offers them, the decision gate already asks for them, and
+        // a local run's tier kinds include them. Dropping them on cloud
+        // runs paid for answers post-processing then threw away.
+        if kinds.contains(&true) {
+            for k in [
+                delu_ai::Kind::Question,
+                delu_ai::Kind::EvidenceGap,
+                delu_ai::Kind::Ambiguity,
+            ] {
+                if !enabled_kinds.contains(&k) {
+                    enabled_kinds.push(k);
+                }
+            }
+        }
         // The kinds turned off with a switch, by name: a local run asks for
         // its tier kinds minus these, so tier kinds without a switch
         // (question, evidence gap, ambiguity) stay on for local models.
@@ -1332,6 +1347,8 @@ impl ReaderPrefs {
             .filter(|(_, on)| !*on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
+        // The stored stops ride along: matching happens where a call would go
+        // out, against the provider, model and key fingerprint in use.
         delu_ai::ReaderSettings {
             mode,
             max_per_run: usize::from(self.max_notes),
@@ -1339,6 +1356,7 @@ impl ReaderPrefs {
             enabled_kinds,
             disabled_kinds,
             on_save: self.questions_enabled && self.on_save_check,
+            stops: self.stops.clone(),
             ..delu_ai::ReaderSettings::default()
         }
     }
@@ -2596,7 +2614,7 @@ pub(crate) fn unreadable_line(local: bool) -> &'static str {
     if local {
         "Delu couldn't read this model's answer. Try a larger model."
     } else {
-        "Delu couldn't read the answer."
+        crate::delu_reader::state::say::UNREADABLE
     }
 }
 
@@ -2830,7 +2848,7 @@ fn choice_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> St
 /// The alpha built-in form's model line: the model the built-in key runs when no pick
 /// was made ([`delu_ai::GO_BUILTIN_KEY_MODEL`] at `high` on both tiers), named the way
 /// the picker names it. The run must match this line (`choice_model`).
-pub(crate) const ALPHA_MODEL_LINE: &str = "Muse Ember 1.1 Free \u{b7} high";
+pub(crate) const ALPHA_MODEL_LINE: &str = "Subq Savant 1.4 Free \u{b7} high";
 
 /// The hint a saved key is shown by: its well-known prefix (or first four
 /// characters) and its last four, computed once at save time from the pasted
@@ -4649,7 +4667,7 @@ impl Workspace {
                 .items_center()
                 .flex_wrap()
                 .gap(px(10.))
-                .child(row_text(crate::delu_consent::PERMISSION_LINE))
+                .child(row_text(crate::delu_reader::state::say::PERMISSION))
                 .child(
                     crate::design::focus::focusable(
                         page_button("reader-status-review", "Review")
@@ -5005,7 +5023,7 @@ impl Workspace {
                     u.send_host()
                 ));
                 lines.push(format!(
-                    "When you Argue back, your reply and Delu's note go to {short} too. Graph checks send passages from the two notes being compared."
+                    "When you Argue back, your reply and Delu's note go to {short} too. Comparing similar notes sends passages from the two notes."
                 ));
                 lines.push(if u.caps().auth == Auth::SignIn {
                     format!("Your sign-in token goes only to {short}.")
@@ -7759,15 +7777,20 @@ impl Workspace {
             } else {
                 None
             };
-            let _ = this.update(cx, |_, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.live_pending.remove(&provider);
-                if let Ok(ids) = result {
-                    ui.live_models.insert(provider, ids);
+            let _ = this.update(cx, |w, cx| {
+                {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.live_pending.remove(&provider);
+                    if let Ok(ids) = result {
+                        ui.live_models.insert(provider, ids);
+                    }
+                    if provider == Provider::OpenCode {
+                        ui.live_go_models = go_result;
+                    }
                 }
-                if provider == Provider::OpenCode {
-                    ui.live_go_models = go_result;
-                }
+                // The provider's list just answered: a gone model it names
+                // again ends its stop now, not at the next unrelated look.
+                w.reader_refresh_stopped(cx);
                 cx.notify();
             });
         })
@@ -8242,6 +8265,14 @@ impl Workspace {
                             let k = &ev.keystroke;
                             if k.modifiers.modified() {
                                 return;
+                            }
+                            if k.key == "backspace" {
+                                // held, it keeps deleting
+                                crate::app::press_took(
+                                    cx,
+                                    window,
+                                    crate::app::PressTook::Repeatable,
+                                );
                             }
                             let ui = cx.global_mut::<ReaderUi>();
                             match k.key.as_str() {
@@ -9841,9 +9872,12 @@ mod tests {
         assert_eq!(s.mode, delu_ai::Mode::Manual);
         assert_eq!(s.max_per_run, 2);
         assert!(!s.on_battery_manual_only);
-        assert_eq!(s.enabled_kinds.len(), 4);
+        // Four switch kinds on, plus the three switchless kinds that ride
+        // along whenever any switch is on (cloud runs included).
+        assert_eq!(s.enabled_kinds.len(), 7);
         assert!(!s.enabled_kinds.contains(&delu_ai::Kind::Fallacy));
-        assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 5);
+        assert!(s.enabled_kinds.contains(&delu_ai::Kind::Question));
+        assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 8);
         assert!(
             ReaderPrefs::default()
                 .to_settings()
@@ -9920,10 +9954,10 @@ mod tests {
             );
             let path = VaultPath::new("n.md").unwrap();
             session.open_note(&ws, &path).unwrap();
-            let run = session
-                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
-                .unwrap();
-            let outcome = futures::executor::block_on(session.run(&mut ws, run, 2_000));
+            let outcome = match session.check_me(&ws, &path, &[BlockRef::Index(1)], 1_000) {
+                Ok(run) => futures::executor::block_on(session.run(&mut ws, run, 2_000)),
+                Err(e) => Err(e),
+            };
             (capture, outcome)
         };
         // Every switch off: nothing sent, and told.
@@ -9931,7 +9965,12 @@ mod tests {
         prefs.kinds = [false; 5];
         let (capture, outcome) = run_with(&prefs);
         assert!(
-            matches!(outcome, Err(delu_reader::ReaderError::NoKinds)),
+            matches!(
+                outcome,
+                Err(delu_reader::ReaderError::Engine(
+                    delu_ai::EngineError::NoKinds
+                ))
+            ),
             "told: {outcome:?}"
         );
         assert_eq!(capture.seen.lock().expect("seen").len(), 0, "no check runs");
@@ -10756,20 +10795,16 @@ mod tests {
         let refused = |model: &str| delu_ai::LlmError::ModelRefused {
             model: model.to_owned(),
         };
+        let default = delu_ai::OPENCODE_DEFAULT_MODEL;
         assert_eq!(
-            opencode_refused_free_model(
-                Provider::OpenCode,
-                "muse-ember-1.1-free",
-                &refused("muse-ember-1.1-free")
-            )
-            .as_deref(),
-            Some("muse-ember-1.1-free")
+            opencode_refused_free_model(Provider::OpenCode, default, &refused(default)).as_deref(),
+            Some(default)
         );
         assert!(
             opencode_refused_free_model(
                 Provider::OpenCode,
-                "deepseek-v4.1-flash-free",
-                &refused("deepseek-v4.1-flash-free")
+                delu_ai::OPENCODE_FREE_FLASH_MODEL,
+                &refused(delu_ai::OPENCODE_FREE_FLASH_MODEL)
             )
             .is_some()
         );
@@ -10784,26 +10819,17 @@ mod tests {
         assert!(
             opencode_refused_free_model(
                 Provider::OpenCode,
-                "muse-ember-1.1-free",
+                default,
                 &delu_ai::LlmError::Network("request timed out".into())
             )
             .is_none()
         );
         assert!(
-            opencode_refused_free_model(
-                Provider::OpenCode,
-                "muse-ember-1.1-free",
-                &delu_ai::LlmError::Auth
-            )
-            .is_none()
+            opencode_refused_free_model(Provider::OpenCode, default, &delu_ai::LlmError::Auth)
+                .is_none()
         );
         assert!(
-            opencode_refused_free_model(
-                Provider::OpenCodeGo,
-                "muse-ember-1.1-free",
-                &refused("muse-ember-1.1-free")
-            )
-            .is_none()
+            opencode_refused_free_model(Provider::OpenCodeGo, default, &refused(default)).is_none()
         );
     }
 

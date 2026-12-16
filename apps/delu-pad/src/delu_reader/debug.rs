@@ -338,7 +338,7 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
                         w.reader
                             .note_field
                             .update(cx, |f, cx| f.set_text(&body, cx));
-                        w.reader_note_submit(cx)
+                        let _ = w.reader_note_submit(cx);
                     }
                     _ => return format!("unknown: {what}"),
                 }

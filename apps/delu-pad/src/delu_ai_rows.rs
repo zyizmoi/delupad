@@ -5,15 +5,13 @@
 use gpui::{AsyncApp, Context};
 
 use crate::app::Workspace;
+use crate::delu_reader::state::say;
 use crate::delu_sync::capability::MeaningSearch;
 use crate::delu_sync::{EmbedPhase, SimilarFiles};
 use crate::settings::Preferences;
 
 /// The tension kind's place in [`crate::delu_settings::KINDS`].
 pub(crate) const TENSION_KIND: usize = 4;
-
-/// What Check me says while "Ask questions about my writing" is off.
-pub(crate) const QUESTIONS_OFF: &str = "Ask questions about my writing is off.";
 
 /// Whether pairs of similar notes may be compared: the agree row and its single switch.
 pub(crate) fn comparing_on(p: &Preferences) -> bool {
@@ -124,6 +122,18 @@ pub(crate) enum AgreeRow {
     },
 }
 
+/// What is off about comparing notes, where a surface says so: the whole row, or only the
+/// comparing under More. `None` while pairs of notes are compared.
+pub(crate) fn comparing_off_words(p: &Preferences) -> Option<&'static str> {
+    if comparing_on(p) {
+        None
+    } else if agree_on(p) {
+        Some(say::COMPARE_OFF)
+    } else {
+        Some(say::AGREE_OFF)
+    }
+}
+
 /// The agree row from the two things above it and the saved choices.
 pub(crate) fn agree_row(ai: bool, similar: SimilarRow, p: &Preferences) -> AgreeRow {
     let on = agree_on(p);
@@ -142,13 +152,14 @@ pub(crate) fn say_questions_off(cx: &mut Context<Workspace>) {
     cx.defer(move |cx| {
         let back = ws.downgrade();
         ws.update(cx, |w, cx| {
-            let toast = crate::design::Toast::new(crate::design::ToastTone::Info, QUESTIONS_OFF)
-                .action("Turn on", move |_, cx| {
-                    let _ = back.update(cx, |w, cx| {
-                        w.set_pref(|p| p.reader.questions_enabled = true, cx);
-                    });
-                })
-                .lingering();
+            let toast =
+                crate::design::Toast::new(crate::design::ToastTone::Info, say::QUESTIONS_OFF)
+                    .action("Turn on", move |_, cx| {
+                        let _ = back.update(cx, |w, cx| {
+                            w.set_pref(|p| p.reader.questions_enabled = true, cx);
+                        });
+                    })
+                    .lingering();
             w.show_toast_with(toast, cx);
         });
     });
@@ -470,9 +481,12 @@ mod tests {
                 assert_eq!(run.mode, old.reader.cadence.mode());
                 assert_eq!(run.on_save, old.reader.on_save_check);
                 assert_eq!(run.max_per_run, usize::from(old.reader.max_notes));
+                // Each switch that is on, plus the three kinds without one, which ride
+                // along while any switch is on.
+                let switched = old.reader.kinds.iter().filter(|on| **on).count();
                 assert_eq!(
                     run.enabled_kinds.len(),
-                    old.reader.kinds.iter().filter(|on| **on).count()
+                    if switched == 0 { 0 } else { switched + 3 }
                 );
                 assert_eq!(comparing_on(&new), old.graph.ai_relations_on());
 
@@ -506,6 +520,27 @@ mod tests {
             }
         }
         assert_eq!(swept, 1536);
+    }
+
+    #[test]
+    fn a_surface_names_what_is_off_about_comparing() {
+        let mut p = Preferences::default();
+        assert_eq!(comparing_off_words(&p), None);
+        p.graph.set_ai_relations(false);
+        assert_eq!(comparing_off_words(&p), Some(say::COMPARE_OFF));
+        set_agree(&mut p, false);
+        assert_eq!(comparing_off_words(&p), Some(say::AGREE_OFF));
+    }
+
+    #[test]
+    fn the_row_off_holds_the_tension_kind_even_when_it_is_the_only_one() {
+        let mut p = Preferences::default();
+        p.reader.kinds = [false; 5];
+        p.reader.kinds[TENSION_KIND] = true;
+        assert!(p.reader.any_kind_on());
+        set_agree(&mut p, false);
+        assert!(!p.reader.any_kind_on(), "nothing may be sent");
+        assert!(p.reader.to_settings().enabled_kinds.is_empty());
     }
 
     #[test]

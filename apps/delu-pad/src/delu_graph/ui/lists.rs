@@ -615,16 +615,18 @@ impl Workspace {
         col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Proposed"))
             .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. Confirming saves the link in the note it belongs to."));
         if list.is_empty() {
-            let on = crate::delu_ai_rows::comparing_on(&crate::settings::prefs());
+            let prefs = crate::settings::prefs();
+            let why = if prefs.reader.provider == crate::delu_settings::Provider::NotConnected {
+                crate::delu_reader::state::say::CONNECT_IN_SETTINGS
+            } else {
+                crate::delu_ai_rows::comparing_off_words(&prefs)
+                    .unwrap_or("Nothing proposed. Delu compares similar notes while you write.")
+            };
             col = col.child(
                 div()
                     .text_size(px(14.))
                     .text_color(c(Token::Ink2))
-                    .child(if on {
-                        "Nothing proposed. Relation checks run while you write."
-                    } else {
-                        "Turn on Find relations with your model in Settings."
-                    }),
+                    .child(why),
             );
         }
         let order = [

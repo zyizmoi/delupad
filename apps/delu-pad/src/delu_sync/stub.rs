@@ -125,7 +125,7 @@ async fn load_web_model(
         }
     }
     let (Some(weights), Some(vocab)) = (weights, vocab) else {
-        return Err("the model files are incomplete".to_owned());
+        return Err("the files are incomplete".to_owned());
     };
     let vocab = String::from_utf8(vocab).map_err(|_| "vocab.txt is not UTF-8".to_owned())?;
     delu_embed::StaticModel::from_parts(&weights, &vocab)

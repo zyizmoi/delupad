@@ -95,6 +95,7 @@ mod focus;
 mod folder_page;
 #[cfg(not(target_family = "wasm"))]
 mod fs_watch;
+mod held_keys;
 mod highlight;
 mod history;
 mod html;

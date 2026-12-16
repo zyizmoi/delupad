@@ -263,7 +263,7 @@ pub(crate) fn ensure_in_progress(
         }
         let bytes = net
             .get_with_progress(f.url, f.bytes, progress, done, total)
-            .map_err(|e| format!("Could not download the model: {e}"))?;
+            .map_err(|e| e.to_string())?;
         progress.set_verifying(true);
         let ok = verified(f, &bytes);
         progress.set_verifying(false);

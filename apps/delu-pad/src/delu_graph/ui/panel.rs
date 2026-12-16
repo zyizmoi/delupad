@@ -1563,6 +1563,8 @@ impl Workspace {
                 .when(focused, |d| d.border_2().border_color(c(Token::Focus)))
                 .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        // held, it acts once
+                        crate::app::press_took(cx, window, crate::app::PressTook::Once);
                         w.gx_cite_open(&rel_k, &edge_k, &src_k, window, cx);
                     }
                 }))
@@ -1626,6 +1628,8 @@ impl Workspace {
                         .gap(px(8.))
                         .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
                             if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                // held, it acts once
+                                crate::app::press_took(cx, window, crate::app::PressTook::Once);
                                 w.gx_cite_open(&rel_k, &edge_k, &src_k, window, cx);
                             }
                         }))
@@ -2199,6 +2203,8 @@ impl Workspace {
                         let row = row.clone();
                         move |w, ev: &KeyDownEvent, window, cx| {
                             if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                                // held, it acts once
+                                crate::app::press_took(cx, window, crate::app::PressTook::Once);
                                 w.gx_pick_or_open(row.clone(), window, cx);
                             }
                         }
@@ -2312,6 +2318,8 @@ impl Workspace {
                 let pick = row.clone();
                 move |w, ev: &KeyDownEvent, window, cx| {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        // held, it acts once
+                        crate::app::press_took(cx, window, crate::app::PressTook::Once);
                         w.gx_pick_or_open(pick.clone(), window, cx);
                     }
                 }
@@ -2714,8 +2722,10 @@ impl Workspace {
                     w.gx.panel_filter = value;
                     cx.notify();
                 }))
-                .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, _, cx| {
+                .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        // held, it acts once
+                        crate::app::press_took(cx, window, crate::app::PressTook::Once);
                         w.gx.panel_filter = value;
                         cx.notify();
                     }
@@ -2844,7 +2854,7 @@ impl Workspace {
                 ),
                 PanelFilter::Related => (
                     "Nothing related yet",
-                    "Passages near this paragraph, similar passages elsewhere, same question, backs up, expands on and shared tags appear here.",
+                    "Passages near this paragraph, similar notes, same question, backs up, expands on and shared tags appear here.",
                 ),
                 PanelFilter::Links => ("No links here", "Type @ or [[ to link to a note."),
                 _ => (
@@ -3086,10 +3096,18 @@ impl Workspace {
     fn gx_panel_foot(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::delu_graph::model::Phase;
         let st = self.graph.read(cx).status();
-        let ai_on = crate::delu_ai_rows::comparing_on(&crate::settings::prefs());
+        let prefs = crate::settings::prefs();
+        let off_words = crate::delu_ai_rows::comparing_off_words(&prefs);
+        let ai_on = off_words.is_none();
+        // No AI is its own state: nothing is "off" there and nothing offers to turn it on.
+        let no_ai = self.reader.held == crate::delu_reader::state::Hold::NoProvider
+            || prefs.reader.provider == crate::delu_settings::Provider::NotConnected;
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
-        let turn_on =
-            !ai_on && st.error.is_none() && !st.checking && matches!(st.phase, Phase::Ready);
+        let turn_on = !ai_on
+            && !no_ai
+            && st.error.is_none()
+            && !st.checking
+            && matches!(st.phase, Phase::Ready);
         let search_missing = meaning_on
             && crate::delu_sync::capability::meaning_search(self)
                 == crate::delu_sync::capability::MeaningSearch::NeedsDownload;
@@ -3149,17 +3167,25 @@ impl Workspace {
                     false,
                 ),
                 Phase::Off => ("No library index yet".to_owned(), false, None, false),
-                Phase::Ready if !ai_on => ("Tension checks are off".to_owned(), false, None, true),
-                Phase::Ready if st.held == "no provider ready" => (
-                    "Connect an AI in Settings \u{203a} Delu AI".to_owned(),
+                Phase::Ready if no_ai => (
+                    crate::delu_reader::state::say::CONNECT_IN_SETTINGS.to_owned(),
                     false,
                     None,
                     false,
                 ),
-                Phase::Ready if st.held == "needs your permission" => (
-                    // Plain words where the person stands, with its button
-                    // beside (review L4): no hold words, the sheet is one press away.
-                    crate::delu_consent::PERMISSION_LINE.to_owned(),
+                Phase::Ready if !ai_on => {
+                    (off_words.unwrap_or_default().to_owned(), false, None, true)
+                }
+                Phase::Ready if st.held == crate::delu_reader::state::say::PERMISSION => (
+                    // Plain words where the person stands, with Review
+                    // beside: no hold words, the sheet is one press away.
+                    crate::delu_reader::state::say::PERMISSION.to_owned(),
+                    false,
+                    None,
+                    false,
+                ),
+                Phase::Ready if st.held == "no provider ready" => (
+                    crate::delu_reader::state::say::CONNECT_IN_SETTINGS.to_owned(),
                     false,
                     None,
                     false,
@@ -3167,7 +3193,8 @@ impl Workspace {
                 Phase::Ready if !st.held.is_empty() => (
                     format!(
                         "{}{}",
-                        crate::delu_reader::state::held_phrase(st.held)
+                        crate::delu_reader::state::Hold::from_reason(st.held)
+                            .and_then(crate::delu_reader::state::held_phrase)
                             .map(|p| {
                                 let mut c = p.chars();
                                 match c.next() {
@@ -3177,7 +3204,7 @@ impl Workspace {
                             })
                             .unwrap_or_else(|| format!("Paused \u{b7} {}", st.held)),
                         if meaning_on {
-                            " \u{b7} similar passages on this device"
+                            " \u{b7} similar notes on this device"
                         } else {
                             ""
                         }
@@ -3195,10 +3222,10 @@ impl Workspace {
                 ),
                 Phase::Ready => {
                     if search_missing {
-                        // "Up to date" alone would lie while the search model is
+                        // "Up to date" alone would lie while similar notes are
                         // missing: say both, briefly (owner, 15 Dec 2026).
                         (
-                            "Up to date \u{b7} search model not downloaded".to_owned(),
+                            "Up to date \u{b7} similar notes not downloaded".to_owned(),
                             false,
                             None,
                             false,
@@ -3274,9 +3301,9 @@ impl Workspace {
                 );
             }
             Some(_) => {}
-            None if st.held == "needs your permission" => {
+            None if st.held == crate::delu_reader::state::say::PERMISSION => {
                 out.push(
-                    btn("gx-foot-choose", "Choose")
+                    btn("gx-foot-choose", "Review")
                         .h(px(22.))
                         .px(px(8.))
                         .text_size(px(11.))
@@ -3363,7 +3390,7 @@ impl Workspace {
                 "Drag to resize \u{b7} double-click for the default width",
                 None,
             )
-            .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|ws, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.modifiers.modified() {
                     return;
                 }
@@ -3372,6 +3399,9 @@ impl Workspace {
                 } else {
                     16.
                 };
+                if matches!(ev.keystroke.key.as_str(), "left" | "right" | "home") {
+                    crate::app::press_list_key(cx, window, &ev.keystroke.key);
+                }
                 let next = match ev.keystroke.key.as_str() {
                     "left" => ws.connections_width + step,
                     "right" => ws.connections_width - step,
@@ -4073,8 +4103,7 @@ impl Workspace {
             LiveState::DesktopOnly => {
                 out.push(note(
                     "gx-live-desktop-only",
-                    "Desktop app only. This browser build does not download the search model."
-                        .to_owned(),
+                    "Similar notes work only in the desktop app and on Android.".to_owned(),
                     None,
                 ));
             }
@@ -4089,7 +4118,7 @@ impl Workspace {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(c(Token::Ink2))
-                        .child("Off. Delu compares this paragraph with your other notes on this device and lists the closest passages here, word for word.")
+                        .child("Find similar notes is off. It lists the passages closest to this paragraph here, word for word, on this device without AI.")
                         .child(
                             div()
                                 .font_family(mono())
@@ -4135,7 +4164,7 @@ impl Workspace {
                                 .text_size(px(13.))
                                 .line_height(px(18.))
                                 .text_color(c(Token::Ink2))
-                                .child("On this device only. A 30 MB model downloads once and stays here. Your paragraphs never leave the device."),
+                                .child("On this device only. One 30 MB download, and it stays here. Your paragraphs never leave the device."),
                         )
                         .child(
                             div()
@@ -4172,9 +4201,9 @@ impl Workspace {
                     "gx-live-downloading",
                     match pct {
                         Some(p) => {
-                            format!("Downloading the search model on this device\u{2026} {p}%")
+                            format!("Downloading the files for similar notes\u{2026} {p}%")
                         }
-                        None => "Downloading the search model on this device\u{2026}".to_owned(),
+                        None => "Downloading the files for similar notes\u{2026}".to_owned(),
                     },
                     Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
                 ));
@@ -4182,14 +4211,14 @@ impl Workspace {
             LiveState::Verifying => {
                 out.push(note(
                     "gx-live-verifying",
-                    "Checking the search model on this device\u{2026}".to_owned(),
+                    "Checking the files on this device\u{2026}".to_owned(),
                     Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
                 ));
             }
             LiveState::Loading => {
                 out.push(note(
                     "gx-live-loading",
-                    "Loading the search model on this device\u{2026}".to_owned(),
+                    "Loading similar notes on this device\u{2026}".to_owned(),
                     Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
                 ));
             }
@@ -4231,7 +4260,7 @@ impl Workspace {
                         .text_size(px(13.))
                         .line_height(px(18.))
                         .text_color(c(Token::Ink2))
-                        .child("The search model isn't downloaded yet. Download it once and Delu compares this paragraph with your notes by meaning, here on this device.")
+                        .child("Similar notes aren't downloaded yet. After one 30 MB download they are found on this device without AI.")
                         .child(
                             div()
                                 .font_family(mono())

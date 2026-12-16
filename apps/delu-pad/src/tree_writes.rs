@@ -115,13 +115,82 @@ fn plain_chain(e: &anyhow::Error) -> String {
     crate::settings::plain_file_error(&full)
 }
 
-fn move_failed(e: &anyhow::Error) -> String {
-    crate::localized_format!("移动失败：{}", "Moving the note failed: {}", plain_chain(e))
+/// The plain-words reason for a failed move's io error: what a person can
+/// fix, no error number (the detail goes to the log in `move_failed`).
+fn io_reason(io: &std::io::Error, dest: Option<&str>) -> String {
+    use std::io::ErrorKind::*;
+    match io.kind() {
+        PermissionDenied | ReadOnlyFilesystem => match dest {
+            Some(d) => crate::localized_format!(
+                "文件夹 {} 无法更改。",
+                "The folder {} can't be changed.",
+                d
+            ),
+            None => crate::localized_format!(
+                "没有权限移到那里。",
+                "There's no permission to move it there."
+            ),
+        },
+        NotFound => crate::localized_format!(
+            "那个文件夹或笔记已经不在了。",
+            "That folder or note is no longer there."
+        ),
+        AlreadyExists => crate::localized_format!(
+            "那里已经有同名文件了。",
+            "A file with that name is already there."
+        ),
+        StorageFull => crate::localized_format!(
+            "没有足够空间完成移动。",
+            "There's no space left for the move."
+        ),
+        CrossesDevices => crate::localized_format!(
+            "那个文件夹在另一个存储设备上。",
+            "That folder is on another drive."
+        ),
+        InvalidFilename | InvalidInput => crate::localized_format!(
+            "那个位置放不下这则笔记。",
+            "That place can't hold this note."
+        ),
+        NotADirectory => {
+            crate::localized_format!("那个位置不是文件夹。", "That place isn't a folder.")
+        }
+        IsADirectory => crate::localized_format!(
+            "那个位置是文件夹，不能放文件。",
+            "That place is a folder, not a file spot."
+        ),
+        DirectoryNotEmpty => crate::localized_format!(
+            "那个文件夹还装着别的东西。",
+            "That folder still holds other things."
+        ),
+        _ => crate::settings::diagnostic(&io.to_string()),
+    }
+}
+
+/// `dest` is the destination's display name (a folder, or the top folder).
+fn move_failed(e: &anyhow::Error, dest: Option<&str>) -> String {
+    crate::logging::write(&format!("Moving a note failed: {e:#}"));
+    let reason = e
+        .chain()
+        .find_map(|c| c.downcast_ref::<std::io::Error>())
+        .map(|io| io_reason(io, dest));
+    let reason = reason.unwrap_or_else(|| crate::settings::diagnostic(&e.to_string()));
+    crate::localized_format!(
+        "无法移动这则笔记。{}",
+        "Couldn't move this note. {}",
+        reason
+    )
+}
+
+/// The last path segment of a top-folder key, for `move_failed`'s message.
+fn top_label(to: &str) -> String {
+    to.rsplit(['/', '\\']).next().unwrap_or(to).to_string()
 }
 fn rename_failed(e: &anyhow::Error) -> String {
+    crate::logging::write(&format!("Renaming failed: {e:#}"));
     crate::localized_format!("重命名失败：{}", "Renaming failed: {}", plain_chain(e))
 }
 fn name_not_followed(e: &anyhow::Error) -> String {
+    crate::logging::write(&format!("Renaming the file after its title failed: {e:#}"));
     crate::localized_format!(
         "按标题重命名文件失败：{}",
         "Renaming the file after its title failed: {}",
@@ -130,6 +199,26 @@ fn name_not_followed(e: &anyhow::Error) -> String {
 }
 
 impl Workspace {
+    /// The destination's display name for a move's failure line: the folder
+    /// it was headed for, else the top folder it belongs to.
+    fn move_dest_label(&self, parent: Option<&str>, id: &str) -> Option<String> {
+        if let Some(p) = parent
+            && let Some(folder) = self
+                .entries
+                .iter()
+                .find(|e| e.id == p)
+                .map(|e| e.title.trim().to_string())
+                .filter(|t| !t.is_empty())
+        {
+            return Some(folder);
+        }
+        self.entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| top_label(&e.top))
+            .filter(|t| !t.is_empty())
+    }
+
     pub(crate) fn tree_writes_pending(&self) -> bool {
         self.tree_writes.saving || !self.tree_writes.pending.is_empty()
     }
@@ -549,7 +638,8 @@ impl Workspace {
             Err(e) => {
                 self.forget_file_change(m.history);
                 self.reapply_pending_tree_writes();
-                self.show_toast_kind(ToastKind::Error, &move_failed(&e), cx);
+                let dest = top_label(to);
+                self.show_toast_kind(ToastKind::Error, &move_failed(&e, Some(&dest)), cx);
             }
         }
         self.sort();
@@ -619,7 +709,8 @@ impl Workspace {
                 }
                 self.reapply_pending_tree_writes();
                 self.sync_sub_pages(cx);
-                self.show_toast_kind(ToastKind::Error, &move_failed(&e), cx);
+                let dest = self.move_dest_label(m.parent.as_deref(), &m.id);
+                self.show_toast_kind(ToastKind::Error, &move_failed(&e, dest.as_deref()), cx);
             }
             (TreeWrite::Rename(r), result) => {
                 if result.is_ok() {
@@ -742,7 +833,8 @@ impl Workspace {
                     }
                     Err(e) => {
                         self.forget_file_change(m.history);
-                        self.show_toast_kind(ToastKind::Error, &move_failed(&e), cx);
+                        let dest = top_label(&to);
+                        self.show_toast_kind(ToastKind::Error, &move_failed(&e, Some(&dest)), cx);
                     }
                 }
                 continue;
@@ -780,9 +872,10 @@ impl Workspace {
                         cx,
                     );
                 }
-                (Err(e), TreeWrite::Move(_)) => {
+                (Err(e), TreeWrite::Move(m)) => {
                     self.forget_file_change(write.history());
-                    self.show_toast_kind(ToastKind::Error, &move_failed(&e), cx);
+                    let dest = self.move_dest_label(m.parent.as_deref(), &m.id);
+                    self.show_toast_kind(ToastKind::Error, &move_failed(&e, dest.as_deref()), cx);
                 }
             }
         }

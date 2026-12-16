@@ -2545,7 +2545,12 @@ impl Workspace {
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
             }),
             notes: Rc::new(move |window: &mut Window, cx: &mut App| {
-                let _ = w2.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+                let _ = w2.update(cx, |w, cx| {
+                    // Every word in the bar, and the pill, opens the one
+                    // comments sheet: its top carries the current state's
+                    // sentence and its button, with or without comments.
+                    w.reader_toggle_notes(window, cx)
+                });
             }),
             new_note: Rc::new(
                 move |window: &mut Window, cx: &mut App, click_count: usize| {
@@ -2556,7 +2561,13 @@ impl Workspace {
             check: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| {
                     w.dismiss_soft_keyboard(window, cx);
-                    w.reader_check_me(cx)
+                    // With every kind off the press sends nothing: the
+                    // sentence about it opens at once instead of silence.
+                    if crate::settings::prefs().reader.any_kind_on() {
+                        w.reader_check_me(cx);
+                    } else {
+                        w.reader_show_sentence(window, cx);
+                    }
                 });
             }),
             speak: Rc::new(move |pos, window: &mut Window, cx: &mut App| {
@@ -2567,6 +2578,9 @@ impl Workspace {
             }),
             listening: self.voice.listening(),
             troubled: bare.worried,
+            review: self.reader.cards.is_empty()
+                && self.reader.detached.is_empty()
+                && self.consent_banner_up(cx, cx.entity_id()),
         };
         phone_bottom_bar(
             count,
