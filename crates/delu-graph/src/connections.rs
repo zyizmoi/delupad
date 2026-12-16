@@ -253,6 +253,10 @@ impl Card {
             .sources
             .iter()
             .any(|s| matches!(s, CardSource::Link { .. }));
+        let similar = self
+            .sources
+            .iter()
+            .any(|s| matches!(s, CardSource::SimilarTopic | CardSource::SameQuestion));
         if !here.is_empty() || !there.is_empty() || (has_find && (linked || similar)) {
             push(
                 if linked {
