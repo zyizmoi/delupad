@@ -2266,7 +2266,12 @@ impl<L: LlmClient> ReaderSession<L> {
         } = pending;
         match result {
             Ok(r) => {
-                let text = accept_reply(&r.text);
+                // A local model's thinking is never the answer (nor a comment).
+                let text = if request.model.provider.is_local() {
+                    accept_reply(&delu_ai::strip_think_spans(&r.text))
+                } else {
+                    accept_reply(&r.text)
+                };
                 // A fallback answer is labelled with the model that actually answered.
                 let mut served_ref = request.model.clone();
                 served_ref.model = r.served_model(&request.model.model).to_owned();

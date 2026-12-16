@@ -570,6 +570,79 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
     );
 }
 
+/// H5: a local model that thinks inside its reply drafts a card there. It never reaches
+/// the margin, neither while the reply streams nor when it ends.
+#[gpui::test]
+fn a_local_models_thinking_never_becomes_a_comment(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "mock".to_owned();
+            },
+            cx,
+        );
+    });
+    let draft = r#"{"annotations":[{"block_id":"b1","quote":"Everyone always agrees","kind":"question","severity":"minor","confidence":"high","title":"Who agrees?","body":"Which people agree about the rent?","question_for_author":"Who agrees?","sources":[]}]}"#;
+    let reply = format!(
+        "Let me try: {draft} No, that is weak.</think>{{\"annotations\":[],\"nothing_to_flag\":true}}"
+    );
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_responses([reply]));
+    install_local_mock(cx, &ws, mock.clone());
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert!(calls >= 1, "the press sent its request (calls {calls})");
+    let cards = ws.read_with(cx, |w, _| w.reader.cards.len());
+    assert_eq!(cards, 0, "a drafted card in the thinking was stored");
+}
+
+/// Puts a counting mock behind a local Ollama client, after the prefs sync, so the
+/// press-time sync sees the same choice and keeps it.
+fn install_local_mock(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    mock: std::sync::Arc<delu_ai::MockLlm>,
+) {
+    let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock;
+    let client = crate::delu_egress::Egress::with_fake_llm_http(
+        shared,
+        delu_ports::ReplayHttp::new(),
+        false,
+    );
+    let hold = client.test_hold();
+    let built = crate::delu_egress::Built {
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Ollama,
+            model: "mock".into(),
+        },
+        test_double: true,
+        refusal: None,
+        hold: hold.clone(),
+        builtin_key: false,
+    };
+    ws.update(cx, |w, cx| {
+        if let Some(bridge) = w.reader.bridge.as_mut() {
+            bridge.set_client(&built);
+        }
+        w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+        w.reader.test_double = true;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
+        w.reader.consent_held = false;
+    });
+}
+
 /// The saved model missing from the last answered list: the press asks the
 /// server once before refusing (header neutral, nothing sent), and when the
 /// model is back on the server the next press's own look finds it and the
