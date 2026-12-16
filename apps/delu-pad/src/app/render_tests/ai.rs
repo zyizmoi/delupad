@@ -7,9 +7,10 @@
     allow(unused_imports, reason = "WORDS serves only the voice filing tests")
 )]
 use super::{
-    SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw, fake_bridge_http, finger,
-    full_return_press, long_note, note_markdown, note_snapshot, open_with_note, open_with_text,
-    ready_remote, ready_remote_as, select_text, select_words, text_block,
+    PermGuard, SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw,
+    fake_bridge_http, finger, full_return_press, long_note, note_markdown, note_snapshot,
+    open_with_note, open_with_text, ready_remote, ready_remote_as, select_text, select_words,
+    text_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -1539,12 +1540,10 @@ fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
     jsonl_files(&root, &mut sidecars);
     assert!(!sidecars.is_empty(), "setup: the sidecar file exists");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for f in &sidecars {
-            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o444))
-                .expect("the sidecar goes read-only");
-        }
+    let mut guard = PermGuard::new();
+    #[cfg(unix)]
+    for f in &sidecars {
+        guard.freeze(f, 0o444);
     }
     // A flush that must not lose the comment (the quit/switch path): it is
     // blocked, on the comment's own dialog.
@@ -1592,13 +1591,6 @@ fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
             "its words went with it"
         );
     });
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for f in &sidecars {
-            let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644));
-        }
-    }
 }
 
 /// Return in the note field saves the comment and nothing else: the text
@@ -1698,7 +1690,7 @@ fn return_with_an_unsavable_comment_keeps_the_keys_and_retries(cx: &mut TestAppC
     cx.simulate_input("words that will not save");
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     let (plain0, gen0, bytes0) = note_snapshot(&ws, cx);
     full_return_press(&ws, cx, (1440., 900.));
     let field_focused = cx.update(|window, cx| {
@@ -1736,7 +1728,7 @@ fn return_with_an_unsavable_comment_keeps_the_keys_and_retries(cx: &mut TestAppC
         "the card carries the retry line"
     );
     // Writable again: Return tries again and saves, still without touching the note.
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     full_return_press(&ws, cx, (1440., 900.));
     ws.read_with(cx, |w, cx| {
         assert!(w.reader.editing.is_none(), "the retry saved and closed");
@@ -1866,7 +1858,7 @@ fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppCont
             .note_field
             .update(cx, |f, cx| f.set_text("words that will not save", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     // A flush that must not lose the comment: its own dialog, then Cancel.
     ws.update(cx, |w, cx| {
         w.save_before(cx, |_, _, _| {});
@@ -1942,7 +1934,7 @@ fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppCont
             "and its words are still in the field"
         );
     });
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
 }
 
 /// A half-typed reply is never sent by itself, but it is kept: switch
@@ -5778,12 +5770,9 @@ fn the_detached_buttons_are_44_tall_on_touch(cx: &mut TestAppContext) {
 
 /// Makes the open note's comment sidecar unwritable (a full disk or a
 /// read-only folder, transiently), as the navigation tests freeze a note
-/// folder. Returns what to thaw.
-fn sidecar_frozen(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
-    use std::os::unix::fs::PermissionsExt;
+/// folder. The returned guard remembers the permissions and puts them back
+/// on drop or `thaw` (a panic ends the test, not the freeze).
+fn sidecar_frozen(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> PermGuard {
     let ann_dir = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
         let note = w.store.file_path(&id).expect("the note's path");
@@ -5792,26 +5781,14 @@ fn sidecar_frozen(
             .join(".delu")
             .join("annotations")
     });
-    let mut files = Vec::new();
+    let mut guard = PermGuard::new();
     if ann_dir.is_dir() {
         for e in std::fs::read_dir(&ann_dir).expect("the sidecar dir lists") {
-            let p = e.expect("a sidecar entry").path();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444))
-                .expect("the sidecar file freezes");
-            files.push(p);
+            guard.freeze(&e.expect("a sidecar entry").path(), 0o444);
         }
-        std::fs::set_permissions(&ann_dir, std::fs::Permissions::from_mode(0o555))
-            .expect("the sidecar dir freezes");
+        guard.freeze(&ann_dir, 0o555);
     }
-    (ann_dir, files)
-}
-
-fn sidecar_thawed(dir: &std::path::Path, files: &[std::path::PathBuf]) {
-    use std::os::unix::fs::PermissionsExt;
-    for p in files {
-        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o644));
-    }
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
+    guard
 }
 
 /// A half-typed own comment whose sidecar write fails (disk full, folder
@@ -5840,7 +5817,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
             .note_field
             .update(cx, |f, cx| f.set_text("half typed words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.simulate_keystrokes("cmd-q");
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
@@ -5879,7 +5856,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
     // (No simulate_close here: asking the platform check would re-decide
     // the press and replace the retry action stored for the dialog.)
     // The disk frees up; Try again really tries again.
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.resolve_comment_failed(true, window, cx));
     });
@@ -5922,7 +5899,7 @@ fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
             .note_field
             .update(cx, |f, cx| f.set_text("half typed words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.simulate_keystrokes("cmd-q");
     cx.run_until_parked();
     assert!(
@@ -5936,7 +5913,7 @@ fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| w.resolve_comment_failed(false, window, cx));
     });
     cx.run_until_parked();
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     assert!(
         ws.read_with(cx, |w, _| w.reader.editing.is_none()),
         "the given-up words left with the author's say-so"
@@ -5963,10 +5940,10 @@ fn a_failed_comment_save_at_cmd_w_keeps_the_window_and_the_words(cx: &mut TestAp
             .note_field
             .update(cx, |f, cx| f.set_text("half typed words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.simulate_keystrokes("cmd-w");
     cx.run_until_parked();
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     assert_eq!(cx.windows().len(), windows_before, "the window stayed open");
     let field = ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).text.to_string());
     assert_eq!(field, "half typed words", "the words are still there");
@@ -5995,11 +5972,11 @@ fn a_failed_comment_save_at_cmd_n_stays_on_the_note(cx: &mut TestAppContext) {
             .note_field
             .update(cx, |f, cx| f.set_text("half typed words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.simulate_keystrokes("cmd-n");
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     assert_eq!(
         ws.read_with(cx, |w, _| w.current.clone()),
         here,
@@ -6043,13 +6020,13 @@ fn cmd_shift_k_with_a_failed_save_keeps_the_edit_being_written(cx: &mut TestAppC
             .note_field
             .update(cx, |f, cx| f.set_text("half typed edit", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.reader_edit_note(&other, window, cx));
     });
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     let (editing, field, body) = ws.read_with(cx, |w, cx| {
         (
             w.reader.editing.clone(),
@@ -6090,10 +6067,10 @@ fn a_reply_that_cannot_write_stays_in_its_field(cx: &mut TestAppContext) {
             .reply_field
             .update(cx, |f, cx| f.set_text("argue words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     ws.update(cx, |w, cx| w.reader_submit_reply(cx));
     cx.run_until_parked();
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     let (replying, field, thread) = ws.read_with(cx, |w, cx| {
         (
             w.reader.replying.clone(),

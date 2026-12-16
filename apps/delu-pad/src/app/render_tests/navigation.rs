@@ -7,9 +7,9 @@
     allow(unused_imports, reason = "WORDS serves only the voice filing tests")
 )]
 use super::{
-    SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused, long_note,
-    note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled, open_with_note,
-    open_with_text, open_with_two_notes, set_note_place, touch_device,
+    PermGuard, SIZES, WORDS, assert_inside, block_with_text, caret_point, draw, editor_focused,
+    long_note, note_place, open, open_files, open_in_subfolder, open_in_subfolder_titled,
+    open_with_note, open_with_text, open_with_two_notes, set_note_place, touch_device,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -1374,10 +1374,9 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     ws.read_with(cx, |w, _| assert!(w.unsaved, "the tail is unsaved"));
     // A read-only library folder makes the flush at open_history fail: its
     // write cannot land, transiently (a full disk fails the same way).
-    use std::os::unix::fs::PermissionsExt;
     let dir = path.parent().expect("the note's folder").to_path_buf();
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
-        .expect("the folder goes read-only");
+    let mut guard = PermGuard::new();
+    guard.freeze(&dir, 0o555);
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.open_history(&id, window, cx));
     });
@@ -1388,8 +1387,7 @@ fn restore_keeps_the_unsaved_tail_when_the_open_flush_failed(cx: &mut TestAppCon
     // The failure clears (the folder is writable again, with the saved
     // baseline bytes in place); restoring succeeds, and the tail must
     // survive as a kept version.
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755))
-        .expect("the folder is writable again");
+    guard.thaw();
     std::fs::write(&path, &baseline).expect("baseline restored");
     ws.update_in(cx, |w, window, cx| w.restore_selected(window, cx));
     cx.run_until_parked();
