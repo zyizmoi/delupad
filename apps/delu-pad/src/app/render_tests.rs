@@ -12,6 +12,8 @@ mod check_nav;
 
 mod drag;
 
+mod drafts;
+
 mod drag_layout;
 
 mod drag_qa;

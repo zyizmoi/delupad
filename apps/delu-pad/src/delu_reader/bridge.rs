@@ -5,7 +5,7 @@
 //! the reader never writes into the real note. Everything the mirror's vault does completes
 //! at once, so the async workspace calls are driven with [`drive`].
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
 use std::pin::pin;
@@ -34,6 +34,10 @@ pub(crate) fn drive<F: Future>(f: F) -> Option<F::Output> {
         Poll::Ready(v) => Some(v),
         Poll::Pending => None,
     }
+}
+
+fn drafts_file(note: &str) -> Option<VaultPath> {
+    VaultPath::new(format!(".delu/drafts/{note}.json")).ok()
 }
 
 /// Why a bridge call failed.
@@ -1471,6 +1475,35 @@ impl Bridge {
         self.persist_pending(path);
         self.flush_pending_home(path);
         Ok(true)
+    }
+
+    /// The half-typed replies of the note filed under `note`, by card id:
+    /// `.delu/drafts/<note id>.json`, beside its comments and never in the
+    /// note. The person's words, so they stay until sent, emptied, or the card
+    /// or the note is gone for good.
+    pub(crate) fn reply_drafts(&self, note: &str) -> BTreeMap<String, String> {
+        drafts_file(note)
+            .and_then(|f| self.vault.read_current(&f))
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    /// Keeps `drafts` as that note's half-typed replies; an empty map removes
+    /// the file. False when it could not be written (the words are still in
+    /// memory, and the next save tries again).
+    pub(crate) fn set_reply_drafts(&self, note: &str, drafts: &BTreeMap<String, String>) -> bool {
+        let Some(file) = drafts_file(note) else {
+            return false;
+        };
+        if drafts.is_empty() {
+            return self.vault.drop_file(&file).is_ok();
+        }
+        serde_json::to_vec(drafts).is_ok_and(|json| {
+            matches!(
+                drive(delu_ports::Vault::write(&self.vault, &file, &json)),
+                Some(Ok(()))
+            )
+        })
     }
 
     /// The pending-read sidecar of `path`: `.delu/pending/<note id>.txt`, three
