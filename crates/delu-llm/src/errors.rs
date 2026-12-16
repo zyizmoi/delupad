@@ -171,6 +171,36 @@ pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &
     matches!(provider, ProviderKind::OpenCode) && model_unavailable(e, model)
 }
 
+/// Whether a refusal body is a server saying the prompt does not fit its
+/// context window. The first two wordings are quoted from the servers
+/// themselves (llama.cpp `server-context.cpp`: "request (%d tokens)
+/// exceeds the available context size (%d tokens), try increasing it";
+/// Ollama `server/routes.go`: "input after truncation exceeds maximum
+/// context length"); the generic conjunction after them is only a
+/// fallback classification, never quoted as a server's words.
+fn too_long(body_lower: &str) -> bool {
+    body_lower.contains("exceeds the available context size")
+        || body_lower.contains("input after truncation exceeds maximum context length")
+        || (body_lower.contains("context")
+            && (body_lower.contains("exceed") || body_lower.contains("too long")))
+}
+
+/// [`map`] for one provider: a local server's too-long refusal becomes the
+/// shared [`delu_ai::PROMPT_TOO_LONG`] invalid response, so the reader can
+/// settle the run as too long with its plain line instead of failing it.
+/// Every other reply maps exactly as [`map`] does (cloud kinds included).
+pub(crate) fn map_for(e: &ProviderError, provider: &ProviderKind) -> LlmError {
+    if provider.is_local()
+        && let ProviderError::ProviderResponse(r) = e
+    {
+        let status = r.status.map_or(0, |s| s.as_u16());
+        if (status == 400 || status == 422) && too_long(&r.body.to_lowercase()) {
+            return LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into());
+        }
+    }
+    map(e)
+}
+
 /// [`map`] with the refused-model signal kept typed: an OpenCode refusal becomes
 /// [`LlmError::ModelRefused`] instead of the generic auth error a 403 maps to.
 pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str) -> LlmError {
@@ -179,7 +209,7 @@ pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str)
             model: model.to_owned(),
         }
     } else {
-        map(e)
+        map_for(e, provider)
     }
 }
 

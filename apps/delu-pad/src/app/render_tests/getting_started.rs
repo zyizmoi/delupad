@@ -3642,6 +3642,7 @@ fn step5_found_local_row_comes_first(cx: &mut TestAppContext) {
                     id: "fake-model:latest".into(),
                     size_bytes: None,
                     context_length: None,
+                    max_context_length: None,
                 }],
             }),
         );
