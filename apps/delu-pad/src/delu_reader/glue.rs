@@ -2728,7 +2728,8 @@ impl Workspace {
         // panel opening (or the trigger here) looks again once.
         let prefs = crate::settings::prefs().reader;
         if prefs.provider.is_local()
-            && why == crate::delu_settings::local_failure_line_for(prefs.local_kind, false)
+            && crate::delu_settings::local_failure_line(&prefs, false)
+                .is_some_and(|line| line == why)
             && cx.try_global::<crate::delu_settings::ReaderUi>().is_some()
         {
             cx.global_mut::<crate::delu_settings::ReaderUi>()

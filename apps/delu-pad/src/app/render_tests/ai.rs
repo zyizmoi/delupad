@@ -7912,6 +7912,31 @@ fn an_unrecognised_server_waits_to_be_chosen(cx: &mut TestAppContext) {
     );
 }
 
+/// A server the line names by its app (llama.cpp, vLLM) stops counting as found once a
+/// read gets no answer from it, as Ollama and LM Studio do.
+#[gpui::test]
+fn a_named_app_that_stops_answering_is_no_longer_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    let (ws, cx) = open_local_page(cx, Ports(vec![(9931, "/v1/models", "", LLAMA_LIST)]));
+    let probe = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| crate::delu_settings::local_probe_snapshot(app).0)
+    };
+    assert_eq!(probe(cx), LocalProbe::Found);
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_results([Err(
+        delu_ai::LlmError::Network("connection refused".into()),
+    )]));
+    install_local_mock(cx, &ws, mock.clone());
+    // The server is gone: the page's own next look must not be what says so.
+    let gone: crate::delu_egress::HttpArc = std::sync::Arc::new(Ports(Vec::new()));
+    cx.update(|_, app| crate::delu_settings::set_local_http_for_test(app, Some(gone)));
+    assert!(check_me_and_wait(&ws, cx, &mock) >= 1);
+    assert_eq!(
+        note_line(&ws, cx).as_deref(),
+        Some("llama.cpp isn't answering. Open it, then try again.")
+    );
+    assert_eq!(probe(cx), LocalProbe::NotFound);
+}
+
 /// H1: a saved server that stops answering is never swapped for another one.
 #[gpui::test]
 fn a_silent_saved_server_is_not_replaced_behind_the_persons_back(cx: &mut TestAppContext) {
