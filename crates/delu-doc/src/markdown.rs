@@ -161,6 +161,13 @@ pub struct Export {
     pub text: String,
     /// Local image files to copy: (source, path relative to the .md file).
     pub files: Vec<(PathBuf, String)>,
+    /// Writing this document in place over `Options::original` would have
+    /// rewritten blocks the person did not touch (audit F1/F2): no form that
+    /// keeps the file's own lines read back as the document. `text` then
+    /// holds the form that keeps untouched blocks verbatim; the saver must
+    /// refuse (`Some` message says so) rather than write it over the file.
+    /// `None` for every other export, which is a fresh text by definition.
+    pub refusal: Option<String>,
 }
 
 #[cfg(test)]
@@ -194,6 +201,7 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
         text: not_front_matter(out),
         files: w.files,
         missing: w.missing,
+        refusal: None,
     }
 }
 
@@ -2290,26 +2298,39 @@ pub(crate) fn write_file_with_layout(
         pieces.pop();
     }
     let canonical = joined(&pieces);
-    // Kept lines must still read back as the document; if a kept spacing
-    // changes what a neighbour means, try again more strictly, then give up
-    // on keeping anything.
-    // Edited blocks first keep only the escapes the reader needs (`least_escaped`), then all of them.
-    // Only when none of that reads back is the whole file written afresh, and
-    // not even then where the fresh form misreads too (a construct the writer
-    // cannot say): the file's untouched lines are worth more than a form that is wrong anyway.
-    let body = match opts.original {
-        Some(_) => [(false, true), (true, true), (false, false), (true, false)]
-            .into_iter()
-            .map(|(strict, least)| preserve(layout, &pieces, &opts, strict, least))
-            .find(|body| reads_as(body, &canonical, &opts))
-            .unwrap_or_else(|| {
-                if reads_as(&canonical, &canonical, &opts) {
-                    canonical
-                } else {
+    // Kept lines must still read back as the document. The strict forms keep
+    // the file's own spacing verbatim (blank lines included) and are tried
+    // first: a looser spacing that also reads back would still rewrite bytes
+    // between blocks the person did not touch (audit F1). Only where keeping
+    // the file's spacing changes what a neighbour means does a looser form
+    // win. Edited blocks first keep only the escapes the reader needs
+    // (`least_escaped`), then all of them.
+    // When no preserving form reads back, the file is never written afresh
+    // from the canonical form in place (audit F2): untouched blocks would be
+    // rewritten. The least-preserving candidate (untouched blocks verbatim,
+    // edited blocks as written) is returned with `refusal` set and the
+    // saver refuses the save, keeping the person's words in the editor —
+    // unless even the canonical form misreads (a construct the writer cannot
+    // say), where the preserving candidate is the least wrong text there is.
+    let (body, refusal) = match opts.original {
+        Some(_) => {
+            let mut refusal: Option<String> = None;
+            let body = [(true, true), (true, false), (false, true), (false, false)]
+                .into_iter()
+                .map(|(strict, least)| preserve(layout, &pieces, &opts, strict, least))
+                .find(|body| reads_as(body, &canonical, &opts))
+                .unwrap_or_else(|| {
+                    if reads_as(&canonical, &canonical, &opts) {
+                        refusal = Some(
+                            "Delupad could not save this note without rewriting parts you did not touch, so the file was left as it was. Your words are kept in the editor; copy them or save a copy elsewhere."
+                                .to_string(),
+                        );
+                    }
                     preserve(layout, &pieces, &opts, false, true)
-                }
-            }),
-        None => canonical,
+                });
+            (body, refusal)
+        }
+        None => (canonical, None),
     };
     let body = if front.is_empty() {
         not_front_matter(body)
@@ -2339,6 +2360,7 @@ pub(crate) fn write_file_with_layout(
         text,
         files: w.files,
         missing: 0,
+        refusal,
     }
 }
 
@@ -2582,7 +2604,24 @@ fn preserve(
                 };
             }
             None if least => {
-                let was = at[j].map(|k| text_of(old[k].1)).unwrap_or_default();
+                // A piece can group several of the file's blocks (a list's
+                // items are one piece, one block each in the file): `was`
+                // then spans as many following blocks as the piece has
+                // lines, so marker/escape pairing sees every replaced line
+                // (audit F1: `1.`/`1.` renumbered when the second item was
+                // edited). Overshoot only loses the pairing, never bytes.
+                let was = at[j]
+                    .map(|k| {
+                        let want = p.text.lines().count();
+                        let mut lines = 0usize;
+                        let mut end = k;
+                        while end < old.len() && lines < want {
+                            lines += old[end].1.1 - old[end].1.0;
+                            end += 1;
+                        }
+                        text_of((old[k].1.0, old[end - 1].1.1))
+                    })
+                    .unwrap_or_default();
                 out.push_str(
                     &least_escaped(&as_written(&p.text, &was, opts), &p.text, &was, opts)
                         .replace('\n', written_eol),
@@ -2682,7 +2721,12 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        try_it(&mut out, next);
+        // No isolated `reads_as` here: a list item's number is its position,
+        // invisible alone (item 2 alone renumbers to `1.`). The assembled
+        // body's own read-back check in `write_file_with_layout` is the
+        // guard; a marker change that alters meaning loses there and the
+        // next attempt writes the canonical marker (audit F1).
+        out = next;
     }
     // A quote or callout whose lines went on without `>` blank lines between them.
     let blank_quote = |l: &str| !l.is_empty() && l.trim_end().chars().all(|c| c == '>' || c == ' ');

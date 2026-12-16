@@ -229,10 +229,10 @@ sample!(
     "Note.md",
     b"EDITME paragraph.\n\n- [x] done\n\n- [ ] open\n\n  nested note\n"
 );
-// Finding F1: typing in the paragraph directly under a heading (no blank
-// line) makes the save insert a blank line between heading and paragraph.
+// Finding F1 (fixed): typing in the paragraph directly under a heading
+// (no blank line) must not make the save insert a blank line between
+// heading and paragraph. Strict preserve attempts run first now.
 #[test]
-#[ignore = "Finding F1"]
 fn heading_no_blank_after() {
     check_no_edit2(
         "heading_no_blank_after",
