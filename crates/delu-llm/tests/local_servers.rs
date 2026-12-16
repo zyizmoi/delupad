@@ -1,0 +1,1036 @@
+//! Conformance suite for servers on this computer: one fake server per
+//! first-class profile (Ollama native, LM Studio, a llama.cpp-style
+//! OpenAI-compatible server) and one for "other" (a typed loopback
+//! OpenAI-compatible address). Loopback only, ephemeral ports, canned
+//! replies shaped like the documented wires; no model is loaded and no
+//! address outside `127.0.0.1` is contacted.
+//!
+//! Faults the suite would like fixed are written as the desired
+//! behaviour and marked `#[ignore]` with their finding number from
+//! `docs/research/local-model-servers.md` / the local-servers audit:
+//! F1 context cap unknown off the probed lists, F2 non-chat models
+//! offered, F3 no choice when two servers run, F4 schema/reasoning
+//! refusal wordings missed, F5 `<think>` text holding braces, F6
+//! Ollama reached as a custom `/v1` address without a sized context.
+//! Removing an `ignore` is the fix landing.
+
+#![cfg(not(target_family = "wasm"))]
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use delu_ai::{
+    CompletionRequest, LlmClient, LlmError, Message, ModelRef, ProviderConfig, ProviderKind, Role,
+    StreamEvent, Thinking,
+};
+use delu_llm::{FetchHttp, LocalServerKind, probe_local_server};
+use delu_ports::MemorySecretStore;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+/// One request the fake server received.
+#[derive(Clone, Debug)]
+struct Seen {
+    first_line: String,
+    body: String,
+}
+
+/// What the fake server answers.
+enum Resp {
+    /// Status, content type, body, sent at once.
+    Json(u16, &'static str, String),
+    /// SSE payload (already framed), sent at once.
+    Sse(String),
+    /// Wait, then send the SSE payload (a model loading).
+    DelayedSse(Duration, String),
+    /// Headers plus a partial chunk, then the socket drops.
+    BrokenSse(String),
+    /// Accept and read the request, answer nothing (stall / cancel).
+    Hold,
+    /// Read until the client socket closes, then set the flag.
+    HoldUntilClosed(Arc<AtomicBool>),
+    /// A redirect to `Location`.
+    Redirect(u16, String),
+}
+
+struct Fake {
+    root: String,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    handle: tokio::task::JoinHandle<()>,
+}
+
+impl Fake {
+    /// The first lines and bodies seen, in arrival order.
+    fn seen(&self) -> Vec<Seen> {
+        self.seen.lock().expect("seen lock").clone()
+    }
+    fn bodies(&self) -> Vec<String> {
+        self.seen
+            .lock()
+            .expect("seen lock")
+            .iter()
+            .map(|s| s.body.clone())
+            .collect()
+    }
+    fn stop(self) {
+        self.handle.abort();
+    }
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one fake-server loop reads as one story: accept, read, record, answer"
+)]
+async fn start<F>(handler: F) -> Fake
+where
+    F: Fn(&Seen) -> Resp + Send + Sync + 'static,
+{
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind fake server");
+    let addr = listener.local_addr().expect("fake server addr");
+    let seen: Arc<Mutex<Vec<Seen>>> = Arc::default();
+    let recorded = Arc::clone(&seen);
+    let handler = Arc::new(handler);
+    let handle = tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let seen = Arc::clone(&recorded);
+            let handler = Arc::clone(&handler);
+            tokio::spawn(async move {
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).into_owned();
+                let len: usize = head
+                    .to_ascii_lowercase()
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let (head_lines, body) = request.split_once("\r\n\r\n").expect("request");
+                let seen_req = Seen {
+                    first_line: head_lines.lines().next().unwrap_or("").to_owned(),
+                    body: body.to_owned(),
+                };
+                seen.lock().expect("seen lock").push(seen_req.clone());
+                match handler(&seen_req) {
+                    Resp::Json(code, ctype, payload) => {
+                        let resp = format!(
+                            "HTTP/1.1 {code} X\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                            payload.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    }
+                    Resp::Sse(payload) => {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                            payload.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    }
+                    Resp::DelayedSse(delay, payload) => {
+                        tokio::time::sleep(delay).await;
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                            payload.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    }
+                    Resp::BrokenSse(partial) => {
+                        let resp = format!(
+                            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\nconnection: close\r\n\r\n{partial}"
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                        let _ = sock.flush().await;
+                    }
+                    Resp::Hold => {
+                        // Read until the client goes away, then end.
+                        let mut sink = [0u8; 1024];
+                        loop {
+                            match sock.read(&mut sink).await {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {}
+                            }
+                        }
+                    }
+                    Resp::HoldUntilClosed(closed) => {
+                        let mut sink = [0u8; 1024];
+                        loop {
+                            match sock.read(&mut sink).await {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {}
+                            }
+                        }
+                        closed.store(true, Ordering::SeqCst);
+                    }
+                    Resp::Redirect(code, location) => {
+                        let resp = format!(
+                            "HTTP/1.1 {code} Redirect\r\nlocation: {location}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    }
+                }
+            });
+        }
+    });
+    Fake {
+        root: format!("http://{addr}"),
+        seen,
+        handle,
+    }
+}
+
+/// One SSE chat chunk in the `OpenAI` shape.
+#[allow(
+    clippy::needless_pass_by_value,
+    reason = "callers build a fresh delta per chunk; the macro then borrows it"
+)]
+fn sse_chunk(
+    delta: serde_json::Value,
+    finish: Option<&str>,
+    usage: Option<serde_json::Value>,
+) -> String {
+    let mut chunk = serde_json::json!({
+        "id": "x", "object": "chat.completion.chunk", "created": 0, "model": "m",
+        "choices": [{
+            "index": 0, "delta": delta,
+            "finish_reason": finish.map_or(serde_json::Value::Null, |f| serde_json::Value::String(f.to_owned()))
+        }]
+    });
+    if let Some(u) = usage {
+        chunk["usage"] = u;
+    }
+    format!("data: {chunk}\n\n")
+}
+
+/// A non-streaming OpenAI-shaped chat reply carrying `content`.
+fn openai_reply(content: &str) -> String {
+    serde_json::json!({
+        "id": "x", "object": "chat.completion", "created": 0, "model": "m",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": content},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+    })
+    .to_string()
+}
+
+/// A request shaped like the app's: schema, thinking asked low, a cap.
+fn shaped(kind: ProviderKind, model: &str) -> CompletionRequest {
+    let mut r = CompletionRequest::new(
+        ModelRef {
+            provider: kind,
+            model: model.to_owned(),
+        },
+        "rules",
+        vec![Message::text(Role::User, "hi")],
+    );
+    r.json_schema = Some(serde_json::json!({"type": "object"}));
+    r.thinking = Thinking::Low;
+    r.max_output_tokens = Some(256);
+    r
+}
+
+fn client(
+    kind: ProviderKind,
+    base: Option<String>,
+    model: &str,
+) -> Box<dyn LlmClient + Send + Sync> {
+    let mut config = ProviderConfig::new(kind, model);
+    config.base_url = base;
+    delu_llm::client_for(&config, Arc::new(MemorySecretStore::new()), "conformance/1")
+        .expect("client builds")
+}
+
+async fn probe(
+    root: &str,
+    hint: LocalServerKind,
+    timeout_ms: u64,
+) -> Result<delu_llm::DiscoveredLocalServer, LlmError> {
+    let http = FetchHttp::no_proxy();
+    probe_local_server(&http, root, hint, None, timeout_ms).await
+}
+
+// ---------------------------------------------------------------- profiles
+
+#[tokio::test]
+async fn ollama_profile_lists_native_and_chats_native() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /api/tags") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"models":[{"name":"llama3.1:8b","size":4661222400,"details":{"parameter_size":"8B"}}]}"#
+                    .to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /api/chat") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"model":"mm","created_at":"2026-01-01T00:00:00Z","message":{"role":"assistant","content":"{}"},"done":true,"done_reason":"stop","prompt_eval_count":11,"eval_count":4}"#
+                    .to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let found = probe(&fake.root, LocalServerKind::Ollama, 2_000)
+        .await
+        .expect("Ollama profile found");
+    assert_eq!(found.kind, LocalServerKind::Ollama);
+    assert_eq!(found.models.len(), 1);
+    assert_eq!(found.models[0].id, "llama3.1:8b");
+    assert_eq!(found.models[0].size_bytes, Some(4_661_222_400));
+
+    let c = client(ProviderKind::Ollama, Some(fake.root.clone()), "llama3.1:8b");
+    let reply = c
+        .complete(shaped(ProviderKind::Ollama, "llama3.1:8b"))
+        .await
+        .expect("native chat answers");
+    assert_eq!(reply.text, "{}");
+    assert_eq!((reply.usage.input, reply.usage.output), (11, 4));
+
+    let bodies = fake.bodies();
+    let chat = bodies.last().expect("chat seen");
+    assert!(
+        chat.contains("\"num_ctx\""),
+        "num_ctx sized per request: {chat}"
+    );
+    assert!(
+        chat.contains("\"keep_alive\":\"5m\""),
+        "keep_alive sent: {chat}"
+    );
+    assert!(
+        chat.contains("\"think\":false"),
+        "thinking off natively: {chat}"
+    );
+    assert!(
+        chat.contains("\"format\""),
+        "schema as native format: {chat}"
+    );
+    fake.stop();
+}
+
+#[tokio::test]
+async fn lmstudio_profile_supplements_context_from_rest_list() {
+    let fake = start(|req: &Seen| {
+        match req.first_line.as_str() {
+            l if l.starts_with("GET /v1/models") => Resp::Json(
+                200,
+                "application/json",
+                r#"{"object":"list","data":[{"id":"qwen2.5-7b-instruct","object":"model"},{"id":"text-embedding-nomic","object":"model"}]}"#
+                    .to_owned(),
+            ),
+            l if l.starts_with("GET /api/v0/models") => Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"qwen2.5-7b-instruct","type":"llm","state":"loaded","max_context_length":32768},{"id":"text-embedding-nomic","type":"embeddings","state":"not-loaded","max_context_length":2048}]}"#
+                    .to_owned(),
+            ),
+            l if l.contains("chat/completions") => {
+                Resp::Json(200, "application/json", openai_reply("{}"))
+            }
+            _ => Resp::Json(404, "application/json", "{}".to_owned()),
+        }
+    })
+    .await;
+
+    let found = probe(&fake.root, LocalServerKind::LmStudio, 2_000)
+        .await
+        .expect("LM Studio profile found");
+    assert_eq!(found.models.len(), 2);
+    let chat_model = found
+        .models
+        .iter()
+        .find(|m| m.id == "qwen2.5-7b-instruct")
+        .expect("chat model");
+    assert_eq!(
+        chat_model.context_length,
+        Some(32768),
+        "REST supplement merged"
+    );
+
+    let kind = ProviderKind::LmStudio;
+    let c = client(kind.clone(), Some(fake.root.clone()), "qwen2.5-7b-instruct");
+    let reply = c
+        .complete(shaped(kind, "qwen2.5-7b-instruct"))
+        .await
+        .expect("LM Studio chat answers");
+    assert_eq!(reply.text, "{}");
+    let bodies = fake.bodies();
+    let chat = bodies.last().expect("chat seen");
+    assert!(chat.contains("response_format"), "schema offered: {chat}");
+    assert!(
+        chat.contains("\"reasoning_effort\":\"none\""),
+        "thinking off: {chat}"
+    );
+    fake.stop();
+}
+
+#[tokio::test]
+async fn llama_profile_streams_reasoning_separately_from_text() {
+    // A llama.cpp-shaped server reached as "another address": /v1/models
+    // names one loaded model with its modalities, chat streams
+    // `reasoning_content` apart from `content`, usage rides the last chunk.
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /api/tags") {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        } else if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"object":"list","data":[{"id":"m.gguf","object":"model","owned_by":"llamacpp","architecture":{"input_modalities":["text"],"output_modalities":["text"]}}]}"#
+                    .to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /v1/chat/completions") {
+            let payload = format!(
+                "{}{}{}data: [DONE]\n\n",
+                sse_chunk(serde_json::json!({"role": "assistant", "reasoning_content": "weighing"}), None, None),
+                sse_chunk(serde_json::json!({"content": "{\"annotations\":[]}"}), Some("stop"), Some(serde_json::json!({"prompt_tokens": 42, "completion_tokens": 7, "total_tokens": 49}))),
+                ""
+            );
+            Resp::Sse(payload)
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let found = probe(&fake.root, LocalServerKind::Custom, 2_000)
+        .await
+        .expect("llama profile found as custom");
+    assert_eq!(found.kind, LocalServerKind::Custom);
+    assert_eq!(found.models[0].id, "m.gguf");
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m.gguf");
+    let mut texts: Vec<String> = Vec::new();
+    let mut reasoning_chars = 0usize;
+    let reply = c
+        .complete_stream(shaped(kind, "m.gguf"), &mut |e: StreamEvent| match e {
+            StreamEvent::Text(t) => texts.push(t),
+            StreamEvent::Reasoning { chars } => reasoning_chars += chars,
+            _ => {}
+        })
+        .await
+        .expect("stream finishes");
+    assert_eq!(reply.text, "{\"annotations\":[]}");
+    assert_eq!(
+        texts.concat(),
+        reply.text,
+        "reasoning never enters visible text"
+    );
+    assert!(reasoning_chars > 0, "reasoning reported as its own events");
+    assert_eq!((reply.usage.input, reply.usage.output), (42, 7));
+    fake.stop();
+}
+
+#[tokio::test]
+async fn other_profile_schema_ignored_prose_reply_still_parses() {
+    // A server that accepts `response_format` and ignores it, answering
+    // prose around the JSON: the prompt's own JSON demand carries the
+    // read, and the tolerant extraction finds the object.
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"generic-7b"}]}"#.to_owned(),
+            )
+        } else if req.first_line.starts_with("GET /api/tags") {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        } else if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::Json(
+                200,
+                "application/json",
+                openai_reply("Here is the critique: {\"annotations\":[]}"),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "generic-7b");
+    let reply = c
+        .complete(shaped(kind, "generic-7b"))
+        .await
+        .expect("ignored-schema reply still answers");
+    let value = delu_ai::extract_json(&reply.text).expect("object found in prose");
+    assert_eq!(value["annotations"], serde_json::json!([]));
+    fake.stop();
+}
+
+#[tokio::test]
+async fn think_tags_in_content_stay_out_of_the_parsed_reply() {
+    // Thinking left inside `content` (reasoning-format none): the JSON
+    // after `</think>` parses and no thinking word reaches a field.
+    let content = "<think>silently weighing the claim</think>{\"annotations\":[{\"block_id\":\"b1\",\"quote\":\"Everyone agrees\",\"kind\":\"question\",\"severity\":\"minor\",\"confidence\":\"high\",\"title\":\"Who disagrees?\",\"body\":\"Who would change this?\",\"question_for_author\":\"Who disagrees?\",\"sources\":[]}]}";
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::Json(200, "application/json", openai_reply(content))
+        } else if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"m"}]}"#.to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let reply = c.complete(shaped(kind, "m")).await.expect("answers");
+    let parsed: delu_ai::CritiqueResponse = serde_json::from_value(
+        delu_ai::extract_json(&reply.text).expect("json spans the think block"),
+    )
+    .expect("critique parses");
+    assert_eq!(parsed.annotations.len(), 1);
+    assert!(!parsed.annotations[0].title.contains("weighing"));
+    assert!(!parsed.annotations[0].body.contains("weighing"));
+    fake.stop();
+}
+
+// ------------------------------------------------------------- fault paths
+
+#[tokio::test]
+async fn streamed_schema_refusal_retries_without_and_remembers() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("POST /v1/chat/completions")
+            && req.body.contains("response_format")
+        {
+            Resp::Json(
+                400,
+                "application/json",
+                r#"{"error":{"message":"response_format is not supported by this server"}}"#
+                    .to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::Sse(format!(
+                "{}data: [DONE]\n\n",
+                sse_chunk(serde_json::json!({"content": "{}"}), Some("stop"), None)
+            ))
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let mut sink = |_e: StreamEvent| {};
+    let reply = c
+        .complete_stream(shaped(kind.clone(), "m"), &mut sink)
+        .await
+        .expect("schema-less retry answers");
+    assert_eq!(reply.text, "{}");
+    let second = c
+        .complete_stream(shaped(kind, "m"), &mut sink)
+        .await
+        .expect("remembered call answers");
+    assert_eq!(second.text, "{}");
+
+    let chats: Vec<String> = fake
+        .seen()
+        .into_iter()
+        .map(|s| s.body)
+        .filter(|b| b.contains("\"messages\""))
+        .collect();
+    assert_eq!(chats.len(), 3, "refusal, retry, remembered");
+    assert!(chats[0].contains("response_format"), "first offered it");
+    assert!(!chats[1].contains("response_format"), "retry without it");
+    assert!(!chats[2].contains("response_format"), "remembered");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn slow_first_chunk_a_loading_model_still_answers() {
+    // Cold load before the first chunk: the local first-chunk budget
+    // (five minutes) is what applies, not the cloud per-chunk one.
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::DelayedSse(
+                Duration::from_millis(1200),
+                format!(
+                    "{}data: [DONE]\n\n",
+                    sse_chunk(serde_json::json!({"content": "{}"}), Some("stop"), None)
+                ),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    // The server sleeps 1200 ms before its first byte, so an answer at
+    // all proves the wait outlasted the delay (no wall clock here: core
+    // crates must not read one, per the workspace lints).
+    let reply = c
+        .complete_stream(shaped(kind, "m"), &mut |_e: StreamEvent| {})
+        .await
+        .expect("loading model answers");
+    assert_eq!(reply.text, "{}");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn error_bodies_map_without_panic_or_retry_storm() {
+    // One server keyed by the requested model name, so each call below
+    // meets a different documented failure shape.
+    let fake = start(|req: &Seen| {
+        let model = ["busy", "badkey", "gone", "toolong"]
+            .into_iter()
+            .find(|m| req.body.contains(&format!("\"model\":\"{m}\"")));
+        match model {
+            Some("busy") => Resp::Json(
+                503,
+                "application/json",
+                r#"{"error":{"message":"server overloaded"}}"#.to_owned(),
+            ),
+            Some("badkey") => Resp::Json(
+                401,
+                "application/json",
+                r#"{"error":{"message":"invalid api key"}}"#.to_owned(),
+            ),
+            Some("gone") => Resp::Json(
+                404,
+                "application/json",
+                r#"{"error":{"message":"model gone is not loaded or installed"}}"#.to_owned(),
+            ),
+            Some("toolong") => Resp::Json(
+                400,
+                "application/json",
+                r#"{"error":{"message":"the request exceeds the available context size, try reducing the input length"}}"#
+                    .to_owned(),
+            ),
+            _ => Resp::Json(200, "application/json", openai_reply("{}")),
+        }
+    })
+    .await;
+
+    let run = |model: &'static str| {
+        let kind = ProviderKind::OpenAiCompatible {
+            base_url: format!("{}/v1", fake.root),
+        };
+        let c = client(kind.clone(), None, model);
+        let kind2 = kind.clone();
+        async move { c.complete(shaped(kind2, model)).await }
+    };
+    assert_eq!(
+        run("busy").await,
+        Err(LlmError::Unavailable { status: 503 }),
+        "queue-full busy is unavailable, retryable"
+    );
+    assert_eq!(run("badkey").await, Err(LlmError::Auth));
+    assert_eq!(
+        run("gone").await,
+        Err(LlmError::ProviderRefused { status: 404 }),
+        "a named missing model is a refusal, never a panic"
+    );
+    assert_eq!(
+        run("toolong").await,
+        Err(LlmError::ProviderRefused { status: 400 }),
+        "prompt-too-long is a request refusal the reader can settle on"
+    );
+    fake.stop();
+}
+
+#[tokio::test]
+async fn usage_missing_is_zero_not_an_error() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"id":"x","object":"chat.completion","model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"{}"},"finish_reason":"stop"}]}"#
+                    .to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let reply = c
+        .complete(shaped(kind, "m"))
+        .await
+        .expect("answers without usage");
+    assert_eq!(reply.usage, delu_ai::Usage::default());
+    fake.stop();
+}
+
+#[tokio::test]
+async fn broken_stream_mid_answer_is_an_error_not_a_partial_reply() {
+    // One content chunk, then the socket drops without the finish
+    // chunk: the call must fail, never fold the partial text in as a
+    // finished reply.
+    let partial = {
+        let chunk = sse_chunk(
+            serde_json::json!({"content": "{\"annotations\":["}),
+            None,
+            None,
+        );
+        let framed = format!("{:x}\r\n{}\r\n", chunk.len(), chunk);
+        framed
+    };
+    let fake = start(move |_req: &Seen| Resp::BrokenSse(partial.clone())).await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let outcome = c
+        .complete_stream(shaped(kind, "m"), &mut |_e: StreamEvent| {})
+        .await;
+    assert!(
+        outcome.is_err(),
+        "a cut stream must not read as complete: {outcome:?}"
+    );
+    fake.stop();
+}
+
+#[tokio::test]
+async fn probe_of_a_server_that_never_answers_times_out_short() {
+    let fake = start(|_req: &Seen| Resp::Hold).await;
+    let outcome = tokio::time::timeout(
+        Duration::from_secs(10),
+        probe(&fake.root, LocalServerKind::Custom, 300),
+    )
+    .await
+    .expect("probe timeout bounds the wait");
+    assert!(outcome.is_err(), "stalled probe fails: {outcome:?}");
+    fake.stop();
+}
+
+#[tokio::test]
+async fn dropping_the_call_closes_the_server_connection() {
+    use futures::FutureExt as _;
+    let closed = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&closed);
+    let fake = start(move |_req: &Seen| Resp::HoldUntilClosed(Arc::clone(&flag))).await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let mut call = Box::pin(c.complete(shaped(kind, "m")));
+    // Poll once so the offloaded task starts, let the request reach
+    // the server, then stop: dropping the future aborts the task and
+    // the socket must close, so the server stops work instead of
+    // finishing a reply nobody reads (the next request must not wait
+    // behind this one).
+    assert!(call.as_mut().now_or_never().is_none(), "call is pending");
+    // Bounded polls (500 × 20 ms ≈ 10 s) instead of a wall-clock deadline.
+    for _ in 0..500 {
+        if !fake.seen().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(!fake.seen().is_empty(), "request never reached the server");
+    drop(call);
+    for _ in 0..500 {
+        if closed.load(Ordering::SeqCst) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(
+        closed.load(Ordering::SeqCst),
+        "server socket stayed open after the call was dropped"
+    );
+    fake.stop();
+}
+
+#[tokio::test]
+async fn a_redirect_from_a_local_server_is_never_followed() {
+    let third = TcpListener::bind("127.0.0.1:0").await.expect("bind third");
+    let third_addr = third.local_addr().expect("third addr");
+    let mut third = tokio::spawn(async move {
+        let _ = third.accept().await;
+    });
+
+    let target = format!("http://{third_addr}/steal");
+    let fake = start(move |_req: &Seen| Resp::Redirect(307, target.clone())).await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let outcome = c.complete(shaped(kind, "m")).await;
+    assert!(
+        outcome.is_err(),
+        "redirect surfaces as an error: {outcome:?}"
+    );
+    let reached = tokio::time::timeout(Duration::from_millis(300), &mut third).await;
+    assert!(
+        reached.is_err(),
+        "the redirect target must never be contacted"
+    );
+    third.abort();
+    fake.stop();
+}
+
+#[tokio::test]
+async fn address_shapes_all_probe_the_same_server() {
+    // Bare root, `/v1`, and `/v1/` spellings of one address must all
+    // find the same OpenAI-compatible lists (the settings page already
+    // normalizes typed input; the probe itself strips a trailing `/v1`).
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"m"}]}"#.to_owned(),
+            )
+        } else if req.first_line.starts_with("GET /api/v0/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"m","type":"llm","state":"loaded","max_context_length":8192}]}"#
+                    .to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    for root in [
+        fake.root.clone(),
+        format!("{}/v1", fake.root),
+        format!("{}/v1/", fake.root),
+    ] {
+        let found = probe(&root, LocalServerKind::LmStudio, 2_000)
+            .await
+            .unwrap_or_else(|e| panic!("{root} probes: {e}"));
+        assert_eq!(found.models[0].id, "m", "{root}");
+        assert_eq!(found.models[0].context_length, Some(8192), "{root}");
+    }
+    fake.stop();
+}
+
+#[tokio::test]
+async fn a_server_that_stops_between_probe_and_call_fails_plainly() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"m"}]}"#.to_owned(),
+            )
+        } else {
+            Resp::Json(200, "application/json", openai_reply("{}"))
+        }
+    })
+    .await;
+    let root = fake.root.clone();
+    let http = FetchHttp::no_proxy();
+    probe_local_server(&http, &root, LocalServerKind::LmStudio, None, 2_000)
+        .await
+        .expect("found while up");
+
+    fake.stop();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{root}/v1"),
+    };
+    let c = client(kind.clone(), None, "m");
+    let outcome = tokio::time::timeout(Duration::from_secs(15), c.complete(shaped(kind, "m")))
+        .await
+        .expect("the stopped server fails inside the guard, never hangs");
+    assert!(
+        outcome.is_err(),
+        "call to a stopped server errors: {outcome:?}"
+    );
+}
+
+// ----------------------------------------------------- desired, not yet true
+
+/// F1: a llama.cpp-style server reports its context at `/props`
+/// (`default_context_size`); the probe never asks, so the reader's cap
+/// stays unknown and an over-long prompt is sent to be cut or refused
+/// by the server instead of settled as too long here.
+#[tokio::test]
+#[ignore = "F1: probe never reads /props, so llama/custom context stays unknown"]
+async fn llama_profile_reports_context_length_from_props() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /props") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"default_context_size":8192,"total_slots":4}"#.to_owned(),
+            )
+        } else if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"m.gguf"}]}"#.to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+    let found = probe(&fake.root, LocalServerKind::Custom, 2_000)
+        .await
+        .expect("found");
+    assert_eq!(found.models[0].context_length, Some(8192));
+    fake.stop();
+}
+
+/// F2: LM Studio's REST list says which models are embeddings (and its
+/// `/v1` list may hold them beside chat models); the picker must never
+/// offer those as a chat choice.
+#[tokio::test]
+#[ignore = "F2: probe returns embedding models as chat choices"]
+async fn lmstudio_profile_offers_only_chat_models() {
+    let fake = start(|req: &Seen| match req.first_line.as_str() {
+        l if l.starts_with("GET /v1/models") => Resp::Json(
+            200,
+            "application/json",
+            r#"{"data":[{"id":"chat-7b"},{"id":"text-embedding-nomic"}]}"#.to_owned(),
+        ),
+        l if l.starts_with("GET /api/v0/models") => Resp::Json(
+            200,
+            "application/json",
+            r#"{"data":[{"id":"chat-7b","type":"llm","state":"loaded"},{"id":"text-embedding-nomic","type":"embeddings","state":"not-loaded"}]}"#
+                .to_owned(),
+        ),
+        _ => Resp::Json(404, "application/json", "{}".to_owned()),
+    })
+    .await;
+    let found = probe(&fake.root, LocalServerKind::LmStudio, 2_000)
+        .await
+        .expect("found");
+    let ids: Vec<&str> = found.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["chat-7b"], "embedding model is not a chat choice");
+    fake.stop();
+}
+
+/// F4: a schema refusal worded without `response_format`/`json_schema`
+/// (here Ollama-style `format`) must still take the schema-less retry,
+/// or the whole read fails on a server that would have answered.
+#[tokio::test]
+#[ignore = "F4: refusal detection is wording-bound; 'format' refusals are missed"]
+async fn schema_refusal_in_other_words_still_retries() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("POST /v1/chat/completions")
+            && req.body.contains("response_format")
+        {
+            Resp::Json(
+                400,
+                "application/json",
+                r#"{"error":{"message":"format is not supported by this server"}}"#.to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::Json(200, "application/json", openai_reply("{}"))
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let reply = c
+        .complete(shaped(kind, "m"))
+        .await
+        .expect("schema-less retry answers");
+    assert_eq!(reply.text, "{}");
+    fake.stop();
+}
+
+/// F5: thinking text that itself holds braces breaks the outermost-span
+/// extraction, so one thinking model can make every read unreadable.
+#[test]
+#[ignore = "F5: extract_json takes the outermost span, braces in <think> break it"]
+fn think_text_with_braces_still_extracts_the_reply() {
+    let raw = "<think>consider {a} and {b} here</think>{\"annotations\":[]}";
+    let value = delu_ai::extract_json(raw).expect("reply object extracted past the think block");
+    assert_eq!(value["annotations"], serde_json::json!([]));
+}
+
+/// F6: Ollama reached as a custom `/v1` address (any non-default port)
+/// gets no `num_ctx`, so its 4096 default silently truncates — the
+/// native wire, or at least a sized context, must be used there too.
+#[tokio::test]
+#[ignore = "F6: custom /v1 to Ollama sends no num_ctx and truncates at the default"]
+async fn custom_address_to_ollama_still_sizes_the_context() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("POST /v1/chat/completions") {
+            Resp::Json(200, "application/json", openai_reply("{}"))
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: format!("{}/v1", fake.root),
+    };
+    let c = client(kind.clone(), None, "m");
+    let _ = c.complete(shaped(kind, "m")).await.expect("answers");
+    let bodies = fake.bodies();
+    assert!(
+        bodies.iter().any(|b| b.contains("num_ctx")),
+        "a sized context reaches an Ollama-shaped /v1 server: {bodies:?}"
+    );
+    fake.stop();
+}
+
+/// F3: with Ollama and LM Studio both running, discovery returns the
+/// first answer only (Ollama, fixed ports) and the person cannot
+/// choose the other. Needs a `discover_with_roots` seam to test at all:
+/// the well-known ports may be the owner's own servers, untouchable here.
+#[test]
+#[ignore = "F3: discover_local_server probes fixed ports and returns only the first"]
+fn discovery_can_report_both_servers_at_once() {
+    panic!("needs a roots seam: discover over two fake roots, both reported, person chooses");
+}
