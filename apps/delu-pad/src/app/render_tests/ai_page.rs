@@ -683,3 +683,62 @@ fn the_daily_line_keeps_clear_of_the_stepper_on_a_phone(cx: &mut TestAppContext)
         );
     }
 }
+
+/// Whether the keyboard's ring is round `id`.
+fn ringed(cx: &mut VisualTestContext, id: &'static str) -> bool {
+    let control = cx.debug_bounds(id).map(|b| b.center());
+    control.is_some() && cx.debug_bounds("focus-ring").map(|r| r.center()) == control
+}
+
+/// Focus goes to Add folder after the last folder is removed, after Add, and after Esc.
+#[gpui::test]
+fn the_folder_keys_go_back_to_add_folder(cx: &mut TestAppContext) {
+    use super::graph::{activate, tab_to};
+    const AT: (f32, f32) = (1440., 900.);
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_library(cx, &WITH_FOLDERS);
+    show(&ws, cx, AT);
+    tab_to(cx, &ws, "reader-folder-remove-0");
+    activate(cx, &ws, "enter");
+    assert!(crate::settings::prefs().graph.ignore_folders.is_empty());
+    assert!(ringed(cx, "reader-folder-add"), "after the last one went");
+    activate(cx, &ws, "enter");
+    assert!(
+        cx.debug_bounds("reader-folder-confirm").is_some(),
+        "the field"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, AT);
+    draw(cx, &ws, AT);
+    assert!(ringed(cx, "reader-folder-add"), "after Esc");
+    activate(cx, &ws, "enter");
+    cx.simulate_input("Work");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, AT);
+    draw(cx, &ws, AT);
+    assert_eq!(crate::settings::prefs().graph.ignore_folders, ["Work"]);
+    assert!(ringed(cx, "reader-folder-add"), "after Add");
+}
+
+/// PO: one button style on the page, the one "Add key" wears.
+#[gpui::test]
+fn every_button_on_the_page_is_the_add_key_button(cx: &mut TestAppContext) {
+    let _device = Device::new(false, true, true);
+    let (ws, cx) = open_with_note(cx);
+    show(&ws, cx, WIDE);
+    let height = |cx: &mut VisualTestContext, id: &'static str| {
+        cx.debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id}"))
+            .size
+            .height
+    };
+    for id in [
+        "reader-ask-setup",
+        "reader-agree-setup",
+        "reader-folder-add",
+    ] {
+        assert_eq!(height(cx, id), gpui::px(30.), "{id}");
+    }
+}

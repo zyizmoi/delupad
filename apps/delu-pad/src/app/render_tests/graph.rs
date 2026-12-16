@@ -5292,8 +5292,8 @@ fn a_graph_open_carries_the_title(cx: &mut TestAppContext) {
 }
 
 /// Tab until the ring is round `id`: the control is in the tab order.
-fn tab_to(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: &'static str) {
-    for _ in 0..60 {
+pub(super) fn tab_to(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: &'static str) {
+    for _ in 0..200 {
         cx.simulate_keystrokes("tab");
         draw(cx, ws, (1440., 900.));
         let control = cx.debug_bounds(id).expect("drawn");
@@ -5308,7 +5308,7 @@ fn tab_to(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: &'static str) 
 }
 
 /// A focused control is clicked on the key's release, which the test keyboard doesn't send.
-fn activate(cx: &mut VisualTestContext, ws: &Entity<Workspace>, key: &'static str) {
+pub(super) fn activate(cx: &mut VisualTestContext, ws: &Entity<Workspace>, key: &'static str) {
     cx.simulate_keystrokes(key);
     let keystroke = gpui::Keystroke::parse(key).expect("parses");
     cx.update(|window, cx| {

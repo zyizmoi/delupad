@@ -3655,29 +3655,69 @@ fn button(id: &'static str, label: impl Into<SharedString>, h: f32) -> Stateful<
         )
 }
 
+/// The one button face of Settings › Delu AI: "Add key" on a provider row, and every other
+/// button on the page. The caller makes it a control (focus, click).
+pub(crate) fn page_button(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let t = td();
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(if t { 48. } else { 30. }))
+        .px(px(12.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(if t { 10. } else { 6. }))
+        .border_1()
+        .border_color(ink(Token::Rule2))
+        .bg(ink(Token::Raised))
+        .text_color(ink(Token::Ink))
+        .font_weight(FontWeight(600.))
+        .text_size(px(if t { 15. } else { 12.5 }))
+        .whitespace_nowrap()
+        .cursor_pointer()
+        .hover(|s| s.bg(ink(Token::Paper3)))
+        .child(label.into())
+}
+
 /// Try again, as a real button: a tab stop with the app's focus ring and
 /// Enter/Space activation (the plain `button` div above is mouse-only).
 /// Shared by Settings and the tour, the two surfaces that show this part.
 /// (In the tour, activating it starts a search whose bare detail then drops
 /// the button; the tour layer puts focus back on the local tile — see
 /// `gs_scroll_focus`.)
-fn try_again_button(cx: &mut Context<Workspace>) -> AnyElement {
-    let btn = crate::design::Button::outline("reader-local-retry")
-        .label("Look again")
-        .sized(if td() {
-            crate::design::ButtonSize::Touch
-        } else {
-            crate::design::ButtonSize::Lg
-        })
+fn try_again_button(bare: bool, cx: &mut Context<Workspace>) -> AnyElement {
+    let press = cx.listener(|w: &mut Workspace, _: &ClickEvent, _, cx| {
+        w.reader_probe_local_now(cx);
+        // The tour layer hands focus back to the local tile on its next
+        // render (this button drops out of the bare detail while the
+        // search runs); Settings has no layer to do it, and there the
+        // button stays put, so the flag is only read by the tour.
+        w.getting_started.tile_refocus = true;
+    });
+    let btn = if bare {
+        crate::design::Button::outline("reader-local-retry")
+            .label("Look again")
+            .sized(if td() {
+                crate::design::ButtonSize::Touch
+            } else {
+                crate::design::ButtonSize::Lg
+            })
+            .report_bounds()
+            .on_click(press)
+            .into_any_element()
+    } else {
+        crate::design::focus::focusable(
+            page_button("reader-local-retry", "Look again"),
+            if td() { 10. } else { 6. },
+        )
         .report_bounds()
-        .on_click(cx.listener(|w, _, _, cx| {
-            w.reader_probe_local_now(cx);
-            // The tour layer hands focus back to the local tile on its next
-            // render (this button drops out of the bare detail while the
-            // search runs); Settings has no layer to do it, and there the
-            // button stays put, so the flag is only read by the tour.
-            w.getting_started.tile_refocus = true;
-        }));
+        .on_click(press)
+        .into_any_element()
+    };
     div()
         .debug_selector(|| "reader-local-retry".into())
         .child(btn)
@@ -4528,30 +4568,26 @@ impl Workspace {
         };
         let found = local_found_for(cx, u);
         let sname = sentence_provider_name(u, prefs, found.as_ref());
-        let look_again = crate::design::Button::outline("reader-status-again")
-            .label("Look again")
-            .sized(sized)
-            .debug_selector(|| "reader-status-again".into())
-            .on_click(cx.listener(|w, _, _, cx| {
-                w.reader_probe_local_now(cx);
-            }));
-        let leaves = crate::design::Button::outline("reader-status-leaves")
-            .label("What leaves this device")
-            // At touch density this button keeps the small button's
-            // weight (44px target, small padding and text), not the
-            // 48px phone-action box.
-            .sized(if td() {
-                crate::design::ButtonSize::SmTouch
-            } else {
-                crate::design::ButtonSize::Sm
-            })
-            .debug_selector(|| "reader-status-leaves".into())
-            .on_click(cx.listener(|_, _, _, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.advanced_open = true;
-                ui.focus_leaves = true;
-                cx.notify();
-            }));
+        let radius = if td() { 10. } else { 6. };
+        let look_again = crate::design::focus::focusable(
+            page_button("reader-status-again", "Look again")
+                .debug_selector(|| "reader-status-again".into()),
+            radius,
+        )
+        .on_click(cx.listener(|w, _, _, cx| {
+            w.reader_probe_local_now(cx);
+        }));
+        let leaves = crate::design::focus::focusable(
+            page_button("reader-status-leaves", "What leaves this device")
+                .debug_selector(|| "reader-status-leaves".into()),
+            radius,
+        )
+        .on_click(cx.listener(|_, _, _, cx| {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.advanced_open = true;
+            ui.focus_leaves = true;
+            cx.notify();
+        }));
         let body: AnyElement = match state {
             StatusState::Refused => div()
                 .flex()
@@ -5241,25 +5277,8 @@ impl Workspace {
                     RowRight::TryAgain => ("Try again", format!("Try {sname} key again"), 4),
                     _ => ("Look again", format!("Look again for {sname}"), 2),
                 };
-                let face = div()
-                    .id(SharedString::from(format!("reader-right-{q:?}")))
-                    .debug_selector(move || format!("reader-right-{q:?}"))
-                    .flex_none()
-                    .h(px(if t { 48. } else { 30. }))
-                    .px(px(12.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(radius))
-                    .border_1()
-                    .border_color(ink(Token::Rule2))
-                    .bg(ink(Token::Raised))
-                    .text_color(ink(Token::Ink))
-                    .font_weight(FontWeight(600.))
-                    .text_size(px(if t { 15. } else { 12.5 }))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(ink(Token::Paper3)))
-                    .child(label);
+                let face = page_button(SharedString::from(format!("reader-right-{q:?}")), label)
+                    .debug_selector(move || format!("reader-right-{q:?}"));
                 let face = match kind {
                     0 => face.on_click(cx.listener(move |w, _, _, cx| {
                         cx.stop_propagation();
@@ -7417,7 +7436,7 @@ impl Workspace {
                     .child(line),
             );
             if probe != LocalProbe::Probing && !refused_custom {
-                col = col.child(div().flex().gap(px(8.)).child(try_again_button(cx)));
+                col = col.child(div().flex().gap(px(8.)).child(try_again_button(bare, cx)));
             }
             return col.into_any_element();
         }
@@ -7462,7 +7481,7 @@ impl Workspace {
         // menu refetches its list). A found server with no models keeps the button.
         let settled_found = found.as_ref().is_some_and(|f| !f.models.is_empty());
         if probe != LocalProbe::Probing && !settled_found && !refused_custom {
-            col = col.child(div().flex().gap(px(8.)).child(try_again_button(cx)));
+            col = col.child(div().flex().gap(px(8.)).child(try_again_button(bare, cx)));
         }
         // Another app on this computer; most people never need it: behind a small
         // control, closed by default, open while a custom address is in use (or
@@ -8592,6 +8611,7 @@ impl Workspace {
                     div()
                         .id("reader-less")
                         .debug_selector(|| "reader-less".into())
+                        .aria_label("Fewer comments per check")
                         .w(px(if t { 44. } else { 28. }))
                         .h(px(if t { 44. } else { 26. }))
                         .flex()
@@ -8621,6 +8641,7 @@ impl Workspace {
                     div()
                         .id("reader-more")
                         .debug_selector(|| "reader-more".into())
+                        .aria_label("More comments per check")
                         .w(px(if t { 44. } else { 28. }))
                         .h(px(if t { 44. } else { 26. }))
                         .flex()
@@ -8754,18 +8775,15 @@ impl Workspace {
                 )]),
             ))
             .child(
-                crate::design::Button::outline("reader-raise-limit")
-                    .label("Raise the limit")
-                    .sized(if td() {
-                        crate::design::ButtonSize::SmTouch
-                    } else {
-                        crate::design::ButtonSize::Sm
-                    })
-                    .debug_selector(|| "reader-raise-limit".into())
-                    .report_bounds()
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.set_pref(|p| p.reader.step_daily_cap(1), cx);
-                    })),
+                crate::design::focus::focusable(
+                    page_button("reader-raise-limit", "Raise the limit")
+                        .debug_selector(|| "reader-raise-limit".into()),
+                    if td() { 10. } else { 6. },
+                )
+                .report_bounds()
+                .on_click(cx.listener(|w, _, _, cx| {
+                    w.set_pref(|p| p.reader.step_daily_cap(1), cx);
+                })),
             )
             .into_any_element()
     }
@@ -8945,11 +8963,16 @@ impl Workspace {
     ) -> AnyElement {
         let t = td();
         let mut step = |id: &'static str, sign: &'static str, by: i32, cx: &mut Context<Self>| {
+            let name = if by < 0 {
+                "Lower the daily limit"
+            } else {
+                "Raise the daily limit"
+            };
             if held {
-                return step_button(id, sign).cursor_default();
+                return step_button(id, sign).aria_label(name).cursor_default();
             }
             crate::design::focus::control(
-                step_button(id, sign),
+                step_button(id, sign).aria_label(name),
                 if t { 10. } else { 6. },
                 false,
                 false,
