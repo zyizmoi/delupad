@@ -691,6 +691,31 @@ fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext)
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
 }
 
+/// PO point 2: the status line's Review and Replace key are the page's one button face too.
+#[gpui::test]
+fn the_status_line_buttons_are_the_add_key_button(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    let height = |cx: &mut VisualTestContext, id: &'static str| {
+        draw(cx, &ws, (1360., 900.));
+        cx.debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id}"))
+            .size
+            .height
+    };
+    assert_eq!(height(cx, "reader-status-review"), gpui::px(30.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(app, Provider::Anthropic, KeyCheck::Refused);
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    assert_eq!(height(cx, "reader-status-replace"), gpui::px(30.));
+}
+
 #[gpui::test]
 fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);

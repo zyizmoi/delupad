@@ -4561,11 +4561,6 @@ impl Workspace {
                 .child(row_text(text))
                 .into_any_element();
         };
-        let sized = if td() {
-            crate::design::ButtonSize::Touch
-        } else {
-            crate::design::ButtonSize::Sm
-        };
         let found = local_found_for(cx, u);
         let sname = sentence_provider_name(u, prefs, found.as_ref());
         let radius = if td() { 10. } else { 6. };
@@ -4600,22 +4595,23 @@ impl Workspace {
                         .text_color(ink(Token::Ink)),
                 )
                 .child(
-                    crate::design::Button::outline("reader-status-replace")
-                        .label("Replace key")
-                        .sized(sized)
-                        .debug_selector(|| "reader-status-replace".into())
-                        .on_click(cx.listener(move |_, _, window, cx| {
-                            let field = {
-                                let ui = cx.global_mut::<ReaderUi>();
-                                ui.viewed = Some(u);
-                                ui.editing = true;
-                                ui.key_provider = Some(u);
-                                ui.removing = false;
-                                ui.field.clone()
-                            };
-                            window.focus(&field.focus_handle(cx), cx);
-                            cx.notify();
-                        })),
+                    crate::design::focus::focusable(
+                        page_button("reader-status-replace", "Replace key")
+                            .debug_selector(|| "reader-status-replace".into()),
+                        radius,
+                    )
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        let field = {
+                            let ui = cx.global_mut::<ReaderUi>();
+                            ui.viewed = Some(u);
+                            ui.editing = true;
+                            ui.key_provider = Some(u);
+                            ui.removing = false;
+                            ui.field.clone()
+                        };
+                        window.focus(&field.focus_handle(cx), cx);
+                        cx.notify();
+                    })),
                 )
                 .into_any_element(),
             StatusState::NotRunning => div()
@@ -4653,11 +4649,12 @@ impl Workspace {
                 .gap(px(10.))
                 .child(row_text(crate::delu_consent::PERMISSION_LINE))
                 .child(
-                    crate::design::Button::outline("reader-status-review")
-                        .label("Review")
-                        .sized(sized)
-                        .debug_selector(|| "reader-status-review".into())
-                        .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
+                    crate::design::focus::focusable(
+                        page_button("reader-status-review", "Review")
+                            .debug_selector(|| "reader-status-review".into()),
+                        radius,
+                    )
+                    .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
                 )
                 .into_any_element(),
             StatusState::Fine if u.is_local() => {
