@@ -1230,6 +1230,8 @@ impl Workspace {
                 p.reader.stopped_until_ms = None;
                 p.reader.stopped_reset_ms = None;
                 p.reader.stopped_stamp.clear();
+                p.reader.stopped_provider.clear();
+                p.reader.stopped_model.clear();
             },
             cx,
         );
@@ -1253,6 +1255,8 @@ impl Workspace {
                 p.reader.stopped_until_ms = Some(s.until_ms);
                 p.reader.stopped_reset_ms = s.reset_ms;
                 p.reader.stopped_stamp = stamp;
+                p.reader.stopped_provider = s.provider.clone();
+                p.reader.stopped_model = s.model.clone();
             },
             cx,
         );
@@ -1279,6 +1283,8 @@ impl Workspace {
                 },
                 until_ms: prefs.stopped_until_ms.unwrap_or(now),
                 reset_ms: prefs.stopped_reset_ms,
+                provider: prefs.stopped_provider.clone(),
+                model: prefs.stopped_model.clone(),
             });
         } else {
             self.reader_clear_stopped(cx);
@@ -1340,14 +1346,14 @@ impl Workspace {
             bearer.as_ref(),
             crate::delu_egress::HoldFlag::new(),
         );
-        // A saved local pick the server no longer lists refuses by name
-        // (kept saved: when it comes back in the list it simply works).
-        if choice.provider.is_local()
-            && let Some(why) = crate::delu_settings::missing_saved_model(
-                &prefs.model,
-                crate::delu_settings::live_models_for(cx, choice.provider).as_deref(),
-            )
-        {
+        // A saved pick the provider no longer lists refuses by name,
+        // local or cloud (kept saved: when it comes back in the list it
+        // simply works; it is never silently replaced).
+        if let Some(why) = crate::delu_settings::missing_pick_line(
+            choice.provider,
+            &prefs.model,
+            crate::delu_settings::live_models_for(cx, choice.provider).as_deref(),
+        ) {
             built.refusal = Some(why);
         }
         built.hold.set(held);
@@ -1456,7 +1462,7 @@ impl Workspace {
         } else if self.reader.stopped_active(now) {
             "stopped"
         } else if self.reader.consent_held {
-            "held until you choose"
+            "needs your permission"
         } else if self.reader.refusal.is_some() {
             "no provider ready"
         } else {
@@ -1481,7 +1487,7 @@ impl Workspace {
                 .any(|r| matches!(r, delu_ai::GateReason::RemoteSkip)),
             _ => false,
         };
-        if held == "held until you choose"
+        if held == "needs your permission"
             && !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id())
             && self
@@ -3033,6 +3039,17 @@ impl Workspace {
         // Only the picked model's limit stops Delu. A limit on the decision
         // gate alone never lands here (gate failures fail open in
         // `reader_decided`), so reads keep working through it.
+        // The stopped message names who was in use when it stopped.
+        let (stopped_provider, stopped_model) = {
+            let prefs = crate::settings::prefs().reader;
+            match crate::delu_settings::in_use_provider(cx, &prefs) {
+                Some(p) => (
+                    crate::delu_settings::sentence_provider_name(p, &prefs, None),
+                    p.label_for(&crate::delu_settings::shown_model(cx, &prefs, p).0),
+                ),
+                None => (String::new(), String::new()),
+            }
+        };
         let stopped_now = result.as_ref().err().and_then(|e| {
             let now = super::clock::now_ms();
             match e {
@@ -3040,10 +3057,13 @@ impl Workspace {
                 | delu_ai::LlmError::PlanRefused(_)
                 | delu_ai::LlmError::RateLimited { .. } => {
                     let plain = delu_reader::plain_llm_failure(e, now, super::env::tz_offset_ms());
-                    Some(super::state::Stopped::from_failure(
+                    let mut s = super::state::Stopped::from_failure(
                         &plain,
                         delu_reader::stopped_until_ms(e, now),
-                    ))
+                    );
+                    s.provider.clone_from(&stopped_provider);
+                    s.model.clone_from(&stopped_model);
+                    Some(s)
                 }
                 _ => None,
             }
@@ -5376,7 +5396,7 @@ fn wake_delay(
         // The sheet is the first send, so wake once when a read falls due in the future (the
         // sheet opens then); a read due now has already asked for the sheet, and an open or
         // dismissed sheet waits for the person's answer, which evaluates again.
-        ("held until you choose", Some(t)) => {
+        ("needs your permission", Some(t)) => {
             if !sheet_may_open || t <= now {
                 return None;
             }
@@ -5613,7 +5633,7 @@ pub(crate) enum CheckKind {
 mod wake_tests {
     use super::*;
 
-    const HOLD: &str = "held until you choose";
+    const HOLD: &str = "needs your permission";
 
     /// A09-01: under the consent hold a paragraph that is already due stays due (nothing ticks),
     /// so a floored timer re-armed every second for as long as the window was focused. Once the
