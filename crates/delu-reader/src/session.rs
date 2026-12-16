@@ -275,13 +275,13 @@ pub struct ReplyOutcome {
 /// use std::sync::Arc;
 /// use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind, ReaderSettings};
 /// use delu_core::Workspace;
-/// use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
+/// use delu_ports::{FixedClock, MemoryVault, SeqUlidGen, VaultPath};
 /// use delu_reader::{BlockRef, ReaderSession};
 /// use futures::executor::block_on;
 ///
 /// let vault = MemoryVault::new();
 /// vault.put("essay.md", "# Essay\n\nDraft.\n")?;
-/// let mut ws = block_on(Workspace::open(vault, FixedClock::new(0), SeqIdGen::new("id")))?;
+/// let mut ws = block_on(Workspace::open(vault, FixedClock::new(0), SeqUlidGen::new()))?;
 /// let path = VaultPath::new("essay.md")?;
 /// let model = ModelRef { provider: ProviderKind::Ollama, model: "mock".into() };
 /// let mut reader = ReaderSession::new(Arc::new(MockLlm::new()), model, ReaderSettings::default());
@@ -783,6 +783,24 @@ impl<L: LlmClient> ReaderSession<L> {
         let mut tracker = BlockTracker::default();
         tracker.sync(delu_md::parse(text).blocks(), None);
         let key = note_key(ws, path);
+        // A rename the caller never announced (the file watcher saw the new
+        // path first): the tracked state — tracker, engine, a run in flight
+        // — moves to the new path instead of starting over or stranding the
+        // old entry. Only a file-carried id can match another path; a
+        // path-keyed note's key is its own path. Two files sharing one id
+        // (a copy not yet repaired) take turns holding the state; repair at
+        // library open removes that state.
+        if key.as_str() != path.as_str()
+            && let Some(old) = self
+                .notes
+                .iter()
+                .find(|(p, st)| *p != path && st.key == key)
+                .map(|(p, _)| p.clone())
+            && let Some(st) = self.notes.remove(&old)
+        {
+            self.notes.insert(path.clone(), st);
+            return Ok(());
+        }
         let mut engine = ReaderEngine::new(key.clone(), self.settings.clone());
         engine.set_subject(&self.subject);
         if let Some(g) = &self.gate {
@@ -825,6 +843,26 @@ impl<L: LlmClient> ReaderSession<L> {
     /// Stops tracking a note. A run still in flight for it is discarded when it finishes.
     pub fn close_note(&mut self, path: &VaultPath) {
         self.notes.remove(path);
+    }
+
+    /// The note at `from` is now at `to` (its title was typed, or it moved):
+    /// its tracker, engine and any run in flight move with it, so a check
+    /// started under the old path lands on the renamed note. The note's key
+    /// is unchanged when it has a file-carried id; a path-keyed note is
+    /// rekeyed to the new path (its feedback moves with it).
+    pub fn rename_note(&mut self, from: &VaultPath, to: &VaultPath) {
+        if from == to {
+            return;
+        }
+        let Some(mut st) = self.notes.remove(from) else {
+            return;
+        };
+        if st.key.as_str() == from.as_str() {
+            let new_key = NoteId::new(to.as_str());
+            self.feedback.rekey_note(&st.key, &new_key);
+            st.key = new_key;
+        }
+        self.notes.insert(to.clone(), st);
     }
 
     /// Matches the note's current text against what the session knows and tells the engine
@@ -1444,14 +1482,19 @@ impl<L: LlmClient> ReaderSession<L> {
     }
 
     fn prepare<V: Vault, C: Clock, I: IdGen>(
-        &self,
+        &mut self,
         ws: &Workspace<V, C, I>,
         path: &VaultPath,
         mut plan: delu_ai::RunPlan,
     ) -> PendingRun {
         // The engine was made before the note may have had an id: file the run under the
-        // note's current key, which the post-processing checks against.
+        // note's current key, which the post-processing checks against — in
+        // the stored in-flight plan too, so finish-time resolution by run
+        // identity sees the same key.
         plan.note_id = note_key(ws, path);
+        if let Some(st) = self.notes.get_mut(path) {
+            st.engine.set_in_flight_note_id(plan.note_id.clone());
+        }
         let (snapshot, title_block) = self.snapshot_and_title(ws, path);
         let st = self.notes.get(path);
         // A local model never asks for contradictions (see below), so earlier passages
@@ -1593,6 +1636,53 @@ impl<L: LlmClient> ReaderSession<L> {
         self.finish(ws, run, result, now).await
     }
 
+    /// Where a run's note is now. Identity first, path last: the entry
+    /// still holding this run in flight (it travels with the note through
+    /// a rename, followed or not), then the entry keyed by the run's note
+    /// id, then the path carrying that id. The run's starting path counts
+    /// only when the entry there is that note (key matches the plan) — a
+    /// new note created at the freed path must never receive the card,
+    /// whatever its text. `None` when the note is gone.
+    fn resolve_run_path<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        run: &PendingRun,
+    ) -> Option<VaultPath> {
+        // Run ids are per-engine counters: two notes can have run 1 in
+        // flight at once. The in-flight plan's own note id (filed at send
+        // time, unchanged by a rename) tells them apart.
+        let live = |st: &NoteState| -> bool {
+            st.engine
+                .in_flight()
+                .is_some_and(|p| p.run_id == run.plan.run_id && p.note_id == run.plan.note_id)
+        };
+        if let Some((p, _)) = self
+            .notes
+            .iter()
+            .find(|(_, st)| live(st))
+            .filter(|(p, _)| ws.text(p).is_some())
+        {
+            return Some(p.clone());
+        }
+        let plan_id = delu_annot::NoteId::new(run.plan.note_id.as_str());
+        if let Some((p, _)) = self
+            .notes
+            .iter()
+            .find(|(_, st)| st.key.as_str() == plan_id.as_str())
+            .filter(|(p, _)| ws.text(p).is_some())
+        {
+            return Some(p.clone());
+        }
+        if let Some(n) = ws.note_by_id(&plan_id).filter(|n| {
+            self.notes
+                .get(&n.path)
+                .is_some_and(|st| st.key.as_str() == plan_id.as_str())
+        }) {
+            return Some(n.path.clone());
+        }
+        None
+    }
+
     /// True when a local run's failure is a weak answer (broken JSON, a reply cut off at
     /// the cap) rather than a call that never landed: such a run settles as nothing new
     /// instead of failing. Network and auth failures stay failures on every provider.
@@ -1625,14 +1715,14 @@ impl<L: LlmClient> ReaderSession<L> {
         result: Result<CompletionResponse, LlmError>,
         now: u64,
     ) -> Result<RunOutcome, ReaderError> {
-        let path = run.path.clone();
-        if ws.text(&path).is_none() {
-            self.notes.remove(&path);
+        // The note may have been renamed while the call was out (its title
+        // was typed): the run lands on the renamed note, found by its id or
+        // by the in-flight run itself. Gone for good: discarded, and
+        // nothing is written anywhere.
+        let Some(path) = self.resolve_run_path(ws, &run) else {
+            self.notes.remove(&run.path);
             return Ok(RunOutcome::Discarded);
-        }
-        if !self.notes.contains_key(&path) {
-            return Ok(RunOutcome::Discarded);
-        }
+        };
         // Edits the editor never reported still cancel the run here.
         self.sync(ws, &path, None, now)?;
         // The reply is checked against the feedback as filed under the note's current key.
@@ -1840,10 +1930,9 @@ impl<L: LlmClient> ReaderSession<L> {
         card: &str,
         now: u64,
     ) -> Result<Vec<Annotation>, ReaderError> {
-        let path = run.path.clone();
-        if ws.text(&path).is_none() || !self.notes.contains_key(&path) {
+        let Some(path) = self.resolve_run_path(ws, run) else {
             return Ok(Vec::new());
-        }
+        };
         self.sync(ws, &path, None, now)?;
         let mut plan = run.plan.clone();
         plan.note_id = self.sync_key(ws, &path)?;
@@ -2420,9 +2509,9 @@ impl PendingReply {
 mod tests {
     use super::*;
     use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind};
-    use delu_ports::{FixedClock, MemoryVault, SeqIdGen};
+    use delu_ports::{FixedClock, MemoryVault, SeqUlidGen};
 
-    type Ws = Workspace<MemoryVault, FixedClock, SeqIdGen>;
+    type Ws = Workspace<MemoryVault, FixedClock, SeqUlidGen>;
     type Session = ReaderSession<MockLlm>;
 
     const ENV: EnvState = EnvState {
@@ -2444,7 +2533,7 @@ mod tests {
         let ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("id"),
+            SeqUlidGen::new(),
         ))
         .unwrap();
         let llm = Arc::new(MockLlm::new());
@@ -2589,7 +2678,7 @@ mod tests {
         let ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("id"),
+            SeqUlidGen::new(),
         ))
         .unwrap();
         let llm = Arc::new(MockLlm::new());
@@ -2665,7 +2754,7 @@ mod tests {
         let ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("id"),
+            SeqUlidGen::new(),
         ))
         .unwrap();
         let llm = Arc::new(llm);
@@ -3012,7 +3101,7 @@ mod tests {
             let mut ws = futures::executor::block_on(Workspace::open(
                 vault,
                 FixedClock::new(0),
-                SeqIdGen::new("id"),
+                SeqUlidGen::new(),
             ))
             .unwrap();
             let capture = std::sync::Arc::new(CaptureLlm::default());
@@ -3119,7 +3208,7 @@ mod tests {
         let mut ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("id"),
+            SeqUlidGen::new(),
         ))
         .unwrap();
         let capture = std::sync::Arc::new(CaptureLlm::default());
