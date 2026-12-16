@@ -1935,6 +1935,10 @@ impl Workspace {
         if !cx.has_global::<crate::delu_settings::ReaderUi>() {
             return;
         }
+        let Some(kind) = cx
+            .global_mut::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .take()
         else {
             return;
         };
@@ -1948,6 +1952,9 @@ impl Workspace {
             && !prefs.model.is_empty()
             && crate::delu_settings::live_models_for(cx, active)
                 .is_some_and(|live| live.iter().any(|m| m == &prefs.model));
+        if found_again
+            && self.reader.choice.as_ref() == Some(&crate::delu_settings::reader_choice(cx))
+        {
             self.reader.refusal = None;
         }
         self.reader_check_from_inner(0, kind, true, cx);
