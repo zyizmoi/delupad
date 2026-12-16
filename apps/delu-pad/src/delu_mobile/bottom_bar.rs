@@ -24,17 +24,15 @@ pub(crate) const DOCK_MIC: bool = cfg!(feature = "voice");
 
 /// The pill's text: the comment count first, then the short state word when
 /// the reader has one: "9 comments · waiting", "9 comments · reading",
-/// "9 comments · stopped", "4 comments" at rest. With no comments a
-/// nothing-new read is just "nothing new" (never "0 comments"). The hold
-/// is the banner's news, never the dock's. Detached notes (their text
-/// gone) add their segment after the count — "4 comments · 1 detached" —
-/// so the pill says when the sheet's last group is waiting; the state
-/// word follows it.
+/// "9 comments · stopped", "4 comments" at rest. With no comments the
+/// pill names Delu instead of counting zero: "Delu · nothing new",
+/// "Delu · waiting" (PO-FINDINGS 47). The hold is the banner's news,
+/// never the dock's. Detached notes (their text gone) add their segment
+/// after the count — "4 comments · 1 detached" — so the pill says when
+/// the sheet's last group is waiting; the state word follows it.
 pub(crate) fn pill_text(count: usize, word: &str, detached: usize) -> String {
-    if count == 0 && word == "nothing new" && detached == 0 {
-        return "nothing new".to_owned();
-    }
     let mut text = match count {
+        0 => "Delu".to_owned(),
         1 => "1 comment".to_owned(),
         n => format!("{n} comments"),
     };
@@ -372,8 +370,9 @@ mod tests {
             pill_text(9, "nothing new", 0),
             "9 comments \u{b7} nothing new"
         );
-        assert_eq!(pill_text(0, "", 0), "0 comments");
-        assert_eq!(pill_text(0, "nothing new", 0), "nothing new");
+        assert_eq!(pill_text(0, "", 0), "Delu");
+        assert_eq!(pill_text(0, "nothing new", 0), "Delu \u{b7} nothing new");
+        assert_eq!(pill_text(0, "waiting", 0), "Delu \u{b7} waiting");
         assert_eq!(pill_text(2, "", 0), "2 comments");
         assert_eq!(pill_text(5, "", 0), "5 comments");
         assert_eq!(pill_text(4, "", 1), "4 comments \u{b7} 1 detached");
@@ -384,7 +383,7 @@ mod tests {
         );
         assert_eq!(
             pill_text(0, "nothing new", 1),
-            "0 comments \u{b7} 1 detached \u{b7} nothing new"
+            "Delu \u{b7} 1 detached \u{b7} nothing new"
         );
     }
 
@@ -392,6 +391,6 @@ mod tests {
     #[test]
     fn the_dock_shows_the_count_while_held() {
         assert_eq!(pill_text(5, "", 0), "5 comments");
-        assert_eq!(pill_text(0, "", 0), "0 comments");
+        assert_eq!(pill_text(0, "", 0), "Delu");
     }
 }

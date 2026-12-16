@@ -633,6 +633,10 @@ pub(crate) struct DeluReader {
     pub(crate) nothing_until: u64,
     /// The stopped line's popover is open (the bar's status was clicked).
     pub(crate) stopped_open: bool,
+    /// The status popover is open: with no comments to show, the Delu
+    /// button opens the last state and Check me instead of an empty
+    /// margin (PO-FINDINGS 77).
+    pub(crate) status_open: bool,
     /// Where the bar's status cluster was last drawn (the stopped popover
     /// hangs from it, measured each frame like the library menu's bounds).
     pub(crate) status_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -726,6 +730,7 @@ impl DeluReader {
             gate_nothing: false,
             nothing_until: 0,
             stopped_open: false,
+            status_open: false,
             status_bounds: Rc::new(RefCell::new(None)),
             consent_held: false,
             hold: None,
@@ -905,11 +910,28 @@ impl DeluReader {
         });
     }
 
-    /// Notes that count in the status: open, accepted or pinned (not dismissed).
+    /// Delu's notes that are not dismissed: the reader's own list, for the
+    /// engine and its tests. What the person sees counted anywhere (bar,
+    /// pill, panel, card position) is [`ReaderState::comments`] instead:
+    /// one set, yours and Delu's together, so the number never changes
+    /// when you open one of your own (PO-FINDINGS 47/49/58/70).
     pub(crate) fn live(&self) -> impl Iterator<Item = &Card> {
         self.cards
             .iter()
             .filter(|c| c.state != State::Dismissed && !c.is_own())
+    }
+
+    /// Every comment standing in the margin of the open note, in document
+    /// order: Delu's and your own, dismissed excluded. Detached comments
+    /// are counted apart, where the Detached list shows them.
+    pub(crate) fn comments(&self) -> impl Iterator<Item = &Card> {
+        self.cards.iter().filter(|c| c.state != State::Dismissed)
+    }
+
+    /// How many comments the margin holds: the one number the bar, the
+    /// phone pill, the sheet tabs and the card positions all show.
+    pub(crate) fn comment_count(&self) -> usize {
+        self.comments().count()
     }
 
     /// The "open points": notes the writer accepted or pinned (DESIGN.md, card states).
@@ -1014,7 +1036,7 @@ impl DeluReader {
         // looked at the paragraph and passed it by, for a few seconds only
         // (`nothing_until`), then the count alone. Never over a wait.
         let nothing = self.wake_at.is_none() && now < self.nothing_until;
-        let n = self.live().count();
+        let n = self.comment_count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
         if n == 0 {

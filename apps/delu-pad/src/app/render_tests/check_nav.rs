@@ -198,7 +198,7 @@ fn reader_line(w: &Workspace, cx: &gpui::App, window: gpui::EntityId) -> String 
         "path={:?} pill={:?} bar={:?} read_to={:?}",
         w.reader.path,
         crate::delu_mobile::bottom_bar::pill_text(
-            w.reader.live().count(),
+            w.reader.comment_count(),
             word,
             w.reader.detached.len()
         ),
@@ -367,7 +367,7 @@ fn a_note_never_checked_never_reads_it(cx: &mut TestAppContext) {
                 if w.reader.reading() { "reading" } else { "" },
                 w.reader.detached.len(),
             ),
-            "0 comments",
+            "Delu",
             "B shows its own count, not A's read"
         );
     });
@@ -476,7 +476,7 @@ fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
                 if w.reader.reading() { "reading" } else { "" },
                 w.reader.detached.len(),
             ),
-            "0 comments",
+            "Delu",
             "it shows its own empty count"
         );
     });

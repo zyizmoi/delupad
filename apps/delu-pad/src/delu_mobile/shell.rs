@@ -31,11 +31,13 @@ pub(crate) fn when_at(m: u64) -> String {
 fn note_meta(r: &crate::sidebar_model::TreeRow, active: bool, now_notes: usize) -> String {
     let when = when_at(r.modified);
     if active && now_notes > 0 {
-        // Item 9: pluralise "note", not the whole phrase ("5 notes from Delu",
-        // never "5 note from Delus").
+        // Item 9: pluralise the noun, not the whole phrase ("5 comments from
+        // Delu", never "5 comment from Delus"). The word is "comments", the
+        // one count word everywhere (PO-FINDINGS 49); this count stays
+        // Delu's own because the line says "from Delu".
         format!(
             "{when} \u{b7} {} from Delu",
-            crate::plural::counted(now_notes, "note")
+            crate::plural::counted(now_notes, "comment")
         )
     } else {
         when
@@ -2271,7 +2273,7 @@ impl Workspace {
             .or_else(|| self.store.shown_tops().first().map(|t| t.1.clone()))
             .unwrap_or_default();
         let chip = self.gx_chip(cx);
-        let count = self.reader.live().count();
+        let count = self.reader.comment_count();
         // The count is the phone's status: "nothing to add" is a normal result and shows nothing.
         let (ink, ink2) = (c(Token::Ink), c(Token::Ink2));
         let record_more = self.more_btn_bounds.clone();
@@ -2482,7 +2484,7 @@ impl Workspace {
     ) -> impl IntoElement {
         let safe = super::env(cx).safe.bottom;
         let ws = cx.entity().downgrade();
-        let count = self.reader.live().count();
+        let count = self.reader.comment_count();
         let bare = self.reader.bar_status(cx, cx.entity_id());
         let reading = self
             .reader
