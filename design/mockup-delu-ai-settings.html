@@ -3,14 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Delupad: Delu AI settings mockup</title>
+<title>Delupad: Delu AI settings mockup (beta.3, direction A as built)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
 /* Hallmark · macrostructure: product mockup board · tone: calm paper pad
- * theme: Delu tokens (design-notes §3) · pre-emit critique: P5 H4 E5 S5 R5 V4
- * Spec: docs/spec/specs/delu-ai-settings.md · four connect choices, states per provider.
+ * theme: Delu tokens (DESIGN.md §3) · Direction A for beta.3, owner changes applied:
+ * the provider list is always open; the provider in the sentence is plain bold text
+ * (only the model has a menu); copy reduced so the UI does the talking.
+ * Spec: docs/spec/specs/delu-ai-settings.md (16 Dec 2026 update).
  */
 :root,[data-theme="light"]{
   --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
@@ -18,861 +20,410 @@
   --rule:oklch(89% 0.012 85); --rule-2:oklch(80% 0.014 85); --rule-3:oklch(62.5% 0.014 82);
   --ink:oklch(21% 0.012 70); --ink-2:oklch(37% 0.012 70); --ink-3:oklch(49.5% 0.012 75); --ink-4:oklch(68% 0.012 80);
   --hl:oklch(91% 0.17 108); --hl-edge:oklch(80% 0.17 108); --hl-mark:oklch(92.5% 0.14 106); --hl-ink:oklch(27% 0.05 108);
-  --focus:oklch(21% 0.012 70); --scrim:oklch(21% 0.012 70 / 0.28);
   --shadow-pop:0 16px 40px -16px oklch(21% 0.02 70 / 0.34); --shadow-note:0 1px 2px oklch(21% 0.02 70 / 0.07);
-  --k-counter:oklch(56% 0.14 240); --k-counter-tint:oklch(94% 0.03 240); --k-counter-ink:oklch(35% 0.10 240);
-  --k-steel:oklch(52% 0.13 158); --k-steel-tint:oklch(93% 0.04 160); --k-steel-ink:oklch(30% 0.10 160);
-  --k-fall:oklch(62% 0.19 27); --k-fall-tint:oklch(95% 0.03 25); --k-fall-ink:oklch(42% 0.16 25);
-  --k-assume:oklch(66% 0.15 62); --k-assume-tint:oklch(94.5% 0.04 72); --k-assume-ink:oklch(41% 0.10 58);
-  --k-contra:oklch(60% 0.17 330); --k-contra-tint:oklch(95% 0.03 330); --k-contra-ink:oklch(40% 0.14 330);
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px;
 }
 [data-theme="dark"]{
-  --board:oklch(12% 0.008 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
+  --board:oklch(12% 0.010 80); --paper:oklch(18.5% 0.008 80); --paper-2:oklch(15.5% 0.008 80);
   --paper-3:oklch(24% 0.010 80); --well:oklch(22.5% 0.010 80); --raised:oklch(22.5% 0.010 80);
   --rule:oklch(26.5% 0.010 80); --rule-2:oklch(36% 0.012 80); --rule-3:oklch(52% 0.012 80);
   --ink:oklch(93% 0.008 85); --ink-2:oklch(80% 0.008 85); --ink-3:oklch(66% 0.010 85); --ink-4:oklch(48% 0.010 85);
   --hl:oklch(88% 0.16 108); --hl-edge:oklch(88% 0.16 108); --hl-mark:oklch(44% 0.095 108); --hl-ink:oklch(24% 0.05 108);
-  --focus:oklch(88% 0.16 108); --scrim:oklch(8% 0.008 80 / 0.5);
-  --shadow-pop:0 16px 40px -16px oklch(5% 0.01 80 / 0.7); --shadow-note:0 1px 2px oklch(5% 0.01 80 / 0.4);
-  --k-counter:oklch(74% 0.12 240); --k-counter-tint:oklch(22% 0.04 240); --k-counter-ink:oklch(82% 0.09 240);
-  --k-steel:oklch(72% 0.11 158); --k-steel-tint:oklch(20% 0.04 160); --k-steel-ink:oklch(80% 0.09 160);
-  --k-fall:oklch(74% 0.15 25); --k-fall-tint:oklch(24% 0.05 25); --k-fall-ink:oklch(84% 0.10 25);
-  --k-assume:oklch(78% 0.13 68); --k-assume-tint:oklch(28% 0.045 68); --k-assume-ink:oklch(87% 0.09 72);
-  --k-contra:oklch(76% 0.13 330); --k-contra-tint:oklch(24% 0.04 330); --k-contra-ink:oklch(84% 0.09 330);
+  --shadow-pop:0 16px 40px -16px oklch(0% 0 0 / 0.7); --shadow-note:0 1px 2px oklch(0% 0 0 / 0.4);
 }
-:root{
-  --font-ui:"Bricolage Grotesque","Avenir Next","Segoe UI Variable",ui-sans-serif,sans-serif;
-  --font-prose:"Newsreader","Iowan Old Style","Charter",Georgia,serif;
-  --font-mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,monospace;
-  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --s7:48px; --s8:72px;
-  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-pill:999px;
-  --ease-out:cubic-bezier(0.16,1,0.3,1);
-}
-*,*::before,*::after{box-sizing:border-box}
-html,body{overflow-x:clip}
-body{margin:0;background:var(--board);color:var(--ink);font-family:var(--font-ui);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
-p,h1,h2,h3,h4,figure,ul{margin:0;padding:0}
-ul{list-style:none}
-button{font:inherit;color:inherit;cursor:pointer;background:none}
-a{color:var(--ink);text-underline-offset:3px}
-:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
-svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
-svg.i.sm{width:13px;height:13px}
-
-/* ---------- board ---------- */
-.board{max-width:1240px;margin:0 auto;padding:var(--s7) var(--s5) var(--s8)}
-.board-head{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:var(--s7);align-items:end;padding-bottom:var(--s6);border-bottom:1px solid var(--rule-2)}
-.wordmark{font-weight:800;font-size:56px;line-height:1;letter-spacing:-0.04em;overflow-wrap:anywhere;min-width:0}
-.wordmark mark{background:var(--hl);color:var(--hl-ink);padding:0 .1em;border-radius:var(--r-sm)}
-.lede{font-family:var(--font-prose);font-size:20px;line-height:1.45;color:var(--ink-2);max-width:44ch;margin-top:var(--s4)}
-.head-side{font-size:14px;color:var(--ink-2)}
-.head-side li{display:flex;justify-content:space-between;gap:var(--s4);padding:6px 0;border-top:1px solid var(--rule)}
-.head-side li:first-child{border-top:0}
-.board-tools{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s5);flex-wrap:wrap}
-.board-tools .hint{color:var(--ink-3);font-size:13px;font-family:var(--font-mono)}
-.shot{margin-top:var(--s8)}
-.shot>figcaption{display:grid;grid-template-columns:minmax(0,22ch) minmax(0,62ch);gap:var(--s6);align-items:baseline;margin-bottom:var(--s5)}
-.shot h2{overflow-wrap:anywhere;min-width:0;font-size:26px;font-weight:700;letter-spacing:-0.02em;line-height:1.15}
-.shot .cap{color:var(--ink-2);font-size:15px}
-.stage{min-width:0}
-.figcap{display:flex;justify-content:space-between;gap:var(--s3);align-items:baseline;margin-bottom:var(--s3)}
-.figcap h3{font-size:17px;font-weight:700;letter-spacing:-0.01em}
-.figcap span{font-size:11px;color:var(--ink-3);font-family:var(--font-mono)}
-.tag-alpha{font-family:var(--font-mono);font-size:10.5px;background:var(--paper-3);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px 7px;color:var(--ink-2);white-space:nowrap}
-
-/* ---------- shared controls (DESIGN §7) ---------- */
-.btn{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:6px 14px;border-radius:var(--r-sm);font-weight:650;font-size:13px;border:1px solid var(--rule-2);background:var(--raised);color:var(--ink)}
-.btn:active{transform:translateY(1px)}
-.btn-primary{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-.btn-ghost{border-color:transparent;background:none;color:var(--ink-3)}
-.btn-ghost:hover{color:var(--ink);background:var(--paper-3)}
-.btn[disabled]{opacity:.55;cursor:default}
-.btn[disabled]:active{transform:none}
-.linkbtn{font-weight:650;font-size:13px;color:var(--ink);text-decoration:underline;text-underline-offset:3px;padding:4px 2px}
-.seg{display:inline-flex;background:var(--paper-2);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px;gap:2px;flex-wrap:wrap}
-.seg button{padding:5px 11px;border-radius:4px;font-size:12.5px;font-weight:550;color:var(--ink-2);min-height:26px}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--board);color:var(--ink);font-family:"Bricolage Grotesque",system-ui,sans-serif;font-size:14px}
+.board{max-width:1440px;margin:0 auto;padding:28px 20px 64px}
+h1{font-size:28px;font-weight:750;letter-spacing:-.025em;margin:0 0 6px}
+.lede{color:var(--ink-2);max-width:760px;line-height:1.45;margin:0 0 18px}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 14px}
+.ctl .cap{color:var(--ink-3);font-size:12.5px;font-weight:650;margin-right:4px}
+.seg{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--rule-2);border-radius:6px;background:var(--paper-2)}
+.seg button{appearance:none;border:0;background:transparent;color:var(--ink-2);font:inherit;font-size:12.5px;font-weight:500;padding:6px 10px;border-radius:4px;cursor:pointer}
 .seg button.on{background:var(--raised);color:var(--ink);font-weight:650;box-shadow:var(--shadow-note)}
-.switch{width:30px;height:18px;border-radius:var(--r-pill);background:var(--paper);border:1px solid var(--rule-3);position:relative;flex:none;transition:background 160ms}
-.switch::after{content:"";position:absolute;top:1px;left:1px;width:14px;height:14px;border-radius:50%;background:var(--raised);border:1px solid var(--rule-3);transition:transform 160ms var(--ease-out)}
-.switch.on{background:var(--ink)}
-.switch.on::after{transform:translateX(12px);background:var(--paper)}
-.chip-mono{font-family:var(--font-mono);font-size:11px;background:var(--paper-3);border:1px solid var(--rule);border-radius:var(--r-sm);padding:3px 8px;color:var(--ink-2)}
-.field{display:flex;align-items:center;gap:8px;min-height:34px;padding:6px 10px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-family:var(--font-mono);font-size:12.5px;color:var(--ink);min-width:0}
-.field .ph{color:var(--ink-3)}
-.field .grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.label{font-size:12.5px;font-weight:650;color:var(--ink-3);letter-spacing:.01em}
-.help{font-size:12.5px;line-height:1.45;color:var(--ink-3)}
-.status{display:flex;gap:6px;align-items:flex-start;font-size:12.5px;color:var(--ink-3)}
-.status.good{color:var(--ink)}
-.check{color:var(--ink);flex:none;margin-top:1px}
-.stepper{display:inline-flex;align-items:center;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-family:var(--font-mono);font-weight:500;font-size:12.5px;overflow:hidden}
-.stepper button{width:28px;height:26px;display:grid;place-items:center;color:var(--ink-2)}
-.stepper .val{min-width:52px;text-align:center}
-
-/* ---------- settings window ---------- */
-.win{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--paper);box-shadow:var(--shadow-pop);overflow:hidden}
-.winbar{display:flex;align-items:center;gap:var(--s3);height:44px;padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2)}
-.winbar .dots{display:flex;gap:6px}
-.winbar .dots i{width:11px;height:11px;border-radius:50%;background:var(--ink-4);display:block}
-.winbar .crumb{font-size:13px;color:var(--ink-3);font-family:var(--font-mono)}
-.winbar .crumb b{color:var(--ink);font-weight:600}
-.winbar .x{margin-left:auto;width:28px;height:28px;border-radius:var(--r-sm);display:grid;place-items:center;color:var(--ink-3)}
-.winbar .x:hover{background:var(--paper-3);color:var(--ink)}
-.setbody{display:grid;grid-template-columns:216px minmax(0,1fr);min-height:560px}
-.setside{background:var(--paper-2);border-right:1px solid var(--rule);padding:var(--s3) var(--s2) var(--s4);display:flex;flex-direction:column}
-.exitrow{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;font-size:13px;font-weight:600;color:var(--ink);border-radius:var(--r-sm)}
-.exitrow .kbd{margin-left:auto}
-.kbd{font-family:var(--font-mono);font-size:10.5px;border:1px solid var(--rule-2);border-radius:4px;padding:1px 5px;color:var(--ink-3);background:var(--raised)}
-.side-label{font-size:12px;font-weight:600;color:var(--ink-3);padding:var(--s3) 8px var(--s1)}
-.srow{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:var(--r-sm);font-size:13px;color:var(--ink-2);text-align:left;width:100%}
-.srow:hover{background:var(--paper-3)}
-.srow.on{background:var(--paper-3);color:var(--ink);font-weight:650}
-.srow .grow{flex:1}
-.setpage{padding:26px 40px 24px;min-width:0}
-.set-head{margin-bottom:22px}
-.set-title{font-size:28px;font-weight:750;letter-spacing:-0.02em;line-height:1.1}
-.set-intro{margin-top:6px;font-size:14.5px;line-height:1.4;color:var(--ink-2);max-width:64ch}
-.set-cols{display:grid;grid-template-columns:300px minmax(0,1fr);gap:48px;align-items:start}
-.provlist{display:grid;gap:2px;margin-top:8px}
-.provrow{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:10px;align-items:center;min-height:44px;padding:6px 8px;border-radius:var(--r-sm);text-align:left;width:100%}
-.provrow:hover{background:var(--paper-3)}
-.provrow.on{background:var(--paper-3)}
-.tile{width:28px;height:28px;border-radius:var(--r-sm);display:grid;place-items:center;font-weight:750;font-size:12px;background:var(--paper-3);color:var(--ink-2);border:1px solid var(--rule-2)}
-.provrow.on .tile{background:var(--ink);color:var(--paper);border-color:var(--ink)}
-.provrow .nm{font-size:13.5px;font-weight:650;color:var(--ink);line-height:1.25}
-.provrow .sub2{font-size:12px;color:var(--ink-3);line-height:1.3}
-.provrow .st{font-size:12px;color:var(--ink-3);display:flex;align-items:center;gap:4px;white-space:nowrap}
-.provrow .st.good{color:var(--ink);font-weight:600}
-.privacy-line{margin-top:18px;padding-top:14px;border-top:1px solid var(--rule);font-size:12.5px;line-height:1.5;color:var(--ink-2)}
-.privacy-line .lock{color:var(--ink-3);vertical-align:-2px;margin-right:4px}
-.detail{display:grid;gap:22px;min-width:0}
-.panel{display:none;animation:arrive 160ms var(--ease-out)}
-.panel.on{display:block}
-@keyframes arrive{from{opacity:0}to{opacity:1}}
-@media (prefers-reduced-motion:reduce){.panel{animation:none}.switch,.switch::after{transition:none}}
-.block{display:grid;gap:8px}
-.block .btnrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.warnbox{border:1px solid var(--rule-2);border-radius:var(--r-sm);background:var(--paper-2);padding:10px;font-size:12.5px;line-height:1.5;color:var(--ink-2)}
-.modeline{display:flex;align-items:center;gap:8px;min-height:34px;padding:6px 10px;border:1px solid var(--rule-3);border-radius:var(--r-sm);background:var(--raised);font-size:13px}
-.modeline .grow{flex:1;min-width:0}
-.planind{font-size:12px;font-weight:650;color:var(--ink);background:var(--paper-3);border:1px solid var(--rule-2);border-radius:var(--r-sm);padding:2px 8px;white-space:nowrap}
-.menuline{display:flex;align-items:baseline;gap:8px;font-size:13px;padding:5px 0}
-.menuline .mtag{font-size:11.5px;color:var(--ink-3)}
-.cadence-note{font-size:12.5px;color:var(--ink-3)}
-.dailyline{font-size:12px;color:var(--ink-3);font-family:var(--font-mono)}
-.morerow{display:flex;align-items:center;gap:8px;min-height:30px;font-size:13px;font-weight:650;color:var(--ink);text-align:left}
-.morerow:hover{color:var(--ink-2)}
-.morebody{display:none}
-.morebody.open{display:block}
-.optrow{display:flex;align-items:center;gap:10px;min-height:30px;font-size:13px;padding:4px 0}
-.optrow .grow{flex:1;min-width:0}
-.optrow .hint2{font-size:12px;color:var(--ink-3);margin-left:8px}
-.kindrow{display:flex;align-items:center;gap:10px;min-height:36px;font-size:13px;padding:4px 0;border-top:1px solid var(--rule)}
+.frame{margin:0 auto;background:var(--paper);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-pop);overflow:hidden;transition:max-width .18s ease}
+.frame .win{display:flex;min-height:640px}
+.frame[data-w="1280"]{max-width:1280px}.frame[data-w="900"]{max-width:900px}
+.frame[data-w="800"]{max-width:800px}.frame[data-w="390"]{max-width:390px}
+.side{width:216px;flex:none;background:var(--paper-2);border-right:1px solid var(--rule);padding:14px 8px;color:var(--ink-2)}
+.frame[data-w="390"] .side{display:none}
+.side .lab{padding:2px 8px 8px;font-size:12px;font-weight:600;color:var(--ink-3)}
+.side .row{padding:5px 8px;border-radius:6px;font-size:13px}
+.side .row.on{background:var(--paper-3);color:var(--ink);font-weight:650}
+.main{flex:1;min-width:0;padding:26px 40px 48px}
+.frame[data-w="390"] .main{padding:14px 20px 40px}
+.frame[data-w="800"] .main{padding:20px 36px 40px}
+.col{max-width:620px;margin:0 auto}
+h2.page{font-size:28px;font-weight:750;letter-spacing:-.025em;margin:0;white-space:nowrap}
+.intro{margin-top:6px;font-size:14.5px;line-height:1.4;color:var(--ink-2)}
+.grp{margin-top:26px}
+.lab{font-size:12.5px;font-weight:650;line-height:1.4;color:var(--ink-3);margin-bottom:8px}
+.sent{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:19px;line-height:1.35}
+.sent .mark{flex:none;display:flex}
+.sent b{font-weight:750}
+.sent .with{color:var(--ink-2)}
+.sent.none{font-size:20px;font-weight:750;letter-spacing:-.01em}
+.pick{position:relative;display:inline-flex}
+.pick .sel{appearance:none;display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:15px;font-weight:600;color:var(--ink);
+  background:var(--raised);border:1px solid var(--rule-3);border-radius:6px;padding:5px 9px;cursor:pointer}
+.pick .sel:hover{background:var(--paper-3)}
+.menu{position:absolute;top:calc(100% + 4px);left:0;min-width:230px;background:var(--raised);border:1px solid var(--rule-2);
+  border-radius:10px;box-shadow:var(--shadow-pop);padding:5px;z-index:5}
+.menu button{appearance:none;width:100%;display:flex;align-items:center;gap:8px;text-align:left;font:inherit;font-size:13px;
+  background:transparent;border:0;border-radius:6px;padding:7px 9px;cursor:pointer;color:var(--ink)}
+.menu button:hover:not(:disabled){background:var(--paper-3)}
+.menu button:disabled{color:var(--ink-3);cursor:default}
+.menu small{color:var(--ink-3);font-size:12px;margin-left:auto}
+.menu .ck{margin-left:auto;color:var(--ink)}
+.status{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:10px;font-size:13px;line-height:1.45;color:var(--ink-2);min-height:22px}
+.status:empty{display:none}
+.link{appearance:none;background:none;border:0;font:inherit;font-size:12.5px;font-weight:650;color:var(--ink);cursor:pointer;padding:2px 0;text-decoration:underline;text-underline-offset:3px}
+.btn{appearance:none;font:inherit;font-size:12.5px;font-weight:600;height:30px;padding:0 10px;border-radius:6px;cursor:pointer;
+  border:1px solid var(--rule-2);background:var(--raised);color:var(--ink);white-space:nowrap}
+.btn:hover{background:var(--paper-3)}
+.btn.pri{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+.btn:disabled{opacity:.55;cursor:default}
+.plist{list-style:none;margin:0;padding:0}
+.prow{border-top:1px solid var(--rule)}
+.prow:first-child{border-top:0}
+.rh{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:6px}
+.frame[data-w="390"] .rh{padding:10px}
+.look{appearance:none;flex:1;min-width:0;display:flex;align-items:center;gap:10px;background:none;border:0;font:inherit;color:var(--ink);text-align:left;cursor:pointer;padding:0}
+.chev{flex:none;color:var(--ink-3);display:flex;transition:transform .12s ease}
+.prow.open .chev{transform:rotate(90deg)}
+.tile{flex:none;width:28px;height:28px;border-radius:6px;background:var(--paper-3);color:var(--ink-2);
+  display:flex;align-items:center;justify-content:center;font-weight:750;font-size:13px}
+.tile.on{background:var(--ink);color:var(--paper)}
+.who{min-width:0}
+.nm{display:block;font-size:13.5px;font-weight:650;line-height:1.4}
+.sb{display:block;font-size:12px;line-height:1.4;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frame[data-w="390"] .sb{white-space:normal}
+.inuse{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:650;color:var(--ink);white-space:nowrap}
+.rbtn{flex:none}
+.det{padding:2px 10px 14px 48px;font-size:12.5px;line-height:1.5;color:var(--ink-2)}
+.frame[data-w="390"] .det{padding-left:10px}
+.det .line{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.det .err{color:var(--ink);display:flex;gap:6px;align-items:flex-start;margin-top:8px}
+.inp{flex:1;min-width:180px;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid var(--rule-3);
+  border-radius:6px;background:var(--raised);font-family:"Geist Mono",monospace;font-size:12.5px;color:var(--ink-3)}
+.inp input{flex:1;min-width:0;border:0;outline:0;background:transparent;font:inherit;color:var(--ink)}
+.keyface{flex:none;display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 10px;border:1px solid var(--rule-3);
+  border-radius:6px;background:var(--raised);font-family:"Geist Mono",monospace;font-size:12.5px;color:var(--ink)}
+.fact{margin-top:8px;color:var(--ink-3)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.cad{display:flex;gap:2px;padding:2px;border:1px solid var(--rule-2);border-radius:6px;background:var(--paper-2)}
+.frame[data-w="390"] .cad{flex-direction:column}
+.cad button{appearance:none;flex:1;border:0;background:transparent;font:inherit;font-size:12.5px;font-weight:500;color:var(--ink-2);
+  min-height:30px;border-radius:4px;padding:5px 8px;cursor:pointer;white-space:nowrap}
+.frame[data-w="390"] .cad button{min-height:42px}
+.cad button.on{background:var(--raised);color:var(--ink);font-weight:650;box-shadow:var(--shadow-note)}
+.opt{display:flex;align-items:center;gap:10px;min-height:30px;font-size:13px;margin-top:10px}
+.frame[data-w="390"] .opt{min-height:44px;font-size:15px}
+.sw{appearance:none;flex:none;margin-left:auto;width:30px;height:18px;border-radius:999px;border:1px solid var(--rule-3);background:var(--raised);position:relative;cursor:pointer;padding:0}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:var(--raised);border:1px solid var(--rule-3)}
+.sw.on{background:var(--ink);border-color:var(--ink)}
+.sw.on::after{left:12px;background:var(--paper);border-color:var(--paper)}
+.frame[data-w="390"] .sw{width:44px;height:26px}
+.frame[data-w="390"] .sw::after{width:22px;height:22px}
+.frame[data-w="390"] .sw.on::after{left:18px}
+.day{margin-top:10px;font-size:12px;line-height:1.45;color:var(--ink-3)}
+.morebtn{appearance:none;display:flex;align-items:center;gap:8px;background:none;border:0;font:inherit;font-size:13px;font-weight:650;color:var(--ink);padding:6px 0;cursor:pointer;margin-top:14px}
+.stepper{margin-left:auto;flex:none;display:inline-flex;align-items:center;border:1px solid var(--rule-3);border-radius:6px;background:var(--raised);overflow:hidden}
+.stepper button{appearance:none;width:28px;height:26px;border:0;background:none;font:inherit;font-size:14px;color:var(--ink-2);cursor:pointer}
+.stepper .v{min-width:52px;text-align:center;font-family:"Geist Mono",monospace;font-size:12.5px}
+.leaves{margin-top:16px;padding-top:14px;border-top:1px solid var(--rule);font-size:12.5px;line-height:1.55;color:var(--ink-2)}
+.leaves .lab{margin-bottom:6px}
+.leaves p{margin:0 0 8px}
+.kindrow{display:flex;align-items:center;gap:10px;min-height:30px;padding:5px 0;font-size:13px;border-top:1px solid var(--rule)}
 .kindrow:first-of-type{border-top:0}
-.ktile{width:20px;height:20px;border-radius:var(--r-sm);display:grid;place-items:center;flex:none}
-.ktile svg{width:12px;height:12px}
-.kindrow .sample{font-family:var(--font-prose);font-size:15px;color:var(--ink-2);margin-left:8px}
-.u-solid{text-decoration:underline solid var(--k-counter) 2px;text-underline-offset:4px}
-.u-dotted{text-decoration:underline dotted var(--k-steel) 2.5px;text-underline-offset:4px}
-.u-wavy{text-decoration:underline wavy var(--k-fall) 1.5px;text-underline-offset:4px}
-.u-dashed{text-decoration:underline dashed var(--k-assume) 2px;text-underline-offset:4px}
-.u-double{text-decoration:underline double var(--k-contra) 1.5px;text-underline-offset:4px}
-.privblock{margin-top:8px;padding-top:14px;border-top:1px solid var(--rule);display:grid;gap:8px;font-size:12.5px;line-height:1.5;color:var(--ink-2)}
-.privblock .plabel{font-size:12px;font-weight:650;color:var(--ink-3)}
-
-/* ---------- state matrix ---------- */
-.matrix{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s5)}
-.statecell{border:1px solid var(--rule-2);border-radius:var(--r-lg);background:var(--raised);box-shadow:var(--shadow-note);padding:var(--s4);display:grid;gap:10px;align-content:start;min-height:168px}
-.statecell .st-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.statecell .st-name{font-weight:700;font-size:14px}
-.statechip{font-family:var(--font-mono);font-size:10.5px;border:1px dashed var(--rule-3);background:var(--paper-2);border-radius:var(--r-pill);padding:2px 8px;color:var(--ink-2);white-space:nowrap}
-.statecell .mini-note{font-size:12px;color:var(--ink-3);line-height:1.45}
-.duo{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s5)}
-.confirmcard{border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--paper);box-shadow:var(--shadow-pop);padding:var(--s5);display:grid;gap:10px}
-.confirmcard h4{font-size:16px;font-weight:750;letter-spacing:-0.01em}
-.confirmcard p{font-size:13.5px;color:var(--ink-2);line-height:1.5}
-
-/* ---------- phones ---------- */
-.phones{display:flex;gap:var(--s6);flex-wrap:wrap;align-items:flex-start}
-.phone{width:min(390px,100%);flex:none}
-.phone-frame{border:1px solid var(--rule-2);border-radius:28px;background:var(--paper);overflow:hidden;box-shadow:var(--shadow-note)}
-.phone-bar{height:48px;display:flex;align-items:center;gap:var(--s3);padding:0 var(--s4);border-bottom:1px solid var(--rule);background:var(--paper-2);font-size:14px}
-.phone-bar .back{display:flex;align-items:center;gap:2px;font-weight:600}
-.phone-body{background:var(--paper);padding:var(--s4) var(--s5) var(--s5)}
-.phone-body .ptitle{font-size:26px;font-weight:750;letter-spacing:-0.02em;margin-bottom:2px}
-.phone-body .pintro{font-size:14px;color:var(--ink-2);margin-bottom:var(--s4)}
-.pcards{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;margin-bottom:var(--s5)}
-.pcard{display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--rule-2);border-radius:var(--r-md);background:var(--raised);text-align:left}
-.pcard.on{border:2px solid var(--ink)}
-.pcard .tile{width:30px;height:30px;border-radius:8px;font-size:13px}
-.pcard .nm{font-size:13.5px;font-weight:650;line-height:1.25}
-.pcard .sub2{font-size:11.5px;color:var(--ink-3);line-height:1.3}
-.phone .field{min-height:48px;font-size:13.5px;padding:10px 12px}
-.phone .btn{min-height:44px}
-.phone .seg button{min-height:44px;padding:8px 12px;font-size:13px}
-.phone .switch{width:44px;height:26px}
-.phone .switch::after{width:22px;height:22px;top:1px;left:1px}
-.phone .switch.on::after{transform:translateX(18px)}
-.phone .optrow{min-height:48px;font-size:15px}
-.plist-row{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:16px;border-bottom:1px solid var(--rule);padding:0 2px}
-.plist-row:last-child{border-bottom:0}
-.plist-row .plabel2{display:flex;align-items:center;gap:8px}
-.plist-row .chev{color:var(--ink-3)}
-.cropline{margin-top:var(--s5);border-top:1px solid var(--rule);padding-top:var(--s4);font-size:13.5px;color:var(--ink-2);display:grid;gap:var(--s2)}
-.foot-note{margin-top:var(--s7);border-top:1px solid var(--rule-2);padding-top:var(--s5);display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s6);color:var(--ink-2);font-size:14px}
-.foot-note h3{color:var(--ink);font-size:16px;margin-bottom:var(--s2)}
-.foot-note li{padding:3px 0}
-.foot-note li::before{content:"· ";color:var(--ink-3)}
-.foot-note a{color:var(--ink);text-underline-offset:3px}
-
-@media (max-width:1000px){
-  .board-head{grid-template-columns:minmax(0,1fr)}
-  .wordmark{font-size:42px}
-  .shot>figcaption{grid-template-columns:minmax(0,1fr)}
-  .matrix{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .duo{grid-template-columns:minmax(0,1fr)}
-  .setbody{grid-template-columns:minmax(0,1fr)}
-  .setside{display:none}
-  .set-cols{grid-template-columns:minmax(0,1fr);gap:var(--s5)}
-  .setpage{padding:var(--s5) var(--s4)}
-  .foot-note{grid-template-columns:minmax(0,1fr)}
-}
-@media (max-width:560px){
-  .matrix{grid-template-columns:minmax(0,1fr)}
-}
+.toast{position:fixed;left:50%;bottom:40px;transform:translateX(-50%);z-index:50;display:none;align-items:center;gap:12px;
+  background:var(--raised);color:var(--ink);border:1px solid var(--rule-2);border-radius:10px;box-shadow:var(--shadow-pop);
+  padding:12px 14px;font-size:13.5px;font-weight:600;max-width:min(356px,90vw)}
+.toast.show{display:flex}
+.toast .undo{appearance:none;background:none;border:0;font:inherit;font-size:13px;font-weight:650;color:var(--ink);cursor:pointer}
+.mini{margin-top:36px}
+.mini h3{font-size:15px;font-weight:700;margin:0 0 4px}
+.mini .cap{color:var(--ink-2);font-size:12.5px;margin:0 0 10px;max-width:620px;line-height:1.5}
+.miniframe{background:var(--paper);border:1px solid var(--rule-2);border-radius:10px;overflow:hidden;max-width:900px}
+.topbar{display:flex;align-items:center;gap:10px;height:44px;padding:0 14px;border-bottom:1px solid var(--rule);font-size:12.5px;color:var(--ink-3)}
+.topbar .title{color:var(--ink);font-weight:600;font-size:13px}
+.topbar .sp{flex:1}
+.tipwrap{position:relative;display:inline-flex}
+.tip{position:absolute;top:calc(100% + 8px);right:0;background:var(--ink);color:var(--paper);font-size:12px;font-weight:500;
+  padding:6px 9px;border-radius:6px;white-space:nowrap;box-shadow:var(--shadow-pop)}
+.pear{background:var(--hl);border:1px solid var(--hl-edge);color:var(--hl-ink);font-weight:650;border-radius:6px;padding:5px 10px;font-size:12.5px}
+.gsout{padding:18px 20px 22px;max-width:620px}
+.gsout .tiles{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.gstile{flex:1 1 230px;display:flex;align-items:center;gap:10px;min-height:56px;padding:8px 10px;border:1px solid var(--rule-2);border-radius:10px;background:var(--raised)}
+.gstile.on{border:2px solid var(--ink)}
+.notes{margin-top:40px;display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:20px}
+.notes section{background:var(--paper);border:1px solid var(--rule-2);border-radius:10px;padding:16px 18px}
+.notes h3{margin:0 0 8px;font-size:15px}
+.notes p,.notes li{font-size:13px;line-height:1.55;color:var(--ink-2)}
+.notes ul{margin:6px 0;padding-left:18px}
+.notes code{font-family:"Geist Mono",monospace;font-size:12px}
+table{border-collapse:collapse;width:100%;font-size:12.5px}
+th,td{border-top:1px solid var(--rule);padding:6px 8px;text-align:left;vertical-align:top;line-height:1.45}
+th{border-top:0;color:var(--ink-3);font-weight:650}
 </style>
 </head>
 <body>
-<div class="board">
+<main class="board">
+  <h1>Delu AI settings</h1>
+  <p class="lede">Direction A for beta.3, as built: one sentence, the provider list always open, a row&rsquo;s detail under the row. The provider in the sentence is plain bold text &mdash; only the model has a menu. Looking never switches; <b>Use</b> does, with Undo in the toast. Keys are pretend and nothing is sent.</p>
 
-  <header class="board-head">
-    <div>
-      <h1 class="wordmark">Delu AI<br><mark>settings</mark></h1>
-      <p class="lede">One section, five ways to connect. Click a provider in the window to see its detail; every state is drawn below.</p>
-      <div class="board-tools">
-        <div class="seg" role="group" aria-label="Board theme">
-          <button type="button" data-board-theme="light" class="on">Light</button>
-          <button type="button" data-board-theme="dark">Dark</button>
-        </div>
-        <span class="hint">?theme=dark works too</span>
-      </div>
-    </div>
-    <ul class="head-side">
-      <li><span>Connect choices shown</span><strong>5</strong></li>
-      <li><span>Hidden for now, code kept</span><strong>5 providers</strong></li>
-      <li><span>Nothing sent before consent</span><strong>yes</strong></li>
-      <li><span>ChatGPT on web</span><strong>hidden</strong></li>
-    </ul>
-  </header>
+  <div class="ctl" role="group" aria-label="State">
+    <span class="cap">State</span>
+    <span class="seg" id="stateSeg"></span>
+  </div>
+  <div class="ctl" role="group" aria-label="Width">
+    <span class="cap">Width</span>
+    <span class="seg" id="widthSeg"></span>
+    <span class="cap" style="margin-left:14px">Theme</span>
+    <span class="seg" id="themeSeg">
+      <button data-t="light" class="on">Light</button><button data-t="dark">Dark</button>
+    </span>
+  </div>
 
-  <!-- ============ HERO: desktop settings page ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>Delu AI, desktop</h2>
-      <p class="cap">Settings at 1280. The left column connects; the right column settles the choice. Click ChatGPT, OpenAI, Anthropic, OpenCode Zen or OpenCode Go to swap the detail. Row order is easiest first. On the web the ChatGPT, Zen and Go rows hide; Anthropic shows. In internal alpha builds OpenCode Go arrives connected instead (drawn below).</p>
-    </figcaption>
-    <div class="stage">
-      <div class="win">
-        <div class="winbar">
-          <span class="dots"><i></i><i></i><i></i></span>
-          <span class="crumb">Settings › <b>Delu AI</b></span>
-          <span class="x" aria-hidden="true"><svg class="i" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg></span>
-        </div>
-        <div class="setbody">
-          <div class="setside">
-            <div class="exitrow"><svg class="i sm" viewBox="0 0 18 18"><path d="M11 3L5 9l6 6"/></svg><span class="grow" style="flex:1">Start here</span><span class="kbd">esc</span></div>
-            <p class="side-label">Settings</p>
-            <button type="button" class="srow"><span class="grow">General</span></button>
-            <button type="button" class="srow"><span class="grow">Editor</span></button>
-            <button type="button" class="srow"><span class="grow">Appearance</span></button>
-            <button type="button" class="srow on" aria-current="page">
-              <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h8l4 4v12H6z"/><path d="M14 4v4h4"/><path d="M9 13c1 1.4 2 1.4 3 0M14 13c1 1.4 2 1.4 3 0"/></svg>
-              <span class="grow">Delu AI</span>
-            </button>
-            <button type="button" class="srow"><span class="grow">Connections and graph</span></button>
-            <button type="button" class="srow"><span class="grow">Voice</span></button>
-            <div style="flex:1"></div>
-            <button type="button" class="srow"><span class="grow">About</span></button>
-          </div>
-
-          <div class="setpage">
-            <div class="set-head">
-              <h3 class="set-title">Delu AI</h3>
-              <p class="set-intro">Delupad asks questions about your writing. It never writes for you.</p>
-            </div>
-            <div class="set-cols">
-              <div>
-                <p class="label">Connect</p>
-                <div class="provlist" role="listbox" aria-label="Connect">
-                  <button type="button" class="provrow on" data-prov="chatgpt" aria-selected="true">
-                    <span class="tile">C</span>
-                    <span><span class="nm">ChatGPT</span><br><span class="sub2">GPT-6.1 Terra</span></span>
-                  </button>
-                  <button type="button" class="provrow" data-prov="openai" aria-selected="false">
-                    <span class="tile">O</span>
-                    <span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span>
-                    <span class="st">No key yet</span>
-                  </button>
-                  <button type="button" class="provrow" data-prov="anthropic" aria-selected="false">
-                    <span class="tile">A</span>
-                    <span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span>
-                    <span class="st">No key yet</span>
-                  </button>
-                  <button type="button" class="provrow" data-prov="zen" aria-selected="false">
-                    <span class="tile">Oc</span>
-                    <span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span>
-                    <span class="st">No key yet</span>
-                  </button>
-                  <button type="button" class="provrow" data-prov="go" aria-selected="false">
-                    <span class="tile">Go</span>
-                    <span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span>
-                    <span class="st">No key yet</span>
-                  </button>
-                </div>
-                <p class="privacy-line">
-                  <svg class="i sm lock" viewBox="0 0 24 24"><g transform="translate(12 12) scale(1.5000) translate(-8.0 -8.0)"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/></g></svg>Delu sends the paragraphs it reads, and up to five short passages (800 characters each) from earlier notes when it looks for contradictions.
-                </p>
-              </div>
-
-              <div class="detail">
-                <!-- ChatGPT -->
-                <div class="panel on" data-panel="chatgpt">
-                  <div class="block">
-                    <p class="label">ChatGPT</p>
-                    <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · alex@example.com</p>
-                    <p class="status">Signed in as alex@example.com</p>
-                    <div class="modeline"><span class="grow">GPT-6.1 Terra</span><span class="planind">Using ChatGPT plan</span></div>
-                    <div class="btnrow">
-                      <a class="linkbtn" href="https://chatgpt.com/settings/usage">Manage usage</a>
-                      <button type="button" class="btn">Sign out</button>
-                    </div>
-                    <p class="help">Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain. On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls.</p>
-                  </div>
-                </div>
-
-                <!-- OpenAI -->
-                <div class="panel" data-panel="openai">
-                  <div class="block">
-                    <p class="label">OpenAI API key</p>
-                    <div class="field"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h5M11 8v3"/></svg><span class="grow"><span class="ph">Paste your key</span></span></div>
-                    <div class="btnrow">
-                      <button type="button" class="btn">Paste</button>
-                    </div>
-                    <p class="status">No key yet. Paste one to check it.</p>
-                    <div class="modeline"><span class="grow">GPT-6.1 Terra</span></div>
-                    <p class="help">Lives in the macOS Keychain. It goes only to api.openai.com. Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.</p>
-                  </div>
-                </div>
-
-                <!-- Anthropic -->
-                <div class="panel" data-panel="anthropic">
-                  <div class="block">
-                    <p class="label">Anthropic API key</p>
-                    <div class="field"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h5M11 8v3"/></svg><span class="grow"><span class="ph">Paste your key</span></span></div>
-                    <div class="btnrow">
-                      <button type="button" class="btn">Paste</button>
-                    </div>
-                    <p class="status">No key yet. Paste one to check it.</p>
-                    <div class="modeline"><span class="grow">claude-haiku-5-5</span></div>
-                    <p class="help">Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API. Your key is stored in your device keychain and sent only to api.anthropic.com. Delupad never asks for your Claude password.</p>
-                  </div>
-                </div>
-
-                <!-- OpenCode Zen -->
-                <div class="panel" data-panel="zen">
-                  <div class="block">
-                    <p class="label">OpenCode Zen API key</p>
-                    <p class="help" style="margin-top:-4px">Use a personal Console API key with Models access.</p>
-                    <div class="field"><svg class="i" viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h5M11 8v3"/></svg><span class="grow"><span class="ph">Paste your oc_sk_ key</span></span></div>
-                    <div class="btnrow">
-                      <button type="button" class="btn">Paste</button>
-                    </div>
-                    <p class="status">No key yet. Paste one to check it.</p>
-                    <div>
-                      <p class="label" style="margin-bottom:4px">Model</p>
-                      <div class="modeline"><span class="grow" style="font-family:var(--font-mono);font-size:12.5px">muse-ember-1.1-free</span><svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg></div>
-                      <p class="menuline"><span style="font-family:var(--font-mono);font-size:12.5px">muse-ember-1.1-free</span><span class="mtag">Free for a limited time · No training · Retained 30 days · Some regions · Daily limit</span></p>
-                      <p class="menuline"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash-free</span><span class="mtag">Free for a limited time · Zero retention · No training</span></p>
-                      <p class="menuline"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash</span><span class="mtag">Paid · No training · Zero retention</span></p>
-                    </div>
-                    <p class="help">Delupad reads the models your key can use. Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.</p>
-                  </div>
-                </div>
-
-                <!-- OpenCode Go -->
-                <div class="panel" data-panel="go">
-                  <div class="block">
-                    <p class="label">OpenCode Go API key</p>
-                    <div style="border:1px solid var(--rule-2);background:var(--paper-2);border-radius:6px;padding:10px;font-size:12.5px;line-height:18px;color:var(--ink-2)">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</div>
-                    <div class="btnrow">
-                      <button type="button" class="btn">I have read the terms</button>
-                    </div>
-                    <p class="status">The key field follows once the terms are read.</p>
-                    <div class="modeline"><span class="grow">deepseek-v4.1-flash</span></div>
-                    <p class="help">Paste the oc_sk_ key from the account that has Go. Delupad reads the models your Go plan includes. Your key stays in your device keychain and goes only to opencode.ai. Go passes each request to its model provider. Nothing from your notes is sent until you confirm where drafts go.</p>
-                  </div>
-                </div>
-
-                <!-- shared tier 1 -->
-                <div class="block">
-                  <p class="label">When it reads</p>
-                  <div class="seg" role="group" aria-label="When it reads">
-                    <button type="button" class="on">After each paragraph</button>
-                    <button type="button">Every 5 minutes</button>
-                    <button type="button">Only when I ask</button>
-                  </div>
-                  <p class="cadence-note">Reads after each paragraph. You can change this later.</p>
-                </div>
-                <p class="dailyline">4 runs today · $0.0021 of $1.00 · cache hit 82%</p>
-                <div>
-                  <button type="button" class="morerow" id="heroMoreBtn" aria-expanded="false">
-                    <svg class="i" id="heroMoreChev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg>More
-                  </button>
-                  <div class="morebody" id="heroMoreBody">
-                    <div class="optrow"><span class="grow">Daily limit<span class="hint2">Automatic reads stop here. Check me never does</span></span><span class="stepper"><button type="button" aria-label="Less">−</button><span class="val">$1.00</span><button type="button" aria-label="More">+</button></span></div>
-                    <div class="optrow"><span class="grow">At most<span class="hint2">notes per read, one per paragraph</span></span><span class="stepper"><button type="button" aria-label="Less">−</button><span class="val">3</span><button type="button" aria-label="More">+</button></span></div>
-                    <div class="optrow"><span class="grow">On battery, Delu reads only when I ask</span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="On battery, Delu reads only when I ask"></button></div>
-                    <p class="help" style="margin-top:8px">Kinds, the full privacy block and Earlier-note search live here too — drawn open below.</p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </figure>
-
-  <!-- ============ STATE MATRIX ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>Every provider, every state</h2>
-      <p class="cap">Detail panes only, cropped the same way. Saving a key checks it at once with the lightest authenticated call the provider offers (its model list; no note text is sent): the field shows Checking…, then Works, a refusal or could-not-confirm, each failure with Try again. Picking a row makes no call — it shows the last stored result. A saved key's field shows only its hint (prefix and last four); there is no reveal or copy. ChatGPT waits on the browser sign-in and its Works line carries the account; its row stays silent. Corner labels ("desktop", "this key", "alpha only") and the dashed state badges on each card are mockup annotations, not product UI. Test remains only on local-server rows, not drawn here.</p>
-    </figcaption>
-    <div class="matrix">
-
-      <div>
-        <div class="figcap"><h3>ChatGPT — not connected</h3><span>desktop</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Not connected</span></div>
-          <div class="btnrow" style="display:flex;gap:8px"><button type="button" class="btn btn-primary">Continue with ChatGPT</button></div>
-          <p class="mini-note">Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain.</p>
-          <p class="mini-note">Delupad never asks for your ChatGPT password.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>ChatGPT — connecting</h3><span>desktop</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Connecting</span></div>
-          <div style="display:flex;gap:8px"><button type="button" class="btn" disabled>Waiting for the browser…</button></div>
-          <p class="mini-note">The browser holds OpenAI's sign-in pages. Nothing spins; the label is the state.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>ChatGPT — connected</h3><span>desktop</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Connected</span></div>
-          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · alex@example.com</p>
-          <p class="status">Signed in as alex@example.com</p>
-          <div class="modeline"><span class="grow">GPT-6.1 Terra</span><span class="planind">Using ChatGPT plan</span></div>
-          <p class="mini-note"><a href="https://chatgpt.com/settings/usage">Manage usage</a> · <button type="button" class="linkbtn" style="font-size:12px;padding:0">Sign out</button></p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>ChatGPT — error or limit</h3><span>desktop</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Error or limit</span></div>
-          <p class="mini-note" style="color:var(--ink-2)">ChatGPT plan limit reached. <a href="https://chatgpt.com/settings/usage">Manage usage</a> in ChatGPT settings.</p>
-          <p class="mini-note">3 runs today · plan limits apply</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenAI — not connected</h3><span>everywhere</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Not connected</span></div>
-          <div class="field"><span class="grow"><span class="ph">Paste your key</span></span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button></div>
-          <p class="status">No key yet. Paste one to check it.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenAI — checking</h3><span>on save</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Connecting</span></div>
-          <div class="field"><span class="grow">sk-…4f2a</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status">Checking… Nothing from your notes is sent.</p>
-          <p class="mini-note" style="color:var(--ink-2)">The one check runs on save: the provider's model list, with the key only — no draft text, no tokens spent.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenAI — connected</h3><span>everywhere</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Connected</span></div>
-          <div class="field"><span class="grow">sk-…4f2a</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · GPT-6.1 Terra</p>
-          <p class="mini-note" style="color:var(--ink-2)">Lives in the macOS Keychain; goes only to api.openai.com. The field shows the hint only — paste a new key to replace it, or Remove.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenAI — refused, looks like Anthropic</h3><span>wrong service</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Error or limit</span></div>
-          <div class="field"><span class="grow">sk-ant-…3f9a</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status">That key was refused. Paste a new key, or try again. <button type="button" class="btn">Try again</button></p>
-          <p class="mini-note" style="color:var(--ink-2)">This looks like an Anthropic key. <button type="button" class="btn">Use Anthropic instead</button></p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenAI — saved, not confirmed</h3><span>empty list</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Connected</span></div>
-          <div class="field"><span class="grow">sk-…4f2a</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status">Saved, but Delupad could not confirm this key. Try again. <button type="button" class="btn">Try again</button></p>
-          <p class="mini-note" style="color:var(--ink-2)">The service answered but listed no models, so the key stays unconfirmed — never shown as Works. The wrong-service offer still applies where the key's prefix or plan points elsewhere.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>Anthropic — connected</h3><span>everywhere</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">Anthropic API key</span><span class="statechip">Connected</span></div>
-          <div class="field"><span class="grow">sk-ant-…3f9a</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · claude-haiku-5-5</p>
-          <div class="modeline"><span class="grow">claude-haiku-5-5</span></div>
-          <p class="mini-note" style="color:var(--ink-2)">Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API. Sent only to api.anthropic.com.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenAI — error or limit</h3><span>everywhere</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenAI API key</span><span class="statechip">Error or limit</span></div>
-          <p class="mini-note" style="color:var(--ink-2)">The keychain did not take the change. Nothing was saved; try again.</p>
-          <p class="mini-note">A rejected key is named on the next consented read, beside Remove.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenCode Zen — not connected</h3><span>everywhere</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Not connected</span></div>
-          <div class="field"><span class="grow"><span class="ph">Paste your oc_sk_ key</span></span></div>
-          <p class="mini-note">Use a personal Console API key with Models access.</p>
-          <p class="status">No key yet. Paste one to check it.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenCode Zen — checking</h3><span>on save</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Connecting</span></div>
-          <div class="field"><span class="grow">oc_sk_…5e6f</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status">Checking… Nothing from your notes is sent.</p>
-          <p class="mini-note" style="color:var(--ink-2)">Saving the key runs the one check against Zen's model list. The request carries the key only — no draft text.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenCode Zen — connected</h3><span>everywhere</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Connected</span></div>
-          <div class="field"><span class="grow">oc_sk_…5e6f</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Works · muse-ember-1.1-free</p>
-          <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">muse-ember-1.1-free</span><span class="mtag">Free for a limited time · No training · Retained 30 days · Some regions · Daily limit</span></div>
-          <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash-free</span><span class="mtag">Free for a limited time · Zero retention · No training</span></div>
-          <div class="menuline" style="flex-wrap:wrap"><span style="font-family:var(--font-mono);font-size:12.5px">deepseek-v4.1-flash</span><span class="mtag">Paid · No training · Zero retention</span></div>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenCode Zen — refused, may be Go</h3><span>wrong service</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Error or limit</span></div>
-          <div class="field"><span class="grow">oc_sk_…5e6f</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status">That key was refused. Paste a new key, or try again. <button type="button" class="btn">Try again</button></p>
-          <p class="mini-note" style="color:var(--ink-2)">This key may not include OpenCode Zen. <button type="button" class="btn">Use OpenCode Go instead</button></p>
-          <p class="mini-note" style="color:var(--ink-2)">The same oc_sk_ key type opens both rows, so a refusal may mean the workspace lacks this plan. An answered-but-empty list lands here too, as could-not-confirm.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenCode Go — refused, may be Zen</h3><span>wrong service</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode Go API key</span><span class="statechip">Error or limit</span></div>
-          <div class="field"><span class="grow">oc_sk_…5e6f</span></div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button><button type="button" class="btn">Remove</button></div>
-          <p class="status">That key was refused. Paste a new key, or try again. <button type="button" class="btn">Try again</button></p>
-          <p class="mini-note" style="color:var(--ink-2)">This key may not include OpenCode Go. <button type="button" class="btn">Use OpenCode Zen instead</button></p>
-          <p class="mini-note" style="color:var(--ink-2)">The switch picks the other row and checks the same saved key there.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenCode Go — terms first</h3><span>before first use</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode Go API key</span><span class="statechip">Not connected</span></div>
-          <div style="border:1px solid var(--rule-2);background:var(--paper-2);border-radius:6px;padding:10px;font-size:12.5px;line-height:18px;color:var(--ink-2)">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</div>
-          <div style="display:flex;gap:8px"><button type="button" class="btn">I have read the terms</button></div>
-          <p class="mini-note" style="color:var(--ink-2)">Paste the oc_sk_ key from the account that has Go. The key field follows once the terms are read.</p>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>OpenCode Zen — not available</h3><span>this key</span></div>
-        <div class="statecell">
-          <div class="st-head"><span class="st-name">OpenCode Zen API key</span><span class="statechip">Error or limit</span></div>
-          <p style="font-weight:650;font-size:15px;line-height:1.35">Muse Ember 1.1 Free doesn't work with this key</p>
-          <p class="mini-note" style="color:var(--ink-2)">OpenCode only allows its free models in its own app. Pick another model, or use a Go subscription key.</p>
-          <div style="display:flex;gap:8px"><button type="button" class="btn">Use DeepSeek V4.1 Flash instead</button></div>
-        </div>
-      </div>
-
-    </div>
-
-    <div class="duo" style="margin-top:var(--s6);grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr)">
-      <div>
-        <div class="figcap"><h3>ChatGPT — first-use confirmation</h3><span>once per account</span></div>
-        <div class="confirmcard">
-          <h4>You're using your ChatGPT plan in Delupad</h4>
-          <p>Delupad sends paragraphs it reads — automatically, or when you press Check me — only after you confirm where they go. Plan limits from ChatGPT apply.</p>
-          <div style="display:flex;gap:8px"><button type="button" class="btn btn-primary">Got it</button><button type="button" class="btn btn-ghost">Not now</button></div>
-        </div>
-      </div>
-      <div>
-        <div class="figcap"><h3>ChatGPT — Free plan</h3><span>identity only</span></div>
-        <div class="statecell" style="min-height:0">
-          <div class="st-head"><span class="st-name">ChatGPT</span><span class="statechip">Free</span></div>
-          <p class="status good"><svg class="i sm check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3L13 4.5"/></svg>Signed in as alex@example.com</p>
-          <p class="mini-note" style="color:var(--ink-2)">A Free plan has no plan usage to share in Delupad. No plan request is attempted.</p>
-          <div class="field"><span class="grow"><span class="ph">Paste your OpenAI API key</span></span></div>
-          <p class="mini-note">Use your own OpenAI API key instead — billed separately, per token.</p>
-        </div>
-      </div>
-      <div>
-        <div class="figcap"><h3>OpenCode Go — alpha built-in</h3><span>alpha only</span></div>
-        <div class="statecell" style="min-height:0">
-          <div class="st-head"><span class="st-name">OpenCode Go</span><span class="statechip">Connected · alpha</span></div>
-          <div class="field"><span class="grow" style="color:var(--ink-3)">Built into this personal build</span></div>
-          <div class="modeline"><span class="grow">Muse Ember 1.1 Free · high</span></div>
-          <p class="status">Built in.</p>
-          <p class="mini-note">Internal alpha builds only. Beta and release builds never show this form.</p>
-        </div>
-      </div>
-    </div>
-  </figure>
-
-  <!-- ============ MORE OPEN ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>More, open</h2>
-      <p class="cap">The one disclosure, closed by default. Caps, kinds and the full privacy block move here from today's Advanced; nothing else hides behind a second disclosure.</p>
-    </figcaption>
+  <div class="frame" id="frame" data-w="1280">
     <div class="win">
-      <div class="setpage" style="padding-top:24px">
-        <div class="set-cols">
-          <div>
-            <p class="label">Connect</p>
-            <div class="provlist">
-              <div class="provrow on"><span class="tile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">GPT-6.1 Terra</span></span></div>
-            </div>
-            <div class="privblock">
-              <p class="plabel">What leaves this device</p>
-              <p>Delu sends the paragraphs it reads, and up to five short passages (800 characters each) from earlier notes when it looks for contradictions.</p>
-              <p>It goes to OpenAI (ChatGPT) (api.openai.com).</p>
-              <p>Signing in keeps the account token in the macOS Keychain. The access token goes only to api.openai.com.</p>
-              <p>Delu never sends margin notes, highlights, the search index or the graph.</p>
-              <p><a href="#">Network and privacy</a> · <button type="button" class="linkbtn" style="font-size:12.5px;padding:0;color:var(--ink-3)">Forget consent</button></p>
-            </div>
-          </div>
-          <div class="detail" style="gap:14px">
-            <div>
-              <button type="button" class="morerow" aria-expanded="true">
-                <svg class="i" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4"/></svg>More
-              </button>
-            </div>
-            <div>
-              <div class="optrow"><span class="grow">Never mid-sentence</span><span class="help">always on</span></div>
-              <div class="optrow"><span class="grow">On battery, Delu reads only when I ask</span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="On battery, Delu reads only when I ask"></button></div>
-              <div class="optrow"><span class="grow">At most<span class="hint2">notes per read, one per paragraph</span></span><span class="stepper"><button type="button" aria-label="Less">−</button><span class="val">3</span><button type="button" aria-label="More">+</button></span></div>
-              <div class="optrow"><span class="grow">Daily limit<span class="hint2">Automatic reads stop here. Check me never does</span></span><span class="stepper"><button type="button" aria-label="Less">−</button><span class="val">$1.00</span><button type="button" aria-label="More">+</button></span></div>
-            </div>
-            <div>
-              <p class="label" style="margin-bottom:6px">What it looks for</p>
-              <div class="kindrow"><span class="ktile" style="background:var(--k-counter-tint);color:var(--k-counter-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h8M8 3l3 3-3 3M13 10H5M8 7L5 10l3 3"/></svg></span><span class="grow" style="flex:1">Counterpoint</span><span class="sample">underlined <span class="u-solid">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Counterpoint"></button></div>
-              <div class="kindrow"><span class="ktile" style="background:var(--k-steel-tint);color:var(--k-steel-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2l5 6-5 6-5-6z"/></svg></span><span class="grow" style="flex:1">Strongest opposing view</span><span class="sample">underlined <span class="u-dotted">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Strongest opposing view"></button></div>
-              <div class="kindrow"><span class="ktile" style="background:var(--k-fall-tint);color:var(--k-fall-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 8c2-3 4-3 6 0s4 3 6 0"/></svg></span><span class="grow" style="flex:1">Fallacy</span><span class="sample">underlined <span class="u-wavy">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Fallacy"></button></div>
-              <div class="kindrow"><span class="ktile" style="background:var(--k-assume-tint);color:var(--k-assume-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="8" cy="8" r="5" stroke-dasharray="3 2"/></svg></span><span class="grow" style="flex:1">Unstated assumption</span><span class="sample">underlined <span class="u-dashed">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Unstated assumption"></button></div>
-              <div class="kindrow"><span class="ktile" style="background:var(--k-contra-tint);color:var(--k-contra-ink)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 6h10M3 10h10M6 3v10M10 3v10"/></svg></span><span class="grow" style="flex:1">Contradicts an earlier note</span><span class="sample">underlined <span class="u-double">like this</span></span><button type="button" class="switch on" role="switch" aria-checked="true" aria-label="Contradicts an earlier note"></button></div>
-              <p class="help" style="margin-top:6px">Up to 5 short passages (800 characters each) from earlier notes go to api.openai.com with the draft.</p>
-            </div>
-            <div class="optrow" style="border-top:1px solid var(--rule);padding-top:12px"><span class="grow">Earlier-note search<span class="hint2">finds contradictions in your library</span></span><button type="button" class="switch" role="switch" aria-checked="false" aria-label="Earlier-note search"></button></div>
-            <p class="help">Downloads a 30 MB model from huggingface.co once, then runs on this device. Nothing is sent anywhere.</p>
-          </div>
-        </div>
+      <div class="side" aria-hidden="true">
+        <div class="lab">Settings</div>
+        <div class="row">General</div><div class="row">Appearance</div>
+        <div class="row on">Delu AI</div><div class="row">Connections and graph</div>
+        <div class="row">Shortcuts</div><div style="height:8px"></div><div class="row">About</div>
       </div>
+      <div class="main"><div class="col" id="page"></div></div>
     </div>
-  </figure>
+  </div>
 
-  <!-- ============ PHONES ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>Phone, 390</h2>
-      <p class="cap">The Delu AI page stacked, and the Settings list it is reached from. Rows run ChatGPT, OpenAI, Anthropic, OpenCode Zen, OpenCode Go. ChatGPT sign-in works on desktop and Android; on the web build the ChatGPT, Zen and Go cards are absent rather than disabled, and Anthropic shows.</p>
-    </figcaption>
-    <div class="phones">
-
-      <div class="phone">
-        <div class="figcap"><h3>Delu AI page</h3><span>390</span></div>
-        <div class="phone-frame">
-          <div class="phone-bar"><span class="back"><svg class="i" viewBox="0 0 18 18"><path d="M11 3L5 9l6 6"/></svg>Settings</span></div>
-          <div class="phone-body">
-            <h3 class="ptitle">Delu AI</h3>
-            <p class="pintro">Delupad asks questions about your writing. It never writes for you.</p>
-            <p class="label" style="margin-bottom:8px">Connect</p>
-            <div class="pcards">
-              <button type="button" class="pcard"><span class="tile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></button>
-              <button type="button" class="pcard on"><span class="tile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">No key yet</span></span></button>
-              <button type="button" class="pcard"><span class="tile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key · No key yet</span></span></button>
-              <button type="button" class="pcard"><span class="tile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go · No key yet</span></span></button>
-              <button type="button" class="pcard" style="grid-column:span 2"><span class="tile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan · No key yet</span></span></button>
-            </div>
-            <div class="block">
-              <p class="label">OpenAI API key</p>
-              <div class="field"><span class="grow"><span class="ph">Paste your key</span></span></div>
-              <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn">Paste</button></div>
-              <p class="status">No key yet. Paste one to check it.</p>
-              <p class="help">Lives in the Android Keystore. It goes only to api.openai.com. Billed by OpenAI per token, separately from ChatGPT.</p>
-            </div>
-            <div class="block" style="margin-top:var(--s5)">
-              <p class="label">When it reads</p>
-              <div class="seg" role="group" aria-label="When it reads" style="display:flex">
-                <button type="button" class="on" style="flex:1">After each paragraph</button>
-                <button type="button" style="flex:1">Every 5 minutes</button>
-                <button type="button" style="flex:1">Only when I ask</button>
-              </div>
-              <p class="cadence-note">Reads after each paragraph. You can change this later.</p>
-            </div>
-            <p class="dailyline" style="margin-top:var(--s4)">0 runs today · $0.00 of $1.00</p>
-            <button type="button" class="morerow" style="margin-top:var(--s3);min-height:44px"><svg class="i" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg>More</button>
-          </div>
-        </div>
+  <div class="mini">
+    <h3>Outside Settings: the header hint</h3>
+    <p class="cap">Pointing at the Delu mark says what is in use. No permanent model name beside Check me. When Delu has stopped, the stopped message names the provider and model too, on a phone as well.</p>
+    <div class="miniframe">
+      <div class="topbar">
+        <span class="title">Cities should plant more trees</span><span class="sp"></span>
+        <span class="tipwrap"><span id="hdrMark"></span><span class="tip">Delu uses Anthropic with Claude Sonnet 5.5</span></span>
+        <span style="color:var(--ink-2);font-weight:600">3 comments</span>
+        <span class="pear">Check me</span>
       </div>
-
-      <div class="phone">
-        <div class="figcap"><h3>Settings list</h3><span>390</span></div>
-        <div class="phone-frame">
-          <div class="phone-bar"><span class="back"><svg class="i" viewBox="0 0 18 18"><path d="M11 3L5 9l6 6"/></svg>Start here</span></div>
-          <div class="phone-body">
-            <h3 class="ptitle">Settings</h3>
-            <div style="margin-top:var(--s3)">
-              <div class="plist-row"><span>General</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
-              <div class="plist-row"><span>Editor</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
-              <div class="plist-row"><span>Appearance</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
-              <div class="plist-row"><span class="plabel2"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h8l4 4v12H6z"/><path d="M14 4v4h4"/><path d="M9 13c1 1.4 2 1.4 3 0M14 13c1 1.4 2 1.4 3 0"/></svg>Delu AI</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
-              <div class="plist-row"><span>Connections and graph</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
-              <div class="plist-row"><span>Voice</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
-              <div class="plist-row"><span>About</span><svg class="i chev" viewBox="0 0 16 16"><path d="M6 3l5 5-5 5"/></svg></div>
-            </div>
-            <div class="cropline">
-              <p>The section formerly named "Delu" reads "Delu AI" in the list, the bar crumb and the page heading — one rename point in code.</p>
-              <p>The reader keeps the name Delu in sentences. Check me is unchanged.</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
+      <div style="padding:16px 20px;font-family:Newsreader,serif;font-size:17px;line-height:1.5">Rent rises <u>because landlords can</u>. The samples are small and suburban, but they are data.</div>
     </div>
-  </figure>
+  </div>
 
-  <footer class="foot-note">
-    <div>
-      <h3>Kept</h3>
+  <div class="mini">
+    <h3>Meet Delu (Getting started)</h3>
+    <p class="cap">The same rows, words and rules in its own layout: looking opens the detail under the row, <b>Connect and use</b> connects, <b>Use</b> switches.</p>
+    <div class="miniframe"><div class="gsout">
+      <div style="font-size:16px;line-height:1.45;color:var(--ink-2)">Delu asks questions about your writing. It never writes for you.</div>
+      <div class="tiles" id="gsTiles"></div>
+    </div></div>
+  </div>
+
+  <div class="notes">
+    <section>
+      <h2 style="font-size:15px;margin:0 0 8px">The sentence and its line</h2>
+      <table>
+        <tr><th>State</th><th>Under the sentence</th></tr>
+        <tr><td>Cloud, fine</td><td>Only the link <i>What leaves this device</i></td></tr>
+        <tr><td>Local, fine</td><td>Stays on this computer</td></tr>
+        <tr><td>Nothing in use</td><td>Heading only: Delu isn&rsquo;t connected yet. The found row shows <i>Ollama is ready</i> and Use</td></tr>
+        <tr><td>Key refused</td><td>Anthropic refused your key &nbsp;·&nbsp; Replace key</td></tr>
+        <tr><td>Server not running</td><td>Ollama isn&rsquo;t running &nbsp;·&nbsp; Look again</td></tr>
+        <tr><td>Model missing</td><td>No line; the model reads qwen3:4b · not found, the mark is worried &nbsp;·&nbsp; Look again</td></tr>
+        <tr><td>Offline</td><td>You&rsquo;re offline</td></tr>
+      </table>
+      <p>One provider is in use or none is. The row says <b>In use</b> with a tick and its tile goes dark; looking at a row changes neither.</p>
+    </section>
+    <section>
+      <h2 style="font-size:15px;margin:0 0 8px">Controls, checked against the other Settings pages</h2>
       <ul>
-        <li>The consent sheet, asked once before anything leaves</li>
-        <li>Daily cap, spend line and steppers; Check me never stops at the cap</li>
-        <li>Keys in the device keychain; per-model privacy notes (§8)</li>
-        <li>Hidden providers' code, tests and saved choices</li>
+        <li>One 620px column, <code>label()</code> section labels, rows of 28px (48px on touch) &mdash; the General page&rsquo;s group/row pattern.</li>
+        <li>Segmented cadence, switches and steppers are the Delu page&rsquo;s existing controls, reused unchanged.</li>
+        <li>Text buttons are the shared outline button; the model menu is the shared popover menu. No new control shapes.</li>
+        <li>Keyboard: rows rove with arrows and Enter opens the detail; Use, Connect and use, Look again and the model are Tab stops; the provider in the sentence is text, not a stop. After a switch the toast says &ldquo;Now using OpenAI&rdquo; with Undo, and the screen reader hears the whole sentence.</li>
       </ul>
-    </div>
-    <div>
-      <h3>Hidden for now</h3>
+    </section>
+    <section>
+      <h2 style="font-size:15px;margin:0 0 8px">Kept as they are</h2>
       <ul>
-        <li>Google, OpenRouter, Vercel AI Gateway</li>
-        <li>Ollama and LM Studio (local servers)</li>
-        <li>Sample notes leaves the list; no selection is its shape</li>
+        <li>The consent sheet, asked once before anything leaves.</li>
+        <li>OpenCode Go&rsquo;s terms step before a key can be pasted.</li>
+        <li>Keys in the device keychain (session only where the platform keeps them for the session).</li>
+        <li>Hidden providers&rsquo; code, keys and saved choices; a saved hidden provider still shows its row.</li>
       </ul>
-      <p style="margin-top:var(--s3)"><a href="../docs/spec/specs/delu-ai-settings.md">docs/spec/specs/delu-ai-settings.md</a></p>
-    </div>
-  </footer>
+    </section>
+  </div>
+</main>
+<div class="toast" id="toast" role="status"><span id="toastText"></span><button class="undo" id="toastUndo">Undo</button></div>
 
-</div>
 <script>
-(function(){
-  var root=document.documentElement;
-  function setBoard(t){
-    root.setAttribute("data-theme",t);
-    document.querySelectorAll("[data-board-theme]").forEach(function(b){
-      b.classList.toggle("on", b.getAttribute("data-board-theme")===t);
-    });
-  }
-  document.querySelectorAll("[data-board-theme]").forEach(function(b){
-    b.addEventListener("click",function(){ setBoard(b.getAttribute("data-board-theme")); });
-  });
-  var q=new URLSearchParams(location.search);
-  if(q.get("theme")==="dark") setBoard("dark");
-
-  /* hero provider rows swap the detail panel */
-  var rows=document.querySelectorAll("[data-prov]");
-  var panels=document.querySelectorAll("[data-panel]");
-  rows.forEach(function(r){
-    r.addEventListener("click",function(){
-      rows.forEach(function(x){ x.classList.toggle("on",x===r); x.setAttribute("aria-selected", x===r?"true":"false"); });
-      panels.forEach(function(p){ p.classList.toggle("on", p.getAttribute("data-panel")===r.getAttribute("data-prov")); });
-    });
-  });
-
-  /* hero More disclosure */
-  var mb=document.getElementById("heroMoreBtn"), mbody=document.getElementById("heroMoreBody"), mchev=document.getElementById("heroMoreChev");
-  if(mb){
-    mb.addEventListener("click",function(){
-      var open=mbody.classList.toggle("open");
-      mb.setAttribute("aria-expanded", open?"true":"false");
-      mchev.innerHTML = open ? '<path d="M4 6l4 4 4-4"/>' : '<path d="M6 3l5 5-5 5"/>';
-    });
-  }
-
-  /* demo switches + segmented groups: pressed state only, no state leaves the page */
-  document.querySelectorAll(".switch").forEach(function(s){
-    s.addEventListener("click",function(){
-      var on=s.classList.toggle("on");
-      s.setAttribute("aria-checked", on?"true":"false");
-    });
-  });
-  document.querySelectorAll(".seg").forEach(function(g){
-    if(g.getAttribute("aria-label")==="Board theme") return;
-    g.querySelectorAll("button").forEach(function(b){
-      b.addEventListener("click",function(){
-        g.querySelectorAll("button").forEach(function(x){x.classList.toggle("on",x===b);});
-      });
-    });
-  });
-})();
+const $=s=>document.querySelector(s), q=new URLSearchParams(location.search);
+const ic=(p,s=16)=>'<svg width="'+s+'" height="'+s+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)">'+p+'</g></svg>';
+const I={check:s=>ic('<path d="M20 6 9 17l-5-5"/>',s),down:s=>ic('<path d="m6 9 6 6 6-6"/>',s),right:s=>ic('<path d="m9 18 6-6-6-6"/>',s),key:s=>ic('<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>',s)};
+const M1='M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z ';
+const mark=(bad,s=22)=>'<svg width="'+s+'" height="'+s+'" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="'+M1+(bad?'M102.9 197.5 Q105.7 193 108.1 190.6 Q110.5 188.2 112 187.4 Q113.4 186.7 114.1 186.8 Q114.8 186.7 115.9 187.6 Q117.6 189 119.3 191.1 Q122 194.4 124.5 197 Q126.8 199.5 129.6 201.6 Q132.9 204 136.7 205.3 Q141.2 206.8 146.3 206.8 Q152.4 206.8 157.7 204.3 Q163.4 201.6 167.6 197.2 Q171.6 193 173.8 187.7 Q175.9 182.7 175.5 177.4 Q175.1 172.4 172.3 168.2 Q169.7 164.2 165.5 161.8 Q161.6 159.6 156.9 159.6 Q152.6 159.6 148.8 161.7 Q145.2 163.7 142.4 167.1 Q139.8 170.3 138.1 174.2 Q136.6 177.7 136.4 181.1 Q136.2 184.1 137.2 186.7 Q138.2 189.2 140.1 190.8 Q142.1 192.5 144.6 193 Q147.1 193.5 149.4 192.6 Q151.7 191.7 153.3 189.7 Q154.9 187.7 155.5 185 Q156.1 182.3 155.6 179.6 Q155.1 177 153.7 175.2 Q152.4 173.5 150.7 172.8 Q149.1 172.1 147.6 172.6 Q146.2 173.1 145.3 174.5':'M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z')+'"/></svg>';
+const P={
+ chatgpt:{n:'ChatGPT',t:'C',sub:'Sign in with your ChatGPT plan',host:'api.openai.com',to:'OpenAI',auth:'sign',m:[['gpt-6.1-terra','GPT-6.1 Terra','']]},
+ openai:{n:'OpenAI',t:'O',sub:'Your own API key',host:'api.openai.com',to:'OpenAI',pre:'sk-',m:[['gpt-6.1-terra','GPT-6.1 Terra','']]},
+ anthropic:{n:'Anthropic',t:'A',sub:'Your own API key',host:'api.anthropic.com',to:'Anthropic',pre:'sk-ant-',m:[['claude-sonnet-5-5','Claude Sonnet 5.5',''],['claude-haiku-5-5','Claude Haiku 5.5','']]},
+ zen:{n:'OpenCode Zen',t:'Z',sub:'Your own key, pay as you go',host:'opencode.ai',to:'OpenCode',pre:'oc_sk_',m:[['a','Muse Ember 1.1 Free','Free'],['b','DeepSeek V4.1 Flash Free','Free']]},
+ go:{n:'OpenCode Go',t:'Oc',sub:'Your Go plan',host:'opencode.ai',to:'OpenCode',pre:'oc_sk_',m:[['a','DeepSeek V4.1 Flash',''],['b','Hy4 Flash',''],['c','Muse Ember 1.1 Free','Free']]},
+ local:{n:'On this computer',t:'On',sub:'Ollama or LM Studio',auth:'local',m:[['qwen3:4b','qwen3:4b','2.5 GB'],['gemma3:4b','gemma3:4b','3.3 GB'],['phi3:mini','phi3:mini','2.2 GB']]}};
+const ORDER=Object.keys(P);
+const base=()=>({conn:{},use:null,look:null,menu:false,busy:null,local:'gone',missing:null,offline:false,refused:null,rem:null,edit:false,when:0,save:false,more:false,addr:false,toastU:undefined});
+function fresh(st){const s=base();({ 
+ fine(){s.conn={anthropic:'claude-sonnet-5-5',openai:'gpt-6.1-terra'};s.use='anthropic'},
+ looking(){s.conn={anthropic:'claude-sonnet-5-5',openai:'gpt-6.1-terra'};s.use='anthropic'},
+ connect(){s.conn={anthropic:'claude-sonnet-5-5'};s.use='anthropic';s.look='openai'},
+ none(){},
+ found(){s.local='found';s.conn={local:'qwen3:4b'}},
+ local(){s.conn={local:'qwen3:4b'};s.local='found';s.use='local'},
+ refused(){s.conn={anthropic:'claude-sonnet-5-5'};s.use='anthropic';s.refused='anthropic'},
+ gone(){s.conn={local:'qwen3:4b'};s.use='local'},
+ missing(){s.conn={local:'qwen3:4b'};s.local='found';s.use='local';s.missing='qwen3:4b'},
+ offline(){s.conn={anthropic:'claude-sonnet-5-5',openai:'gpt-6.1-terra'};s.use='anthropic';s.offline=true},
+ limit(){s.conn={anthropic:'claude-sonnet-5-5'};s.use='anthropic';s.more=true;s.limit=true},
+}[st]||(()=>{}))();return s}
+let S, remembered={};
+function state(){return S}
+const STATES=[['fine','Cloud in use'],['looking','Looking at OpenAI'],['connect','Connect OpenAI'],['none','Nothing connected'],['found','Ollama found'],['local','Ollama in use'],['refused','Key refused'],['gone','Server not running'],['missing','Model missing'],['offline','Offline'],['limit','Limit reached']];
+let curState=q.get('s')||'fine', curW=q.get('w')||'1280';
+function reset(){S=fresh(curState);if(curState==='looking'){S.look='openai'}}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const mdl=(id,m)=>{m=m||S.conn[id]||remembered[id]||P[id].m[0][0];const x=P[id].m.find(x=>x[0]===m);return x?x[1]:m};
+const sname=id=>id==='local'?'Ollama':P[id].n;
+const ready=id=>id==='local'?S.local==='found':!!S.conn[id];
+const isMissing=id=>id==='local'&&S.missing&&S.conn.local===S.missing;
+const trouble=()=>{const u=S.use;if(!u)return null;if(S.refused===u)return'refused';if(u==='local')return S.local!=='found'?'gone':isMissing(u)?'missing':null;return S.offline?'offline':null};
+const btn=(act,label,o={})=>'<button class="btn '+(o.pri?'pri':'')+'" data-a="'+act+'" data-id="'+(o.id||'')+'"'+(o.al?' aria-label="'+esc(o.al)+'"':'')+(o.dis?' disabled':'')+'>'+label+'</button>';
+function modelPick(id){
+ const list=P[id].m.filter(x=>!(id==='local'&&x[0]===S.missing)),miss=isMissing(id),cur=S.conn[id]||remembered[id]||P[id].m[0][0];
+ const name=mdl(id,cur)+(miss?' \u00b7 not found':'');
+ if(list.length<2&&!miss)return '<span>'+esc(name)+'</span>';
+ const open=S.menu===id;
+ return '<span class="pick"><button class="sel" data-a="menu" data-id="'+id+'" aria-haspopup="listbox" aria-expanded="'+open+'" aria-label="Model: '+esc(name)+'"><span>'+esc(name)+'</span>'+I.down(16)+'</button>'+
+ (open?'<span class="menu" role="listbox" aria-label="Model">'+(miss?'<button role="option" aria-selected="true" disabled><span>'+esc(cur)+'<small>Not found</small></span></button>':'')+
+ list.map(x=>'<button role="option" data-a="model" data-id="'+id+'" data-m="'+x[0]+'" aria-selected="'+(x[0]===cur)+'"><span>'+esc(x[1])+(x[2]?'<small>'+x[2]+'</small>':'')+'</span>'+(x[0]===cur?'<span class="ck">'+I.check(16)+'</span>':'')+'</button>').join('')+'</span>':'')+'</span>'}
+function statusLine(){
+ const u=S.use,t=trouble(),what='<button class="link" data-a="leaves">What leaves this device</button>';
+ if(!u)return '';
+ if(t==='refused')return '<span style="color:var(--ink);font-weight:600">'+P[u].n+' refused your key</span>'+btn('replace','Replace key',{id:u});
+ if(t==='gone')return '<span style="color:var(--ink);font-weight:600">Ollama isn\u2019t running</span>'+btn('again','Look again');
+ if(t==='missing')return btn('again','Look again');
+ if(t==='offline')return '<span>You\u2019re offline</span>';
+ if(u==='local')return '<span>Stays on this computer</span>';
+ return what}
+function detail(id){
+ const p=P[id],used=S.use===id;
+ if(S.rem===id)return '<div>'+(used?'Remove this key? Delu stops.':'Remove this key?')+'</div><div class="line">'+btn('remyes','Remove',{id,pri:1})+btn('remno','Cancel',{id})+'</div>';
+ if(p.auth==='local'){
+  const h=S.local==='found'?'<div>Ollama \u00b7 '+(S.missing?2:3)+' models</div><div class="fact">Stays on this computer</div>':'<div>Ollama or LM Studio isn\u2019t running</div><div class="line">'+btn('again',S.busy?'Looking\u2026':'Look again',{dis:!!S.busy})+'</div>';
+  return h+'<div style="margin-top:8px"><button class="link" data-a="addr" aria-expanded="'+S.addr+'">Use another address</button></div>'+(S.addr?'<div class="line"><span class="inp"><input placeholder="http://127.0.0.1:8080/v1" aria-label="Address"></span>'+btn('noop','Use this address')+'</div>':'')}
+ if(S.conn[id]&&!S.edit){
+  if(p.auth==='sign')return '<div class="line"><span>Signed in as you@example.com</span>'+btn('rem','Sign out',{id})+'</div>';
+  return '<div class="line"><span class="keyface">'+I.key(16)+'<span>'+esc(p.pre+'\u2026'+({anthropic:'3f9a',openai:'81cd'}[id]||'7b20'))+'</span></span>'+btn('replace','Replace',{id})+btn('rem','Remove',{id})+'</div>'+(ready(id)?'<div class="line">'+modelPick(id)+'</div>':'')}
+ if(p.auth==='sign')return '<div class="line">'+btn('connect',S.busy==='chatgpt'?'Waiting for your browser\u2026':'Sign in and use',{id,pri:1,dis:S.busy==='chatgpt'})+'</div>';
+ const busy=S.busy===id;
+ return '<div class="line"><label class="inp">'+I.key(16)+'<span class="sr">'+p.n+' API key</span><input type="password" autocomplete="off" data-f="key" placeholder="Paste your '+p.n+' key"></label>'+btn('connect',busy?'Checking\u2026':'Connect and use',{id,pri:1,dis:busy})+'</div>'+
+ (S.refused===id?'<div class="err">'+mark(true,16)+'<span>'+p.n+' refused this key</span></div>':'')+
+ '<div class="fact">Key stays in the keychain \u00b7 paragraphs go to '+p.host+'</div>'}
+const subOf=id=>{
+ if(S.refused===id)return 'Key refused';
+ if(id==='local')return S.local==='found'?(S.use==='local'?'Ollama \u00b7 '+mdl('local')+(isMissing('local')?' \u00b7 not found':''):(!S.use?'Ollama is ready':'Ollama \u00b7 '+mdl('local'))):P.local.sub;
+ if(S.conn[id])return 'Connected \u00b7 '+mdl(id);
+ return P[id].sub};
+function row(id){
+ const used=S.use===id,op=S.look===id,r=ready(id);
+ const right=used?'<span class="inuse">'+I.check(14)+'In use</span>'
+  :r?btn('use','Use',{id,al:'Use '+sname(id)+' with '+mdl(id)})
+  :id==='local'?(S.local==='gone'?btn('again',S.busy?'Looking\u2026':'Look again',{dis:!!S.busy}):'')
+  :btn('look',P[id].auth==='sign'?'Sign in':'Add key',{id,al:(P[id].auth==='sign'?'Sign in to ':'Add key for ')+P[id].n});
+ return '<li class="prow'+(op?' open':'')+'"><div class="rh"><button class="look" data-a="look" data-id="'+id+'" aria-expanded="'+op+'" aria-label="'+esc(P[id].n+(used?', in use':''))+'"><span class="chev">'+I.right(16)+'</span><span class="tile '+(used?'on':'')+'" aria-hidden="true">'+P[id].t+'</span><span class="who"><span class="nm">'+esc(P[id].n)+'</span><span class="sb">'+esc(subOf(id))+'</span></span></button><span class="rbtn">'+right+'</span></div>'+(op?'<div class="det">'+detail(id)+'</div>':'')+'</li>'}
+function leavesBlock(){
+ const u=S.use;
+ if(!u)return '<p>Nothing is sent.</p>';
+ if(u==='local')return '<p>Nothing. Ollama runs on this computer.</p>';
+ const facts={anthropic:'<p>Billed by Anthropic per token. Anthropic does not train on what you send through the API. Its abuse-monitoring logs are kept for a limited time.</p>',
+  openai:'<p>Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.</p>',
+  chatgpt:'<p>On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls. ChatGPT and API billing are separate.</p>',
+  zen:'<p>You bring your own OpenCode Console API key, billed per token by OpenCode. How long OpenCode and the model maker keep what you send depends on the model. Muse Ember 1.1 Free is not used for training and is retained for 30 days.</p>',
+  go:'<p>Billed by your Go plan through OpenCode. Go passes each request to the model provider that serves it.</p>'}[u]||'';
+ return '<p>The note you are writing, and up to five short passages from earlier notes, go to '+P[u].to+' ('+P[u].host+').</p>'+
+ '<p>When you Argue back, your reply and Delu\u2019s note go too. Graph checks send passages from the two notes being compared.</p>'+
+ '<p>'+(u==='chatgpt'?'Your sign-in token goes only to OpenAI.':'Your key goes only to '+P[u].to+'.')+'</p>'+facts+
+ '<p>Your own comments, highlights, search index and graph stay on this device.</p>'}
+function checkSection(){
+ const u=S.use,t=trouble();
+ const day=!u?'Nothing sent today':S.limit?'Limit reached \u00b7 Check me still works':u==='local'?'7 checks today':'4 checks today \u00b7 $0.21 of $1.00';
+ const W=['After each paragraph','Every 5 minutes','Only when I ask'];
+ const sw=(on,a,l)=>'<button class="sw'+(on?' on':'')+'" role="switch" aria-checked="'+on+'" aria-label="'+l+'" data-a="'+a+'"></button>';
+ return '<div class="grp"><div class="lab">When Delu checks</div><div class="cad" role="radiogroup" aria-label="When Delu checks">'+
+  W.map((x,i)=>'<button role="radio" aria-checked="'+(S.when===i)+'" class="'+(S.when===i?'on':'')+'" data-a="when" data-id="'+i+'">'+x+'</button>').join('')+'</div>'+
+  '<div class="opt"><span>Also check when I save</span>'+sw(S.save,'save','Also check when I save')+'</div><div class="day">'+day+'</div></div>'+
+  '<button class="morebtn" data-a="more" aria-expanded="'+S.more+'">'+I.right(16)+'More</button>'+
+  (S.more?'<div class="opt"><span>Never mid-sentence</span><span style="margin-left:auto;color:var(--ink-3)">always on</span></div>'+
+   '<div class="opt"><span>On battery, check only when I ask</span>'+sw(true,'noop','On battery, check only when I ask')+'</div>'+
+   '<div class="opt"><span>Daily limit</span><span class="stepper"><button data-a="cap-" aria-label="Less">\u2212</button><span class="v">$1.00</span><button data-a="cap+" aria-label="More">+</button></span></div>'+
+   '<div class="opt"><span>At most 3 comments per check, one per paragraph</span><span class="stepper"><button data-a="max-" aria-label="Less">\u2212</button><span class="v">3</span><button data-a="max+" aria-label="More">+</button></span></div>'+
+   '<div class="grp" style="margin-top:14px"><div class="lab">What it looks for</div>'+['Counterpoint','Strongest opposing view','Fallacy','Unstated assumption','Contradicts an earlier note'].map((k,i)=>'<div class="kindrow"><span>'+k+'</span>'+sw(true,'noop',k)+'</div>').join('')+'</div>'+
+   '<div class="leaves" id="leaves" tabindex="-1"><div class="lab">What leaves this device</div>'+leavesBlock()+'<p><button class="link" data-a="noop">Network and privacy</button></p></div>':'')}
+function page(){
+ const u=S.use,t=trouble();
+ const sent=u?'<div class="sent" aria-label="Delu uses '+esc(sname(u))+' with '+esc(mdl(u))+'">'+mark(!!t,22)+'<span>Delu uses</span><b>'+esc(sname(u))+'</b><span class="with">with</span>'+modelPick(u)+'</div>'
+  :'<div class="sent none">'+mark(false,22)+'Delu isn\u2019t connected yet</div>';
+ return '<h2 class="page">Delu AI</h2><div class="intro">Delu asks questions about your writing. It never writes for you.</div>'+
+ '<div class="grp">'+sent+'<div class="status" role="status">'+statusLine()+'</div>'+
+ '<ul class="plist" aria-label="Providers" style="margin-top:14px">'+ORDER.map(row).join('')+'</ul></div>'+checkSection()}
+let toastTimer=null;
+function toast(msg,undoPrev){
+ $('#toastText').textContent=msg;$('#toast').classList.add('show');
+ clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),8000);
+ S.toastU=undoPrev||null}
+function use(id){
+ const prev=S.use;remembered[id]=S.conn[id]||remembered[id]||P[id].m[0][0];
+ S.use=id;S.menu=false;draw();toast('Now using '+sname(id),prev)}
+const A={
+ look(id){S.look=S.look===id?null:id;S.rem=null;S.edit=false;S.menu=false;draw()},
+ use,
+ menu(id){S.menu=S.menu===id?false:id;draw()},
+ model(id,e){const m=e.dataset.m;S.conn[id]=m;remembered[id]=m;S.menu=false;draw()},
+ connect(id){const busy=id==='chatgpt'?'chatgpt':id;S.busy=busy;draw();setTimeout(()=>{S.busy=null;S.conn[id]=S.conn[id]||P[id].m[0][0];S.edit=false;if(S.refused===id)S.refused=null;use(id)},700)},
+ again(){S.busy='local';draw();setTimeout(()=>{S.busy=null;S.local='found';S.missing=null;draw()},700)},
+ replace(id){S.look=id;S.edit=true;S.rem=null;S.refused=null;draw();const f=document.querySelector('[data-f=key]');f&&f.focus()},
+ rem(id){S.rem=id;draw()},
+ remno(){S.rem=null;draw()},
+ remyes(id){delete S.conn[id];S.rem=null;S.refused=null;if(S.use===id)S.use=null;draw()},
+ leaves(){S.more=true;draw();const e=$('#leaves');e&&(e.focus({preventScroll:true}),e.scrollIntoView({block:'center'}))},
+ more(){S.more=!S.more;draw()},
+ when(i){S.when=+i;draw()},
+ save(){S.save=!S.save;draw()},
+ addr(){S.addr=!S.addr;draw()},
+ noop(){}};
+function draw(){
+ $('#page').innerHTML=page();
+ $('#hdrMark').innerHTML=mark(false,16);
+ $('#gsTiles').innerHTML=ORDER.map(id=>'<div class="gstile'+(S&&S.use===id?' on':'')+'"><span class="tile'+(S&&S.use===id?' on':'')+'">'+P[id].t+'</span><span class="who"><span class="nm">'+P[id].n+'</span><span class="sb">'+esc(subOf(id))+'</span></span>'+(S&&S.use===id?'<span class="inuse">'+I.check(14)+'In use</span>':'')+'</div>').join('')}
+$('#toastUndo').addEventListener('click',()=>{if('toastU' in S){S.use=S.toastU}$('#toast').classList.remove('show');S.toastU=null;draw()});
+document.addEventListener('click',e=>{
+ const b=e.target.closest('[data-a]');if(b){const fn=A[b.dataset.a];fn&&fn(b.dataset.id,b);return}
+ if(S.menu&&!e.target.closest('.pick')){S.menu=false;draw()}});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Enter'&&e.target.matches('[data-f=key]')){const b=$('[data-a=connect]');b&&b.click()}
+ if(e.key==='Escape'){if(S.menu){S.menu=false;draw()}else if(S.look){S.look=null;draw()}}
+ if(['ArrowDown','ArrowUp'].includes(e.key)&&S.menu){const o=[...document.querySelectorAll('.menu button:not([disabled])')];const i=o.indexOf(document.activeElement);e.preventDefault();o[(i+(e.key==='ArrowDown'?1:-1)+o.length)%o.length].focus()}});
+function seg(id,items,cur,fn){
+ const el=$(id);el.innerHTML=items.map(([v,l])=>'<button data-v="'+v+'" class="'+(v===cur?'on':'')+'">'+l+'</button>').join('');
+ el.querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{fn(b.dataset.v);el.querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))}))}
+seg('#stateSeg',STATES,curState,v=>{curState=v;reset();draw()});
+seg('#widthSeg',[['1280','1280'],['900','900'],['800','800'],['390','390']],curW,v=>{curW=v;$('#frame').dataset.w=v});
+$('#themeSeg').querySelectorAll('button').forEach(b=>b.addEventListener('click',()=>{
+ document.documentElement.dataset.theme=b.dataset.t;
+ $('#themeSeg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x===b))}));
+if(q.get('t')==='dark'){document.documentElement.dataset.theme='dark';$('#themeSeg').querySelectorAll('button').forEach(x=>x.classList.toggle('on',x.dataset.t==='dark'))}
+$('#frame').dataset.w=curW;
+reset();draw();
 </script>
 </body>
 </html>
