@@ -2253,6 +2253,85 @@ fn a_press_with_every_kind_off_sends_nothing_and_says_so(cx: &mut TestAppContext
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// Phone, every kind off: a tap on the pill always opens something. With
+/// comments it opens the comments sheet with the off sentence and its
+/// button at the top; Check me opens the same sentence instead of doing
+/// nothing.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_phone_tap_with_every_kind_off_always_opens_something(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), a.to_owned())]);
+    draw(cx, &ws, (390., 844.));
+    let _log = recording_bridge(&ws, cx);
+    // One comment, so the sheet has something to show.
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+        w.reader_check_me(cx);
+    });
+    settle_reader(&ws, cx);
+    assert!(ws.read_with(cx, |w, _| !w.reader.cards.is_empty()));
+    // The last kind off: the word comes at once, with no press.
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.kinds = [false; 5], cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.reader.bar_status(cx, ws.entity_id()).word),
+        "nothing switched on",
+        "the off word is the settings' fact, drawn at once"
+    );
+    // The pill: the comments sheet, the off sentence at its top.
+    let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
+    cx.simulate_click(pill.center(), gpui::Modifiers::none());
+    // The sheet arrives with an animation: let it land before reading it.
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.selected.is_some()),
+        "the comments sheet opened"
+    );
+    assert!(
+        cx.debug_bounds("sheet-off-settings").is_some(),
+        "the off sentence and its button are at the sheet's top"
+    );
+    // Closed again, Check me: the sentence opens instead of nothing.
+    ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+    draw(cx, &ws, (390., 844.));
+    let check = cx.debug_bounds("bb-check").expect("the check button");
+    cx.simulate_click(check.center(), gpui::Modifiers::none());
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.selected.is_some()),
+        "Check me opened the off sentence, not silence"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// Phone, every kind off and no comments: the pill's tap opens the sentence
+/// popover instead of a dead tap.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_phone_tap_with_no_comments_opens_the_off_sentence(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let a = "# Untitled\n\nNOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n";
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), a.to_owned())]);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.kinds = [false; 5], cx);
+    });
+    draw(cx, &ws, (390., 844.));
+    let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
+    cx.simulate_click(pill.center(), gpui::Modifiers::none());
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.stopped_open),
+        "the off sentence opened"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// A manual network failure offers one Try again action, and nothing calls the model until a
 /// person clicks it. Today there is no toast, so the click finds no action.
 #[cfg(not(target_family = "wasm"))]

@@ -2600,20 +2600,19 @@ impl Workspace {
         let counter = reader
             .then(|| self.reader.live().count())
             .filter(|n| *n > 0);
-        // The stopped line's popover: the reason in one plain line (the shared
-        // words) and the button that helps, hung from the status cluster. The
-        // everything-off line rides the same popover, with its way to Settings.
-        let stopped_pop: Option<AnyElement> = if bare.word == "nothing switched on"
-            && self.reader.stopped_open
-        {
+        // The bar's sentence popover: every word that carries one opens it
+        // (a stop's reason with its helping button, the everything-off line
+        // with its way to Settings, a failure or a wait with just the
+        // sentence), hung from the status cluster.
+        let stopped_pop: Option<AnyElement> = if self.reader.stopped_open && !bare.tip.is_empty() {
             self.reader.status_bounds.borrow().as_ref().map(|bounds| {
                 let b = *bounds;
                 let close = |w: &mut Self, cx: &mut Context<Self>| {
                     w.reader.stopped_open = false;
                     cx.notify();
                 };
-                let pop = crate::design::menu::Popover::new("reader-off")
-                    .debug_selector("reader-off")
+                let mut pop = crate::design::menu::Popover::new("reader-sentence")
+                    .debug_selector("reader-sentence")
                     .padded()
                     .w(px(320.))
                     .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
@@ -2624,18 +2623,44 @@ impl Workspace {
                             .line_height(px(19.))
                             .text_color(ink)
                             .child(bare.tip.clone()),
+                    );
+                let action: Option<AnyElement> = if bare.word == "nothing switched on" {
+                    Some(
+                        crate::design::Button::primary("reader-off-settings")
+                            .label("Open Settings")
+                            .on_click(cx.listener(move |w, _, window, cx| {
+                                w.reader.stopped_open = false;
+                                w.dismiss_soft_keyboard(window, cx);
+                                w.open_reader_settings(false, window, cx);
+                            }))
+                            .into_any_element(),
                     )
-                    .child(
-                        div().flex().justify_end().child(
-                            crate::design::Button::primary("reader-off-settings")
-                                .label("Open Settings")
+                } else {
+                    self.reader.stopped.as_ref().map(|s| {
+                        if s.action == delu_reader::FailureAction::ChangeModel {
+                            crate::design::Button::primary("reader-stopped-change")
+                                .label("Change model")
                                 .on_click(cx.listener(move |w, _, window, cx| {
                                     w.reader.stopped_open = false;
                                     w.dismiss_soft_keyboard(window, cx);
                                     w.open_reader_settings(false, window, cx);
-                                })),
-                        ),
-                    );
+                                }))
+                                .into_any_element()
+                        } else {
+                            crate::design::Button::primary("reader-stopped-retry")
+                                .label("Try again")
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.reader.stopped_open = false;
+                                    w.dismiss_soft_keyboard(window, cx);
+                                    w.reader_check_me(cx);
+                                }))
+                                .into_any_element()
+                        }
+                    })
+                };
+                if let Some(action) = action {
+                    pop = pop.child(div().flex().justify_end().child(action));
+                }
                 let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
                 deferred(
                     anchored()
@@ -2646,61 +2671,6 @@ impl Workspace {
                 )
                 .with_priority(2)
                 .into_any_element()
-            })
-        } else if (bare.word == "stopped" || bare.word == "model gone") && self.reader.stopped_open
-        {
-            self.reader.stopped.as_ref().and_then(|s| {
-                let b = (*self.reader.status_bounds.borrow())?;
-                let close = |w: &mut Self, cx: &mut Context<Self>| {
-                    w.reader.stopped_open = false;
-                    cx.notify();
-                };
-                let change_model = s.action == delu_reader::FailureAction::ChangeModel;
-                let mut pop = crate::design::menu::Popover::new("reader-stopped")
-                    .debug_selector("reader-stopped")
-                    .padded()
-                    .w(px(320.))
-                    .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
-                    .keyboard(crate::docmenu::on_ws(cx, close))
-                    .child(
-                        div()
-                            .text_size(px(13.5))
-                            .line_height(px(19.))
-                            .text_color(ink)
-                            .child(crate::delu_reader::state::stopped_line(
-                                s,
-                                crate::delu_reader::env::tz_offset_at_ms(s.until_ms),
-                            )),
-                    );
-                pop = pop.child(div().flex().justify_end().child(if change_model {
-                    crate::design::Button::primary("reader-stopped-change")
-                        .label("Change model")
-                        .on_click(cx.listener(move |w, _, window, cx| {
-                            w.reader.stopped_open = false;
-                            w.dismiss_soft_keyboard(window, cx);
-                            w.open_reader_settings(false, window, cx);
-                        }))
-                } else {
-                    crate::design::Button::primary("reader-stopped-retry")
-                        .label("Try again")
-                        .on_click(cx.listener(move |w, _, window, cx| {
-                            w.reader.stopped_open = false;
-                            w.dismiss_soft_keyboard(window, cx);
-                            w.reader_check_me(cx);
-                        }))
-                }));
-                let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
-                Some(
-                    deferred(
-                        anchored()
-                            .anchor(corner)
-                            .position(pos)
-                            .snap_to_window_with_margin(px(8.))
-                            .child(pop),
-                    )
-                    .with_priority(2)
-                    .into_any_element(),
-                )
             })
         } else {
             None
@@ -3001,28 +2971,19 @@ impl Workspace {
                                 )),
                         )
                         .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
-                        .when(
-                            !wide
-                                && bare.word != "stopped"
-                                && bare.word != "model gone"
-                                && bare.word != "nothing switched on",
-                            |d| {
-                                d.cursor_pointer().on_click(cx.listener(|w, _, window, cx| {
-                                    w.reader_toggle_margin(window, cx)
-                                }))
-                            },
-                        )
-                        .when(
-                            bare.word == "stopped"
-                                || bare.word == "model gone"
-                                || bare.word == "nothing switched on",
-                            |d| {
-                                d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| {
-                                    w.reader.stopped_open = !w.reader.stopped_open;
-                                    cx.notify();
-                                }))
-                            },
-                        )
+                        // A word with a sentence opens it; a bare word on a
+                        // narrow bar toggles the margin instead.
+                        .when(!bare.tip.is_empty(), |d| {
+                            d.cursor_pointer().on_click(cx.listener(|w, _, _, cx| {
+                                w.reader.stopped_open = !w.reader.stopped_open;
+                                cx.notify();
+                            }))
+                        })
+                        .when(!wide && bare.tip.is_empty(), |d| {
+                            d.cursor_pointer().on_click(
+                                cx.listener(|w, _, window, cx| w.reader_toggle_margin(window, cx)),
+                            )
+                        })
                         .child({
                             let cell = self.reader.status_bounds.clone();
                             canvas(move |b, _, _| *cell.borrow_mut() = Some(b), |_, _, _, _| {})

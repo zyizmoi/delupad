@@ -2504,15 +2504,15 @@ impl Workspace {
             }),
             notes: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w2.update(cx, |w, cx| {
-                    // The status words that carry a sentence (everything off,
-                    // a gone model, stopped) open that sentence's popover
-                    // here too, not the notes sheet: one tap from the pill
-                    // to the words and their button.
-                    let word = w.reader.bar_status(cx, w2.entity_id()).word;
-                    if matches!(
-                        word.as_str(),
-                        "nothing switched on" | "model gone" | "stopped"
-                    ) {
+                    // Every status word that carries a sentence opens it
+                    // here too, never a tap that does nothing. Everything
+                    // off always opens something: the comments sheet with
+                    // the sentence at its top when there are comments,
+                    // else the sentence itself.
+                    let bare = w.reader.bar_status(cx, w2.entity_id());
+                    if bare.word == "nothing switched on" {
+                        w.reader_show_off(window, cx);
+                    } else if !bare.tip.is_empty() {
                         w.reader.stopped_open = !w.reader.stopped_open;
                         cx.notify();
                     } else {
@@ -2529,7 +2529,13 @@ impl Workspace {
             check: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w3.update(cx, |w, cx| {
                     w.dismiss_soft_keyboard(window, cx);
-                    w.reader_check_me(cx)
+                    // With every kind off the press sends nothing: the
+                    // sentence about it opens at once instead of silence.
+                    if crate::settings::prefs().reader.any_kind_on() {
+                        w.reader_check_me(cx);
+                    } else {
+                        w.reader_show_off(window, cx);
+                    }
                 });
             }),
             speak: Rc::new(move |pos, window: &mut Window, cx: &mut App| {

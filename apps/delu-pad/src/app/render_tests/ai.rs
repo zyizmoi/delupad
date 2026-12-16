@@ -56,7 +56,7 @@ fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
                         w.reader.stopped = Some(crate::delu_reader::state::Stopped {
                             line: "plan limit used up".into(),
                             action: delu_reader::FailureAction::ChangeModel,
-                            until_ms: now + 3_600_000,
+                            until_ms: Some(now + 3_600_000),
                             reset_ms: None,
                         });
                     }
@@ -452,14 +452,9 @@ fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
             .advance_clock(std::time::Duration::from_millis(100));
     }
     assert_eq!(mock.calls(), 0, "all kinds off: nothing sent");
-    let line = ws.read_with(cx, |w, _| {
-        let key = w.reader.note_key().expect("a note").to_owned();
-        w.reader.errors.get(&key).cloned()
-    });
     assert!(
-        line.as_deref()
-            .is_some_and(|l| l == "Everything Delu looks for is switched off."),
-        "the refusal is said on the line: {line:?}"
+        ws.read_with(cx, |w, _| w.reader.stopped_open),
+        "the refusal opens its sentence instead of storing a line"
     );
     let (word, tip, status) = ws.read_with(cx, |w, cx| {
         let bare = w.reader.bar_status(cx, ws.entity_id());
@@ -707,9 +702,11 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
         Some(delu_reader::FailureAction::ChangeModel),
         "the window offers Change model, never Try again"
     );
-    let gone_prefs = crate::settings::prefs().reader.gone_models.clone();
+    let gone_prefs = crate::settings::prefs().reader.stops.clone();
     assert!(
-        gone_prefs.iter().any(|g| g == "Anthropic/mock-gone"),
+        gone_prefs
+            .iter()
+            .any(|s| s.reason == delu_ai::StopReason::ModelGone && s.model == "mock-gone"),
         "remembered on this device: {gone_prefs:?}"
     );
     // Pressing again shows the window and sends nothing.
@@ -1704,13 +1701,24 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
          seats and the rent carries the bill for all of us.\n";
     let (ws, cx) = open_with_text(cx, text);
     let (mock, _http) = auto_read_ready(&ws, cx, (1360., 900.));
-    ws.update(cx, |w, _| {
-        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
-            line: "plan limit used up".into(),
-            action: delu_reader::FailureAction::ChangeModel,
-            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
-            reset_ms: None,
-        });
+    // A real stop in the session (the same record a quota failure raises),
+    // not a UI copy: the automatic gate reads the matched stop list.
+    let now = crate::delu_reader::clock::now_ms();
+    let subject = ws.update(cx, |w, cx| w.reader_stop_subject(cx));
+    let stop = delu_ai::Stop::new(
+        subject.provider.unwrap_or(delu_ai::ProviderKind::Anthropic),
+        subject.model,
+        subject.key,
+        delu_ai::StopReason::Quota,
+        Some(now + 3_600_000),
+        now,
+    );
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.stops = vec![stop], cx);
+        if let Some(b) = w.reader.bridge.as_mut() {
+            b.apply_settings(crate::settings::prefs().reader.to_settings());
+        }
+        w.reader_refresh_stopped(cx);
     });
     select_words(&ws, cx, "for all of us.");
     cx.simulate_input("for all of us, every time.");
@@ -1761,7 +1769,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         w.reader.stopped = Some(crate::delu_reader::state::Stopped {
             line: "plan limit used up".into(),
             action: delu_reader::FailureAction::ChangeModel,
-            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
+            until_ms: Some(crate::delu_reader::clock::now_ms() + 3_600_000),
             reset_ms: None,
         });
         w.reader.replying = Some("n1".into());
@@ -1778,48 +1786,45 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         w.reader.replying = None;
         w.reader.wake_at = None;
     });
-    // M3: the stop persists device-locally and restores under the same
-    // stamp; a model change (new stamp) clears it instead.
+    // M3: a stop is a fact about the choice. It persists device-locally,
+    // shows while it matches, hides when the model changes, and comes back
+    // when the model goes back while it is still true.
+    let now = crate::delu_reader::clock::now_ms();
+    let subject = ws.update(cx, |w, cx| w.reader_stop_subject(cx));
+    let stop = delu_ai::Stop::new(
+        subject.provider.unwrap_or(delu_ai::ProviderKind::Anthropic),
+        subject.model,
+        subject.key,
+        delu_ai::StopReason::Quota,
+        Some(now + 3_600_000),
+        now,
+    );
     ws.update(cx, |w, cx| {
-        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
-            line: "plan limit used up".into(),
-            action: delu_reader::FailureAction::ChangeModel,
-            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
-            reset_ms: None,
-        });
-        w.reader_persist_stopped(cx);
-        w.reader.stopped = None;
-    });
-    let saved = crate::settings::prefs().reader;
-    assert_eq!(saved.stopped_line.as_deref(), Some("plan limit used up"));
-    ws.update(cx, |w, cx| {
-        let stamp = w.reader_stamp_now(cx);
-        w.reader_restore_stopped(&stamp, cx);
+        w.set_pref(|p| p.reader.stops = vec![stop.clone()], cx);
+        w.reader_apply_prefs(cx);
+        w.reader_refresh_stopped(cx);
     });
     assert!(
         ws.read_with(cx, |w, _| w.reader.stopped.is_some()),
-        "a same-stamp restart restores the stop"
+        "the stop shows for the same choice"
     );
-    // A model change (new stamp, prefs swapped directly so no client is
-    // rebuilt mid-test) clears the remembered stop instead.
+    // A model change: the stop no longer matches (the record stays).
     let orig_prefs = crate::settings::prefs();
     let mut changed = orig_prefs.clone();
     changed.reader.model = "claude-sonnet-5-5".into();
     crate::settings::set_prefs_for_test(changed);
-    ws.update(cx, |w, cx| {
-        w.reader.stopped = None;
-        let stamp = w.reader_stamp_now(cx);
-        w.reader_restore_stopped(&stamp, cx);
-    });
+    ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
     assert!(
         ws.read_with(cx, |w, _| w.reader.stopped.is_none()),
-        "a model change clears the remembered stop"
+        "a model change hides the stop"
     );
+    // Back: it is still true, so it comes back without anyone lowering it.
+    crate::settings::set_prefs_for_test(orig_prefs.clone());
+    ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
     assert!(
-        crate::settings::prefs().reader.stopped_line.is_none(),
-        "and clears the record"
+        ws.read_with(cx, |w, _| w.reader.stopped.is_some()),
+        "going back brings back what is still true"
     );
-    crate::settings::set_prefs_for_test(orig_prefs);
     // Check me can still be tried; a success clears the stop. Resync first
     // (the mismatch leg rebuilt the client), then put the mock back behind
     // the now-current choice so no later sync replaces it.
@@ -1848,14 +1853,28 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         w.reader.llm = Some((built.client.clone(), built.model.clone()));
         w.reader.hold = Some(hold);
     });
-    ws.update(cx, |w, _| {
-        w.reader.stopped = Some(crate::delu_reader::state::Stopped {
-            line: "plan limit used up".into(),
-            action: delu_reader::FailureAction::ChangeModel,
-            until_ms: crate::delu_reader::clock::now_ms() + 3_600_000,
-            reset_ms: None,
-        });
+    let subject = ws.update(cx, |w, cx| w.reader_stop_subject(cx));
+    ws.update(cx, |w, cx| {
+        let now = crate::delu_reader::clock::now_ms();
+        let stop = delu_ai::Stop::new(
+            subject.provider.unwrap_or(delu_ai::ProviderKind::Anthropic),
+            subject.model,
+            subject.key,
+            delu_ai::StopReason::Quota,
+            Some(now + 3_600_000),
+            now,
+        );
+        w.set_pref(|p| p.reader.stops = vec![stop], cx);
+        let settings = crate::settings::prefs().reader.to_settings();
+        if let Some(b) = w.reader.bridge.as_mut() {
+            b.apply_settings(settings);
+        }
+        w.reader_refresh_stopped(cx);
     });
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.stopped.is_some()),
+        "the stop is up before the press"
+    );
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     for _ in 0..40 {
         cx.run_until_parked();
@@ -1872,6 +1891,10 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
     assert!(
         !status.contains("stopped"),
         "a successful Check me clears the stop: {status}"
+    );
+    assert!(
+        crate::settings::prefs().reader.stops.is_empty(),
+        "and the saved record with it"
     );
 }
 

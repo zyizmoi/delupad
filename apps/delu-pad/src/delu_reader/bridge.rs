@@ -835,6 +835,27 @@ impl Bridge {
         self.session.set_builtin_key(built.builtin_key);
     }
 
+    /// The non-reversible fingerprint of the key or sign-in in use (never
+    /// the key): what stops are matched against.
+    pub(crate) fn set_key_stamp(&mut self, key: String) {
+        self.session.set_key_stamp(key);
+    }
+
+    /// The stop that holds for what the next automatic call would use now.
+    pub(crate) fn active_stop(&self, now: u64) -> Option<&delu_ai::Stop> {
+        self.session.active_stop(now)
+    }
+
+    /// What the next automatic call would use, for matching stops.
+    pub(crate) fn stop_subject(&self) -> delu_ai::StopSubject {
+        self.session.stop_subject()
+    }
+
+    /// Every stop the session keeps (for saving to the preferences).
+    pub(crate) fn stops(&self) -> Vec<delu_ai::Stop> {
+        self.session.settings().stops.clone()
+    }
+
     /// Nothing is read on its own until its text changes (the provider just changed).
     pub(crate) fn hold_unread(&mut self) {
         self.session.hold_unread();
