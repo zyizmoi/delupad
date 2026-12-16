@@ -2012,3 +2012,842 @@ fn a_touch_that_wanders_off_and_ends_home_still_taps(cx: &mut TestAppContext) {
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+fn click_and_draw(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    selector: &'static str,
+    at: (f32, f32),
+) {
+    let b = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, ws, at);
+}
+
+/// The sentence names the provider in use as plain text (a screen-reader
+/// line, not a control), looking at another row changes nothing, Use
+/// switches with Undo, and the switch is announced in the sentence.
+#[gpui::test]
+fn sentence_names_in_use_and_use_switches_with_undo(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ready_remote(&ws, cx);
+    // Consent given, so the cloud-fine line shows (not the held one).
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_once = true, cx);
+    });
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    // Seeded only once the page (and its ReaderUi) exists.
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("reader-sentence").is_some(),
+        "the sentence is drawn"
+    );
+    assert!(
+        cx.debug_bounds("Delu uses Anthropic with Claude Sonnet 5.5")
+            .is_some(),
+        "the sentence reads Anthropic with its model"
+    );
+    assert!(
+        cx.debug_bounds("It sends the paragraphs it checks to Anthropic.")
+            .is_some(),
+        "the cloud status line follows the provider in use"
+    );
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "looking at OpenAI switched nothing"
+    );
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "Use switched to OpenAI"
+    );
+    let titles = cx.update(|_, app| crate::design::toast::titles(app));
+    assert!(
+        titles
+            .iter()
+            .any(|t| t == "Delu now uses OpenAI with GPT-6.1 Terra."),
+        "the switch toast names provider and model: {titles:?}"
+    );
+    assert!(
+        cx.debug_bounds("Delu uses OpenAI with GPT-6.1 Terra")
+            .is_some(),
+        "after the switch the sentence reads OpenAI"
+    );
+    let clicked = cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo"));
+    assert!(clicked, "the Undo action is up");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "Undo returned to Anthropic"
+    );
+    assert!(
+        cx.debug_bounds("Delu uses Anthropic with Claude Sonnet 5.5")
+            .is_some(),
+        "after Undo the sentence reads Anthropic again"
+    );
+}
+
+/// Nothing in use: the heading and its line; Ollama found offers Use,
+/// which comes into use with its shown model, and the status line turns
+/// local.
+#[gpui::test]
+fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("Delu isn't connected yet").is_some(),
+        "the nothing-in-use heading is drawn"
+    );
+    assert!(
+        cx.debug_bounds("Choose a provider. Until then, nothing is sent.")
+            .is_some(),
+        "the nothing-sends line is drawn"
+    );
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "qwen3:4b".into(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("Ollama is ready on this computer.")
+            .is_some(),
+        "the found-Ollama line replaces the choose line"
+    );
+    // The finished look saved the shown model as the local pick (as the
+    // probe's finish does); Use then activates with it.
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.set_model_for(Provider::OnThisComputer, "qwen3:4b"),
+            cx,
+        );
+    });
+    click_and_draw(cx, &ws, "reader-right-OnThisComputer", (1440., 1200.));
+    let p = crate::settings::prefs().reader;
+    eprintln!(
+        "PROBE ollama2 sentence={:?}",
+        cx.update(|_, app| crate::delu_settings::in_use_sentence(
+            app,
+            &crate::settings::prefs().reader
+        ))
+    );
+    assert_eq!(p.provider, Provider::OnThisComputer, "Ollama came into use");
+    assert_eq!(p.model, "qwen3:4b", "with the shown model");
+    assert!(
+        cx.debug_bounds("Delu uses Ollama with qwen3:4b").is_some(),
+        "the sentence reads Ollama and its model"
+    );
+    assert!(
+        cx.debug_bounds("Your writing stays on this computer.")
+            .is_some(),
+        "the local status line follows the provider in use"
+    );
+}
+
+/// A refused key on the provider in use: the status line names it with
+/// Replace key, which opens that row's detail for editing; the detail
+/// carries the refusal sentence.
+#[gpui::test]
+fn refused_in_use_shows_status_and_replace_key_opens_detail(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(app, Provider::Anthropic, KeyCheck::Refused);
+    });
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("Anthropic refused your key.").is_some(),
+        "the refused status line is drawn"
+    );
+    click_and_draw(cx, &ws, "reader-status-replace", (1440., 1200.));
+    let (editing, key_provider) = cx.update(|_, app| {
+        let ui = app.global::<crate::delu_settings::ReaderUi>();
+        (ui.editing, ui.key_provider)
+    });
+    assert_eq!(
+        (editing, key_provider),
+        (true, Some(Provider::Anthropic)),
+        "Replace key opened Anthropic's field"
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "Anthropic", (1440., 1200.));
+    assert!(
+        cx.debug_bounds("Anthropic refused this key.").is_some(),
+        "the detail names the refusal"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "looking and replacing changed nothing in use"
+    );
+}
+
+/// A missing model, cloud or local, reads "not found" on its face and is
+/// never replaced by anything the page does.
+#[gpui::test]
+fn missing_model_reads_not_found_and_is_never_replaced(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    // Anthropic (a picker provider) answered with one model; the saved
+    // pick below names another that the answer does not offer.
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.set_model_for(Provider::Anthropic, "nope-9"),
+            cx,
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("nope-9 \u{b7} not found").is_some(),
+        "the cloud model face reads not found"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.model,
+        "nope-9",
+        "the missing cloud model was not replaced"
+    );
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "qwen3:4b".into(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.pick_provider(Provider::OnThisComputer);
+                p.reader.set_model_for(Provider::OnThisComputer, "gone:v1");
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("gone:v1 \u{b7} not found").is_some(),
+        "the local model face reads not found"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.model,
+        "gone:v1",
+        "the missing local model was not replaced"
+    );
+}
+
+/// One remembered model per provider: switching away and back keeps each
+/// side's model.
+#[gpui::test]
+fn remembered_models_survive_switching(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ready_remote(&ws, cx);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    // Each side's model was picked in its menu (a pick per provider).
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader
+                    .set_model_for(Provider::Anthropic, "claude-sonnet-5-5");
+                p.reader.set_model_for(Provider::OpenAi, "gpt-6.1-terra");
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.model,
+        "claude-sonnet-5-5",
+        "Anthropic in use with its model"
+    );
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.model,
+        "gpt-6.1-terra",
+        "OpenAI in use with its remembered model"
+    );
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    // The first click after a switch's deferred sentence focus is
+    // swallowed in the harness; prime with the More row, then Use lands.
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-right-Anthropic", (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.model,
+        "claude-sonnet-5-5",
+        "back on Anthropic, its model was kept"
+    );
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.model,
+        "gpt-6.1-terra",
+        "and OpenAI kept its model too"
+    );
+}
+
+/// Connect and use for a row not in use: nothing switches until the key
+/// is accepted; acceptance switches once.
+#[gpui::test]
+fn typed_connect_and_use_switches_only_when_accepted(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
+    cx.simulate_input("sk-typed-settings-7777");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "an unaccepted key changed nothing in use"
+    );
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "acceptance switched to OpenAI"
+    );
+}
+
+/// Removing the key in use leaves nothing in use (deliberately); removing
+/// another provider's key keeps the provider in use, and both confirm
+/// texts say so.
+#[gpui::test]
+fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ready_remote(&ws, cx);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
+    assert!(
+        cx.debug_bounds("Remove this key? Delu keeps using Anthropic.")
+            .is_some(),
+        "the not-in-use remove text names Anthropic"
+    );
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "removing OpenAI's key kept Anthropic in use"
+    );
+    click_and_draw(cx, &ws, "Anthropic", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
+    assert!(
+        cx.debug_bounds("Remove this key? Delu stops until you choose another provider.")
+            .is_some(),
+        "the in-use remove text warns that Delu stops"
+    );
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::NotConnected,
+        "removing the key in use left nothing in use"
+    );
+    assert!(
+        cx.debug_bounds("Delu isn't connected yet").is_some(),
+        "the nothing-in-use heading returned"
+    );
+}
+
+/// Coordinator test (both pages share these rows): looking at every row
+/// in every state (no key, unchecked, refused, connected, in use) never
+/// switches; a refused row offers Replace key, an unchecked one Try
+/// again, and neither has Use.
+#[gpui::test]
+fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    crate::delu_settings::set_local_row_for_test(false);
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ready_remote(&ws, cx);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+        crate::delu_settings::save_test_key(app, Provider::OpenCode, "oc-unchecked-1111");
+        crate::delu_settings::save_test_key(app, Provider::OpenCodeGo, "oc-refused-2222");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+        crate::delu_settings::seed_test_key_check(app, Provider::OpenCodeGo, KeyCheck::Refused);
+    });
+    draw(cx, &ws, (1440., 1200.));
+    for name in [
+        "ChatGPT",
+        "OpenAI",
+        "Anthropic",
+        "OpenCode Zen",
+        "OpenCode Go",
+    ] {
+        click_and_draw(cx, &ws, name, (1440., 1200.));
+        assert_eq!(
+            crate::settings::prefs().reader.provider,
+            Provider::Anthropic,
+            "looking at {name} switched nothing"
+        );
+    }
+    // No local row in beta.3 (switch off).
+    assert!(
+        cx.debug_bounds("On this computer").is_none(),
+        "beta.3 has no local row"
+    );
+    assert!(
+        cx.debug_bounds("Delu uses Anthropic with Claude Sonnet 5.5")
+            .is_some(),
+        "the sentence still reads Anthropic"
+    );
+    // Refused: Replace key on the row, no Use (its button opens the field).
+    assert!(
+        cx.debug_bounds("reader-right-OpenCodeGo").is_some(),
+        "the refused row carries its right button"
+    );
+    click_and_draw(cx, &ws, "reader-right-OpenCodeGo", (1440., 1200.));
+    let (editing, key_provider) = cx.update(|_, app| {
+        let ui = app.global::<crate::delu_settings::ReaderUi>();
+        (ui.editing, ui.key_provider)
+    });
+    assert_eq!(
+        (editing, key_provider),
+        (true, Some(Provider::OpenCodeGo)),
+        "Replace key opened the refused row's field"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "opening the refused row's field switched nothing"
+    );
+    // Unchecked: Try again rechecks, switches nothing.
+    click_and_draw(cx, &ws, "reader-right-OpenCode", (1440., 1200.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "Try again on the unchecked row switched nothing"
+    );
+}
+
+/// A pasted key saves at once and is never readable: the field shows
+/// only the hint afterwards; the key itself is in no drawn text, no
+/// accessibility tree, no Debug output and no prefs. Undo after the
+/// save brings nothing back.
+#[gpui::test]
+fn pasted_key_saves_at_once_and_is_never_shown(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    const KEY: &str = "sk-pasted-secret-9999";
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(KEY.to_string()));
+    cx.simulate_keystrokes("cmd-v");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some(KEY),
+        "the pasted key saved at once, for the row on screen"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.key_hint(Provider::OpenAi),
+        Some(crate::delu_settings::key_hint_for(KEY).as_str()),
+        "only the hint is kept in prefs"
+    );
+    assert_eq!(
+        ws.update(cx, |_, cx| Workspace::reader_typed_key_state(cx)),
+        (false, String::new()),
+        "the field closed empty behind the hint"
+    );
+    assert!(
+        cx.debug_bounds(KEY).is_none(),
+        "the key is in no drawn text"
+    );
+    let prefs = crate::settings::prefs();
+    assert!(
+        !format!("{:?}", prefs.reader).contains(KEY),
+        "the key is in no Debug output"
+    );
+    if let Some(tree) = cx.update(|window, _| window.debug_a11y_tree_json()) {
+        assert!(!tree.contains(KEY), "the key is in no accessibility tree");
+    }
+    // Surrounding breaks, spaces and quotes are cut off a paste.
+    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "  \"sk-quoted-4321\" \n".to_string(),
+    ));
+    cx.simulate_keystrokes("cmd-v");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.key_hint(Provider::OpenAi),
+        Some(crate::delu_settings::key_hint_for("sk-quoted-4321").as_str()),
+        "the quoted paste saved trimmed"
+    );
+    // Undo after saving brings nothing back into the field.
+    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(
+        ws.update(cx, |_, cx| Workspace::reader_typed_key_state(cx))
+            .1,
+        "",
+        "undo after saving restored no key"
+    );
+}
+
+/// Typing by hand draws dots only, and copy from the field gives
+/// nothing (the clipboard keeps what it had).
+#[gpui::test]
+fn typed_key_is_dots_only_and_copy_gives_nothing(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    const KEY: &str = "sk-typed-dots-5555";
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
+    cx.simulate_input(KEY);
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert_eq!(
+        ws.update(cx, |_, cx| Workspace::reader_typed_key_state(cx)),
+        (true, KEY.to_owned()),
+        "the field holds the typed key (dots on screen)"
+    );
+    assert!(
+        cx.debug_bounds(KEY).is_none(),
+        "typed characters are in no drawn text"
+    );
+    if let Some(tree) = cx.update(|window, _| window.debug_a11y_tree_json()) {
+        assert!(!tree.contains(KEY), "typed key is in no accessibility tree");
+        assert!(
+            tree.contains("Key entered"),
+            "the screen reader hears that a key was entered, not the key"
+        );
+    }
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("clip-sentinel".to_string()));
+    cx.simulate_keystrokes("cmd-a");
+    cx.simulate_keystrokes("cmd-c");
+    cx.run_until_parked();
+    let clip = cx.update(|_, app| {
+        app.read_from_clipboard()
+            .and_then(|i| i.text())
+            .unwrap_or_default()
+    });
+    assert_eq!(
+        clip, "clip-sentinel",
+        "copy from the key field gave nothing"
+    );
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi).is_none(),
+        "typing alone saved nothing"
+    );
+}
+
+/// A paste that is not one key token (spaces inside, several lines) is
+/// not saved and not shown: the refusal line names why.
+#[gpui::test]
+fn invalid_paste_is_refused_and_never_shown(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "two words\nand a second line".to_string(),
+    ));
+    cx.simulate_keystrokes("cmd-v");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("That doesn't look like a key").is_some(),
+        "the refusal line is drawn"
+    );
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi).is_none(),
+        "the invalid paste saved nothing"
+    );
+    assert_eq!(
+        ws.update(cx, |_, cx| Workspace::reader_typed_key_state(cx))
+            .1,
+        "",
+        "the invalid paste left the field empty"
+    );
+}
+
+/// A failed save keeps the key in the field as dots, with Try again;
+/// the retry saves it.
+#[gpui::test]
+fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    const KEY: &str = "sk-failed-save-7777";
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
+    cx.simulate_input(KEY);
+    cx.run_until_parked();
+    // The store refused the save (planted flag; the retry path is real):
+    // the dots stay in the field with Try again.
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>()
+            .store_failed = true;
+    });
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("The change was not saved. Nothing was kept; try again.")
+            .is_some(),
+        "the failed-save line is drawn"
+    );
+    assert_eq!(
+        ws.update(cx, |_, cx| Workspace::reader_typed_key_state(cx))
+            .1,
+        KEY,
+        "the key stayed in the field (as dots)"
+    );
+    assert!(
+        cx.debug_bounds(KEY).is_none(),
+        "…and still never drawn readable"
+    );
+    click_and_draw(cx, &ws, "reader-check-retry", (1440., 1200.));
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some(KEY),
+        "Try again saved the kept key"
+    );
+}
+
+/// Coordinator find: removing a key that is not in use must not turn
+/// the privacy block into a nothing-connected block while a local
+/// server is in use; the block follows the provider in use.
+#[gpui::test]
+fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "qwen3:4b".into(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.pick_provider(Provider::OnThisComputer);
+                p.reader.set_model_for(Provider::OnThisComputer, "qwen3:4b");
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OnThisComputer,
+        "local stayed in use"
+    );
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
+    assert!(
+        cx.debug_bounds("Nothing. Ollama runs on this computer.")
+            .is_some(),
+        "the privacy block still follows the local provider in use"
+    );
+    assert!(
+        cx.debug_bounds("Nothing is sent.").is_none(),
+        "no nothing-connected line replaced it"
+    );
+}
+
+/// The header Delu mark carries the in-use sentence as its hint (and
+/// screen-reader label) while a provider is in use, and none at all
+/// when nothing is.
+#[gpui::test]
+fn header_mark_carries_the_in_use_sentence(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("reader-mark-tip").is_none(),
+        "nothing in use: the mark carries no hint"
+    );
+    ready_remote(&ws, cx);
+    super::mock_bridge(&ws, cx);
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            crate::delu_settings::KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader
+                    .set_model_for(Provider::Anthropic, "claude-sonnet-5-5")
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 1200.));
+    assert!(
+        cx.debug_bounds("reader-mark-tip").is_some(),
+        "in use: the mark carries the hint"
+    );
+    if let Some(tree) = cx.update(|window, _| window.debug_a11y_tree_json()) {
+        assert!(
+            tree.contains("Delu uses Anthropic with Claude Sonnet 5.5"),
+            "the mark's label is the sentence"
+        );
+    }
+}

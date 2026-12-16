@@ -160,6 +160,16 @@ pub struct TextField {
     scroll: Rc<Cell<Pixels>>,
     /// What ⌘Z / ⌘⇧Z go back and forth through.
     history: History,
+    /// A secret field (a key, a password): the text only ever draws as
+    /// dots, copy/cut never run, the platform reads dots not the text,
+    /// and screen readers hear "Key entered" under the password role.
+    pub masked: bool,
+    /// A masked field's paste hook (the key field): handed the clipboard
+    /// text before anything is inserted; `true` means handled (saved, or
+    /// refused with a message), `false` falls through to a plain masked
+    /// replace. Only an empty field is hooked by the key field's own rule.
+    pub on_masked_paste:
+        Option<Rc<dyn Fn(&mut TextField, String, &mut Context<TextField>) -> bool>>,
 }
 
 /// One clipboard token as a key: surrounding breaks, spaces and quotes cut
@@ -1078,6 +1088,14 @@ impl Render for TextField {
         div()
             .id(("text-field", self.id.0))
             .track_focus(&self.focus)
+            .when(self.masked, |d| {
+                d.role(Role::PasswordInput)
+                    .aria_label(if self.text.is_empty() {
+                        self.placeholder.clone()
+                    } else {
+                        SharedString::from("Key entered")
+                    })
+            })
             .key_context("TextField")
             .cursor(CursorStyle::IBeam)
             .relative()

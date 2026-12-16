@@ -2492,6 +2492,79 @@ fn meet_del_connected_shows_line_without_rows(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 4);
 }
 
+/// Coordinator test (the real-app find): Meet Delu rows only look.
+/// OpenAI's saved key was refused (and Anthropic's merely saved):
+/// opening, clicking and arrowing through every row, then finishing,
+/// never puts any of them in use.
+#[gpui::test]
+fn meet_del_looking_at_every_row_never_switches(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-refused-0000000000");
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-unchecked-0000");
+    });
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 1500.));
+    draw(cx, &ws, (1440., 1500.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(app, Provider::OpenAi, KeyCheck::Refused);
+    });
+    draw(cx, &ws, (1440., 1500.));
+    assert!(
+        cx.debug_bounds("On this computer").is_none(),
+        "beta.3 Meet Delu has no local row"
+    );
+    assert!(
+        cx.debug_bounds("ChatGPT").is_some(),
+        "the rows are drawn (nothing connected in use)"
+    );
+    for name in [
+        "ChatGPT",
+        "OpenAI",
+        "Anthropic",
+        "OpenCode Zen",
+        "OpenCode Go",
+    ] {
+        click(cx, name);
+        draw(cx, &ws, (1440., 1500.));
+        assert_eq!(
+            crate::settings::prefs().reader.provider,
+            Provider::NotConnected,
+            "looking at {name} switched nothing"
+        );
+    }
+    // Arrow keys move the look only (roving pick), never the provider.
+    focus_primary(cx);
+    for _ in 0..4 {
+        tab_n(cx, 1);
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 1500.));
+        assert_eq!(
+            crate::settings::prefs().reader.provider,
+            Provider::NotConnected,
+            "arrowing switched nothing"
+        );
+    }
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 1500.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "Start writing closed the flow"
+    );
+    let sentence = cx.update(|_, app| {
+        crate::delu_settings::in_use_sentence(app, &crate::settings::prefs().reader)
+    });
+    assert_eq!(
+        sentence, None,
+        "nothing came into use by looking (the refused key included)"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
 /// Owner, 15 Dec 2026 (point 5): a key typed but not saved when Start writing
 /// is pressed is named instead of thrown away; clearing it lets the finish
 /// through.

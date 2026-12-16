@@ -144,8 +144,14 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             f
         })
     };
-    let remote = make("https://github.com/you/notes.git", &p.remote, true, cx);
-    let user = make("git", &p.user, true, cx);
+    let remote = make(
+        "https://github.com/you/notes.git",
+        &p.remote,
+        true,
+        false,
+        cx,
+    );
+    let user = make("git", &p.user, true, false, cx);
     let device = make(
         &crate::delu_sync::prefs::default_device(),
         &p.device,
@@ -153,14 +159,26 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         false,
         cx,
     );
-    let token = make("Paste an access token", "", true, cx);
-    let delu_server_own = make("https://sync.example.com", &p.delu_server_own, true, cx);
-    let delu_secret = make("Creation secret", "", true, cx);
-    let delu_vault = make("Vault ID", "", true, cx);
-    let delu_pairing = make("Pairing ID", "", true, cx);
-    let delu_code = make("8 digits", "", true, cx);
-    let delu_recovery = make("Paste or type it with or without dashes", "", true, cx);
-    let delu_delete = make("Type DELETE to begin", "", true, cx);
+    let token = make("Paste an access token", "", true, true, cx);
+    let delu_server_own = make(
+        "https://sync.example.com",
+        &p.delu_server_own,
+        true,
+        false,
+        cx,
+    );
+    let delu_secret = make("Creation secret", "", true, true, cx);
+    let delu_vault = make("Vault ID", "", true, false, cx);
+    let delu_pairing = make("Pairing ID", "", true, true, cx);
+    let delu_code = make("8 digits", "", true, true, cx);
+    let delu_recovery = make(
+        "Paste or type it with or without dashes",
+        "",
+        true,
+        true,
+        cx,
+    );
+    let delu_delete = make("Type DELETE to begin", "", true, false, cx);
     let mut subs = Vec::new();
     subs.push(cx.subscribe(&remote, |w, f, ev: &TextFieldEvent, cx| {
         if matches!(ev, TextFieldEvent::Changed) {
