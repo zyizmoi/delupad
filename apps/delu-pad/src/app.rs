@@ -1782,6 +1782,8 @@ impl Workspace {
                 if window.is_window_active() {
                     this.look_at_reminders(cx);
                     crate::settings::paper_refresh(cx);
+                    // Another window may have typed, sent or thrown away a reply meanwhile.
+                    this.reader_keep_replies(cx);
                     if let Some(id) = &this.current {
                         crate::quick_note::used(id, cx);
                     }

@@ -82,6 +82,28 @@ fn reader_path(e: &crate::store::Entry) -> String {
     }
 }
 
+/// What one card's half-typed reply is now, seen from this window: `base` is the draft as this
+/// window last read or wrote the file, `mine` what it holds now, `disk` what the file says.
+/// A window that changed nothing takes the file (another window's words, or its send or discard);
+/// otherwise its own words stand, and newer words from elsewhere are never dropped: when both
+/// hold different new words, the saved ones come first, then this window's.
+fn merge_draft(
+    base: Option<&String>,
+    mine: Option<&String>,
+    disk: Option<&String>,
+) -> Option<String> {
+    if mine == base {
+        return disk.cloned();
+    }
+    if disk == base || disk == mine {
+        return mine.cloned();
+    }
+    match (mine, disk) {
+        (Some(mine), Some(disk)) => Some(format!("{disk} {mine}")),
+        (mine, disk) => mine.or(disk).cloned(),
+    }
+}
+
 /// How long typing must pause before the mirror takes the edit. Mirroring writes the whole note out
 /// as Markdown and matches every block again, which on a long note costs far more than a frame; the
 /// reader itself only acts after a pause (its idle timers), so nothing waits on this.
@@ -771,10 +793,10 @@ impl Workspace {
     /// Saves the open note's half-typed replies beside its comments and
     /// brings back the ones kept there: words a person typed are never lost,
     /// and never sent by themselves. Called wherever a half-typed comment is
-    /// saved, after a pause in typing a reply, and when a draft goes. A draft
-    /// untouched here since the last look takes what the disk says, so a send
-    /// in another window stays sent.
-    pub(crate) fn reader_keep_replies(&mut self, cx: &gpui::App) {
+    /// saved, after a pause in typing a reply, when a draft goes, and when the
+    /// window comes forward. Another window may hold the same note, so each
+    /// draft is settled by [`merge_draft`], the open field's included.
+    pub(crate) fn reader_keep_replies(&mut self, cx: &mut gpui::App) {
         self.reader_stash_reply(cx);
         if cx.try_global::<crate::app::DataRemoved>().is_some() {
             return;
@@ -786,40 +808,57 @@ impl Workspace {
         let Some(note) = b.note_id_at(path) else {
             return;
         };
-        let disk = b.reply_drafts(&note);
         let base = self.reader.drafts_saved.remove(&note).unwrap_or_default();
+        // A file that cannot be read says nothing: as if no one else had written.
+        let disk = b.reply_drafts(&note).unwrap_or_else(|| base.clone());
         let cards = b.annotations(path);
         let mut ids: BTreeSet<String> = disk.keys().chain(base.keys()).cloned().collect();
         ids.extend(cards.iter().map(|a| a.id.to_string()));
         let mut next = BTreeMap::new();
+        let mut changed = false;
+        let mut open_field = None;
         for id in ids {
-            let mine = &mut self.reader.reply_drafts;
-            if mine.get(&id) == base.get(&id) && self.reader.replying.as_ref() != Some(&id) {
-                match disk.get(&id) {
-                    Some(text) => mine.insert(id.clone(), text.clone()),
-                    None => mine.remove(&id),
-                };
-            }
+            let mine = self.reader.reply_drafts.get(&id);
+            let mut kept = merge_draft(base.get(&id), mine, disk.get(&id));
             // A card dismissed past its undo is gone for good, its draft with it.
             if cards
                 .iter()
                 .any(|a| a.id.as_str() == id && a.state == State::Dismissed)
                 && !self.reader.undo.iter().any(|(u, _)| *u == id)
             {
-                mine.remove(&id);
+                kept = None;
             }
-            if let Some(text) = mine.get(&id) {
-                next.insert(id, text.clone());
+            if kept.as_ref() != mine {
+                changed = true;
+                if self.reader.replying.as_ref() == Some(&id) {
+                    open_field = Some(kept.clone().unwrap_or_default());
+                }
+                match &kept {
+                    Some(text) => self.reader.reply_drafts.insert(id.clone(), text.clone()),
+                    None => self.reader.reply_drafts.remove(&id),
+                };
+            }
+            if let Some(text) = kept {
+                next.insert(id, text);
             }
         }
-        // A write that fails keeps the old base: the next save tries again.
+        // After a write that fails, what was read is the base: these words still
+        // count as new here, and the next save tries again.
         let saved = if next == disk || b.set_reply_drafts(&note, &next) {
             next
         } else {
-            base
+            disk
         };
         if !saved.is_empty() {
             self.reader.drafts_saved.insert(note, saved);
+        }
+        if let Some(text) = open_field {
+            self.reader
+                .reply_field
+                .update(cx, |f, cx| f.take_text(&text, cx));
+        }
+        if changed {
+            self.reader_notify_margin(cx);
         }
     }
 
@@ -854,7 +893,7 @@ impl Workspace {
     /// state, so no list can outlive the note it belongs to. The author's
     /// own words never leave with it: an open note field is submitted by
     /// the caller first, and an open reply field is kept here.
-    pub(crate) fn reader_reset_note(&mut self, cx: &gpui::App) {
+    pub(crate) fn reader_reset_note(&mut self, cx: &mut gpui::App) {
         self.reader_keep_replies(cx);
         self.reader.cards.clear();
         self.reader.detached.clear();
@@ -884,7 +923,7 @@ impl Workspace {
     /// must not act for the note on screen. Every action that writes by
     /// annotation id under `path` starts here, so a late event from the
     /// note before can never touch the wrong note's sidecar.
-    pub(crate) fn reader_switched(&mut self, cx: &gpui::App) -> bool {
+    pub(crate) fn reader_switched(&mut self, cx: &mut gpui::App) -> bool {
         if self.reader.doc.as_deref() != self.current.as_deref() {
             self.reader_reset_note(cx);
             true
@@ -3775,7 +3814,7 @@ impl Workspace {
     }
 
     /// Whether the note on screen holds the comment `id`.
-    pub(crate) fn reader_has_card(&mut self, id: &str, cx: &gpui::App) -> bool {
+    pub(crate) fn reader_has_card(&mut self, id: &str, cx: &mut gpui::App) -> bool {
         if self.reader_switched(cx) {
             return false;
         }
@@ -3852,7 +3891,10 @@ impl Workspace {
         self.reader.set_line_at(&key, None);
         // The words are in the note's log now: the draft has done its job, and a field still
         // holding them clears (one typed on since keeps what it holds).
-        self.reader.reply_drafts.remove(id);
+        // Newer words for the same card (another window's) stay its draft.
+        if self.reader.reply_drafts.get(id).is_some_and(|d| d == body) {
+            self.reader.reply_drafts.remove(id);
+        }
         if self.reader.replying.as_deref() == Some(id)
             && self.reader.reply_field.read(cx).text == body
         {
@@ -4357,7 +4399,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn reader_notify_margin(&self, cx: &mut Context<Self>) {
+    fn reader_notify_margin(&self, cx: &mut gpui::App) {
         // Deferred: this runs from the margin's own key and click handlers, which hold it mutably.
         if let Some(m) = self.reader.margin.clone() {
             cx.defer(move |cx| m.update(cx, |_, cx| cx.notify()));
@@ -5855,6 +5897,44 @@ fn moved_context(md: &str, exact: &str, prefix: &str, suffix: &str) -> Option<(S
 /// moved to another block (Enter), whose text the caret observer still needs from the old one.
 fn keeps_caret_text(remembered: Option<u64>, now: Option<u64>) -> bool {
     remembered.is_none() || remembered == now
+}
+
+#[cfg(test)]
+mod merge_draft_tests {
+    use super::merge_draft;
+
+    #[test]
+    fn every_order_of_two_windows() {
+        // (base, mine, disk) -> kept
+        for (base, mine, disk, kept) in [
+            // nothing changed here: the file wins
+            (None, None, None, None),
+            (None, None, Some("b"), Some("b")),
+            (Some("a"), Some("a"), Some("a"), Some("a")),
+            (Some("a"), Some("a"), Some("a b"), Some("a b")),
+            (Some("a"), Some("a"), None, None),
+            // changed here only: this window wins
+            (None, Some("m"), None, Some("m")),
+            (Some("a"), Some("a m"), Some("a"), Some("a m")),
+            (Some("a"), None, Some("a"), None),
+            // both changed: no new words are lost
+            (Some("a"), Some("a m"), Some("a b"), Some("a b a m")),
+            (None, Some("m"), Some("b"), Some("b m")),
+            (Some("a"), Some("a m"), Some("a m"), Some("a m")),
+            // sent or thrown away there, typed on here
+            (Some("a"), Some("a m"), None, Some("a m")),
+            // sent or thrown away here, typed on there
+            (Some("a"), None, Some("a b"), Some("a b")),
+            (Some("a"), None, None, None),
+        ] {
+            let [base, mine, disk] = [base, mine, disk].map(|s| s.map(str::to_owned));
+            assert_eq!(
+                merge_draft(base.as_ref(), mine.as_ref(), disk.as_ref()).as_deref(),
+                kept,
+                "base {base:?}, mine {mine:?}, disk {disk:?}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
