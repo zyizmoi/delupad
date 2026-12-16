@@ -8746,7 +8746,7 @@ impl Workspace {
                     0.."Stopped.".len(),
                     gpui::HighlightStyle {
                         font_weight: Some(gpui::FontWeight::BOLD),
-                        color: Some(ink(Token::Ink).into()),
+                        color: Some(ink(Token::Ink)),
                         ..Default::default()
                     },
                 )]),
