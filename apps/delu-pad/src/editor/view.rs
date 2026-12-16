@@ -574,6 +574,13 @@ pub struct Editor {
     pub(super) marquee: Option<Marquee>,
     /// A touch long press selected a word and its drag extends the selection (iOS).
     pub(super) long_press: bool,
+    /// Whether the selection already covered this press's point when the
+    /// press went down (`None` until a touch/mouse start says): a long press may
+    /// lift only a selection that predates the press. A selection the first
+    /// long-press handler made from this very press (word selection) must
+    /// not be lifted by the second handler arriving at the same press —
+    /// that garbled the held word on the phone (round-3 bug).
+    pub(super) press_had_selection: Option<bool>,
     /// A selection drag the touch layer drives (a handle, mouse or touch, or a long-press
     /// word extend): armed by `touch_drag_edge`/`touch_extend_to`, ended by
     /// `touch_sel_drag_end` or by a lift. `text_autoscroll` steps it while the finger rests
@@ -1491,6 +1498,7 @@ impl Editor {
             touch_lift: false,
             marquee: None,
             long_press: false,
+            press_had_selection: None,
             sel_drag: None,
             drag_at: None,
             drag_scrolled: None,
@@ -4880,6 +4888,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.press_had_selection = None;
         // A clash label press belongs to the label button (mockup-sync-clash):
         // it toggles the pair menu; the page press must neither close that
         // menu nor move the caret.
@@ -4939,6 +4948,7 @@ impl Editor {
         let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
             return;
         };
+        self.press_had_selection = Some(self.core.selection_holds(pos));
         // 代码编辑器快捷键: Alt+click adds a caret at the click, leaving the
         // primary where it was.
         if ev.modifiers.alt
@@ -5144,7 +5154,10 @@ impl Editor {
                 };
                 // A long press on already selected text lifts it for a move.
                 // A press on unselected text still selects the word below.
-                if self.core.selection_holds(pos) && self.can_arm_text_drag(pos) {
+                if self.core.selection_holds(pos)
+                    && self.press_had_selection != Some(false)
+                    && self.can_arm_text_drag(pos)
+                {
                     window.focus(&self.focus, cx);
                     self.arm_text_drag(pos, ev.position, window, cx);
                     self.lift_text_drag(ev.position, window, cx);
@@ -5196,6 +5209,7 @@ impl Editor {
                 self.cancel_text_drag(window, cx);
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.press_had_selection = None;
                 self.long_press = false;
                 // The word-extend drag is over: disarm its autoscroll with it.
                 self.sel_drag = None;
