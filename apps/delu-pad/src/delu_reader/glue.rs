@@ -979,12 +979,20 @@ impl Workspace {
     /// matched against it and nothing has to be cleared or lowered.
     pub(crate) fn reader_refresh_stopped(&mut self, cx: &mut Context<Self>) {
         let now = super::clock::now_ms();
-        let stop = self
-            .reader
-            .bridge
-            .as_ref()
-            .and_then(|b| b.active_stop(now))
-            .cloned();
+        let stop = match &self.reader.bridge {
+            Some(b) => b.active_stop(now).cloned(),
+            // No bridge (no note open): match the saved stops against the
+            // choice itself.
+            None => {
+                let subject = self.reader_stop_subject(cx);
+                crate::settings::prefs()
+                    .reader
+                    .stops
+                    .iter()
+                    .find(|s| s.holds(now, &subject))
+                    .cloned()
+            }
+        };
         let shown = stop.as_ref().and_then(|s| {
             super::state::Stopped::from_stop(s, now, super::env::tz_offset_at_ms(now))
         });
@@ -4806,6 +4814,8 @@ fn pending_stamp(
 /// built-in key's marker, or nothing when there is no credential. Stops are
 /// matched against it, so another key or sign-in ends them by itself.
 fn credential_stamp(cx: &mut gpui::App, choice: &super::provider::Choice) -> String {
+    #[cfg(target_family = "wasm")]
+    let _ = cx;
     if let Some(k) = &choice.key {
         return stamp_hash(k.expose());
     }
