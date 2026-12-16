@@ -5318,7 +5318,7 @@ fn the_held_banner_draws_until_it_is_closed_for_the_session(cx: &mut TestAppCont
 
 /// The counting LLM alone, for the tests that do not call Jev.
 #[cfg(not(target_family = "wasm"))]
-fn fake_bridge(
+pub(super) fn fake_bridge(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
 ) -> std::sync::Arc<delu_ai::MockLlm> {

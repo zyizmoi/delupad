@@ -1,7 +1,7 @@
 //! The reader's state in a window: the bridge, the margin cards and what is selected.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use web_time::Instant;
 
@@ -828,10 +828,15 @@ pub(crate) struct DeluReader {
     /// The note whose reply field is open.
     pub(crate) replying: Option<String>,
     pub(crate) reply_field: Entity<TextField>,
-    /// Half-typed replies kept by annotation id, for this session only: a
-    /// reply is never sent by itself, so leaving a note keeps the words
-    /// here and the field shows them again on return.
+    /// Half-typed replies by annotation id, saved beside their note's
+    /// comments (`Workspace::reader_keep_replies`): a reply is never sent by
+    /// itself, so the words wait here and show again in their card.
     pub(crate) reply_drafts: HashMap<String, String>,
+    /// Per note id, the drafts as this window last read or wrote them on
+    /// disk: what tells a change made here from one made in another window.
+    pub(crate) drafts_saved: HashMap<String, BTreeMap<String, String>>,
+    /// The pause in typing a reply that saves it; replaced at each keystroke.
+    pub(crate) drafts_due: Option<gpui::Task<()>>,
     /// Dismissed notes still shown as an undo strip, with their deadline.
     pub(crate) undo: Vec<(String, Instant)>,
     /// A kind dismissed twice: "fewer like this?" is on offer.
@@ -988,6 +993,8 @@ impl DeluReader {
             replying: None,
             reply_field: cx.new(|cx| TextField::new("Argue back", cx)),
             reply_drafts: HashMap::new(),
+            drafts_saved: HashMap::new(),
+            drafts_due: None,
             undo: Vec::new(),
             fewer: None,
             calm: false,

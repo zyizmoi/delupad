@@ -93,6 +93,10 @@ impl MarginView {
                     .as_ref()
                     .is_some_and(|(id, _, _)| id == &c.id)
             });
+        let draft = self
+            .ws
+            .upgrade()
+            .and_then(|ws| ws.read(cx).reader.reply_drafts.get(&c.id).cloned());
         // A card action that could not be saved: its line, in this card only.
         let tap_done = crate::delu_mobile::metrics::current().phone()
             && !(crate::delu_mobile::touch_density() && crate::delu_mobile::shortcut_hints());
@@ -612,7 +616,16 @@ impl MarginView {
                             .text_color(ink(Token::Ink))
                             .child(field.clone())
                     })
-                    .when(!replying, |d| d.child("Argue back\u{2026}")),
+                    .when(!replying, |d| match draft {
+                        // half-typed words wait in the pill, as typed
+                        Some(words) => d
+                            .debug_selector(|| "reply-draft".into())
+                            .font_family(theme::PROSE_FONT)
+                            .text_size(px(17.))
+                            .text_color(ink(Token::Ink2))
+                            .child(words),
+                        None => d.child("Argue back\u{2026}"),
+                    }),
             )
             .child(
                 div()
