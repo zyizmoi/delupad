@@ -40,8 +40,9 @@ export async function controls(size) {
     const before = await page.evaluate(() => {
       const e = window.__e, r = e.getBoundingClientRect();
       window.__noise = window.__seen;
-      // A press may replace the control (a link inside a note): then its section must stay.
-      window.__chain = [e, e.closest("section, header, footer")].filter(Boolean).map((n) => [n, n.getBoundingClientRect().top]);
+      // A press may replace the control (a link inside a note, a note on the map): then the map,
+      // or else its section, must stay.
+      window.__chain = [e, e.closest(".bench__map"), e.closest("section, header, footer")].filter(Boolean).map((n) => [n, n.getBoundingClientRect().top]);
       let at = null;
       for (const [fx, fy] of [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]]) {
         const x = r.left + r.width * fx, y = r.top + r.height * fy, hit = document.elementFromPoint(x, y);

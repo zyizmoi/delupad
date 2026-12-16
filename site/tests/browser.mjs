@@ -3,6 +3,7 @@ import { closeAll } from "./browser/lib.mjs";
 import { controls } from "./browser/controls.mjs";
 import { keyboard, layout, reduced, stays } from "./browser/page.mjs";
 import { scene } from "./browser/scene.mjs";
+import { notes } from "./browser/notes.mjs";
 import { idle, idleReduced, noScript, pair, reload, resize } from "./browser/arrive.mjs";
 
 const all = process.argv.includes("--all");
@@ -17,6 +18,7 @@ if (all) for (const size of ["390", "1352"]) add("scene", scene, size, "webkit")
 for (const size of all ? ["390", "1352", "320", "768", "900", "1440"] : ["390", "1352"]) add("layout", layout, size);
 for (const size of all ? ["390", "1352", "320", "768"] : ["390"]) add("reduced", reduced, size);
 for (const size of all ? ["390", "320", "768"] : ["390"]) add("stays", stays, size);
+for (const size of all ? ["390", "1352", "320", "768"] : ["390", "1352"]) add("notes", notes, size);
 for (const size of ["1352"]) add("keyboard", keyboard, size);
 for (const size of all ? ["390", "1352"] : ["390"]) add("idle", idle, size);
 add("idle reduced", idleReduced, "390");
