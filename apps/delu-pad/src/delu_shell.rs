@@ -2666,6 +2666,10 @@ impl Workspace {
                     w.reader.status_open = false;
                     cx.notify();
                 };
+                // One plain line and the one button that moves the state
+                // (PO follow-up 2): Set up when no AI is connected, Review
+                // permission under the consent hold, Check me elsewhere.
+                let (line, action) = self.reader.status_popover(cx, cx.entity_id());
                 let mut pop = crate::design::menu::Popover::new("reader-status-pop")
                     .debug_selector("reader-status-pop")
                     .padded()
@@ -2677,18 +2681,35 @@ impl Workspace {
                             .text_size(px(13.5))
                             .line_height(px(19.))
                             .text_color(ink)
-                            .child(status.clone()),
+                            .child(line),
                     );
                 pop = pop.child(
-                    div().flex().justify_end().child(
-                        crate::design::Button::primary("reader-status-check")
+                    div().flex().justify_end().child(match action {
+                        Some(crate::delu_reader::state::StatusAction::OpenAiSettings) => {
+                            crate::design::Button::primary("reader-status-setup")
+                                .label("Set up")
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.reader.status_open = false;
+                                    w.dismiss_soft_keyboard(window, cx);
+                                    w.open_reader_settings(false, window, cx);
+                                }))
+                        }
+                        Some(crate::delu_reader::state::StatusAction::ReviewConsent) => {
+                            crate::design::Button::primary("reader-status-consent")
+                                .label("Review permission")
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    w.reader.status_open = false;
+                                    crate::delu_consent::review(cx);
+                                }))
+                        }
+                        _ => crate::design::Button::primary("reader-status-check")
                             .label("Check me")
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.reader.status_open = false;
                                 w.dismiss_soft_keyboard(window, cx);
                                 w.reader_check_me(cx);
                             })),
-                    ),
+                    }),
                 );
                 let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
                 deferred(

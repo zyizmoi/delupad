@@ -3607,7 +3607,10 @@ impl Workspace {
             self.reader_notify_margin(cx);
             cx.notify();
         } else {
-            self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing here yet", cx);
+            // Nothing to open: say the state in one plain line instead of a
+            // bare "nothing here" (PO follow-up 2, the phone's small window).
+            let (line, _) = self.reader.status_popover(cx, cx.entity_id());
+            self.show_toast_kind(crate::ui::ToastKind::Info, &line, cx);
         }
     }
 

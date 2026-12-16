@@ -163,8 +163,9 @@ pub(crate) fn held_phrase(held: &str) -> Option<&'static str> {
     match held {
         "on battery" => Some("paused on battery"),
         "low-power mode" => Some("paused in low-power mode"),
-        "daily limit reached" => Some("paused at the daily limit"),
-        "no provider ready" => Some("paused: no provider ready"),
+        "daily limit reached" => Some("paused at today's limit"),
+        "hourly limit reached" => Some("paused at this hour's limit"),
+        "no provider ready" => Some("paused until an AI is connected"),
         _ => None,
     }
 }
@@ -182,7 +183,7 @@ enum CoreKind {
     Idle,
 }
 
-/// The bar's short state beside the count: one word ("waiting", "reading",
+/// The bar's short state beside the count: one word ("will read", "reading",
 /// "nothing new", "stopped", or "failed" with the sentence in the tooltip),
 /// the long form for its tooltip (or the stopped line for its popover),
 /// and whether the face is the worried one.
@@ -191,6 +192,18 @@ pub(crate) struct BarStatus {
     pub(crate) word: String,
     pub(crate) tip: String,
     pub(crate) worried: bool,
+}
+
+/// The one button the Delu button's small window offers (see
+/// `DeluReader::status_popover`): the press that moves the state along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusAction {
+    /// Ask Delu to read the note now.
+    CheckMe,
+    /// No AI is connected: open Delu AI settings to connect one.
+    OpenAiSettings,
+    /// Automatic reads wait on the consent sheet: reopen it.
+    ReviewConsent,
 }
 
 /// Argue back answers on their way for one note, as the note sees them.
@@ -1018,13 +1031,23 @@ impl DeluReader {
     }
 
     /// The status line after "Delu": "read to ¶5 · 4 comments · 1 open point".
-    /// It always says what Delu is doing: waiting to read (and roughly
+    /// It always says what Delu is doing: will read (and roughly
     /// when), reading, read with nothing to ask, stopped with the reason,
     /// or a failure that stays until a new attempt lands.
     pub(crate) fn status_text(&self, cx: &gpui::App, window: gpui::EntityId) -> String {
         let now = super::clock::now_ms();
         let waiting = self.press_waiting(cx, window);
-        match self.core_kind(now, waiting) {
+        let kind = self.core_kind(now, waiting);
+        // No AI connected: say the one plain thing that helps, not an
+        // internal hold (PO follow-up 2). Once comments exist the count
+        // line below carries the hold as a plain suffix instead.
+        if matches!(kind, CoreKind::Waiting | CoreKind::Nothing | CoreKind::Idle)
+            && self.held == "no provider ready"
+            && self.comment_count() == 0
+        {
+            return "Connect an AI and Delu can read this note.".into();
+        }
+        match kind {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
             CoreKind::Consent => return "held until you choose".into(),
             CoreKind::Stopped => {
@@ -1044,9 +1067,9 @@ impl DeluReader {
         // which the gate may still ask for nothing, said when it happens).
         let waiting = self.wake_at.map(|t| {
             if t > now {
-                format!("waiting to read \u{b7} {}", in_about(now, t))
+                format!("will read {}", in_about(now, t))
             } else {
-                "waiting to read\u{2026}".into()
+                "will read soon".into()
             }
         });
         // Nothing to ask: the last read landed no notes, or the gate
@@ -1103,7 +1126,7 @@ impl DeluReader {
 
     /// The bar's short state (see [`BarStatus`]): the word beside the count,
     /// its tooltip form and the worried face. The count itself is drawn by
-    /// the bar around this; with no cards the bar reads "Delu · waiting".
+    /// the bar around this; with no cards the bar reads "Delu · will read".
     pub(crate) fn bar_status(&self, cx: &gpui::App, window: gpui::EntityId) -> BarStatus {
         let now = super::clock::now_ms();
         let waiting = self.press_waiting(cx, window);
@@ -1140,12 +1163,21 @@ impl DeluReader {
             },
             CoreKind::Waiting => {
                 let t = self.wake_at.unwrap_or(now);
+                // No AI connected: the bar says only "Delu" (PO follow-up 2);
+                // the sentence that helps is the tooltip's.
+                let no_ai = self.held == "no provider ready";
                 BarStatus {
-                    word: "waiting".into(),
-                    tip: if t > now {
-                        format!("Waiting to read \u{b7} {}", in_about(now, t))
+                    word: if no_ai {
+                        String::new()
                     } else {
-                        "Waiting to read\u{2026}".into()
+                        "will read".into()
+                    },
+                    tip: if no_ai {
+                        "Connect an AI and Delu can read this note.".into()
+                    } else if t > now {
+                        format!("Will read {}", in_about(now, t))
+                    } else {
+                        "Will read soon".into()
                     },
                     worried: false,
                 }
@@ -1161,6 +1193,38 @@ impl DeluReader {
                 worried: self.troubled(),
             },
         }
+    }
+
+    /// What the Delu button's small window says when there are no comments
+    /// to open (PO follow-up 2): one plain line for the state Delu is in,
+    /// and the one button that moves it. Check me is offered only where a
+    /// press can work; with no AI connected it cannot, so the button is
+    /// Set up (Delu AI settings) instead.
+    pub(crate) fn status_popover(
+        &self,
+        cx: &gpui::App,
+        window: gpui::EntityId,
+    ) -> (String, Option<StatusAction>) {
+        if self.consent_held {
+            return (
+                "Delu reads this note only with your permission.".into(),
+                Some(StatusAction::ReviewConsent),
+            );
+        }
+        if self.held == "no provider ready" {
+            return (
+                "Connect an AI and Delu can read this note.".into(),
+                Some(StatusAction::OpenAiSettings),
+            );
+        }
+        let line = self.status_text(cx, window);
+        // "idle" is our word, not a person's: with nothing read yet, say so.
+        let line = if line == "idle" && self.comment_count() == 0 {
+            "Delu has not read this note yet.".to_owned()
+        } else {
+            line
+        };
+        (line, Some(StatusAction::CheckMe))
     }
 
     /// The schedule fact the status carries only off the default, short enough to fold away
@@ -1233,6 +1297,18 @@ mod tests {
         };
         assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
         assert_eq!(held_phrase("on battery"), Some("paused on battery"));
+        assert_eq!(
+            held_phrase("daily limit reached"),
+            Some("paused at today's limit")
+        );
+        assert_eq!(
+            held_phrase("hourly limit reached"),
+            Some("paused at this hour's limit")
+        );
+        assert_eq!(
+            held_phrase("no provider ready"),
+            Some("paused until an AI is connected")
+        );
         assert_eq!(held_phrase("stopped"), None);
     }
 
