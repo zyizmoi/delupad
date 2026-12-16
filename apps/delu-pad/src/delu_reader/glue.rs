@@ -1858,6 +1858,7 @@ impl Workspace {
     /// the key field (the key is typed there, never read here). Check me and Argue back both
     /// say it this way.
     fn reader_refusal(&mut self, why: &str, cx: &mut Context<Self>) {
+        log::warn!("reader: press refused: {why}");
         let wants_key = why.contains("key");
         let ws = cx.entity().downgrade();
         let toast = crate::design::Toast::new(crate::ui::ToastKind::Error, why.to_owned())
@@ -1872,7 +1873,15 @@ impl Workspace {
                     let _ = ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
                 },
             );
-        self.reader_trouble(why.to_owned(), cx);
+        // A saved model the server no longer lists failed nothing and sent
+        // nothing: the toast says it, the header stays neutral.
+        if self.reader_missing_model(cx, why) {
+            if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                self.reader.set_line_at(&key, Some(why.to_owned()));
+            }
+        } else {
+            self.reader_trouble(why.to_owned(), cx);
+        }
         self.show_toast_with(toast, cx);
         cx.notify();
     }
@@ -1880,6 +1889,18 @@ impl Workspace {
     /// The same, with how many times this intent has already been resumed: a person's own press
     /// is 0 (it may be resumed once), the resumed send is 1 (another re-entry starts nothing).
     fn reader_check_from(&mut self, resumes: u8, kind: CheckKind, cx: &mut Context<Self>) {
+        self.reader_check_from_inner(resumes, kind, false, cx);
+    }
+
+    /// `rechecked` marks the press resumed after its one fresh look at the
+    /// local server: a still-missing model refuses here, never looking again.
+    fn reader_check_from_inner(
+        &mut self,
+        resumes: u8,
+        kind: CheckKind,
+        rechecked: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.reader.path.is_none() {
             return;
         }
@@ -1917,6 +1938,10 @@ impl Workspace {
             return;
         }
         if let Some(why) = self.reader.refusal.clone() {
+            if !rechecked && self.reader_missing_recheck(&why, kind, cx) {
+                cx.notify();
+                return;
+            }
             self.reader_refusal(&why, cx);
             return;
         }
@@ -2523,6 +2548,7 @@ impl Workspace {
         let mut declined = false;
         let mut hint: Option<String> = None;
         let mut settled_calm = false;
+        let mut calm_retry: Option<String> = None;
         let mut empty_validated: Option<usize> = None;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
@@ -2576,7 +2602,16 @@ impl Workspace {
                             );
                         }
                         settled_calm = true;
-                        if manual {
+                        // Validated cards an unreadable-looking reply could
+                        // not place anywhere are the same found-nothing, not
+                        // a failed read (local only, as above).
+                        let unplaceable = was_local
+                            && unlocated > 0
+                            && (drops.is_empty() || drops_all_placement(&drops));
+                        if manual && unplaceable {
+                            hint = Some("Delu found nothing it could point to".into());
+                            calm_retry = hint.clone();
+                        } else if manual {
                             // A press that got an unreadable answer says so like
                             // other manual failures: the note's line (until the
                             // next attempt) and the toast below.
@@ -2690,6 +2725,28 @@ impl Workspace {
                         }
                     });
                 });
+            self.show_toast_with(toast, cx);
+        }
+        // The found-nothing line carries its own Try again, as an ordinary
+        // toast: the header never said failed for it.
+        if manual
+            && open
+            && let Some(why) = calm_retry.clone()
+        {
+            let ws = cx.entity().downgrade();
+            let retry_key = key.to_owned();
+            let toast = crate::design::Toast::new(crate::ui::ToastKind::Info, why).action(
+                "Try again",
+                move |window, cx| {
+                    let key = retry_key.clone();
+                    let _ = ws.update(cx, |w, cx| {
+                        if w.note_is_open(&key) {
+                            w.dismiss_soft_keyboard(window, cx);
+                            w.reader_check_me(cx);
+                        }
+                    });
+                },
+            );
             self.show_toast_with(toast, cx);
         }
         let failed = trouble.is_some();
@@ -4988,6 +5045,19 @@ fn nothing_to_add_toast(
         && !busy
         && live_cards > 0
         && streamed_cards == 0
+}
+
+/// Whether every counted drop is placement (the quote sits in no reviewed
+/// paragraph, in several, or only outside the reviewed scope): the answer
+/// was read, Delu could point at nothing in it.
+fn drops_all_placement(drops: &delu_ai::DropCounts) -> bool {
+    !drops.is_empty()
+        && drops.iter().all(|(reason, _)| {
+            matches!(
+                *reason,
+                "paragraph_not_found" | "quote_not_found" | "short_repeat" | "outside_scope"
+            )
+        })
 }
 
 /// The drops-log reason for a failed finish: a short label for the error

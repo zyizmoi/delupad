@@ -2489,6 +2489,10 @@ pub(crate) struct ReaderUi {
     /// at the active provider. Looking never activates: a provider becomes
     /// active when connected, or when chosen while already connected.
     pub(crate) viewed: Option<Provider>,
+    /// A Check me press waiting on one fresh look at the local server (the
+    /// saved model missing from the last answered list): the press resumes
+    /// itself when that look lands, once, with no polling.
+    pub(crate) press_recheck: Option<crate::delu_reader::CheckKind>,
     /// The provider the key field was opened for: save, hint, check, error
     /// and consent all use it, whatever row is looked at or comes into use
     /// while the field is open.
@@ -2749,6 +2753,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
     });
     cx.set_global(ReaderUi {
         viewed: None,
+        press_recheck: None,
         key_provider: None,
         secrets,
         field,
@@ -5768,6 +5773,8 @@ impl Workspace {
                 cx,
             );
         }
+        // A press that waited on this look resumes here, once.
+        self.reader_after_models_looked(cx);
         cx.notify();
     }
 
@@ -6216,7 +6223,7 @@ impl Workspace {
                 let http = crate::delu_egress::local_http();
                 let result =
                     delu_llm::probe_local_server(&*http, &root, kind, key.as_deref(), 3_000).await;
-                let _ = this.update(cx, |_, cx| {
+                let _ = this.update(cx, |w, cx| {
                     let ui = cx.global_mut::<ReaderUi>();
                     ui.live_pending.remove(&provider);
                     if let Ok(found) = result {
@@ -6230,6 +6237,8 @@ impl Workspace {
                             ui.local_probe = LocalProbe::Found;
                         }
                     }
+                    // A press that waited on this look resumes here, once.
+                    w.reader_after_models_looked(cx);
                     cx.notify();
                 });
             })

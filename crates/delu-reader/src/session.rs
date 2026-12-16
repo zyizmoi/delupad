@@ -1507,8 +1507,18 @@ impl<L: LlmClient> ReaderSession<L> {
         }) {
             Ok(v) => {
                 let before = v.len();
-                let kept: Vec<delu_ai::ValidatedAnnotation> =
-                    v.into_iter().filter(|a| run.within_scope(a)).collect();
+                let mut kept: Vec<delu_ai::ValidatedAnnotation> = Vec::new();
+                for a in v {
+                    if run.within_scope(&a) {
+                        kept.push(a);
+                    } else {
+                        log::warn!(
+                            "delu-drops unplaced: block_id_given={} quote_found=outside_scope quote_len={}",
+                            a.block_id.as_str(),
+                            a.quote.chars().count()
+                        );
+                    }
+                }
                 if kept.len() < before {
                     let extra = std::collections::BTreeMap::from([(
                         delu_ai::DropReason::OutsideScope.as_str(),
