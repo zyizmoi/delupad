@@ -219,6 +219,10 @@ pub(crate) struct BarRoom {
     pub field_min: f32,
     pub field_full: f32,
     pub field_icon: f32,
+    /// What stands between the search field and Delu's mark beyond the row's own gap,
+    /// charged with the field: the mark is bare, so it needs the padding a boxed
+    /// neighbour brings with it.
+    pub field_lead: f32,
     /// The status words beyond the mark and the count.
     pub words: f32,
     /// The Connections word beyond its glyph.
@@ -324,10 +328,29 @@ const FOLDER_MAX: f32 = 160.;
 const FOLDER_CHROME: f32 = 40.;
 /// The least gap the bar keeps between the crumb and the right side (the bar's 16 px spacer).
 const BAR_GAP: f32 = 16.;
+/// The status cluster's own gap. The count or a state word trails it too, so the same
+/// again before the mark puts the search field as far from Delu's face as Connections
+/// is from what follows it.
+const STATUS_GAP: f32 = 8.;
 /// The status folded to its counter: the mark and "12 notes".
 const COUNTER_W: f32 = 48.;
 /// What "12 notes" takes beyond the counter's digit: kept in the bar's fixed side so the title stays whole.
 const COUNTER_TEXT: f32 = 24.;
+/// The accessible name of the bar's status: Delu, the state when there is one, and how
+/// many comments the note holds.
+pub(crate) fn status_name(state: &str, comments: usize) -> String {
+    let mut name = "Delu".to_owned();
+    if !state.is_empty() {
+        name.push_str(", ");
+        name.push_str(state);
+    }
+    if comments > 0 {
+        name.push_str(", ");
+        name.push_str(&crate::plural::counted(comments, "comment"));
+    }
+    name
+}
+
 /// The width of the crumb's folder and its separator: 6.6 px a character at 13 px, plus the
 /// chevron and two 8 px gaps (frames: "Essays" 76, "Reading notes" 119).
 #[cfg(test)]
@@ -373,7 +396,8 @@ pub(crate) fn bar_plan(room: BarRoom) -> BarPlan {
     let new_label = room.new_words > 0. && step(&mut left, &mut open, room.new_words);
     // 3: the search field at its minimum (the icon is already in `fixed`).
     let mut palette_w = 0.;
-    if room.field_min > 0. && step(&mut left, &mut open, room.field_min - room.field_icon) {
+    let field_cost = room.field_min + room.field_lead - room.field_icon;
+    if room.field_min > 0. && step(&mut left, &mut open, field_cost) {
         palette_w = room.field_min;
         // 4: it grows to full with what is left. A part-grown field has not
         // had all it can use, so step 5 waits for a wider bar.
@@ -2450,15 +2474,19 @@ impl Workspace {
                 } else {
                     status.clone()
                 };
-                // the 8 px gap before the held words
+                // the 8 px gaps before and after the held words
                 let extra = (bar_text_w(window, &full, size, FontWeight(600.))
                     - bar_text_w(window, &counter, size, FontWeight(600.)))
                 .max(0.);
-                if extra > 0. { 8. + extra } else { 0. }
+                if extra > 0. {
+                    8. + STATUS_GAP + extra
+                } else {
+                    0.
+                }
             } else if word_shown {
                 // the slot after the mark and its 8 px gap is 64 px wide: a word
-                // beyond it is the only extra
-                (bar_text_w(window, &bare.word, size, FontWeight(600.)) - 64.).max(0.)
+                // and the gap after it beyond that are the only extra
+                (bar_text_w(window, &bare.word, size, FontWeight(600.)) + STATUS_GAP - 64.).max(0.)
             } else {
                 0.
             }
@@ -2547,6 +2575,7 @@ impl Workspace {
                 0.
             },
             field_icon: palette_icon,
+            field_lead: if reader { STATUS_GAP } else { 0. },
             words: if held { 0. } else { words_w },
             links: links_words,
             mic_icon: mic_base,
@@ -2564,6 +2593,7 @@ impl Workspace {
         }
         let mic_label = plan.mic_label;
         let (show_folder, show_status) = (plan.folder > 0. && folder_can_show, word_shown || held);
+        let worded = show_status && (held || !bare.word.is_empty());
         // The count keeps the slot when no state word does: the word takes its
         // place (owner, 2026-12-16), and the face is the last thing left.
         let counter = reader
@@ -2959,10 +2989,22 @@ impl Workspace {
                         .id("reader-status")
                         .debug_selector(|| "reader-status".into())
                         .relative()
+                        .role(Role::Button)
+                        // The state and the count in one name: on screen a state
+                        // word takes the count's place.
+                        .aria_label(SharedString::from(status_name(
+                            if held {
+                                "needs your permission"
+                            } else {
+                                &bare.word
+                            },
+                            self.reader.comment_count(),
+                        )))
                         .flex_none()
                         .flex()
                         .items_center()
-                        .gap(px(8.))
+                        .gap(px(STATUS_GAP))
+                        .when(plan.palette_field, |d| d.ml(px(STATUS_GAP)))
                         .text_size(px(if touch { 13.5 } else { 12.5 }))
                         .text_color(ink3)
                         .whitespace_nowrap()
@@ -2981,37 +3023,51 @@ impl Workspace {
                             counter
                                 .filter(|_| !self.reader.consent_held && !word_shown)
                                 .map(|n| {
-                                    div().font_weight(FontWeight(600.)).text_color(ink2).child(
-                                        if n == 1 {
-                                            "1 comment".to_string()
-                                        } else {
-                                            format!("{n} comments")
-                                        },
-                                    )
+                                    div()
+                                        .debug_selector(|| "reader-count".into())
+                                        .font_weight(FontWeight(600.))
+                                        .text_color(ink2)
+                                        .child(crate::plural::counted(n, "comment"))
                                 }),
                         )
-                        .child(div().flex().gap(px(8.)).items_center().min_w_0().children(
-                            (show_status && (held || !bare.word.is_empty())).then(|| {
-                                div()
-                                    .debug_selector(|| "reader-state-word".into())
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .min_w_0()
-                                    .overflow_hidden()
-                                    .when(held, |d| d.debug_selector(|| "reader-held".into()))
-                                    .children(held.then(|| crate::design::icon("lock", 12., ink3)))
-                                    // Even gaps around the dot: gap, dot, gap, word.
-                                    .children((held && long_status).then(|| div().child("\u{b7}")))
-                                    .child(div().min_w_0().overflow_hidden().text_ellipsis().child(
-                                        if held {
-                                            status.clone()
-                                        } else {
-                                            bare.word.clone()
-                                        },
-                                    ))
-                            }),
-                        ))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .items_center()
+                                .min_w_0()
+                                // The count is followed by the row's gap; a word in
+                                // its place keeps that much after it.
+                                .when(worded, |d| d.pr(px(STATUS_GAP)))
+                                .children(worded.then(|| {
+                                    div()
+                                        .debug_selector(|| "reader-state-word".into())
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .when(held, |d| d.debug_selector(|| "reader-held".into()))
+                                        .children(
+                                            held.then(|| crate::design::icon("lock", 12., ink3)),
+                                        )
+                                        // Even gaps around the dot: gap, dot, gap, word.
+                                        .children(
+                                            (held && long_status).then(|| div().child("\u{b7}")),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .overflow_hidden()
+                                                .text_ellipsis()
+                                                .child(if held {
+                                                    status.clone()
+                                                } else {
+                                                    bare.word.clone()
+                                                }),
+                                        )
+                                })),
+                        )
                         .when(!bare.tip.is_empty() && !held, |d| d.tip(&bare.tip, None))
                         .when(bare.word != "stopped", |d| {
                             d.cursor_pointer().on_click(
@@ -3412,7 +3468,7 @@ impl crate::editor::view::Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::chips;
+    use super::{chips, status_name};
 
     /// QA 21: a note renamed by its title is still listed in the sidebar after a reload, where the
     /// `Essays/*` line of `.delu/folder-order` shows only the children it names.
@@ -3559,6 +3615,17 @@ mod tests {
         assert_eq!(
             chips("---\ntags:\n  - \"cities, old\" # gone\n  - housing\n---\n"),
             ["#cities, old", "#housing"]
+        );
+    }
+
+    #[test]
+    fn the_status_name_carries_the_state_and_the_count() {
+        assert_eq!(status_name("", 0), "Delu");
+        assert_eq!(status_name("", 1), "Delu, 1 comment");
+        assert_eq!(status_name("reading", 5), "Delu, reading, 5 comments");
+        assert_eq!(
+            status_name("needs your permission", 0),
+            "Delu, needs your permission"
         );
     }
 

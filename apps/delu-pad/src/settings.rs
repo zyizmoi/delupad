@@ -6278,21 +6278,15 @@ pub(crate) fn plain_purge_error_brief(message: &str) -> String {
     "Something went wrong while deleting. Open the trash to see what is left.".to_owned()
 }
 
-/// A message with every path cut to its last name, for a log line: a file name at most,
-/// never a full path.
-pub(crate) fn file_name_brief(message: &str) -> String {
-    message
-        .split_whitespace()
-        .map(|word| {
-            let trimmed = word.trim_end_matches(['/', '\\']);
-            trimmed
-                .rsplit(['/', '\\'])
-                .next()
-                .filter(|name| !name.is_empty())
-                .unwrap_or(word)
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
+/// A purge failure for the log: the trash entries by id and the reason's kind. Never
+/// the message itself, which can carry a path, and no cutting of a path is safe once
+/// folder names have spaces.
+pub(crate) fn purge_log_line(ids: &[String], error: &anyhow::Error) -> String {
+    let reason = error
+        .chain()
+        .find_map(|cause| cause.downcast_ref::<std::io::Error>())
+        .map_or_else(|| "failed".to_owned(), |io| io.kind().to_string());
+    format!("{}: {reason}", ids.join(", "))
 }
 
 /// Removes every " (os error N)" from a message, leaving the words.
@@ -6496,7 +6490,7 @@ mod localization_tests {
 
     #[test]
     fn a_purge_never_says_nothing_changed_and_its_log_keeps_no_path() {
-        use super::{file_name_brief, plain_purge_error_brief};
+        use super::plain_purge_error_brief;
         let path = "/Users/someone/Notes/.delu/trash/Parking.md";
         let brief = plain_purge_error_brief(&format!("replacing {path}: Permission denied"));
         assert!(!brief.contains(path), "no path: {brief}");
@@ -6506,18 +6500,35 @@ mod localization_tests {
         assert!(!unknown.contains(path), "no path: {unknown}");
         assert!(!unknown.contains("nothing was changed"), "{unknown}");
         assert!(unknown.contains("trash"), "where to look: {unknown}");
-        // The log keeps a file name at most.
-        let log = file_name_brief(&format!(
-            "replacing {path}: Permission denied (os error 13)"
-        ));
-        assert!(!log.contains("Users"), "no folders: {log}");
-        assert!(!log.contains('/'), "no path at all: {log}");
-        assert!(log.contains("Parking.md"), "the file name stays: {log}");
-        // A message with no path is unchanged.
-        assert_eq!(
-            file_name_brief("the trash index is busy"),
-            "the trash index is busy"
-        );
+    }
+
+    #[test]
+    fn a_purge_log_line_keeps_no_folder_words_whatever_the_path() {
+        use super::purge_log_line;
+        let path = "/Users/a b/Library/Mobile Documents/Acme Layoffs Plan/.delu/trash/index.json";
+        let ids = ["00000000000009515GDCKH559V".to_owned()];
+        let denied =
+            anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                .context(format!("replacing {path}"));
+        let odd = anyhow::anyhow!("a folder under {path} could not be read");
+        for error in [denied, odd] {
+            let line = purge_log_line(&ids, &error);
+            for word in [
+                "Users",
+                "Mobile",
+                "Documents",
+                "Acme",
+                "Layoffs",
+                "Plan",
+                "/",
+            ] {
+                assert!(!line.contains(word), "{word} in {line}");
+            }
+            assert!(line.contains(&ids[0]), "the entry is named: {line}");
+        }
+        let denied =
+            anyhow::Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+        assert!(purge_log_line(&ids, &denied).ends_with(": permission denied"));
     }
 
     #[test]

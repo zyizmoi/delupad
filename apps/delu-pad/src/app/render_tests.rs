@@ -297,6 +297,32 @@ fn touch_device(cx: &mut TestAppContext, hardware_keyboard: bool) {
     });
 }
 
+/// `n` open comments on the note, as the reader holds them: nothing is typed or saved.
+fn seed_comments(ws: &Entity<Workspace>, cx: &mut VisualTestContext, n: usize) {
+    ws.update(cx, |w, cx| {
+        for i in 0..n {
+            w.reader.cards.push(crate::delu_reader::state::Card {
+                id: format!("seeded-{i}"),
+                kind: delu_annot::Kind::Comment,
+                label: "Note",
+                fallacy: None,
+                title: "A comment".into(),
+                body: "One line beside the text.".into(),
+                hint: None,
+                question: None,
+                sources: vec![],
+                state: delu_annot::State::Open,
+                thread: vec![],
+                quote: "parking".into(),
+                block: None,
+                model: "mock".into(),
+                at: 0,
+            });
+        }
+        cx.notify();
+    });
+}
+
 /// A window with one real note open (a temporary library, never a user's), the caret in it.
 fn open_with_note(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     open_library(cx, &["Parking"])

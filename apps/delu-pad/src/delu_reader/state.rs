@@ -920,7 +920,11 @@ impl DeluReader {
     /// One answer ended: its call leaves and the count falls. True when Stop had already
     /// taken it, so a late answer is neither stored nor shown.
     pub(crate) fn settle_reply(&mut self, key: &str, id: u64) -> bool {
-        let late = self.stopped_replies.remove(&id);
+        if self.stopped_replies.remove(&id) {
+            // Stop already took this answer out of the count: an entry there now is
+            // a later send's, which this end must not touch.
+            return true;
+        }
         let mut done = false;
         if let Some(replying) = self.replies.get_mut(key) {
             replying.calls.retain(|c| c.id != id);
@@ -930,7 +934,7 @@ impl DeluReader {
         if done {
             self.replies.remove(key);
         }
-        late
+        false
     }
 
     /// What the open note's line says that is not the facts (a failure, a hint, "stopped").
