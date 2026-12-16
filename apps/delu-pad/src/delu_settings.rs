@@ -4948,10 +4948,10 @@ impl Workspace {
                 } else {
                     match u.kind_in(prefs) {
                         Some(delu_ai::ProviderKind::Ollama) => {
-                            lines.push("Nothing. Ollama runs on this computer.".to_owned())
+                            lines.push("Nothing. Ollama is on this computer.".to_owned())
                         }
                         Some(delu_ai::ProviderKind::LmStudio) => {
-                            lines.push("Nothing. LM Studio runs on this computer.".to_owned())
+                            lines.push("Nothing. LM Studio is on this computer.".to_owned())
                         }
                         Some(delu_ai::ProviderKind::OpenAiCompatible { .. }) => {
                             lines.push(format!(

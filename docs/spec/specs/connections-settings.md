@@ -204,7 +204,7 @@ Heading kept: **Connections and graph**. Intro (≤64 chars, DESIGN.md §7):
 
 | Where | Copy |
 |---|---|
-| State line (under intro, mono) | "Ready · 2,014 notes · 41 areas" / held form names the hold: "Held: Delu is waiting for you to confirm where drafts go" |
+| State line (under intro, mono) | "Ready · 2,014 notes · 41 areas" / paused form names the reason: "Paused: on battery" |
 | Group | Find related notes |
 | Master row | "Find related notes" — help: "Notes that mean something similar, and questions you asked twice. Runs on this device." |
 | Master, model missing | Button "Download (30 MB, once)" + help "Then it stays on this device. No network after that." |
