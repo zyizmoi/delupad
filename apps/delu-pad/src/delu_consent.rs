@@ -283,7 +283,13 @@ fn open_app(
 /// Getting started is up it never opens (spec §5.4: the flow makes no AI call, opens
 /// no consent sheet and writes no consent answer; the first send is still gated just
 /// in time, whenever it happens).
-pub(crate) fn key_saved(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+/// A key was just saved for `provider` (the one its field was opened for,
+/// which may only be looked at): the consent hold follows that provider.
+pub(crate) fn key_saved(
+    workspace: &mut Workspace,
+    cx: &mut Context<Workspace>,
+    provider: crate::delu_settings::Provider,
+) {
     if workspace.getting_started.open {
         return;
     }
