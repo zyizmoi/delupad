@@ -1583,7 +1583,11 @@ fn two_empty_checks_keep_their_own_results_on_the_library(cx: &mut TestAppContex
             "B landed no notes: {}",
             reader_line(w, cx, ws.entity_id())
         );
-        assert!(!w.reader.status_text().contains("nothing to add"));
+        assert!(
+            !w.reader
+                .status_text(cx, ws.entity_id())
+                .contains("nothing to add")
+        );
     });
     // A's result waited too, and is the only one A sees.
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
@@ -1595,7 +1599,11 @@ fn two_empty_checks_keep_their_own_results_on_the_library(cx: &mut TestAppContex
             "A landed no notes: {}",
             reader_line(w, cx, ws.entity_id())
         );
-        assert!(!w.reader.status_text().contains("nothing to add"));
+        assert!(
+            !w.reader
+                .status_text(cx, ws.entity_id())
+                .contains("nothing to add")
+        );
     });
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
