@@ -4,15 +4,15 @@
 
 use super::settings::draw_until_view;
 use super::{
-    assert_disjoint, block_with_text, body_text, caret_point, draw, end_phone_run, glyph_rects,
-    hold_a_phone_run, open_files, open_with_note, open_with_text, open_with_two_notes,
+    a_card, assert_disjoint, block_with_text, body_text, caret_point, draw, end_phone_run,
+    glyph_rects, hold_a_phone_run, open_files, open_with_note, open_with_text, open_with_two_notes,
     painted_glyphs_at, plain_frame, quotes_of, select_across, select_text, select_words, shape_of,
     text_block, text_blocks, text_drag_active, text_drag_deadline_snaps, text_drag_escape_settles,
     v4_cross_accept_move, v4_hold_cross,
 };
-use crate::app::View;
+use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
-use gpui::{TestAppContext, point, px};
+use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
 
 #[gpui::test]
 fn text_drag_drops_into_a_heading_at_a_word_edge(cx: &mut TestAppContext) {
@@ -96,6 +96,9 @@ fn text_drag_moves_a_multi_block_run_as_carried_text(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, p3, p3_len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -159,6 +162,9 @@ fn text_drag_opens_a_gap_in_another_paragraph(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -216,6 +222,9 @@ fn text_drag_outside_the_column_shows_the_row_end_gap_and_drops_there(cx: &mut T
     draw(cx, &ws, (1440., 900.));
     let press = caret_point(&ws, cx, a, at + 1) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(20.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -428,6 +437,9 @@ fn text_drag_same_block_preview_drops_where_it_shows(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, two + 1) + point(px(1.), px(6.));
     let target = caret_point(&ws, cx, block, four) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -612,6 +624,12 @@ fn text_drag_keeps_the_grabbed_point_under_the_pointer(cx: &mut TestAppContext) 
         draw(cx, &ws, (width, 900.));
         let press = caret_point(&ws, cx, a, at + 1) + point(px(1.), px(6.));
         cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+        // The 300 ms hold before a press inside a selection may lift it.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        // The 300 ms hold before a press inside a selection may lift it.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
         cx.simulate_mouse_move(
             press + point(px(20.), px(0.)),
             Some(gpui::MouseButton::Left),
@@ -723,6 +741,9 @@ fn text_drag_release_left_of_the_column_targets_the_block_start(cx: &mut TestApp
     draw(cx, &ws, (1440., 900.));
     let press = caret_point(&ws, cx, a, at + 1) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(20.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -769,6 +790,9 @@ fn text_drag_settles_without_overlaps(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, a, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, b, b_len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -802,6 +826,9 @@ fn text_drag_run_ending_in_punctuation_gets_one_space(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, a, 14) + point(px(1.), px(1.));
     let target = caret_point(&ws, cx, b, 0);
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     draw(cx, &ws, (1200., 800.));
     cx.simulate_mouse_move(target, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
@@ -866,6 +893,9 @@ fn text_drag_grab_is_press_minus_the_painted_run(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, 20);
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     // A resize between the press and the move repaints the run at a shifted
     // place. The grab must still be the press-time one.
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(80)));
@@ -897,6 +927,9 @@ fn text_drag_does_not_lift_below_the_threshold(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 800.));
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     draw(cx, &ws, (1200., 800.));
     cx.simulate_mouse_move(
         press + point(px(1.), px(0.)),
@@ -930,6 +963,9 @@ fn text_drag_lifts_drops_and_undoes_as_one_step(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -987,6 +1023,9 @@ fn text_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppCo
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1018,6 +1057,695 @@ fn text_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppCo
     );
 }
 
+/// The tester's Congestion case in the real app: a selection ending
+/// mid-word ("Extending the z") dragged later in the same paragraph,
+/// timers parked (autosave and the reader sync run), then the toast's
+/// Undo. One undo must give the exact text back.
+#[gpui::test]
+fn text_drag_mid_word_drop_undoes_exactly_after_timers(cx: &mut TestAppContext) {
+    let para = "Stockholm and London show that a central zone cuts traffic quickly. Extending the zone is harder, but the same logic applies: a fee that is clear and predictable works better than a patchwork of exemptions.";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{para}\n"));
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    let run_at = para.find("Extending").expect("the run");
+    let run_end = run_at + "Extending the z".len();
+    select_text(&ws, cx, block, run_at, run_end);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, run_at + 2) + point(px(2.), px(6.));
+    let same_at = para.find("same").expect("the target word");
+    let target = caret_point(&ws, cx, block, same_at) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    // The real app's timers between drop and Undo: the reader sync (350 ms)
+    // and the autosave (500 ms) both land before the toast is clicked.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    let moved = body_text(&ws, cx, block);
+    assert_ne!(moved, para, "the run moved: {moved:?}");
+    let bounds = cx.debug_bounds("toaster").expect("the toast stack is up");
+    let undo_at = point(
+        bounds.right() - px(26.),
+        bounds.top() + (bounds.bottom() - bounds.top()) / 2.,
+    );
+    cx.simulate_mouse_down(undo_at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(undo_at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        para,
+        "toast Undo (real click) restores"
+    );
+    // Redo with Cmd+Shift+Z, then Cmd+Z again: the keyboard path must agree.
+    cx.simulate_keystrokes("cmd-shift-z");
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "Cmd+Shift+Z redoes the move exactly"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1200., 800.));
+    cx.run_until_parked();
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        para,
+        "one toast Undo after the timers gives the exact text back"
+    );
+}
+
+/// Cmd+Z after a drag move, pressed while the margin (not the page) holds
+/// the keys: the note's undo must still get it. The Workspace capture that
+/// routes ⌘Z to the folders' file history must not steal it from the open
+/// document's margin.
+#[gpui::test]
+fn cmd_z_after_a_move_reaches_the_editor_from_the_margin(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &super::long_note());
+    draw(cx, &ws, (1440., 900.));
+    let (block, len) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let run_at = before.find("cities keep").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "cities keep".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, run_at + 2) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_ne!(body_text(&ws, cx, block), before, "the run moved");
+    // A card picked in the margin takes the keys there (its A/D/P/R keys
+    // live in the margin), then Cmd+Z.
+    let card = a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "Cmd+Z from the margin undoes the move in the note"
+    );
+}
+
+/// One real drag-move in the long note: "cities keep" lifted later in its
+/// paragraph. Returns the workspace, its context, the block, and the exact
+/// before/moved texts.
+fn drag_moved_long_note(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    delu_doc::model::BlockId,
+    String,
+    String,
+) {
+    let (ws, cx) = open_with_text(cx, &super::long_note());
+    draw(cx, &ws, (1440., 900.));
+    let (block, len) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let run_at = before.find("cities keep").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "cities keep".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, run_at + 2) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let moved = body_text(&ws, cx, block);
+    assert_ne!(moved, before, "the run moved");
+    (ws, cx, block, before, moved)
+}
+
+/// Give the keys to the note itself, as a click in the page does.
+fn focus_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update_in(cx, |w, window, cx| {
+        if let Some(ed) = w.editor.as_ref() {
+            let f = ed.read(cx).focus.clone();
+            window.focus(&f, cx);
+        }
+    });
+    draw(cx, ws, (1440., 900.));
+}
+
+/// Focus in the note: Cmd+Z undoes the move, Cmd+Shift+Z redoes it, each
+/// in the one step the move took.
+#[gpui::test]
+fn cmd_z_from_the_note_undoes_and_redoes_the_move(cx: &mut TestAppContext) {
+    let (ws, cx, block, before, moved) = drag_moved_long_note(cx);
+    focus_note(&ws, cx);
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "Cmd+Z from the note undoes the move"
+    );
+    cx.simulate_keystrokes("cmd-shift-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "Cmd+Shift+Z from the note redoes the move exactly"
+    );
+}
+
+/// Focus on a margin card: the toast's Undo (which takes the keys back to
+/// the editor itself) undoes the move, and once the card is picked again
+/// Cmd+Shift+Z from the margin redoes it.
+#[gpui::test]
+fn toast_undo_from_a_card_then_redo_from_the_margin(cx: &mut TestAppContext) {
+    let (ws, cx, block, before, moved) = drag_moved_long_note(cx);
+    let card = a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card.clone()), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    let clicked = ws.update_in(cx, |_, window, cx| {
+        crate::design::toast::click_action(window, cx, "Undo")
+    });
+    assert!(clicked, "the Moved toast offers Undo from the card");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "the toast's Undo from a card restores the move"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("cmd-shift-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "Cmd+Shift+Z from the margin redoes the move exactly"
+    );
+}
+
+/// Focus in a comment box: Cmd+Z is the field's own undo (the note keeps
+/// its moved text), and the toast's Undo still restores the note. Both
+/// ways pinned, as the tester hit them.
+#[gpui::test]
+fn undo_after_a_move_from_a_comment_box_both_ways(cx: &mut TestAppContext) {
+    let (ws, cx, block, before, moved) = drag_moved_long_note(cx);
+    let card = a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_begin_reply(&card, window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("hi");
+    draw(cx, &ws, (1440., 900.));
+    let field = ws.read_with(cx, |w, cx| w.reader.reply_field.read(cx).text.to_string());
+    assert_eq!(field, "hi", "setup: the comment box holds the keys");
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "Cmd+Z in the comment box is the field's undo, not the note's"
+    );
+    let field = ws.read_with(cx, |w, cx| w.reader.reply_field.read(cx).text.to_string());
+    assert_ne!(field, "hi", "the field's own undo ate its typing");
+    let clicked = ws.update_in(cx, |_, window, cx| {
+        crate::design::toast::click_action(window, cx, "Undo")
+    });
+    assert!(clicked, "the Moved toast offers Undo from the comment box");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "the toast's Undo from a comment box restores the move"
+    );
+}
+
+/// The window went inactive between the move and the undo (the tester
+/// parked the app mid-check): focus survives the round trip and Cmd+Z
+/// from the note still undoes, then redoes.
+#[gpui::test]
+fn undo_after_a_move_survives_the_window_being_inactive(cx: &mut TestAppContext) {
+    let (ws, cx, block, before, moved) = drag_moved_long_note(cx);
+    focus_note(&ws, cx);
+    cx.deactivate_window();
+    cx.run_until_parked();
+    ws.update_in(cx, |_, window, _| window.activate_window());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "Cmd+Z after the window was inactive undoes the move"
+    );
+    cx.simulate_keystrokes("cmd-shift-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "Redo after the window was inactive redoes the move exactly"
+    );
+}
+
+/// A real drag-move in note A, with a folders' step pending for note B
+/// (a recorded rename-to-itself, labelled Delete): both undo stacks hold
+/// something, so the Edit menu's name and the chord's destination can be
+/// read against each other at every focus place.
+fn moved_note_with_file_step(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    delu_doc::model::BlockId,
+    String,
+    String,
+) {
+    let (ws, cx) = open_files(
+        cx,
+        &[
+            ("Parking".to_owned(), super::long_note()),
+            ("Bee".to_owned(), "# Bee\n\nA second note.\n".to_owned()),
+        ],
+    );
+    draw(cx, &ws, (1440., 900.));
+    // The listing may open Bee first: open Parking by id, as the sidebar tests do.
+    let parking = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Parking")
+            .map(|e| e.id.clone())
+            .expect("note A")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&parking, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let (block, len) = text_block(&ws, cx);
+    let before = body_text(&ws, cx, block);
+    let run_at = before.find("cities keep").expect("the run");
+    select_text(&ws, cx, block, run_at, run_at + "cities keep".len());
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, run_at + 2) + point(px(2.), px(6.));
+    let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_move(
+        target,
+        Some(gpui::MouseButton::Left),
+        gpui::Modifiers::none(),
+    );
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(target, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    let moved = body_text(&ws, cx, block);
+    assert_ne!(moved, before, "the run moved");
+    ws.update(cx, |w, cx| {
+        let bee = w
+            .entries
+            .iter()
+            .find(|e| e.title == "Bee")
+            .expect("note B")
+            .clone();
+        w.remember_title(
+            bee.clone(),
+            Some(bee),
+            crate::settings::tr("删除", "Delete"),
+        );
+        let _ = cx;
+    });
+    draw(cx, &ws, (1440., 900.));
+    (ws, cx, block, before, moved)
+}
+
+/// The Edit menu's Undo/Redo labels right now.
+fn undo_labels(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (Option<String>, Option<String>) {
+    ws.update_in(cx, |w, window, cx| w.undo_menu_names(window, cx))
+}
+
+/// Give the keys to the workspace root (the sidebar's state), where the
+/// folders' undo owns the chord.
+fn focus_workspace(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update_in(cx, |w, window, cx| {
+        let f = w.focus.clone();
+        window.focus(&f, cx);
+    });
+    draw(cx, ws, (1440., 900.));
+}
+
+/// Focus in the note: the menu stays plain and Cmd+Z undoes the note's
+/// move; the folders' step is still there afterwards, named once the
+/// keys leave the document.
+#[gpui::test]
+fn menu_and_chord_agree_in_the_note(cx: &mut TestAppContext) {
+    let (ws, cx, block, before, _moved) = moved_note_with_file_step(cx);
+    focus_note(&ws, cx);
+    assert_eq!(
+        undo_labels(&ws, cx),
+        (None, None),
+        "in the note the menu is plain while a file step pends"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(body_text(&ws, cx, block), before, "Cmd+Z undid the move");
+    focus_workspace(&ws, cx);
+    assert!(
+        undo_labels(&ws, cx).0.is_some(),
+        "the file step survived the note undo, named from the sidebar"
+    );
+}
+
+/// Focus on a picked card: the menu must stay plain (the chord is the
+/// document's from the margin) — this is the review's blocking case.
+#[gpui::test]
+fn menu_and_chord_agree_on_a_card(cx: &mut TestAppContext) {
+    let (ws, cx, block, before, moved) = moved_note_with_file_step(cx);
+    let card = a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card.clone()), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        undo_labels(&ws, cx),
+        (None, None),
+        "on a card the menu is plain, like the chord"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        before,
+        "Cmd+Z from the card undid the move, not the file step"
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(card), window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        undo_labels(&ws, cx).1,
+        None,
+        "on a card the Redo menu is plain too"
+    );
+    cx.simulate_keystrokes("cmd-shift-z");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "Cmd+Shift+Z from the card redid the move"
+    );
+}
+
+/// Focus in a comment box: plain menu; Cmd+Z is the field's own undo and
+/// neither the note's move nor the file step is touched.
+#[gpui::test]
+fn menu_and_chord_agree_in_a_comment_box(cx: &mut TestAppContext) {
+    let (ws, cx, block, _before, moved) = moved_note_with_file_step(cx);
+    let card = a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_begin_reply(&card, window, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_keystrokes("hi");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        undo_labels(&ws, cx),
+        (None, None),
+        "in a comment box the menu is plain"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    draw(cx, &ws, (1440., 900.));
+    let field = ws.read_with(cx, |w, cx| w.reader.reply_field.read(cx).text.to_string());
+    assert_ne!(field, "hi", "Cmd+Z undid the field's own typing");
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "the note's move was not undone from the comment box"
+    );
+}
+
+/// Focus at the workspace root: the menu names the folders' step and
+/// Cmd+Z really takes it (then names its redo), the note untouched.
+#[gpui::test]
+fn menu_and_chord_agree_in_the_sidebar(cx: &mut TestAppContext) {
+    let (ws, cx, block, _before, moved) = moved_note_with_file_step(cx);
+    focus_workspace(&ws, cx);
+    let (undo, redo) = undo_labels(&ws, cx);
+    assert!(
+        undo.is_some() && redo.is_none(),
+        "from the sidebar the menu names the file step: {undo:?} / {redo:?}"
+    );
+    cx.simulate_keystrokes("cmd-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (undo, redo) = undo_labels(&ws, cx);
+    assert!(
+        undo.is_none() && redo.is_some(),
+        "Cmd+Z took the file step (its redo is named now): {undo:?} / {redo:?}"
+    );
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "the note's move was not undone from the sidebar"
+    );
+    cx.simulate_keystrokes("cmd-shift-z");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (undo, redo) = undo_labels(&ws, cx);
+    assert!(
+        undo.is_some() && redo.is_none(),
+        "Cmd+Shift+Z redid the file step: {undo:?} / {redo:?}"
+    );
+    assert_eq!(
+        body_text(&ws, cx, block),
+        moved,
+        "the note is still as moved"
+    );
+}
+
+/// A drag that starts inside a commented phrase must not open its card
+/// (on a narrow window that is the sheet, opening under the dragging
+/// finger): only a click or tap without movement opens it.
+#[gpui::test]
+fn a_drag_from_a_commented_phrase_does_not_open_it_but_a_click_does(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &super::long_note());
+    draw(cx, &ws, (1440., 900.));
+    let card = a_card(&ws, cx);
+    let quote = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.id == card)
+            .map(|c| c.quote.clone())
+            .expect("the card's quote")
+    });
+    let block = block_with_text(&ws, cx, &quote);
+    let text = body_text(&ws, cx, block);
+    let at = text.find(&quote).expect("the quote in its block");
+    ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    let press = caret_point(&ws, cx, block, at + 2) + point(px(2.), px(6.));
+    let far_at = (at + quote.len() + 30).min(text.len().saturating_sub(1));
+    let far = caret_point(&ws, cx, block, far_at) + point(px(2.), px(6.));
+    // A drag starting in the phrase, extending the selection.
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_ne!(
+        ws.read_with(cx, |w, _| w.reader.selected.clone()),
+        Some(card.clone()),
+        "the drag did not open the card it started in"
+    );
+    // A click without movement in the phrase opens it.
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.selected.clone()),
+        Some(card),
+        "the click opened it"
+    );
+}
+
+/// The hold rule (Zed's `drag_and_drop_selection`, 300 ms): a mouse drag
+/// begun at once inside a selection makes a new selection from the press
+/// and never lifts the run; held past the delay, the same drag lifts it.
+#[gpui::test]
+fn a_mouse_drag_at_once_selects_but_a_hold_then_drag_lifts(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    let far = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    // At once: a new selection from the press, the run stays put.
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        !text_drag_active(&ws, cx),
+        "a drag at once does not lift the run"
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert!(
+        selected.len() > "two three".len() && selected.starts_with('o'),
+        "the drag at once selects from the press to the pointer: {selected:?}"
+    );
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "nothing moved"
+    );
+    // Held past the delay, the same press lifts and moves the run.
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
+    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        text_drag_active(&ws, cx),
+        "after the hold the press lifts the run"
+    );
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_ne!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "the held drag moved the run"
+    );
+}
+
+/// A click inside the selection, without movement, collapses it to a caret
+/// at the press and moves nothing (the hold never comes into it).
+#[gpui::test]
+fn a_click_inside_the_selection_without_moving_collapses_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 13);
+    draw(cx, &ws, (1200., 800.));
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    cx.simulate_mouse_up(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    let (collapsed, text) = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (
+            e.core.sel.is_collapsed(),
+            e.core
+                .text_of(block)
+                .map_or_else(String::new, |t| t.text.clone()),
+        )
+    });
+    assert!(collapsed, "the click collapsed the selection");
+    assert_eq!(text, "one two three four five", "nothing moved");
+}
+
+/// A double-click selects its word; dragging from there at once extends
+/// the selection and never lifts the word (the hold rule needs a press
+/// inside an existing selection, held).
+#[gpui::test]
+fn a_double_click_drag_extends_the_word_without_moving_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, len) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
+    cx.simulate_event(gpui::MouseDownEvent {
+        button: gpui::MouseButton::Left,
+        position: press,
+        modifiers: gpui::Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    draw(cx, &ws, (1200., 800.));
+    let word = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert_eq!(word, "two", "setup: the double-click selected its word");
+    let far = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
+    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        !text_drag_active(&ws, cx),
+        "the double-click drag does not lift the word"
+    );
+    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        body_text(&ws, cx, block),
+        "one two three four five",
+        "nothing moved"
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .selected_text()
+    });
+    assert!(
+        selected.len() > "two".len() && selected.starts_with("two"),
+        "the drag extended the word selection: {selected:?}"
+    );
+}
+
 #[gpui::test]
 fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
@@ -1028,6 +1756,9 @@ fn text_drag_escape_cancels_without_an_edit(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1076,6 +1807,9 @@ fn text_drag_springs_settle_while_the_pointer_rests(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1115,6 +1849,9 @@ fn text_drag_escape_after_crossing_a_block_restores_exactly(cx: &mut TestAppCont
     let press = caret_point(&ws, cx, p1, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, p2, p2_len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1145,6 +1882,9 @@ fn text_drag_release_outside_the_page_still_ends(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1190,6 +1930,9 @@ fn text_drag_hard_break_target_still_drops(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, source, 1) + point(px(1.), px(6.));
     let at = caret_point(&ws, cx, target, 2) + point(px(4.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(at, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     let target_pos = ws
@@ -1251,6 +1994,9 @@ fn text_drag_release_over_the_gap_drops(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1277,6 +2023,9 @@ fn text_drag_lost_button_on_move_drops(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1305,6 +2054,9 @@ fn text_drag_second_press_drops_a_stuck_run(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1334,6 +2086,9 @@ fn text_drag_window_loss_cancels(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1380,6 +2135,9 @@ fn text_drag_autoscrolls_near_the_edge(cx: &mut TestAppContext) {
         e.page.viewport_bounds().bottom() - px(10.)
     });
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         point(press.x, bottom),
         Some(gpui::MouseButton::Left),
@@ -1417,6 +2175,9 @@ fn a_mouse_selection_drag_keeps_its_first_character(cx: &mut TestAppContext) {
     let press = caret_point(&ws, cx, block, 0) + point(px(1.), px(6.));
     let end = caret_point(&ws, cx, block, 22) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(end, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     draw(cx, &ws, (1200., 800.));
     cx.simulate_mouse_up(end, gpui::MouseButton::Left, gpui::Modifiers::none());
@@ -1443,6 +2204,9 @@ fn a_key_after_a_press_inside_a_selection_does_not_move_the_run(cx: &mut TestApp
     // A press inside the selection arms a move; a key before the mouse up
     // settles the click to a caret, so the shortcut cannot move the old run.
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_keystrokes("cmd-alt-down");
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, block), "one two three four five");
@@ -1592,6 +2356,9 @@ fn text_drag_back_while_holding_cancels_and_keeps_the_note(cx: &mut TestAppConte
     let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
     let target = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1789,6 +2556,9 @@ fn text_drag_f3_escape_undo_then_the_same_drag_on_a_fresh_note(cx: &mut TestAppC
     select_text(&ws, cx, p2, run_at, run_at + run);
     draw(cx, &ws, (1200., 800.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1807,6 +2577,9 @@ fn text_drag_f3_escape_undo_then_the_same_drag_on_a_fresh_note(cx: &mut TestAppC
     select_text(&ws, cx, p2, run_at, run_at + run);
     draw(cx, &ws, (1200., 800.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         target,
         Some(gpui::MouseButton::Left),
@@ -1941,6 +2714,9 @@ fn text_drag_cross_drop_keeps_both_notes_live(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(20.), px(0.)),
         Some(gpui::MouseButton::Left),
@@ -2005,6 +2781,9 @@ fn text_drag_keeps_an_unrelated_paragraph_note_open(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
+    // The 300 ms hold before a press inside a selection may lift it.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(20.), px(0.)),
         Some(gpui::MouseButton::Left),

@@ -517,7 +517,10 @@ impl Workspace {
         crate::delu_face::rest_state(nap, cx);
     }
 
-    /// Alt+] / Alt+[: selects the next or previous AI note in reading order and scrolls it into view.
+    /// Alt+] / Alt+[: selects the next or previous note in reading order and
+    /// scrolls it into view: Delu's notes first, then the detached ones at
+    /// the foot of the margin (the same way in as a card: picked, the
+    /// margin holding the keys, R and D answering there).
     pub(crate) fn reader_step(
         &mut self,
         forward: bool,
@@ -528,6 +531,7 @@ impl Workspace {
             .reader
             .live()
             .map(|c| (c.id.clone(), c.block))
+            .chain(self.reader.detached.iter().map(|d| (d.id.clone(), None)))
             .collect();
         if ids.is_empty() {
             return;
@@ -787,6 +791,8 @@ impl Workspace {
         self.reader_stash_reply(cx);
         self.reader.cards.clear();
         self.reader.detached.clear();
+        self.reader.detached_sheet = false;
+        self.reader.reattach_pending.clear();
         self.reader.highlights.clear();
         self.reader.read_to = None;
         self.reader.selected = None;
@@ -823,8 +829,12 @@ impl Workspace {
     pub(crate) fn reader_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reader.sync_due = None;
         // The previous note's panel state leaves with it, before anything
-        // can paint or refresh the new note from a stale list.
-        self.reader_submit_editing(cx);
+        // can paint or refresh the new note from a stale list. When its
+        // half-typed words could not be written they stay where they were
+        // being written, and the panel does not swap under them.
+        if !self.reader_submit_editing(cx) {
+            return;
+        }
         self.reader_reset_note(cx);
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
@@ -1500,7 +1510,16 @@ impl Workspace {
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader_trouble(self.reader_friendly(&e), cx),
+            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            Some(Ok(false)) => {
+                // The mirror already held this text, but the sync's repair
+                // pass may have changed annotation states, and the panel
+                // classification follows the editor text at every refresh:
+                // refresh here too, so a lost quote is listed on this sync
+                // instead of waiting for the next trigger (a save or a
+                // reopen).
+                self.reader_refresh(cx);
+            }
             _ => {}
         }
     }
@@ -3160,6 +3179,7 @@ impl Workspace {
         if self.reader.editing.is_some() && self.reader.editing != id {
             self.reader_note_submit(cx);
         }
+        self.reader.detached_sheet = false;
         let opened = id.is_some() && self.reader.selected != id;
         let own = id
             .as_ref()
@@ -3203,11 +3223,36 @@ impl Workspace {
             return self.reader_toggle_margin(window, cx);
         }
         self.dismiss_soft_keyboard(window, cx);
-        // Item 41: with no comments there is no sheet to show: say so instead of
-        // a tap that visibly does nothing.
-        if self.reader.live().count() == 0 && self.reader.selected.is_none() {
+        // The phone's comments sheet: shut the open one, else open the
+        // first note's, else (nothing living left) the Detached list alone,
+        // else (item 41) say so instead of a tap that visibly does nothing.
+        if self.reader.selected.is_some() || self.reader.detached_sheet {
+            self.reader_select(None, window, cx);
+        } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
+            self.reader_select(Some(first), window, cx);
+        } else if !self.reader.detached.is_empty() {
+            self.reader.detached_sheet = true;
+            // The keys go where Esc and the margin keys are heard, as a
+            // card opened by selecting it puts them there.
+            window.focus(&self.reader.focus, cx);
+            self.reader_notify_margin(cx);
+            cx.notify();
+        } else {
             self.show_toast_kind(crate::ui::ToastKind::Info, "Nothing here yet", cx);
         }
+    }
+
+    /// Shuts the phone's Detached-only comments sheet: the keys return to
+    /// the pill that opened it.
+    pub(crate) fn reader_close_detached_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reader.detached_sheet = false;
+        self.reader_notify_margin(cx);
+        window.focus(&self.reader.notes_pill_focus, cx);
+        cx.notify();
     }
 
     fn reader_notify_margin(&self, cx: &mut Context<Self>) {
@@ -3285,11 +3330,40 @@ impl Workspace {
             a.state != State::Dismissed
                 && (a.state == State::Detached || !anchors.contains_key(a.id.as_str()))
         };
-        self.reader.detached = anns
-            .iter()
-            .filter(|a| lost(a) && self.reader.editing.as_deref() != Some(a.id.as_str()))
-            .map(Detached::from_annotation)
-            .collect();
+        // One entry per lost piece of text: the author's highlight on their
+        // comment's words is the same entry (the comment under the quote),
+        // its Re-attach and Delete acting on both notes.
+        self.reader.detached = {
+            let mut items: Vec<Detached> = Vec::new();
+            let mut keys: Vec<(String, usize, usize)> = Vec::new();
+            for a in anns
+                .iter()
+                .filter(|a| lost(a) && self.reader.editing.as_deref() != Some(a.id.as_str()))
+            {
+                let key = (a.anchor.exact.clone(), a.anchor.start, a.anchor.end);
+                let at = if a.kind == Kind::Highlight || a.kind == Kind::Comment {
+                    keys.iter().position(|k| *k == key)
+                } else {
+                    None
+                };
+                match at {
+                    Some(i) if items[i].kind == Kind::Comment && a.kind == Kind::Highlight => {
+                        items[i].also.push(a.id.to_string());
+                    }
+                    Some(i) if items[i].kind == Kind::Highlight && a.kind == Kind::Comment => {
+                        let mut item = Detached::from_annotation(a);
+                        item.also.push(items[i].id.clone());
+                        item.also.append(&mut items[i].also);
+                        items[i] = item;
+                    }
+                    _ => {
+                        keys.push(key);
+                        items.push(Detached::from_annotation(a));
+                    }
+                }
+            }
+            items
+        };
         self.reader.highlights = anns
             .iter()
             .filter(|a| a.kind == Kind::Highlight && !lost(a))
@@ -3323,7 +3397,14 @@ impl Workspace {
         };
         let mut cards: Vec<Card> = anns
             .iter()
-            .filter(|a| shown(a) && !self.reader.detached.iter().any(|d| d.id == a.id.as_str()))
+            .filter(|a| {
+                shown(a)
+                    && !self
+                        .reader
+                        .detached
+                        .iter()
+                        .any(|d| d.all_ids().iter().any(|i| i == a.id.as_str()))
+            })
             .map(|a| {
                 Card::from_annotation(a, &|id| {
                     source_title(b.note_title(id), || self.library_title_of(id.as_str()))
@@ -3842,6 +3923,27 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.reader_stash_reply(cx);
+        if self.reader.editing.as_deref() == Some(id) {
+            // Already editing this note: the words in the field are newer
+            // than the card's stored body, so keep them and just take the
+            // keys back (⌘⇧K on the same note must not replace them,
+            // PO-FINDINGS item 59).
+            let f = self.reader.note_field.focus_handle(cx);
+            window.focus(&f, cx);
+            window.request_virtual_keyboard();
+            return;
+        }
+        // Another note is being written: its half-typed words are kept in
+        // their own note before the field is replaced with these. When
+        // that write fails the field is not replaced: the words stay
+        // where they were being written.
+        if !self.reader_submit_editing(cx) {
+            let f = self.reader.note_field.focus_handle(cx);
+            window.focus(&f, cx);
+            window.request_virtual_keyboard();
+            return;
+        }
+        self.reader_refresh(cx);
         self.reader.editing = Some(id.to_owned());
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = None;
@@ -3867,31 +3969,107 @@ impl Workspace {
     }
 
     /// Keeps the note field's words in their own note (an empty new note is
-    /// dropped from the sidecar). True when a note was being written.
+    /// dropped from the sidecar). True when nothing is being written, or
+    /// the words are safely in their note.
     /// Called by Enter, and by every route that leaves the current note
     /// (save, quit, switch, trash): the path is the note the field belongs
     /// to, so no guard may stop it at the last moment it is still current.
+    /// A failed write (disk full, folder gone, no permission) keeps the
+    /// words in the box and returns false: callers that act at the first
+    /// press (quit, close, switch, replace) must not proceed over them —
+    /// `flush` reports the failed save and its dialog's Try again retries
+    /// here. Only an explicit discard (`reader_drop_editing` at Give up,
+    /// Esc in the field) lets the words go.
     pub(crate) fn reader_submit_editing(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(id) = self.reader.editing.clone() else {
+            return true;
+        };
         let Some(path) = self.reader.path.clone() else {
             return false;
         };
-        let Some(id) = self.reader.editing.take() else {
+        let body = self.reader.note_field.read(cx).text.trim().to_owned();
+        let fresh = self.reader.fresh;
+        if body.is_empty() && !fresh {
+            // An existing note cleared to empty keeps its stored words:
+            // nothing is written, so nothing can fail.
+            self.reader.editing = None;
+            return true;
+        }
+        let Some(b) = self.reader.bridge.as_mut() else {
+            let why =
+                crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
+            self.reader_trouble(why.clone(), cx);
+            self.reader.comment_failed = Some((id.clone(), why, fresh));
             return false;
         };
-        let body = self.reader.note_field.read(cx).text.trim().to_owned();
-        let fresh = std::mem::take(&mut self.reader.fresh);
-        if let Some(b) = self.reader.bridge.as_mut() {
-            let ann = AnnotationId::new(id.as_str());
-            let r = if body.is_empty() {
-                if fresh { b.remove(&path, &ann) } else { Ok(()) }
-            } else {
-                b.edit(&path, &ann, &body)
-            };
-            if let Err(e) = r {
-                self.reader_trouble(self.reader_friendly(&e), cx);
+        let ann = AnnotationId::new(id.as_str());
+        let r = if body.is_empty() {
+            b.remove(&path, &ann)
+        } else {
+            b.edit(&path, &ann, &body)
+        };
+        match r {
+            Ok(()) => {
+                if self
+                    .reader
+                    .comment_failed
+                    .as_ref()
+                    .is_some_and(|(failed, _, _)| *failed == id)
+                {
+                    self.reader.comment_failed = None;
+                }
+                self.reader.editing = None;
+                self.reader.fresh = false;
+                true
+            }
+            Err(e) => {
+                // The comment could not be saved: say so where a flush
+                // can act on it (its dialog), keep the field's words
+                // and the note open for another try, and still leave
+                // the reason on the note's line through `trouble`.
+                let why = e.friendly();
+                self.reader_trouble(why.clone(), cx);
+                self.reader.comment_failed = Some((id.clone(), why, fresh));
+                self.reader.editing = Some(id);
+                self.reader.fresh = fresh;
+                false
             }
         }
-        true
+    }
+
+    /// Lets the note field's words go, by the author's choice only (the
+    /// save-failed dialog's Give up): an empty new note is still dropped
+    /// from the sidecar when that write lands.
+    pub(crate) fn reader_drop_editing(&mut self, _cx: &mut Context<Self>) {
+        let Some(id) = self.reader.editing.take() else {
+            return;
+        };
+        let fresh = std::mem::take(&mut self.reader.fresh);
+        if fresh
+            && let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut())
+        {
+            let _ = b.remove(&path, &AnnotationId::new(id.as_str()));
+        }
+    }
+
+    /// Leaving without the comment whose save failed: its words go, a
+    /// fresh one is removed from the sidecar again, and the held-back
+    /// flush (quit, switch, save) may proceed.
+    pub(crate) fn reader_discard_failed_comment(&mut self, cx: &mut Context<Self>) {
+        let Some((id, _, fresh)) = self.reader.comment_failed.take() else {
+            return;
+        };
+        self.reader.editing = None;
+        self.reader.fresh = false;
+        self.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("", cx));
+        if fresh
+            && let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut())
+        {
+            let _ = b.remove(&path, &AnnotationId::new(id.as_str()));
+        }
+        self.reader_refresh(cx);
     }
 
     /// Esc in the note field.
@@ -3902,6 +4080,14 @@ impl Workspace {
         let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else {
             return;
         };
+        if self
+            .reader
+            .comment_failed
+            .as_ref()
+            .is_some_and(|(failed, _, _)| *failed == id)
+        {
+            self.reader.comment_failed = None;
+        }
         if std::mem::take(&mut self.reader.fresh)
             && let Some(b) = self.reader.bridge.as_mut()
         {
@@ -3926,11 +4112,80 @@ impl Workspace {
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
         }
+        if self
+            .reader
+            .comment_failed
+            .as_ref()
+            .is_some_and(|(failed, _, _)| failed == id)
+        {
+            self.reader.comment_failed = None;
+        }
         if self.reader.selected.as_deref() == Some(id) {
             self.reader.selected = None;
         }
         self.reader.reply_drafts.remove(id);
         self.reader_refresh(cx);
+    }
+
+    /// Delete every note a Detached entry stands for.
+    pub(crate) fn reader_delete_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
+        for id in ids {
+            self.reader_delete(id, cx);
+        }
+    }
+
+    /// Attach the armed Detached notes (`reattach_pending`, chosen on a
+    /// phone) to the text now selected. False when nothing is armed or
+    /// nothing is selected.
+    pub(crate) fn reader_attach_pending(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.reader.reattach_pending.is_empty() {
+            return false;
+        }
+        if self
+            .reader_selection(cx)
+            .iter()
+            .all(|(_, r, _)| r.is_empty())
+        {
+            return false;
+        }
+        let ids = std::mem::take(&mut self.reader.reattach_pending);
+        for id in &ids {
+            self.reader_reattach(id, cx);
+        }
+        true
+    }
+
+    /// Re-attach every note a Detached entry stands for onto the selection.
+    /// On a phone with nothing selected the sheet covers the writing, so
+    /// the words cannot be picked under it: the sheet lets go instead,
+    /// armed (`reattach_pending`), and the selection bar's Attach here
+    /// finishes the attach once the words are chosen.
+    pub(crate) fn reader_reattach_all(
+        &mut self,
+        ids: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let compact = self.layout_seen == crate::delu_mobile::Layout::Compact;
+        let no_selection = self
+            .reader_selection(cx)
+            .iter()
+            .all(|(_, r, _)| r.is_empty());
+        if compact && no_selection && !ids.is_empty() {
+            self.reader.reattach_pending = ids.to_vec();
+            self.reader.detached_sheet = false;
+            if self.reader.selected.is_some() {
+                self.reader_select(None, window, cx);
+            } else {
+                self.reader_focus_editor(window, cx);
+            }
+            self.show_toast("Select the words it belongs to", cx);
+            cx.notify();
+            return;
+        }
+        for id in ids {
+            self.reader_reattach(id, cx);
+        }
     }
 
     /// "Re-attach": a detached annotation moves onto the text now selected in the note.
