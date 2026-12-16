@@ -7876,6 +7876,42 @@ fn two_local_servers_are_listed_and_the_chosen_one_is_kept(cx: &mut TestAppConte
     );
 }
 
+/// An app Delupad does not recognise is listed and waits for the person: nothing is saved
+/// or put to use until they choose it.
+#[gpui::test]
+fn an_unrecognised_server_waits_to_be_chosen(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, LocalProbe};
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![(
+            8000,
+            "/v1/models",
+            "",
+            r#"{"object":"list","data":[{"id":"gpt-x","object":"model"}]}"#,
+        )]),
+    );
+    assert_eq!(
+        saved_server(),
+        (LocalKind::default(), String::new(), String::new()),
+        "nothing picked for them"
+    );
+    assert_eq!(
+        cx.update(|_, app| crate::delu_settings::local_probe_snapshot(app)),
+        (LocalProbe::Listed, 0)
+    );
+    assert!(cx.debug_bounds("reader-local-server-0").is_some());
+    crate::app::render_tests::getting_started::click(cx, "reader-local-server-0");
+    look(cx, &ws);
+    assert_eq!(
+        saved_server(),
+        (
+            LocalKind::Custom,
+            "http://127.0.0.1:8000/v1".to_owned(),
+            "gpt-x".to_owned()
+        )
+    );
+}
+
 /// H1: a saved server that stops answering is never swapped for another one.
 #[gpui::test]
 fn a_silent_saved_server_is_not_replaced_behind_the_persons_back(cx: &mut TestAppContext) {

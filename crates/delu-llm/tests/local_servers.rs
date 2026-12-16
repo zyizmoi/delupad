@@ -1536,6 +1536,56 @@ async fn every_known_server_is_found_and_named_when_several_run() {
     refusing.stop();
 }
 
+/// Anything can listen on a well-known port: an app is named there only by its own answer.
+#[tokio::test]
+async fn a_well_known_port_names_its_app_only_by_its_answer() {
+    let only_openai = |_: &str| async {
+        start(|req: &Seen| {
+            if req.first_line.starts_with("GET /v1/models") {
+                Resp::Json(
+                    200,
+                    "application/json",
+                    r#"{"object":"list","data":[{"id":"x","object":"model"}]}"#.to_owned(),
+                )
+            } else {
+                Resp::Json(404, "text/plain", String::new())
+            }
+        })
+        .await
+    };
+    let proxy_on_ollama = only_openai("ollama").await;
+    let proxy_on_lm_studio = only_openai("lm studio").await;
+    let lm_studio = start(|req: &Seen| {
+        let body = if req.first_line.starts_with("GET /v1/models") {
+            r#"{"object":"list","data":[{"id":"x","object":"model"}]}"#
+        } else if req.first_line.starts_with("GET /api/v0/models") {
+            r#"{"object":"list","data":[{"id":"x","type":"llm"}]}"#
+        } else {
+            return Resp::Json(404, "text/plain", String::new());
+        };
+        Resp::Json(200, "application/json", body.to_owned())
+    })
+    .await;
+    let roots = vec![
+        (proxy_on_ollama.root.clone(), LocalServerKind::Ollama),
+        (proxy_on_lm_studio.root.clone(), LocalServerKind::LmStudio),
+        (lm_studio.root.clone(), LocalServerKind::LmStudio),
+    ];
+    let found = delu_llm::discover_local_servers(&FetchHttp::no_proxy(), &roots, 5_000).await;
+    let kinds: Vec<LocalServerKind> = found.iter().map(|f| f.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            LocalServerKind::Custom,
+            LocalServerKind::Custom,
+            LocalServerKind::LmStudio
+        ]
+    );
+    proxy_on_ollama.stop();
+    proxy_on_lm_studio.stop();
+    lm_studio.stop();
+}
+
 /// H8: one limit for the whole look, however many models a server lists and however
 /// slowly it answers about each, and beside a server that never answers at all.
 #[tokio::test]
@@ -1597,7 +1647,9 @@ async fn discovery_reports_every_server_that_answers() {
     })
     .await;
     let lm = start(|req: &Seen| {
-        if req.first_line.starts_with("GET /v1/models") {
+        if req.first_line.starts_with("GET /v1/models")
+            || req.first_line.starts_with("GET /api/v0/models")
+        {
             Resp::Json(
                 200,
                 "application/json",

@@ -228,7 +228,7 @@ th{border-top:0;color:var(--ink-3);font-weight:650}
       <table>
         <tr><th>State</th><th>Under the sentence</th></tr>
         <tr><td>Cloud, fine</td><td>Only the link <i>What leaves this device</i></td></tr>
-        <tr><td>Local, fine</td><td>Stays on this computer</td></tr>
+        <tr><td>Local, fine</td><td>It sends the paragraphs it checks to Ollama, on this computer.</td></tr>
         <tr><td>Nothing in use</td><td>Heading only: Delu isn&rsquo;t connected yet. The found row shows <i>Ollama is ready</i> and Use</td></tr>
         <tr><td>Key refused</td><td>Anthropic refused your key &nbsp;·&nbsp; Replace key</td></tr>
         <tr><td>Server not running</td><td>Ollama isn&rsquo;t running &nbsp;·&nbsp; Look again</td></tr>
@@ -314,13 +314,13 @@ function statusLine(){
  if(t==='gone')return '<span style="color:var(--ink);font-weight:600">Ollama isn\u2019t running</span>'+btn('again','Look again');
  if(t==='missing')return btn('again','Look again');
  if(t==='offline')return '<span>You\u2019re offline</span>';
- if(u==='local')return '<span>Stays on this computer</span>';
+ if(u==='local')return '<span>It sends the paragraphs it checks to Ollama, on this computer.</span>';
  return what}
 function detail(id){
  const p=P[id],used=S.use===id;
  if(S.rem===id)return '<div>'+(used?'Remove this key? Delu stops.':'Remove this key?')+'</div><div class="line">'+btn('remyes','Remove',{id,pri:1})+btn('remno','Cancel',{id})+'</div>';
  if(p.auth==='local'){
-  const h=S.local==='found'?'<div>Ollama \u00b7 '+(S.missing?2:3)+' models</div><div class="fact">Stays on this computer</div>':'<div>Ollama or LM Studio isn\u2019t running</div><div class="line">'+btn('again',S.busy?'Looking\u2026':'Look again',{dis:!!S.busy})+'</div>';
+  const h=S.local==='found'?'<div>Ollama \u00b7 '+(S.missing?2:3)+' models</div><div class="fact">Runs on this computer</div>':'<div>Ollama or LM Studio isn\u2019t running</div><div class="line">'+btn('again',S.busy?'Looking\u2026':'Look again',{dis:!!S.busy})+'</div>';
   return h+'<div style="margin-top:8px"><button class="link" data-a="addr" aria-expanded="'+S.addr+'">Use another address</button></div>'+(S.addr?'<div class="line"><span class="inp"><input placeholder="http://127.0.0.1:8080/v1" aria-label="Address"></span>'+btn('noop','Use this address')+'</div>':'')}
  if(S.conn[id]&&!S.edit){
   if(p.auth==='sign')return '<div class="line"><span>Signed in as you@example.com</span>'+btn('rem','Sign out',{id})+'</div>';
@@ -346,7 +346,7 @@ function row(id){
 function leavesBlock(){
  const u=S.use;
  if(!u)return '<p>Nothing is sent.</p>';
- if(u==='local')return '<p>Nothing. Ollama runs on this computer.</p>';
+ if(u==='local')return '<p>The paragraphs Delu checks go to Ollama, on this computer.</p>';
  const facts={anthropic:'<p>Billed by Anthropic per token. Anthropic does not train on what you send through the API. Its abuse-monitoring logs are kept for a limited time.</p>',
   openai:'<p>Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.</p>',
   chatgpt:'<p>On personal plans, OpenAI may use what you send to improve its models unless you turn that off in ChatGPT data controls. ChatGPT and API billing are separate.</p>',

@@ -904,6 +904,24 @@ pub async fn probe_local_server(
     api_key: Option<&str>,
     timeout_ms: u64,
 ) -> Result<DiscoveredLocalServer, LlmError> {
+    probe(http, root, hint, api_key, timeout_ms, false).await
+}
+
+/// [`probe_local_server`]. With `own_answer`, a port's app is named only when its own
+/// answer says so: Ollama its native list, LM Studio its REST list. A discovery uses this,
+/// since anything can listen on a well-known port; a saved choice keeps its kind.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one branch per server kind, read side by side"
+)]
+async fn probe(
+    http: &dyn HttpClient,
+    root: &str,
+    hint: LocalServerKind,
+    api_key: Option<&str>,
+    timeout_ms: u64,
+    own_answer: bool,
+) -> Result<DiscoveredLocalServer, LlmError> {
     let look = Until::new(http, timeout_ms);
     let http: &dyn HttpClient = &look;
     let root = root.trim().trim_end_matches('/').to_owned();
@@ -921,6 +939,9 @@ pub async fn probe_local_server(
                 let mut models = tags_infos(&v);
                 enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await;
                 return Ok(found(LocalServerKind::Ollama, models));
+            }
+            if own_answer {
+                return listed(http, &root, LocalServerKind::Custom, timeout_ms).await;
             }
             let v = get_json(http, &format!("{bare}/v1/models"), None, timeout_ms).await?;
             let mut models = data_infos(&v);
@@ -958,6 +979,7 @@ pub async fn probe_local_server(
                 && let Ok(rest) =
                     get_json(http, &format!("{bare}/api/v0/models"), api_key, timeout_ms).await
             {
+                supplemented = rest.get("data").is_some();
                 for extra in data_infos(&rest) {
                     if let Some(m) = models.iter_mut().find(|m| m.id == extra.id) {
                         if m.size_bytes.is_none() {
@@ -968,6 +990,13 @@ pub async fn probe_local_server(
                         }
                     }
                 }
+            }
+            if own_answer && !supplemented {
+                if v.get("data").is_none() {
+                    return Err(LlmError::Unsupported("not a model server".into()));
+                }
+                let kind = signed_by(&v).unwrap_or(LocalServerKind::Custom);
+                return Ok(found(kind, models));
             }
             Ok(found(LocalServerKind::LmStudio, models))
         }
@@ -1103,7 +1132,7 @@ pub async fn discover_local_servers(
         let root = root.trim_end_matches('/');
         match kind {
             LocalServerKind::Ollama | LocalServerKind::LmStudio => {
-                probe_local_server(http, root, *kind, None, timeout_ms).await
+                probe(http, root, *kind, None, timeout_ms, true).await
             }
             _ => listed(&Until::new(http, timeout_ms), root, *kind, timeout_ms).await,
         }

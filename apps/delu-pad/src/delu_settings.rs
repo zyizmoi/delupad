@@ -172,7 +172,10 @@ fn saved_form(found: &delu_llm::DiscoveredLocalServer) -> (LocalKind, String) {
     match found.kind {
         delu_llm::LocalServerKind::Ollama => at(LocalKind::Ollama, delu_llm::OLLAMA_ROOT),
         delu_llm::LocalServerKind::LmStudio => at(LocalKind::LmStudio, delu_llm::LMSTUDIO_ROOT),
-        _ => match known_kind_for_root(root) {
+        // Something else on Ollama's port is never given Ollama's own wire.
+        _ => match known_kind_for_root(root)
+            .filter(|k| *k != LocalKind::Ollama || found.kind != delu_llm::LocalServerKind::Custom)
+        {
             Some(kind) => (kind, String::new()),
             None => (
                 LocalKind::Custom,
@@ -182,9 +185,27 @@ fn saved_form(found: &delu_llm::DiscoveredLocalServer) -> (LocalKind, String) {
     }
 }
 
+/// Whether the person's own choice of server is the one in use.
+fn server_chosen(prefs: &ReaderPrefs) -> bool {
+    prefs.provider == Provider::OnThisComputer
+        && (prefs.local_kind != LocalKind::Custom || !prefs.local_address.trim().is_empty())
+}
+
+/// Whether Delupad may pick this server by itself: an app it recognised by the app's own
+/// answer (see [`delu_llm::discover_local_servers`]). Anything else on a port is listed and
+/// waits for the person's choice: it may be a proxy that sends the text on.
+fn recognised(server: &delu_llm::DiscoveredLocalServer) -> bool {
+    matches!(
+        server.kind,
+        delu_llm::LocalServerKind::Ollama
+            | delu_llm::LocalServerKind::LmStudio
+            | delu_llm::LocalServerKind::LlamaCpp
+    )
+}
+
 /// Which of the servers that answered is the one in use or on show: the saved one; else,
 /// while the person's own choice of server is the one in use, none (it is never swapped
-/// for another behind their back); else the first with a model to offer.
+/// for another behind their back); else the first recognised app with a model to offer.
 fn choose_server(
     servers: &[delu_llm::DiscoveredLocalServer],
     prefs: &ReaderPrefs,
@@ -193,14 +214,13 @@ fn choose_server(
     if let Some(i) = servers.iter().position(|f| saved_form(f) == saved) {
         return Some(i);
     }
-    let chosen_before = prefs.local_kind != LocalKind::Custom || !saved.1.is_empty();
-    if prefs.provider == Provider::OnThisComputer && chosen_before {
+    if server_chosen(prefs) {
         return None;
     }
     servers
         .iter()
-        .position(|f| !f.models.is_empty())
-        .or_else(|| (!servers.is_empty()).then_some(0))
+        .position(|f| recognised(f) && !f.models.is_empty())
+        .or_else(|| servers.iter().position(recognised))
 }
 
 /// Only models that can chat are offered or picked.
@@ -1774,7 +1794,8 @@ pub(crate) fn begin_local_probe_if_due(cx: &mut App) -> Option<u64> {
     }
     let ui = cx.global_mut::<ReaderUi>();
     let due = ui.local_probe == LocalProbe::Idle
-        || ((ui.local_probe == LocalProbe::NotFound || ui.local_found.is_some())
+        || ((matches!(ui.local_probe, LocalProbe::NotFound | LocalProbe::Listed)
+            || ui.local_found.is_some())
             && !ui.local_rechecked);
     if !due {
         return None;
@@ -2350,7 +2371,9 @@ pub(crate) fn status_state(cx: &App, prefs: &ReaderPrefs, in_use: Option<Provide
         if u.saved_custom_refused(prefs) {
             return StatusState::NotRunning;
         }
-        if ui.local_found.is_none() && ui.local_probe == LocalProbe::NotFound {
+        if ui.local_found.is_none()
+            && matches!(ui.local_probe, LocalProbe::NotFound | LocalProbe::Listed)
+        {
             return StatusState::NotRunning;
         }
         let saved = prefs.remembered_model(u).to_owned();
@@ -2695,6 +2718,7 @@ pub(crate) fn local_status_line(
             (line, false)
         }
         (None, LocalProbe::Probing) => ("Looking for Ollama or LM Studio\u{2026}".into(), false),
+        (None, LocalProbe::Listed) => ("Choose which app to use.".into(), false),
         (None, _) => {
             let typed = !prefs.local_address.trim().is_empty();
             let line = match (prefs.local_kind, prefs.local_app) {
@@ -3127,6 +3151,8 @@ pub(crate) enum LocalProbe {
     Probing,
     /// A server answered; `local_found` and `live_local_infos` hold what it said.
     Found,
+    /// Something answered that Delupad does not pick by itself: it waits for a choice.
+    Listed,
     /// Neither well-known port answered.
     NotFound,
 }
@@ -4150,6 +4176,7 @@ fn provider_tile_copy(
             None if probe == LocalProbe::Probing => {
                 "Looking for Ollama or LM Studio\u{2026}".into()
             }
+            None if probe == LocalProbe::Listed => "Choose which app to use".into(),
             None => {
                 let _ = prefs;
                 "Ollama or LM Studio".into()
@@ -4678,7 +4705,7 @@ impl Workspace {
 
     /// The line under the sentence: only what the page does not already
     /// show. Cloud fine is only the "What leaves this device" link;
-    /// local fine, "Stays on this computer"; a missing model gets no
+    /// local fine, which server the paragraphs go to; a missing model gets no
     /// line at all (the model menu says it), only Look again.
     fn reader_status_line(
         &self,
@@ -4831,7 +4858,9 @@ impl Workspace {
                     .child(if custom_remote {
                         row_text(format!("It sends the paragraphs it checks to {sname}."))
                     } else {
-                        row_text("Your writing stays on this computer.")
+                        row_text(format!(
+                            "It sends the paragraphs it checks to {sname}, on this computer."
+                        ))
                     })
                     .child(leaves)
                     .into_any_element()
@@ -5108,19 +5137,20 @@ impl Workspace {
                     lines.push("Nothing is sent. That address was refused.".to_owned());
                 } else {
                     match u.kind_in(prefs) {
-                        Some(delu_ai::ProviderKind::Ollama) => {
-                            lines.push("Nothing. Ollama runs on this computer.".to_owned())
-                        }
-                        Some(delu_ai::ProviderKind::LmStudio) => {
-                            lines.push("Nothing. LM Studio runs on this computer.".to_owned())
-                        }
+                        Some(delu_ai::ProviderKind::Ollama) => lines.push(
+                            "The paragraphs Delu checks go to Ollama, on this computer.".to_owned(),
+                        ),
+                        Some(delu_ai::ProviderKind::LmStudio) => lines.push(
+                            "The paragraphs Delu checks go to LM Studio, on this computer."
+                                .to_owned(),
+                        ),
                         Some(delu_ai::ProviderKind::OpenAiCompatible { .. }) => {
                             lines.push(format!(
                                 "The paragraphs Delu checks go to your own server at {}.",
                                 u.local_address_in(prefs)
                             ))
                         }
-                        _ => lines.push("Nothing leaves this device.".to_owned()),
+                        _ => lines.push("Nothing is sent.".to_owned()),
                     }
                 }
             }
@@ -6057,11 +6087,9 @@ impl Workspace {
                     true,
                 ),
                 Some(KeyCheck::Failed) => (Some("Could not check this key.".into()), false, true),
-                None if p.is_local() => (
-                    Some("Your writing stays on this computer.".into()),
-                    true,
-                    false,
-                ),
+                None if p.is_local() => {
+                    (Some("The app runs on this computer.".into()), true, false)
+                }
                 None if builtin::present(p) && !has_key(secrets, p) => {
                     (Some("Built in.".into()), false, false)
                 }
@@ -7349,6 +7377,7 @@ impl Workspace {
         let servers: Vec<delu_llm::DiscoveredLocalServer> =
             servers.into_iter().map(chat_only).collect();
         let found = choose_server(&servers, &prefs_now).and_then(|i| servers.get(i).cloned());
+        let unpicked = !server_chosen(&prefs_now) && !servers.is_empty();
         let save: (
             Option<delu_llm::DiscoveredLocalServer>,
             Option<String>,
@@ -7400,7 +7429,11 @@ impl Workspace {
                     (kind, model, activate)
                 }
                 None => {
-                    ui.local_probe = LocalProbe::NotFound;
+                    ui.local_probe = if unpicked {
+                        LocalProbe::Listed
+                    } else {
+                        LocalProbe::NotFound
+                    };
                     ui.local_found = None;
                     (None, None, false)
                 }
@@ -7787,7 +7820,7 @@ impl Workspace {
                 .text_size(small)
                 .line_height(px(if t { 19. } else { 18. }))
                 .text_color(ink(Token::Ink2))
-                .child("Stays on this computer"),
+                .child("Runs on this computer"),
         );
         // Try again belongs to the states with nothing to show: still looking is
         // excluded above, and a server with models needs no nudge (opening the model
