@@ -1738,6 +1738,40 @@ fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// Follow-up L3 (item 33): a phone toast's bottom clears the dock, with the
+/// keyboard down and raised, so it never covers Check me, notes or search.
+#[gpui::test]
+fn a_toast_clears_the_phone_dock(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_mobile::set_keyboard(0.);
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| w.show_toast("Saved", cx));
+    draw(cx, &ws, (390., 844.));
+    let toast = cx.debug_bounds("toaster").expect("the toast is drawn");
+    let dock = cx.debug_bounds("bb-notes").expect("the dock is drawn");
+    assert!(
+        toast.bottom() <= dock.origin.y,
+        "keyboard down: the toast clears the dock: {toast:?} vs {dock:?}"
+    );
+    crate::delu_mobile::set_keyboard(320.);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let toast = cx
+        .debug_bounds("toaster")
+        .expect("the toast is still drawn");
+    // With the keyboard up the dock leaves the frame by design (app.rs: out
+    // of the frame that follows the keyboard away); the toast clears the
+    // keyboard and the 48 px the dock would ride at.
+    assert!(
+        toast.bottom() <= px(844. - 320. - 48.),
+        "keyboard up: the toast clears the keyboard: {toast:?}"
+    );
+    crate::delu_mobile::set_keyboard(0.);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Item 45 (round 3): on a phone the quick pages carry the note dock's search
 /// button (bb-search, bottom-left), so Today, Inbox and Pinned are searchable
 /// with the sidebar closed.
@@ -2065,8 +2099,8 @@ fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
     }
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("phone-count-label").is_some(),
-        "the chip still says the note count"
+        cx.debug_bounds("phone-count-label").is_none(),
+        "at zero the chip is the face alone, no number (follow-up B1)"
     );
     assert!(
         cx.debug_bounds("phone-count-notice").is_none(),

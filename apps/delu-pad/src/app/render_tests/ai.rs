@@ -3755,6 +3755,46 @@ fn the_status_popover_names_the_state_and_the_fix(cx: &mut TestAppContext) {
     let (line, act) = pop(&ws, cx);
     assert_eq!(line, "Delu has not read this note yet.");
     assert_eq!(act, Some(StatusAction::CheckMe));
+    // L1 by state, not string: a held suffix must not resurrect "idle" first.
+    ws.update(cx, |w, _| w.reader.held = "on battery");
+    let (line, act) = pop(&ws, cx);
+    assert!(
+        line.starts_with("Delu has not read this note yet") && line.contains("paused on battery"),
+        "the idle sentence carries its suffixes plainly: {line}"
+    );
+    assert_eq!(act, Some(StatusAction::CheckMe));
+    // H1: on a read-only note there is no button, only the reason.
+    ws.update(cx, |w, _| {
+        w.reader.held = "";
+        w.reader.read_only = true;
+    });
+    let (line, act) = pop(&ws, cx);
+    assert_eq!(act, None, "no press can move a read-only note: {line}");
+    assert!(
+        !line.starts_with("idle"),
+        "the reason, not our word: {line}"
+    );
+    // H1: while a read runs the window says so and its button is Stop.
+    ws.update(cx, |w, _| {
+        w.reader.read_only = false;
+        w.reader.window_active = true;
+        w.reader.read_to = None;
+        w.reader.wake_at = None;
+        w.reader.nothing_until = 0;
+        w.reader_stop_run();
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.reading(), "the press started a mock read");
+    });
+    let (line, act) = pop(&ws, cx);
+    assert_eq!(act, Some(StatusAction::Stop), "{line}");
+    assert!(line.to_lowercase().contains("reading"), "{line}");
+    ws.update(cx, |w, _| {
+        w.reader_stop_run();
+    });
+    cx.run_until_parked();
 }
 
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).
@@ -4976,8 +5016,8 @@ fn phone_check_presses_on_touch_down_reads_and_keeps_the_count(cx: &mut TestAppC
         assert!(!w.reader.reading(), "the read is done");
     });
     assert!(
-        cx.debug_bounds("phone-count-label").is_some(),
-        "the count chip still says the count, not a word"
+        cx.debug_bounds("phone-count-label").is_none(),
+        "the count chip is the face alone at zero, not a word and no number (follow-up B1)"
     );
     assert!(
         cx.debug_bounds("phone-count-notice").is_none(),
@@ -5014,6 +5054,10 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
             "notes are the end of the check, not a phrase"
         );
     });
+    assert!(
+        cx.debug_bounds("phone-count-label").is_some(),
+        "above zero the chip says the comment count again (follow-up B1)"
+    );
 }
 
 /// A finger that slides off Check me is not a tap: the pill comes back up and no read starts.
