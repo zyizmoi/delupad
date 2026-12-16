@@ -10544,3 +10544,71 @@ fn the_bar_says_reading_only_while_a_retry_can_run(cx: &mut TestAppContext) {
         }
     }
 }
+
+const GONE_PICK: &str =
+    "mock-gone is no longer offered by Anthropic. Choose a model in Settings \u{203a} Delu AI.";
+
+/// Anthropic connected and confirmed, its answered list without the saved model.
+#[cfg(not(target_family = "wasm"))]
+fn lose_the_saved_model(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ready_remote(ws, cx);
+    ws.update(cx, |w, cx| {
+        crate::delu_settings::seed_test_live_models(
+            cx,
+            crate::delu_settings::Provider::Anthropic,
+            &["claude-haiku-5-5"],
+        );
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.model = "mock-gone".into();
+            },
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    draw(cx, ws, (1360., 900.));
+}
+
+/// A connected cloud provider that no longer offers the saved model: the status line, its
+/// sentence, the popover and the bar's tip name the model; "Connect an AI" is for no AI at all.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_saved_model_the_provider_lacks_is_named_not_connect_an_ai(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    lose_the_saved_model(&ws, cx);
+    let said = ws.read_with(cx, |w, cx| {
+        let id = ws.entity_id();
+        [
+            w.reader.status_text(cx, id),
+            w.reader.sentence(cx, id).map(|s| s.0).unwrap_or_default(),
+            w.reader.status_popover(cx, id).0,
+            w.reader.bar_status(cx, id).tip,
+        ]
+    });
+    assert_eq!(said, [GONE_PICK; 4].map(String::from));
+}
+
+/// Beside comments the line's "paused" words name it too, not "until an AI is connected".
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn beside_comments_a_missing_saved_model_is_named(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always loves this idea and nobody disagrees with it at all.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    super::a_card(&ws, cx);
+    // the read that left it finishes
+    for _ in 0..40 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+    }
+    lose_the_saved_model(&ws, cx);
+    let status = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
+    assert!(status.contains("1 comment"), "{status:?}");
+    assert!(status.ends_with(GONE_PICK), "{status:?}");
+    assert!(!status.contains("an AI is connected"), "{status:?}");
+}

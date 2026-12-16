@@ -1331,6 +1331,19 @@ impl DeluReader {
         self.held == Hold::NoProvider || self.refusal.is_some()
     }
 
+    /// The refusal naming a saved model the connected provider no longer has.
+    fn missing_model(&self) -> Option<&str> {
+        self.refusal
+            .as_deref()
+            .filter(|why| crate::delu_settings::names_missing_model(why))
+    }
+
+    /// What to say where no AI can be asked: the missing saved model, named, else how to
+    /// connect one.
+    fn connect_line(&self) -> &str {
+        self.missing_model().unwrap_or(say::CONNECT)
+    }
+
     /// A failed read is tried again by itself only while nothing holds the reader and this
     /// note still has a paragraph waiting; the wake time alone is shared by every note.
     fn retry_owed(&self) -> bool {
@@ -1427,7 +1440,7 @@ impl DeluReader {
             && self.no_ai()
             && self.comment_count() == 0
         {
-            return say::CONNECT.into();
+            return self.connect_line().into();
         }
         match kind {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
@@ -1544,8 +1557,8 @@ impl DeluReader {
     /// Why an automatic read is paused right now, in the words the bar shows ("paused on
     /// battery"); the consent hold has its own line above, and a lost window nobody sees.
     /// Without this the bar says "idle" while Enter and ⌘S do nothing.
-    fn held_suffix(&self) -> Option<&'static str> {
-        held_phrase(self.held)
+    fn held_suffix(&self) -> Option<&str> {
+        self.missing_model().or_else(|| held_phrase(self.held))
     }
 
     /// The bar's short state (see [`BarStatus`]): the word beside the count,
@@ -1560,7 +1573,7 @@ impl DeluReader {
             now,
             self.wake_at,
             self.troubled(),
-            self.no_ai(),
+            self.no_ai().then(|| self.connect_line()),
         )
     }
 
@@ -1585,7 +1598,7 @@ impl DeluReader {
         let no_ai = self.no_ai();
         // No AI connected: the one sentence that helps, with its way there.
         if no_ai && matches!(kind, CoreKind::Waiting | CoreKind::Idle) {
-            return Some((say::CONNECT.into(), Some(SentenceAction::SetUp)));
+            return Some((self.connect_line().into(), Some(SentenceAction::SetUp)));
         }
         let bare = Self::bar_of(
             kind.clone(),
@@ -1593,7 +1606,7 @@ impl DeluReader {
             now,
             self.wake_at,
             self.troubled(),
-            no_ai,
+            no_ai.then(|| self.connect_line()),
         );
         if bare.tip.is_empty() {
             return None;
@@ -1628,7 +1641,8 @@ impl DeluReader {
         now: u64,
         wake: Option<u64>,
         worried: bool,
-        no_ai: bool,
+        // Said where no AI can be asked; `None` with one.
+        no_ai: Option<&str>,
     ) -> BarStatus {
         match kind {
             CoreKind::ReadOnly => BarStatus {
@@ -1677,15 +1691,17 @@ impl DeluReader {
             },
             // No AI connected: the bar says only "Delu"; the sentence that
             // helps is the tooltip's.
-            CoreKind::Waiting if no_ai => BarStatus {
-                word: String::new(),
-                tip: say::CONNECT.into(),
-                worried: false,
-            },
-            CoreKind::Waiting => BarStatus {
-                word: "will read".into(),
-                tip: say::will_read(now, wake),
-                worried: false,
+            CoreKind::Waiting => match no_ai {
+                Some(line) => BarStatus {
+                    word: String::new(),
+                    tip: line.into(),
+                    worried: false,
+                },
+                None => BarStatus {
+                    word: "will read".into(),
+                    tip: say::will_read(now, wake),
+                    worried: false,
+                },
             },
             CoreKind::Nothing => BarStatus {
                 word: "nothing new".into(),
@@ -1722,7 +1738,10 @@ impl DeluReader {
             return (say::PERMISSION.into(), Some(StatusAction::ReviewConsent));
         }
         if self.no_ai() {
-            return (say::CONNECT.into(), Some(StatusAction::OpenAiSettings));
+            return (
+                self.connect_line().into(),
+                Some(StatusAction::OpenAiSettings),
+            );
         }
         match kind {
             // Stop only where a press can stop something.
@@ -1948,7 +1967,7 @@ mod tests {
         ];
         for kind in kinds {
             let what = format!("{kind:?}");
-            let bare = DeluReader::bar_of(kind, Some(&stopped), 0, Some(60_000), false, false);
+            let bare = DeluReader::bar_of(kind, Some(&stopped), 0, Some(60_000), false, None);
             assert!(
                 bare.word.is_empty() || !bare.tip.is_empty(),
                 "the word {:?} ({what}) has no sentence to open",
