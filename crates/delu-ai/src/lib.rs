@@ -87,8 +87,8 @@ pub use opencode::{
 pub use postprocess::DropCounts;
 pub use postprocess::DropReason;
 pub use postprocess::{
-    ProcessError, ValidatedAnnotation, extract_json, process_response, try_process_response,
-    try_process_response_counted,
+    ProcessError, ValidatedAnnotation, extract_json, extract_json_local, process_response,
+    strip_think_spans, try_process_response, try_process_response_counted,
 };
 pub use prompt::{
     BlockText, EarlierBlock, PromptInput, build_prompt, escape_untrusted, system_prompt,

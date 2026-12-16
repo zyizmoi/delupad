@@ -148,6 +148,62 @@ pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
     }
 }
 
+/// Cuts thinking spans a local model left inside its reply text, before
+/// any JSON is read out of it. Three shapes templates emit: a closed
+/// `<think>…</think>` span (braces inside it must not confuse the
+/// extraction), an unclosed `<think>` (everything after it is still
+/// thinking), and a lone `</think>` with no opening tag (the preamble
+/// before it is thinking). Only spans that start before the JSON does
+/// are cut: a `"<think>"` quoted inside a JSON string, and a reply that
+/// is pure JSON to begin with, are left untouched.
+#[must_use]
+pub fn strip_think_spans(raw: &str) -> String {
+    let mut text = raw.to_owned();
+    if text.trim_start().starts_with(['{', '[']) {
+        return text;
+    }
+    for _ in 0..16 {
+        let json_start = text.find(['{', '[']).unwrap_or(text.len());
+        match text.find("<think") {
+            Some(open) => {
+                if open > json_start {
+                    break;
+                }
+                let Some(gt) = text[open..].find('>') else {
+                    break;
+                };
+                let after_open = open + gt + 1;
+                match text[after_open..].find("</think>") {
+                    Some(rel) => {
+                        let end = after_open + rel + "</think>".len();
+                        text.drain(open..end);
+                    }
+                    None => {
+                        text.truncate(open);
+                        break;
+                    }
+                }
+            }
+            None => match text.find("</think>") {
+                Some(close) if close <= json_start => {
+                    text.drain(..close + "</think>".len());
+                }
+                _ => break,
+            },
+        }
+    }
+    text
+}
+
+/// [`extract_json`] for a local model's reply: thinking spans left in
+/// the text are cut first (see [`strip_think_spans`]).
+///
+/// # Errors
+/// As [`extract_json`].
+pub fn extract_json_local(raw: &str) -> Result<Value, ProcessError> {
+    extract_json(&strip_think_spans(raw))
+}
+
 /// Model text as the margin stores it: whitespace and controls or `<` `>` dropped (so it cannot
 /// forge prompt tags or markup), URL schemes dropped (so no renderer can linkify it), cut to
 /// `max_words` words.
@@ -882,6 +938,15 @@ pub fn try_process_response_counted(
             vec![(DropReason::Unreadable.as_str(), 1)],
         );
     }
+    // A local model's thinking text is cut before reading (F5); cloud
+    // replies read exactly as they did.
+    let stripped;
+    let response_json = if plan.local_limit {
+        stripped = strip_think_spans(response_json);
+        &stripped
+    } else {
+        response_json
+    };
     // A reply cut off at the output limit loses the whole answer to the
     // JSON extractor; the items that arrived whole before the cut are
     // salvaged instead, and only an answer with none whole is unreadable.
@@ -1740,6 +1805,35 @@ mod tests {
                 content.len()
             );
         }
+    }
+
+    /// Thinking spans come out before the JSON is read (closed, unclosed,
+    /// lone closing tag); a quoted tag inside a JSON string and a pure
+    /// JSON reply are untouched.
+    #[test]
+    fn think_spans_are_cut_before_the_json_is_read() {
+        let closed = "<think>consider {a} and {b}</think>{\"annotations\":[]}";
+        assert_eq!(strip_think_spans(closed), "{\"annotations\":[]}");
+        let v = extract_json_local(closed).expect("reply object");
+        assert_eq!(v["annotations"], serde_json::json!([]));
+
+        let unclosed = "{\"x\":1}<think>still thinking {oops";
+        // Pure-JSON start: nothing is cut, the object reads whole.
+        assert_eq!(strip_think_spans(unclosed), unclosed);
+
+        let unclosed_after_prose = "trying <think>weighing {a} and {b}";
+        assert_eq!(strip_think_spans(unclosed_after_prose), "trying ");
+
+        let lone_close = "weighing it over</think>{\"annotations\":[]}";
+        assert_eq!(strip_think_spans(lone_close), "{\"annotations\":[]}");
+
+        let quoted = "{\"body\":\"a <think> in a string and {braces}\"}";
+        assert_eq!(strip_think_spans(quoted), quoted);
+        let v = extract_json_local(quoted).expect("string content intact");
+        assert_eq!(v["body"], "a <think> in a string and {braces}");
+
+        let multi = "<think>one {x}</think>mid<think>two</think>{\"a\":1}";
+        assert_eq!(strip_think_spans(multi), "mid{\"a\":1}");
     }
 
     /// Legitimate local text survives the rubbish cut intact (braces in
