@@ -954,7 +954,6 @@ fn a_narrow_bar_shows_links_whole_or_not_at_all(cx: &mut TestAppContext) {
             "Links shows its word, not a bare glyph: {chip:?}"
         );
     }
-    assert!(cx.debug_bounds("tb-conn-count").is_none(), "no count shape");
 }
 
 /// The margin has no schedule row at any width (Option A: the schedule's home is Settings

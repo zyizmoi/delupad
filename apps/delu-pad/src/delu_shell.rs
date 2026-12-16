@@ -2363,18 +2363,22 @@ impl Workspace {
         let (toggle_dx, group_dx) = crate::shell::chrome::bar_move(true);
         // what room the bar has beside the title: the left side as it is laid out below, the
         // right-hand controls (More, Check me with its key cap, the mic) and the gap
-        let arrows_on = !self.focus_mode.on();
+        let mut arrows_on = !self.focus_mode.on();
         // the measured left side: the shared cluster (toggle, pair) and the gap before the title
-        let left = f32::from(crate::shell::chrome::lead())
+        let mut left = f32::from(crate::shell::chrome::lead())
             + crate::shell::chrome::leading_w(show_toggle, arrows_on)
             + f32::from(crate::shell::chrome::gap());
         // What the right side keeps in any case, and what goes as the room shortens, in the
         // design's order (design/navigation/desktop-medium.png): the mic's word, then Links,
         // then the folder and the status words; the title keeps its minimum. Phones keep all.
         let compact = env.layout == crate::delu_mobile::Layout::Compact;
-        // Links shows on every bar but the phone's (its own top bar carries the same button);
-        // a narrow bar drops it whole rather than shrinking it to a glyph or a count.
-        let has_links = self.gx_chip(cx).filter(|_| !compact).is_some();
+        // Links shows on every bar but the phone's (its own top bar carries the same button).
+        // At 700 and up it is whole (glyph, word, count) or the glyph alone, never gone
+        // and never cut off (QA50, QA56): the glyph is a fixed cost, the word and count
+        // are the upgrade the plan asks for.
+        let chip_counts = self.gx_chip(cx).filter(|_| !compact);
+        let has_links = chip_counts.is_some();
+        let links_count = chip_counts.map(|(all, _, _)| all).unwrap_or(0);
         let gap = if touch { 6. } else { 10. };
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
         // two-pane touch bar shows, 113 on the desktop (the frames' 112).
@@ -2531,7 +2535,8 @@ impl Workspace {
         } else {
             (room, words_extra)
         };
-        // The Links button measured: padding, the graph glyph, the gap and the word.
+        // The Links button measured: padding, the graph glyph, the gaps, the word,
+        // and the count beside it when there is one.
         let links_w = if has_links {
             bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.
         } else {
@@ -2675,12 +2680,30 @@ impl Workspace {
         };
         let links_el = (has_links && (plan.links || plan.links_icon)).then(|| {
             let on = self.gx.note_connections;
-            div()
+            let icon_only = !plan.links;
+            // One name in both forms, the count included: the tooltip and
+            // the screen-reader label never change with the fold.
+            let name: SharedString = match links_count {
+                0 => "Links, no links".into(),
+                1 => "Links, 1 link".into(),
+                n => format!("Links, {n} links").into(),
+            };
+            let el = div()
                 .id("tb-conn")
                 .debug_selector(|| "tb-conn".into())
+                .role(Role::Button)
+                .aria_label(name.clone())
+                .tip(&name, None)
                 .no_drag()
                 .relative()
-                .h(px(if touch { bh } else { 26. }))
+                .h(px(if icon_only {
+                    if touch { bh } else { 28. }
+                } else if touch {
+                    bh
+                } else {
+                    26.
+                }))
+                .when(icon_only, |d| d.min_w(px(28.)).min_h(px(28.)))
                 .pl(px(8.))
                 .pr(px(9.))
                 .flex()
@@ -2701,6 +2724,11 @@ impl Workspace {
                     div()
                         .debug_selector(|| "tb-conn-label".into())
                         .child("Links")
+                }))
+                .children((plan.links && links_count > 0).then(|| {
+                    div()
+                        .debug_selector(|| "tb-conn-count".into())
+                        .child(links_count.to_string())
                 }))
                 .when(self.gx_live_dot(), |d| {
                     // Slice D: the silent signal — a 6 px ink dot, no badge. Item 14:

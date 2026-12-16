@@ -174,6 +174,19 @@ fn note_page_offscreen() {
         .expect("the edited label");
     cx.run_until_parked();
 
+    // `NPE_SIDEBAR`: pin the library beside the page (the tablet widths).
+    if std::env::var_os("NPE_SIDEBAR").is_some() {
+        handle
+            .update(&mut cx, |workspace, _, cx| {
+                workspace.sidebar_open = true;
+                workspace.sidebar_progress = crate::design::motion::Progress::new(true);
+                workspace.sidebar_anim_target = true;
+                cx.notify();
+            })
+            .expect("the sidebar opens");
+        cx.run_until_parked();
+    }
+
     // `NPE_PAGE` (`settings`/`gs4`/`gs1`): open that page instead of the
     // note, for surface pictures (the no-local switch-off shots).
     if let Ok(page) = std::env::var("NPE_PAGE") {
