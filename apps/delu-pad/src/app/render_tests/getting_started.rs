@@ -3939,6 +3939,37 @@ fn step5_local_found_with_model_becomes_active(cx: &mut TestAppContext) {
     crate::settings::load();
     let p = crate::settings::prefs().reader;
     assert_eq!(
+        p.provider,
+        Provider::OnThisComputer,
+        "still active after restart"
+    );
+    assert_eq!(p.model, "fake-model-0:latest", "shown model after restart");
+    crate::design::motion::set_test_level(None);
+}
+
+/// Anthropic is connected and in use: looking at On this computer while the
+/// server is found does not switch away from it; clicking the found row (a
+/// deliberate choice) does.
+#[gpui::test]
+fn settings_local_found_while_anthropic_in_use_keeps_anthropic(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalProbe, Provider};
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, false, 0);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-in-use");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.provider = Provider::Anthropic, cx);
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1440., 1400.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 1400.));
+    draw(cx, &ws, (1440., 1400.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 1));
+    assert_eq!(
         crate::settings::prefs().reader.provider,
         Provider::Anthropic,
         "looking at the found row did not switch away from Anthropic"
