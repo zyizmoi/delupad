@@ -25,11 +25,11 @@ pub(crate) fn agree_on(p: &Preferences) -> bool {
     p.reader.tensions_row && (p.reader.kinds[TENSION_KIND] || p.graph.ai_relations_on())
 }
 
-/// A press on the agree row. Off mutes both halves and keeps their own switches; on brings
-/// back what the person had, or both when both single switches are off.
+/// A press on the agree row. Off mutes both halves and keeps their own switches; on turns
+/// both on.
 pub(crate) fn set_agree(p: &mut Preferences, on: bool) {
     p.reader.tensions_row = on;
-    if on && !p.reader.kinds[TENSION_KIND] && !p.graph.ai_relations_on() {
+    if on {
         p.reader.kinds[TENSION_KIND] = true;
         p.graph.set_ai_relations(true);
     }
@@ -399,8 +399,8 @@ mod tests {
         set_agree(&mut p, false);
         assert!(!agree_on(&p) && !comparing_on(&p));
         set_agree(&mut p, true);
-        assert!(agree_on(&p) && comparing_on(&p));
-        assert!(!p.reader.kinds[TENSION_KIND], "the saved kind stays off");
+        assert!(comparing_on(&p));
+        assert!(p.reader.kinds[TENSION_KIND], "off and on turns both on");
     }
 
     #[test]
@@ -409,8 +409,9 @@ mod tests {
         p.graph.set_ai_relations(false);
         assert!(agree_on(&p) && !comparing_on(&p));
         set_agree(&mut p, false);
+        assert!(!p.graph.ai_relations_on(), "off keeps the switch as it was");
         set_agree(&mut p, true);
-        assert!(!comparing_on(&p), "the saved compare switch stays off");
+        assert!(comparing_on(&p), "off and on turns both on");
     }
 
     /// Every saved choice an earlier build could hold, written as that build wrote it
@@ -499,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn both_single_switches_off_show_off_and_a_press_brings_both() {
+    fn both_single_switches_off_show_off_and_a_press_brings_both_back() {
         let mut p = Preferences::default();
         p.reader.kinds[TENSION_KIND] = false;
         p.graph.set_ai_relations(false);

@@ -454,6 +454,29 @@ fn more_has_the_single_switches(cx: &mut TestAppContext) {
     assert_eq!(crate::settings::prefs().reader.kinds[4], kind);
 }
 
+/// H4: comparing off under More leaves the row on, and it says what still happens. Off and on
+/// again by the person turns both on.
+#[gpui::test]
+fn comparing_switched_off_says_the_paragraph_is_still_checked(cx: &mut TestAppContext) {
+    const READING: &str =
+        "Delu checks the paragraph you write. Comparing notes is switched off in More.";
+    let _device = Device::new(true, true, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.set_ai_relations(false), cx)
+    });
+    show(&ws, cx, WIDE);
+    all(cx, &["reader-agree", READING]);
+    none(cx, &[AGREE]);
+    press(&ws, cx, "reader-agree");
+    press(&ws, cx, "reader-agree");
+    all(cx, &[AGREE]);
+    none(cx, &[READING]);
+    let p = crate::settings::prefs();
+    assert!(p.graph.ai_relations_on() && p.reader.kinds[4]);
+}
+
 /// Every state fits a phone: nothing sideways, the picture on top and the sentence across.
 #[gpui::test]
 fn the_rows_fit_a_phone(cx: &mut TestAppContext) {

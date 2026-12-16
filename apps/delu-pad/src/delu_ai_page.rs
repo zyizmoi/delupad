@@ -22,6 +22,9 @@ const SIMILAR_TITLE: &str = "Find similar notes";
 const AGREE_TITLE: &str = "Spot where notes agree or disagree";
 const SIMILAR_DOES: &str = "Finds notes on the same subject, on this device without AI.";
 const AGREE_DOES: &str = "Delu compares similar notes and says whether they agree.";
+/// The row on while comparing is off under More: what still runs, and where the rest is.
+const READING_ONLY: &str =
+    "Delu checks the paragraph you write. Comparing notes is switched off in More.";
 const NEEDS_SIMILAR: &str = "Turn on Find similar notes first.";
 const NEEDS_AGREE: &str = "Turn on Spot where notes agree or disagree first.";
 const NEEDS_AI: &str = "Needs an AI.";
@@ -578,7 +581,9 @@ impl Workspace {
         shape: &PageShape,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let both = matches!(row, AgreeRow::NoAi | AgreeRow::Set { on: true });
+        let reading_only = row == (AgreeRow::Set { on: true })
+            && !crate::settings::prefs().graph.ai_relations_on();
+        let both = !reading_only && matches!(row, AgreeRow::NoAi | AgreeRow::Set { on: true });
         let picture = tile("reader-pic-agree")
             .child(prose().child("\u{201c}Talent is a rumour.\u{201d}"))
             .when(both, |d| {
@@ -603,6 +608,9 @@ impl Workspace {
                 set_up("reader-agree-setup", shape, cx),
             ),
             AgreeRow::NeedsSimilar { on } => (NEEDS_SIMILAR.to_owned(), switch(on, true, cx)),
+            AgreeRow::Set { on } if reading_only => {
+                (READING_ONLY.to_owned(), switch(on, false, cx))
+            }
             AgreeRow::Set { on } => (format!("{AGREE_DOES} Uses your AI."), switch(on, false, cx)),
         };
         do_row(
