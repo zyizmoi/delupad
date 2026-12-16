@@ -1383,8 +1383,17 @@ impl Workspace {
             return;
         };
         let kept = delu_ai::retained_stops(&stops, super::clock::now_ms());
-        if crate::settings::prefs().reader.stops == kept {
+        let prefs = crate::settings::prefs().reader;
+        if prefs.stops == kept {
             return;
+        }
+        // A model just found withdrawn: the list read before that no longer
+        // answers for it (it would end the stop at once). Only a list read
+        // from now on can say the model is offered again.
+        for s in &kept {
+            if s.reason == delu_ai::StopReason::ModelGone && !prefs.stops.contains(s) {
+                crate::delu_settings::forget_listed_model(cx, &prefs, s);
+            }
         }
         self.set_pref(|p| p.reader.stops = kept, cx);
     }

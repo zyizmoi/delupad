@@ -698,6 +698,14 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
         });
     }
     draw(cx, &ws, (1360., 900.));
+    // The list read before the withdrawal still names the model: it must not end the stop.
+    ws.update(cx, |_, cx| {
+        crate::delu_settings::seed_test_live_models(
+            cx,
+            crate::delu_settings::Provider::Anthropic,
+            &["mock-gone"],
+        )
+    });
     let calls = check_me_and_wait(&ws, cx, &mock);
     assert_eq!(calls, 1, "the press went out once");
     let (word, tip, status, action) = ws.read_with(cx, |w, cx| {

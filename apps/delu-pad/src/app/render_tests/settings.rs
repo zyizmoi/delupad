@@ -1038,6 +1038,77 @@ fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppCo
     );
 }
 
+/// A model its provider withdrew says so on the row in use and in the model menu, which opens at
+/// the models that are offered; a model offered again loses the mark.
+#[gpui::test]
+fn a_withdrawn_model_is_marked_on_the_row_and_in_the_menu(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    super::ready_remote(&ws, cx);
+    // the first recommended model, so unmarked it would head the menu
+    let model = "claude-haiku-5-5";
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.set_model_for(Provider::Anthropic, model);
+                p.reader.stops = vec![delu_ai::Stop::new(
+                    delu_ai::ProviderKind::Anthropic,
+                    model.to_owned(),
+                    String::new(),
+                    delu_ai::StopReason::ModelGone,
+                    u64::MAX,
+                    crate::delu_reader::clock::now_ms(),
+                )];
+            },
+            cx,
+        );
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        cx.debug_bounds("Connected \u{b7} Claude Haiku 5.5 \u{b7} No longer offered")
+            .is_some(),
+        "the row in use says so"
+    );
+    assert!(
+        cx.debug_bounds("Claude Haiku 5.5 \u{b7} No longer offered")
+            .is_some(),
+        "and the model face"
+    );
+    let face = cx.debug_bounds("reader-model-face").expect("the face");
+    cx.simulate_click(face.center(), gpui::Modifiers::none());
+    // frames without a resize: a resize closes the menu
+    let frames = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..3 {
+            ws.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+    };
+    frames(cx);
+    let menu = cx.debug_bounds("reader-model-menu").expect("the menu");
+    let mark = cx
+        .debug_bounds("menu-desc-No longer offered")
+        .expect("the row in the menu says so");
+    assert!(
+        menu.bottom() - mark.bottom() < gpui::px(24.),
+        "it sits after the offered models: {mark:?} in {menu:?}"
+    );
+    ws.update(cx, |_, cx| {
+        crate::delu_settings::seed_test_live_models(cx, Provider::Anthropic, &[model])
+    });
+    frames(cx);
+    assert!(
+        cx.debug_bounds("menu-desc-No longer offered").is_none()
+            && cx
+                .debug_bounds("Claude Haiku 5.5 \u{b7} No longer offered")
+                .is_none(),
+        "offered again, unmarked"
+    );
+}
+
 /// The shared key check's answer shows once in the key field: Works has no
 /// retry, a refusal does, and neither appears on the provider row.
 #[gpui::test]
