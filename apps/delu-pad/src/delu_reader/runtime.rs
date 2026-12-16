@@ -369,10 +369,10 @@ mod tests {
         );
         assert!(FALLBACK.cost(&usage).0 > 0);
         // A `-free` suffix alone earns nothing: only a catalogue-listed free
-        // model is $0, and a paid provider's `x-free` id counts at the fallback.
+        // model is $0, and an unlisted `x-free` id counts at the fallback.
         assert_eq!(logged_cost("subq-savant-1.4-free", &usage, false), 0);
         assert_eq!(
-            logged_cost("muse-ember-1.1-free", &usage, false),
+            logged_cost("some-new-model-free", &usage, false),
             FALLBACK.cost(&usage).0
         );
         assert!(logged_cost("deepseek-v4.1-flash", &usage, false) > 0);
