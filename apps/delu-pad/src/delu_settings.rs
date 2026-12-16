@@ -5992,6 +5992,19 @@ impl Workspace {
         } else {
             prefs.model_in(&list).to_owned()
         };
+        // A saved local pick the server no longer lists stays the pick,
+        // shown as not found (and named so in the menu).
+        let saved_missing = provider == Provider::OnThisComputer
+            && missing_saved_model(&prefs.model, live_models_for(cx, provider).as_deref())
+                .is_some();
+        let current = if saved_missing {
+            prefs.model.clone()
+        } else {
+            current
+        };
+        // A menu shown for a provider only being looked at never changes
+        // what is active or its model.
+        let menu_live = provider == effective_provider(prefs);
         let bounds = cx.global::<ReaderUi>().model_bounds.clone();
         let record = bounds.clone();
         let face_text =
@@ -6112,6 +6125,20 @@ impl Workspace {
                         } else {
                             shown
                         }),
+                );
+            }
+            if saved_missing {
+                menu = menu.child(
+                    MenuItem::new(SharedString::from(format!(
+                        "reader-model-{}",
+                        current.clone()
+                    )))
+                    .label(format!(
+                        "{} \u{b7} not found",
+                        Provider::model_label(&current)
+                    ))
+                    .checked(true)
+                    .disabled(true),
                 );
             }
             if provider == Provider::OpenCode {
@@ -7674,6 +7701,59 @@ mod tests {
 
     /// The probe never overwrites a saved pick; it saves the shown default
     /// only into an empty pick while the local row is active.
+    #[test]
+    fn probe_model_save_never_overwrites_a_saved_pick() {
+        let ids = vec!["qwen3:4b".to_owned(), "gemma3:4b".to_owned()];
+        assert_eq!(probe_model_save("qwen3:4b", &ids, true), None);
+        assert_eq!(
+            probe_model_save("phi3:mini", &ids, true),
+            None,
+            "missing pick kept"
+        );
+        assert_eq!(
+            probe_model_save("", &ids, true),
+            Some("qwen3:4b".to_owned())
+        );
+        assert_eq!(
+            probe_model_save("", &ids, false),
+            None,
+            "only under the active row"
+        );
+        assert_eq!(
+            probe_model_save("", &[], true),
+            None,
+            "an empty answer changes nothing"
+        );
+    }
+
+    /// A saved pick missing from the answered list refuses by name; an
+    /// unanswered or empty list changes nothing.
+    #[test]
+    fn missing_saved_model_names_the_pick() {
+        let live = vec!["qwen3:4b".to_owned()];
+        assert_eq!(
+            missing_saved_model("gemma3:4b", Some(&live)).as_deref(),
+            Some(
+                "gemma3:4b isn't on this computer any more. Choose a model in Settings \u{203a} Delu AI."
+            )
+        );
+        assert_eq!(missing_saved_model("qwen3:4b", Some(&live)), None);
+        assert_eq!(missing_saved_model("", Some(&live)), None);
+        assert_eq!(missing_saved_model("gemma3:4b", None), None);
+        assert_eq!(missing_saved_model("gemma3:4b", Some(&[])), None);
+        // The choice function itself falls back to the list's first when the
+        // pick is not in it; the sync layer refuses by name instead (above),
+        // so the saved pick is what the person is told about.
+        assert_eq!(
+            choice_model(Provider::OnThisComputer, "gemma3:4b", &live, false),
+            "qwen3:4b"
+        );
+        assert_eq!(
+            choice_model(Provider::OnThisComputer, "", &live, false),
+            "qwen3:4b"
+        );
+    }
+
     #[test]
     fn opencode_go_lists_readable_models_and_a_pick_persists() {
         let p = Provider::OpenCodeGo;

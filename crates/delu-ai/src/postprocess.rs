@@ -1802,7 +1802,7 @@ mod tests {
         );
         assert_eq!(
             out[0].question_for_author,
-            "What evidence shows benefits outweigh risks?"
+            "what evidence shows benefits outweigh risks"
         );
 
         // A different question in the body is kept beside the line.
@@ -1814,6 +1814,17 @@ mod tests {
         assert!(
             out[0].body.contains("specific evidence"),
             "a different question is kept: {}",
+            out[0].body
+        );
+
+        let mut c = ann("b1", "Everyone always", "question", "minor", "high");
+        c["body"] = json!("The claim is broad. What specific evidence shows it?");
+        c["question_for_author"] = json!("What evidence shows it?");
+        let out = run(&p, vec![c], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.contains("The claim is broad."),
+            "prose kept: {}",
             out[0].body
         );
     }
