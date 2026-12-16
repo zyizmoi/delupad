@@ -292,6 +292,23 @@ fn locate_in_reviewed<'a>(
         .iter()
         .filter_map(|pb| in_block(ctx, pb, quote));
     let Some(first) = hits.next() else {
+        // Local models only: the quote is nearly right and the block id is
+        // wrong (or the quote is not in the named block). Look in the other
+        // blocks sent in this request by the looser rules; exactly one
+        // match may anchor, on the note's own text as always.
+        if ctx.plan.local_limit {
+            let mut loose = ctx.plan.blocks.iter().filter_map(|pb| {
+                let nb = ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id)?;
+                let r = crate::text::find_quote_insensitive(&nb.text, quote)
+                    .or_else(|| crate::text::find_quote_fuzzy(&nb.text, quote))?;
+                Some((pb, nb.text.as_str(), r))
+            });
+            if let Some(only) = loose.next()
+                && loose.next().is_none()
+            {
+                return Ok(only);
+            }
+        }
         return Err(if named.is_none() {
             DropReason::ParagraphNotFound
         } else {
@@ -515,39 +532,25 @@ fn card_title_and_question(
     Ok((title, question))
 }
 
-fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, DropReason> {
-    let id = named_block_id(item).ok_or(DropReason::MissingField)?;
-    let quote_owned = field_str(item, &["quote"]).ok_or(DropReason::MissingField)?;
-    let quote_raw: &str = &quote_owned;
-    if quote_raw.trim().is_empty() {
-        return Err(DropReason::MissingField);
+/// Whether the text is exactly one question: ends with a question mark and
+/// has no sentence end before it.
+fn is_single_question(s: &str) -> bool {
+    let t = s.trim();
+    if !t.ends_with(['?', '\u{ff1f}']) {
+        return false;
     }
-    // Forgiving in form: an overlong quote is shortened to a word boundary
-    // inside the cap (still verbatim), never dropped for its length alone.
-    let shortened;
-    let quote_raw: &str = if quote_raw.trim().chars().count() > MAX_QUOTE_CHARS {
-        shortened = shorten_quote(quote_raw).ok_or(DropReason::Cap)?;
-        &shortened
-    } else {
-        quote_raw
-    };
-    // The named block first; if the id is misspelled or the quote sits in
-    // another reviewed paragraph, a unique match anywhere in the reviewed
-    // text lands the card on the paragraph it is actually in.
-    let (plan_block, text, (a, z)) = locate_in_reviewed(ctx, &id, quote_raw)?;
-    let range = ByteRange::new(a, z).ok_or(DropReason::QuoteNotFound)?;
-    let quote = range
-        .slice(text)
-        .ok_or(DropReason::QuoteNotFound)?
-        .to_owned();
-    if !ctx.plan.allowed.is_empty()
-        && !ctx.plan.allowed.iter().any(|(id, span)| {
-            id == &plan_block.block_id && range.start() < span.end && span.start < range.end()
-        })
-    {
-        return Err(DropReason::QuoteNotFound);
-    }
+    let inner = &t[..t.len() - t.chars().last().map_or(0, char::len_utf8)];
+    !inner
+        .chars()
+        .any(|c| matches!(c, '.' | '?' | '!' | '。' | '！' | '？'))
+}
 
+/// An item's kind (after the local tier gate, the fallacy downgrade and
+/// the plan's own kind list and mutes), its cleaned body and question.
+fn item_kind_body_question(
+    item: &Value,
+    ctx: &Ctx<'_>,
+) -> Result<(Kind, String, String, Option<FallacyName>), DropReason> {
     let note_text = field_str(item, &["note", "text"]);
     let asked = str_field(item, "question_for_author").is_some_and(has_words);
     let question_text = field_str(item, &["question_for_author"]).or_else(|| note_text.clone());
@@ -584,6 +587,43 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
     if ctx.feedback.is_muted(&ctx.plan.note_id, kind, ctx.now) {
         return Err(DropReason::Muted);
     }
+    Ok((kind, body, question, fallacy_name))
+}
+
+fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, DropReason> {
+    let id = named_block_id(item).ok_or(DropReason::MissingField)?;
+    let quote_owned = field_str(item, &["quote"]).ok_or(DropReason::MissingField)?;
+    let quote_raw: &str = &quote_owned;
+    if quote_raw.trim().is_empty() {
+        return Err(DropReason::MissingField);
+    }
+    // Forgiving in form: an overlong quote is shortened to a word boundary
+    // inside the cap (still verbatim), never dropped for its length alone.
+    let shortened;
+    let quote_raw: &str = if quote_raw.trim().chars().count() > MAX_QUOTE_CHARS {
+        shortened = shorten_quote(quote_raw).ok_or(DropReason::Cap)?;
+        &shortened
+    } else {
+        quote_raw
+    };
+    // The named block first; if the id is misspelled or the quote sits in
+    // another reviewed paragraph, a unique match anywhere in the reviewed
+    // text lands the card on the paragraph it is actually in.
+    let (plan_block, text, (a, z)) = locate_in_reviewed(ctx, &id, quote_raw)?;
+    let range = ByteRange::new(a, z).ok_or(DropReason::QuoteNotFound)?;
+    let quote = range
+        .slice(text)
+        .ok_or(DropReason::QuoteNotFound)?
+        .to_owned();
+    if !ctx.plan.allowed.is_empty()
+        && !ctx.plan.allowed.iter().any(|(id, span)| {
+            id == &plan_block.block_id && range.start() < span.end && span.start < range.end()
+        })
+    {
+        return Err(DropReason::QuoteNotFound);
+    }
+
+    let (mut kind, mut body, question, fallacy_name) = item_kind_body_question(item, ctx)?;
 
     let severity = str_field(item, "severity")
         .and_then(Severity::parse)
@@ -594,6 +634,12 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
         .and_then(Confidence::parse)
         .unwrap_or(Confidence::Medium);
 
+    // Local models only: a body that is itself one question beside the
+    // question line shows the question line only, never two near-equal
+    // questions.
+    if ctx.plan.local_limit && !question.is_empty() && is_single_question(&body) {
+        body.clear();
+    }
     let (title, question) = card_title_and_question(item, ctx, kind, &body, question)?;
     if proposes_wording(&format!("{title} {body} {question}")) {
         return Err(DropReason::Wording);
@@ -1665,6 +1711,150 @@ mod tests {
         let out = run(&p, vec![b], &Feedback::default());
         assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(out[0].question_for_author, "Which syntax is meant here?");
+    }
+
+    /// Local only: a nearly-right quote under a wrong (or unknown) block
+    /// id anchors in the one other block it matches; ambiguous or cloud
+    /// runs drop it as before, counted.
+    #[test]
+    fn local_quotes_find_their_block_across_blocks() {
+        let mut p = plan();
+        p.local_limit = true;
+        p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
+        p.blocks = vec![
+            BlockText::new("b1", "Alpha paragraph about rivers and bridges in spring."),
+            BlockText::new(
+                "b2",
+                "Schools should start later because teenagers learn better when rested.",
+            ),
+        ];
+        let mut a = ann(
+            "b9",
+            "teenagers learn better rested",
+            "question",
+            "minor",
+            "high",
+        );
+        a["body"] = json!("What supports this claim?");
+        let (res, drops) = try_process_response_counted(
+            &p,
+            &json!({"annotations":[a]}).to_string(),
+            &p.blocks,
+            &[],
+            &Feedback::default(),
+            99,
+        );
+        let out = res.expect("parses");
+        assert_eq!(
+            out.len(),
+            1,
+            "unique loose match in b2: {out:?} drops {drops:?}"
+        );
+        assert_eq!(out[0].block_id.as_str(), "b2");
+        assert!(p.blocks[1].text.contains(&out[0].quote));
+
+        // Cloud keeps the old strictness.
+        let mut cloud = plan();
+        cloud.blocks = p.blocks.clone();
+        let mut a = ann(
+            "b9",
+            "teenagers learn better rested",
+            "question",
+            "minor",
+            "high",
+        );
+        a["body"] = json!("What supports this claim?");
+        let (res, _) = try_process_response_counted(
+            &cloud,
+            &json!({"annotations":[a]}).to_string(),
+            &cloud.blocks,
+            &[],
+            &Feedback::default(),
+            99,
+        );
+        assert!(res.expect("parses").is_empty(), "cloud unchanged");
+    }
+
+    /// Local only: a body that is itself one question beside the question
+    /// line shows the question line only; prose-plus-question bodies and
+    /// cloud runs keep both.
+    #[test]
+    fn a_body_question_shows_the_question_line_only_locally() {
+        let mut p = plan();
+        p.local_limit = true;
+        p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
+        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
+        a["body"] = json!("What specific evidence shows the benefits outweigh the risks?");
+        a["question_for_author"] = json!("What evidence shows benefits outweigh risks?");
+        let out = run(&p, vec![a], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(
+            out[0].body, "",
+            "body question not shown twice: {}",
+            out[0].body
+        );
+        assert_eq!(
+            out[0].question_for_author,
+            "What evidence shows benefits outweigh risks?"
+        );
+
+        let mut b = ann("b1", "Everyone always", "question", "minor", "high");
+        b["body"] = json!("The claim is broad. What specific evidence shows it?");
+        b["question_for_author"] = json!("What evidence shows it?");
+        let out = run(&p, vec![b], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.contains("The claim is broad."),
+            "prose kept: {}",
+            out[0].body
+        );
+    }
+
+    /// The c6 gemma3 captures: exact quotes land; the case-different quote
+    /// anchors by the local loose rules; the title quote in cities drops
+    /// counted (the title is context, not under review).
+    #[test]
+    fn c6_gemma_captures_land() {
+        let plan_for = |blocks: &str, reviewed: &[&str]| {
+            let mut p = plan();
+            p.local_limit = true;
+            p.kinds = vec![Kind::Question, Kind::EvidenceGap, Kind::Ambiguity];
+            let all: Vec<BlockText> = blocks
+                .split("\n\n")
+                .enumerate()
+                .map(|(i, t)| BlockText::new(format!("b{}", i + 1), t.to_owned()))
+                .collect();
+            p.blocks = all
+                .iter()
+                .filter(|b| reviewed.contains(&b.block_id.as_str()))
+                .cloned()
+                .collect();
+            (p, all)
+        };
+        let cnote = include_str!("../../delu-reader/tests/fixtures/c6-gemma-congestion-note.txt");
+        let creply = include_str!("../../delu-reader/tests/fixtures/c6-gemma-congestion-reply.txt");
+        let (p, snapshot) = plan_for(cnote, &["b2", "b3", "b4"]);
+        let (res, drops) =
+            try_process_response_counted(&p, creply, &snapshot, &[], &Feedback::default(), 99);
+        let out = res.expect("parses");
+        assert_eq!(out.len(), 3, "all three land: {out:?} drops {drops:?}");
+        assert!(
+            out.iter()
+                .any(|a| a.quote.starts_with("a fee that is clear")),
+            "{out:?}"
+        );
+
+        let tnote = include_str!("../../delu-reader/tests/fixtures/c6-gemma-cities-note.txt");
+        let treply = include_str!("../../delu-reader/tests/fixtures/c6-gemma-cities-reply.txt");
+        let (p, snapshot) = plan_for(tnote, &["b2", "b3", "b4"]);
+        let (res, drops) =
+            try_process_response_counted(&p, treply, &snapshot, &[], &Feedback::default(), 99);
+        let out = res.expect("parses");
+        assert!(out.is_empty(), "title quote never lands: {out:?}");
+        assert!(
+            drops.iter().any(|(d, _)| *d == "paragraph_not_found"),
+            "counted: {drops:?}"
+        );
     }
 
     #[test]

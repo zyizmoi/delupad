@@ -1480,6 +1480,11 @@ impl<L: LlmClient> ReaderSession<L> {
         // here without a call ever happening: its blocks count as read, so the same
         // note is not replanned at it until its text changes.
         if run.no_kinds {
+            // Declined before sending: settle the run as failed so its
+            // blocks stay pending (turning a kind back on re-reads them)
+            // and no later press meets a phantom in-flight run.
+            st.engine.run_failed(run_id);
+            st.streaming = None;
             return Err(ReaderError::NoKinds);
         }
         if run.too_long_for_model() {
@@ -2884,6 +2889,48 @@ mod tests {
             8,
             "cloud schema unchanged (all kinds)"
         );
+    }
+
+    /// A declined run (all kinds off) settles its engine run: the next
+    /// press is answered the same way, never "already reading".
+    #[test]
+    fn a_declined_run_leaves_nothing_in_flight() {
+        use delu_ai::{Kind, ProviderKind};
+        let vault = MemoryVault::new();
+        vault.put("n.md", TWO_PARAS).unwrap();
+        let mut ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let capture = std::sync::Arc::new(CaptureLlm::default());
+        let settings = delu_ai::ReaderSettings {
+            enabled_kinds: vec![Kind::Counterpoint],
+            disabled_kinds: delu_ai::LOCAL_TIER_KINDS.to_vec(),
+            ..delu_ai::ReaderSettings::default()
+        };
+        let mut session = ReaderSession::new(
+            std::sync::Arc::clone(&capture),
+            ModelRef {
+                provider: ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+            settings,
+        );
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        for now in [1_000u64, 2_000] {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], now)
+                .expect("a second press replans, never already-reading");
+            let outcome = futures::executor::block_on(session.run(&mut ws, run, now + 500));
+            assert!(
+                matches!(outcome, Err(ReaderError::NoKinds)),
+                "declined again, told: {outcome:?}"
+            );
+        }
+        assert_eq!(capture.seen.lock().expect("seen").len(), 0, "nothing sent");
     }
 
     /// An unreadable local answer (broken JSON) is not read-and-empty: the

@@ -166,6 +166,57 @@ fn refused_press_says_reason_once_narrow(cx: &mut TestAppContext) {
     );
 }
 
+/// Looking at a provider row never activates it: only a connected
+/// provider becomes active on the click.
+#[gpui::test]
+fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    let click = |cx: &mut VisualTestContext, name: &'static str| {
+        let b = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{name} is drawn"));
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1360., 900.));
+    };
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "the remote helper made Anthropic active"
+    );
+    click(cx, "OpenAI");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "looking at the OpenAI row (no key) does not activate it"
+    );
+    let viewed = cx.update(|_, cx| cx.global::<crate::delu_settings::ReaderUi>().viewed);
+    assert_eq!(
+        viewed,
+        Some(Provider::OpenAi),
+        "its detail is being looked at"
+    );
+    // Connected, the same click activates it.
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
+    });
+    click(cx, "OpenAI");
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "chosen while connected: active"
+    );
+}
+
 /// Pictures of the reading state at 800 and 900, light and dark, when
 /// `DELU_NARROW_SHOTS` names the folder (skipped otherwise).
 #[gpui::test]
@@ -4622,6 +4673,9 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     ))
     .collect();
     let mut clicked = 0usize;
+    // A row click activates only a connected provider; looking at a keyless
+    // one leaves the active provider (and its hold) standing.
+    let mut active = crate::settings::prefs().reader.provider;
     for p in listed.iter().copied() {
         let at = format!("provider {}", p.name());
         click(cx, p.name(), &at);
@@ -4629,13 +4683,21 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         draw(cx, &ws, (1360., 900.));
         assert_eq!(mock.calls(), 0, "{at}: nothing sent");
         assert!(http.seen().is_empty(), "{at}: nothing sent");
-        if p == Provider::Anthropic {
+        let ready = cx.update(|_, app| crate::delu_settings::provider_ready(app, p));
+        if ready
+            || (p == Provider::OnThisComputer
+                && cx.update(|_, app| crate::delu_settings::local_infos_for(app, p).is_some()))
+        {
+            active = p;
+        }
+        if active == Provider::Anthropic {
             assert!(held(cx), "{at}: the keyed remote holds");
             if consent_open(&ws, cx) {
                 ws.update(cx, |w, cx| w.consent_dismiss(cx));
                 draw(cx, &ws, (1360., 900.));
             }
-        } else if p.is_remote() && cx.update(|_, app| crate::delu_settings::provider_ready(app, p))
+        } else if active.is_remote()
+            && cx.update(|_, app| crate::delu_settings::provider_ready(app, active))
         {
             assert!(held(cx), "{at}: another keyed remote holds too");
             if consent_open(&ws, cx) {
@@ -4648,7 +4710,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
                 "{at}: local or keyless, so the hold does not apply"
             );
         }
-        assert_eq!(crate::settings::prefs().reader.provider, p, "{at}: picked");
+        assert_eq!(
+            crate::settings::prefs().reader.provider,
+            active,
+            "{at}: picked"
+        );
     }
     assert_eq!(
         clicked,
