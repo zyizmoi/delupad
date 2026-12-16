@@ -788,6 +788,9 @@ pub fn load() {
     let opencode_migrated = crate::delu_settings::migrate_alpha_opencode(&mut p.reader);
     // The old Ollama / LM Studio rows fold into the one "On this computer" row.
     let local_migrated = p.reader.migrate_local_server();
+    // Beta.3: one remembered model per provider. A file from beta.2 or today
+    // holds a single saved model; it moves to the provider in use.
+    let picks_migrated = p.reader.migrate_model_picks();
     // A file from before the schemas gets its written-out defaults moved, and is stamped at once.
     // This runs before the page-only web state below (the dev proxy pick belongs to this page,
     // not to the saved file). A failed write re-runs next launch, which is harmless.
@@ -795,6 +798,7 @@ pub fn load() {
         || consent_migrated
         || opencode_migrated
         || local_migrated
+        || picks_migrated
         || tour_stamped)
         && let Err(e) = write_prefs(&p)
     {
@@ -1730,9 +1734,15 @@ fn switch_inner(
             .flex()
             .items_center()
             .cursor_default()
+            // On a phone every switch keeps a 44 px target around its
+            // painted track (the track itself stays the same size).
+            .when(crate::delu_mobile::touch_targets(), |d| {
+                d.min_hit_area(size(px(44.), px(44.)))
+            })
             .child(Switch::new(on).keyed(id)),
         10.,
     )
+    .report_bounds()
 }
 
 /// 外观 › 主题 CSS (duplicate, edit, restore a theme's stylesheet): hidden in
@@ -4080,6 +4090,11 @@ impl Workspace {
     }
 
     pub(crate) fn open_settings(&mut self, page: Page, cx: &mut Context<Self>) {
+        // Leaving the Delu AI page empties its key field: an unsaved key
+        // never waits readable (or dotted) on another page.
+        if self.settings_page == Page::Reader && page != Page::Reader {
+            Self::clear_reader_typed_key(cx);
+        }
         // Opening the AI panel earns one fresh look for a server on this
         // computer (see `local_rechecked` in delu_settings): no polling.
         if page == Page::Reader && cx.try_global::<crate::delu_settings::ReaderUi>().is_some() {

@@ -2291,7 +2291,7 @@ fn the_phone_notes_pill_stays_one_row_in_every_state(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx, &ws, (390., 844.));
-    fits(cx, "held");
+    fits(cx, "permission");
 
     ws.update(cx, |w, cx| {
         w.reader.consent_held = false;
@@ -2606,11 +2606,11 @@ fn phone_sheet_glyph_tabs_move_between_notes(cx: &mut TestAppContext) {
     let files = [
         (
             "Essays/In defence of boring software".to_owned(),
-            "---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. See [[Why I quit tracking habits]].\n".to_owned(),
+            "---\ndelu-id: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. See [[Why I quit tracking habits]].\n".to_owned(),
         ),
         (
             "Essays/Why I quit tracking habits".to_owned(),
-            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
+            "---\ndelu-id: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
         ),
         (
             ".delu/annotations/01QA48SELF.jsonl".to_owned(),

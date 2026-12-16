@@ -3533,12 +3533,12 @@ fn open_with_a_tension(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visu
     let files = [
         (
             "Essays/In defence of boring software".to_owned(),
-            "---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. See [[Why I quit tracking habits]].\n"
+            "---\ndelu-id: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. See [[Why I quit tracking habits]].\n"
                 .to_owned(),
         ),
         (
             "Essays/Why I quit tracking habits".to_owned(),
-            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+            "---\ndelu-id: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
                 .to_owned(),
         ),
         (

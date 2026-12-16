@@ -2723,6 +2723,23 @@ fn just_typed_hold_in_second_paragraph_selects_word(cx: &mut TestAppContext) {
     assert_eq!(fin, "meadow", "after the finger lifts");
 }
 
+/// The round-3 paracase shape on device: second paragraph, press exactly
+/// at the start of the just-typed (still composing-marked) word.
+#[gpui::test]
+fn just_typed_hold_at_word_start_in_second_paragraph(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# T\n\nfirst para words\n\nsecond para words here\n");
+    draw(cx, &ws, (390., 844.));
+    let blocks = text_blocks(&ws, cx);
+    let block = blocks[1].0;
+    type_as_gboard(&ws, cx, block, "second para words here");
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, block, 12) + point(px(1.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "words", "at the long press");
+    assert_eq!(fin, "words", "after the finger lifts");
+}
+
 #[gpui::test]
 fn just_typed_hold_on_wrapped_line_selects_word(cx: &mut TestAppContext) {
     let text = "alpha beta gamma delta epsilon zeta eta theta iota kappa";

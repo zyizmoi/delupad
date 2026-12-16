@@ -20,7 +20,6 @@ export const EVENTS: Readonly<Record<string, readonly string[]>> = {
   skip_link: [""],
   nav_home: [""],
   nav_beta: [""],
-  foot_where_it_runs: [""],
   hero_meet_delu: [""],
   hero_try: [""],
   graph_mode: ["all", "tensions"],

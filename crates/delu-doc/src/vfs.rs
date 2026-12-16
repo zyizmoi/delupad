@@ -243,6 +243,47 @@ pub fn create_private_dir_all<P: AsRef<Path>>(p: P) -> io::Result<()> {
     }
 }
 
+/// The file identity of `path`: `(device, file number, creation time in
+/// nanoseconds since the Unix epoch)` — together they name one file
+/// (file numbers alone are reused by the system). `None` where the
+/// platform has no such identity (web, unknown files).
+pub fn file_identity(path: &Path) -> Option<(u64, u64, u64)> {
+    #[cfg(all(unix, not(target_family = "wasm")))]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        let m = metadata(path).ok()?;
+        let created = m
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(0));
+        Some((m.dev(), m.ino(), created))
+    }
+    #[cfg(all(windows, not(target_family = "wasm")))]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        let m = metadata(path).ok()?;
+        let created = m
+            .created()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| u64::try_from(d.as_nanos()).unwrap_or(0));
+        Some((
+            m.volume_serial_number() as u64,
+            m.file_index() as u64,
+            created,
+        ))
+    }
+    #[cfg(not(any(
+        all(unix, not(target_family = "wasm")),
+        all(windows, not(target_family = "wasm"))
+    )))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Whether `path` is a placeholder whose contents are still only in the
 /// cloud (iCloud's optimized storage, #406): reading it blocks until it is
 /// downloaded, so nothing reads one on the main thread or in a background

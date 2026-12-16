@@ -133,6 +133,16 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
         }
     }
 
+    /// A note ID's current annotations, whichever note carries the ID (none when no note
+    /// does). The caller (a bridge adopting a legacy log whose file has no `id:` yet)
+    /// finds the owner by the quotes in these anchors.
+    ///
+    /// # Errors
+    /// A port failure.
+    pub async fn annotations_by_id(&self, id: &NoteId) -> Result<Vec<Annotation>, Error> {
+        Ok(delu_annot::fold(&self.load_events(id).await?))
+    }
+
     /// Appends events to a note's log (one JSON line each).
     ///
     /// When the log does not end in a newline (a write torn by a crash, or a newline trimmed by
@@ -172,7 +182,10 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
         match &note.id {
             Some(id) => Ok(delu_annot::fold(&self.load_events(id).await?)),
-            None => Ok(Vec::new()),
+            None => match self.index.unfiled(path) {
+                Some(id) => Ok(delu_annot::fold(&self.load_events(id).await?)),
+                None => Ok(Vec::new()),
+            },
         }
     }
 
@@ -189,24 +202,43 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
 
     /// Like [`Self::ensure_note_id`], also returning how the edit moved text: the char offset
     /// of the change and how many chars were inserted (both 0 when nothing was written).
+    /// The id always goes under `delu-id:`; a person's own `id:` is never
+    /// read or touched. When the frontmatter does not parse (an unclosed
+    /// fence) the file is left alone and the minted id is remembered
+    /// unfiled for this session instead of prepending a second block.
     async fn ensure_note_id_shift(
         &mut self,
         path: &VaultPath,
-    ) -> Result<(NoteId, usize, usize), Error> {
+    ) -> Result<(NoteId, usize, usize, bool), Error> {
         let note = self
             .note(path)
             .ok_or_else(|| Error::NoSuchNote(path.to_string()))?;
-        if let Some(id) = &note.id {
-            return Ok((id.clone(), 0, 0));
+        if let Some(id) = &note.id
+            && self.index.id_count(id) < 2
+        {
+            return Ok((id.clone(), 0, 0, false));
+        }
+        // A duplicated id (a copy not yet repaired) is never filed under:
+        // this note mints its own below and its delu-id line is replaced;
+        // the shared log keeps only the keeper's cards (the repair plan
+        // sorts ownership out by quoted text).
+        if let Some(id) = self.index.unfiled(path) {
+            return Ok((id.clone(), 0, 0, false));
         }
         let id = NoteId::new(self.ids.new_id());
         let old = utf8(path, self.vault.read(path).await?)?;
-        let new = delu_md::frontmatter_set(&old, "id", id.as_str());
+        if delu_md::frontmatter_broken(&old) {
+            self.index.remember_unfiled(path, id.clone());
+            self.session_minted.insert(id.clone());
+            return Ok((id, 0, 0, true));
+        }
+        let new = delu_md::frontmatter_set(&old, "delu-id", id.as_str());
         self.vault.write(path, new.as_bytes()).await?;
         let at = common_prefix_chars(&old, &new);
         let inserted = new.chars().count().saturating_sub(old.chars().count());
         self.index.insert(path, new);
-        Ok((id, at, inserted))
+        self.session_minted.insert(id.clone());
+        Ok((id, at, inserted, true))
     }
 
     /// Creates an annotation over a char range of the note.
@@ -234,7 +266,7 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
                 len,
             });
         }
-        let (note_id, at, inserted) = self.ensure_note_id_shift(path).await?;
+        let (note_id, at, inserted, minted_now) = self.ensure_note_id_shift(path).await?;
         let shift = |o: usize| if o >= at { o + inserted } else { o };
         let text = self.text(path).unwrap_or_default();
         let mut anchor =
@@ -266,8 +298,161 @@ impl<V: Vault, C: Clock, I: IdGen> Workspace<V, C, I> {
             at: now,
             annotation,
         };
-        self.append_events(&note_id, &[event]).await?;
+        // The first annotation of a note whose id was minted in this moment
+        // also records its home in the same append: one write, no extra per
+        // key press. A pre-existing file id writes no home here: this
+        // mirror may be capped or missing the other carriers, so the
+        // full-list repair plan records the home instead.
+        let mut events = Vec::new();
+        if (minted_now || self.session_minted.contains(&note_id))
+            && self.load_events(&note_id).await?.is_empty()
+        {
+            events.push(Event::Home {
+                event_id: self.event_id(),
+                at: now,
+                path: path.as_str().to_owned(),
+            });
+        }
+        events.push(event);
+        self.append_events(&note_id, &events).await?;
         Ok(id)
+    }
+
+    /// Appends a `Home` event recording `path` as the home of `log`
+    /// (repair application). Best-effort by contract of the caller: a
+    /// read-only library writes nothing and loses nothing (the next
+    /// plan re-records). Skipped when the last home already is `path`.
+    ///
+    /// # Errors
+    /// A port failure reading the log.
+    pub async fn record_home(&self, log: &NoteId, path: &VaultPath) -> Result<(), Error> {
+        let events = self.load_events(log).await?;
+        if delu_annot::home_path(&events) == Some(path.as_str()) {
+            return Ok(());
+        }
+        // Stamped after the log's newest Home, never before it: a device
+        // whose clock is behind an ahead-clock device's Home would
+        // otherwise write a recording that never wins, and re-write it
+        // on every plan.
+        let now = self.clock.now_ms();
+        let at = events
+            .iter()
+            .filter(|e| matches!(e, Event::Home { .. }))
+            .map(delu_annot::Event::at)
+            .max()
+            .map_or(now, |last| last.saturating_add(1).max(now));
+        self.append_events(
+            log,
+            &[Event::Home {
+                event_id: self.event_id(),
+                at,
+                path: path.as_str().to_owned(),
+            }],
+        )
+        .await
+    }
+
+    /// Records the current path of the note at `path` as its log's home
+    /// (called after the file itself was saved under that path, e.g. on
+    /// rename). No-op when the note has no id yet.
+    ///
+    /// # Errors
+    /// A port failure.
+    pub async fn append_home(&self, path: &VaultPath) -> Result<(), Error> {
+        let Some(id) = self
+            .note(path)
+            .and_then(|n| n.id.clone())
+            .or_else(|| self.index.unfiled(path).cloned())
+        else {
+            return Ok(());
+        };
+        self.record_home(&id, path).await
+    }
+
+    /// Appends a planned card move: `Created` (the annotation as folded,
+    /// under `to`) in the target log, then `Deleted` in the source log.
+    /// Nothing is rewritten; a move already recorded (a crash between
+    /// appends, a re-applied plan) is skipped. The notes themselves need
+    /// not be in the index: repair plans are computed over the whole
+    /// library, which a capped mirror may not hold.
+    ///
+    /// # Errors
+    /// A port failure.
+    pub async fn record_move(
+        &self,
+        from: &NoteId,
+        annotation: &Annotation,
+        to: &NoteId,
+    ) -> Result<(), Error> {
+        if delu_annot::fold(&self.load_events(to).await?)
+            .iter()
+            .any(|a| a.id == annotation.id && a.note_id == *to)
+        {
+            return Ok(());
+        }
+        let mut moved = annotation.clone();
+        moved.note_id.clone_from(to);
+        let now = self.clock.now_ms();
+        self.append_events(
+            to,
+            &[Event::Created {
+                event_id: self.event_id(),
+                at: now,
+                annotation: moved,
+            }],
+        )
+        .await?;
+        self.append_events(
+            from,
+            &[Event::Deleted {
+                event_id: self.event_id(),
+                at: now,
+                id: annotation.id.clone(),
+            }],
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Appends a planned re-attach: `Reanchored` onto `anchor`, and back
+    /// to `Open` unless the author already decided the card (dismissed,
+    /// accepted, pinned keep their state). No-op when the card is not in
+    /// the log or already decided.
+    ///
+    /// # Errors
+    /// A port failure.
+    pub async fn record_reattach(
+        &self,
+        log: &NoteId,
+        id: &AnnotationId,
+        anchor: &Anchor,
+    ) -> Result<(), Error> {
+        let folded = delu_annot::fold(&self.load_events(log).await?);
+        let Some(ann) = folded.iter().find(|a| &a.id == id) else {
+            return Ok(());
+        };
+        if matches!(
+            ann.state,
+            delu_annot::State::Dismissed | delu_annot::State::Accepted | delu_annot::State::Pinned
+        ) {
+            return Ok(());
+        }
+        let now = self.clock.now_ms();
+        let mut events = vec![Event::Reanchored {
+            event_id: self.event_id(),
+            at: now,
+            id: id.clone(),
+            anchor: anchor.clone(),
+        }];
+        if ann.state != delu_annot::State::Open {
+            events.push(Event::StateChanged {
+                event_id: self.event_id(),
+                at: now,
+                id: id.clone(),
+                state: delu_annot::State::Open,
+            });
+        }
+        self.append_events(log, &events).await
     }
 
     /// Finds an annotation's note ID, checking that the annotation exists.

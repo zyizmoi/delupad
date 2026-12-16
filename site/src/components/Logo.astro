@@ -1,15 +1,13 @@
 ---
 // The Delupad mark, drawn inline from the master SVG's paths so it takes the page's colour tokens.
 // The name beside it is set as text: the outlined wordmark in design/logo still reads as two words.
+import { logoPaths, logoViewBox } from "../logo-paths";
 interface Props { variant?: "lockup" | "symbol"; class?: string }
 const { variant = "lockup", class: cls } = Astro.props;
 ---
 <span class:list={["logo", cls]}>
-  <svg class="logo__symbol" viewBox="28 28 200 200" aria-hidden="true" focusable="false">
-    <path class="logo__pad" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z" />
-    <path class="logo__fold" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z" />
-    <path class="logo__eyes" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z" />
-    <path class="logo__mouth" d="M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z" />
+  <svg class="logo__symbol" viewBox={logoViewBox} aria-hidden="true" focusable="false">
+    {logoPaths.map((p) => <path class={`logo__${p.part}`} d={p.d} />)}
   </svg>
   {variant === "lockup" && <span class="logo__name">Delupad</span>}
 </span>
