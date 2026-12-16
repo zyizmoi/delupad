@@ -6081,8 +6081,27 @@ pub fn display_title(title: &str) -> String {
     crate::model::display_title(title)
 }
 
+/// std io errors carry their code ("Permission denied (os error 13)"): people
+/// read words, not numbers, and the detail belongs in the log.
+pub(crate) fn strip_os_error(message: &str) -> String {
+    let mut out = message.to_string();
+    while let Some(start) = out.find(" (os error ") {
+        let rest = &out[start + " (os error ".len()..];
+        let Some(end) = rest.find(')') else {
+            break;
+        };
+        let num = &rest[..end];
+        if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit()) {
+            break;
+        }
+        out.replace_range(start..start + " (os error ".len() + end + 1, "");
+    }
+    out
+}
+
 /// Core diagnostics stay independent of UI language. Only known message templates
-/// are translated here; captured paths, document IDs and OS errors are preserved.
+/// are translated here; captured paths and document IDs are preserved, and OS
+/// error codes are stripped (see `strip_os_error`).
 pub fn diagnostic(message: &str) -> String {
     const TEMPLATES: &[(&str, &str)] = &[
         (
@@ -6120,7 +6139,7 @@ pub fn diagnostic(message: &str) -> String {
     // In Chinese the core already speaks it (its strings go through its own tr()); the
     // templates below only translate the messages it still words in Chinese.
     if locale_zh() {
-        return message.to_string();
+        return strip_os_error(message);
     }
     for (source, target) in TEMPLATES {
         let parts: Vec<_> = source.split("{}").collect();
@@ -6150,15 +6169,15 @@ pub fn diagnostic(message: &str) -> String {
                 result.push_str(value);
                 result.push_str(fragment);
             }
-            return result;
+            return strip_os_error(&result);
         }
     }
-    localize(message).to_string()
+    strip_os_error(localize(message))
 }
 
 #[cfg(test)]
 mod localization_tests {
-    use super::{diagnostic, display_title, localize};
+    use super::{diagnostic, display_title, localize, strip_os_error};
     use delu_doc::vfs::PathExt as _;
 
     /// Every Chinese key a `settings::text` / `label` call passes has an English text, and the
@@ -6324,6 +6343,14 @@ mod localization_tests {
             "The folder changed. Try again."
         );
         assert_eq!(diagnostic("unknown OS error"), "unknown OS error");
+        assert_eq!(
+            diagnostic("Moving the note failed: Permission denied (os error 13)"),
+            "Moving the note failed: Permission denied"
+        );
+        assert_eq!(
+            strip_os_error("No space left on device (os error 28)"),
+            "No space left on device"
+        );
     }
 
     #[test]
