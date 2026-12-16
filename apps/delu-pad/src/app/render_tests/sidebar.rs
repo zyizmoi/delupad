@@ -12,6 +12,70 @@ use crate::app::View;
 use crate::delu_graph::ui::Mode;
 use gpui::{TestAppContext, VisualTestContext, point, px};
 
+/// A move into a folder that cannot be changed shows one message, in plain
+/// words: no optimistic Moved underneath the failure, no error number.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (1440., 900.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("the note is open"));
+    let folder = ws.update(cx, |w, _| {
+        w.store
+            .create_folder("C", None)
+            .expect("the folder is made")
+    });
+    let dir = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(&id)
+            .expect("the note file")
+            .parent()
+            .expect("the library folder")
+            .join("C")
+    });
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+            .expect("C goes read-only");
+    }
+    ws.update(cx, |w, cx| {
+        w.move_docs(std::slice::from_ref(&id), Some(folder), cx)
+    });
+    let mut titles = Vec::new();
+    for _ in 0..24 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+        titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+        if !titles.is_empty() {
+            break;
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
+    }
+    // The label is the folder row's title (a store-made folder's id here; a
+    // folder from disk carries its name, as in the real app's toast).
+    assert_eq!(
+        titles.len(),
+        1,
+        "one message, nothing underneath it: {titles:?}"
+    );
+    let message = &titles[0];
+    assert!(
+        message.starts_with("Couldn't move this note. The folder ")
+            && message.ends_with(" can't be changed."),
+        "plain words naming the folder: {message}"
+    );
+    assert!(
+        !message.contains("os error") && !message.contains("Moved"),
+        "no error number, no success underneath: {message}"
+    );
+}
+
 /// The sheet's Show in graph control leaves the note; a transient sheet does not come back when the
 /// note does. Tensions inherits no note layer either.
 #[gpui::test]
