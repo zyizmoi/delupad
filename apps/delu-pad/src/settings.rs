@@ -6621,6 +6621,53 @@ mod preference_tests {
             current,
             "a current file is not rewritten for the tour"
         );
+    /// Provider and model live in the one app-wide preferences file; a
+    /// library's own (old-style) preferences file carries only its look.
+    /// Two libraries in turn: the look follows the library, the reader
+    /// choice never does, so what Settings shows is what a read uses.
+    #[gpui::test]
+    fn reader_choice_is_app_wide_while_the_look_follows_the_library(cx: &mut gpui::TestAppContext) {
+        crate::test_state::fresh(cx);
+        let base = crate::store::Store::active_dir();
+        let mut app = crate::settings::Preferences::default();
+        app.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+        app.reader.model = "gemma3:4b".to_owned();
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        std::fs::write(&file, serde_json::to_vec_pretty(&app).expect("app prefs"))
+            .expect("writes the app file");
+
+        let library = |name: &str, model: &str, theme: &str| {
+            let lib = base.join(name);
+            let internal = lib.join(crate::store::INTERNAL);
+            std::fs::create_dir_all(&internal).expect("library dirs");
+            let body = format!(
+                "{{\"theme\":\"{theme}\",\"reader\":{{\"provider\":\"anthropic\",\"model\":\"{model}\"}}}}"
+            );
+            // Both layouts' homes for the file: whichever `look_at` reads,
+            // its reader fields must be ignored either way.
+            std::fs::write(internal.join("preferences.json"), &body).expect("library file");
+            std::fs::write(lib.join("preferences.json"), &body).expect("library file");
+            lib
+        };
+        let lib_a = library("lib-a", "qwen3:4b", "lib-a-theme");
+        let lib_b = library("lib-b", "llama3.2", "lib-b-theme");
+
+        crate::settings::set_has_folders(true);
+        for (lib, theme) in [(&lib_a, "lib-a-theme"), (&lib_b, "lib-b-theme")] {
+            crate::store::Store::set_active_dir(lib);
+            crate::settings::load();
+            let p = crate::settings::prefs();
+            assert_eq!(
+                p.reader.provider,
+                crate::delu_settings::Provider::OnThisComputer,
+                "provider counts from the app file ({theme})"
+            );
+            assert_eq!(
+                p.reader.model, "gemma3:4b",
+                "model counts from the app file, not the library's ({theme})"
+            );
+            assert_eq!(p.theme, theme, "the look follows the library");
+        }
     }
 
     /// Files from the days of an interface-language setting (`english`, `language`) still load.
