@@ -160,6 +160,11 @@ pub(crate) fn model_unavailable(e: &ProviderError, model: &str) -> bool {
     ]
     .iter()
     .any(|w| body.contains(w))
+        // A 403 that names the model and says it is not available (OpenCode
+        // Go's refusal, quoted in the tests): the provider's words, with the
+        // name. A 400 keeps the strict list above, so a parameter error that
+        // names the model is never a gone model.
+        || (status == 403 && named && body.contains("not available"))
 }
 
 /// True when an OpenCode (one Console key) call was refused for the named model
