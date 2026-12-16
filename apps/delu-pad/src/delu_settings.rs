@@ -3156,6 +3156,21 @@ fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
+/// One text line of a wrapping row: it shrinks to the row's width and wraps
+/// there, never paints past the column. A flex item's automatic minimum is
+/// its min-content width, and GPUI measures a text line's whole width as that
+/// minimum, so a long sentence would stay on one line and run off the edge.
+/// The debug selector is the text itself: the QA probes find these lines by
+/// their words.
+fn row_text(text: impl Into<SharedString>) -> Div {
+    let text: SharedString = text.into();
+    let sel = text.to_string();
+    div()
+        .debug_selector(move || sel.clone())
+        .min_w_0()
+        .child(text)
+}
+
 /// A key from the clipboard, cleaned exactly as a paste into the field
 /// is (`sanitize_paste_token`, review L5): surrounding quotes and breaks
 /// cut away, anything with whitespace or controls inside refused. The
@@ -4475,14 +4490,7 @@ impl Workspace {
                 .text_size(px(if td() { 13. } else { 12.5 }))
                 .line_height(px(18.))
                 .text_color(ink(Token::Ink2))
-                .child(
-                    div()
-                        .debug_selector({
-                            let t = text.clone();
-                            move || t
-                        })
-                        .child(text),
-                )
+                .child(row_text(text))
                 .into_any_element();
         };
         let sized = if td() {
@@ -4523,15 +4531,9 @@ impl Workspace {
                 .flex_wrap()
                 .gap(px(10.))
                 .child(
-                    div()
-                        .debug_selector({
-                            let t = format!("{sname} refused your key.");
-                            let t2 = t.clone();
-                            move || t2
-                        })
+                    row_text(format!("{sname} refused your key."))
                         .font_weight(FontWeight(650.))
-                        .text_color(ink(Token::Ink))
-                        .child(format!("{sname} refused your key.")),
+                        .text_color(ink(Token::Ink)),
                 )
                 .child(
                     crate::design::Button::outline("reader-status-replace")
@@ -4558,15 +4560,9 @@ impl Workspace {
                 .flex_wrap()
                 .gap(px(10.))
                 .child(
-                    div()
-                        .debug_selector({
-                            let t = format!("{sname} isn't running. Open it.");
-                            let t2 = t.clone();
-                            move || t2
-                        })
+                    row_text(format!("{sname} isn't running. Open it."))
                         .font_weight(FontWeight(650.))
-                        .text_color(ink(Token::Ink))
-                        .child(format!("{sname} isn't running. Open it.")),
+                        .text_color(ink(Token::Ink)),
                 )
                 .child(look_again)
                 .into_any_element(),
@@ -4577,32 +4573,23 @@ impl Workspace {
                     .items_center()
                     .flex_wrap()
                     .gap(px(10.))
-                    .child(
-                        div()
-                            .debug_selector({
-                                let t = format!(
-                                    "{saved} is no longer in {sname}. Choose another model."
-                                );
-                                let t2 = t.clone();
-                                move || t2
-                            })
-                            .child(format!(
-                                "{saved} is no longer in {sname}. Choose another model."
-                            )),
-                    )
+                    .child(row_text(format!(
+                        "{saved} is no longer in {sname}. Choose another model."
+                    )))
                     .child(look_again)
                     .into_any_element()
             }
-            StatusState::Offline => div()
-                .debug_selector(|| "You're offline. Delu checks again when you're back.".into())
-                .child("You're offline. Delu checks again when you're back.")
-                .into_any_element(),
+            StatusState::Offline => {
+                row_text("You're offline. Delu checks again when you're back.").into_any_element()
+            }
             StatusState::Fine if held && u.is_remote() => div()
                 .flex()
                 .items_center()
                 .flex_wrap()
                 .gap(px(10.))
-                .child("Delu needs your permission before it sends anything.")
+                .child(row_text(
+                    "Delu needs your permission before it sends anything.",
+                ))
                 .child(
                     crate::design::Button::outline("reader-status-review")
                         .label("Review")
@@ -4624,17 +4611,9 @@ impl Workspace {
                     .flex_wrap()
                     .gap(px(10.))
                     .child(if custom_remote {
-                        div()
-                            .debug_selector({
-                                let t = format!("It sends the paragraphs it checks to {sname}.");
-                                let t2 = t.clone();
-                                move || t2
-                            })
-                            .child(format!("It sends the paragraphs it checks to {sname}."))
+                        row_text(format!("It sends the paragraphs it checks to {sname}."))
                     } else {
-                        div()
-                            .debug_selector(|| "Your writing stays on this computer.".into())
-                            .child("Your writing stays on this computer.")
+                        row_text("Your writing stays on this computer.")
                     })
                     .child(leaves)
                     .into_any_element()
@@ -4644,15 +4623,9 @@ impl Workspace {
                 .items_center()
                 .flex_wrap()
                 .gap(px(10.))
-                .child(
-                    div()
-                        .debug_selector({
-                            let t = format!("It sends the paragraphs it checks to {sname}.");
-                            let t2 = t.clone();
-                            move || t2
-                        })
-                        .child(format!("It sends the paragraphs it checks to {sname}.")),
-                )
+                .child(row_text(format!(
+                    "It sends the paragraphs it checks to {sname}."
+                )))
                 .child(leaves)
                 .into_any_element(),
         };
@@ -4666,7 +4639,9 @@ impl Workspace {
             .text_size(px(if td() { 13. } else { 12.5 }))
             .line_height(px(18.))
             .text_color(ink(Token::Ink2))
-            .child(body)
+            // The body row may shrink to the line: its own minimum would be
+            // its widest text whole (see `row_text`).
+            .child(div().min_w_0().w_full().child(body))
             .into_any_element()
     }
 
@@ -4851,6 +4826,7 @@ impl Workspace {
             .children(privacy);
         div()
             .id("reader-page")
+            .debug_selector(|| "reader-page".into())
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&reader_scroll)
@@ -4873,6 +4849,7 @@ impl Workspace {
             .pb(px(24.))
             .child(
                 div()
+                    .debug_selector(|| "reader-column".into())
                     .max_w(px(620.))
                     .mx(px(0.))
                     .flex()
@@ -5118,6 +5095,13 @@ impl Workspace {
             missing,
             check.as_ref(),
         );
+        // An open row says a failed check once, in the field by the key: the
+        // line under the name belongs to the closed row (owner review, 16 Dec).
+        let sub = if viewed && keyed && matches!(check, Some(KeyCheck::Refused)) {
+            "Saved key".to_owned()
+        } else {
+            sub
+        };
         // In Getting started the tile click already opens the detail, so
         // the row carries only Use / In use there.
         let right = match (flow, right) {
@@ -5146,7 +5130,7 @@ impl Workspace {
         // A refused key is a problem, not a neutral status: ink, not the
         // grey status colour, with the worried sign beside the word
         // (DESIGN §3.4: no warning palette; ink, rules and words).
-        let refused_sub = matches!(check, Some(KeyCheck::Refused)) && keyed;
+        let refused_sub = matches!(check, Some(KeyCheck::Refused)) && keyed && !viewed;
         let t = td();
         let radius = if t { 10. } else { 6. };
         let sname = sentence_provider_name(q, prefs, found.as_ref());
@@ -5339,6 +5323,10 @@ impl Workspace {
                                             .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
                                             .child(
                                                 div()
+                                                    .debug_selector({
+                                                        let t = sub.clone();
+                                                        move || t
+                                                    })
                                                     .font_weight(FontWeight(600.))
                                                     .text_size(px(12.))
                                                     .line_height(px(16.))
@@ -5348,6 +5336,10 @@ impl Workspace {
                                             .into_any_element()
                                     } else {
                                         div()
+                                            .debug_selector({
+                                                let t = sub.clone();
+                                                move || t
+                                            })
                                             .text_size(px(12.))
                                             .line_height(px(16.))
                                             .text_color(ink(Token::Ink3))
@@ -5447,6 +5439,10 @@ impl Workspace {
                                             .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
                                             .child(
                                                 div()
+                                                    .debug_selector({
+                                                        let t = sub.clone();
+                                                        move || t
+                                                    })
                                                     .font_weight(FontWeight(600.))
                                                     .text_size(px(if t { 12.5 } else { 12. }))
                                                     .line_height(px(16.8))
@@ -5456,6 +5452,10 @@ impl Workspace {
                                             .into_any_element()
                                     } else {
                                         div()
+                                            .debug_selector({
+                                                let t = sub.clone();
+                                                move || t
+                                            })
                                             .text_size(px(if t { 12.5 } else { 12. }))
                                             .line_height(px(16.8))
                                             .text_color(ink(Token::Ink3))
@@ -8008,19 +8008,25 @@ impl Workspace {
                 .when(td(), |d| d.min_h(px(44.)).flex().items_center())
                 .when(!list.is_empty(), |d| d.cursor_pointer())
                 .child(
-                    div()
-                        .debug_selector({
-                            let t = face_text.clone();
-                            move || t
-                        })
-                        .child(
-                            crate::design::Field::select_value(
-                                "reader-model-value",
-                                face_text.clone(),
-                            )
-                            .sized(crate::design::FieldSize::Sm)
-                            .open(open),
-                        ),
+                    div().debug_selector(|| "reader-model-face".into()).child(
+                        div()
+                            .debug_selector({
+                                let t = face_text.clone();
+                                move || t
+                            })
+                            .child(
+                                crate::design::Field::select_value(
+                                    "reader-model-value",
+                                    face_text.clone(),
+                                )
+                                .sized(if td() {
+                                    crate::design::FieldSize::Touch
+                                } else {
+                                    crate::design::FieldSize::Sm
+                                })
+                                .open(open),
+                            ),
+                    ),
                 )
                 .child(
                     canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
@@ -8041,19 +8047,25 @@ impl Workspace {
                 .when(td(), |d| d.min_h(px(44.)).flex().items_center())
                 .when(!list.is_empty(), |d| d.cursor_pointer())
                 .child(
-                    div()
-                        .debug_selector({
-                            let t = face_text.clone();
-                            move || t
-                        })
-                        .child(
-                            crate::design::Field::select_value(
-                                "reader-model-value",
-                                face_text.clone(),
-                            )
-                            .sized(crate::design::FieldSize::Sm)
-                            .open(open),
-                        ),
+                    div().debug_selector(|| "reader-model-face".into()).child(
+                        div()
+                            .debug_selector({
+                                let t = face_text.clone();
+                                move || t
+                            })
+                            .child(
+                                crate::design::Field::select_value(
+                                    "reader-model-value",
+                                    face_text.clone(),
+                                )
+                                .sized(if td() {
+                                    crate::design::FieldSize::Touch
+                                } else {
+                                    crate::design::FieldSize::Sm
+                                })
+                                .open(open),
+                            ),
+                    ),
                 )
                 .child(
                     canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
@@ -8601,10 +8613,26 @@ impl Workspace {
             )
             .child(
                 opt(false)
-                    .child(div().flex_1().min_w_0().child(format!(
-                        "At most {} comments per check, one per paragraph",
-                        prefs.max_notes
-                    )))
+                    .debug_selector(|| "reader-max-notes-row".into())
+                    // The line is a sentence and wraps at phone width: the
+                    // padding of a one-line row (the row's own height less
+                    // the line, halved) keeps it off the hairline above it,
+                    // and the row grows by the second line.
+                    .child(
+                        div()
+                            .debug_selector(|| "reader-max-notes-line".into())
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(if t { 13.5 } else { 6. }))
+                            .child(
+                                div()
+                                    .debug_selector(|| "reader-max-notes-text".into())
+                                    .child(format!(
+                                        "At most {} comments per check, one per paragraph",
+                                        prefs.max_notes
+                                    )),
+                            ),
+                    )
                     .child(stepper),
             )
             // No dollar limit for a model on this computer: there is no price to cap.

@@ -18,6 +18,8 @@ pub enum FieldSize {
     Default,
     /// h-8: a search box in a menu, a value in a panel line.
     Sm,
+    /// 44 high: a control a finger presses (DESIGN §10, touch metrics).
+    Touch,
 }
 
 /// A one-line field: `input` hairline with shadow-xs, `rounded-md`, px-2.5 (white in the light look,
@@ -102,10 +104,12 @@ impl RenderOnce for Field {
         let h = match self.size {
             FieldSize::Default => g.field_h,
             FieldSize::Sm => g.field_sm_h,
+            FieldSize::Touch => 44.,
         };
         let r = match self.size {
             FieldSize::Default => g.field_r,
             FieldSize::Sm => g.field_sm_r,
+            FieldSize::Touch => 10.,
         };
         let (focused, select, off, bad, children) = (
             self.focused,
