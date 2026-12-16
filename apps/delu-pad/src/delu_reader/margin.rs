@@ -137,6 +137,8 @@ impl Render for MarginView {
         );
         // The note whose save failed: its card carries the retry line.
         let failed_note = r.comment_failed.as_ref().map(|(id, _, _)| id.clone());
+        let comments_open_failed = r.comments_open_failed;
+        let card_failed = r.card_failed.clone();
         let composed = r.beside.get();
         let hls = r.highlights.clone();
         // leaving focus mode: the notes fade back over `--dur-medium` (design/motion.md, "Focus mode")
@@ -452,6 +454,7 @@ impl Render for MarginView {
                         open,
                         editing.as_deref() == Some(c.id.as_str()),
                         failed_note.as_deref() == Some(c.id.as_str()),
+                        card_failed_text(&card_failed, &c.id),
                         hls.iter().any(|h| h.quote == c.quote),
                         note_field.clone(),
                         now,
@@ -478,6 +481,7 @@ impl Render for MarginView {
                         c,
                         open,
                         replying.as_deref() == Some(c.id.as_str()),
+                        card_failed_text(&card_failed, &c.id),
                         field.clone(),
                         (seen_live, n_live),
                         now,
@@ -554,6 +558,7 @@ impl Render for MarginView {
                             c,
                             true,
                             false,
+                            None,
                             field.clone(),
                             (seen_live, n_live),
                             now,
@@ -585,6 +590,7 @@ impl Render for MarginView {
                             c,
                             false,
                             false,
+                            None,
                             field.clone(),
                             (seen_live, n_live),
                             now,
@@ -712,12 +718,45 @@ impl Render for MarginView {
                 has_selection,
                 flashing,
                 compact,
+                card_failed.as_ref().map(|(id, _)| id.clone()),
                 (base, foot),
                 cx,
             )
         });
+        // Opening or syncing the comments failed: one plain line where the
+        // comments would be, with Try again — never a toast per event.
+        let open_failed_el = comments_open_failed.then(|| {
+            div()
+                .id("comments-open-failed")
+                .debug_selector(|| "comments-open-failed".into())
+                .ml(px(base))
+                .w(px(margin_w()))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .line_height(px(18.))
+                        .text_color(ink(Token::Ink2))
+                        .child("Comments for this note could not be opened."),
+                )
+                .child(
+                    Button::outline("comments-open-failed-retry")
+                        .when(cfg!(test), |b| {
+                            b.debug_selector(|| "comments-open-failed-retry".into())
+                        })
+                        .label("Try again")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let _ = this
+                                .ws
+                                .update(cx, |w, cx| w.reader_retry_comments_open(window, cx));
+                        })),
+                )
+        });
         col.child(watch)
             .children(prompt)
+            .children(open_failed_el)
             .children(cards_el)
             .children(detached_el)
             .into_any_element()
@@ -833,6 +872,10 @@ impl MarginView {
         // drawn at all, not even its exit ghost — the drawer slides in over a sheet that
         // opening it already closed, so the two never paint together.
         let drawer_up = compact && self.ws.upgrade().is_some_and(|w| w.read(cx).mobile.drawer);
+        let comments_open_failed = self
+            .ws
+            .upgrade()
+            .is_some_and(|w| w.read(cx).reader.comments_open_failed);
         let layer = if (consent_up || drawer_up) && compact {
             None
         } else {
@@ -860,7 +903,7 @@ impl MarginView {
                 .or_else(|| {
                     // No living card to open the sheet on: the pill asked for the
                     // Detached list alone, as the sheet's own (only) group.
-                    (detached_sheet && !detached.is_empty() && !calm)
+                    (detached_sheet && (!detached.is_empty() || comments_open_failed) && !calm)
                         .then(|| self.detached_sheet(&detached, detached_open, window, cx))
                 })
         };
@@ -1199,10 +1242,29 @@ fn label_row(c: &Card, open: bool, pos: (usize, usize)) -> Div {
         })
 }
 
+/// The line a card whose last action could not be saved carries (L4): the
+/// comment field's wording with its retry hint while a reply field is open
+/// on the card, plain "Not saved." for button actions (the button is the retry).
+fn card_failed_text(failed: &Option<(String, bool)>, id: &str) -> Option<String> {
+    let (failed_id, field_open) = failed.as_ref()?;
+    if failed_id != id {
+        return None;
+    }
+    Some(if *field_open {
+        format!(
+            "Not saved. {} to try again \u{b7} Esc cancels",
+            crate::shortcuts::keys("\u{21b5}")
+        )
+    } else {
+        "Not saved.".to_string()
+    })
+}
+
 fn card(
     c: &Card,
     open: bool,
     replying: bool,
+    failed_line: Option<String>,
     field: Entity<crate::input::TextField>,
     pos: (usize, usize),
     now: i64,
@@ -1365,6 +1427,17 @@ fn card(
                 .child(field),
         );
     }
+    if let Some(line) = failed_line {
+        col = col.child(
+            div()
+                .font_family(theme::MONO_FONT)
+                .text_size(px(11.))
+                .line_height(px(16.))
+                .text_color(ink(Token::Ink3))
+                .debug_selector(|| "card-save-failed".into())
+                .child(line),
+        );
+    }
     let (a, d, p, rpl, k) = (
         c.id.clone(),
         c.id.clone(),
@@ -1463,6 +1536,7 @@ fn own_card(
     open: bool,
     editing: bool,
     failed: bool,
+    card_failed_line: Option<String>,
     on_highlight: bool,
     field: Entity<crate::input::TextField>,
     now: i64,
@@ -1558,6 +1632,18 @@ fn own_card(
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
                     .child(format!("you \u{b7} {}", ago(now, c.at))),
+            );
+        }
+        if let Some(line) = card_failed_line {
+            col = col.child(
+                div()
+                    .pl(px(28.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(11.))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .debug_selector(|| "card-save-failed".into())
+                    .child(line),
             );
         }
     }
@@ -1665,6 +1751,7 @@ fn detached_section(
     has_selection: bool,
     flashing: bool,
     compact: bool,
+    card_failed: Option<String>,
     (base, top): (f32, f32),
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
@@ -1682,6 +1769,7 @@ fn detached_section(
             has_selection,
             flashing,
             compact,
+            card_failed,
             cx,
         ))
         .into_any_element()
@@ -1696,6 +1784,7 @@ pub(super) fn detached_group(
     has_selection: bool,
     flashing: bool,
     compact: bool,
+    card_failed: Option<String>,
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
     let head = div()
@@ -1818,6 +1907,15 @@ pub(super) fn detached_group(
                         .line_height(px(18.))
                         .text_color(ink(Token::Ink2))
                         .child(super::own::snippet(&super::own::plain(&d.body), 90)),
+                );
+            }
+            if card_failed.as_deref() == Some(d.id.as_str()) {
+                item = item.child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(ink(Token::Ink3))
+                        .child("Not saved."),
                 );
             }
             // No selection (off phones, where the tap arms instead): the
