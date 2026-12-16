@@ -2295,7 +2295,7 @@ fn a_phone_tap_with_every_kind_off_always_opens_something(cx: &mut TestAppContex
         "the comments sheet opened"
     );
     assert!(
-        cx.debug_bounds("sheet-off-settings").is_some(),
+        cx.debug_bounds("sheet-sentence-action").is_some(),
         "the off sentence and its button are at the sheet's top"
     );
     // Closed again, Check me: the sentence opens instead of nothing.
@@ -2311,8 +2311,8 @@ fn a_phone_tap_with_every_kind_off_always_opens_something(cx: &mut TestAppContex
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// Phone, every kind off and no comments: the pill's tap opens the sentence
-/// popover instead of a dead tap.
+/// Phone, every kind off and no comments: the pill's tap opens the comments
+/// sheet with the off sentence and its button drawn, never a dead tap.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
 fn a_phone_tap_with_no_comments_opens_the_off_sentence(cx: &mut TestAppContext) {
@@ -2325,9 +2325,24 @@ fn a_phone_tap_with_no_comments_opens_the_off_sentence(cx: &mut TestAppContext) 
     draw(cx, &ws, (390., 844.));
     let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
     cx.simulate_click(pill.center(), gpui::Modifiers::none());
+    // The sheet arrives with an animation: let it land before reading it.
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
+    draw(cx, &ws, (390., 844.));
     assert!(
-        ws.read_with(cx, |w, _| w.reader.stopped_open),
-        "the off sentence opened"
+        cx.debug_bounds("touch-sheet").is_some(),
+        "the comments sheet opened with no comments"
+    );
+    assert!(
+        cx.debug_bounds("sheet-sentence").is_some(),
+        "the off sentence is drawn at its top"
+    );
+    assert!(
+        cx.debug_bounds("sheet-sentence-action").is_some(),
+        "with its way to Settings"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

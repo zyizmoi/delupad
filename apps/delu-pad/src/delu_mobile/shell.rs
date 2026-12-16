@@ -2504,20 +2504,10 @@ impl Workspace {
             }),
             notes: Rc::new(move |window: &mut Window, cx: &mut App| {
                 let _ = w2.update(cx, |w, cx| {
-                    // Every status word that carries a sentence opens it
-                    // here too, never a tap that does nothing. Everything
-                    // off always opens something: the comments sheet with
-                    // the sentence at its top when there are comments,
-                    // else the sentence itself.
-                    let bare = w.reader.bar_status(cx, w2.entity_id());
-                    if bare.word == "nothing switched on" {
-                        w.reader_show_off(window, cx);
-                    } else if !bare.tip.is_empty() {
-                        w.reader.stopped_open = !w.reader.stopped_open;
-                        cx.notify();
-                    } else {
-                        w.reader_toggle_notes(window, cx)
-                    }
+                    // Every word in the bar, and the pill, opens the one
+                    // comments sheet: its top carries the current state's
+                    // sentence and its button, with or without comments.
+                    w.reader_toggle_notes(window, cx)
                 });
             }),
             new_note: Rc::new(
@@ -2534,7 +2524,7 @@ impl Workspace {
                     if crate::settings::prefs().reader.any_kind_on() {
                         w.reader_check_me(cx);
                     } else {
-                        w.reader_show_off(window, cx);
+                        w.reader_show_sentence(window, cx);
                     }
                 });
             }),

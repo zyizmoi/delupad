@@ -96,25 +96,33 @@ pub struct Stop {
     /// Why it stopped.
     #[serde(default)]
     pub reason: StopReason,
-    /// When it ends; `None` when the reason has no end (a gone model ends
-    /// when another model is picked, never by waiting).
-    #[serde(default)]
-    pub until_ms: Option<u64>,
+    /// When it ends, ms since the epoch. Every stop has one: waiting always
+    /// ends it, at the latest by this time (an older build's record with no
+    /// end reads as already over, never as a stop that lasts for good).
+    #[serde(default, deserialize_with = "end_from_json")]
+    pub until_ms: u64,
     /// How long it was set for: the most it may run from now, so a clock set
     /// back cannot stretch it past its own length.
     #[serde(default)]
     pub length_ms: u64,
 }
 
+/// Reads an end written by an older build as `null` (a stop that never
+/// ended): it reads as already over, so an upgrade can never revive a stop
+/// that lasts for good.
+fn end_from_json<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    Ok(Option::<u64>::deserialize(d)?.unwrap_or_default())
+}
+
 impl Stop {
-    /// A stop raised at `now_ms`: it holds until `until_ms`, or with none
-    /// until its subject changes.
+    /// A stop raised at `now_ms`: it holds until `until_ms` (a time at or
+    /// before `now_ms` makes one that holds nothing).
     pub fn new(
         provider: ProviderKind,
         model: String,
         key: String,
         reason: StopReason,
-        until_ms: Option<u64>,
+        until_ms: u64,
         now_ms: u64,
     ) -> Self {
         Self {
@@ -123,16 +131,15 @@ impl Stop {
             key,
             reason,
             until_ms,
-            length_ms: until_ms.map_or(0, |u| u.saturating_sub(now_ms)),
+            length_ms: until_ms.saturating_sub(now_ms),
         }
     }
 
     /// The instant this stop ends as seen from `now_ms`: its own end, never
     /// further off than its length from now (a clock set back one year must
     /// not show, or wake for, a year of the stop).
-    pub fn end_from(&self, now_ms: u64) -> Option<u64> {
-        self.until_ms
-            .map(|until| until.min(now_ms.saturating_add(self.length_ms)))
+    pub fn end_from(&self, now_ms: u64) -> u64 {
+        self.until_ms.min(now_ms.saturating_add(self.length_ms))
     }
 
     /// Brings the stored end back to one length from `now_ms` when the
@@ -141,11 +148,8 @@ impl Stop {
     /// back then costs at most the stop's own length, never the setback.
     /// Returns whether it changed.
     pub fn repair(&mut self, now_ms: u64) -> bool {
-        let Some(until) = self.until_ms else {
-            return false;
-        };
-        if until.saturating_sub(now_ms) > self.length_ms {
-            self.until_ms = Some(now_ms.saturating_add(self.length_ms));
+        if self.until_ms.saturating_sub(now_ms) > self.length_ms {
+            self.until_ms = now_ms.saturating_add(self.length_ms);
             true
         } else {
             false
@@ -167,7 +171,7 @@ impl Stop {
         if !self.reason.is_model() && self.key != subject.key {
             return false;
         }
-        self.end_from(now_ms).is_none_or(|end| now_ms < end)
+        now_ms < self.end_from(now_ms)
     }
 }
 
@@ -185,7 +189,7 @@ pub fn retained_stops(stops: &[Stop], now_ms: u64) -> Vec<Stop> {
         if s.reason == StopReason::Unknown {
             continue;
         }
-        if s.end_from(now_ms).is_some_and(|end| end <= now_ms) {
+        if s.end_from(now_ms) <= now_ms {
             continue;
         }
         let same = kept.iter().any(|k| {
@@ -219,6 +223,8 @@ pub struct StopSubject {
 mod tests {
     use super::*;
 
+    const DAY_MS: u64 = 86_400_000;
+
     fn subject(provider: ProviderKind, model: &str, key: &str) -> StopSubject {
         StopSubject {
             provider: Some(provider),
@@ -233,7 +239,7 @@ mod tests {
             "m".into(),
             "k1".into(),
             StopReason::Quota,
-            Some(now + 60_000),
+            now + 60_000,
             now,
         )
     }
@@ -249,32 +255,39 @@ mod tests {
     }
 
     #[test]
-    fn a_model_stop_has_no_end_and_follows_the_model() {
+    fn a_model_stop_follows_the_model_and_still_ends() {
         let s = Stop::new(
             ProviderKind::Anthropic,
             "m".into(),
             "k1".into(),
             StopReason::ModelGone,
-            None,
+            DAY_MS,
             1_000,
         );
-        assert!(s.holds(u64::MAX / 2, &subject(ProviderKind::Anthropic, "m", "k9")));
+        assert!(s.holds(DAY_MS - 1, &subject(ProviderKind::Anthropic, "m", "k9")));
         assert!(!s.holds(1_000, &subject(ProviderKind::Anthropic, "other", "k1")));
-        assert_eq!(
-            s.end_from(1_000),
-            None,
-            "no year, no end: another pick ends it"
-        );
+        assert_eq!(s.end_from(1_000), DAY_MS, "a day, not for ever");
+        assert!(!s.holds(DAY_MS, &subject(ProviderKind::Anthropic, "m", "k9")));
+    }
+
+    #[test]
+    fn an_old_record_without_an_end_reads_as_over() {
+        // An older build wrote no end for a gone model; it must never
+        // revive as a stop that lasts for good.
+        let json = r#"{"provider":{"type":"anthropic"},"model":"m","key":"k","reason":"model-gone","until_ms":null}"#;
+        let s: Stop = serde_json::from_str(json).unwrap();
+        assert!(!s.holds(1_000, &subject(ProviderKind::Anthropic, "m", "k")));
+        assert!(retained_stops(&[s], 1_000).is_empty());
     }
 
     #[test]
     fn a_clock_set_back_never_stretches_a_stop() {
         let mut s = quota(10_000); // until 70_000, one minute long
         // Clock set back an hour: the end reads one length from now, not the stored end.
-        assert_eq!(s.end_from(1_000), Some(61_000));
+        assert_eq!(s.end_from(1_000), 61_000);
         // The host repairs the record once; the stop then ends a length from the new now.
         assert!(s.repair(1_000));
-        assert_eq!(s.until_ms, Some(61_000));
+        assert_eq!(s.until_ms, 61_000);
         assert!(!s.repair(1_000), "nothing left to repair");
         assert!(s.holds(1_000, &subject(ProviderKind::Anthropic, "m", "k1")));
         assert!(!s.holds(61_000, &subject(ProviderKind::Anthropic, "m", "k1")));

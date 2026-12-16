@@ -2603,8 +2603,12 @@ impl Workspace {
         // The bar's sentence popover: every word that carries one opens it
         // (a stop's reason with its helping button, the everything-off line
         // with its way to Settings, a failure or a wait with just the
-        // sentence), hung from the status cluster.
-        let stopped_pop: Option<AnyElement> = if self.reader.stopped_open && !bare.tip.is_empty() {
+        // sentence), hung from the status cluster. The sentence and its
+        // button come from the one function the phone sheet draws too.
+        let sentence = self.reader.sentence(cx, cx.entity_id());
+        let stopped_pop: Option<AnyElement> = if self.reader.stopped_open
+            && let Some((tip, action)) = sentence
+        {
             self.reader.status_bounds.borrow().as_ref().map(|bounds| {
                 let b = *bounds;
                 let close = |w: &mut Self, cx: &mut Context<Self>| {
@@ -2622,42 +2626,28 @@ impl Workspace {
                             .text_size(px(13.5))
                             .line_height(px(19.))
                             .text_color(ink)
-                            .child(bare.tip.clone()),
+                            .child(tip),
                     );
-                let action: Option<AnyElement> = if bare.word == "nothing switched on" {
-                    Some(
-                        crate::design::Button::primary("reader-off-settings")
-                            .label("Open Settings")
-                            .on_click(cx.listener(move |w, _, window, cx| {
-                                w.reader.stopped_open = false;
-                                w.dismiss_soft_keyboard(window, cx);
+                let action: Option<AnyElement> = action.map(|a| {
+                    use crate::delu_reader::state::SentenceAction as A;
+                    let (id, label) = match a {
+                        A::OpenSettings => ("reader-off-settings", "Open Settings"),
+                        A::ChangeModel => ("reader-stopped-change", "Change model"),
+                        A::TryAgain => ("reader-stopped-retry", "Try again"),
+                    };
+                    crate::design::Button::primary(id)
+                        .label(label)
+                        .on_click(cx.listener(move |w, _, window, cx| {
+                            w.reader.stopped_open = false;
+                            w.dismiss_soft_keyboard(window, cx);
+                            if a == A::TryAgain {
+                                w.reader_check_me(cx);
+                            } else {
                                 w.open_reader_settings(false, window, cx);
-                            }))
-                            .into_any_element(),
-                    )
-                } else {
-                    self.reader.stopped.as_ref().map(|s| {
-                        if s.action == delu_reader::FailureAction::ChangeModel {
-                            crate::design::Button::primary("reader-stopped-change")
-                                .label("Change model")
-                                .on_click(cx.listener(move |w, _, window, cx| {
-                                    w.reader.stopped_open = false;
-                                    w.dismiss_soft_keyboard(window, cx);
-                                    w.open_reader_settings(false, window, cx);
-                                }))
-                                .into_any_element()
-                        } else {
-                            crate::design::Button::primary("reader-stopped-retry")
-                                .label("Try again")
-                                .on_click(cx.listener(move |w, _, window, cx| {
-                                    w.reader.stopped_open = false;
-                                    w.dismiss_soft_keyboard(window, cx);
-                                    w.reader_check_me(cx);
-                                }))
-                                .into_any_element()
-                        }
-                    })
-                };
+                            }
+                        }))
+                        .into_any_element()
+                });
                 if let Some(action) = action {
                     pop = pop.child(div().flex().justify_end().child(action));
                 }

@@ -451,9 +451,16 @@ impl Bridge {
         if self.pending_saved.get(&id).is_some_and(|c| c == &content) {
             return;
         }
-        // Nothing owed and nothing ever written this session: absence reads
-        // as empty on restore, so leave no file behind.
-        if hashes.is_empty() && runs.is_empty() && !self.pending_saved.contains_key(&id) {
+        // Nothing owed: absence reads as empty on restore, so leave no file
+        // behind, and remove one an earlier look wrote (a read the gate has
+        // since settled must not come back on a restart).
+        if hashes.is_empty() && runs.is_empty() {
+            let on_disk =
+                drive(delu_ports::Vault::read(&self.vault, &file)).is_some_and(|r| r.is_ok());
+            if on_disk {
+                let _ = drive(delu_ports::Vault::remove(&self.vault, &file));
+                self.pending_saved.remove(&id);
+            }
             return;
         }
         self.pending_saved.insert(id, content.clone());
@@ -820,6 +827,12 @@ impl Bridge {
             let path = run.path().as_str().to_owned();
             self.persist_pending(&path);
         }
+        // The look may have settled paragraphs (the gate passed them): save
+        // what is still owed for every open note, so a restart does not
+        // bring a settled paragraph back as a read.
+        for vp in self.session.open_paths() {
+            self.persist_pending(vp.as_str());
+        }
         runs
     }
 
@@ -844,6 +857,16 @@ impl Bridge {
     /// The stop that holds for what the next automatic call would use now.
     pub(crate) fn active_stop(&self, now: u64) -> Option<&delu_ai::Stop> {
         self.session.active_stop(now)
+    }
+
+    /// The provider's own model list: a gone stop for a model it names
+    /// again ends. Returns whether one ended (the host then saves the list).
+    pub(crate) fn set_listed_models(
+        &mut self,
+        provider: &delu_ai::ProviderKind,
+        models: &[String],
+    ) -> bool {
+        self.session.set_listed_models(provider, models)
     }
 
     /// What the next automatic call would use, for matching stops.
@@ -2719,6 +2742,166 @@ mod tests {
         assert!(!BridgeError::Reader(ReaderError::Llm(LlmError::Auth)).is_not_now());
         assert!(!BridgeError::NotReady.is_not_now());
         assert!(!BridgeError::Path("x".into()).is_not_now());
+    }
+
+    /// A paragraph read once with no comment (the answer was "nothing")
+    /// stays read across switches and a reopen: opening the note again sends
+    /// nothing for it. (Run 3, read 10: the shopping list was read once, kinds
+    /// went off and on, the model changed and changed back, and opening it
+    /// from search sent a read nobody asked for.)
+    #[test]
+    fn a_nothing_read_stays_read_across_switches_and_a_reopen() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        let edited = ESSAY.replace(PARA, &format!("{PARA} {}", MORE.trim()));
+        let nothing = r#"{"annotations":[],"nothing_to_flag":true}"#.to_owned();
+        let mock = Arc::new(delu_ai::MockLlm::with_responses([nothing.clone()]));
+        let with = |b: &mut Bridge, model: &str| {
+            let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+            let client = crate::delu_egress::Egress::with_fake_llm_http(
+                shared,
+                delu_ports::ReplayHttp::new(),
+                false,
+            );
+            let built = crate::delu_egress::Built {
+                client: SharedLlm::new(client),
+                model: delu_ai::ModelRef {
+                    provider: delu_ai::ProviderKind::Anthropic,
+                    model: model.into(),
+                },
+                test_double: true,
+                refusal: None,
+                hold: HoldFlag::new(),
+                builtin_key: false,
+            };
+            b.set_client(&built);
+        };
+        let t0: u64;
+        {
+            let mut b = Bridge::open(
+                &by_name(ESSAY),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap();
+            with(&mut b, "mock");
+            written(&mut b, 1);
+            t0 = now_ms();
+            let runs = b.tick_at(t0, env(true, false, false));
+            assert!(
+                !runs.is_empty(),
+                "nothing ran: next_wake {:?} skips {:?}",
+                b.next_wake(t0),
+                b.gate_skips("Cars.md")
+            );
+            let run = runs.into_iter().next().expect("one run");
+            let result = drive(run.call(&*b.client())).unwrap();
+            b.finish(run, result).unwrap();
+            assert_eq!(mock.calls(), 1, "one read, answered with nothing");
+            // The switches go off and on, the model changes and changes back.
+            let mut off = ReaderSettings::default();
+            off.enabled_kinds.clear();
+            b.apply_settings(off);
+            b.apply_settings(ReaderSettings::default());
+            with(&mut b, "mock-other");
+            with(&mut b, "mock");
+        }
+        // Reopened over the same library, the note is opened again.
+        let mut b = Bridge::open(
+            &by_name(&edited),
+            Some(dir.clone()),
+            ReaderSettings::default(),
+        )
+        .unwrap();
+        with(&mut b, "mock");
+        b.sync_note("Cars.md", &edited).unwrap();
+        assert!(
+            b.tick_at(t0 + 90_000, env(true, false, false)).is_empty(),
+            "opening a note read once sends nothing for unchanged paragraphs"
+        );
+        assert_eq!(mock.calls(), 1, "no read went out on open");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A gate that passes everything: the paragraph was looked at and nothing
+    /// was worth saying.
+    struct SkipGate;
+
+    impl delu_ai::Gate for SkipGate {
+        fn decide(&self, _: &delu_ai::GateInput<'_>) -> delu_ai::GateDecision {
+            delu_ai::GateDecision::skip(delu_ai::GateReason::Trivial)
+        }
+    }
+
+    /// A paragraph the gate passed is read once: after the switches move, the
+    /// model changes and back, and a restart, opening it sends nothing. (Run
+    /// 3, read 10: the shopping list said "nothing new", then read again on a
+    /// plain open.)
+    #[test]
+    fn a_gate_passed_paragraph_stays_read_across_switches_and_a_reopen() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        let by_name = |md: &str| vec![("Cars.md".to_owned(), md.to_owned())];
+        let edited = ESSAY.replace(PARA, &format!("{PARA} {}", MORE.trim()));
+        let mock = Arc::new(delu_ai::MockLlm::new());
+        let with = |b: &mut Bridge, model: &str| {
+            let shared: Arc<dyn delu_ai::LlmClient + Send + Sync> = mock.clone();
+            let client = crate::delu_egress::Egress::with_fake_llm_http(
+                shared,
+                delu_ports::ReplayHttp::new(),
+                false,
+            );
+            let built = crate::delu_egress::Built {
+                client: SharedLlm::new(client),
+                model: delu_ai::ModelRef {
+                    provider: delu_ai::ProviderKind::Anthropic,
+                    model: model.into(),
+                },
+                test_double: true,
+                refusal: None,
+                hold: HoldFlag::new(),
+                builtin_key: false,
+            };
+            b.set_client(&built);
+        };
+        let t0: u64;
+        {
+            let mut b = Bridge::open(
+                &by_name(ESSAY),
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap();
+            with(&mut b, "mock");
+            written(&mut b, 1);
+            b.set_gate(Some(Arc::new(SkipGate)));
+            t0 = now_ms();
+            assert!(
+                b.tick_at(t0, env(true, false, false)).is_empty(),
+                "the gate passed the paragraph: nothing to read"
+            );
+            // The switches go off and on, the model changes and changes back.
+            let mut off = ReaderSettings::default();
+            off.enabled_kinds.clear();
+            b.apply_settings(off);
+            b.apply_settings(ReaderSettings::default());
+            with(&mut b, "mock-other");
+            with(&mut b, "mock");
+        }
+        // Reopened over the same library, the note is opened again.
+        let mut b = Bridge::open(
+            &by_name(&edited),
+            Some(dir.clone()),
+            ReaderSettings::default(),
+        )
+        .unwrap();
+        with(&mut b, "mock");
+        b.sync_note("Cars.md", &edited).unwrap();
+        assert!(
+            b.tick_at(t0 + 90_000, env(true, false, false)).is_empty(),
+            "a passed paragraph is not read again on open"
+        );
+        assert_eq!(mock.calls(), 0, "no read went out");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Slice 4 step 5: a move is not an ordinary edit. The sidecar takes the

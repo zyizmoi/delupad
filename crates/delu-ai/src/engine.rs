@@ -397,10 +397,7 @@ impl ReaderEngine {
             .stops
             .iter()
             .filter(|s| s.holds(now_ms, &self.subject))
-            .min_by_key(|s| match s.end_from(now_ms) {
-                None => (0, 0),
-                Some(end) => (1, end),
-            })
+            .min_by_key(|s| s.end_from(now_ms))
     }
 
     /// Replaces the gate (the default is [`HeuristicGate`]). Earlier skips are forgotten.
@@ -1038,12 +1035,9 @@ impl ReaderEngine {
         if self.in_flight.is_some() {
             return None;
         }
-        // A stop decides first: a gone model never wakes again, and a timed
-        // stop wakes when it ends (never before), on top of the usual due time.
-        let stop_end = match self.active_stop(now_ms) {
-            None => None,
-            Some(s) => Some(s.end_from(now_ms)?),
-        };
+        // A stop decides first: nothing wakes before it ends (its end is
+        // always known), on top of the usual due time.
+        let stop_end = self.active_stop(now_ms).map(|s| s.end_from(now_ms));
         let due = match self.settings.mode {
             Mode::Manual => return None,
             Mode::AfterParagraph => self

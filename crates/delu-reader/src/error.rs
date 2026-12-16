@@ -178,10 +178,14 @@ pub fn quota_reset_ms(e: &delu_ai::LlmError, now_ms: u64) -> Option<u64> {
     }
 }
 
+/// The longest a withdrawn-model stop lasts: a day. The provider's list
+/// naming the model again, or the person's own Check me, ends it sooner;
+/// nothing may hold it for good.
+pub const MODEL_GONE_MS: u64 = 86_400_000;
+
 /// When automatic calls may resume after `e`: its named future reset, or
 /// one hour from now when it gave none (unknown or past alike). A gone
-/// model has no wait at all (see [`stop_for_failure`]): another pick ends
-/// it, never the clock, so no far-future instant is made here.
+/// model is capped at [`MODEL_GONE_MS`] by [`stop_for_failure`].
 #[must_use]
 pub fn stopped_until_ms(e: &delu_ai::LlmError, now_ms: u64) -> u64 {
     quota_reset_ms(e, now_ms).unwrap_or_else(|| now_ms.saturating_add(RESET_FALLBACK_MS))
@@ -191,9 +195,10 @@ pub fn stopped_until_ms(e: &delu_ai::LlmError, now_ms: u64) -> u64 {
 /// calls: quota, plan, a refused key, a rate limit and a withdrawn model.
 /// The record names what was asked (provider, model, a fingerprint of the
 /// key or sign-in, never the key), why, and until when: the provider's
-/// named reset or one hour for a timed reason, and no end at all for a gone
-/// model (another pick is what ends it). `None` for a failure that says
-/// nothing about the choice (network, unreadable answer, server error).
+/// named reset, one hour for a timed reason, or a day for a gone model
+/// (the provider listing it again, or a press, ends that sooner).
+/// `None` for a failure that says nothing about the choice (network,
+/// unreadable answer, server error).
 #[must_use]
 pub fn stop_for_failure(
     e: &delu_ai::LlmError,
@@ -210,7 +215,11 @@ pub fn stop_for_failure(
         E::ModelGone { .. } => StopReason::ModelGone,
         _ => return None,
     };
-    let until = (!reason.is_model()).then(|| stopped_until_ms(e, now_ms));
+    let until = if reason.is_model() {
+        now_ms.saturating_add(MODEL_GONE_MS)
+    } else {
+        stopped_until_ms(e, now_ms)
+    };
     Some(Stop::new(
         model.provider.clone(),
         model.model.clone(),
@@ -611,7 +620,7 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
 mod tests {
     use super::{
         FailureAction, day_month, gate_refusal_until, plain_llm_failure, quota_reset_ms,
-        reset_from_body, stopped_until_ms,
+        reset_from_body, stop_for_failure, stopped_until_ms,
     };
 
     const NOW: u64 = 1_766_105_600_000; // 2025-12-15T00:00:00Z
@@ -629,6 +638,31 @@ mod tests {
             stopped_until_ms(&delu_ai::LlmError::QuotaExceeded("x".into()), NOW),
             NOW + 3_600_000
         );
+    }
+
+    #[test]
+    fn a_gone_model_stop_ends_too() {
+        // Every stop has an end: a gone model's is 24 hours, its shortest
+        // honest span (the provider may list it again at any moment).
+        let model = delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "m".into(),
+        };
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "m".into(),
+            provider: "Anthropic".into(),
+        };
+        let s = stop_for_failure(&gone, &model, "k", NOW).expect("a gone model stops");
+        assert_eq!(s.reason, delu_ai::StopReason::ModelGone);
+        assert_eq!(s.end_from(NOW), NOW + super::MODEL_GONE_MS);
+        assert!(!s.holds(
+            NOW + super::MODEL_GONE_MS,
+            &delu_ai::StopSubject {
+                provider: Some(delu_ai::ProviderKind::Anthropic),
+                model: "m".into(),
+                key: "k".into(),
+            }
+        ));
     }
 
     #[test]

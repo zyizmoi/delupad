@@ -6173,7 +6173,7 @@ impl Workspace {
                         return;
                     }
                     if w.view == View::Doc
-                        && w.reader.detached_sheet
+                        && w.reader.sheet_alone
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_close_detached_sheet(window, cx);
@@ -6370,7 +6370,7 @@ impl Workspace {
                         return;
                     }
                     if w.view == View::Doc
-                        && w.reader.detached_sheet
+                        && w.reader.sheet_alone
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
                         w.reader_close_detached_sheet(window, cx);
