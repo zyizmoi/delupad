@@ -469,7 +469,10 @@ fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
             w.reader.status_text(cx, ws.entity_id()),
         )
     });
-    assert_eq!(word, "off", "drawn word beside the note: {status:?}");
+    assert_eq!(
+        word, "nothing switched on",
+        "drawn word beside the note: {status:?}"
+    );
     assert_eq!(tip, "Everything Delu looks for is switched off.");
     assert!(
         status.contains("Everything Delu looks for is switched off."),

@@ -2168,6 +2168,29 @@ fn nothing_to_ask_shows_for_a_few_seconds_on_return(cx: &mut TestAppContext) {
         status.contains("nothing to ask"),
         "desktop width draws it too: {status:?}"
     );
+    // Seen once: opening the note again (second and third returns, via
+    // the other note each time) never brings the calm seconds back.
+    for attempt in ["second", "third"] {
+        ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
+        cx.run_until_parked();
+        ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+        let (word, status) = ws.read_with(cx, |w, cx| {
+            (
+                w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+                w.reader.status_text(cx, ws.entity_id()),
+            )
+        });
+        assert_ne!(
+            word, "nothing new",
+            "{attempt} return must not replay: {status:?}"
+        );
+        assert!(
+            !status.contains("nothing to ask"),
+            "{attempt} return must not replay: {status:?}"
+        );
+    }
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
@@ -2220,6 +2243,13 @@ fn a_press_with_every_kind_off_sends_nothing_and_says_so(cx: &mut TestAppContext
         status.contains("Everything Delu looks for is switched off."),
         "desktop width draws it too: {status:?}"
     );
+    // At 320 the top bar still carries the word (the dock pill shortens
+    // to "all off" there, pinned in bottom_bar's unit tests).
+    draw(cx, &ws, (320., 650.));
+    let word = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).word.clone()
+    });
+    assert_eq!(word, "nothing switched on", "320px top-bar word");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
