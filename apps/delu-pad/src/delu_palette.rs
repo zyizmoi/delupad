@@ -1175,9 +1175,12 @@ impl Workspace {
 
     /// Picks when Delu reads from a palette command: the same saved choice Settings › Delu AI
     /// carries. While the consent sheet holds Delu, the choice is the sheet's question
-    /// (Review), never a silent write; the bridge follows the save through `set_pref`.
+    /// (Review), never a silent write; the bridge follows the save through `set_pref`. With
+    /// questions off there is no schedule to pick: it says so, with the way to turn them on.
     fn pick_cadence(&mut self, cadence: Cadence, cx: &mut Context<Self>) {
-        if self.reader.consent_held {
+        if !crate::settings::prefs().reader.questions_enabled {
+            crate::delu_ai_rows::say_questions_off(cx);
+        } else if self.reader.consent_held {
             crate::delu_consent::review(cx);
         } else {
             self.set_pref(|p| p.reader.cadence = cadence, cx);
@@ -1755,18 +1758,20 @@ impl Workspace {
                         ))
                 });
                 // the schedule commands tick the current choice, as a checked menu row does
-                // (design/menu.rs): a held reader reads only on ask, whatever is saved.
+                // (design/menu.rs): a held reader reads only on ask, whatever is saved. With
+                // questions off none of them is current.
                 let cadence_now = if self.reader.consent_held {
                     Cadence::OnAsk
                 } else {
                     crate::settings::prefs().reader.cadence
                 };
-                let is_now = matches!(
-                    (cmd.act, cadence_now),
-                    (Act::CadenceParagraph, Cadence::Paragraph)
-                        | (Act::CadenceFive, Cadence::FiveMinutes)
-                        | (Act::CadenceOnAsk, Cadence::OnAsk)
-                );
+                let is_now = crate::settings::prefs().reader.questions_enabled
+                    && matches!(
+                        (cmd.act, cadence_now),
+                        (Act::CadenceParagraph, Cadence::Paragraph)
+                            | (Act::CadenceFive, Cadence::FiveMinutes)
+                            | (Act::CadenceOnAsk, Cadence::OnAsk)
+                    );
                 base.child(icon_cell(cmd.icon))
                     .child(
                         div()
