@@ -1153,7 +1153,7 @@ fn a_look_in_another_window_drops_then_resumes_the_press_in_its_own(cx: &mut Tes
     let mut tcx = cx.cx.clone();
     let (ws2, vcx2) = tcx.add_window_view(Workspace::new);
     vcx2.run_until_parked();
-    ws2.update(cx, |w, cx| w.reader_probe_local_again(cx));
+    ws2.update(cx, |w, cx| w.reader_probe_saved_server(true, cx));
     vcx2.run_until_parked();
     pump_ms(cx, 3);
     let (pending, why) = press_recheck_state(&ws, cx);
@@ -7935,6 +7935,73 @@ fn a_named_app_that_stops_answering_is_no_longer_found(cx: &mut TestAppContext) 
         Some("llama.cpp isn't answering. Open it, then try again.")
     );
     assert_eq!(probe(cx), LocalProbe::NotFound);
+}
+
+/// `Ports` that notes every address asked.
+struct Asked(Ports, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl delu_ports::HttpClient for Asked {
+    fn send(
+        &self,
+        request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        self.1.lock().expect("lock").push(request.url.clone());
+        self.0.send(request)
+    }
+}
+
+/// The other ports are asked only while the person is looking at the setting: a Check me
+/// whose saved model is gone asks the saved server alone, and a reader with no server
+/// saved asks nothing.
+#[gpui::test]
+fn outside_the_setting_only_the_saved_server_is_asked(cx: &mut TestAppContext) {
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![
+            (11434, "/api/tags", "", OLLAMA_TAGS),
+            (11434, "/api/show", "", CHATS),
+        ]),
+    );
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(Asked(
+        Ports(vec![
+            (11434, "/api/tags", "", r#"{"models":[{"name":"other"}]}"#),
+            (11434, "/api/show", "", CHATS),
+        ]),
+        asked.clone(),
+    ));
+    cx.update(|_, app| crate::delu_settings::set_local_http_for_test(app, Some(http)));
+    look(cx, &ws);
+    let ports_asked = || {
+        let mut ports: Vec<String> = asked
+            .lock()
+            .expect("lock")
+            .drain(..)
+            .filter_map(|url| url.split(['/', ':']).nth(4).map(str::to_owned))
+            .collect();
+        ports.sort();
+        ports.dedup();
+        ports
+    };
+    assert!(ports_asked().len() > 1, "the look itself asks every port");
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle(cx);
+    assert_eq!(ports_asked(), ["11434"]);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.local_kind = crate::delu_settings::LocalKind::default();
+                p.reader.local_address.clear();
+                p.reader.model.clear();
+                p.reader
+                    .set_model_for(crate::delu_settings::Provider::OnThisComputer, "");
+            },
+            cx,
+        );
+        w.reader_sync_client(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ports_asked(), Vec::<String>::new());
 }
 
 /// H1: a saved server that stops answering is never swapped for another one.

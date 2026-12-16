@@ -1319,9 +1319,10 @@ impl Workspace {
         // local provider at launch has had no settings change to apply yet, and its
         // runs must record no dollars from the first read on.
         self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
-        // A local choice with no model yet (saved pick empty, no probe answer
-        // this session): look once, so the shown default is the one used.
-        if choice.model.is_empty() && choice.provider.is_local() {
+        // A saved server with no model yet (saved pick empty, no probe answer
+        // this session): ask it, so the shown default is the one used. With no
+        // server saved, the ports are looked at only from the setting.
+        if choice.model.is_empty() && choice.provider.is_local() && choice.local_kind.is_some() {
             self.reader_fetch_local_models(cx);
         }
         if self.reader.choice.as_ref() == Some(&choice) {
@@ -2217,11 +2218,7 @@ impl Workspace {
         // Ask first (beginning the look when none is out; a fresh one when
         // the waiting press expired), then remember the generation that
         // will answer this press.
-        if expired {
-            self.reader_probe_local_again(cx);
-        } else {
-            self.reader_probe_local_now(cx);
-        }
+        self.reader_probe_saved_server(expired, cx);
         let active = crate::delu_settings::effective_provider(&prefs);
         let probe_gen = cx
             .global::<crate::delu_settings::ReaderUi>()
