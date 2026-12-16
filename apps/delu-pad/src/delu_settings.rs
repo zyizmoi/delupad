@@ -403,6 +403,9 @@ impl Provider {
     /// the web build and Android cannot reach a server on this computer).
     #[must_use]
     pub fn available(self) -> bool {
+        if self.is_local() && !local_ai_on() {
+            return false;
+        }
         match self.caps().runs {
             Where::Everywhere => true,
             Where::DesktopAndAndroid => !cfg!(target_family = "wasm"),
@@ -1425,6 +1428,7 @@ pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
 /// listening under test, so the answer is planted, not awaited).
 #[cfg(test)]
 pub(crate) fn seed_local_probe(cx: &mut App, found: Option<delu_llm::DiscoveredLocalServer>) {
+    set_local_ai_on_for_test(true);
     if !cx.has_global::<ReaderUi>() {
         return;
     }
@@ -1451,6 +1455,7 @@ pub(crate) fn seed_local_probe(cx: &mut App, found: Option<delu_llm::DiscoveredL
 /// Seeds the probing state for render tests (a probe is on its way).
 #[cfg(test)]
 pub(crate) fn seed_local_probing(cx: &mut App) {
+    set_local_ai_on_for_test(true);
     if !cx.has_global::<ReaderUi>() {
         return;
     }
@@ -1467,7 +1472,7 @@ pub(crate) fn seed_local_probing(cx: &mut App) {
 /// [`Workspace::spawn_local_probe`] with the returned generation. Manual
 /// retries ([`Workspace::reader_probe_local_now`]) ignore this due check.
 pub(crate) fn begin_local_probe_if_due(cx: &mut App) -> Option<u64> {
-    if !cx.has_global::<ReaderUi>() {
+    if !local_ai_on() || !cx.has_global::<ReaderUi>() {
         return None;
     }
     let prefs = crate::settings::prefs().reader;
@@ -1488,11 +1493,9 @@ pub(crate) fn begin_local_probe_if_due(cx: &mut App) -> Option<u64> {
     ui.local_rechecked = true;
     ui.local_probe_gen += 1;
     let probe_gen = ui.local_probe_gen;
-    let dropped = ui.press_recheck.take_if(|p| p.probe_gen != probe_gen);
-    drop(ui);
     // No notify here: this runs inside a render, and the dropped press's
     // window redraws at its expiry timer at the latest.
-    let _ = dropped;
+    let _ = ui.press_recheck.take_if(|p| p.probe_gen != probe_gen);
     Some(probe_gen)
 }
 
@@ -2507,6 +2510,38 @@ pub(crate) struct PressRecheck {
 /// The probe timeouts in use (discovery, a typed address, a model fetch),
 /// longest first: a press waiting longer than this starts anew.
 pub(crate) const PRESS_RECHECK_LIMIT_MS: u64 = 3_000;
+
+/// Local AI ships complete but switched off for 0.2.0-beta.3 (on from 0.3.0):
+/// no "On this computer" row anywhere, no probe or request to a local port,
+/// and a saved local choice counts as nothing connected (kept saved, unused,
+/// working again once this flips). Tests override per test (below).
+pub(crate) const LOCAL_AI_ON: bool = false;
+
+#[cfg(test)]
+thread_local! {
+    static LOCAL_AI_OVERRIDE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether local AI is on in this build (see [`LOCAL_AI_ON`]).
+pub(crate) fn local_ai_on() -> bool {
+    #[cfg(test)]
+    if let Some(on) = LOCAL_AI_OVERRIDE.with(|o| o.get()) {
+        return on;
+    }
+    LOCAL_AI_ON
+}
+
+/// Tests only: switch local AI for this test thread (no env, no feature).
+#[cfg(test)]
+pub(crate) fn set_local_ai_on_for_test(on: bool) {
+    LOCAL_AI_OVERRIDE.with(|o| o.set(Some(on)));
+}
+
+/// Tests only: forget any override (the suite default is the constant: off).
+#[cfg(test)]
+pub(crate) fn clear_local_ai_override_for_test() {
+    LOCAL_AI_OVERRIDE.with(|o| o.set(None));
+}
 
 /// A dropped waiting press redraws its own window (its header derived its
 /// busy word from the press, so losing the press loses the word there).
@@ -5697,6 +5732,9 @@ impl Workspace {
     /// The discovery probe: one short look at the two well-known loopback ports, through
     /// the no-proxy transport. Nothing is polled; the answer lands once.
     pub(crate) fn spawn_local_probe(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if !local_ai_on() {
+            return;
+        }
         // A typed address in use stays in use: probe it, never the well-known
         // ports, so discovery cannot overwrite the saved choice behind the
         // person's back. Clearing the address (empty save) returns here.
@@ -5732,7 +5770,7 @@ impl Workspace {
     /// starts anew): the older look's answer lands stale and changes
     /// nothing.
     pub(crate) fn reader_probe_local_again(&mut self, cx: &mut Context<Self>) {
-        if !cx.has_global::<ReaderUi>() {
+        if !local_ai_on() || !cx.has_global::<ReaderUi>() {
             return;
         }
         let generation = self.begin_local_probe(cx);
@@ -5743,7 +5781,7 @@ impl Workspace {
     /// Begins and spawns discovery in one step (button, picker, and Getting
     /// started paths: the flow's AI screen calls this when it enters).
     pub(crate) fn reader_probe_local_now(&mut self, cx: &mut Context<Self>) {
-        if !cx.has_global::<ReaderUi>() {
+        if !local_ai_on() || !cx.has_global::<ReaderUi>() {
             return;
         }
         if cx.global::<ReaderUi>().local_probe == LocalProbe::Probing {
@@ -5763,6 +5801,15 @@ impl Workspace {
         found: Option<delu_llm::DiscoveredLocalServer>,
         cx: &mut Context<Self>,
     ) {
+        if !local_ai_on() {
+            // Switched off while out: the look changes nothing, and a press
+            // waiting on it is dropped here, never left Some.
+            let dropped = cx.global_mut::<ReaderUi>().press_recheck.take();
+            if let Some(p) = dropped {
+                notify_press_dropped(p, cx);
+            }
+            return;
+        }
         // Stale look: it ends here. A press waiting on this very look is
         // dropped with it (its window redrawn), never left Some.
         let stale_dropped = {
@@ -5861,6 +5908,9 @@ impl Workspace {
     /// the typed address at once, then (in the probe) verify it resolves here and that a
     /// server answers there. Only then is it saved, with its models.
     pub(crate) fn reader_use_local_address(&mut self, cx: &mut Context<Self>) {
+        if !local_ai_on() {
+            return;
+        }
         let field = cx.global::<ReaderUi>().local_field.clone();
         let text = field.read(cx).text.trim().to_owned();
         let refuse = |w: &mut Self, cx: &mut Context<Self>, why: String| {
@@ -6257,7 +6307,7 @@ impl Workspace {
     /// (F16): one GET to the picked provider with the saved key, no note text. Failure
     /// leaves the bundled snapshot standing.
     fn reader_fetch_models(&mut self, provider: Provider, cx: &mut Context<Self>) {
-        if provider.is_dev_proxy() {
+        if provider.is_dev_proxy() || (provider.is_local() && !local_ai_on()) {
             return;
         }
         if provider.is_local() {
@@ -8135,6 +8185,7 @@ mod tests {
 
     #[test]
     fn capabilities_name_what_a_browser_cannot_do() {
+        set_local_ai_on_for_test(true);
         assert_eq!(Provider::ChatGpt.caps().auth, Auth::SignIn);
         assert_eq!(Provider::ChatGpt.caps().runs, Where::DesktopAndAndroid);
         assert!(Provider::OpenCodeGo.caps().opt_in.is_some());
@@ -8536,6 +8587,7 @@ mod tests {
     /// pass); dev rows stay dev-gated.
     #[test]
     fn shown_rows_are_the_connect_choices() {
+        set_local_ai_on_for_test(true);
         let listed: Vec<Provider> = Provider::listed(false).collect();
         if cfg!(target_family = "wasm") {
             assert_eq!(listed, [Provider::OpenAi, Provider::Anthropic]);
@@ -8566,6 +8618,7 @@ mod tests {
     /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
     #[test]
     fn hidden_provider_code_still_runs() {
+        set_local_ai_on_for_test(true);
         for hidden in [Provider::Google, Provider::Ollama, Provider::OpenRouter] {
             let prefs = ReaderPrefs {
                 provider: hidden,

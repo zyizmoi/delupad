@@ -30,6 +30,10 @@ impl FetchHttp {
 
     /// On the web the transport is the browser's `fetch`, so the plain default is right.
     #[cfg(target_family = "wasm")]
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "mirrors the native cfg's fallible client()"
+    )]
     fn client() -> Option<ReqwestClient> {
         Some(ReqwestClient::default())
     }
@@ -43,6 +47,10 @@ impl FetchHttp {
     }
 
     #[cfg(target_family = "wasm")]
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "mirrors the native cfg's fallible client_no_proxy()"
+    )]
     fn client_no_proxy() -> Option<ReqwestClient> {
         Some(ReqwestClient::default())
     }
