@@ -433,7 +433,10 @@ impl SidecarVault {
             // window's append cannot land between two of them
             f.write_all(&buf).map_err(io)?;
         }
-        delu_doc::vfs::read(&disk).map(Some).map_err(io)
+        // The write landed; a failed read-back must not turn it into a
+        // reported failure (a retry would write the comment twice).
+        // Memory appends locally instead (the Ok(None) path).
+        Ok(delu_doc::vfs::read(&disk).ok())
     }
 
     /// Persists `path` (whole memory text unioned to its own-top disk copy);
@@ -596,8 +599,22 @@ impl Vault for SidecarVault {
     ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             self.writable(path)?;
+            // Memory takes the new text only if disk takes it too: on a
+            // failed persist the prior text (unioned with what disk still
+            // holds) is restored, so the change never shows as saved
+            // while every later read disagrees. The caller still holds
+            // the words and retries the whole text.
+            let prior = self.mem.read(path).await.unwrap_or_default();
             self.mem.write(path, bytes).await?;
-            self.persist_or_dirty(path).await?;
+            if let Err(e) = self.persist_or_dirty(path).await {
+                let disk = self
+                    .disk_path(path)
+                    .and_then(|d| delu_doc::vfs::read(&d).ok())
+                    .unwrap_or_default();
+                let restored = union_sidecar(path.as_str(), &prior, &disk);
+                let _ = self.mem.write(path, &restored).await;
+                return Err(e);
+            }
             self.settle_after_write(path);
             Ok(())
         })
@@ -612,21 +629,24 @@ impl Vault for SidecarVault {
             self.writable(path)?;
             // A real append: one write at the end of this top's log file,
             // then memory takes the disk copy back (another window's
-            // events included). After a failed persist the path is dirty:
-            // the whole memory text (holding the failed events) is
-            // retried first, only then appended to. A failure is returned
-            // and the events stay in memory meanwhile — never dropped.
+            // events included). After a failed whole-text persist the
+            // path is dirty: memory is first re-unioned with disk, only
+            // then appended to. A failure is returned with memory
+            // untouched — the caller still holds the words and retries.
             if self.is_dirty(path) {
                 self.persist_or_dirty(path).await?;
             }
             match self.append_disk(path, bytes) {
                 Ok(Some(now)) => self.mem.write(path, &now).await?,
                 Ok(None) => self.mem.append(path, bytes).await?,
-                Err(e) => {
-                    self.mem.append(path, bytes).await?;
-                    self.mark_dirty(path, true);
-                    return Err(e);
-                }
+                // Nothing was written, so memory must not gain the event
+                // either: the card would show as saved while every later
+                // read (and a relaunch) disagrees, and a retry would put
+                // the same words in twice. The caller keeps the words in
+                // its field and retries the submit, which writes the
+                // comment exactly once. (A torn piece of a mid-write
+                // failure stays on disk; the reader skips that line.)
+                Err(e) => return Err(e),
             }
             self.settle_after_write(path);
             Ok(())
@@ -756,6 +776,106 @@ mod tests {
 
     fn temp() -> PathBuf {
         std::env::temp_dir().join(format!("delu-sidecar-{}", uuid::Uuid::new_v4()))
+    }
+
+    fn event_line(ev: &str) -> String {
+        format!(
+            "{{\"type\":\"created\",\"event_id\":\"{ev}\",\"at\":1,\"annotation\":{{\"id\":\"{ev}Q\",\"note_id\":\"n1\",\"kind\":\"comment\",\"by\":\"user\",\"anchor\":{{\"exact\":\"x\",\"prefix\":\"\",\"suffix\":\"\",\"start\":0,\"end\":1}},\"title\":\"t\",\"body\":\"b\",\"confidence\":\"high\",\"severity\":\"low\",\"at\":1}}}}\n"
+        )
+    }
+
+    /// A failed append (disk blocked) changes nothing anywhere: memory
+    /// does not gain the event, so the card never shows as saved; two
+    /// failures and one success after the thaw still leave exactly one
+    /// event in the file; a relaunch after a failure shows none.
+    #[test]
+    fn a_failed_append_writes_nothing_and_the_retry_writes_once() {
+        let dir = temp();
+        let v = SidecarVault::new(Some(dir.clone()));
+        let p = VaultPath::new(".delu/annotations/n1.jsonl").unwrap();
+        let disk = dir.join(".delu/annotations/n1.jsonl");
+        // Block the log with a directory (what a frozen folder does).
+        std::fs::create_dir_all(&disk).unwrap();
+        let line = event_line("EV1");
+        assert!(
+            drive(v.append(&p, line.as_bytes())).unwrap().is_err(),
+            "first try fails"
+        );
+        assert!(
+            drive(v.append(&p, line.as_bytes())).unwrap().is_err(),
+            "second try fails"
+        );
+        assert_eq!(
+            drive(v.read(&p)).unwrap().unwrap_or_default(),
+            Vec::<u8>::new(),
+            "memory holds nothing: the comment does not show as saved"
+        );
+        // A relaunch here (quit after the failure) finds no event.
+        let relaunched = SidecarVault::new(Some(dir.clone()));
+        assert_eq!(
+            drive(relaunched.read(&p)).unwrap().unwrap_or_default(),
+            Vec::<u8>::new(),
+            "after a relaunch there is none, never a phantom"
+        );
+        drop(relaunched);
+        // Thaw: the retry lands exactly once.
+        std::fs::remove_dir_all(&disk).unwrap();
+        drive(v.append(&p, line.as_bytes())).unwrap().unwrap();
+        let text = std::fs::read_to_string(&disk).unwrap();
+        let evs: Vec<String> = delu_annot::parse_jsonl(&text)
+            .events
+            .iter()
+            .map(|e| e.event_id().to_string())
+            .collect();
+        assert_eq!(
+            evs,
+            vec!["EV1"],
+            "exactly one event after fail, fail, success"
+        );
+        assert_eq!(
+            drive(v.read(&p)).unwrap().unwrap(),
+            text.as_bytes(),
+            "memory and disk agree"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A failed whole-text write restores the prior text in memory: the
+    /// edit never shows as saved, and the retry replaces the file once.
+    #[test]
+    fn a_failed_write_restores_the_prior_text() {
+        let dir = temp();
+        let v = SidecarVault::new(Some(dir.clone()));
+        let p = VaultPath::new(".delu/annotations/n1.jsonl").unwrap();
+        let disk = dir.join(".delu/annotations/n1.jsonl");
+        drive(v.write(&p, event_line("EV1").as_bytes()))
+            .unwrap()
+            .unwrap();
+        // Block the target: a directory where the file goes (the atomic
+        // rename onto it fails).
+        std::fs::remove_file(&disk).unwrap();
+        std::fs::create_dir_all(&disk).unwrap();
+        assert!(
+            drive(v.write(&p, event_line("EV2").as_bytes()))
+                .unwrap()
+                .is_err(),
+            "the write fails"
+        );
+        assert_eq!(
+            drive(v.read(&p)).unwrap().unwrap(),
+            event_line("EV1").as_bytes(),
+            "memory restored to the prior text: the edit does not show as saved"
+        );
+        std::fs::remove_dir_all(&disk).unwrap();
+        drive(v.write(&p, event_line("EV2").as_bytes()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&disk).unwrap(),
+            event_line("EV2"),
+            "the retry replaced the file once"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

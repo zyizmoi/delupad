@@ -3366,11 +3366,12 @@ mod tests {
     }
 
     /// Disk full at the append: the error reaches the caller (glue turns
-    /// it into the comment-could-not-be-saved dialog), the comment stays
-    /// shown from memory, and the next append after space frees retries
-    /// the whole text — both events reach disk.
+    /// it into the comment-could-not-be-saved dialog) and nothing is
+    /// shown as saved — memory holds no trace of the comment. The
+    /// caller's retry (same words submitted again) writes it exactly
+    /// once, and the next comment lands beside it.
     #[test]
-    fn a_failed_append_is_returned_and_retried_whole() {
+    fn a_failed_append_writes_nothing_and_the_retry_writes_once() {
         let root_a = std::env::temp_dir().join(format!("delu-df-a-{}", uuid::Uuid::new_v4()));
         let did = "01M9XPQR080009Q59WX2PSCK49";
         std::fs::create_dir_all(root_a.join(".delu/annotations")).unwrap();
@@ -3400,13 +3401,23 @@ mod tests {
         assert!(r.is_err(), "the failed append is returned, never swallowed");
         assert_eq!(
             b.annotations("Cars.md").len(),
-            1,
-            "the comment still shows from memory"
+            0,
+            "nothing shows as saved: memory holds no trace of the comment"
         );
         std::fs::remove_dir_all(
             root_a
                 .join(".delu/annotations")
                 .join(format!("{did}.jsonl")),
+        )
+        .unwrap();
+        // The caller's retry: the same words submitted again.
+        b.annotate_user(
+            "Cars.md",
+            Kind::Comment,
+            "Everyone hates parking",
+            "",
+            "",
+            "first words",
         )
         .unwrap();
         b.annotate_user(
@@ -3424,13 +3435,15 @@ mod tests {
                 .join(format!("{did}.jsonl")),
         )
         .unwrap();
-        assert!(
-            log.contains("first words"),
-            "the retried first event landed: {log}"
+        assert_eq!(
+            log.matches("first words").count(),
+            1,
+            "the retried comment is in the file exactly once: {log}"
         );
-        assert!(
-            log.contains("second words"),
-            "and the second with it: {log}"
+        assert_eq!(
+            log.matches("second words").count(),
+            1,
+            "and the second with it, once: {log}"
         );
         let _ = std::fs::remove_dir_all(&root_a);
     }
