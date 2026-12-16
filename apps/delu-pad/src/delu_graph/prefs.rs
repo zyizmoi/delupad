@@ -156,6 +156,10 @@ mod tests {
         assert_eq!(p.ignore_folders, ["Journal"]);
         assert_eq!((p.per_note(), p.hourly_cap()), (5, 6));
         assert!(
+            !p.layout_on_battery,
+            "battery layout is off until asked for"
+        );
+        assert!(
             p.ai_relations_on(),
             "relations are on by default (never chosen)"
         );
