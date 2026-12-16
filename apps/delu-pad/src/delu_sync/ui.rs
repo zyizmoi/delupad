@@ -130,7 +130,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
         return;
     }
     let p = prefs::get();
-    let make = |hint: &str, text: &str, mono: bool, cx: &mut Context<Workspace>| {
+    let make = |hint: &str, text: &str, mono: bool, masked: bool, cx: &mut Context<Workspace>| {
         let (text, hint) = (text.to_owned(), hint.to_owned());
         cx.new(|cx| {
             let mut f = TextField::new(hint, cx);
@@ -138,6 +138,8 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
             f.size = 12.5;
             f.line_height = 18.;
             f.placeholder_color = delu::color(Token::Ink3);
+            // Secrets draw as dots only (typing, paste, screen readers).
+            f.masked = masked;
             f.set_text(&text, cx);
             f
         })
@@ -147,6 +149,7 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
     let device = make(
         &crate::delu_sync::prefs::default_device(),
         &p.device,
+        false,
         false,
         cx,
     );

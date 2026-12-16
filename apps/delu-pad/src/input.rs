@@ -5,6 +5,7 @@ use crate::editor::core::{next_word, prev_word};
 use crate::editor::text::{RichTextElement, SharedLayoutCache, TextSpec};
 use crate::model::{Align, BlockId, RichText};
 use crate::theme::Theme;
+use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -161,6 +162,28 @@ pub struct TextField {
     history: History,
 }
 
+/// One clipboard token as a key: surrounding breaks, spaces and quotes cut
+/// away; anything with whitespace or controls inside is not a key at all.
+#[must_use]
+pub(crate) fn sanitize_paste_token(raw: &str) -> Option<String> {
+    let mut t = raw.trim();
+    loop {
+        let unquoted = t
+            .strip_prefix('"')
+            .and_then(|s| s.strip_suffix('"'))
+            .or_else(|| t.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')));
+        match unquoted {
+            Some(u) => t = u.trim(),
+            None => break,
+        }
+    }
+    if t.is_empty() || t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        None
+    } else {
+        Some(t.to_owned())
+    }
+}
+
 /// The text and selection a field had before (or after) one step.
 #[derive(Clone, Debug, PartialEq)]
 struct Snapshot {
@@ -255,6 +278,8 @@ impl TextField {
             pointer_hidden: false,
             scroll: Rc::new(Cell::new(px(0.))),
             history: History::default(),
+            masked: false,
+            on_masked_paste: None,
         }
     }
 
@@ -527,6 +552,10 @@ impl TextField {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+        // A secret never reaches the clipboard.
+        if self.masked {
+            return;
+        }
         if !self.sel.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.text[self.sel.clone()].to_string(),
@@ -535,6 +564,9 @@ impl TextField {
     }
 
     fn cut(&mut self, _: &Cut, _: &mut Window, cx: &mut Context<Self>) {
+        if self.masked {
+            return;
+        }
         if !self.sel.is_empty() {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.text[self.sel.clone()].to_string(),
@@ -545,6 +577,12 @@ impl TextField {
 
     fn paste(&mut self, _: &Paste, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
+            if self.masked
+                && let Some(hook) = self.on_masked_paste.clone()
+                && hook(self, t.clone(), cx)
+            {
+                return;
+            }
             self.replace(self.sel.clone(), &t, cx);
         }
     }
@@ -814,10 +852,17 @@ impl EntityInputHandler for TextField {
     ) -> Option<String> {
         let r = self.range8(&range);
         actual.replace(self.range16(&r));
+        // The platform (and its suggestions cache) only ever reads dots.
+        if self.masked {
+            return Some("*".repeat(self.text[r].chars().count()));
+        }
         Some(self.text[r].to_string())
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        if self.masked {
+            return Some(self.text.chars().count());
+        }
         Some(self.text.encode_utf16().count())
     }
 
@@ -826,7 +871,15 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         _: &mut Context<Self>,
     ) -> TextInputConfiguration {
-        if self.suggestions {
+        if self.masked {
+            // No autocorrect, no learned suggestions, no capitals: a secret
+            // is none of prose's business (and never reaches a suggestion log).
+            TextInputConfiguration {
+                autocorrect: false,
+                suggestions: false,
+                ..Default::default()
+            }
+        } else if self.suggestions {
             TextInputConfiguration {
                 autocorrect: true,
                 suggestions: true,
@@ -865,6 +918,16 @@ impl EntityInputHandler for TextField {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A whole-string commit into an empty masked field is how the
+        // phone keyboards paste: same hook as the Paste action.
+        if self.masked
+            && self.text.is_empty()
+            && s.chars().count() >= 8
+            && let Some(hook) = self.on_masked_paste.clone()
+            && hook(self, s.to_owned(), cx)
+        {
+            return;
+        }
         self.pointer_hidden = true;
         let r = compose_range(&self.text, &self.sel, self.marked.clone(), range);
         // a composition ends: its step began with it
@@ -944,21 +1007,42 @@ impl Render for TextField {
         spec.metrics = self.metrics;
         spec.breaks = self.breaks.clone();
         spec.shift = self.shift;
+        // A masked field draws one dot per character and nothing else:
+        // indices stay in the real text's bytes, clamped to the dots'
+        // (ASCII keys map 1:1; anything wider clamps to the end).
+        let (display, sel_disp, caret_disp, marked_disp) = if self.masked {
+            let display = "*".repeat(self.text.chars().count());
+            let dlen = display.len();
+            let clamp = |r: Range<usize>| r.start.min(dlen)..r.end.min(dlen);
+            (
+                display,
+                clamp(self.sel.clone()),
+                self.cursor().min(dlen),
+                self.marked8().map(clamp),
+            )
+        } else {
+            (
+                self.text.clone(),
+                self.sel.clone(),
+                self.cursor(),
+                self.marked8(),
+            )
+        };
         let el = RichTextElement {
             id: self.id,
-            text: RichText::plain(self.text.clone()),
+            text: RichText::plain(display),
             spec,
             align: self.align,
             placeholder: Some(crate::settings::label(self.placeholder.clone()).into()),
             placeholder_color: Some(self.placeholder_color),
             placeholder_dx: 0.,
-            selection: (focused && !self.sel.is_empty()).then(|| self.sel.clone()),
+            selection: (focused && !self.sel.is_empty()).then_some(sel_disp),
             extra_selections: vec![],
-            caret: Some(self.cursor()),
+            caret: Some(caret_disp),
             extra_carets: vec![],
             caret_row_end: false,
             fit_content: false,
-            marked: self.marked8(),
+            marked: marked_disp,
             cache: self.cache.clone(),
             reflow: None,
             reflow_anim: None,
