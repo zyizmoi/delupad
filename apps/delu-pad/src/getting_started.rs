@@ -91,6 +91,9 @@ const SCREENS: [Screen; 5] = [
 ];
 const SCREEN_COUNT: usize = SCREENS.len();
 const LAST_SCREEN: usize = SCREEN_COUNT - 1;
+/// Every screen marked passed-or-skipped in the saved mask (bit i = screen
+/// i). Once full, the tour never offers itself again (PO-FINDINGS 89).
+const ALL_SCREENS_PASSED: u32 = (1u32 << SCREEN_COUNT) - 1;
 
 /// How the screen-3 sample card ends: open, ticked by "Fair point", or dismissed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -612,6 +615,12 @@ impl Workspace {
     pub(crate) fn gs_open_at(&mut self, step: usize, first_run: bool, cx: &mut Context<Self>) {
         self.gs_refresh_folder_line();
         self.getting_started.start(step, first_run);
+        // A first-run opening is where a quit half-way resumes (item 89);
+        // an explicit reopen (palette, Settings) does not move that place.
+        if first_run {
+            let at = self.getting_started.step as u8;
+            self.set_pref(|p| p.getting_started_step = at, cx);
+        }
         self.getting_started.since = Some(crate::design::motion::now());
         self.gs_stamp_graph();
         if SCREENS[self.getting_started.step].id == ScreenId::Graph {
@@ -676,9 +685,35 @@ impl Workspace {
             return;
         }
         Self::clear_reader_typed_key(cx);
+        let at = self.getting_started.step;
         self.getting_started.end();
-        self.set_pref(|p| p.getting_started_seen = true, cx);
+        self.set_pref(
+            |p| {
+                p.getting_started_seen = true;
+                p.getting_started_passed |= 1u32 << at.min(31);
+            },
+            cx,
+        );
         cx.notify();
+    }
+
+    /// Saves where the first-run tour stands and, on a forward step, marks
+    /// the screen just left passed (or skipped). A reopen writes neither:
+    /// it is a replay from Write, not the person's place in the tour.
+    fn gs_save_progress(&mut self, passed_from: Option<usize>, cx: &mut Context<Self>) {
+        if self.getting_started.reopened {
+            return;
+        }
+        let step = self.getting_started.step as u8;
+        self.set_pref(
+            |p| {
+                p.getting_started_step = step;
+                if let Some(from) = passed_from {
+                    p.getting_started_passed |= 1u32 << from.min(31);
+                }
+            },
+            cx,
+        );
     }
 
     /// Ends the flow from the Back ladder (the app's Back button or ⌘[, Android
@@ -695,13 +730,15 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The auto-offer gate's flag terms: closed, unseen, and not yet offered in
-    /// this window. `gs_maybe_start` adds the surface terms (a note on screen,
-    /// no higher layer) that need the window.
+    /// The auto-offer gate's flag terms: closed, unseen, every screen not
+    /// yet passed or skipped, and not yet offered in this window.
+    /// `gs_maybe_start` adds the surface terms (a note on screen, no higher
+    /// layer) that need the window.
     pub(crate) fn gs_auto_gate(&self) -> bool {
         !self.getting_started.open
             && !self.getting_started.auto_offered
             && !prefs().getting_started_seen
+            && prefs().getting_started_passed & ALL_SCREENS_PASSED != ALL_SCREENS_PASSED
     }
 
     /// Stamps a step change (spec §12.3): the arrival clocks and the flight the renderer
@@ -728,6 +765,12 @@ impl Workspace {
         if SCREENS[self.getting_started.step].id == ScreenId::Graph {
             self.gs_check_meaning(cx);
         }
+        // Item 89: the place saved is the screen now showing; a forward
+        // step also marks the screen just left passed or skipped.
+        let passed_from = (self.getting_started.dir > 0)
+            .then_some(self.getting_started.prev_step)
+            .flatten();
+        self.gs_save_progress(passed_from, cx);
         let f = &mut self.getting_started;
         let wild = f.dir as f32 * crate::design::motion::SHIFT_M;
         f.flight = match (f.prev_step, f.dir) {
@@ -1292,7 +1335,14 @@ impl Workspace {
                 return;
             }
             self.getting_started.auto_offered = true;
-            self.gs_open_at(0, true, cx);
+            // Resume where the person left the tour (item 89); a first run
+            // with no library yet still starts at the folder choice.
+            let resume = if pending {
+                0
+            } else {
+                usize::from(prefs().getting_started_step).min(LAST_SCREEN)
+            };
+            self.gs_open_at(resume, true, cx);
             if pending {
                 self.getting_started.awaiting_create = true;
                 self.gs_refresh_folder_line();
@@ -1944,7 +1994,14 @@ pub(crate) fn phrase_rects(
                 let ls = glyphs[gs];
                 let le = glyphs.get(ge).copied().unwrap_or(text.len());
                 let s = phrase.start.max(ls);
-                let e = phrase.end.min(le);
+                // Item 57: at a wrap the segment runs to the next row's
+                // first glyph, past the space the line broke at. End the
+                // mark at the last word: trailing spaces of the segment
+                // (the break space) are not part of the phrase to draw.
+                let mut e = phrase.end.min(le);
+                while e > s && matches!(text.as_bytes().get(e - 1), Some(b' ' | b'\t')) {
+                    e -= 1;
+                }
                 if s < e && text.is_char_boundary(s) && text.is_char_boundary(e) {
                     // The shaped line's own glyph positions, not a re-shaping
                     // of the prefix alone (a trailing space measures short
@@ -2471,6 +2528,10 @@ impl Workspace {
                     .pb(px(pad))
                     .child(footer)
                     .when(more_below, |d| {
+                        // More below (item 30): the rule alone was lost on
+                        // the card at small heights. A small chevron chip
+                        // straddling the footer's top edge says to scroll,
+                        // in either look, without covering any control.
                         d.child(
                             div()
                                 .debug_selector(|| "gs-foot-edge".into())
@@ -2479,7 +2540,33 @@ impl Workspace {
                                 .left(px(0.))
                                 .right(px(0.))
                                 .h(px(1.))
-                                .bg(c(Token::Rule)),
+                                .bg(c(Token::Rule2)),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "gs-more-below".into())
+                                .absolute()
+                                .top(px(-11.))
+                                .left(px(0.))
+                                .right(px(0.))
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .size(px(22.))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(c(Token::Rule2))
+                                        .bg(c(Token::Raised))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(crate::design::icon(
+                                            "chevron-down",
+                                            12.,
+                                            c(Token::Ink2),
+                                        )),
+                                ),
                         )
                     })
                     .child(
@@ -3329,8 +3416,10 @@ impl Workspace {
     ) -> Div {
         // Low windows shrink the sample above the rows (the short-head
         // precedent on Looks), so the provider rows fit without scrolling
-        // where they can: at 900x700 every row is in view at rest.
-        let low = !compact && f32::from(window.viewport_size().height) <= 800.;
+        // where they can: at 900x700 every row is in view at rest, and on
+        // a short phone (360x640, item 30) the sample card's own actions
+        // stay in view too.
+        let low = f32::from(window.viewport_size().height) <= 800.;
         let line_size = px(if compact || low { 15. } else { 16. });
         let line1 = div()
             .text_size(line_size)
@@ -3498,6 +3587,7 @@ impl Workspace {
                             // the sample answers Fair point and Dismiss only.
                             .child(
                                 div()
+                                    .when(live, |d| d.debug_selector(|| "gs-sample-argue".into()))
                                     .h(px(if compact { 48. } else { 32. }))
                                     .flex()
                                     .items_center()
@@ -4222,10 +4312,11 @@ impl Workspace {
         // At short heights the sample page itself compacts a step (beta.2 QA F3):
         // three two-line paragraphs are the largest block above the Page tiles.
         let (size, lh) = if short {
-            (size * 0.88, lh * 0.88)
+            (size * 0.8, lh * 0.8)
         } else {
             (size, lh)
         };
+        let h1_scale = if short { 0.5 } else { 0.62 };
         let para = |text: &'static str, current: bool| {
             div()
                 .font_family(font.clone())
@@ -4270,10 +4361,13 @@ impl Workspace {
                     .child(
                         div()
                             .font_family(crate::themes::doc_font_in(st, "h1.font").to_string())
-                            .text_size(px(crate::themes::doc_len_in(st, st.num("h1.size") * 0.62)))
+                            .text_size(px(crate::themes::doc_len_in(
+                                st,
+                                st.num("h1.size") * h1_scale,
+                            )))
                             .line_height(px(crate::themes::doc_len_in(
                                 st,
-                                st.num("h1.line") * 0.62,
+                                st.num("h1.line") * h1_scale,
                             )))
                             .font_weight(FontWeight(750.))
                             .text_color(st.color("h1.color").unwrap_or(ink))

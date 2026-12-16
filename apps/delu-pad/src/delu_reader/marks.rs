@@ -282,7 +282,6 @@ pub(crate) fn paint_mark(
         } else {
             st.underline
         } {
-            Underline::None => {}
             Underline::Solid => seg(x0, x1 - x0, y - t / 2., t),
             Underline::Double => {
                 seg(x0, x1 - x0, y - 2.5, t);

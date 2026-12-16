@@ -24,6 +24,31 @@ struct PurgedTrash {
     errors: Vec<String>,
 }
 
+/// What a finished purge has to say: its failures, each as a delete that failed, and the
+/// store's warnings as their own words. A warning alone means every delete went through,
+/// so it never reads as a failed one.
+fn purge_report(errors: &[String], warnings: &[String]) -> (Option<String>, Option<String>) {
+    let join = |lines: Vec<String>| {
+        (!lines.is_empty()).then(|| lines.join(crate::settings::tr("；", "; ")))
+    };
+    let failed = errors
+        .iter()
+        .map(|e| {
+            // the toast is plain and never claims nothing changed
+            crate::localized_format!(
+                "删除失败：{}",
+                "Deleting the note failed: {}",
+                crate::settings::plain_purge_error_brief(e)
+            )
+        })
+        .collect();
+    let warned = warnings
+        .iter()
+        .map(|w| crate::settings::plain_file_error(w))
+        .collect();
+    (join(failed), join(warned))
+}
+
 /// 自动删除's choices; 自定义 steps through the days between them.
 const DAY_CHOICES: [u64; 5] = [1, 3, 7, 14, 30];
 
@@ -166,7 +191,14 @@ fn page_header_impl(
         let pw = f32::from(window.viewport_size().width)
             - if beside { ws.sidebar_w(window) } else { 0. };
         if pw >= 1000. {
-            crate::folder_page::header::palette_trigger(cx)
+            crate::folder_page::header::palette_trigger(
+                cx,
+                if crate::delu_mobile::touch_targets() {
+                    200.
+                } else {
+                    216.
+                },
+            )
         } else {
             crate::ui::header_icon("quick-search", "search")
                 .has_popup()
@@ -974,11 +1006,12 @@ impl Workspace {
                 );
             }
             Err(e) => {
-                let detail = e
-                    .chain()
-                    .map(|cause| crate::settings::diagnostic(&cause.to_string()))
-                    .collect::<Vec<_>>()
-                    .join(": ");
+                let detail = crate::settings::plain_file_error(
+                    &e.chain()
+                        .map(|cause| cause.to_string())
+                        .collect::<Vec<_>>()
+                        .join(": "),
+                );
                 let msg = crate::localized_format!(
                     "恢复失败：{}",
                     "Restoring the note failed: {}",
@@ -1027,6 +1060,7 @@ impl Workspace {
         let mut skipped_count = 0usize;
         for id in &ids {
             let Some(key) = self.store.trash_top(id) else {
+                log::warn!("trash purge: {id}: no folder holds it");
                 skipped_count += 1;
                 continue;
             };
@@ -1034,7 +1068,10 @@ impl Workspace {
                 Some((_, _, v)) => v.push(id.clone()),
                 None => match self.store.top_writer(&key) {
                     Some(w) => writers.push((key, w, vec![id.clone()])),
-                    None => skipped_count += 1,
+                    None => {
+                        log::warn!("trash purge: {id}: its folder cannot be written");
+                        skipped_count += 1;
+                    }
                 },
             }
         }
@@ -1054,8 +1091,19 @@ impl Workspace {
             let (mut errors, mut lists, mut warnings) = (vec![], vec![], vec![]);
             for (key, mut writer, gone) in writers {
                 // The 回收站's index is written once, not once a page.
-                errors.extend(writer.purge_many(&gone).err().map(|e| e.to_string()));
-                warnings.extend(writer.take_warnings());
+                if let Err(e) = writer.purge_many(&gone) {
+                    log::warn!(
+                        "trash purge: {}",
+                        crate::settings::purge_log_line(&gone, &e)
+                    );
+                    errors.push(e.to_string());
+                }
+                let said = writer.take_warnings();
+                if !said.is_empty() {
+                    // by id only: a warning's words can name folders
+                    log::warn!("trash purge: {}: the store warned", gone.join(", "));
+                }
+                warnings.extend(said);
                 lists.push((key, writer.list_trash()));
             }
             (PurgedTrash { errors }, ListedTrash { lists, warnings })
@@ -1076,28 +1124,23 @@ impl Workspace {
                 if let Some(msg) = skipped_msg {
                     errors.push(msg);
                 }
-                errors.extend(
-                    listed
-                        .warnings
-                        .iter()
-                        .map(|s| crate::settings::diagnostic(s)),
-                );
-                if errors.is_empty() {
-                    w.show_toast(success, cx);
-                } else {
-                    let msg = errors
-                        .iter()
-                        .map(|e| {
-                            crate::localized_format!(
-                                "删除失败：{}",
-                                "Deleting the note failed: {}",
-                                crate::settings::diagnostic(e)
-                            )
-                        })
-                        .collect::<Vec<_>>()
-                        .join("；");
-                    w.show_toast_kind(crate::ui::ToastKind::Error, &msg, cx);
-                    w.status = crate::app::SaveStatus::Failed(msg);
+                let (failed, warned) = purge_report(&errors, &listed.warnings);
+                match (failed, warned) {
+                    (None, None) => w.show_toast(success, cx),
+                    // every delete went through: say so, and what the store said after
+                    (None, Some(warned)) => w.show_toast_with(
+                        crate::design::Toast::new(crate::ui::ToastKind::Success, success)
+                            .description(warned),
+                        cx,
+                    ),
+                    (Some(mut msg), warned) => {
+                        if let Some(warned) = warned {
+                            msg.push_str(crate::settings::tr("；", "; "));
+                            msg.push_str(&warned);
+                        }
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &msg, cx);
+                        w.status = crate::app::SaveStatus::Failed(msg);
+                    }
                 }
                 cx.notify();
             });
@@ -1151,7 +1194,7 @@ impl Workspace {
             .description(crate::localized_format!(
                 "文件都保持原样：{}",
                 "Every file stays as it was: {}",
-                e
+                crate::settings::plain_file_error_brief(&format!("{e:#}"))
             )),
             cx,
         );
@@ -1664,5 +1707,24 @@ mod tests {
             super::trash_location_name(None, "Field Notes"),
             "Field Notes"
         );
+    }
+}
+
+#[cfg(test)]
+mod purge_report_tests {
+    use super::purge_report;
+
+    #[test]
+    fn a_warning_after_a_purge_is_not_a_failed_delete() {
+        let warning = "Trash index was damaged and restored from backup.".to_owned();
+        let (failed, warned) = purge_report(&[], std::slice::from_ref(&warning));
+        assert_eq!(failed, None);
+        assert_eq!(warned, Some(warning));
+        let (failed, warned) = purge_report(&["Permission denied (os error 13)".to_owned()], &[]);
+        assert!(
+            failed.is_some_and(|f| f.starts_with("Deleting the note failed: ")),
+            "a failed delete still says so"
+        );
+        assert_eq!(warned, None);
     }
 }
