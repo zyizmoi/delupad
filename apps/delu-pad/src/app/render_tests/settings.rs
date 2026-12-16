@@ -2769,7 +2769,7 @@ fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 1200.));
     assert!(
-        cx.debug_bounds("The change was not saved. Nothing was kept; try again.")
+        cx.debug_bounds("This key was not saved. Try again.")
             .is_some(),
         "the failed-save line is drawn"
     );

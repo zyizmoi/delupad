@@ -1317,7 +1317,8 @@ impl GraphModel {
 
     /// Starts the first pass over the whole library, inside the same two caps.
     pub(crate) fn start_library_pass(&mut self, asked_by: EntityId, cx: &mut Context<Self>) {
-        if self.llm.as_ref().is_some_and(|l| l.disclosure_held) {
+        if self.llm.as_ref().is_some_and(|l| l.disclosure_held) || self.relations_consent_stale(cx)
+        {
             cx.emit(GraphEvent::Consent(asked_by));
             return;
         }
