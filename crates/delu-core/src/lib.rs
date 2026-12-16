@@ -30,6 +30,7 @@ mod format;
 mod hash;
 mod index;
 mod links;
+mod repair;
 mod search;
 mod workspace;
 
@@ -45,5 +46,6 @@ pub use format::{stamp_vault, vault_access};
 pub use hash::fnv1a64;
 pub use index::NoteMeta;
 pub use links::LinkIndex;
+pub use repair::{LogSnapshot, NoteSnapshot, RepairAction, RepairPlan, plan_repairs};
 pub use search::SearchHit;
 pub use workspace::{Backlink, Workspace};

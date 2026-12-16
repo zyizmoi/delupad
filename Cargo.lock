@@ -1550,6 +1550,7 @@ dependencies = [
  "delu-ports",
  "futures",
  "thiserror 2.0.21",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -1587,6 +1588,7 @@ version = "0.2.0-beta.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "delu-annot",
  "delu-md",
  "delu-sync",
  "dhat",
@@ -1800,6 +1802,7 @@ dependencies = [
  "subsecond",
  "tokio",
  "ttf-parser",
+ "unicode-normalization",
  "unicode-segmentation",
  "uuid",
  "wasm-bindgen",

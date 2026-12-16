@@ -54,5 +54,7 @@ pub use speech::{
 };
 pub use sync_state::SyncStateStore;
 #[cfg(any(test, feature = "testing"))]
-pub use testing::{FixedClock, MemorySyncStateStore, MemoryVault, SeqIdGen, SequenceRandomSource};
+pub use testing::{
+    FixedClock, MemorySyncStateStore, MemoryVault, SeqIdGen, SeqUlidGen, SequenceRandomSource,
+};
 pub use vault::{Meta, Vault};

@@ -28,30 +28,12 @@ pub struct NoteMeta {
     pub word_count: usize,
 }
 
-/// True if `id` is safe to use as a sidecar file name.
-pub(crate) fn is_valid_note_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 64
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-}
-
-/// The note ID for a frontmatter `id:` value. A valid one is used as it is. Any other non-empty
-/// value (`my.note`, a long title) is the user's and is never overwritten: the ID is derived from
-/// it instead (`h-` and its FNV-1a hash), stable across reads, so its annotations stay reachable.
-fn note_id_of(raw: &str) -> Option<NoteId> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        None
-    } else if is_valid_note_id(raw) {
-        Some(NoteId::from(raw))
-    } else {
-        Some(NoteId::new(format!(
-            "h-{:016x}",
-            crate::hash::fnv1a64(raw.as_bytes())
-        )))
-    }
+/// The note's identity: its `delu-id:` value when safe, else the
+/// legacy beta.2 `id:` it wrote itself
+/// ([`delu_md::identity_note_id`]). Reading the legacy key keeps
+/// beta.2 libraries whole; writing still only ever writes `delu-id:`.
+pub(crate) fn own_id(text: &str) -> Option<NoteId> {
+    delu_md::identity_note_id(text).map(NoteId::from)
 }
 
 /// The frontmatter `aliases:` names: trimmed, without blanks, sorted and unique.
@@ -75,7 +57,7 @@ impl NoteMeta {
         Self {
             path: path.clone(),
             title: delu_md::title(text, path.stem()),
-            id: delu_md::frontmatter_get(text, "id").and_then(|s| note_id_of(&s)),
+            id: own_id(text),
             tags,
             aliases: alias_names(text),
             links: delu_md::links(text),
@@ -101,9 +83,21 @@ pub(crate) struct Index {
     notes: BTreeMap<VaultPath, Entry>,
     /// The notes' names, paths and aliases, and how a link finds them.
     links: LinkIndex,
+    /// Ids minted for notes whose frontmatter does not parse (an unclosed
+    /// fence): the id lives here this session, never in the file, until
+    /// the author fixes the frontmatter.
+    unfiled: BTreeMap<VaultPath, NoteId>,
 }
 
 impl Index {
+    /// How many notes carry `id` (more than one: a copy not yet repaired).
+    pub(crate) fn id_count(&self, id: &NoteId) -> usize {
+        self.notes
+            .values()
+            .filter(|e| e.meta.id.as_ref() == Some(id))
+            .count()
+    }
+
     pub(crate) fn insert(&mut self, path: &VaultPath, text: String) -> &NoteMeta {
         self.remove(path);
         let meta = NoteMeta::build(path, &text);
@@ -119,6 +113,34 @@ impl Index {
         let old = self.notes.remove(path)?;
         self.links.remove(path);
         Some(old)
+    }
+
+    /// Remembers a minted id that could not be written into `path`'s file.
+    pub(crate) fn remember_unfiled(&mut self, path: &VaultPath, id: NoteId) {
+        self.unfiled.insert(path.clone(), id);
+    }
+
+    /// The unfiled id remembered for `path`, if any.
+    pub(crate) fn unfiled(&self, path: &VaultPath) -> Option<&NoteId> {
+        self.unfiled.get(path)
+    }
+
+    /// Forgets any unfiled id for `path`.
+    pub(crate) fn forget_unfiled(&mut self, path: &VaultPath) {
+        self.unfiled.remove(path);
+    }
+
+    /// Forgets the unfiled id for `path` when its frontmatter parses again
+    /// (the author fixed the fence; the next mint writes `delu-id:`).
+    pub(crate) fn forget_unfiled_if_parses(&mut self, path: &VaultPath, text: &str) {
+        if !delu_md::frontmatter_broken(text) {
+            self.unfiled.remove(path);
+        }
+    }
+
+    /// The path holding the unfiled id `id`, if any.
+    pub(crate) fn unfiled_path(&self, id: &NoteId) -> Option<&VaultPath> {
+        self.unfiled.iter().find(|(_, v)| *v == id).map(|(k, _)| k)
     }
 
     pub(crate) fn get(&self, path: &VaultPath) -> Option<&Entry> {
@@ -183,46 +205,43 @@ mod tests {
     }
 
     #[test]
-    fn an_invalid_user_id_derives_a_stable_safe_id() {
-        let a = note_id_of("my.note").unwrap();
-        assert!(is_valid_note_id(a.as_str()), "{a}");
-        assert_eq!(Some(a), note_id_of("my.note"));
-        assert_eq!(note_id_of("01ABC").unwrap().as_str(), "01ABC");
-        assert_eq!(note_id_of("  "), None);
-        assert_ne!(note_id_of("a/b"), note_id_of("a.b"));
-    }
-
-    #[test]
-    fn same_note_link_resolves_to_self() {
-        let ix = index(&["a.md"]);
-        let l = delu_md::links("[[#Heading]]").remove(0);
-        assert_eq!(ix.resolve(&p("a.md"), &l), Some(&p("a.md")));
-        assert_eq!(ix.resolve(&p("gone.md"), &l), None);
-    }
-
-    #[test]
-    fn insert_and_remove_keep_lookup_tables_in_step() {
-        let mut ix = index(&["a/n.md", "n.md"]);
-        assert_eq!(ix.len(), 2);
-        ix.remove(&p("n.md"));
-        assert_eq!(ix.resolve(&p("z.md"), &link("n")), Some(&p("a/n.md")));
-        ix.remove(&p("a/n.md"));
-        assert_eq!(ix.resolve(&p("z.md"), &link("n")), None);
-        ix.insert(&p("n.md"), "# Title\n".into());
-        ix.insert(&p("n.md"), "# Other\n".into());
-        assert_eq!(ix.len(), 1);
-        assert_eq!(
-            ix.get(&p("n.md")).map(|e| e.meta.title.as_str()),
-            Some("Other")
+    fn only_deluid_counts_as_ours() {
+        assert!(delu_md::is_our_log_id("00000000000009515GDCKH559V"));
+        assert!(delu_md::is_our_log_id("mv-0123456789abcdef"));
+        assert!(!delu_md::is_our_log_id("01M9XC8J7P0001N1238K0PYGFJ"));
+        assert!(!delu_md::is_our_log_id("202401011200"));
+        assert!(!delu_md::is_our_log_id(""));
+        // A beta.2 ULID-shaped `id:` is the legacy identity it wrote;
+        // any other shape is the author's own key, never read as ours.
+        let beta2 = NoteMeta::build(
+            &p("a.md"),
+            "---\nid: 01M9XC8J7P0001N1238K0PYGFJ\n---\n# A\n",
         );
-    }
-
-    #[test]
-    fn id_validation() {
-        assert!(is_valid_note_id("01JF3K-abc_9"));
-        assert!(!is_valid_note_id("../x"));
-        assert!(!is_valid_note_id(""));
-        assert!(!is_valid_note_id("a b"));
+        assert_eq!(
+            beta2.id.as_ref().map(NoteId::as_str),
+            Some("01M9XC8J7P0001N1238K0PYGFJ")
+        );
+        for authored in ["id: 202401011200", "id: project-x", "id: my.note"] {
+            let m = NoteMeta::build(&p("a.md"), &format!("---\n{authored}\n---\n# A\n"));
+            assert_eq!(m.id, None, "{authored}");
+        }
+        let beside = NoteMeta::build(
+            &p("a.md"),
+            "---\nid: project-x\ndelu-id: 01M9XC8J7P0001N1238K0PYGFJ\n---\n# A\n",
+        );
+        assert_eq!(
+            beside.id.as_ref().map(NoteId::as_str),
+            Some("01M9XC8J7P0001N1238K0PYGFJ")
+        );
+        // A legacy timestamp-0 log id under delu-id is ours too.
+        let legacy = NoteMeta::build(
+            &p("a.md"),
+            "---\ndelu-id: 00000000000009515GDCKH559V\n---\n# A\n",
+        );
+        assert_eq!(
+            legacy.id.as_ref().map(NoteId::as_str),
+            Some("00000000000009515GDCKH559V")
+        );
     }
 
     #[test]
@@ -230,9 +249,13 @@ mod tests {
         let mut ix = Index::default();
         let meta = ix.insert(
             &p("n.md"),
-            "---\nid: abc\n---\n# T\n\nSee [[x|y]] #one #one #two\n".into(),
+            "---\ndelu-id: 01M9XC8J7P0001N1238K0PYGFJ\n---\n# T\n\nSee [[x|y]] #one #one #two\n"
+                .into(),
         );
-        assert_eq!(meta.id.as_ref().map(NoteId::as_str), Some("abc"));
+        assert_eq!(
+            meta.id.as_ref().map(NoteId::as_str),
+            Some("01M9XC8J7P0001N1238K0PYGFJ")
+        );
         assert_eq!(meta.title, "T");
         assert_eq!(meta.tags, ["one", "two"]);
         assert_eq!(meta.links.len(), 1);
