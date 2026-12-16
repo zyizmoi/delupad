@@ -6113,17 +6113,56 @@ impl EntityInputHandler for Editor {
                 marked_after = Some((cut > r.start).then_some((b, r.start..cut)));
             }
         }
+        // The classic path selects the marked range and types over it — but only
+        // when the incoming replace is exactly the mark (an IME commit of the
+        // composition, a suggestion tap), or has no range. A replace inside
+        // the mark must apply at its own range: Gboard's autocorrect arrives as
+        // deleteSurroundingText + commitText, and when the two deliveries
+        // coalesce the diff lands inside the marked word ("tommorow" ->
+        // "tomorrow" diffs to replacing "morow" with "orrow "), so typing the
+        // diff over the whole word lost its first letters ("orrow"). A range
+        // strictly containing the mark likewise replaces its whole range (the
+        // parts outside the mark are the caller's to replace). A mark in
+        // another block never redirects either: the range addresses the head
+        // block, and the stale mark is dropped with the replace. A range
+        // disjoint from the mark leaves it in place (shifted by the edit when
+        // it lands before it): the composition continues.
+        let mut marked_redirect = false;
         if let Some((b, r)) = self.marked.take()
-            && let Some(r) = self
-                .core
-                .text_of(b)
-                .and_then(|t| live_marked(&t.text, Some(r)))
+            && b == head
+            && let Some(t) = self.core.text_of(b)
+            && let Some(rm) = live_marked(&t.text, Some(r))
         {
-            self.core.sel = Selection {
-                anchor: Pos::new(b, r.start),
-                head: Pos::new(b, r.end),
-            };
-        } else if let Some(r16) = range
+            let m16 = to16(&t.text, rm.start)..to16(&t.text, rm.end);
+            let exact = range
+                .as_ref()
+                .is_none_or(|r16| r16.start == m16.start && r16.end == m16.end);
+            if exact {
+                marked_redirect = true;
+                self.core.sel = Selection {
+                    anchor: Pos::new(b, rm.start),
+                    head: Pos::new(b, rm.end),
+                };
+            } else if let Some(r16) = range.as_ref()
+                && r16.end <= m16.start
+            {
+                let rb = from16(&t.text, r16.start)..from16(&t.text, r16.end);
+                let delta = text.len() as isize - (rb.end - rb.start) as isize;
+                let adj = (rm.start as isize + delta)..(rm.end as isize + delta);
+                if adj.start >= 0 && adj.start < adj.end {
+                    marked_after = Some(Some((b, adj.start as usize..adj.end as usize)));
+                }
+            } else if range.as_ref().is_some_and(|r16| r16.start >= m16.end) {
+                marked_after = Some(Some((b, rm.clone())));
+            }
+            // Otherwise (inside the mark, or partly overlapping it) the
+            // replace lands at its own range below and the taken mark is
+            // gone: this delivery committed or abandoned the composition,
+            // and keeping the mark over the corrected word made the next
+            // letter's replace_and_mark replace that word with the letter.
+        }
+        if !marked_redirect
+            && let Some(r16) = range
             && let Some(t) = self.head_text()
         {
             let (rep, _) = self.reported_range(&t);
@@ -6136,6 +6175,10 @@ impl EntityInputHandler for Editor {
             }
         }
         self.type_text(text, window, cx);
+        #[cfg(delu_ime_counters)]
+        if head == TITLE {
+            log_title_ledger(&self.core, "replace_text", text);
+        }
         if let Some(m) = marked_after {
             self.marked = m;
         }
@@ -6180,15 +6223,32 @@ impl EntityInputHandler for Editor {
             .as_ref()
             .filter(|(b, _)| *b == head)
             .and_then(|(_, r)| live_marked(&t, Some(r.clone())));
+        // The platform's range is the truth when it sends one; the live
+        // mark only follows. Android's machine range is computed against
+        // the snapshot baseline its text equals on the newest-generation
+        // path, so it is already in editor coordinates — replacing the
+        // stale live mark with it is what keeps a diverged mark from
+        // eating the word the keyboard typed (round-7 review: seed 22,
+        // "zzz juniper" typed `s`, space, `c` lost the word). macOS sends
+        // AppKit's replacement range, the marked span it last pushed;
+        // when it differs from the live mark the platform range is the
+        // fresher fact. Windows, Linux and web send `None` here, so the
+        // live mark (their composition span) and the reported range stay
+        // the fallback exactly as before — dead-key and CJK composition
+        // on those platforms is untouched.
         let r = clamp_range(
             &t,
-            match (marked, range) {
-                (Some(r), _) => r,
-                (_, Some(r16)) => from16(&t, r16.start)..from16(&t, r16.end),
+            match (range, marked) {
+                (Some(r16), _) => from16(&t, r16.start)..from16(&t, r16.end),
+                (_, Some(r)) => r,
                 _ => self.reported_range(&t).0,
             },
         );
         self.core.replace_in_block(head, r.clone(), text);
+        #[cfg(delu_ime_counters)]
+        if head == TITLE {
+            log_title_ledger(&self.core, "replace_and_mark", text);
+        }
         self.marked = (!text.is_empty()).then(|| (head, r.start..r.start + text.len()));
         if let Some(ns) = new_sel {
             let t2 = self
@@ -6246,6 +6306,22 @@ impl EntityInputHandler for Editor {
         let cache = self.cache.borrow();
         let l = cache.get(&head)?;
         Some(to16(&t, l.index_for(p).min(t.len())))
+    }
+}
+
+/// Trial-build ledger (`--cfg delu_ime_counters`, local phone rounds
+/// only): the title block's text after an IME edit, so the scripted
+/// driver can prove which note is open before it types. Never in
+/// normal builds.
+#[cfg(delu_ime_counters)]
+fn log_title_ledger(core: &Core, kind: &str, text: &str) {
+    if let Some(t) = core.text_of(TITLE) {
+        log::info!(
+            target: "delu",
+            "ime-editor: {kind} block=BlockId(0) head_text={:?} ins={:?}",
+            t.text,
+            text
+        );
     }
 }
 
