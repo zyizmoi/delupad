@@ -281,14 +281,17 @@ impl Workspace {
                         .child(estimate),
                 )
                 .child(
-                    btn("gx-pass", "Check the whole library")
-                        .debug_selector(|| "gx-pass".into())
-                        .when(phone, |d| d.h(px(44.)))
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            let asked_by = cx.entity_id();
-                            w.graph
-                                .update(cx, |g, cx| g.start_library_pass(asked_by, cx))
-                        })),
+                    crate::design::focus::focusable(
+                        btn("gx-pass", "Check the whole library")
+                            .debug_selector(|| "gx-pass".into())
+                            .when(phone, |d| d.h(px(44.))),
+                        6.,
+                    )
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        let asked_by = cx.entity_id();
+                        w.graph
+                            .update(cx, |g, cx| g.start_library_pass(asked_by, cx))
+                    })),
                 ),
         )
     }
