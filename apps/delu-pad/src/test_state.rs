@@ -14,6 +14,7 @@ pub(crate) fn fresh(cx: &TestAppContext) {
     let name = cx.test_function_name().unwrap_or("test");
     let root = delu_doc::app_dirs::reset_test_root(name);
     crate::settings::clear_prefs_for_test();
+    crate::delu_settings::clear_local_ai_override_for_test();
     crate::settings::set_has_folders(false);
     delu_doc::store::Store::set_active_dir(&root);
     crate::settings::load();

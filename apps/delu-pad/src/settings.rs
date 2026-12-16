@@ -825,11 +825,32 @@ fn look_dir() -> Option<std::path::PathBuf> {
 
 /// Whether any top-level folder is open (none before first launch picks one).
 fn has_folders() -> bool {
-    HAS_FOLDERS.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        HAS_FOLDERS.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        HAS_FOLDERS.load(Ordering::Relaxed)
+    }
 }
+// Test builds isolate it per thread (like delu-doc's test-state root): parallel
+// tests setting it in fresh() must not clear another test's look mid-assert.
+#[cfg(test)]
+thread_local! {
+    static HAS_FOLDERS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+#[cfg(not(test))]
 static HAS_FOLDERS: AtomicBool = AtomicBool::new(false);
 pub(crate) fn set_has_folders(on: bool) {
-    HAS_FOLDERS.store(on, Ordering::Relaxed);
+    #[cfg(test)]
+    {
+        HAS_FOLDERS.with(|f| f.set(on));
+    }
+    #[cfg(not(test))]
+    {
+        HAS_FOLDERS.store(on, Ordering::Relaxed);
+    }
 }
 
 /// Another top-level folder came to the front: its own look (theme, document font,

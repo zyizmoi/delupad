@@ -727,7 +727,9 @@ impl MarginView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .child(super::margin::detached_group(items, open, selected, cx)),
+                    .child(super::margin::detached_group(
+                        items, open, selected, true, false, true, cx,
+                    )),
             );
         let el = deferred(
             anchored()
@@ -1024,6 +1026,9 @@ impl MarginView {
                                 detached_items,
                                 detached_open,
                                 selected,
+                                true,
+                                false,
+                                true,
                                 cx,
                             )))
                         }),

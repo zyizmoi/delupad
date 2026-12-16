@@ -16,11 +16,12 @@ mock = []
 
 [dependencies]
 delu-ports = { path = "../delu-ports" }
+futures.workspace = true
+log.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-thiserror.workspace = true
-futures.workspace = true
 similar.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 delu-ai = { path = ".", features = ["mock"] }

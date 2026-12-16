@@ -1,0 +1,4125 @@
+Order IME snapshots by push generation, not by text. Round 1 suppressed the Enter echo (a snapshot taken before the editor's push, delivered after it) by remembering the superseded text, but a genuine edit that restores that text exactly (undo a letter, retype it, stop) was dropped and the letter lost from the saved note. Now every push to the IME is numbered (vendored android-activity stamps GameTextInputState.generation in gametextinput.cpp; Flutter suppresses echoes by equality instead, https://raw.githubusercontent.com/flutter/engine/main/shell/platform/android/io/flutter/plugin/editing/TextInputPlugin.java, and Chromium queues states FIFO through ThreadedInputConnection, https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/public/android/java/src/org/chromium/content/browser/input/ThreadedInputConnection.java). ImeDispatch (ime_edit.rs) holds the whole dispatch order: a snapshot built on the newest push is always a real edit; one built on an older push is compared with the base text that push built on (no difference: echo, drop; difference: crossed edit, applied only where the editor still holds that base, else dropped with a fresh push and a log line). Host replay tests drive the real machine through every recorded scenario plus a randomised saved-equals-typed run.
+
+Round 3: a crossed edit is never dropped for staleness alone. The person's diff against its own base (the lineage snapshot for continuations, the immutable pushed snapshot otherwise) is rebased through the composed diff from the base text to the current editor text (operational transformation): unchanged before ours, shifted after ours, merged at the nearest edge when overlapping, typed text always surviving and deletions never removing text the person had not seen. Only a snapshot whose base has been pruned from the retained push bases still drops, with a fresh push and a log line. The vendored text-input store queues snapshots a push overwrote and delivers them FIFO ahead of the pushed state, so no snapshot is lost between the IME thread and the app thread.
+
+Round 4: window dispatch serializes inputs. A slowed-device loss (trailing character of a paragraph, settle readback editor_len=0) traced to queued key/text events flushing reentrantly from editor handler calls inside dispatch_text_event: an Enter split switched the focused block between the machine's editor read and its apply. Key, motion and text inputs now queue (FIFO) while a text dispatch runs and drain when the outermost dispatch exits. Debug-only letter counters (lengths only, --cfg delu_ime_counters, absent from release/beta/default builds) log incoming vs applied per delivery.
+
+Round 7: inferred_replacement places a pure insertion by the IME caret when the diff misplaces it. Typing a letter that repeats the next character (an "e" before an old "e" in the text being edited) diffs after that character, while Gboard's caret sits after the typed letter; inference rejected the caret mismatch, the letter went out plain inside the composing mark, and the next letter's composed word duplicated the plain letter in the editor (phone: "timbee46" -> "timbeeree", "Juniindigo" -> "Juniiperiindigo"). The caret candidate (caret minus inserted length, text at the caret equal to the inserted text) now infers the word-so-far; off-caret and non-word insertions still stay plain.
+
+Round 7 review (blockers 1-2): the caret placement now carries the full reproduces check — the slice ending at the caret, placed at the candidate start, must rebuild the snapshot exactly (prefix + inserted + suffix), with the candidate text taken from the snapshot itself so rotated multi-character insertions ("te" before "the" diffing as "et") place correctly; a caret that merely coincides with equal text (abxz -> abxabz, caret 2) falls back to plain. The newest-generation plain path places pure insertions and deletions by the caret through the same reproduces-checked `diff_with_cursor`. The editor side (apps/delu-pad, not in this patch) now trusts an explicit platform range over its live mark. Acceptance: seeded random op mix (letters, space, multi-char commits, backspace, delete, autocorrect, suggestion, tap caret, hide/show, emoji, combining marks, CJK) asserting editor == keyboard text and caret after every step — short form in the normal run, long form (64 seeds x 16384 steps = 1,048,576) ignored by default.
+
+diff --git a/crates/gpui_platform_android/src/android/ime_edit.rs b/crates/gpui_platform_android/src/android/ime_edit.rs
+index 8c2fa15c0541ce3634ec0c6a548578dc69201009..a5cd37c5434465dc5376e515863c43c2e892a9b0 100644
+--- a/crates/gpui_platform_android/src/android/ime_edit.rs
++++ b/crates/gpui_platform_android/src/android/ime_edit.rs
+@@ -64,15 +64,60 @@ pub(crate) fn inferred_replacement(
+     selection_end: usize,
+ ) -> Option<(Range<usize>, String, Range<usize>)> {
+     let word_char = |c: char| c.is_alphanumeric() || c == '\'';
++    let text_len = utf16_len(new_text);
+     if diff_range.start != diff_range.end
+         || inserted.is_empty()
+         || !inserted.chars().all(word_char)
+         || selection_start != selection_end
+-        || selection_start != inserted_end
+-        || inserted_end > utf16_len(new_text)
++        || selection_start > text_len
++        || inserted_end > text_len
+     {
+         return None;
+     }
++    // The caret at the diff's inserted end is the common case. When it is
++    // not, the insertion may still be a pure one the diff misplaced: typing
++    // a letter that repeats the next character ("e" before an old "e")
++    // diffs after that character, while the caret sits after the typed
++    // letter. The caret then places the insertion (as in
++    // `diff_with_cursor`), provided the text ending at the caret is the
++    // inserted text and the placed start is the diff's start or earlier.
++    // Anything else stays plain.
++    let (diff_start, inserted_end) = if selection_start == inserted_end {
++        (diff_range.start, inserted_end)
++    } else {
++        let cand = selection_start.checked_sub(utf16_len(inserted))?;
++        if cand > diff_range.start {
++            return None;
++        }
++        let units: Vec<u16> = new_text.encode_utf16().collect();
++        // Full reproduces check (round-7 review blocker 1): placing the
++        // insertion the caret delimits (`cand..selection_start` of the
++        // snapshot) at `cand` must rebuild the snapshot exactly —
++        // prefix + inserted + suffix. The candidate text is the
++        // snapshot's own, not the diff's `inserted`: a multi-character
++        // insertion before matching text diffs rotated ("te" before
++        // "the" diffs as insertion "et" one place later), and only the
++        // snapshot's slice is what was typed. The suffix after the caret
++        // must equal the text the misplaced diff skipped over
++        // (`cand..diff_start`) followed by the text after the diff's
++        // inserted end — exactly `diff_with_cursor`'s reproduces check
++        // restated on the new text (the base is the new text minus the
++        // diff). Without it, a caret that merely coincides with equal
++        // text (abxz -> abxabz, caret 2) places the insertion at 0 and
++        // corrupts the editor text. Lengths match by construction when
++        // the candidate is honest; the slices prove the rest.
++        let ie = diff_range.start + utf16_len(inserted);
++        let lhs = units.get(selection_start..)?;
++        let mid = units.get(cand..diff_range.start)?;
++        let tail = units.get(ie..)?;
++        if lhs.len() != mid.len() + tail.len()
++            || lhs[..mid.len()] != *mid
++            || lhs[mid.len()..] != *tail
++        {
++            return None;
++        }
++        (cand, selection_start)
++    };
+     // Byte offset of inserted_end (UTF-16 units) → walk back over word chars.
+     let mut end_byte = None;
+     let mut units = 0usize;
+@@ -96,12 +141,12 @@ pub(crate) fn inferred_replacement(
+         start_byte = i;
+     }
+     let word_start = utf16_len(&new_text[..start_byte]);
+-    if word_start > diff_range.start {
++    if word_start > diff_start {
+         return None;
+     }
+     let composed = new_text[start_byte..end_byte].to_owned();
+     let composed_len = utf16_len(&composed);
+-    Some((word_start..diff_range.start, composed, composed_len..composed_len))
++    Some((word_start..diff_start, composed, composed_len..composed_len))
+ }
+ 
+ /// Compute the UTF-16 range in `old` and the replacement text such that
+@@ -142,80 +187,3144 @@ pub(crate) fn utf16_len(text: &str) -> usize {
+     text.encode_utf16().count()
+ }
+ 
++/// delu 0174 android-ime-push-generation: one IME snapshot in pure terms
++/// (UTF-16 units, like every range here). `generation` is the push this
++/// snapshot's buffer was built on, stamped by GameTextInput (vendored
++/// android-activity): 0 before the first push, incremented by every
++/// `setState` push. The placeholder generation on snapshots this side builds
++/// for a push is overwritten by [`ImeDispatch::note_push`].
++#[derive(Clone, PartialEq, Eq, Debug)]
++pub(crate) struct ImeSnapshot {
++    pub text: String,
++    pub selection: Range<usize>,
++    pub compose: Option<Range<usize>>,
++    pub generation: u64,
++}
++
++impl ImeSnapshot {
++    /// Text/selection/compose equality ignoring generation (the resync check).
++    pub(crate) fn same_buffer(&self, other: &ImeSnapshot) -> bool {
++        self.text == other.text && self.selection == other.selection && self.compose == other.compose
++    }
++}
++
++/// Why a delivery was dropped with an editor push instead.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum PushReason {
++    StaleBaseline,
++    /// Built on an older push, differs from its base text, and the editor no
++    /// longer holds that base text, so the edit cannot land where it belongs.
++    CrossedEdit,
++    /// Built on a push whose base snapshot was already pruned.
++    UnknownBase,
++}
++
++/// What `dispatch_text_event` should do with one snapshot. The whole consume
++/// order lives here (delu 0174, extracted for host testing): identical to the
++/// baseline, no handler, focus change, first snapshot, generation
++/// classification, keyboard-down reset, stale baseline, then the edit.
++#[derive(Clone, Debug, PartialEq)]
++pub(crate) enum ImeAction {
++    /// Nothing changes (equal to baseline, no handler, echo, keyboard-down reset).
++    Drop,
++    /// First snapshot of a connection: it became the baseline, no edit.
++    SetBaseline,
++    /// Push the editor's state (which re-baselines) and drop this delivery.
++    PushEditorDrop(PushReason),
++    /// Composition cleared only; the handler unmarks, then `finish_edit` runs.
++    UnmarkOnly,
++    /// Plain replace at `range` (the diff against the baseline).
++    ApplyPlain { range: Range<usize>, inserted: String },
++    /// Composing replace-and-mark.
++    ApplyMark {
++        range: Range<usize>,
++        composed: String,
++        selection: Range<usize>,
++    },
++    /// A real edit built on an older push, applied where it belongs: the
++    /// editor still holds the exact base text the snapshot was built on, so
++    /// the diff against that base applies verbatim.
++    ApplyCrossed { range: Range<usize>, inserted: String },
++}
++
++/// After an applied edit: whether the snapshot became the baseline, or the
++/// editor's result diverged and must be pushed (the caller then pushes and
++/// calls `note_push`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum AfterEdit {
++    SetBaseline,
++    PushEditor,
++}
++
++/// delu 0174 android-ime-push-generation: the dispatch decision state machine.
++///
++/// Every push to the IME is numbered (`note_push`, mirroring the native
++/// GameTextInput counter, which increments on every `setState` call; window.rs
++/// calls `note_push` exactly once per `set_text_input_state` call) and every
++/// snapshot arrives stamped with the push its buffer was built on. Order, not
++/// text, decides what a snapshot is:
++///
++/// - built on the newest push (or on the lineage of the last applied
++///   snapshot): always a real edit, whatever its text (undo a letter, retype
++///   it: the snapshot restores the superseded text exactly and must land —
++///   comparing text against a remembered superseded snapshot, as Flutter's
++///   Android plugin does with its last framework state
++///   (https://raw.githubusercontent.com/flutter/engine/main/shell/platform/android/io/flutter/plugin/editing/TextInputPlugin.java),
++///   loses that letter when the writer stops there);
++/// - built on an older push: compared with the base text that push built on
++///   (immutable recorded pushed snapshots). No difference: an echo, dropped.
++///   A difference: a real edit that crossed our push. It is rebased
++///   (operational transformation) through every push since, plus any editor
++///   divergence, and applied as one edit — typed text always survives; only
++///   the part of a deletion that still exists is deleted. Push bases are
++///   retained by confirmation frontier (round 5), never pruned by count: a
++///   snapshot still queued in the store always finds its base (or the
++///   lineage base, or the last agreed text as seatbelt) — `PushEditorDrop`
++///   on a genuine edit is a bug, counted in debug builds.
++///
++/// Chromium gets the same guarantee by queueing text states FIFO through
++/// `ThreadedInputConnection`
++/// (https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/public/android/java/src/org/chromium/content/browser/input/ThreadedInputConnection.java);
++/// generation stamps give the snapshot store both threads share the same
++/// ordering, and the vendored store now queues snapshots a push overwrote
++/// before the app thread read them, delivered FIFO ahead of the pushed state.
++#[derive(Default)]
++pub(crate) struct ImeDispatch {
++    baseline: Option<ImeSnapshot>,
++    newest_gen: u64,
++    /// Immutable pushed snapshots keyed by generation (plus generation 0:
++    /// the buffer before the first push). `push_base(g)` is the text a
++    /// snapshot built on push g was built on.
++    superseded: Vec<(u64, ImeSnapshot)>,
++    /// The snapshot whose edit the caller is applying; `finish_edit` settles it.
++    pending: Option<ImeSnapshot>,
++    /// The pending snapshot was built on an older generation (a crossed
++    /// edit): settling it always pushes, because the IME buffer still holds
++    /// the newer generation's text, not this snapshot's.
++    pending_crossed: bool,
++    /// The last applied snapshot itself: the base for lineage continuations
++    /// arriving behind newer pushes (their diff is against this text, then
++    /// transformed through the pushes since).
++    lineage_snap: Option<ImeSnapshot>,
++    /// Confirmation frontier: generations below this have been delivered
++    /// and settled, so their push bases can never be needed again (store
++    /// delivery is FIFO by generation). Bases at or after it are retained
++    /// without count cap — the lag queued in the store is the bound.
++    confirmed_gen: u64,
++    /// Last generation the frontier prune actually ran at (batching: prune
++    /// runs when the frontier advanced at least 8 past this, or on settle).
++    pruned_through: u64,
++    /// The last text both sides agreed on (a snapshot the editor settled
++    /// against verbatim). Seatbelt base for a crossed snapshot whose own
++    /// base is somehow gone: rebasing against this may duplicate in
++    /// theory, but never loses typed text.
++    last_agreed: Option<ImeSnapshot>,
++    #[cfg(delu_ime_counters)]
++    dbg_fallback: u64,
++    /// Debug-only letter accounting (delu round 4): lengths in vs applied,
++    /// so a lost character shows up by itself in the log instead of hiding
++    /// in a saved note. Compiled only under `--cfg delu_ime_counters`
++    /// (local trial builds via RUSTFLAGS); release, beta and default dev
++    /// builds carry none of it.
++    #[cfg(delu_ime_counters)]
++    dbg_in_inserted: u64,
++    #[cfg(delu_ime_counters)]
++    dbg_in_deleted: u64,
++    #[cfg(delu_ime_counters)]
++    dbg_applied_inserted: u64,
++    #[cfg(delu_ime_counters)]
++    dbg_applied_deleted: u64,
++    #[cfg(delu_ime_counters)]
++    dbg_dropped_push: u64,
++}
++
++impl ImeDispatch {
++    pub(crate) fn baseline(&self) -> Option<&ImeSnapshot> {
++        self.baseline.as_ref()
++    }
++
++    pub(crate) fn newest_gen(&self) -> u64 {
++        self.newest_gen
++    }
++
++    /// Debug-only letter accounting (debug builds only): cumulative
++    /// (incoming inserted, incoming deleted, applied inserted, applied
++    /// deleted, dropped-with-push) in UTF-16 units, lengths only.
++    #[cfg(delu_ime_counters)]
++    pub(crate) fn debug_counters(&self) -> (u64, u64, u64, u64, u64, u64) {
++        (
++            self.dbg_in_inserted,
++            self.dbg_in_deleted,
++            self.dbg_applied_inserted,
++            self.dbg_applied_deleted,
++            self.dbg_dropped_push,
++            self.dbg_fallback,
++        )
++    }
++
++    /// Rebase one crossed edit: the person's diff against `base`, moved
++    /// through the composed diff from the base text to the current editor
++    /// text (one operational-transformation step). Shared by the
++    /// behind-newest crossed path and the unified stale path (step 5): both
++    /// are the same shape — a real edit whose base the editor has diverged
++    /// from — so neither drops. `PushEditorDrop` remains only for the
++    /// unreachable invalid-UTF-16 transform failure, after one retry
++    /// against the last agreed text.
++    fn rebase_crossed(
++        &mut self,
++        base: &ImeSnapshot,
++        snap: &ImeSnapshot,
++        editor_text: &str,
++    ) -> ImeAction {
++        fn attempt(
++            base: &ImeSnapshot,
++            snap: &ImeSnapshot,
++            editor_text: &str,
++        ) -> Option<(Range<usize>, String)> {
++            let ours: Vec<(Range<usize>, String)> = if editor_text == base.text {
++                Vec::new()
++            } else {
++                vec![utf16_diff(&base.text, editor_text)]
++            };
++            transform_person_op(&base.text, &snap.text, snap.selection.start, &ours)
++        }
++        #[cfg(delu_ime_counters)]
++        {
++            let (p_range, p_text) = diff_with_cursor(&base.text, &snap.text, snap.selection.start);
++            self.dbg_in_inserted += utf16_len(&p_text) as u64;
++            self.dbg_in_deleted += (p_range.end - p_range.start) as u64;
++        }
++        let Some((range, inserted)) = attempt(base, snap, editor_text).or_else(|| {
++            // Seatbelt: rebase against the last agreed text instead of
++            // dropping (duplicate risk accepted, loss never).
++            let agreed = self.last_agreed.as_ref()?;
++            #[cfg(delu_ime_counters)]
++            {
++                self.dbg_fallback += 1;
++            }
++            attempt(agreed, snap, editor_text)
++        }) else {
++            #[cfg(delu_ime_counters)]
++            {
++                self.dbg_dropped_push += 1;
++            }
++            return ImeAction::PushEditorDrop(PushReason::CrossedEdit);
++        };
++        #[cfg(delu_ime_counters)]
++        {
++            self.dbg_applied_inserted += utf16_len(&inserted) as u64;
++            self.dbg_applied_deleted += (range.end - range.start) as u64;
++        }
++        self.pending = Some(snap.clone());
++        self.pending_crossed = true;
++        ImeAction::ApplyCrossed { range, inserted }
++    }
++
++    /// Keyboard hidden / connection reset: forget the baseline. The
++    /// generation counter keeps counting (the native counter does too), and
++    /// the push bases, applied lineage and applied texts stay: a snapshot
++    /// built on a pre-hide push can still arrive after the reconnect push
++    /// (queued in the store), and its edit is rebased against its base like
++    /// any other crossed edit instead of duplicating the lineage's text.
++    pub(crate) fn hide(&mut self) {
++        self.baseline = None;
++        self.pending = None;
++        self.pending_crossed = false;
++    }
++
++    /// The immutable pushed snapshot for `gen` (generation 0 is the buffer
++    /// before the first push), if still retained.
++    fn push_base(&self, generation: u64) -> Option<&ImeSnapshot> {
++        self.superseded
++            .iter()
++            .rev()
++            .find(|(g, _)| *g == generation)
++            .map(|(_, snap)| snap)
++    }
++
++    /// Prune push bases older than the confirmation frontier: every
++    /// generation below `confirmed_gen` has been delivered and settled
++    /// (store delivery is FIFO by generation), so no queued snapshot can
++    /// be built on them. Bases at or after the frontier are retained
++    /// without a count cap — a snapshot built on any of them can still be
++    /// in the store queue, and dropping its base would lose its text.
++    fn prune_superseded(&mut self) {
++        self.prune_superseded_forced(false);
++    }
++    fn prune_superseded_forced(&mut self, force: bool) {
++        let frontier = self.confirmed_gen;
++        if frontier <= self.pruned_through {
++            return;
++        }
++        if !force && frontier - self.pruned_through < 8 && self.superseded.len() <= 64 {
++            return;
++        }
++        self.superseded.retain(|(g, _)| *g >= frontier);
++        self.pruned_through = frontier;
++    }
++
++    /// Record a push of `pushed` to the IME and return its generation. The
++    /// caller must call this exactly once per `set_text_input_state` call, in
++    /// order, on the same thread that makes the call.
++    pub(crate) fn note_push(&mut self, pushed: ImeSnapshot) -> u64 {
++        if self.newest_gen == 0 {
++            // First push ever: generation 0's base is the buffer being
++            // replaced — the last applied snapshot, or the connection's
++            // initial empty Editable when nothing was applied yet.
++            let base0 = self.baseline.clone().unwrap_or(ImeSnapshot {
++                text: String::new(),
++                selection: 0..0,
++                compose: None,
++                generation: 0,
++            });
++            self.superseded.push((0, base0));
++        }
++        self.newest_gen += 1;
++        let mut pushed = pushed;
++        pushed.generation = self.newest_gen;
++        // Immutable base for this generation: snapshots built on this push
++        // compare against exactly this text, whatever happens later.
++        self.superseded.push((self.newest_gen, pushed.clone()));
++        self.prune_superseded();
++        self.baseline = Some(pushed);
++        self.newest_gen
++    }
++
++    /// Decide one snapshot. `editor_text` is the focused block's current text
++    /// (read by the caller only when a comparison needs it; the stale and
++    /// crossed checks are the only readers).
++    pub(crate) fn on_snapshot(
++        &mut self,
++        snap: ImeSnapshot,
++        editor_text: &str,
++        handler_present: bool,
++        focus_changed: bool,
++        keyboard_up: bool,
++    ) -> ImeAction {
++        self.pending = None;
++        self.pending_crossed = false;
++        // Delivery frontier: store delivery is FIFO by generation, so every
++        // generation up to this snapshot's has now been delivered; bases
++        // below it can never be needed by a later snapshot. Prune lazily
++        // (only when the frontier actually advanced past the last prune).
++        if snap.generation > self.confirmed_gen {
++            self.confirmed_gen = snap.generation;
++            self.prune_superseded();
++        }
++        // Identical to the baseline (the echo of our own push, a duplicate
++        // delivery): nothing to do, and nothing is consumed.
++        if self.baseline.as_ref() == Some(&snap) {
++            return ImeAction::Drop;
++        }
++        if !handler_present {
++            return ImeAction::Drop;
++        }
++        // No focus-change drop (round 3): a snapshot from the previous field
++        // classifies by generation like any other — an echo of that field's
++        // pushed base drops, a genuine crossed edit rebases into the current
++        // block (text preserved in the current place, never nowhere). The
++        // 0143 palette-preseed case was the echo shape, so it stays dropped;
++        // the new field's own push follows via resync (editor != baseline).
++        let _ = focus_changed;
++        let Some(prev) = self.baseline.clone() else {
++            self.lineage_snap = Some(snap.clone());
++            self.confirmed_gen = self.confirmed_gen.max(snap.generation);
++            self.last_agreed = Some(snap.clone());
++            self.baseline = Some(snap);
++            return ImeAction::SetBaseline;
++        };
++        // A snapshot stamped ahead of every push we noted (a push path that
++        // bypassed note_push): adopt its generation so it classifies as newest.
++        if snap.generation > self.newest_gen {
++            self.newest_gen = snap.generation;
++        }
++        // Behind the newest push: either a crossed snapshot (built on a
++        // push whose buffer was replaced before its edit was applied) or a
++        // continuation of the last applied lineage. Both rebase: the person
++        // edit is the diff against its own base (the lineage snapshot for
++        // continuations, the immutable pushed snapshot otherwise), moved
++        // through every push since, plus applied-on-newest typing and any
++        // editor divergence.
++        if snap.generation < self.newest_gen {
++            // Base resolution (step 5): lineage continuation first, then the
++            // immutable pushed snapshot for this generation (retained by
++            // frontier, so present for every snapshot the FIFO store can
++            // still deliver), then the last agreed text as seatbelt. An
++            // unknown base never drops the edit.
++            let base = if self
++                .lineage_snap
++                .as_ref()
++                .is_some_and(|l| l.generation == snap.generation)
++            {
++                self.lineage_snap.clone()
++            } else if let Some(pushed) = self.push_base(snap.generation).cloned() {
++                Some(pushed)
++            } else if snap.generation < self.confirmed_gen {
++                // Stale echo: this generation was already delivered and
++                // settled past (FIFO), so the snapshot is a redelivery of
++                // an applied edit (the round-1 out-of-order echo), not a
++                // genuine undelivered edit. Dropping it loses nothing —
++                // its text already landed. Genuine crossed edits always
++                // carry generation >= the frontier.
++                return ImeAction::Drop;
++            } else if let Some(agreed) = self.last_agreed.clone() {
++                #[cfg(delu_ime_counters)]
++                {
++                    self.dbg_fallback += 1;
++                }
++                Some(agreed)
++            } else {
++                Some(ImeSnapshot {
++                    text: String::new(),
++                    selection: 0..0,
++                    compose: None,
++                    generation: snap.generation,
++                })
++            };
++            let base = base.expect("base resolution is total");
++            if snap.text == base.text {
++                return ImeAction::Drop;
++            }
++            // No applied-text dedup: the same text legitimately recurs
++            // (backspace to an earlier text, delete + retype) under the
++            // same generation, and a text match cannot tell that from a
++            // redelivery. True redeliveries are caught where identifiable:
++            // identical to the baseline (echo, above) or to this snap's
++            // own base text (checked above). FIFO store delivery keeps
++            // any other order intact.
++            // Rebase through everything the editor side did since the base as
++            // one composed diff (base text -> current editor text). Diffing
++            // push-by-push loses identity when a push deletes text a later
++            // push re-inserts (e.g. an undo-pop followed by a resync push of
++            // the pre-undo text): the person's deletion must stay deleted.
++            return self.rebase_crossed(&base, &snap, editor_text);
++        }
++        // Built on the newest push: always a real edit.
++        if snap.text.is_empty() && !prev.text.is_empty() && !keyboard_up {
++            return ImeAction::Drop;
++        }
++        if prev.text != snap.text && editor_text != prev.text {
++            // Unified stale path (step 5): an editor direct edit crossed
++            // this snapshot in the same pump. This is the crossed shape
++            // with the retained baseline as base — rebase, never drop (the
++            // old StaleBaseline drop lost the IME edit for good; echoes of
++            // our own push still classify Drop above by baseline identity,
++            // and a snapshot whose text equals its base diffs empty here).
++            if snap.text == prev.text {
++                return ImeAction::Drop;
++            }
++            return self.rebase_crossed(&prev, &snap, editor_text);
++        }
++        let (diff_range, inserted) = utf16_diff(&prev.text, &snap.text);
++        let text_changed = !inserted.is_empty() || diff_range.start != diff_range.end;
++        let compose_changed = prev.compose != snap.compose;
++        if text_changed {
++            #[cfg(delu_ime_counters)]
++            {
++                self.dbg_in_inserted += utf16_len(&inserted) as u64;
++                self.dbg_in_deleted += (diff_range.end - diff_range.start) as u64;
++            }
++            let inserted_end = diff_range.start + utf16_len(&inserted);
++            let marking = snap
++                .compose
++                .as_ref()
++                .and_then(|compose| {
++                    compose_replacement(
++                        &snap.text,
++                        utf16_len(&prev.text),
++                        &prev.compose,
++                        compose,
++                        &diff_range,
++                        inserted_end,
++                        snap.selection.start,
++                    )
++                })
++                .or_else(|| {
++                    inferred_replacement(
++                        &snap.text,
++                        &diff_range,
++                        &inserted,
++                        inserted_end,
++                        snap.selection.start,
++                        snap.selection.end,
++                    )
++                });
++            let plain = marking.is_none().then(|| {
++                diff_with_cursor(&prev.text, &snap.text, snap.selection.start)
++            });
++            self.pending = Some(snap);
++            #[cfg(delu_ime_counters)]
++            match &marking {
++                Some((range, composed, _)) => {
++                    self.dbg_applied_inserted += utf16_len(composed) as u64;
++                    self.dbg_applied_deleted += (range.end - range.start) as u64;
++                }
++                None => {
++                    self.dbg_applied_inserted += utf16_len(&inserted) as u64;
++                    self.dbg_applied_deleted += (diff_range.end - diff_range.start) as u64;
++                }
++            }
++            return match marking {
++                Some((range, composed, selection)) => {
++                    ImeAction::ApplyMark { range, composed, selection }
++                }
++                // Plain, but placed by the caret where the diff alone is
++                // ambiguous (a space or letter typed before the same
++                // character diffs after it): `diff_with_cursor` moves a
++                // pure insertion/deletion only when the moved placement
++                // reproduces the snapshot exactly, so the editor splices
++                // where the keyboard inserted and its caret lands where
++                // the keyboard's caret is.
++                None => {
++                    let (range, inserted) = plain.expect("plain placement computed above");
++                    ImeAction::ApplyPlain { range, inserted }
++                }
++            };
++        }
++        if compose_changed && snap.compose.is_none() {
++            self.pending = Some(snap);
++            return ImeAction::UnmarkOnly;
++        }
++        // Selection-only delivery: the baseline advances, no edit.
++        self.lineage_snap = Some(snap.clone());
++        if snap.generation >= self.newest_gen {
++            self.confirmed_gen = self.confirmed_gen.max(snap.generation);
++            self.last_agreed = Some(snap.clone());
++            self.prune_superseded();
++        }
++        self.baseline = Some(snap);
++        ImeAction::Drop
++    }
++
++    /// Settle the snapshot an `Apply*`/`UnmarkOnly` action applied: the
++    /// baseline becomes it when the editor now holds its text, otherwise the
++    /// caller pushes the editor's state (calling `note_push`).
++    pub(crate) fn finish_edit(&mut self, editor: &ImeSnapshot) -> AfterEdit {
++        let crossed = std::mem::replace(&mut self.pending_crossed, false);
++        let Some(pending) = self.pending.take() else {
++            return AfterEdit::SetBaseline;
++        };
++        self.lineage_snap = Some(pending.clone());
++        if crossed {
++            // The rebased edit landed. Its snapshot is the lineage base for
++            // the snapshots behind it; become the baseline at that
++            // generation when the editor holds its text, and push: the IME
++            // buffer still holds the newer generation's text.
++            if editor.text == pending.text {
++                self.baseline = Some(pending);
++            }
++            return AfterEdit::PushEditor;
++        }
++        if editor.text == pending.text {
++            if pending.generation >= self.newest_gen {
++                // Confirmed on the newest push: bases older than it are
++                // unreachable now (store deliveries are FIFO by generation).
++                self.confirmed_gen = self.confirmed_gen.max(pending.generation);
++                self.last_agreed = Some(pending.clone());
++                self.prune_superseded_forced(true);
++            }
++            self.baseline = Some(pending);
++            AfterEdit::SetBaseline
++        } else {
++            AfterEdit::PushEditor
++        }
++    }
++}
++
++/// The person's edit in `snap` against its base, disambiguated by the
++/// snapshot cursor where the text diff alone is ambiguous (repeated
++/// letters: "aa" -> "aaa" inserts anywhere; the cursor says where). Pure
++/// insertion: the candidate start is cursor minus the inserted length,
++/// used only when it reproduces `snap` exactly. Pure deletion: the
++/// candidate start is the cursor itself, same check.
++fn diff_with_cursor(
++    base: &str,
++    snap: &str,
++    cursor_utf16: usize,
++) -> (Range<usize>, String) {
++    let (mut range, inserted) = utf16_diff(base, snap);
++    let ins_len = utf16_len(&inserted);
++    let reproduces = |start: usize, len: usize, text: &str| -> bool {
++        let base_units: Vec<u16> = base.encode_utf16().collect();
++        if start > base_units.len() || len > base_units.len() - start {
++            return false;
++        }
++        let mut built = base_units.clone();
++        built.splice(start..start + len, text.encode_utf16());
++        let snap_units: Vec<u16> = snap.encode_utf16().collect();
++        built == snap_units
++    };
++    if range.start == range.end && ins_len > 0 && cursor_utf16 >= ins_len {
++        let cand = cursor_utf16 - ins_len;
++        // The candidate text is the snapshot's own slice ending at the
++        // cursor, not the diff's `inserted`: a multi-character insertion
++        // before matching text diffs rotated ("te" before "the" diffs
++        // as "et" one place later), and only the snapshot's slice, placed
++        // at `cand`, reproduces the snapshot with the caret where the
++        // keyboard left it. A slice that splits a surrogate pair cannot
++        // decode and keeps the diff placement.
++        let cand_text = {
++            let snap_units: Vec<u16> = snap.encode_utf16().collect();
++            snap_units
++                .get(cand..cursor_utf16)
++                .and_then(|u| String::from_utf16(u).ok())
++        };
++        if cand != range.start
++            && let Some(cand_text) = cand_text
++            && reproduces(cand, 0, &cand_text)
++        {
++            return (cand..cand, cand_text);
++        }
++    } else if inserted.is_empty() && range.start < range.end {
++        let cand = cursor_utf16;
++        let len = range.end - range.start;
++        if cand != range.start && reproduces(cand, len, "") {
++            range = cand..cand + len;
++        }
++    }
++    (range, inserted)
++}
++
++/// Merge one overlapping segment: apply both the person's op and our op to
++/// the shared base segment, preserving both texts. Ranges are relative to
++/// the segment start (UTF-16 units). Typed text is never dropped: a person
++/// insertion inside our replaced range lands at its nearest edge; our
++/// inserted text survives a person deletion that covers its base range
++/// (the person never saw it).
++fn merge_segment(
++    seg: &[u16],
++    p_range: &Range<usize>,
++    p_text: &[u16],
++    o_range: &Range<usize>,
++    o_text: &[u16],
++) -> Vec<u16> {
++    let mut out: Vec<u16> = Vec::new();
++    let first = p_range.start.min(o_range.start);
++    out.extend(&seg[..first]);
++    // Both texts always land in the core, in an order by nearest edge: a
++    // text contained in the other's range is never dropped (the person
++    // never saw our text; our change never saw the person's typing).
++    let p_first = if p_range.start <= o_range.start {
++        // Ours first only for a pure insertion of ours strictly inside the
++        // person's range, nearer the person's left edge.
++        !(o_range.start == o_range.end
++            && o_range.start > p_range.start
++            && o_range.start < p_range.end
++            && (o_range.start - p_range.start) <= (p_range.end - o_range.start))
++    } else {
++        (p_range.start - o_range.start) <= (o_range.end - p_range.start)
++    };
++    if p_first {
++        out.extend(p_text);
++        out.extend(o_text);
++    } else {
++        out.extend(o_text);
++        out.extend(p_text);
++    }
++    let pos = p_range.end.max(o_range.end);
++    out.extend(&seg[pos.min(seg.len())..]);
++    out
++}
++
++/// Rebase the person's edit (diff of `snap` against `base`, placed by
++/// `cursor_utf16`) through `ours` (each push's diff, then any editor
++/// divergence), returning the single edit to apply to the editor text the
++/// chain ends at. The model text evolves through `ours` exactly as the
++/// editor lineage did, so the returned range is in editor coordinates.
++///
++/// Enter special case: when one of our changes replaces the whole model
++/// (a block switch — the Enter split already happened editor-side), a
++/// leading '\n' in the person's insertion belongs to that same Enter and
++/// is stripped once, so typing after the Enter lands at the new block's
++/// edge instead of creating a spurious extra block. Typed letters after
++/// the newline always survive.
++fn transform_person_op(
++    base: &str,
++    snap: &str,
++    cursor_utf16: usize,
++    ours: &[(Range<usize>, String)],
++) -> Option<(Range<usize>, String)> {
++    let (mut p_range, p_text_str) = diff_with_cursor(base, snap, cursor_utf16);
++    let mut p_text: Vec<u16> = p_text_str.encode_utf16().collect();
++    let mut model: Vec<u16> = base.encode_utf16().collect();
++    for (o_range, o_text_str) in ours {
++        let o_text: Vec<u16> = o_text_str.encode_utf16().collect();
++        let whole = o_range.start == 0 && o_range.end == model.len();
++        let pure_insert = p_range.start == p_range.end;
++        let delta = o_text.len() as isize - (o_range.end - o_range.start) as isize;
++        // Undo/backspace wins over a redelivered insertion of exactly the
++        // deleted text at the deletion point: the snapshot predates the
++        // deletion, and the deletion was aimed at that character. (A retype
++        // after the deletion arrives on a newer generation and lands in the
++        // real path, unaffected.)
++        let cancels_deleted =
++            pure_insert
++                && o_text.is_empty()
++                && p_range.start >= o_range.start
++                && p_range.start < o_range.end
++                && p_text == model[o_range.clone()];
++        // A pure insertion exactly at our insertion point lands after our
++        // text: the snapshot was built on the older buffer, so the typing
++        // happened after our push was queued (the remaining order between
++        // two texts at one cursor point is ambiguous; after-ours is the
++        // consistent choice and keeps later typing after earlier text).
++        let insert_at_our_start =
++            p_range.start == p_range.end && p_range.start == o_range.start;
++        if cancels_deleted {
++            p_range = p_range.start..p_range.start;
++            p_text.clear();
++        } else if p_range.end <= o_range.start && !insert_at_our_start {
++            // Before ours.
++        } else if p_range.start >= o_range.end || insert_at_our_start {
++            p_range.start = (p_range.start as isize + delta).max(0) as usize;
++            p_range.end = (p_range.end as isize + delta).max(0) as usize;
++            if whole && pure_insert && p_text.first() == Some(&10u16) {
++                p_text.remove(0);
++            }
++        } else {
++            // Overlapping: merge the shared segment, preserving both texts.
++            let seg_start = p_range.start.min(o_range.start);
++            let seg_end = p_range.end.max(o_range.end);
++            let p_rel = (p_range.start - seg_start)..(p_range.end - seg_start);
++            let o_rel = (o_range.start - seg_start)..(o_range.end - seg_start);
++            let mut merged = merge_segment(&model[seg_start..seg_end], &p_rel, &p_text, &o_rel, &o_text);
++            if whole && pure_insert && merged.first() == Some(&10u16) {
++                merged.remove(0);
++            }
++            // The range to replace in the editor is the segment as ours
++            // left it (segment length plus our delta), not the merged
++            // text: a person deletion overlapping our deletion must still
++            // delete the part of the segment we kept, and merged text
++            // longer than our segment must replace all of it.
++            let editor_span = ((seg_end - seg_start) as isize + delta).max(0) as usize;
++            p_range = seg_start..seg_start + editor_span;
++            p_text = merged;
++        }
++        model.splice(o_range.clone(), o_text.into_iter());
++        // The person range may extend past the evolved model mid-chain (its
++        // text is not spliced in yet): clamp it to the model each step —
++        // the part beyond the end is an append, and a deletion part that no
++        // longer exists is dropped, never invented.
++        p_range.end = p_range.end.min(model.len());
++        p_range.start = p_range.start.min(p_range.end);
++    }
++    let text = String::from_utf16(&p_text).ok()?;
++    Some((p_range, text))
++}
++
+ #[cfg(test)]
+-mod compose_replacement_tests {
+-    use super::compose_replacement;
+-    use super::inferred_replacement;
++mod dispatch_tests {
++    use super::{AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, PushReason, utf16_len};
++    use std::collections::VecDeque;
+ 
+-    /// The second letter of a Gboard word: the span covers "ho", the diff only
+-    /// the new "o". The call replaces the previous span with the whole word and
+-    /// keeps the caret after it (android-sweep F3b).
+-    #[test]
+-    fn second_letter_replaces_the_whole_word() {
+-        let got = compose_replacement(
+-            "say ho",
+-            5,
+-            &Some(4..5),
+-            &(4..6),
+-            &(5..5),
+-            6,
+-            6,
++    fn snap(text: &str, generation: u64) -> ImeSnapshot {
++        let end = utf16_len(text);
++        ImeSnapshot {
++            text: text.to_owned(),
++            selection: end..end,
++            compose: None,
++            generation,
++        }
++    }
++
++    fn splice16(block: &str, range: std::ops::Range<usize>, inserted: &str) -> String {
++        let mut units: Vec<u16> = block.encode_utf16().collect();
++        let end = range.end.min(units.len());
++        let start = range.start.min(end);
++        units.splice(start..end, inserted.encode_utf16());
++        String::from_utf16(&units).unwrap_or_default()
++    }
++
++    /// A simulated window driving the real [`ImeDispatch`] machine, with a
++    /// simulated IME buffer whose generation mirrors the machine's push
++    /// counter exactly as GameTextInput mirrors GPUI's pushes. Delayed
++    /// snapshots keep the generation they were taken at.
++    struct Sim {
++        blocks: Vec<String>,
++        head: usize,
++        ime_buffer: String,
++        ime_gen: u64,
++        machine: ImeDispatch,
++        handler: bool,
++        focus: String,
++        last_focus_seen: Option<String>,
++        keyboard_up: bool,
++        queue: VecDeque<ImeSnapshot>,
++        transform: Option<(String, String)>,
++    }
++
++    impl Sim {
++        fn new() -> Self {
++            let mut sim = Sim {
++                blocks: vec![String::new()],
++                head: 0,
++                ime_buffer: String::new(),
++                ime_gen: 0,
++                machine: ImeDispatch::default(),
++                handler: true,
++                focus: "A".to_owned(),
++                last_focus_seen: None,
++                keyboard_up: true,
++                queue: VecDeque::new(),
++                transform: None,
++            };
++            // First-state delivery: establishes the "" baseline, as the
++            // real first snapshot of a connection does.
++            sim.deliver(snap("", 0));
++            sim
++        }
++        fn editor_snap(&self) -> ImeSnapshot {
++            snap(&self.blocks[self.head], 0)
++        }
++        fn buffer_snap(&self) -> ImeSnapshot {
++            snap(&self.ime_buffer.clone(), self.ime_gen)
++        }
++        fn push_editor(&mut self) {
++            let editor = self.editor_snap();
++            self.ime_gen = self.machine.note_push(editor);
++            self.ime_buffer = self.blocks[self.head].clone();
++        }
++        fn resync(&mut self) {
++            let Some(base) = self.machine.baseline().cloned() else {
++                return;
++            };
++            if base.compose.is_some() {
++                return;
++            }
++            if !self.editor_snap().same_buffer(&base) {
++                self.push_editor();
++            }
++        }
++        fn hide(&mut self) {
++            self.machine.hide();
++        }
++        fn after_edit(&mut self) {
++            let editor = self.editor_snap();
++            if self.machine.finish_edit(&editor) == AfterEdit::PushEditor {
++                self.push_editor();
++            }
++        }
++        fn deliver(&mut self, snapshot: ImeSnapshot) {
++            let focus_changed = self.handler
++                && self.last_focus_seen.is_some()
++                && self.last_focus_seen.as_deref() != Some(self.focus.as_str());
++            if self.handler {
++                self.last_focus_seen = Some(self.focus.clone());
++            }
++            let editor_text = self.blocks[self.head].clone();
++            match self.machine.on_snapshot(snapshot, &editor_text, self.handler, focus_changed, self.keyboard_up) {
++                ImeAction::Drop | ImeAction::SetBaseline => {}
++                ImeAction::PushEditorDrop(_) => self.push_editor(),
++                ImeAction::UnmarkOnly => self.after_edit(),
++                ImeAction::ApplyPlain { range, inserted } => {
++                    if inserted == "\n" {
++                        self.blocks.push(String::new());
++                        self.head = self.blocks.len() - 1;
++                    } else {
++                        let cur = self.blocks[self.head].clone();
++                        self.blocks[self.head] = splice16(&cur, range, &inserted);
++                    }
++                    if let Some((from, to)) = self.transform.take() {
++                        let cur = self.blocks[self.head].clone();
++                        if let Some(at) = cur.find(&from) {
++                            self.blocks[self.head] =
++                                format!("{}{}{}", &cur[..at], to, &cur[at + from.len()..]);
++                        }
++                    }
++                    self.after_edit();
++                }
++                ImeAction::ApplyMark { range, composed, .. } => {
++                    let cur = self.blocks[self.head].clone();
++                    self.blocks[self.head] = splice16(&cur, range, &composed);
++                    self.after_edit();
++                }
++                ImeAction::ApplyCrossed { range, inserted } => {
++                    let cur = self.blocks[self.head].clone();
++                    self.blocks[self.head] = splice16(&cur, range, &inserted);
++                    self.after_edit();
++                }
++            }
++        }
++        fn process_all(&mut self) {
++            while let Some(s) = self.queue.pop_front() {
++                self.deliver(s);
++            }
++        }
++        fn ime_type(&mut self, s: &str, live: bool) {
++            self.ime_buffer.push_str(s);
++            let snapshot = self.buffer_snap();
++            self.queue.push_back(snapshot);
++            if live {
++                self.process_all();
++            }
++        }
++        fn ime_type_text(&mut self, full: &str, live: bool) {
++            self.ime_buffer = full.to_owned();
++            let snapshot = self.buffer_snap();
++            self.queue.push_back(snapshot);
++            if live {
++                self.process_all();
++            }
++        }
++        fn ime_backspace(&mut self, live: bool) {
++            self.ime_buffer.pop();
++            let snapshot = self.buffer_snap();
++            self.queue.push_back(snapshot);
++            if live {
++                self.process_all();
++            }
++        }
++        fn type_live(&mut self, s: &str) {
++            for ch in s.chars() {
++                let mut b = [0u8; 4];
++                self.ime_type(ch.encode_utf8(&mut b), true);
++            }
++        }
++        fn direct_edit(&mut self, new_text: &str) {
++            self.blocks[self.head] = new_text.to_owned();
++        }
++    }
++
++    fn check(name: &str, expected: &[&str], sim: Sim) {
++        assert_eq!(
++            sim.blocks,
++            expected.iter().map(|b| b.to_string()).collect::<Vec<_>>(),
++            "{name}"
+         );
+-        assert_eq!(got, Some((4..5, "ho".to_owned(), 2..2)));
+     }
+ 
+     #[test]
+-    fn first_letter_replaces_the_empty_diff() {
+-        let got = compose_replacement("say h", 4, &None, &(4..5), &(4..4), 5, 5);
+-        assert_eq!(got, Some((4..4, "h".to_owned(), 1..1)));
++    fn s1_enter_echo_fifo_then_next_paragraph() {
++        let mut w = Sim::new();
++        w.type_live("Alpha para");
++        w.ime_type("\n", true);
++        w.queue.push_back(snap("Alpha para\n", 0));
++        for ch in "Bravo para".chars() {
++            let mut b = [0u8; 4];
++            w.ime_type(ch.encode_utf8(&mut b), false);
++        }
++        w.process_all();
++        check("S1", &["Alpha para", "Bravo para"], w);
+     }
+ 
+     #[test]
+-    fn a_change_outside_the_span_stays_plain() {
+-        // The diff starts before the span: marking it would drop the outside edit.
+-        let got = compose_replacement("acb", 2, &None, &(2..3), &(1..1), 2, 3);
+-        assert_eq!(got, None);
++    fn s1b_push_echo_then_finish_echo_stop() {
++        let mut w = Sim::new();
++        w.type_live("Alpha para");
++        w.ime_type("\n", true);
++        w.queue.push_back(snap("", 1));
++        w.queue.push_back(snap("Alpha para\n", 0));
++        w.process_all();
++        check("S1b", &["Alpha para", ""], w);
+     }
+ 
+     #[test]
+-    fn a_span_past_the_text_stays_plain() {
+-        let got = compose_replacement("ab", 2, &None, &(0..9), &(2..2), 2, 2);
+-        assert_eq!(got, None);
++    fn s2_fast_after_enter_out_of_order_echo() {
++        let mut w = Sim::new();
++        w.type_live("Alpha para");
++        w.ime_type("\n", true);
++        w.ime_type("D", true);
++        w.deliver(snap("Alpha para\n", 0));
++        check("S2", &["Alpha para", "D"], w);
+     }
+ 
+     #[test]
+-    fn a_span_splitting_a_surrogate_pair_stays_plain() {
+-        // "a" + lone high surrogate of U+1F600: not valid UTF-16 on its own.
+-        let got = compose_replacement("a\u{1F600}b", 4, &None, &(0..2), &(0..0), 2, 2);
+-        assert_eq!(got, None);
++    fn s3_undo_retype_stop() {
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.direct_edit("a");
++        w.resync();
++        w.deliver(w.buffer_snap());
++        w.ime_type("b", true);
++        check("S3", &["ab"], w);
+     }
+ 
+     #[test]
+-    fn committed_letter_infers_the_word_so_far() {
+-        // "say ho" from "say h": the Gboard path (no compose span ever arrives).
+-        let got = inferred_replacement("say ho", &(5..5), "o", 6, 6, 6);
+-        assert_eq!(got, Some((4..5, "ho".to_owned(), 2..2)));
+-        // First letter after a space infers just itself.
+-        let got = inferred_replacement("say h", &(4..4), "h", 5, 5, 5);
+-        assert_eq!(got, Some((4..4, "h".to_owned(), 1..1)));
+-        // An apostrophe stays inside the word.
+-        let got = inferred_replacement("don't", &(3..3), "'t", 5, 5, 5);
+-        assert_eq!(got, Some((0..3, "don't".to_owned(), 5..5)));
++    fn s3b_undo_retype_then_continue() {
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.direct_edit("a");
++        w.resync();
++        w.deliver(w.buffer_snap());
++        w.ime_type("b", true);
++        w.ime_type("c", true);
++        check("S3b", &["abc"], w);
+     }
+ 
+     #[test]
+-    fn non_word_or_off_caret_insertions_stay_plain() {
+-        // Space ends the word: no inference (the editor ends the mark instead).
+-        assert_eq!(inferred_replacement("say ho ", &(6..6), " ", 7, 7, 7), None);
+-        // A replacement (suggestion commit) is not an append.
++    fn s4_two_pushes_then_echo() {
++        let mut w = Sim::new();
++        w.type_live("Alpha para");
++        w.ime_type("\n", true);
++        w.direct_edit("D");
++        w.resync();
++        w.deliver(snap("Alpha para\n", 0));
++        check("S4", &["Alpha para", "D"], w);
++    }
++
++    #[test]
++    fn s5_paste_via_ime() {
++        let mut w = Sim::new();
++        w.type_live("hello ");
++        w.ime_type("paste", true);
++        check("S5", &["hello paste"], w);
++    }
++
++    #[test]
++    fn s5b_paste_restores_superseded_text() {
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.direct_edit("a");
++        w.resync();
++        w.deliver(w.buffer_snap());
++        w.ime_type("b", true);
++        check("S5b", &["ab"], w);
++    }
++
++    #[test]
++    fn s6_checkbox_tap_then_type() {
++        let mut w = Sim::new();
++        w.type_live("- [ ] milk");
++        w.direct_edit("- [x] milk");
++        w.resync();
++        w.ime_type("!", true);
++        check("S6", &["- [x] milk!"], w);
++    }
++
++    #[test]
++    fn s7_remote_revert_retype_stop() {
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.direct_edit("a");
++        w.resync();
++        w.deliver(w.buffer_snap());
++        w.ime_type("b", true);
++        check("S7", &["ab"], w);
++    }
++
++    #[test]
++    fn s8_note_switch_then_delete_in_new_field() {
++        let mut w = Sim::new();
++        w.type_live("Notes");
++        w.direct_edit("Note");
++        w.resync();
++        w.direct_edit("Notes");
++        w.focus = "B".to_owned();
++        w.deliver(snap("Notes", 0));
++        w.resync(); // window reconcile pushes the new field's state
++        w.ime_type_text("Note", true);
++        check("S8", &["Note"], w);
++    }
++
++    #[test]
++    fn s9_punct_transform_then_restore() {
++        let mut w = Sim::new();
++        w.transform = Some(("--".to_owned(), "\u{2014}".to_owned()));
++        w.ime_type_text("-- ", true);
++        w.ime_type_text("-- ", true);
++        check("S9", &["-- "], w);
++    }
++
++    #[test]
++    fn s10_direct_key_letter_before_echo_no_resync_between() {
++        let mut w = Sim::new();
++        w.type_live("Alpha para");
++        w.ime_type("\n", true);
++        w.direct_edit("D");
++        w.deliver(snap("Alpha para\n", 0));
++        w.resync();
++        w.ime_type("e", true);
++        check("S10", &["Alpha para", "De"], w);
++    }
++
++    #[test]
++    fn s11_no_handler_gap_then_restoring_edit() {
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.direct_edit("a");
++        w.resync();
++        w.handler = false;
++        w.deliver(snap("ac", 1));
++        w.handler = true;
++        w.deliver(w.buffer_snap());
++        w.ime_type_text("ab", true);
++        check("S11", &["ab"], w);
++    }
++
++    #[test]
++    fn s13_flag_survives_switch_same_text_push() {
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.direct_edit("a");
++        w.resync();
++        w.focus = "B".to_owned();
++        w.deliver(snap("ab", 0));
++        w.ime_type_text("ab", true);
++        check("S13", &["ab"], w);
++    }
++
++    #[test]
++    fn s14_ime_letters_between_push_and_next_event() {
++        let mut w = Sim::new();
++        w.type_live("new para");
++        w.ime_type("\n", true);
++        w.ime_type("X", true);
++        w.ime_type("Y", true);
++        check("S14", &["new para", "XY"], w);
++    }
++
++    #[test]
++    fn s15_keyboard_hide_clears_then_retype() {
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.direct_edit("a");
++        w.resync();
++        w.hide();
++        w.deliver(w.buffer_snap());
++        w.ime_type_text("ab", true);
++        check("S15", &["ab"], w);
++    }
++
++    #[test]
++    fn crossed_edit_applies_where_base_still_held() {
++        // Selection-only push (same text, new generation), then a snapshot
++        // built on the older generation with a real insertion: the editor
++        // still holds the base text, so the edit lands verbatim.
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.push_editor(); // gen 1, same text "ab"
++        w.ime_buffer = "abc".to_owned();
++        w.deliver(snap("abc", 0));
++        check("crossed-on-base", &["abc"], w);
++    }
++
++    /// F6 reviewer repro (disjoint): a letter committed on the IME buffer,
++    /// a checkbox tap in the editor, then the snapshot arrives. The letter
++    /// must survive, rebased after the tap's change.
++    #[test]
++    fn disjoint_checkbox_crossing_keeps_typed_letter() {
++        let mut w = Sim::new();
++        w.type_live("- [ ] milk");
++        w.ime_type("!", false);
++        w.direct_edit("- [x] milk");
++        w.resync();
++        w.process_all();
++        check("checkbox-crossing", &["- [x] milk!"], w);
++    }
++
++    /// F6 Enter queue variant: Enter and the next letter both built on the
++    /// pre-split buffer; the split already happened editor-side, so the
++    /// rebased insertion must not create a spurious extra block.
++    #[test]
++    fn enter_crossing_lands_in_new_block_without_extra_block() {
++        let mut w = Sim::new();
++        w.type_live("Alpha");
++        w.ime_type("\n", false);
++        w.ime_type("D", false);
++        w.process_all();
++        check("enter-crossing", &["Alpha", "D"], w);
++    }
++
++    /// Sync edit crossing: a remote insert lands in the editor while a
++    /// typed character is in flight on the old buffer.
++    #[test]
++    fn sync_insert_crossing_keeps_typed_character() {
++        let mut w = Sim::new();
++        w.type_live("hello world");
++        w.ime_type("!", false);
++        w.direct_edit("hello brave world");
++        w.resync();
++        w.process_all();
++        check("sync-crossing", &["hello brave world!"], w);
++    }
++
++    /// Autocorrect crossing: the correction commit (a word replacement)
++    /// crosses a sync insert after the word.
++    #[test]
++    fn autocorrect_crossing_keeps_correction() {
++        let mut w = Sim::new();
++        w.type_live("we recieve");
++        w.ime_type_text("we receive ", false);
++        w.direct_edit("we recieve today");
++        w.resync();
++        w.process_all();
++        // Both spaces survive: the correction commit's trailing space and
++        // the sync-inserted " today" space.
++        check("autocorrect-crossing", &["we receive  today"], w);
++    }
++
++    /// Paste crossing at the same insertion point as a sync insert: both
++    /// texts survive; the tie-break puts the later-applied sync text first
++    /// (the paste snapshot was built on the older buffer, so its typing
++    /// followed the push in real time).
++    #[test]
++    fn paste_crossing_at_sync_insert_point() {
++        let mut w = Sim::new();
++        w.type_live("hello ");
++        w.ime_type("paste", false);
++        w.direct_edit("hello brave ");
++        w.resync();
++        w.process_all();
++        check("paste-crossing", &["hello brave paste"], w);
++    }
++
++    /// Undo crossing: undo deletes the last letter in the editor; a letter
++    /// typed on the old buffer after it must survive (rebased), the undo
++    /// must not be resurrected.
++    #[test]
++    fn undo_crossing_keeps_typed_letter() {
++        let mut w = Sim::new();
++        w.type_live("abcd");
++        w.ime_type("e", false);
++        w.direct_edit("abc");
++        w.resync();
++        w.process_all();
++        check("undo-crossing", &["abce"], w);
++    }
++
++    /// Composing text (Japanese) crossing a push: the composed character
++    /// lands after the editor's replacement text, unmarked for now (the
++    /// next composing snapshot on the newest generation marks normally).
++    #[test]
++    fn composing_crossing_keeps_character() {
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.push_editor();
++        w.direct_edit("xy");
++        let mut s = snap("ab\u{306b}", 0);
++        s.selection = 3..3;
++        s.compose = Some(2..3);
++        w.deliver(s);
++        check("composing-crossing", &["xy\u{306b}"], w);
++    }
++
++    /// Block-gone fallback (item 5): the block a crossed snapshot was typed
++    /// in no longer holds the caret (note/field switched and edited); the
++    /// rebased text lands in the current block instead of nowhere.
++    #[test]
++    fn crossed_after_switch_lands_in_current_block() {
++        let mut w = Sim::new();
++        w.type_live("Notes");
++        w.push_editor();
++        w.direct_edit("Note");
++        w.deliver(snap("Notes!", 0));
++        check("switch-crossing", &["Note!"], w);
++    }
++
++    #[test]
++    fn crossed_edit_rebases_when_editor_moved() {
++        // Same crossed snapshot as round 2's drop test, now rebased: the
++        // typed 'c' lands after the undo deletion, both changes survive.
++        let mut w = Sim::new();
++        w.type_live("ab");
++        w.push_editor();
++        w.direct_edit("a");
++        w.ime_buffer = "abc".to_owned();
++        let action = w.machine.on_snapshot(snap("abc", 0), "a", true, false, true);
+         assert_eq!(
+-            inferred_replacement("say house", &(4..6), "house", 9, 9, 9),
+-            None
++            action,
++            ImeAction::ApplyCrossed {
++                range: 1..1,
++                inserted: "c".to_owned()
++            }
+         );
+-        // Caret not at the insertion end (mid-word edit elsewhere).
+-        assert_eq!(inferred_replacement("say ho", &(5..5), "o", 6, 4, 4), None);
+-        // Deletion is not an insertion.
+-        assert_eq!(inferred_replacement("say h", &(5..6), "", 5, 5, 5), None);
++    }
++
++    struct Lcg(u64);
++    impl Lcg {
++        fn below(&mut self, n: u64) -> usize {
++            self.0 ^= self.0 << 13;
++            self.0 ^= self.0 >> 7;
++            self.0 ^= self.0 << 17;
++            (self.0 % n) as usize
++        }
++    }
++
++    /// Two-thread simulator (round 3): the editor/app thread (real
++    /// [`ImeDispatch`] machine, blocks, pushes into a coalescing slot) and
++    /// the UI thread (IME Java buffer, the C++ store, the pending-snapshot
++    /// queue, CMD slot application), interleaved op by op — including the
++    /// round-2 Q1 order 1 (push CMD overwrites an undispatched store
++    /// snapshot: the queue must hand it to the app thread first) and order 6
++    /// (two pushes coalesce in the slot: the applied state carries the
++    /// second push's generation). Typed characters are private-use symbols
++    /// with unique ids, so "every typed character exactly once, in an order
++    /// a person would accept" is checked as id-sequence equality after the
++    /// threads settle.
++    struct ThreadSim {
++        blocks: Vec<String>,
++        head: usize,
++        machine: ImeDispatch,
++        focus: String,
++        last_focus_seen: Option<String>,
++        // UI-thread side:
++        ime_buffer: String,
++        store: ImeSnapshot,
++        store_unread: bool,
++        queue: VecDeque<ImeSnapshot>,
++        slot: Option<ImeSnapshot>,
++        applied_gen: u64,
++        push_counter: u64,
++        // Lag-test accounting (spec section 5/6):
++        push_drops: u64,
++        peak_bases: usize,
++        peak_queue: usize,
++        draining: bool,
++        /// Post-fix window semantics toggle: old-pump lag runs disable
++        /// drain-on-push so lag can actually build (caps then bite).
++        drain_on_push: bool,
++    }
++
++    impl ThreadSim {
++        fn new() -> Self {
++            let mut t = ThreadSim {
++                blocks: vec![String::new()],
++                head: 0,
++                machine: ImeDispatch::default(),
++                focus: "A".to_owned(),
++                last_focus_seen: None,
++                ime_buffer: String::new(),
++                store: snap("", 0),
++                store_unread: false,
++                queue: VecDeque::new(),
++                slot: None,
++                applied_gen: 0,
++                push_counter: 0,
++                push_drops: 0,
++                peak_bases: 0,
++                peak_queue: 0,
++                draining: false,
++                drain_on_push: true,
++            };
++            t.deliver(snap("", 0));
++            t
++        }
++        fn editor_snap(&self) -> ImeSnapshot {
++            snap(&self.blocks[self.head], 0)
++        }
++        /// App thread: record the push in the machine and place it in the
++        /// coalescing slot with the next slot generation.
++        /// Drain-before-destroy mirror (spec step 3): poll the store to
++        /// empty before a push/clear, so a push never overwrites a buffer
++        /// holding an undispatched snapshot. Reentry-safe: nested pushes
++        /// during the drain skip re-draining (the outer loop continues).
++        fn drain_store(&mut self) {
++            if self.draining {
++                return;
++            }
++            self.draining = true;
++            for _ in 0..4096 {
++                if self.queue.is_empty() && !self.store_unread {
++                    break;
++                }
++                self.app_poll();
++            }
++            self.draining = false;
++        }
++        fn app_push(&mut self) {
++            if self.drain_on_push {
++                self.drain_store();
++            }
++            let editor = self.editor_snap();
++            let selection = editor.selection.clone();
++            let generation = self.machine.note_push(editor);
++            self.peak_bases = self.peak_bases.max(self.machine.superseded.len());
++            self.push_counter += 1;
++            assert_eq!(generation, self.push_counter, "machine and slot counters diverge");
++            let mut placed = snap(&self.blocks[self.head], generation);
++            placed.selection = selection;
++            self.slot = Some(placed);
++        }
++        fn resync(&mut self) {
++            let Some(base) = self.machine.baseline().cloned() else {
++                return;
++            };
++            if base.compose.is_some() {
++                return;
++            }
++            if !self.editor_snap().same_buffer(&base) {
++                self.app_push();
++            }
++        }
++        fn enqueue_store(&mut self) {
++            let entry = self.store.clone();
++            if let Some(back) = self.queue.back_mut()
++                && back.generation == entry.generation
++            {
++                *back = entry;
++                return;
++            }
++            self.queue.push_back(entry);
++            self.peak_queue = self.peak_queue.max(self.queue.len());
++        }
++        /// UI thread: apply the CMD work item (the slot, latest text wins).
++        fn ui_apply_cmd(&mut self) {
++            let Some(pushed) = self.slot.take() else {
++                return;
++            };
++            if self.store_unread {
++                self.enqueue_store();
++            }
++            self.applied_gen = self.applied_gen.max(pushed.generation);
++            self.ime_buffer = pushed.text.clone();
++            self.store = snap(&pushed.text, self.applied_gen);
++            self.store.selection = pushed.selection;
++            self.store_unread = false;
++        }
++        fn ui_store(&mut self) {
++            self.store = snap(&self.ime_buffer.clone(), self.applied_gen);
++            self.store_unread = true;
++        }
++        fn ui_type(&mut self, s: &str) {
++            self.ime_buffer.push_str(s);
++            self.ui_store();
++        }
++        fn ui_backspace(&mut self) {
++            self.ime_buffer.pop();
++            self.ui_store();
++        }
++        /// App thread: read one state (queued FIFO first, else the store)
++        /// and dispatch it through the real machine.
++        fn app_poll(&mut self) {
++            let snapshot = if let Some(front) = self.queue.pop_front() {
++                front
++            } else {
++                self.store_unread = false;
++                self.store.clone()
++            };
++            self.deliver(snapshot);
++        }
++        fn apply_insert(&mut self, range: std::ops::Range<usize>, inserted: &str) {
++            // Editor insert_text semantics: embedded newlines split blocks.
++            // A replace whose range starts past the focused block's end is
++            // dropped by the editor handler (device-verified round 4: the
++            // split-race settle readback editor_len=0) — earlier sims clamped
++            // it into the block, masking that loss.
++            let cur = self.blocks[self.head].clone();
++            if range.start > utf16_len(&cur) {
++                return;
++            }
++            let merged = splice16(&cur, range, inserted);
++            let parts: Vec<String> = merged.split('\n').map(str::to_owned).collect();
++            let head = self.head;
++            self.blocks.splice(head..head + 1, parts.iter().cloned());
++            self.head = head + parts.len() - 1;
++        }
++        fn after_edit(&mut self) {
++            let editor = self.editor_snap();
++            if self.machine.finish_edit(&editor) == AfterEdit::PushEditor {
++                self.app_push();
++            }
++        }
++        fn apply_action(&mut self, action: ImeAction) {
++            match action {
++                ImeAction::Drop | ImeAction::SetBaseline => {}
++                ImeAction::PushEditorDrop(_reason) => {
++                    self.push_drops += 1;
++                    self.app_push();
++                }
++                ImeAction::UnmarkOnly => self.after_edit(),
++                ImeAction::ApplyPlain { range, inserted } => {
++                    self.apply_insert(range, &inserted);
++                    self.after_edit();
++                }
++                ImeAction::ApplyMark { range, composed, .. } => {
++                    self.apply_insert(range, &composed);
++                    self.after_edit();
++                }
++                ImeAction::ApplyCrossed { range, inserted } => {
++                    self.apply_insert(range, &inserted);
++                    self.after_edit();
++                }
++            }
++        }
++        /// Round-4 race order with the window deferral: the machine decides
++        /// against the pre-split block and applies there; the Enter key
++        /// event that would have split the block mid-dispatch is queued
++        /// (window.rs `deferred_inputs`) and runs only after the dispatch
++        /// completes. Sim: apply first, then split at the end.
++        fn deliver_split_race(&mut self, snapshot: ImeSnapshot) {
++            let editor_text = self.blocks[self.head].clone();
++            let action = self.machine.on_snapshot(
++                snapshot.clone(),
++                &editor_text,
++                true,
++                false,
++                true,
++            );
++            self.apply_action(action);
++            let head = self.head;
++            let cur = self.blocks[head].clone();
++            self.blocks.splice(head..head + 1, [cur, String::new()]);
++            self.head = head + 1;
++            self.resync();
++        }
++        fn deliver(&mut self, snapshot: ImeSnapshot) {
++            let focus_changed = self.last_focus_seen.is_some()
++                && self.last_focus_seen.as_deref() != Some(self.focus.as_str());
++            self.last_focus_seen = Some(self.focus.clone());
++            if focus_changed {
++                // Focus change drains before clearing (spec step 3).
++                self.drain_store();
++            }
++            let editor_text = self.blocks[self.head].clone();
++            let action = self.machine.on_snapshot(
++                snapshot.clone(),
++                &editor_text,
++                true,
++                focus_changed,
++                true,
++            );
++            if std::env::var_os("IME_DEBUG").is_some() {
++                eprintln!(
++                    "deliver gen={} text={:?} editor={:?} -> {:?} blocks={:?} buffer={:?} store_gen={} queue={} slot={}",
++                    snapshot.generation,
++                    snapshot.text,
++                    editor_text,
++                    action,
++                    self.blocks,
++                    self.ime_buffer,
++                    self.store.generation,
++                    self.queue.len(),
++                    self.slot.is_some()
++                );
++            }
++            self.apply_action(action);
++        }
++        /// Pump with post-fix semantics (spec step 2): poll the store to
++        /// empty (bounded per call so a keyboard that keeps sending cannot
++        /// starve the frame; leftovers stay queued, nothing dropped).
++        fn pump_new(&mut self) {
++            self.ui_apply_cmd();
++            for _ in 0..32 {
++                if self.queue.is_empty() && !self.store_unread {
++                    break;
++                }
++                self.app_poll();
++            }
++        }
++        /// Editor-side direct edit at the head block end (hardware-key path
++        /// in sim terms): appends without touching the IME buffer.
++        fn editor_append(&mut self, s: &str) {
++            self.blocks[self.head].push_str(s);
++        }
++        /// Window hide path with drain-before-clear (spec step 3): poll the
++        /// store empty, then hide and clear the queue.
++        fn hide_keyboard(&mut self) {
++            self.drain_store();
++            self.machine.hide();
++            self.queue.clear();
++            self.app_push();
++        }
++        fn settle(&mut self) {
++            for _ in 0..24 {
++                self.ui_apply_cmd();
++                while !self.queue.is_empty() || self.store_unread {
++                    self.app_poll();
++                }
++                self.resync();
++                self.ui_apply_cmd();
++                if self.slot.is_none() && self.queue.is_empty() && !self.store_unread {
++                    break;
++                }
++            }
++            // One last store read so a selection-only tail lands too.
++            self.app_poll();
++            self.ui_apply_cmd();
++            self.app_poll();
++        }
++        fn flattened_ids(&self) -> Vec<u32> {
++            let mut out = Vec::new();
++            for block in &self.blocks {
++                for ch in block.chars() {
++                    let c = ch as u32;
++                    if (0xE000..0xF900).contains(&c) {
++                        out.push(c - 0xE000);
++                    }
++                }
++            }
++            out
++        }
++    }
++
++    /// 100,000 randomised two-thread sequences across several seed bases:
++    /// typing (live and long-delayed across the poll boundary), Enters,
++    /// backspaces, pastes, undo-shaped direct edits, resync pushes, slot
++    /// coalescing, store clobbers, focus flips and keyboard hides. After
++    /// settling, every typed character must be in the editor exactly once,
++    /// in the order it was typed (PUA id sequence), and the editor head
++    /// must agree with the IME buffer. The seed prints on any failure.
++    /// Round-4 device order (the lost 'b', settle editor_len=0): a tail
++    /// character committed on the IME buffer, then an Enter split processed
++    /// between the dispatch decision and the apply. Window dispatch now
++    /// queues key/motion inputs while a text dispatch runs, so the split
++    /// lands after the apply: the character stays in its block.
++    #[test]
++    fn split_race_tail_char_survives_in_new_block() {
++        let mut w = ThreadSim::new();
++        w.ui_type("ab");
++        w.app_poll();
++        assert_eq!(w.blocks, ["ab"]);
++        w.ui_type("c");
++        // Plain-commit shape (the device 'b' delivery): selection away
++        // from the insert end, so inferred marking declines.
++        let mut snap = w.store.clone();
++        snap.selection = 0..0;
++        w.deliver_split_race(snap);
++        w.settle();
++        // Deferred split: 'c' lands in the old block first, then the
++        // queued Enter splits after it.
++        assert_eq!(w.blocks, ["abc", ""]);
++        assert_eq!(w.blocks[w.head], w.ime_buffer);
++    }
++
++    /// One lag-burst cycle (spec section 5). Variants rotate through the
++    /// drain->replace gap interleavings: A append after a direct edit;
++    /// B character committed after the push is recorded but before the
++    /// buffer is replaced (carried only by the queued snapshot `setState`
++    /// takes at CMD time); C two pushes coalescing in the slot (the first
++    /// recorded base is never applied by Java); D Enter split on the
++    /// editor side with the character still on the buffer; E direct edit
++    /// and IME commit in the same pump (the stale-baseline D3 shape).
++    fn lagged_cycle(
++        w: &mut ThreadSim,
++        buffer_intent: &mut Vec<u32>,
++        direct_intent: &mut Vec<u32>,
++        next_id: &mut u32,
++        variant: usize,
++        cycle: usize,
++    ) {
++        fn pua(id: u32) -> char {
++            char::from_u32(0xE000 + id).expect("PUA id fits")
++        }
++        fn take_buffer(
++            buffer_intent: &mut Vec<u32>,
++            next_id: &mut u32,
++        ) -> String {
++            let id = *next_id;
++            *next_id += 1;
++            buffer_intent.push(id);
++            pua(id).to_string()
++        }
++        fn take_direct(
++            direct_intent: &mut Vec<u32>,
++            next_id: &mut u32,
++        ) -> String {
++            let id = *next_id;
++            *next_id += 1;
++            direct_intent.push(id);
++            pua(id).to_string()
++        }
++        match variant {
++            0 => {
++                let ds = take_direct(direct_intent, next_id);
++                w.editor_append(&ds);
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                w.resync();
++                w.ui_apply_cmd();
++            }
++            1 => {
++                let ds = take_direct(direct_intent, next_id);
++                w.editor_append(&ds);
++                w.resync();
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                w.ui_apply_cmd();
++            }
++            2 => {
++                let d1s = take_direct(direct_intent, next_id);
++                w.editor_append(&d1s);
++                w.resync();
++                let d2s = take_direct(direct_intent, next_id);
++                w.editor_append(&d2s);
++                w.resync();
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                w.ui_apply_cmd();
++            }
++            3 => {
++                let ds = take_direct(direct_intent, next_id);
++                w.editor_append(&ds);
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                w.ui_type("\n");
++                let head = w.head;
++                let cur = w.blocks[head].clone();
++                w.blocks.splice(head..head + 1, [cur, String::new()]);
++                w.head = head + 1;
++                w.resync();
++                w.ui_apply_cmd();
++            }
++            _ => {
++                let ds = take_direct(direct_intent, next_id);
++                w.editor_append(&ds);
++                let cs = take_buffer(buffer_intent, next_id);
++                w.ui_type(&cs);
++                if cycle % 97 == 96 {
++                    w.hide_keyboard();
++                }
++            }
++        }
++    }
++
++    fn run_lagged_burst(lag: usize, pump_new: bool) -> Result<String, String> {
++        let mut w = ThreadSim::new();
++        w.drain_on_push = pump_new;
++        // Oracle (spec section 5, concurrent-append aware): every typed
++        // character exactly once; buffer-origin characters in commit order
++        // and direct-origin characters in commit order (the two streams
++        // race at the caret append point, so cross-stream interleave may
++        // land either way — same-origin order is causal and must hold).
++        let mut buffer_intent: Vec<u32> = Vec::new();
++        let mut direct_intent: Vec<u32> = Vec::new();
++        let mut next_id: u32 = 0;
++        // Phase 1: build the lag — pushes advance generations while no
++        // poll runs (the 12k-flush drain-burst shape).
++        for i in 0..lag {
++            lagged_cycle(
++                &mut w,
++                &mut buffer_intent,
++                &mut direct_intent,
++                &mut next_id,
++                i % 5,
++                i,
++            );
++        }
++        // Phase 2: drain while typing continues. Old pump: one poll per
++        // tick (pushes stay ahead). New pump (step 2): poll to empty.
++        for i in 0..(lag + 40) {
++            if i % 2 == 0 {
++                lagged_cycle(
++                    &mut w,
++                    &mut buffer_intent,
++                    &mut direct_intent,
++                    &mut next_id,
++                    (i / 2) % 5,
++                    lag + i,
++                );
++            }
++            if pump_new {
++                w.pump_new();
++            } else {
++                w.ui_apply_cmd();
++                w.app_poll();
++            }
++        }
++        w.settle();
++        let got = w.flattened_ids();
++        let tag = format!("lag={lag} pump_new={pump_new}");
++        let total_want = buffer_intent.len() + direct_intent.len();
++        let mut sorted_got = got.clone();
++        sorted_got.sort_unstable();
++        let mut sorted_want: Vec<u32> = buffer_intent
++            .iter()
++            .chain(&direct_intent)
++            .copied()
++            .collect();
++        sorted_want.sort_unstable();
++        if sorted_got != sorted_want {
++            return Err(format!(
++                "{tag} typed-exactly-once violated: got {} chars, want {} (missing/dup in sorted compare)",
++                got.len(),
++                total_want,
++            ));
++        }
++        let buffer_set: std::collections::HashSet<u32> = buffer_intent.iter().copied().collect();
++        let got_buffer: Vec<u32> = got.iter().copied().filter(|id| buffer_set.contains(id)).collect();
++        let got_direct: Vec<u32> = got.iter().copied().filter(|id| !buffer_set.contains(id)).collect();
++        if got_buffer != buffer_intent {
++            return Err(format!(
++                "{tag} buffer-stream order violated: got {} buffer chars in wrong order (first diff {:?})",
++                got_buffer.len(),
++                got_buffer.iter().zip(&buffer_intent).position(|(g, want)| g != want),
++            ));
++        }
++        if got_direct != direct_intent {
++            return Err(format!(
++                "{tag} direct-stream order violated: got {} direct chars in wrong order (first diff {:?})",
++                got_direct.len(),
++                got_direct.iter().zip(&direct_intent).position(|(g, want)| g != want),
++            ));
++        }
++        let intent_len = total_want;
++        if w.blocks[w.head] != w.ime_buffer {
++            return Err(format!("{tag} editor/buffer desync"));
++        }
++        if w.push_drops != 0 {
++            return Err(format!(
++                "{tag} PushEditorDrop count {} must be 0",
++                w.push_drops
++            ));
++        }
++        if w.machine.superseded.len() > 12 {
++            return Err(format!(
++                "{tag} retained bases must shrink after backlog clears, have {}",
++                w.machine.superseded.len()
++            ));
++        }
++        if !w.queue.is_empty() || w.store_unread {
++            return Err(format!("{tag} store must be drained at rest"));
++        }
++        if w.peak_bases > 2 * lag + 16 {
++            return Err(format!(
++                "{tag} peak bases {} exceeds in-flight bound",
++                w.peak_bases
++            ));
++        }
++        if w.peak_queue > lag + 40 {
++            return Err(format!(
++                "{tag} peak queue {} exceeds bound",
++                w.peak_queue
++            ));
++        }
++        Ok(format!(
++            "{tag} OK chars={} peak_bases={} peak_queue={} final_bases={}",
++            intent_len,
++            w.peak_bases,
++            w.peak_queue,
++            w.machine.superseded.len()
++        ))
++    }
++
++    /// Spec section 5: pump-modelled lag sweep across both historical
++    /// caps (16 retained bases, lag 17; 64 queued snapshots, lag 65) and
++    /// far past them. Old pump (one poll per tick) and new pump (poll to
++    /// empty, step 2) must both keep every typed character exactly once:
++    /// retention by frontier (step 4) makes any lag safe, drain-first
++    /// (steps 2-3) keeps lag itself small in production.
++    #[test]
++    fn lagged_burst_typed_exactly_once() {
++        let mut failures: Vec<String> = Vec::new();
++        for lag in [0usize, 17, 65, 200, 1000] {
++            for pump_new in [false, true] {
++                match run_lagged_burst(lag, pump_new) {
++                    Ok(summary) => eprintln!("{summary}"),
++                    Err(msg) => {
++                        eprintln!("FAIL {msg}");
++                        failures.push(msg);
++                    }
++                }
++            }
++        }
++        assert!(
++            failures.is_empty(),
++            "{} lagged-burst runs failed:\n{}",
++            failures.len(),
++            failures.join("\n")
++        );
++    }
++
++    #[test]
++    fn random_two_thread_typed_exactly_once() {
++        const SEED_BASES: [u64; 4] = [0xA11C_E001, 0xB0B5_EED5, 0xC0FF_EE12, 0xDEAD_BEEF];
++        const SEQUENCES: usize = 25_000;
++        for &base in &SEED_BASES {
++            for seq in 0..SEQUENCES {
++                let seed = base.wrapping_add(seq as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
++                run_random_sequence(seed, seq);
++            }
++        }
++    }
++
++    fn run_random_sequence(seed: u64, seq: usize) {
++        if std::env::var_os("IME_DEBUG").is_some() {
++            eprintln!("SEQ seed={seed:#x} seq={seq}");
++        }
++        let mut rng = Lcg(seed | 1);
++        let mut w = ThreadSim::new();
++        let mut intent: Vec<u32> = Vec::new();
++        let mut next_id: u32 = 0;
++        let mut trace: Vec<&'static str> = Vec::new();
++        let pua = |id: u32| char::from_u32(0xE000 + id).expect("PUA id fits");
++        let ops = 14 + rng.below(18);
++        for _ in 0..ops {
++            match rng.below(11) {
++                0 | 1 => {
++                    trace.push("ui-type-word");
++                    let n = 1 + rng.below(4);
++                    for _ in 0..n {
++                        let id = next_id;
++                        next_id += 1;
++                        let ch = pua(id);
++                        let mut b = [0u8; 4];
++                        w.ui_type(ch.encode_utf8(&mut b));
++                        intent.push(id);
++                    }
++                }
++                2 => {
++                    trace.push("ui-enter");
++                    w.ui_type("\n");
++                }
++                3 => {
++                    // Backspace intent is only well-defined while buffer and
++                    // editor head agree (a backspace on a stale buffer whose
++                    // last char the editor already dropped/kept differently
++                    // has no person-level intent to check against).
++                    if w.ime_buffer == w.blocks[w.head] {
++                        trace.push("ui-backspace");
++                        if let Some(ch) = w.ime_buffer.chars().last() {
++                            w.ui_backspace();
++                            let c = ch as u32;
++                            if (0xE000..0xF900).contains(&c)
++                                && let Some(at) = intent.iter().rposition(|&i| i == c - 0xE000)
++                            {
++                                intent.remove(at);
++                            }
++                        }
++                    } else {
++                        trace.push("ui-backspace-skip");
++                    }
++                }
++                4 => {
++                    trace.push("app-poll");
++                    w.app_poll();
++                }
++                5 => {
++                    trace.push("ui-cmd+poll");
++                    w.ui_apply_cmd();
++                    w.app_poll();
++                }
++                6 => {
++                    trace.push("undo-pop");
++                    let popped = w.blocks[w.head].pop();
++                    if let Some(ch) = popped {
++                        let c = ch as u32;
++                        if (0xE000..0xF900).contains(&c)
++                            && let Some(at) = intent.iter().rposition(|&i| i == c - 0xE000)
++                        {
++                            intent.remove(at);
++                        }
++                    }
++                    w.resync();
++                }
++                7 => {
++                    trace.push("ui-paste");
++                    let n = 1 + rng.below(3);
++                    for _ in 0..n {
++                        let id = next_id;
++                        next_id += 1;
++                        let ch = pua(id);
++                        let mut b = [0u8; 4];
++                        w.ui_type(ch.encode_utf8(&mut b));
++                        intent.push(id);
++                    }
++                }
++                8 => {
++                    trace.push("focus-flip");
++                    w.focus = if w.focus == "A" { "B" } else { "A" }.to_owned();
++                }
++                10 => {
++                    // Round-4 race order: a tail character committed on the
++                    // buffer, then an Enter split processed between the
++                    // dispatch decision and the apply (device: the lost 'b',
++                    // settle editor_len=0). The window recheck must rebase
++                    // the character into the new block. Only while buffer
++                    // and head agree (like backspace): on a stale buffer the
++                    // intent model cannot say which characters the person
++                    // meant (an editor-side undo the buffer has not seen
++                    // yet would resurrect through the snapshot).
++                    if w.ime_buffer == w.blocks[w.head] {
++                        trace.push("split-race");
++                        let id = next_id;
++                        next_id += 1;
++                        let ch = pua(id);
++                        let mut b = [0u8; 4];
++                        w.ui_type(ch.encode_utf8(&mut b));
++                        intent.push(id);
++                        let snap = w.store.clone();
++                        w.deliver_split_race(snap);
++                    } else {
++                        trace.push("split-race-skip");
++                    }
++                }
++                _ => {
++                    trace.push("hide+poll");
++                    // Real flow: the poll burst drains queued/store snapshots
++                    // before the hide lands, and showing the keyboard pushes
++                    // the editor state (overwriting the Java buffer).
++                    while !w.queue.is_empty() || w.store_unread {
++                        w.app_poll();
++                    }
++                    w.machine.hide();
++                    w.queue.clear();
++                    w.app_push();
++                }
++            }
++        }
++        w.settle();
++        let got = w.flattened_ids();
++        assert!(
++            got == intent,
++            "seed={seed:#x} seq={seq} typed-once/order violated\n trace tail: {:?}\n got={got:?}\n want={intent:?}\n blocks={:?} buffer={:?}",
++            &trace[trace.len().saturating_sub(24)..],
++            w.blocks,
++            w.ime_buffer,
++        );
++        assert_eq!(
++            w.blocks[w.head], w.ime_buffer,
++            "seed={seed:#x} seq={seq} editor/buffer desync\n trace tail: {:?}",
++            &trace[trace.len().saturating_sub(24)..],
++        );
++    }
++}
++
++#[cfg(test)]
++mod compose_replacement_tests {
++    use super::compose_replacement;
++    use super::inferred_replacement;
++
++    /// The second letter of a Gboard word: the span covers "ho", the diff only
++    /// the new "o". The call replaces the previous span with the whole word and
++    /// keeps the caret after it (android-sweep F3b).
++    #[test]
++    fn second_letter_replaces_the_whole_word() {
++        let got = compose_replacement(
++            "say ho",
++            5,
++            &Some(4..5),
++            &(4..6),
++            &(5..5),
++            6,
++            6,
++        );
++        assert_eq!(got, Some((4..5, "ho".to_owned(), 2..2)));
++    }
++
++    #[test]
++    fn first_letter_replaces_the_empty_diff() {
++        let got = compose_replacement("say h", 4, &None, &(4..5), &(4..4), 5, 5);
++        assert_eq!(got, Some((4..4, "h".to_owned(), 1..1)));
++    }
++
++    #[test]
++    fn a_change_outside_the_span_stays_plain() {
++        // The diff starts before the span: marking it would drop the outside edit.
++        let got = compose_replacement("acb", 2, &None, &(2..3), &(1..1), 2, 3);
++        assert_eq!(got, None);
++    }
++
++    #[test]
++    fn a_span_past_the_text_stays_plain() {
++        let got = compose_replacement("ab", 2, &None, &(0..9), &(2..2), 2, 2);
++        assert_eq!(got, None);
++    }
++
++    #[test]
++    fn a_span_splitting_a_surrogate_pair_stays_plain() {
++        // "a" + lone high surrogate of U+1F600: not valid UTF-16 on its own.
++        let got = compose_replacement("a\u{1F600}b", 4, &None, &(0..2), &(0..0), 2, 2);
++        assert_eq!(got, None);
++    }
++
++    #[test]
++    fn committed_letter_infers_the_word_so_far() {
++        // "say ho" from "say h": the Gboard path (no compose span ever arrives).
++        let got = inferred_replacement("say ho", &(5..5), "o", 6, 6, 6);
++        assert_eq!(got, Some((4..5, "ho".to_owned(), 2..2)));
++        // First letter after a space infers just itself.
++        let got = inferred_replacement("say h", &(4..4), "h", 5, 5, 5);
++        assert_eq!(got, Some((4..4, "h".to_owned(), 1..1)));
++        // An apostrophe stays inside the word.
++        let got = inferred_replacement("don't", &(3..3), "'t", 5, 5, 5);
++        assert_eq!(got, Some((0..3, "don't".to_owned(), 5..5)));
++    }
++
++    #[test]
++    fn a_letter_typed_before_the_same_letter_still_infers() {
++        // Phone, round 7 (Pixel 7): typing "timbe" into a title that already
++        // held "...timbe46..." — the typed "e" lands before the old "e", and
++        // utf16_diff's greedy prefix puts the insertion after it
++        // (11..11), while Gboard's caret sits at 11 (after the typed "e" at
++        // 10), not at the diff's inserted end (12). The caret places the
++        // insertion; the word-so-far still infers. Before this, the letter
++        // went out plain inside the mark and the next letter's composed word
++        // ("timbeer") duplicated the plain letter in the editor.
++        let got = inferred_replacement("pwnot timbee46", &(11..11), "e", 12, 11, 11);
++        assert_eq!(got, Some((6..10, "timbe".to_owned(), 5..5)));
++        // Same shape at a note's start: typing "Juni" before "indigo" (the
++        // swhome9 word) — the typed "i" lands before the word's own "i".
++        let got = inferred_replacement(" Juniindigo", &(5..5), "i", 6, 5, 5);
++        assert_eq!(got, Some((1..4, "Juni".to_owned(), 4..4)));
++    }
++
++    #[test]
++    fn repeated_letters_place_by_the_caret_before_inside_and_after() {
++        // Round-7 review cases (host): a typed letter that repeats a neighbour
++        // diffs after that neighbour (greedy prefix) while the caret sits right
++        // after the typed letter. The caret placement must reproduce the
++        // keyboard text from the previous text for "aa" before, inside and
++        // after the same letter, "haha" and "the the" shapes.
++        // "aa": typed before the existing "a" (prev "a", caret 1 of 2).
++        assert_eq!(
++            inferred_replacement("aa", &(1..1), "a", 2, 1, 1),
++            Some((0..0, "a".to_owned(), 1..1))
++        );
++        // "aa": typed after the existing "a" (the common branch).
++        assert_eq!(
++            inferred_replacement("aa", &(1..1), "a", 2, 2, 2),
++            Some((0..1, "aa".to_owned(), 2..2))
++        );
++        // "aaa" -> "aaaa": typed inside, between the first and second "a".
++        assert_eq!(
++            inferred_replacement("aaaa", &(3..3), "a", 4, 2, 2),
++            Some((0..1, "aa".to_owned(), 2..2))
++        );
++        // "haha": "h" typed before the existing "ha" word.
++        assert_eq!(
++            inferred_replacement("hha", &(1..1), "h", 2, 1, 1),
++            Some((0..0, "h".to_owned(), 1..1))
++        );
++        // "haha": "h" typed inside, before the last "a".
++        assert_eq!(
++            inferred_replacement("hahha", &(3..3), "h", 4, 4, 4),
++            Some((0..3, "hahh".to_owned(), 4..4))
++        );
++        // "the the": "t" typed at the second word's start, before its "t".
++        assert_eq!(
++            inferred_replacement("the tthe", &(5..5), "t", 6, 5, 5),
++            Some((4..4, "t".to_owned(), 1..1))
++        );
++        // "the the": "h" typed after that "t", before the word's own "h".
++        assert_eq!(
++            inferred_replacement("the thhe", &(6..6), "h", 7, 6, 6),
++            Some((4..5, "th".to_owned(), 2..2))
++        );
++        // A two-letter commit before the same two letters ("in" + "indigo").
++        assert_eq!(
++            inferred_replacement("inindigo", &(2..2), "in", 4, 2, 2),
++            Some((0..0, "in".to_owned(), 2..2))
++        );
++    }
++
++    #[test]
++    fn deletion_plus_insertion_and_non_word_insertions_stay_plain() {
++        use super::{utf16_diff, utf16_len};
++        // Deletion plus insertion in one snapshot is not a pure insertion:
++        // the range is non-empty, so no inference (the plain diff applies).
++        assert_eq!(inferred_replacement("adc", &(1..2), "d", 2, 2, 2), None);
++        // Coalesced autocorrect shape: "tommorow" -> "tomorrow " diffs to
++        // replacing "morow" with "orrow ", also not a pure insertion.
++        let (range, inserted) = utf16_diff("tommorow", "tomorrow ");
++        assert_eq!(
++            inferred_replacement(
++                "tomorrow ",
++                &range,
++                &inserted,
++                range.start + utf16_len(&inserted),
++                9,
++                9,
++            ),
++            None
++        );
++        // Emoji (with or without a skin-tone modifier, in a ZWJ sequence) and
++        // combining marks are not word chars here: they stay plain, so the
++        // editor splices them at the diff range instead of marking a word.
++        for (prev, snap) in [
++            ("a\u{1F600}", "a\u{1F600}\u{1F601}"),
++            ("a\u{1F44D}", "a\u{1F44D}\u{1F3FD}"),
++            ("a", "a\u{1F468}\u{200D}\u{1F469}"),
++            ("e", "e\u{301}"),
++        ] {
++            let (range, inserted) = utf16_diff(prev, snap);
++            let end = range.start + utf16_len(&inserted);
++            assert_eq!(
++                inferred_replacement(snap, &range, &inserted, end, end, end),
++                None,
++                "prev={prev:?} snap={snap:?}"
++            );
++        }
++    }
++
++    #[test]
++    fn cjk_commits_infer_over_the_word_run() {
++        use super::utf16_len;
++        // Kana are alphanumeric here: a plain kana commit infers the kana run
++        // ending at the caret (BMP chars are one UTF-16 unit each).
++        assert_eq!(
++            inferred_replacement("あいう", &(2..2), "う", 3, 3, 3),
++            Some((0..2, "あいう".to_owned(), 3..3))
++        );
++        // A kana typed before the same kana places by the caret.
++        assert_eq!(
++            inferred_replacement("あああ", &(2..2), "あ", 3, 1, 1),
++            Some((0..0, "あ".to_owned(), 1..1))
++        );
++        // A kanji commit likewise infers the run so far.
++        assert_eq!(
++            inferred_replacement("你好吗", &(2..2), "吗", 3, 3, 3),
++            Some((0..2, "你好吗".to_owned(), 3..3))
++        );
++        assert_eq!(utf16_len("あいう"), 3);
++    }
++
++    #[test]
++    fn caret_far_from_the_change_stays_plain() {
++        // Caret past the inserted text's end plus the next char: the caret
++        // candidate start (2) is after the diff start (1), so no placement.
++        assert_eq!(inferred_replacement("aab", &(1..1), "a", 2, 3, 3), None);
++        // Text ending at the caret is not the inserted text.
++        assert_eq!(inferred_replacement("abayx", &(2..2), "ay", 4, 3, 3), None);
++        // Caret inside a surrogate pair (mid-emoji) cannot place anything.
++        assert_eq!(
++            inferred_replacement("a\u{1F600}b", &(3..3), "b", 4, 2, 2),
++            None
++        );
++        // Caret past the text, and a non-collapsed selection, stay plain.
++        assert_eq!(inferred_replacement("ab", &(1..1), "b", 2, 5, 5), None);
++        assert_eq!(inferred_replacement("aa", &(1..1), "a", 2, 1, 2), None);
++    }
++
++    #[test]
++    fn a_caret_coincidence_without_reproduction_stays_plain() {
++        // Round-7 review blocker 1 counterexample: previous "abxz",
++        // snapshot "abxabz", diff (3..3, "ab"), caret at 2. The text at
++        // the caret is "ab", so the bare candidate check placed the
++        // insertion at 0 and applying it gave "ababxz". The suffix after
++        // the caret ("xabz") is not the skipped text plus the diff tail
++        // ("abx" + "z"), so no inference: plain applies at the diff
++        // range, which always reproduces the snapshot.
++        let got = inferred_replacement("abxabz", &(3..3), "ab", 5, 2, 2);
++        assert_eq!(got, None);
++        // A rotated multi-character insertion: typing "te" before "the"
++        // diffs as insertion "et" at 11, caret at 12. The snapshot's own
++        // slice at the caret ("te" at 10) is what was typed, and placing
++        // it there reproduces the snapshot — inference over the word.
++        let got = inferred_replacement("the rdaewvtethe the", &(11..11), "et", 13, 12, 12);
++        assert_eq!(got, Some((4..10, "rdaewvte".to_owned(), 8..8)));
++    }
++
++    #[test]
++    fn non_word_or_off_caret_insertions_stay_plain() {
++        // Space ends the word: no inference (the editor ends the mark instead).
++        assert_eq!(inferred_replacement("say ho ", &(6..6), " ", 7, 7, 7), None);
++        // A replacement (suggestion commit) is not an append.
++        assert_eq!(
++            inferred_replacement("say house", &(4..6), "house", 9, 9, 9),
++            None
++        );
++        // Caret not at the insertion end (mid-word edit elsewhere).
++        assert_eq!(inferred_replacement("say ho", &(5..5), "o", 6, 4, 4), None);
++        // Deletion is not an insertion.
++        assert_eq!(inferred_replacement("say h", &(5..6), "", 5, 5, 5), None);
++    }
++}
++
++#[cfg(test)]
++mod caret_placement_roundtrip_tests {
++    //! Round-7 review: plain commits through the real dispatch machine and
++    //! a faithful editor model (the range-trusting contract of
++    //! `replace_and_mark_text_in_range` and the mark rules of
++    //! `replace_text_in_range`, in UTF-16 units). The editor must equal the
++    //! keyboard's text and caret after every delivery: insertions only in
++    //! `random_letter_by_letter_plain_commits_match_keyboard` (the recorded
++    //! Gboard flow), then the full op mix in
++    //! `random_keyboard_ops_match_keyboard` and its long ignored forms.
++    //! The op mix follows the recorded Pixel ledgers (commitText per
++    //! letter, deleteSurroundingText autocorrect as its own delivery,
++    //! commitCompletion suggestions, setSelection, stale generations
++    //! dropped/rebased after pushes) plus the shapes those ledgers do
++    //! not reach but other IMEs deliver (a composing region kept over
++    //! commits and finished by one commit, a commit coalesced with a
++    //! caret move, a selection replaced by typing, a phrase committed
++    //! at once). Crossed edits with a diverged editor (hardware-key
++    //! edits racing IME snapshots) stay covered by the deterministic
++    //! dispatch tests (`crossed_edit_*`); this harness's editor never
++    //! diverges on its own, so it cannot reach that path honestly. Its
++    //! editor transforms (Markdown/typographic shortcuts on unmark) are
++    //! likewise not modelled, and its text is a single block, so block
++    //! splits (Enter, pasted newlines) are out of scope here.
++    use super::{AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, utf16_len};
++    use std::ops::Range;
++
++    fn splice16(text: &str, range: Range<usize>, ins: &str) -> String {
++        let mut units: Vec<u16> = text.encode_utf16().collect();
++        let end = range.end.min(units.len());
++        let start = range.start.min(end);
++        units.splice(start..end, ins.encode_utf16());
++        String::from_utf16(&units).unwrap_or_default()
++    }
++
++    fn insert16(text: &str, at: usize, ins: &str) -> String {
++        splice16(text, at..at, ins)
++    }
++
++    #[derive(Default)]
++    struct MarkEditor {
++        text: String,
++        mark: Option<Range<usize>>,
++        caret: usize,
++    }
++
++    impl MarkEditor {
++        fn apply_mark(&mut self, range: Range<usize>, composed: &str, sel_start: usize) {
++            // Editor contract (apps/delu-pad/src/editor/view.rs
++            // `replace_and_mark_text_in_range`): an explicit range from the
++            // platform wins over the editor's live mark, and the mark then
++            // follows the applied range. On the Android newest-generation
++            // path the machine range is in editor coordinates (its text
++            // equals the editor's), and the keyboard's snapshot is the one
++            // truth; the live mark is only the fallback when no range
++            // arrives (Windows/Linux/web pass `None`).
++            let mut r = range;
++            let len = utf16_len(&self.text);
++            r.end = r.end.min(len);
++            r.start = r.start.min(r.end);
++            self.text = splice16(&self.text, r.clone(), composed);
++            self.mark = (!composed.is_empty()).then(|| r.start..r.start + utf16_len(composed));
++            self.caret = r.start + sel_start;
++        }
++
++        fn apply_plain(&mut self, range: Range<usize>, ins: &str) {
++            if let Some(m) = self.mark.clone() {
++                let len = utf16_len(&self.text);
++                if range.start == m.end && range.end == m.end {
++                    // Pure insertion at the mark end commits the word.
++                    self.mark = None;
++                } else if ins.is_empty()
++                    && range.end == m.end
++                    && range.start >= m.start
++                    && range.start < m.end
++                {
++                    // Backspace into the mark shrinks it.
++                    let cut = range.start.min(len);
++                    self.text = splice16(&self.text, range, ins);
++                    self.mark = (cut > m.start).then_some(m.start..cut);
++                    self.caret = cut;
++                    return;
++                } else if range == m {
++                    self.mark = None;
++                } else if range.end <= m.start {
++                    let delta = utf16_len(ins) as isize - (range.end - range.start) as isize;
++                    self.text = splice16(&self.text, range.clone(), ins);
++                    self.mark = Some(
++                        ((m.start as isize + delta) as usize)..((m.end as isize + delta) as usize),
++                    );
++                    self.caret = range.start + utf16_len(ins);
++                    return;
++                } else if range.start >= m.end {
++                    // Disjoint after the mark: the mark stays.
++                    self.text = splice16(&self.text, range.clone(), ins);
++                    self.caret = range.start + utf16_len(ins);
++                    return;
++                } else {
++                    // Inside or covering the mark: the mark is gone.
++                    self.mark = None;
++                }
++            }
++            self.text = splice16(&self.text, range.clone(), ins);
++            self.caret = range.start + utf16_len(ins);
++        }
++    }
++
++    struct RoundTrip {
++        machine: ImeDispatch,
++        editor: MarkEditor,
++        keyboard: String,
++        kcaret: usize,
++        generation: u64,
++    }
++
++    impl RoundTrip {
++        fn new(initial: &str, caret16: usize) -> Self {
++            let mut rt = RoundTrip {
++                machine: ImeDispatch::default(),
++                editor: MarkEditor {
++                    text: initial.to_owned(),
++                    mark: None,
++                    caret: caret16,
++                },
++                keyboard: initial.to_owned(),
++                kcaret: caret16,
++                generation: 0,
++            };
++            rt.deliver();
++            rt
++        }
++
++        /// One snapshot of the keyboard buffer as it now stands (plain
++        /// commit per letter: no compose span, caret after the insertion).
++        fn deliver(&mut self) {
++            let snap = ImeSnapshot {
++                text: self.keyboard.clone(),
++                selection: self.kcaret..self.kcaret,
++                compose: None,
++                generation: self.generation,
++            };
++            self.deliver_snap(snap, false);
++        }
++
++        /// Deliver an explicit snapshot. `allow_push_drop` permits the
++        /// crossed/stale path's PushEditorDrop (the window pushes the
++        /// editor state and the edit is dropped — the stale-echo shape);
++        /// on the current-generation path a push-drop is a bug here.
++        fn deliver_snap(&mut self, snap: ImeSnapshot, allow_push_drop: bool) {
++            let action =
++                self.machine
++                    .on_snapshot(snap.clone(), &self.editor.text, true, false, true);
++            match &action {
++                ImeAction::ApplyMark {
++                    range,
++                    composed,
++                    selection,
++                } => {
++                    self.editor
++                        .apply_mark(range.clone(), composed, selection.start);
++                }
++                ImeAction::ApplyPlain { range, inserted }
++                | ImeAction::ApplyCrossed { range, inserted } => {
++                    self.editor.apply_plain(range.clone(), inserted);
++                }
++                ImeAction::UnmarkOnly => self.editor.mark = None,
++                ImeAction::Drop | ImeAction::SetBaseline => {}
++                ImeAction::PushEditorDrop(r) => {
++                    assert!(allow_push_drop, "push-editor drop {r:?} snap={snap:?}");
++                    // The window pushes the editor state; the dropped edit
++                    // never lands and the keyboard buffer becomes the editor's.
++                    let editor_snap = ImeSnapshot {
++                        text: self.editor.text.clone(),
++                        selection: self.editor.caret..self.editor.caret,
++                        compose: None,
++                        generation: 0,
++                    };
++                    self.generation = self.machine.note_push(editor_snap);
++                    self.keyboard = self.editor.text.clone();
++                    self.kcaret = self.editor.caret;
++                    return;
++                }
++            }
++            let editor_snap = ImeSnapshot {
++                text: self.editor.text.clone(),
++                selection: self.editor.caret..self.editor.caret,
++                compose: None,
++                generation: 0,
++            };
++            if self.machine.finish_edit(&editor_snap) == AfterEdit::PushEditor {
++                // The window pushes the editor state; the keyboard buffer
++                // is overwritten with it (divergence made permanent).
++                self.generation = self.machine.note_push(editor_snap);
++                self.keyboard = self.editor.text.clone();
++                self.kcaret = self.editor.caret;
++            } else {
++                self.keyboard = snap.text.clone();
++                self.kcaret = snap.selection.start;
++            }
++        }
++
++        /// One composing letter: the compose span (kept across commits, as
++        /// finishComposingText-ledgers and non-Gboard IMEs do) grows by the
++        /// letter at the caret, which sits at the span's end.
++        fn compose_type(&mut self, ch: char, span_start: usize) {
++            self.keyboard = insert16(&self.keyboard, self.kcaret, &ch.to_string());
++            self.kcaret += ch.len_utf16();
++            let snap = ImeSnapshot {
++                text: self.keyboard.clone(),
++                selection: self.kcaret..self.kcaret,
++                compose: Some(span_start..self.kcaret),
++                generation: self.generation,
++            };
++            self.deliver_snap(snap, false);
++        }
++
++        /// Same composing text, caret moved inside the span (a conversion
++        /// cursor, as Japanese IMEs deliver): a selection-only delivery
++        /// inside the composition. The keyboard caret itself does not move.
++        fn compose_cursor(&mut self, span: Range<usize>, sel16: usize) {
++            let snap = ImeSnapshot {
++                text: self.keyboard.clone(),
++                selection: sel16..sel16,
++                compose: Some(span.clone()),
++                generation: self.generation,
++            };
++            self.deliver_snap(snap, false);
++            // deliver_snap settled the keyboard caret to the snapshot's;
++            // the real buffer's caret stays at the span end.
++            self.kcaret = span.end;
++        }
++
++        /// Commit the composing span: one delivery, compose cleared, the
++        /// span replaced by the committed text, caret after it.
++        fn compose_commit(&mut self, span: Range<usize>, committed: &str) {
++            self.keyboard = splice16(&self.keyboard, span.clone(), committed);
++            self.kcaret = span.start + utf16_len(committed);
++            self.deliver();
++        }
++
++        /// Autocorrect as two deliveries (deleteSurroundingText, then
++        /// commitText — the recorded Gboard shape): delete the span, then
++        /// insert the correction at its start.
++        fn two_step_replace(&mut self, span: Range<usize>, replacement: &str) {
++            self.keyboard = splice16(&self.keyboard, span.clone(), "");
++            self.kcaret = span.start;
++            self.deliver();
++            self.keyboard = insert16(&self.keyboard, self.kcaret, replacement);
++            self.kcaret += utf16_len(replacement);
++            self.deliver();
++        }
++
++        /// A commit and a caret move in one delivery (commitText with a
++        /// cursor position, or a setSelection coalesced into the same
++        /// snapshot between polls): text inserted at the caret, selection
++        /// ends at `new_sel16` in the new text.
++        fn commit_move(&mut self, ins: &str, new_sel16: usize) {
++            self.keyboard = insert16(&self.keyboard, self.kcaret, ins);
++            self.kcaret = new_sel16;
++            self.deliver();
++        }
++
++        /// Replace a selected range by typing (one delivery: the selected
++        /// text is deleted and the typed text inserted, caret after it).
++        fn selection_replace(&mut self, sel: Range<usize>, ins: &str) {
++            self.keyboard = splice16(&self.keyboard, sel.clone(), ins);
++            self.kcaret = sel.start + utf16_len(ins);
++            self.deliver();
++        }
++
++        /// Caret moved on the keyboard side only (setSelection): a
++        /// selection-only delivery. The editor is not notified — its
++        /// caret and live mark stay where they were.
++        fn ime_move(&mut self, pos16: usize) {
++            self.kcaret = pos16;
++            self.deliver();
++        }
++
++        /// The window pushes the editor state to the IME as the new
++        /// baseline generation (the resync after a caret divergence):
++        /// the keyboard buffer and caret become the editor's.
++        fn resync_push(&mut self) {
++            // Every editor push in window.rs carries `compose: None`
++            // (editor_state and the dispatch push alike; resync_ime even
++            // bails while the baseline is composing), so a pushed
++            // baseline never carries a stale compose span into
++            // compose_replacement's prev_compose.
++            let snap = ImeSnapshot {
++                text: self.editor.text.clone(),
++                selection: self.editor.caret..self.editor.caret,
++                compose: None,
++                generation: 0,
++            };
++            self.generation = self.machine.note_push(snap);
++            self.keyboard = self.editor.text.clone();
++            self.kcaret = self.editor.caret;
++        }
++
++        fn type_batch(&mut self, batch: &str) {
++            for ch in batch.chars() {
++                self.keyboard = insert16(&self.keyboard, self.kcaret, &ch.to_string());
++                self.kcaret += ch.len_utf16();
++            }
++            self.deliver();
++        }
++
++        /// Caret moved by tap in the editor: both carets move, the live
++        /// mark clears (the editor's caret-move paths drop it), and a
++        /// selection-only snapshot follows.
++        fn tap(&mut self, pos16: usize) {
++            self.editor.caret = pos16;
++            self.editor.mark = None;
++            self.kcaret = pos16;
++            self.deliver();
++        }
++
++        fn backspace(&mut self) {
++            let Some(len) = prev_char_len16(&self.keyboard, self.kcaret) else {
++                return;
++            };
++            self.keyboard = splice16(&self.keyboard, self.kcaret - len..self.kcaret, "");
++            self.kcaret -= len;
++            self.deliver();
++        }
++
++        fn delete_forward(&mut self) {
++            let Some(len) = next_char_len16(&self.keyboard, self.kcaret) else {
++                return;
++            };
++            self.keyboard = splice16(&self.keyboard, self.kcaret..self.kcaret + len, "");
++            self.deliver();
++        }
++
++        /// Autocorrect / suggestion: the word at the caret (caret at its
++        /// end, as when a word was just typed) is replaced in one
++        /// delivery. The replacement differs at both ends, so the diff is
++        /// the whole word span. Returns false when no word is there.
++        fn replace_word(&mut self, replacement: &str) -> bool {
++            let Some((span, _word)) = word_span16(&self.keyboard, self.kcaret) else {
++                return false;
++            };
++            if span.end != self.kcaret {
++                return false;
++            }
++            self.keyboard = splice16(&self.keyboard, span.clone(), replacement);
++            self.kcaret = span.start + utf16_len(replacement);
++            self.deliver();
++            true
++        }
++
++        /// Hide then show: the dispatch baseline is forgotten
++        /// (`ime_dispatch.hide()`) and the reconnect pushes the editor
++        /// state (always `compose: None`) as the new baseline generation;
++        /// the keyboard buffer becomes the editor's. The editor's live
++        /// mark itself survives a hide in the real window (no unmark call
++        /// at the hide sites), so it is kept here too: range-trusting
++        /// ApplyMark ignores it and the plain path's mark rules handle it.
++        fn hide_show(&mut self) {
++            let snap = ImeSnapshot {
++                text: self.editor.text.clone(),
++                selection: self.editor.caret..self.editor.caret,
++                compose: None,
++                generation: 0,
++            };
++            self.generation = self.machine.note_push(snap);
++            self.keyboard = self.editor.text.clone();
++            self.kcaret = self.editor.caret;
++        }
++    }
++
++    fn prev_char_len16(text: &str, caret16: usize) -> Option<usize> {
++        let mut units = 0usize;
++        for c in text.chars() {
++            let l = c.len_utf16();
++            if units + l == caret16 {
++                return Some(l);
++            }
++            if units >= caret16 {
++                return None;
++            }
++            units += l;
++        }
++        None
++    }
++
++    fn next_char_len16(text: &str, caret16: usize) -> Option<usize> {
++        let mut units = 0usize;
++        for c in text.chars() {
++            if units == caret16 {
++                return Some(c.len_utf16());
++            }
++            units += c.len_utf16();
++        }
++        None
++    }
++
++    /// The alphanumeric/apostrophe word span touching `caret16`, in UTF-16
++    /// units of `text`, with the word itself.
++    fn word_span16(text: &str, caret16: usize) -> Option<(Range<usize>, String)> {
++        let word_char = |c: char| c.is_alphanumeric() || c == '\'';
++        let chars: Vec<char> = text.chars().collect();
++        let mut cum: Vec<usize> = Vec::with_capacity(chars.len() + 1);
++        let mut u = 0usize;
++        cum.push(0);
++        for c in &chars {
++            u += c.len_utf16();
++            cum.push(u);
++        }
++        let ix = cum.iter().position(|&x| x == caret16)?;
++        let mut s = ix;
++        while s > 0 && word_char(chars[s - 1]) {
++            s -= 1;
++        }
++        let mut e = ix;
++        while e < chars.len() && word_char(chars[e]) {
++            e += 1;
++        }
++        if s == e {
++            return None;
++        }
++        Some((cum[s]..cum[e], chars[s..e].iter().collect()))
++    }
++
++    fn run_word(initial: &str, caret16: usize, word: &str, expected: &str) {
++        let mut rt = RoundTrip::new(initial, caret16);
++        let mut intent = initial.to_owned();
++        let mut icaret = caret16;
++        for ch in word.chars() {
++            intent = insert16(&intent, icaret, &ch.to_string());
++            icaret += ch.len_utf16();
++            rt.type_batch(&ch.to_string());
++            assert_eq!(
++                rt.editor.text, rt.keyboard,
++                "editor diverged from keyboard typing {word:?} into {initial:?} at {caret16}"
++            );
++        }
++        assert_eq!(rt.editor.text, expected, "word {word:?} into {initial:?}");
++        assert_eq!(intent, expected);
++    }
++
++    #[test]
++    fn phone_shapes_letter_by_letter() {
++        // Round 7, swnote4: "timbe" typed before the existing "e46".
++        run_word("pwnot timbe46", 10, "er", "pwnot timbere46");
++        // Round 7, swhome9: "Juniper" typed before "indigo".
++        run_word("indigo", 0, "Juniper", "Juniperindigo");
++        // Repeated letters and words at assorted carets.
++        run_word("a", 0, "aa", "aaa");
++        run_word("aaa", 1, "a", "aaaa");
++        run_word("haha", 3, "h", "hahha");
++        run_word("the the", 4, "the", "the thethe");
++        run_word("mississippi", 4, "miss", "missmississippi");
++    }
++
++    struct Lcg(u64);
++
++    impl Lcg {
++        fn below(&mut self, n: usize) -> usize {
++            self.0 = self
++                .0
++                .wrapping_mul(6364136223846793005)
++                .wrapping_add(1442695040888963407);
++            ((self.0 >> 32) as usize) % n
++        }
++    }
++
++    fn char_boundary16(text: &str, char_ix: usize) -> usize {
++        text.char_indices()
++            .nth(char_ix)
++            .map_or_else(|| utf16_len(text), |(b, _)| utf16_len(&text[..b]))
++    }
++
++    #[test]
++    fn random_letter_by_letter_plain_commits_match_keyboard() {
++        let fragments = [
++            "aa",
++            "haha",
++            "the",
++            "timber",
++            "indigo",
++            "juniper",
++            "a",
++            "abab",
++            "the the",
++            "mississippi",
++            "bookkeeper",
++            "zzz",
++            "e",
++            "あい",
++            "你好",
++            "x\u{1F600}y",
++            "don't",
++        ];
++        let letters: Vec<char> = "aaaeehhttinopsbmkjrzdgcfvwlxyu '".chars().collect();
++        let extras = ["\u{1F600}", "あ", "う", "漢", "字", "e\u{301}"];
++        for seed in 0..240u64 {
++            let mut rng = Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(1));
++            let mut initial = String::new();
++            for _ in 0..=rng.below(2) {
++                if !initial.is_empty() && rng.below(2) == 0 {
++                    initial.push(' ');
++                }
++                initial.push_str(fragments[rng.below(fragments.len())]);
++            }
++            let nchars = initial.chars().count();
++            let caret16 = char_boundary16(&initial, rng.below(nchars + 1));
++            let mut rt = RoundTrip::new(&initial, caret16);
++            let mut intent = initial.clone();
++            let mut icaret = caret16;
++            let steps = 1 + rng.below(36);
++            for _ in 0..steps {
++                // One letter (or one emoji/CJK char) per snapshot: the
++                // commit-per-letter flow. The caret always ends right after
++                // it, as a plain commit leaves it.
++                let mut batch = String::new();
++                if rng.below(12) == 0 {
++                    batch.push_str(extras[rng.below(extras.len())]);
++                } else {
++                    batch.push(letters[rng.below(letters.len())]);
++                }
++                for ch in batch.chars() {
++                    intent = insert16(&intent, icaret, &ch.to_string());
++                    icaret += ch.len_utf16();
++                }
++                rt.type_batch(&batch);
++                assert_eq!(
++                    rt.editor.text, intent,
++                    "seed={seed} initial={initial:?} caret={caret16} batch={batch:?} keyboard={:?}",
++                    rt.keyboard
++                );
++            }
++            assert_eq!(rt.editor.text, intent, "seed={seed} initial={initial:?}");
++        }
++    }
++
++    /// One seeded run of the full op mix. `intent` mirrors the keyboard
++    /// ops independently; after every step the editor must equal the
++    /// keyboard text with the caret in the same place. The seed (and the
++    /// recent-op trace) prints on any failure.
++    fn run_random_ops(seed: u64, steps: usize) -> usize {
++        use std::collections::VecDeque;
++        let mut rng = Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(97));
++        let fragments = [
++            "aa", "haha", "the", "timber", "indigo", "juniper", "a", "abab", "the the",
++            "mississippi", "bookkeeper", "zzz", "e", "x\u{1F600}y", "don't",
++        ];
++        let letters: Vec<char> = "aaaeehhttinopsbmkjrzdgcfvwlxyu".chars().collect();
++        let extras = ["\u{1F600}", "e\u{301}", "\u{301}", "あ", "漢", "字", "う"];
++        let corrections = ["zebra", "apple", "omega", "harbor", "timber", "bogus", "willow"];
++        let mut initial = String::new();
++        for _ in 0..=rng.below(2) {
++            if !initial.is_empty() && rng.below(2) == 0 {
++                initial.push(' ');
++            }
++            initial.push_str(fragments[rng.below(fragments.len())]);
++        }
++        let nchars = initial.chars().count();
++        let caret16 = char_boundary16(&initial, rng.below(nchars + 1));
++        let mut rt = RoundTrip::new(&initial, caret16);
++        let mut intent = initial.clone();
++        let mut icaret = caret16;
++        let mut trace: VecDeque<String> = VecDeque::new();
++        for step in 0..steps {
++            let overlong = utf16_len(&intent) > 160;
++            let roll = if overlong { 55 + rng.below(45) } else { rng.below(122) };
++            let mut desc = String::new();
++            // Ops that can legitimately leave the editor caret where the
++            // diff landed it (a coalesced caret move, a replacement
++            // commit sharing a suffix): the window resync then pushes
++            // the editor caret to the IME, modelled below.
++            let mut caret_checked = true;
++            match roll {
++                0..=34 => {
++                    let ch = letters[rng.below(letters.len())];
++                    desc.push_str(&format!("type {ch:?}"));
++                    intent = insert16(&intent, icaret, &ch.to_string());
++                    icaret += ch.len_utf16();
++                    rt.type_batch(&ch.to_string());
++                }
++                35..=44 => {
++                    desc.push_str("type space");
++                    intent = insert16(&intent, icaret, " ");
++                    icaret += 1;
++                    rt.type_batch(" ");
++                }
++                45..=54 => {
++                    let n = 2 + rng.below(3);
++                    let batch: String =
++                        (0..n).map(|_| letters[rng.below(letters.len())]).collect();
++                    desc.push_str(&format!("commit {batch:?}"));
++                    for ch in batch.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                    }
++                    rt.type_batch(&batch);
++                }
++                55..=64 => {
++                    desc.push_str("backspace");
++                    if let Some(len) = prev_char_len16(&intent, icaret) {
++                        intent = splice16(&intent, icaret - len..icaret, "");
++                        icaret -= len;
++                    }
++                    rt.backspace();
++                }
++                65..=69 => {
++                    desc.push_str("delete-forward");
++                    if let Some(len) = next_char_len16(&intent, icaret) {
++                        intent = splice16(&intent, icaret..icaret + len, "");
++                    }
++                    rt.delete_forward();
++                }
++                70..=74 => {
++                    let extra = extras[rng.below(extras.len())];
++                    desc.push_str(&format!("extra {extra:?}"));
++                    for ch in extra.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                    }
++                    rt.type_batch(extra);
++                }
++                75..=79 => {
++                    let extra = extras[rng.below(extras.len())];
++                    desc.push_str(&format!("extra {extra:?}"));
++                    for ch in extra.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                    }
++                    rt.type_batch(extra);
++                }
++                80..=89 => {
++                    let kind = if roll < 85 { "autocorrect" } else { "suggestion" };
++                    desc.push_str(kind);
++                    let applied = word_span16(&intent, icaret).and_then(|(span, word)| {
++                        if span.end != icaret {
++                            return None;
++                        }
++                        let first = word.chars().next()?;
++                        let last = word.chars().last()?;
++                        let cand = (0..corrections.len())
++                            .map(|i| {
++                                corrections[(rng.below(corrections.len()) + i) % corrections.len()]
++                            })
++                            .find(|c| {
++                                let mut cs = c.chars();
++                                cs.next() != Some(first) && c.chars().last() != Some(last)
++                            })?;
++                        intent = splice16(&intent, span.clone(), cand);
++                        icaret = span.start + utf16_len(cand);
++                        Some(cand)
++                    });
++                    let done = applied.is_some_and(|cand| rt.replace_word(cand));
++                    assert_eq!(done, applied.is_some(), "seed={seed} step={step} {desc}: intent/keyboard span disagreement");
++                }
++                90..=94 => {
++                    let n = intent.chars().count();
++                    let pos = char_boundary16(&intent, rng.below(n + 1));
++                    desc.push_str(&format!("tap caret {pos}"));
++                    icaret = pos;
++                    rt.tap(pos);
++                }
++                95..=99 => {
++                    desc.push_str("hide-show");
++                    rt.hide_show();
++                }
++                100..=104 => {
++                    // A composing region kept over several letters, then
++                    // finished by one commit (same word, a correction, or
++                    // a CJK conversion). Sometimes the caret sits inside
++                    // the span between letters (a conversion cursor).
++                    caret_checked = false;
++                    let composed: String = (0..(2 + rng.below(4)))
++                        .map(|_| letters[rng.below(letters.len())])
++                        .collect();
++                    let committed: String = match rng.below(3) {
++                        0 => composed.clone(),
++                        1 => corrections[rng.below(corrections.len())].to_owned(),
++                        _ => ["\u{4F60}\u{597D}", "\u{6F22}\u{5B57}", "\u{3042}\u{3044}\u{3046}"]
++                            [rng.below(3)]
++                            .to_owned(),
++                    };
++                    desc.push_str(&format!("compose {composed:?}->{committed:?}"));
++                    let span_start = icaret;
++                    let mut composed_len = 0usize;
++                    for ch in composed.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                        composed_len += ch.len_utf16();
++                        rt.compose_type(ch, span_start);
++                        assert_eq!(
++                            rt.editor.text, intent,
++                            "seed={seed} step={step} compose letter {ch:?} editor={:?} keyboard={:?} mark={:?}",
++                            rt.editor.text, rt.keyboard, rt.editor.mark,
++                        );
++                    }
++                    if rng.below(2) == 0 {
++                        rt.compose_cursor(span_start..span_start + composed_len, span_start);
++                        assert_eq!(
++                            rt.editor.text, intent,
++                            "seed={seed} step={step} compose cursor editor={:?} keyboard={:?} mark={:?}",
++                            rt.editor.text, rt.keyboard, rt.editor.mark,
++                        );
++                    }
++                    intent = splice16(&intent, span_start..icaret, &committed);
++                    icaret = span_start + utf16_len(&committed);
++                    rt.compose_commit(span_start..span_start + composed_len, &committed);
++                    assert_eq!(
++                        rt.editor.text, intent,
++                        "seed={seed} step={step} compose commit editor={:?} keyboard={:?} mark={:?}",
++                        rt.editor.text, rt.keyboard, rt.editor.mark,
++                    );
++                }
++                105..=108 => {
++                    // Autocorrect as two deliveries: deleteSurroundingText
++                    // takes the word, commitText brings the correction.
++                    desc.push_str("autocorrect-2step");
++                    let applied = word_span16(&intent, icaret).and_then(|(span, word)| {
++                        if span.end != icaret {
++                            return None;
++                        }
++                        let cand = corrections[rng.below(corrections.len())];
++                        if cand == word {
++                            return None;
++                        }
++                        intent = splice16(&intent, span.clone(), "");
++                        icaret = span.start;
++                        intent = insert16(&intent, icaret, cand);
++                        icaret += utf16_len(cand);
++                        Some((span, cand))
++                    });
++                    match applied {
++                        Some((span, cand)) => rt.two_step_replace(span, cand),
++                        None => {
++                            intent = insert16(&intent, icaret, "a");
++                            icaret += 1;
++                            rt.type_batch("a");
++                        }
++                    }
++                }
++                109..=112 => {
++                    // A commit coalesced with a caret move in one delivery.
++                    caret_checked = false;
++                    let ins: String = (0..(1 + rng.below(2)))
++                        .map(|_| letters[rng.below(letters.len())])
++                        .collect();
++                    for ch in ins.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                    }
++                    let n = intent.chars().count();
++                    let new_sel = char_boundary16(&intent, rng.below(n + 1));
++                    desc.push_str(&format!("commit-move {ins:?}->{new_sel}"));
++                    icaret = new_sel;
++                    rt.commit_move(&ins, new_sel);
++                }
++                113..=115 => {
++                    // Behind-newest generations after a push: a stale echo
++                    // (the base text redelivered: dropped) or a genuine
++                    // edit built on the pre-push buffer (rebased crossed).
++                    if rng.below(2) == 0 {
++                        desc.push_str("stale-echo");
++                        rt.hide_show();
++                        let snap = ImeSnapshot {
++                            text: rt.keyboard.clone(),
++                            selection: rt.kcaret..rt.kcaret,
++                            compose: None,
++                            generation: rt.generation.saturating_sub(1),
++                        };
++                        rt.deliver_snap(snap, true);
++                    } else {
++                        desc.push_str("stale-crossed-type");
++                        rt.hide_show();
++                        let old_gen = rt.generation - 1;
++                        let ch = letters[rng.below(letters.len())];
++                        let stale_text = insert16(&rt.keyboard.clone(), rt.kcaret, &ch.to_string());
++                        let sel = rt.kcaret + ch.len_utf16();
++                        let snap = ImeSnapshot {
++                            text: stale_text,
++                            selection: sel..sel,
++                            compose: None,
++                            generation: old_gen,
++                        };
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                        rt.deliver_snap(snap, true);
++                    }
++                }
++                116..=118 => {
++                    // A selected range replaced by typing, in one delivery.
++                    caret_checked = false;
++                    let n = intent.chars().count();
++                    if n == 0 {
++                        desc.push_str("sel-replace (empty) type");
++                        intent = insert16(&intent, icaret, "a");
++                        icaret += 1;
++                        rt.type_batch("a");
++                    } else {
++                        let s_ix = rng.below(n + 1);
++                        let e_ix = (s_ix + 1 + rng.below(3)).min(n);
++                        let sel_start = char_boundary16(&intent, s_ix);
++                        let sel_end = char_boundary16(&intent, e_ix);
++                        let ins: String = (0..(1 + rng.below(3)))
++                            .map(|_| letters[rng.below(letters.len())])
++                            .collect();
++                        desc.push_str(&format!("sel-replace {sel_start}..{sel_end} {ins:?}"));
++                        intent = splice16(&intent, sel_start..sel_end, &ins);
++                        icaret = sel_start + utf16_len(&ins);
++                        rt.selection_replace(sel_start..sel_end, &ins);
++                    }
++                }
++                119..=120 => {
++                    // A phrase committed at once (gesture typing, dictation,
++                    // a paste): spaces and punctuation inside one delivery.
++                    let phrases = [
++                        "harbor light",
++                        "don't stop.",
++                        "a, b: c",
++                        "timber! Yang?",
++                        "e-mail me at 5",
++                    ];
++                    let phrase = phrases[rng.below(phrases.len())];
++                    desc.push_str(&format!("phrase {phrase:?}"));
++                    for ch in phrase.chars() {
++                        intent = insert16(&intent, icaret, &ch.to_string());
++                        icaret += ch.len_utf16();
++                    }
++                    rt.type_batch(phrase);
++                }
++                121 => {
++                    // Caret moved on the keyboard side only (setSelection),
++                    // editor mark and caret untouched, then a letter typed
++                    // before any resync runs.
++                    let n = intent.chars().count();
++                    let pos = char_boundary16(&intent, rng.below(n + 1));
++                    let ch = letters[rng.below(letters.len())];
++                    desc.push_str(&format!("ime-move {pos} type {ch:?}"));
++                    icaret = pos;
++                    rt.ime_move(pos);
++                    intent = insert16(&intent, icaret, &ch.to_string());
++                    icaret += ch.len_utf16();
++                    rt.type_batch(&ch.to_string());
++                }
++                _ => {
++                    desc.push_str("backspace-fallback");
++                    if let Some(len) = prev_char_len16(&intent, icaret) {
++                        intent = splice16(&intent, icaret - len..icaret, "");
++                        icaret -= len;
++                    }
++                    rt.backspace();
++                }
++            }
++            trace.push_back(format!("{step}:{desc}"));
++            if trace.len() > 24 {
++                trace.pop_front();
++            }
++            if !caret_checked && rt.editor.caret != icaret {
++                // The window resync pushes the editor caret to the IME;
++                // typing continues from there.
++                rt.resync_push();
++                icaret = rt.editor.caret;
++            }
++            assert!(
++                rt.editor.text == intent
++                    && rt.keyboard == intent
++                    && rt.editor.caret == icaret
++                    && rt.kcaret == icaret,
++                "seed={seed} step={step} op={desc}\n trace tail: {trace:?}\n editor={:?}@{} keyboard={:?}@{} intent={:?}@{} mark={:?}",
++                rt.editor.text,
++                rt.editor.caret,
++                rt.keyboard,
++                rt.kcaret,
++                intent,
++                icaret,
++                rt.editor.mark,
++            );
++        }
++        steps
++    }
++
++    #[test]
++    fn random_keyboard_ops_match_keyboard() {
++        // Short form, fixed seeds, in every normal run.
++        let mut total = 0usize;
++        for seed in 0..48u64 {
++            total += run_random_ops(seed, 220);
++        }
++        assert!(total >= 10_000, "short ops run steps: {total}");
++    }
++
++    /// Long acceptance form (ignored by default): 64 seeds × 16384 steps
++    /// = 1,048,576 steps of the full op mix. Run with:
++    /// `target/ime-host/ime_edit --ignored --nocapture` after building by
++    /// `scripts/test-android-ime.sh` (or that script's rustc line).
++    #[test]
++    #[ignore = "long random acceptance (1M+ steps); run with --ignored"]
++    fn random_keyboard_ops_long_acceptance() {
++        let mut total = 0usize;
++        for seed in 0..64u64 {
++            total += run_random_ops(seed, 16_384);
++            eprintln!("seed {seed} ok ({total} steps so far)");
++        }
++        assert!(total >= 1_000_000, "long ops run steps: {total}");
++    }
++
++    /// Second long form on disjoint seeds (round-2 review): another
++    /// 64 × 16384 = 1,048,576 steps, seeds 10_000..10_064, so the two
++    /// ignored runs together exceed two million steps.
++    #[test]
++    #[ignore = "long random acceptance B (1M+ steps, seeds 10000..); run with --ignored"]
++    fn random_keyboard_ops_long_acceptance_b() {
++        let mut total = 0usize;
++        for seed in 10_000..10_064u64 {
++            total += run_random_ops(seed, 16_384);
++            eprintln!("seed {seed} ok ({total} steps so far)");
++        }
++        assert!(total >= 1_000_000, "long ops run steps: {total}");
+     }
+ }
+ 
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index aeaa3266833b13c52ab47a4d65af9a3ac00d95f8..af535bc73bf0a05046de4d50cc70d0dc750a1ba2 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -175,6 +175,8 @@ impl AndroidPlatform {
+             }
+             MainEvent::TerminateWindow { .. } => {
+                 if let Some(window) = self.window.borrow().as_ref() {
++                    // Round 5: surface lost drains before it clears.
++                    window.drain_ime_store(&app);
+                     window.detach_surface();
+                 }
+             }
+@@ -198,6 +200,8 @@ impl AndroidPlatform {
+             }
+             MainEvent::LostFocus | MainEvent::Pause => {
+                 if let Some(window) = self.window.borrow().as_ref() {
++                    // Round 5: backgrounding drains before it clears.
++                    window.drain_ime_store(&app);
+                     window.dispatch_active_status(false);
+                 }
+                 self.lifecycle(if matches!(event, MainEvent::Pause) {
+@@ -244,13 +248,21 @@ impl AndroidPlatform {
+                 return;
+             }
+         };
+-        while iter.next(|event| {
+-            if window.handle_android_input(event) {
+-                android_activity::InputStatus::Handled
+-            } else {
+-                android_activity::InputStatus::Unhandled
+-            }
+-        }) {}
++        // Round 5 (spec step 2): poll to empty, bounded per pump so a
++        // keyboard that keeps sending cannot starve the frame; leftovers
++        // stay in the native queue for the next pump (nothing dropped).
++        // Idle (nothing typed): the first next() finds no event.
++        let mut consumed = 0usize;
++        while consumed < 256
++            && iter.next(|event| {
++                consumed += 1;
++                if window.handle_android_input(event) {
++                    android_activity::InputStatus::Handled
++                } else {
++                    android_activity::InputStatus::Unhandled
++                }
++            })
++        {}
+     }
+ }
+ 
+diff --git a/crates/gpui_platform_android/src/android/window.rs b/crates/gpui_platform_android/src/android/window.rs
+index 8469e936ad9e9174ef6aad5b74e45d3ac8445a02..98d66e93fc2b8d00e88a7520ab9bd1b50a20354e 100644
+--- a/crates/gpui_platform_android/src/android/window.rs
++++ b/crates/gpui_platform_android/src/android/window.rs
+@@ -51,7 +51,9 @@ impl PlatformAtlas for NoopAtlas {
+         false
+     }
+ }
+-use super::ime_edit::{compose_replacement, inferred_replacement, utf16_diff, utf16_len};
++use super::ime_edit::{
++    AfterEdit, ImeAction, ImeDispatch, ImeSnapshot, PushReason, utf16_len,
++};
+ use gpui_renderer_wgpu::{GpuContext, WgpuRenderer, WgpuSurfaceConfig};
+ use ndk::native_window::NativeWindow;
+ use parking_lot::Mutex;
+@@ -81,6 +83,46 @@ struct WindowCallbacks {
+     back_sync: Option<Box<dyn FnMut()>>,
+ }
+ 
++/// RAII depth guard for `dispatch_text_event` (round 5, spec step 3):
++/// decrements `text_dispatch_depth` and drains queued inputs even if the
++/// dispatch unwinds (a handler panic must not strand the queue).
++struct TextDispatchGuard<'w>(&'w AndroidWindow);
++
++impl<'w> TextDispatchGuard<'w> {
++    fn new(window: &'w AndroidWindow) -> Self {
++        window.state.borrow_mut().text_dispatch_depth += 1;
++        Self(window)
++    }
++}
++
++impl Drop for TextDispatchGuard<'_> {
++    fn drop(&mut self) {
++        let outermost = {
++            let mut state = self.0.state.borrow_mut();
++            state.text_dispatch_depth -= 1;
++            state.text_dispatch_depth == 0
++        };
++        if outermost {
++            loop {
++                let next = self.0.state.borrow_mut().deferred_inputs.pop_front();
++                let Some(event) = next else { break };
++                match event {
++                    DeferredInput::Input(event) => {
++                        self.0.dispatch_input(event);
++                    }
++                    DeferredInput::Text(state) => self.0.dispatch_text_event(state),
++                }
++            }
++        }
++    }
++}
++
++/// An input queued while a text dispatch runs (see `text_dispatch_depth`).
++enum DeferredInput {
++    Input(PlatformInput),
++    Text(TextInputState),
++}
++
+ struct WindowState {
+     bounds: Bounds<Pixels>,
+     physical_size: Size<DevicePixels>,
+@@ -104,10 +146,24 @@ struct WindowState {
+     /// Most-recent `GpuSpecs` reported by wgpu, captured the first time the
+     /// renderer initialised.
+     gpu_specs: Option<GpuSpecs>,
+-    /// Last `TextInputState` we *received* from the IME. Used to suppress
+-    /// echo: when we apply an edit and Android re-broadcasts the resulting
+-    /// state, the broadcast matches `last_ime_state` and we drop it.
+-    last_ime_state: Option<TextInputStateSnapshot>,
++    /// delu 0174 android-ime-push-generation: the dispatch decision machine
++    /// (baseline, push generations, superseded bases). Every
++    /// `set_text_input_state` call goes through `note_push` here exactly once.
++    ime_dispatch: ImeDispatch,
++    /// Depth of nested `dispatch_text_event` calls (IME echoes reenter).
++    /// While > 0, key/motion/text inputs queue in `deferred_inputs` instead
++    /// of running: the foreground executor can flush queued inputs
++    /// reentrantly from editor handler calls inside a text dispatch, and an
++    /// Enter split (hardware Enter arrives as a "\n" TextState commit, not
++    /// only as a key event) landing between the machine's editor read and
++    /// its apply lost the edit on the wrong block (round 4: settle readback
++    /// editor_len=0, the trailing 'b' vanished). Drained in FIFO order when
++    /// the outermost dispatch exits.
++    text_dispatch_depth: u32,
++    deferred_inputs: std::collections::VecDeque<DeferredInput>,
++    /// Reentry guard for `drain_ime_store`: nested drains return at once
++    /// (the outer drain loop keeps polling until empty).
++    draining_store: bool,
+     /// The focused field the last delivery was diffed for. A delivery whose handler's
+     /// focus identity differs belongs to the previous field (see `dispatch_text_event`).
+     last_handler_focus: Option<FocusId>,
+@@ -177,33 +233,15 @@ struct WindowState {
+     insets: WindowInsets,
+ }
+ 
+-#[derive(Clone, PartialEq, Eq)]
+-struct TextInputStateSnapshot {
+-    text: String,
+-    selection_start: usize,
+-    selection_end: usize,
+-    compose_start: Option<usize>,
+-    compose_end: Option<usize>,
+-}
+-
+-impl TextInputStateSnapshot {
+-    fn compose_range(&self) -> Option<Range<usize>> {
+-        match (self.compose_start, self.compose_end) {
+-            (Some(start), Some(end)) => Some(start..end),
+-            _ => None,
+-        }
+-    }
+-}
+-
+-impl From<&TextInputState> for TextInputStateSnapshot {
+-    fn from(state: &TextInputState) -> Self {
+-        Self {
+-            text: state.text.clone(),
+-            selection_start: state.selection.start,
+-            selection_end: state.selection.end,
+-            compose_start: state.compose_region.as_ref().map(|s| s.start),
+-            compose_end: state.compose_region.as_ref().map(|s| s.end),
+-        }
++fn snapshot_of(state: &TextInputState) -> ImeSnapshot {
++    ImeSnapshot {
++        text: state.text.clone(),
++        selection: state.selection.start..state.selection.end,
++        compose: state
++            .compose_region
++            .as_ref()
++            .map(|span| span.start..span.end),
++        generation: state.generation,
+     }
+ }
+ 
+@@ -304,7 +342,10 @@ impl AndroidWindow {
+                 // the activity loop has delivered `MainEvent::InitWindow`.
+                 sprite_atlas: Some(Arc::new(NoopAtlas) as Arc<dyn PlatformAtlas>),
+                 gpu_specs: None,
+-                last_ime_state: None,
++                ime_dispatch: ImeDispatch::default(),
++                text_dispatch_depth: 0,
++                deferred_inputs: std::collections::VecDeque::new(),
++                draining_store: false,
+                 last_handler_focus: None,
+                 keyboard_visible: false,
+                 keyboard_dismissed: false,
+@@ -569,18 +610,42 @@ impl AndroidWindow {
+         // `PlatformWindow::modifiers` reports them too; input.rs folds them into each key event.
+         let translated =
+             super::input::translate(event, scale, &mut self.touches.borrow_mut(), &mut state.modifiers);
++        let defer = state.text_dispatch_depth > 0;
+         drop(state);
+         match translated {
+             super::input::Translated::Motion(events) => {
+-                for event in events {
+-                    self.dispatch_input(event);
++                if defer {
++                    self.state
++                        .borrow_mut()
++                        .deferred_inputs
++                        .extend(events.into_iter().map(DeferredInput::Input));
++                } else {
++                    for event in events {
++                        self.dispatch_input(event);
++                    }
+                 }
+             }
+             super::input::Translated::Key(event) => {
+-                self.dispatch_input(event);
++                if defer {
++                    self.state
++                        .borrow_mut()
++                        .deferred_inputs
++                        .push_back(DeferredInput::Input(event));
++                } else {
++                    self.dispatch_input(event);
++                }
+             }
+             super::input::Translated::Back(pressed) => return self.dispatch_back(pressed),
+-            super::input::Translated::TextState(state) => self.dispatch_text_event(state),
++            super::input::Translated::TextState(state) => {
++                if defer {
++                    self.state
++                        .borrow_mut()
++                        .deferred_inputs
++                        .push_back(DeferredInput::Text(state));
++                } else {
++                    self.dispatch_text_event(state);
++                }
++            }
+             super::input::Translated::None => {}
+         }
+         true
+@@ -685,245 +750,221 @@ impl AndroidWindow {
+             state.compose_region,
+             state.selection,
+         );
+-        let snapshot = TextInputStateSnapshot::from(&state);
+-        // Take a snapshot of the last state and the handler so the
+-        // PlatformInputHandler (which re-enters `state.borrow*` via the
+-        // foreground executor) doesn't deadlock on our outer borrow.
+-        let (previous, mut handler) = {
+-            let mut state_borrow = self.state.borrow_mut();
+-            if state_borrow.last_ime_state.as_ref() == Some(&snapshot) {
+-                return;
+-            }
+-            let previous = state_borrow.last_ime_state.clone();
+-            (previous, state_borrow.input_handler.take())
+-        };
+-        let Some(handler_ref) = handler.as_mut() else {
+-            // A selection-only echo (delta zero) carries no text to lose. A real edit in this
+-            // gap would be dropped, so it must not become the baseline for the next delivery.
+-            let delta = self.state.borrow().last_ime_state.as_ref().map_or(0, |last| {
+-                utf16_len(&state.text).abs_diff(utf16_len(&last.text))
+-            });
+-            log::debug!(
+-                "dispatch_text_event: no input handler bound; utf16 delta {delta} (zero is a selection echo)"
+-            );
+-            log::warn!("dispatch_text_event: no input handler bound — text dropped");
+-            return;
+-        };
++        let snapshot = snapshot_of(&state);
++        // Serialize against key/motion/text inputs for the whole dispatch
++        // (see `text_dispatch_depth`): queued inputs drain at the outermost
++        // exit. RAII so an early exit or panic cannot strand the queue.
++        let _guard = TextDispatchGuard::new(self);
++        // Take the handler so the PlatformInputHandler (which re-enters
++        // `state.borrow*` via the foreground executor) doesn't deadlock on a
++        // borrow held across the machine call. Every early return in the old
++        // inline order now lives in `ImeDispatch::on_snapshot` (delu 0174);
++        // this function only reads the editor text the machine needs, executes
++        // its action, and pushes through `note_push` exactly once per push.
+         // delu 0143 android-ime-handler-change: a delivery diffed against the previous
+         // handler's baseline inserts the old field's text into the new one (the palette
+         // opened preseeded with the sentence at the editor caret, UI audit F05). The
+         // handler's focus identity is the seam: when it changes, this delivery belongs
+-        // to the old field — drop it, push the new handler's state as the baseline.
+-        let fid = handler_ref.focus_id();
+-        let changed = {
++        // to the old field — the machine drops it and the new field's state is pushed.
++        // Round 5: read the focus identity before taking the handler, and
++        // drain the store first (focus change drains before it clears): the
++        // old field's queued snapshots dispatch against the old handler
++        // still installed, in arrival order ahead of this delivery.
++        let focus_changed = {
+             let mut state_borrow = self.state.borrow_mut();
+-            let changed = fid.is_some()
+-                && state_borrow.last_handler_focus.is_some()
+-                && state_borrow.last_handler_focus != fid;
+-            if fid.is_some() {
+-                state_borrow.last_handler_focus = fid;
++            match state_borrow.input_handler.as_mut() {
++                Some(handler_ref) => {
++                    let fid = handler_ref.focus_id();
++                    let changed = fid.is_some()
++                        && state_borrow.last_handler_focus.is_some()
++                        && state_borrow.last_handler_focus != fid;
++                    if fid.is_some() {
++                        state_borrow.last_handler_focus = fid;
++                    }
++                    changed
++                }
++                None => false,
+             }
+-            changed
+         };
+-        if changed {
+-            log::info!(
+-                "dispatch_text_event: focused field changed; stale delivery dropped, new field's state pushed"
+-            );
+-            self.state.borrow_mut().input_handler = handler;
+-            if let Some(app) = super::android_app() {
+-                self.push_editor_state_to_ime(&app);
+-            }
+-            return;
++        if focus_changed && let Some(app) = super::android_app() {
++            self.drain_ime_store(&app);
+         }
+-        // The first state of a connection is the IME's view of what the editor already holds (the
+-        // app pushed it, or the IME read it from `getEditable`), not an edit. Diffing it against
+-        // nothing inserted the whole focused block at the start on every launch and every
+-        // reconnect whose push the IME missed, duplicating the paragraph.
+-        let Some(previous) = previous else {
+-            self.state.borrow_mut().input_handler = handler;
+-            self.state.borrow_mut().last_ime_state = Some(snapshot);
+-            return;
++        let mut handler = self.state.borrow_mut().input_handler.take();
++        let handler_present = handler.is_some();
++        // The editor text is only consulted when the baseline text differs or
++        // the snapshot was built on an older push (stale/crossed checks);
++        // reading it is a focused-block clone, so skip the common path.
++        let needs_editor = {
++            let state_borrow = self.state.borrow();
++            let machine = &state_borrow.ime_dispatch;
++            matches!(machine.baseline(), Some(base) if base.text != snapshot.text || snapshot.generation < machine.newest_gen())
++        };
++        let editor_text: String = if needs_editor && handler_present {
++            let mut adjusted = None;
++            handler
++                .as_mut()
++                .expect("handler present when needs_editor")
++                .text_for_range(0..usize::MAX, &mut adjusted)
++                .unwrap_or_default()
++        } else {
++            String::new()
+         };
++        // Queried lazily: the machine only consults it for an empty snapshot
++        // (the keyboard-down connection-reset guard).
++        let keyboard_up = !snapshot.text.is_empty() || super::ime::keyboard_bottom_inset() > px(0.);
++        let action = self.state.borrow_mut().ime_dispatch.on_snapshot(
++            snapshot.clone(),
++            &editor_text,
++            handler_present,
++            focus_changed,
++            keyboard_up,
++        );
+ 
+-        let prev_text = previous.text.as_str();
+-        let prev_compose = previous.compose_range();
+-        let new_text = state.text.as_str();
+-        // Gboard resets its state to empty when the input connection closes (the keyboard hidden
+-        // by Back). That reset is not an edit: it can arrive right after the next tap, when the
+-        // editor already holds the old text, and applying it deletes the focused block; the
+-        // reconnect then inserts the IME's copy at the start, duplicating it. A real select-all
+-        // and delete with the keyboard up must still land, so this guard covers only the
+-        // keyboard-down reset; the baseline check below handles the rest.
+-        if new_text.is_empty()
+-            && !prev_text.is_empty()
+-            && super::ime::keyboard_bottom_inset() <= px(0.)
++        // Debug builds only (delu round 4): cumulative letters in vs applied,
++        // lengths only, so a lost character shows up by itself in the log.
++        // Compiled only under --cfg delu_ime_counters (local trial builds);
++        // never into release, beta or default dev builds.
++        #[cfg(delu_ime_counters)]
+         {
+-            log::info!("dispatch_text_event: empty state with the keyboard down; connection reset ignored");
+-            self.state.borrow_mut().input_handler = handler;
+-            return;
++            let (kind, ins_len, del_len) = match &action {
++                ImeAction::Drop => ("drop", 0, 0),
++                ImeAction::SetBaseline => ("set-baseline", 0, 0),
++                ImeAction::PushEditorDrop(_) => ("push-drop", 0, 0),
++                ImeAction::UnmarkOnly => ("unmark", 0, 0),
++                ImeAction::ApplyPlain { range, inserted } => {
++                    ("plain", utf16_len(inserted), range.end - range.start)
++                }
++                ImeAction::ApplyMark { range, composed, .. } => {
++                    ("mark", utf16_len(composed), range.end - range.start)
++                }
++                ImeAction::ApplyCrossed { range, inserted } => {
++                    ("crossed", utf16_len(inserted), range.end - range.start)
++                }
++            };
++            let (in_ins, in_del, app_ins, app_del, drop_push, fallback) =
++                self.state.borrow().ime_dispatch.debug_counters();
++            log::info!(
++                target: "delu_pad::ime_counters",
++                "ime-counters: kind={kind} gen={} snap_len={} editor_len={} ins_len={ins_len} del_len={del_len} in_ins={in_ins} in_del={in_del} app_ins={app_ins} app_del={app_del} drop_push={drop_push} fallback={fallback}",
++                snapshot.generation,
++                utf16_len(&snapshot.text),
++                utf16_len(&editor_text),
++            );
+         }
+-        // The IME's baseline can be stale after a focus move, a new connection, or a reset:
+-        // diffing a text-changing delivery against text the editor no longer holds can delete
+-        // words the user never deleted. Compare with the editor first, and re-baseline from it
+-        // instead of applying the edit. One focused-block clone only on a text-changing
+-        // delivery, never per frame or for a selection-only echo.
+-        if prev_text != new_text {
+-            let mut adjusted = None;
+-            let editor_text = handler_ref
+-                .text_for_range(0..usize::MAX, &mut adjusted)
+-                .unwrap_or_default();
+-            if editor_text != prev_text {
++        match action {
++            ImeAction::Drop | ImeAction::SetBaseline => {
++                if !handler_present {
++                    // A selection-only echo (delta zero) carries no text to lose. A real edit in this
++                    // gap would be dropped, so it must not become the baseline for the next delivery.
++                    let delta = self
++                        .state
++                        .borrow()
++                        .ime_dispatch
++                        .baseline()
++                        .map_or(0, |last| utf16_len(&state.text).abs_diff(utf16_len(&last.text)));
++                    log::debug!(
++                        "dispatch_text_event: no input handler bound; utf16 delta {delta} (zero is a selection echo)"
++                    );
++                    log::warn!("dispatch_text_event: no input handler bound — text dropped");
++                }
++                self.state.borrow_mut().input_handler = handler;
++            }
++            ImeAction::PushEditorDrop(reason) => {
++                let why = match reason {
++                    PushReason::StaleBaseline => "stale baseline",
++                    PushReason::CrossedEdit => "crossed edit dropped with push",
++                    PushReason::UnknownBase => "unknown push base dropped with push",
++                };
+                 log::info!(
+-                    "dispatch_text_event: stale baseline (editor {}, ime {}); pushed the editor's state",
++                    "dispatch_text_event: {why}; editor utf16 {} snapshot utf16 {} generation {} newest {}",
+                     utf16_len(&editor_text),
+-                    utf16_len(prev_text),
++                    utf16_len(&state.text),
++                    snapshot.generation,
++                    self.state.borrow().ime_dispatch.newest_gen(),
+                 );
+-                // `editor_state` takes the handler again, so put it back before the push.
+                 self.state.borrow_mut().input_handler = handler;
+                 if let Some(app) = super::android_app() {
+                     self.push_editor_state_to_ime(&app);
+                 }
+-                return;
+             }
+-        }
+-        let new_compose = state
+-            .compose_region
+-            .as_ref()
+-            .map(|span| span.start..span.end);
+-
+-        let (diff_range, inserted) = utf16_diff(prev_text, new_text);
+-        let text_changed = !inserted.is_empty() || diff_range.start != diff_range.end;
+-        let compose_changed = prev_compose != new_compose;
+-
+-        log::debug!(
+-            "dispatch_text_event: diff range={:?} inserted utf16 {} compose_changed={}",
+-            diff_range,
+-            utf16_len(&inserted),
+-            compose_changed,
+-        );
+-
+-        let edited = if text_changed {
+-            let inserted_utf16_len = utf16_len(&inserted);
+-            let inserted_end_utf16 = diff_range.start + inserted_utf16_len;
+-            // delu android-ime-compose-mark: a composing edit replaces the whole
+-            // compose span with the whole composing text — the contract every
+-            // EntityInputHandler is written against (macOS sends exactly that).
+-            // Marking only an insertion the span exactly covers lost the mark on
+-            // the second keystroke of a word: the span covers the word so far,
+-            // the diff only the new letter, and the plain replace that followed
+-            // cleared the marked range, so Gboard compositions never underlined
+-            // on Android (android-sweep F3b).
+-            let marking = new_compose
+-                .as_ref()
+-                .and_then(|c| {
+-                    compose_replacement(
+-                        new_text,
+-                        utf16_len(prev_text),
+-                        &prev_compose,
+-                        c,
+-                        &diff_range,
+-                        inserted_end_utf16,
+-                        state.selection.start,
+-                    )
+-                })
+-                .or_else(|| {
+-                    // delu android-ime-compose-mark: Gboard on this path never
+-                    // composes — every tap arrives as its own commitText and the
+-                    // delivered compose span is always None (Pixel logcat:
+-                    // commitText per letter, zero setComposingText calls), so
+-                    // there is no span to underline from. Infer it: a pure
+-                    // word-char insertion ending at the caret is the composing
+-                    // word so far. The editor ends or shrinks this mark on the
+-                    // first plain replace after it (space, backspace, commit).
+-                    inferred_replacement(
+-                        new_text,
+-                        &diff_range,
+-                        &inserted,
+-                        inserted_end_utf16,
+-                        state.selection.start,
+-                        state.selection.end,
+-                    )
+-                });
+-            if let Some((old_range, composed, new_sel)) = marking {
+-                handler_ref
+-                    .replace_and_mark_text_in_range(Some(old_range), &composed, Some(new_sel));
+-            } else {
+-                handler_ref.replace_text_in_range(Some(diff_range), &inserted);
+-                // The change sits outside the compose span (or there is none):
+-                // plain replace, and the mark goes with it. The next composing
+-                // delivery re-marks from its whole span.
+-            }
+-            true
+-        } else if compose_changed && new_compose.is_none() {
+-            // Pure compose-region clear (e.g. IME finalised without text
+-            // change). Drop any existing marked range so subsequent edits
+-            // don't keep underlining stale text.
+-            handler_ref.unmark_text();
+-            true
+-        } else {
+-            false
+-        };
+-
+-        // After applying the IME's delta, check whether the editor's
+-        // post-edit text actually matches what the IME sent us. If it
+-        // does (the common case — normal typing), do nothing: the IME's
+-        // view and the editor's view are already in sync, and pushing
+-        // anything back would cancel the IME's composing state mid-word
+-        // and make Samsung's keyboard re-commit its in-progress word as
+-        // fresh text (random duplicate letters).
+-        //
+-        // If they differ — number-field filtering, max-length truncation,
+-        // regex validation, etc. — push the editor's authoritative state
+-        // so the next IME delta diffs against the editor's view, not the
+-        // IME's stale buffer. Composition has to be cancelled in this
+-        // path because the editor's post-filter content can't be a valid
+-        // continuation of the IME's pre-filter compose region anyway.
+-        let edited_state = if edited {
+-            let mut adjusted: Option<Range<usize>> = None;
+-            let editor_text = handler_ref
+-                .text_for_range(0..usize::MAX, &mut adjusted)
+-                .unwrap_or_default();
+-            if editor_text == new_text {
+-                None
+-            } else {
++            ImeAction::UnmarkOnly | ImeAction::ApplyPlain { .. } | ImeAction::ApplyMark { .. } | ImeAction::ApplyCrossed { .. } => {
++                let handler_ref = handler.as_mut().expect("apply actions require a handler");
++                match &action {
++                    ImeAction::UnmarkOnly => handler_ref.unmark_text(),
++                    ImeAction::ApplyPlain { range, inserted } => {
++                        handler_ref.replace_text_in_range(Some(range.clone()), inserted)
++                    }
++                    ImeAction::ApplyMark { range, composed, selection } => {
++                        handler_ref.replace_and_mark_text_in_range(
++                            Some(range.clone()),
++                            composed,
++                            Some(selection.clone()),
++                        )
++                    }
++                    ImeAction::ApplyCrossed { range, inserted } => {
++                        handler_ref.replace_text_in_range(Some(range.clone()), inserted)
++                    }
++                    _ => unreachable!(),
++                }
++                // Settle against the editor's post-edit state: normally it now
++                // equals the snapshot and nothing is pushed back (pushing would
++                // cancel composing mid-word); on divergence (editor transforms,
++                // crossed edits) push the editor's authoritative state once.
++                // Key/motion inputs cannot interleave here: they queue while
++                // `text_dispatch_depth > 0` (see WindowState).
++                let mut adjusted = None;
++                let text = handler_ref
++                    .text_for_range(0..usize::MAX, &mut adjusted)
++                    .unwrap_or_default();
+                 let selection = handler_ref
+                     .selected_text_range(true)
+                     .map(|s| s.range)
+                     .unwrap_or(0..0);
+-                let utf16_total = utf16_len(&editor_text);
+-                let sel_start = selection.start.min(utf16_total);
+-                let sel_end = selection.end.min(utf16_total);
+-                Some(TextInputState {
+-                    text: editor_text,
+-                    selection: TextSpan {
+-                        start: sel_start,
+-                        end: sel_end,
+-                    },
+-                    compose_region: None,
+-                })
++                let utf16_total = utf16_len(&text);
++                // Debug trial builds only: did the editor actually land the
++                // snapshot text? Lengths and a bool only, never text.
++                #[cfg(delu_ime_counters)]
++                log::info!(
++                    target: "delu_pad::ime_counters",
++                    "ime-settle: gen={} snap_len={} editor_len={utf16_total} equal={}",
++                    snapshot.generation,
++                    utf16_len(&snapshot.text),
++                    text == snapshot.text,
++                );
++                let editor_snap = ImeSnapshot {
++                    text,
++                    selection: selection.start.min(utf16_total)..selection.end.min(utf16_total),
++                    compose: None,
++                    generation: 0,
++                };
++                let after = self
++                    .state
++                    .borrow_mut()
++                    .ime_dispatch
++                    .finish_edit(&editor_snap);
++                // Restore the handler so the IME push (which can echo a TextEvent
++                // synchronously on some Android versions) can re-enter
++                // dispatch_text_event without panicking.
++                self.state.borrow_mut().input_handler = handler;
++                if after == AfterEdit::PushEditor
++                    && let Some(app) = super::android_app()
++                {
++                    let authoritative = TextInputState {
++                        text: editor_snap.text.clone(),
++                        selection: TextSpan {
++                            start: editor_snap.selection.start,
++                            end: editor_snap.selection.end,
++                        },
++                        compose_region: None,
++                        generation: 0,
++                    };
++                    self.state.borrow_mut().ime_dispatch.note_push(editor_snap);
++                    app.set_text_input_state(authoritative);
++                }
+             }
+-        } else {
+-            None
+-        };
+-
+-        // Restore the handler so the IME push (which can echo a TextEvent
+-        // synchronously on some Android versions) can re-enter
+-        // dispatch_text_event without panicking.
+-        {
+-            let mut state_borrow = self.state.borrow_mut();
+-            state_borrow.input_handler = handler;
+-            state_borrow.last_ime_state = Some(snapshot);
+-        }
+-
+-        if let Some(authoritative) = edited_state
+-            && let Some(app) = super::android_app()
+-        {
+-            let our_snapshot = TextInputStateSnapshot::from(&authoritative);
+-            app.set_text_input_state(authoritative);
+-            // Treat our push as the new "last delivery" so the IME's echo
+-            // diffs to a no-op instead of replaying the same edit.
+-            self.state.borrow_mut().last_ime_state = Some(our_snapshot);
+         }
++        // (Queued inputs drain in TextDispatchGuard::drop at the outermost
++        // exit, after the handler is restored above.)
+     }
+ 
+     /// Whether GPUI has another frame to draw. The platform loop arms the display's frame clock
+@@ -994,7 +1035,7 @@ impl AndroidWindow {
+     }
+ 
+     pub(crate) fn take_input_handler_inner(&self) -> Option<PlatformInputHandler> {
+-        // Don't clear `last_ime_state` here — GPUI runs a take/set cycle on
++        // Don't clear the dispatch baseline here — GPUI runs a take/set cycle on
+         // every paint, so resetting per-frame would defeat diff-based delta
+         // application in `dispatch_text_event`. The state is reset instead
+         // when the soft keyboard transitions hidden in
+@@ -1026,7 +1067,8 @@ impl AndroidWindow {
+             if state.ime_hidden_ticks >= 2 {
+                 state.keyboard_visible = false;
+                 state.keyboard_dismissed = true;
+-                state.last_ime_state = None;
++                state.ime_dispatch.hide();
++                // (the companion queued-snapshot clear runs in hide_soft_keyboard)
+                 state.ime_inset_seen = false;
+                 state.ime_hidden_ticks = 0;
+             }
+@@ -1119,11 +1161,17 @@ impl AndroidWindow {
+             // the editor's cursor is somewhere else entirely.
+             self.push_editor_state_to_ime(&app);
+         } else {
++            // Round 5: drain before hide/clear so queued snapshots land
++            // before the queue is cleared below.
++            self.drain_ime_store(&app);
+             app.hide_soft_input(false);
+             // Forget the IME's last state so the next time the keyboard
+             // pops we re-baseline against the editor's *then-current* text
+             // rather than diffing against a stale buffer.
+-            self.state.borrow_mut().last_ime_state = None;
++            self.state.borrow_mut().ime_dispatch.hide();
++            if let Some(app) = super::android_app() {
++                app.clear_text_input_state_queue();
++            }
+         }
+         self.state.borrow_mut().keyboard_visible = want_visible;
+     }
+@@ -1146,17 +1194,70 @@ impl AndroidWindow {
+                 end: selection.end.min(utf16_total),
+             },
+             compose_region: None,
++            generation: 0,
+         })
+     }
+ 
++    /// Drain-before-destroy (spec round 5, step 3): poll the store until
++    /// empty, dispatching every queued snapshot through the normal input
++    /// path, so no push/clear/hide ever overwrites or discards text the
++    /// keyboard committed but the editor has not taken yet. Bounded
++    /// (4096 events per call) so a keyboard that keeps sending cannot
++    /// starve the frame; on bound exhaustion returns false and the caller
++    /// defers its push (the editor state is re-pushed by reconcile; text
++    /// stays queued in the store, nothing dropped). Nested calls return
++    /// true at once: the outer drain loop keeps polling until empty.
++    /// With nothing typed, the first iterator pass finds no event and this
++    /// is a no-op (no poll loop, no repaint).
++    pub(crate) fn drain_ime_store(&self, app: &android_activity::AndroidApp) -> bool {
++        if self.state.borrow().draining_store {
++            return true;
++        }
++        self.state.borrow_mut().draining_store = true;
++        let drained = (|| {
++            let mut iter = match app.input_events_iter() {
++                Ok(iter) => iter,
++                Err(_) => return false,
++            };
++            let mut consumed = 0usize;
++            loop {
++                let mut any = false;
++                let more = iter.next(|event| {
++                    any = true;
++                    consumed += 1;
++                    if self.handle_android_input(event) {
++                        android_activity::InputStatus::Handled
++                    } else {
++                        android_activity::InputStatus::Unhandled
++                    }
++                });
++                if !more {
++                    return true;
++                }
++                if consumed >= 4096 {
++                    log::warn!("ime-drain: store still delivering after 4096 events; push deferred");
++                    return false;
++                }
++                let _ = any;
++            }
++        })();
++        self.state.borrow_mut().draining_store = false;
++        drained
++    }
++
+     /// Send the editor's current text + selection to the IME so subsequent `TextInputState`
+     /// deliveries diff against a known baseline.
+     fn push_editor_state_to_ime(&self, app: &android_activity::AndroidApp) {
++        if !self.drain_ime_store(app) {
++            return;
++        }
+         let Some(pushed) = self.editor_state() else { return };
+-        let snapshot = TextInputStateSnapshot::from(&pushed);
++        // delu 0174: number the push in the dispatch machine exactly once for
++        // this `set_text_input_state` call (the native counter increments in
++        // lockstep inside GameTextInput_setState).
++        let snapshot = snapshot_of(&pushed);
++        self.state.borrow_mut().ime_dispatch.note_push(snapshot);
+         app.set_text_input_state(pushed);
+-        // Our own push is the new "last delivery", so the IME's echo diffs to a no-op.
+-        self.state.borrow_mut().last_ime_state = Some(snapshot);
+     }
+ 
+     /// While the keyboard is up, the editor may move under the IME: a tap moves the caret, the
+@@ -1179,15 +1280,15 @@ impl AndroidWindow {
+             }
+             state.ime_resynced_at = Some(now);
+         }
+-        let Some(last) = self.state.borrow().last_ime_state.clone() else { return };
+-        if last.compose_range().is_some() {
++        let Some(last) = self.state.borrow().ime_dispatch.baseline().cloned() else {
++            return;
++        };
++        if last.compose.is_some() {
+             return;
+         }
+         let Some(now) = self.editor_state() else { return };
+-        if TextInputStateSnapshot::from(&now) != last {
+-            let snapshot = TextInputStateSnapshot::from(&now);
+-            app.set_text_input_state(now);
+-            self.state.borrow_mut().last_ime_state = Some(snapshot);
++        if !snapshot_of(&now).same_buffer(&last) {
++            self.push_editor_state_to_ime(app);
+         }
+     }
+ }
+@@ -1520,6 +1621,10 @@ impl PlatformWindow for AndroidWindow {
+     }
+ 
+     fn hide_soft_keyboard(&self) {
++        // Round 5: drain before the hide clears queued snapshots below.
++        if let Some(app) = super::android_app() {
++            self.drain_ime_store(&app);
++        }
+         // delu 0144: park the hide for the post-frame reconcile instead of
+         // calling `hide_soft_input` here. Callers include render (the app's
+         // drawer sync), where the synchronous Binder call can sleep tens of
+@@ -1531,7 +1636,11 @@ impl PlatformWindow for AndroidWindow {
+             let mut state = self.state.borrow_mut();
+             state.keyboard_dismissed = true;
+             state.ime_hide_pending = state.keyboard_visible;
+-            state.last_ime_state = None;
++            state.ime_dispatch.hide();
++            // delu 0174 round 3: keyboard restart drops queued snapshots.
++            if let Some(app) = super::android_app() {
++                app.clear_text_input_state_queue();
++            }
+             state.ime_inset_seen = false;
+             state.ime_hidden_ticks = 0;
+             state.ime_needs_push = false;
