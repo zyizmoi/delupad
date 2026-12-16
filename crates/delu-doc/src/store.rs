@@ -524,6 +524,14 @@ pub struct Store {
     >,
     /// `not_utf8` sorted by path, [`Self::not_utf8`]'s slice; built again only when it changed.
     not_utf8_list: Vec<crate::not_utf8::NotUtf8File>,
+    /// Note ids reserved in memory (by an open check or comment) for notes
+    /// whose files carry no `delu-id:` yet, by path in this top: a move
+    /// records the reservation so settle can follow the note by id.
+    pub(crate) reserved_ids: HashMap<String, String>,
+    /// Per note id, the (end top, length) of the old log last settled from
+    /// this top (derived data, may be lost): an unchanged source log whose
+    /// note still ends in the same top costs no read of the target.
+    pub(crate) settled_lens: HashMap<String, (PathBuf, u64)>,
     /// `not_utf8_list` no longer matches `not_utf8`.
     not_utf8_due: bool,
     /// `.xml` files looked inside (`shown::ours`) this session, by path:
@@ -2791,6 +2799,8 @@ impl Store {
             parsed: HashMap::new(),
             not_utf8: HashMap::new(),
             not_utf8_list: vec![],
+            reserved_ids: HashMap::new(),
+            settled_lens: HashMap::new(),
             not_utf8_due: false,
             checked: HashMap::new(),
             written_stamp: std::cell::RefCell::new(HashMap::new()),
@@ -14799,6 +14809,8 @@ mod tests {
             parsed: HashMap::new(),
             not_utf8: HashMap::new(),
             not_utf8_list: vec![],
+            reserved_ids: HashMap::new(),
+            settled_lens: HashMap::new(),
             not_utf8_due: false,
             checked: HashMap::new(),
             written_stamp: std::cell::RefCell::new(HashMap::new()),

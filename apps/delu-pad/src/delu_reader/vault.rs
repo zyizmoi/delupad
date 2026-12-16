@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use delu_annot::{Access, Channel, Epoch, FORMAT_PATH, Support, format_json, parse_format};
+use delu_doc::vfs::PathExt as _;
 use delu_ports::{MemoryVault, Meta, PortError, PortFuture, Vault, VaultPath};
 
 /// Sidecar folder inside the library (never inside a note).
@@ -33,16 +34,19 @@ pub(crate) fn support() -> Support {
     Support::CURRENT
 }
 
-/// Where this vault's appends land: always disk, at once. A note id's disk
-/// copy lives where its move-record chain ends (`resolve_move_chain`), or
-/// at a `redirects` entry the bridge registered for an id minted after its
-/// note moved (records by path cannot name it). `dirty` paths failed their
-/// last persist: the error was returned to the writer, and the next write
-/// retries the whole memory text — an event is never silently dropped.
+/// What this vault remembers about settling: `dirty` paths failed their
+/// last persist (the error went to the writer; the next write retries the
+/// whole memory text — an event is never silently dropped), `settled`
+/// remembers per note id the (end top, source log length) last settled
+/// into, and `records` caches this top's move records by file length.
+/// Writers themselves never look anything up: they append to this top's
+/// own log; settle (here after a write, and in the store at open) is the
+/// only thing that carries events across.
 #[derive(Debug, Default)]
 pub(crate) struct RecordFollow {
-    redirects: std::collections::HashMap<String, PathBuf>,
     dirty: std::collections::HashSet<String>,
+    settled: std::collections::HashMap<String, (PathBuf, u64)>,
+    records: Option<(u64, Vec<delu_doc::store::MoveRecord>)>,
 }
 
 /// A [`MemoryVault`] whose `.delu/` files are also kept in `root/.delu/` when `root` is set.
@@ -75,6 +79,66 @@ fn sidecar_id(path: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// Settles `src_text` into the log at `dst`: appends only the lines the
+/// target lacks (by event id), then verifies every source event id is
+/// there. Mirrors the store's settle; the target's top must exist
+/// (callers check) so nothing is created for a missing top.
+fn settle_file(dst: &std::path::Path, src_text: &str) -> Result<(), PortError> {
+    let io = |e: std::io::Error| PortError::Io(e.to_string());
+    let dst_text = delu_doc::vfs::read_to_string(dst).unwrap_or_default();
+    let ids_of = |text: &str| -> std::collections::HashSet<String> {
+        let mut out = std::collections::HashSet::new();
+        let mut rest = text;
+        while let Some(i) = rest.find("\"event_id\":\"") {
+            rest = &rest[i + 12..];
+            if let Some(j) = rest.find('"') {
+                out.insert(rest[..j].to_string());
+            }
+        }
+        out
+    };
+    let have = ids_of(&dst_text);
+    let mut missing = String::new();
+    for line in src_text.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let ev = line.find("\"event_id\":\"").and_then(|i| {
+            let rest = &line[i + 12..];
+            rest.find('"').map(|j| rest[..j].to_string())
+        });
+        let already = match &ev {
+            Some(id) => have.contains(id),
+            None => dst_text.contains(line),
+        };
+        if !already {
+            missing.push_str(line);
+            missing.push('\n');
+        }
+    }
+    if !missing.is_empty() {
+        if !dst_text.is_empty() && !dst_text.ends_with('\n') {
+            missing.insert(0, '\n');
+        }
+        if let Some(parent) = dst.parent() {
+            delu_doc::vfs::create_dir_all(parent).map_err(io)?;
+        }
+        use std::io::Write as _;
+        let mut f = delu_doc::vfs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dst)
+            .map_err(io)?;
+        f.write_all(missing.as_bytes()).map_err(io)?;
+    }
+    let landed = delu_doc::vfs::read_to_string(dst).map_err(io)?;
+    if ids_of(src_text).is_subset(&ids_of(&landed)) {
+        Ok(())
+    } else {
+        Err(PortError::Io("settled comments did not verify".into()))
+    }
 }
 
 /// Union of a sidecar's memory and disk texts: logs merge by event id,
@@ -159,39 +223,10 @@ impl SidecarVault {
     }
 
     fn disk_path(&self, path: &VaultPath) -> Option<PathBuf> {
-        let root = self.effective_root(path)?;
+        let root = self.root.as_ref()?;
         path.as_str()
             .starts_with(&format!("{SIDECARS}/"))
             .then(|| root.join(path.as_str()))
-    }
-
-    /// This vault's own top-level folder, if it has one.
-    pub(crate) fn root_dir(&self) -> Option<&std::path::Path> {
-        self.root.as_deref()
-    }
-
-    /// Records that appends for `id` land in `top` (an id minted after its
-    /// note moved, resolved by path in the bridge).
-    pub(crate) fn register_redirect(&self, id: &str, top: PathBuf) {
-        if let Ok(mut g) = self.follow.lock() {
-            g.redirects.insert(id.to_string(), top);
-        }
-    }
-
-    /// Where this sidecar's disk copy lives now: a registered redirect for
-    /// its note id, else the end of the id's move-record chain from this
-    /// vault's root, else this vault's own root.
-    fn effective_root(&self, path: &VaultPath) -> Option<PathBuf> {
-        let root = self.root.clone()?;
-        let Some(id) = sidecar_id(path.as_str()) else {
-            return Some(root);
-        };
-        if let Ok(g) = self.follow.lock()
-            && let Some(top) = g.redirects.get(&id)
-        {
-            return Some(top.clone());
-        }
-        Some(delu_doc::store::resolve_move_chain(&root, Some(&id), None))
     }
 
     fn mark_dirty(&self, path: &VaultPath, dirty: bool) {
@@ -201,6 +236,91 @@ impl SidecarVault {
             } else {
                 g.dirty.remove(path.as_str());
             }
+        }
+    }
+
+    fn is_dirty(&self, path: &VaultPath) -> bool {
+        self.follow
+            .lock()
+            .map(|g| g.dirty.contains(path.as_str()))
+            .unwrap_or(false)
+    }
+
+    /// This top's move records, re-read only when the file changed size.
+    fn cached_records(&self, root: &std::path::Path) -> Vec<delu_doc::store::MoveRecord> {
+        let file = root.join(".delu/move-records.jsonl");
+        let len = delu_doc::vfs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        if let Ok(mut g) = self.follow.lock() {
+            if let Some((cached_len, records)) = &g.records
+                && *cached_len == len
+            {
+                return records.clone();
+            }
+            let records = delu_doc::store::read_move_records(root);
+            g.records = Some((len, records.clone()));
+            return records;
+        }
+        delu_doc::store::read_move_records(root)
+    }
+
+    /// After a successful write to an annotation log whose note has move
+    /// records here: settle this id at once into the top its records point
+    /// to (read-first: only missing events are appended there; an unchanged
+    /// source length for the same end skips the read). A missing end top
+    /// is left alone — settle there creates nothing. Errors are left for
+    /// the next write or open to retry (the length memory only advances
+    /// on success).
+    fn settle_after_write(&self, path: &VaultPath) {
+        let Some(root) = self.root.clone() else {
+            return;
+        };
+        let Some(did) = sidecar_id(path.as_str()) else {
+            return;
+        };
+        if !path.as_str().starts_with(".delu/annotations/") {
+            return;
+        }
+        if !self.cached_records(&root).iter().any(|r| r.did == did) {
+            return;
+        }
+        let end = delu_doc::store::resolve_move_chain(&root, &did);
+        if end == root || !end.fs_is_dir() {
+            return;
+        }
+        let src_log = root.join(path.as_str());
+        let Ok(src_len) = delu_doc::vfs::metadata(&src_log).map(|m| m.len()) else {
+            return;
+        };
+        if self
+            .follow
+            .lock()
+            .map(|g| g.settled.get(&did) == Some(&(end.clone(), src_len)))
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let Ok(text) = delu_doc::vfs::read_to_string(&src_log) else {
+            return;
+        };
+        let dst_log = end.join(path.as_str());
+        if settle_file(&dst_log, &text).is_ok()
+            && let Ok(mut g) = self.follow.lock()
+        {
+            g.settled.insert(did, (end, src_len));
+        }
+    }
+
+    /// Takes `id`'s log from this vault's own disk copy into memory (a
+    /// settle landed events here while this bridge stood parked).
+    pub(crate) fn ingest_disk_log(&self, id: &str) {
+        let Ok(vp) = VaultPath::new(format!("{SIDECARS}/annotations/{id}.jsonl")) else {
+            return;
+        };
+        let Some(disk) = self.disk_path(&vp) else {
+            return;
+        };
+        if let Ok(text) = delu_doc::vfs::read_to_string(&disk) {
+            let _ = crate::delu_reader::bridge::drive(self.mem.write(&vp, text.as_bytes()));
         }
     }
 
@@ -229,22 +349,59 @@ impl SidecarVault {
         }
     }
 
-    /// Writes the whole of `path` from memory to disk, replacing the file in one step.
+    /// Writes the whole of `path` from memory to disk, replacing the file
+    /// in one step. For annotations the memory text is first unioned with
+    /// what is on disk (another window may have appended since).
     async fn persist(&self, path: &VaultPath) -> Result<(), PortError> {
         let Some(disk) = self.disk_path(path) else {
             return Ok(());
         };
-        if let Some(root) = self.effective_root(path) {
-            self.stamp(&root)?;
+        if let Some(root) = &self.root {
+            self.stamp(root)?;
         }
-        let bytes = self.mem.read(path).await?;
+        let mem_bytes = self.mem.read(path).await?;
+        let disk_bytes = delu_doc::vfs::read(&disk).unwrap_or_default();
+        let bytes = union_sidecar(path.as_str(), &mem_bytes, &disk_bytes);
+        if bytes != mem_bytes {
+            self.mem.write(path, &bytes).await?;
+        }
         if let Some(parent) = disk.parent() {
             delu_doc::vfs::create_dir_all(parent).map_err(|e| PortError::Io(e.to_string()))?;
         }
         write_atomic(&disk, &bytes).map_err(|e| PortError::Io(e.to_string()))
     }
 
-    /// Persists `path` (whole memory text to its resolved disk copy);
+    /// Appends `bytes` to `path` on disk in one write at the end of the
+    /// file (A09-02), then takes the disk copy back into memory. This is
+    /// the normal append path: its cost does not depend on the log's size
+    /// or on how many moves ever happened. `None` when there is no disk
+    /// copy (no root, or not a sidecar).
+    fn append_disk(&self, path: &VaultPath, bytes: &[u8]) -> Result<Option<Vec<u8>>, PortError> {
+        let Some(disk) = self.disk_path(path) else {
+            return Ok(None);
+        };
+        if let Some(root) = &self.root {
+            self.stamp(root)?;
+        }
+        let io = |e: std::io::Error| PortError::Io(e.to_string());
+        if let Some(parent) = disk.parent() {
+            delu_doc::vfs::create_dir_all(parent).map_err(io)?;
+        }
+        {
+            use std::io::Write as _;
+            let mut f = delu_doc::vfs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&disk)
+                .map_err(io)?;
+            // one write call for the whole batch of lines, so another
+            // window's append cannot land between two of them
+            f.write_all(bytes).map_err(io)?;
+        }
+        delu_doc::vfs::read(&disk).map(Some).map_err(io)
+    }
+
+    /// Persists `path` (whole memory text unioned to its own-top disk copy);
     /// a failure marks the path dirty and is returned, never ignored —
     /// the next write to the path retries the whole text.
     async fn persist_or_dirty(&self, path: &VaultPath) -> Result<(), PortError> {
@@ -405,7 +562,9 @@ impl Vault for SidecarVault {
         Box::pin(async move {
             self.writable(path)?;
             self.mem.write(path, bytes).await?;
-            self.persist_or_dirty(path).await
+            self.persist_or_dirty(path).await?;
+            self.settle_after_write(path);
+            Ok(())
         })
     }
 
@@ -416,24 +575,26 @@ impl Vault for SidecarVault {
     ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
             self.writable(path)?;
-            // Union of memory and the resolved disk copy, plus the new
-            // lines, persisted at once: another window's (or a second
-            // app's) events already on disk are kept, the new ones land
-            // wherever the record chain says the log lives now. A persist
-            // failure is returned and the path stays dirty for the next
-            // write; the events are in memory (the source log) meanwhile.
-            let mem_now = self.mem.read(path).await.unwrap_or_default();
-            let disk_now = self
-                .disk_path(path)
-                .and_then(|d| delu_doc::vfs::read(&d).ok())
-                .unwrap_or_default();
-            let mut text = union_sidecar(path.as_str(), &mem_now, &disk_now);
-            if !text.is_empty() && !text.ends_with(b"\n") {
-                text.push(b'\n');
+            // A real append: one write at the end of this top's log file,
+            // then memory takes the disk copy back (another window's
+            // events included). After a failed persist the path is dirty:
+            // the whole memory text (holding the failed events) is
+            // retried first, only then appended to. A failure is returned
+            // and the events stay in memory meanwhile — never dropped.
+            if self.is_dirty(path) {
+                self.persist_or_dirty(path).await?;
             }
-            text.extend_from_slice(bytes);
-            self.mem.write(path, &text).await?;
-            self.persist_or_dirty(path).await
+            match self.append_disk(path, bytes) {
+                Ok(Some(now)) => self.mem.write(path, &now).await?,
+                Ok(None) => self.mem.append(path, bytes).await?,
+                Err(e) => {
+                    self.mem.append(path, bytes).await?;
+                    self.mark_dirty(path, true);
+                    return Err(e);
+                }
+            }
+            self.settle_after_write(path);
+            Ok(())
         })
     }
 
