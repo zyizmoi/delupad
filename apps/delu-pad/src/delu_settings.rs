@@ -4817,16 +4817,19 @@ impl Workspace {
             narrow: f32::from(window.viewport_size().width) < 900.,
             providers: sentence_focus_handle(window, cx),
         };
-        let stopped = self.spent_to_the_limit(&prefs, in_use_p);
-        let notice = stopped.then(|| self.stopped_notice(cx));
+        let stopped = self.spent_to_the_limit(in_use_p);
+        let nothing = prefs.daily_cap_cents == 0;
+        let notice = stopped.then(|| self.stopped_notice(nothing, cx));
         let rows_group = self.ai_rows(&shape, cx);
         // Why the choice of when cannot be changed right now.
         let when_held = if in_use_p.is_none() {
             Some("Needs an AI. Find similar notes works without one.")
         } else if !prefs.questions_enabled {
             Some("Ask questions about my writing is off.")
+        } else if stopped && nothing {
+            Some("Paused until you raise the limit.")
         } else if stopped {
-            Some("Held until tomorrow, or until you raise the limit.")
+            Some("Paused until tomorrow, or until you raise the limit.")
         } else {
             None
         };
@@ -8710,16 +8713,15 @@ impl Workspace {
     }
 
     /// Whether today's money is used up, so Delu reads nothing more by itself.
-    fn spent_to_the_limit(&self, prefs: &ReaderPrefs, in_use: Option<Provider>) -> bool {
+    fn spent_to_the_limit(&self, in_use: Option<Provider>) -> bool {
         let now = crate::delu_reader::clock::now_ms();
         let spend = self.reader.spend.borrow();
-        in_use.is_some_and(|p| !p.is_local())
-            && prefs.daily_cap_cents > 0
-            && spend.spent(now).0 >= spend.cap().0
+        // A limit of $0.00 is reached before anything is spent.
+        in_use.is_some_and(|p| !p.is_local()) && spend.spent(now).0 >= spend.cap().0
     }
 
     /// The strip over the page while the limit holds Delu.
-    fn stopped_notice(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn stopped_notice(&self, nothing: bool, cx: &mut Context<Self>) -> AnyElement {
         div()
             .id("reader-stopped")
             .debug_selector(|| "reader-stopped".into())
@@ -8737,9 +8739,11 @@ impl Workspace {
             .line_height(px(18.))
             .text_color(ink(Token::Ink2))
             .child(div().flex_1().min_w(px(200.)).child(
-                gpui::StyledText::new(
-                    "Stopped. Daily limit reached. Delu reads again tomorrow. Check me still works.",
-                )
+                gpui::StyledText::new(if nothing {
+                    "Stopped. The daily limit is $0.00. Check me still works."
+                } else {
+                    "Stopped. Daily limit reached. Delu reads again tomorrow. Check me still works."
+                })
                 .with_highlights([(
                     0.."Stopped.".len(),
                     gpui::HighlightStyle {

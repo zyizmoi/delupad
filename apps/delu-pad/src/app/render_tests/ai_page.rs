@@ -337,7 +337,7 @@ fn at_the_daily_limit_the_page_says_stopped(cx: &mut TestAppContext) {
         &[
             "reader-stopped",
             "reader-raise-limit",
-            "Held until tomorrow, or until you raise the limit.",
+            "Paused until tomorrow, or until you raise the limit.",
         ],
     );
     let track = cx.debug_bounds("reader-limit-bar").expect("the bar");
@@ -345,6 +345,27 @@ fn at_the_daily_limit_the_page_says_stopped(cx: &mut TestAppContext) {
     assert!(filled.size.width >= track.size.width - gpui::px(2.));
     press(&ws, cx, "reader-raise-limit");
     assert_eq!(crate::settings::prefs().reader.daily_cap_cents, 50);
+}
+
+/// Rest 6: a $0.00 limit is reached before anything is spent, and the page says so.
+#[gpui::test]
+fn a_zero_limit_says_why_nothing_runs(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.daily_cap_cents = 0, cx));
+    show(&ws, cx, WIDE);
+    all(
+        cx,
+        &[
+            "reader-stopped",
+            "reader-raise-limit",
+            "Paused until you raise the limit.",
+        ],
+    );
+    press(&ws, cx, "reader-raise-limit");
+    assert_eq!(crate::settings::prefs().reader.daily_cap_cents, 25);
+    none(cx, &["reader-stopped", "Paused until you raise the limit."]);
 }
 
 /// s-off: all three off. Each row says so with its switch, and When is held.
