@@ -148,18 +148,18 @@ pub(crate) fn model_unavailable(e: &ProviderError, model: &str) -> bool {
         return false;
     }
     [
-            "model_not_found",
-            "model not found",
-            "model-not-found",
-            "unknown model",
-            "no such model",
-            "model_unavailable",
-            "model unavailable",
-            "model not available",
-            "model is not available",
-        ]
-        .iter()
-        .any(|w| body.contains(w))
+        "model_not_found",
+        "model not found",
+        "model-not-found",
+        "unknown model",
+        "no such model",
+        "model_unavailable",
+        "model unavailable",
+        "model not available",
+        "model is not available",
+    ]
+    .iter()
+    .any(|w| body.contains(w))
 }
 
 /// True when an OpenCode (one Console key) call was refused for the named model
