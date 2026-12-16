@@ -25,7 +25,6 @@ if (asks && asksBar) {
   const cards = Array.from(asks.querySelectorAll<HTMLElement>("[data-note]"));
   const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a.u[data-u]"));
   const paras = Array.from(document.querySelectorAll<HTMLElement>("[data-para]"));
-  const draftEl = paras[0]?.parentElement ?? null;
   const play = asks.querySelector<HTMLButtonElement>("[data-play]")!;
   const next = asks.querySelector<HTMLButtonElement>("[data-next]")!;
   const pos = asks.querySelector<HTMLElement>("[data-asks-pos]");
@@ -66,30 +65,17 @@ if (asks && asksBar) {
 
   const notesBox = asks.querySelector<HTMLElement>("[data-notes]")!;
   let surfaceT = 0;
-  // The card's surface fits what is on it (--card-h on the card or panel); the box always holds
-  // the tallest kind, so nothing below moves. Only custom properties are set: no layout change.
+  // Two columns: the card's surface fits what is on it (--card-h on the card); the box always
+  // holds the tallest kind, so nothing below moves. One column: the surfaces keep that height
+  // too, so the tabs and Next stay under the finger. Only custom properties are set.
   const measure = () => {
     const card = cards[at];
-    if (!card) return;
+    if (!card || !beside.matches) return;
     const parts = Array.from(card.querySelectorAll<HTMLElement>(".note__kind, .note__quote, .note__q, .thread__you, .thread__them"))
       .filter((el) => still || getComputedStyle(el).visibility !== "hidden");
     const bottom = Math.max(...parts.map((el) => el.getBoundingClientRect().bottom));
-    if (beside.matches) {
-      const pad = parseFloat(getComputedStyle(card).paddingBottom) || 0;
-      card.style.setProperty("--card-h", `${Math.round(bottom - card.getBoundingClientRect().top + pad)}px`);
-    } else {
-      const p = paras.find((el) => el.classList.contains("is-shown"));
-      if (draftEl && p) {
-        const db = draftEl.getBoundingClientRect();
-        const dh = Math.round(p.getBoundingClientRect().bottom - db.top + (parseFloat(getComputedStyle(draftEl).paddingBottom) || 0));
-        draftEl.style.setProperty("--draft-h", `${dh}px`);
-        panel.style.setProperty("--draft-lift", `${Math.max(0, Math.round(db.height - dh))}px`);
-      }
-      const box = panel.getBoundingClientRect();
-      const h = Math.round(bottom - box.top + 52);
-      panel.style.setProperty("--card-h", `${h}px`);
-      panel.style.setProperty("--card-lift", `${Math.max(0, Math.round(box.height - h))}px`);
-    }
+    const pad = parseFloat(getComputedStyle(card).paddingBottom) || 0;
+    card.style.setProperty("--card-h", `${Math.round(bottom - card.getBoundingClientRect().top + pad)}px`);
   };
   const surface = () => {
     measure();
@@ -245,7 +231,7 @@ if (asks && asksBar) {
       new IntersectionObserver((entries) => {
         for (const e of entries) {
           const r = e.boundingClientRect;
-          const h = parseFloat(panel.style.getPropertyValue("--card-h")) || r.height;
+          const h = r.height;
           const vh = e.rootBounds?.height ?? innerHeight;
           held.away = !e.isIntersecting || Math.min(r.top + h, vh) - Math.max(r.top, 0) < Math.min(h, vh) * 0.5;
         }

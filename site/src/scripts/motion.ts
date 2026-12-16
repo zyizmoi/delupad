@@ -66,7 +66,7 @@ const peekPad = (scope: ParentNode) => {
 // --- The Graph's two views. Wiring runs with or without motion (reduced motion gets plain
 // switching); the arrival further down only draws it. ---
 const graphFig = document.querySelector<HTMLElement>("[data-gx]");
-const graphButtons = graphFig?.closest("section") ?? graphFig;
+const graphButtons = graphFig?.closest("section") ?? graphFig ?? undefined;
 const setGraphMode = (mode: "all" | "ten") => {
   if (!graphFig) return;
   graphFig.dataset.mode = mode;

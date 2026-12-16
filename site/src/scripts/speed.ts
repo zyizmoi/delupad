@@ -30,6 +30,7 @@ const all = <T extends Element>(sel: string, scope: ParentNode) => Array.from(sc
 // about 1.1 s.
 const LEAD = 0.05; // the page jumps this long before a line's last word lands, so the word lands on the rising line
 const GROW = 0.12;
+const REST = 0.3; // the phone page's last rise, under the text
 const LEAD_IN = 0.7; // pop-ins and the beat to read, before the touch
 const POP_GAP = 0.065, POP = 0.17;
 /** Flattened by q along one line (wider across it) and drawn out by s along another. */
@@ -73,8 +74,13 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   const hid = num(svg.dataset.hidden), step = num(svg.dataset.step), homeX = num(svg.dataset.homeX);
   const fs = num(svg.dataset.pageFs), sr = num(svg.dataset.sheetRight);
   const rise = num(svg.dataset.lift), base = st + num(svg.dataset.homeOff);
+  /** How much higher the page rests than its four lifts take it (phones only). */
+  const extra = low - 4 * rise - st;
+  /** What moves down within the page as it opens out at the end (phones only). */
+  const parts = all<SVGElement>("[data-dy]", svg).map((el) => ({ el, dy: num(el.dataset.dy) }));
+  const lineDy = all<SVGTextElement>(".home-line", svg).map((el) => num(el.dataset.dy));
   /** Where list line k is at contact (the page low), once the lines above it have landed. */
-  const lineAt = (k: number) => base + (4 - k) * rise + k * step;
+  const lineAt = (k: number) => base + extra + (4 - k) * rise + k * step - (lineDy[k] ?? 0);
   const ymin = num(svg.dataset.ymin), vbw = num(svg.dataset.vbw), sc = vbw / 600;
   const sheet = svg.querySelector<SVGGElement>(".sheet");
   const caret = svg.querySelector<SVGRectElement>(".caret");
@@ -187,7 +193,13 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   const land_ = done_.map((t) => t - LEAD); // when each line's page jump starts
   const END = Math.max(done_[3]! + 0.55, sim.end + 0.05);
   const lift = (k: number, T: number) => rise * back((T - land_[k]!) / GROW);
-  const topAt = sim.pageTop;
+  // The rest of the way up, once every thought is inside the page, so it meets none of them.
+  const restAt = Math.max(sim.end, land_[3]!);
+  const settled = (T: number) => (extra ? back((T - restAt) / REST) : 0);
+  const topAt = (T: number) => sim.pageTop(T) - extra * settled(T);
+  /** How far list line k has risen on top of its lifts: the page's climb, less its way down in the page. */
+  const climb = (k: number, T: number) => (extra - lineDy[k]!) * settled(T);
+  const openOut = (g: number) => parts.forEach(({ el, dy }) => el.setAttribute("transform", `translate(0 ${r2(dy * (g - 1))})`));
 
   // --- Words: out of the thought, down the gutter, and onto the writing line. ---
   const sg = Math.min(0.52, 60 / Math.max(...pageWords.flat().map((p) => p.w)));
@@ -313,9 +325,9 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
             s = u < p16 * 0.5 ? s0 + (sg - s0) * sm(u / (p16 * 0.5)) : u < p16 + (1 - p16) * 0.3 ? sg : sg + (1 - sg) * sm((u - p16 - (1 - p16) * 0.3) / ((1 - p16) * 0.7));
           }
           // the last words of a line land as the page jumps: they arrive on the rising line
-          if (w.k < 4) y -= lift(w.k, T) * sm((x0 - 0.7) / 0.3);
+          if (w.k < 4) y -= (lift(w.k, T) + climb(w.k, T)) * sm((x0 - 0.7) / 0.3);
         } else {
-          x = w.tx; y = lineAt(w.k) - lift(w.k, T); s = 1; rot = 0;
+          x = w.tx; y = lineAt(w.k) - lift(w.k, T) - climb(w.k, T); s = 1; rot = 0;
         }
         const mx = (w.w * s!) / 2, my = -fs * s! * 0.3;
         // A word is squashed with its thought, and loses that as it gets clear.
@@ -330,6 +342,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     }
 
     // The page and everything on it.
+    openOut(settled(T));
     // The dark copies show only on the page, wherever it is, from the first frame on.
     clipY(top);
     if (T >= sim.start) {
@@ -359,6 +372,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     done = true;
     stop();
     sheet.removeAttribute("transform");
+    parts.forEach(({ el }) => el.removeAttribute("transform"));
     svg.style.translate = "";
     if (caret) caret.style.opacity = "";
     slot.classList.add("is-done");
@@ -385,6 +399,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   };
 
   // Start state: the page below the section.
+  openOut(0);
   sheet.setAttribute("transform", `translate(0 ${hid - st})`);
   clipY(hid);
   clouds.forEach((cl) => cl.g.setAttribute("opacity", "0"));

@@ -52,6 +52,8 @@ interface Layout {
   /** Bar: height, text and mark size. Below it, from the page's top: title baseline, tag top. */
   barH: number; barFs: number; titleY: number; titleFs: number; tagY: number;
   clouds: CloudSpec[];
+  /** The spacing while the thoughts fly, if the page opens out only as it settles (speed.ts). */
+  flight?: Layout;
 }
 
 // A cloud is one continuous outline: points round an ellipse, each pair joined by a circular
@@ -140,21 +142,25 @@ function svgInner(L: Layout): string {
   // 8 px gaps) and the note's name. ESSAYS_EM is the word's advance in Bricolage 500.
   const ic = L.barFs * 16 / 13, gap = L.barFs * 8 / 13, chevX = L.textX + L.barFs * ESSAYS_EM + gap;
   const origin = (x: number, y: number) => `style="transform-origin:${r1(x)}px ${r1(y)}px"`;
-  const bar = `<g class="bar-crumb" ${origin(L.textX, mid)}><text class="bar-t bar-t__dim" x="${L.textX}" y="${r1(mid + L.barFs * 0.35)}" style="font-size:${L.barFs}px">Essays</text>`
+  // How far each part moves down, relative to the page's top, as the page opens out.
+  const F = L.flight ?? L;
+  const dy = (by: number) => (by ? ` data-dy="${by}"` : "");
+  const lineDy = (i: number) => dy(L.homeOff + i * L.step - (F.homeOff + i * F.step));
+  const bar = `<g class="bar-crumb"${dy((L.barH - F.barH) / 2)} ${origin(L.textX, mid)}><text class="bar-t bar-t__dim" x="${L.textX}" y="${r1(mid + L.barFs * 0.35)}" style="font-size:${L.barFs}px">Essays</text>`
     + `<svg class="bar-chev" x="${r1(chevX)}" y="${r1(mid - ic / 2)}" width="${r1(ic)}" height="${r1(ic)}" viewBox="0 0 24 24"><path d="m9 5.25 6.75 6.75L9 18.75" /></svg>`
     + `<text class="bar-t" x="${r1(chevX + ic + gap)}" y="${r1(mid + L.barFs * 0.35)}" style="font-size:${L.barFs}px">${TITLE}</text></g>`
-    + `<g class="bar-logo" ${origin(markX + mark, mid)}><svg class="bar-mark" x="${r1(markX)}" y="${r1(mid - mark / 2)}" width="${r1(mark)}" height="${r1(mark)}" viewBox="${logoViewBox}">${logoPaths.map((p) => `<path class="logo__${p.part}" d="${p.d}" />`).join("")}</svg></g>`
-    + `<path class="bar-rule" d="M${sx} ${st + L.barH}H${sr}" />`;
+    + `<g class="bar-logo"${dy((L.barH - F.barH) / 2)} ${origin(markX + mark, mid)}><svg class="bar-mark" x="${r1(markX)}" y="${r1(mid - mark / 2)}" width="${r1(mark)}" height="${r1(mark)}" viewBox="${logoViewBox}">${logoPaths.map((p) => `<path class="logo__${p.part}" d="${p.d}" />`).join("")}</svg></g>`
+    + `<path class="bar-rule"${dy(L.barH - F.barH)} d="M${sx} ${st + L.barH}H${sr}" />`;
   const tagH = L.barFs * 1.6;
-  const head = `<text class="note-t" x="${L.textX}" y="${st + L.titleY}" style="font-size:${L.titleFs}px">${TITLE}</text>`
-    + `<g class="bar-tag" ${origin(L.textX, st + L.tagY)}><rect class="tag" x="${L.textX}" y="${st + L.tagY}" width="${r1(L.barFs * 5.7)}" height="${r1(tagH)}" rx="${r1(tagH / 2)}" />`
+  const head = `<text class="note-t"${dy(L.titleY - F.titleY)} x="${L.textX}" y="${st + L.titleY}" style="font-size:${L.titleFs}px">${TITLE}</text>`
+    + `<g class="bar-tag"${dy(L.tagY - F.tagY)} ${origin(L.textX, st + L.tagY)}><rect class="tag" x="${L.textX}" y="${st + L.tagY}" width="${r1(L.barFs * 5.7)}" height="${r1(tagH)}" rx="${r1(tagH / 2)}" />`
     + `<text class="tag-t" x="${r1(L.textX + L.barFs * 2.85)}" y="${r1(st + L.tagY + tagH / 2 + L.barFs * 0.34)}" style="font-size:${L.barFs}px">#housing</text></g>`;
   // The lines are drawn where they rest, so no script and reduced motion show the finished
   // page. Under motion the whole page moves and each line is shown as its words land.
   const baselines = THOUGHTS.map((_, i) => r1(st + L.homeOff + i * L.step));
-  const bullets = baselines.map((y) => `<circle class="bullet" cx="${r1(L.textX + L.pageFs * 0.22)}" cy="${r1(y - L.pageFs * 0.26)}" r="${r1(L.pageFs * 0.11)}" />`).join("");
+  const bullets = baselines.map((y, i) => `<circle class="bullet"${lineDy(i)} cx="${r1(L.textX + L.pageFs * 0.22)}" cy="${r1(y - L.pageFs * 0.26)}" r="${r1(L.pageFs * 0.11)}" />`).join("");
   const homeLines = THOUGHTS.map((t, i) =>
-    `<text class="home-line" x="${L.homeX}" y="${baselines[i]}" style="font-size:${L.pageFs}px">${t.page}</text>`).join("");
+    `<text class="home-line"${lineDy(i)} x="${L.homeX}" y="${baselines[i]}" style="font-size:${L.pageFs}px">${t.page}</text>`).join("");
   // The caret's no-script x comes from the last line's measured width in em (7.1549 em at
   // 48 px Newsreader): only a fallback, speed.ts places it exactly after fonts load.
   const caretX = r1(L.homeX + 7.1549 * L.pageFs + 8);
@@ -168,7 +174,7 @@ function svgInner(L: Layout): string {
     + `</defs>`
     + clouds
     + `<g class="sheet"><path class="sheet-body" d="${sheet}" />${bar}${head}${bullets}${homeLines}`
-    + `<rect class="caret" x="${caretX}" y="${r1(caretY - L.pageFs * 0.78)}" width="3" height="${r1(L.pageFs * 0.95)}" /></g>`
+    + `<rect class="caret"${lineDy(3)} x="${caretX}" y="${r1(caretY - L.pageFs * 0.78)}" width="3" height="${r1(L.pageFs * 0.95)}" /></g>`
     + `<g class="fly-light" clip-path="url(#${clipLight})"></g>`
     + `<g class="fly-dark" clip-path="url(#${clipDark})"></g>`;
 }
@@ -203,13 +209,24 @@ const phone: Layout = {
     { cx: 199, cy: 165, w: 190, h: 76, fs: 25, seed: 29, n: 10, ta: 140, tr: [8, 5] },
   ],
 };
+// Phones (under 37.5 rem): the finished page is airier (bar, title, tag and lines further
+// apart, one empty line under the list, as in an editor) and stands higher, close under the
+// text. The flight is the one-column one, number for number: only after the last thought is
+// swallowed does the page rise the rest of the way (speed.ts, `extra`). At 390 px the drawing
+// is 2/3 px a unit, so 6 units are 4 px.
+const small: Layout = {
+  ...phone, id: "small", flight: phone, finalTop: -12, barH: 72, titleY: 158, tagY: 188, homeOff: 302, step: 54,
+};
+const ONE_COLUMN = [phone, small];
 ---
 
 <div class="speed-slot" data-speed-slot role="img" aria-label={ALT}>
   <svg class="cloud-svg cloud-svg--wide" viewBox={`0 0 ${wide.vbW} ${wide.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
     data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-hidden={wide.hiddenTop} data-step={wide.step} data-lift={wide.lift} data-home-off={wide.homeOff} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-sheet-right={wide.sheetRight} data-ymin={wide.ymin} data-speed={wide.speed} data-launch={wide.launch} data-over={wide.over} data-vbw={wide.vbW}
     set:html={svgInner(wide)}></svg>
-  <svg class="cloud-svg cloud-svg--phone" viewBox={`0 0 ${phone.vbW} ${phone.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
-    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-hidden={phone.hiddenTop} data-step={phone.step} data-lift={phone.lift} data-home-off={phone.homeOff} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-sheet-right={phone.sheetRight} data-ymin={phone.ymin} data-speed={phone.speed} data-launch={phone.launch} data-over={phone.over} data-vbw={phone.vbW}
-    set:html={svgInner(phone)}></svg>
+  {ONE_COLUMN.map((L) => (
+    <svg class={`cloud-svg cloud-svg--${L.id}`} viewBox={`0 0 ${L.vbW} ${L.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
+      data-page-top={L.finalTop} data-page-low={L.lowTop} data-hidden={L.hiddenTop} data-step={L.step} data-lift={L.lift} data-home-off={L.homeOff} data-home-x={L.homeX} data-page-fs={L.pageFs} data-sheet-right={L.sheetRight} data-ymin={L.ymin} data-speed={L.speed} data-launch={L.launch} data-over={L.over} data-vbw={L.vbW}
+      set:html={svgInner(L)}></svg>
+  ))}
 </div>

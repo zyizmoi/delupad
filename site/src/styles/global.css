@@ -180,20 +180,16 @@ html:not(.motion) .zed { opacity: 1; }
 @media (max-width: 59.99em) {
   .js .scene .scene__grid { gap: 0; }
   .js .scene .draft { row-gap: var(--space-2xs); }
-  /* The essay card's box keeps the tallest paragraph (so the page below never moves); what the reader sees is a surface
-     that fits the paragraph on show (--draft-h) and glides when it changes, and the question card rides up under it
-     (--draft-lift, a translate, so no layout moves). */
+  /* The essay card and the question card keep the height of the tallest paragraph and question, so nothing around
+     them, and no button in them, moves when the question changes. */
   .js .scene .draft { isolation: isolate; display: grid; grid-template-columns: minmax(0, 1fr); padding: var(--space-s-l) var(--space-m) calc(var(--space-l) + 2.5rem); background: none; box-shadow: none; }
-  .js .scene .draft::before { content: ""; position: absolute; inset: 0 0 auto 0; z-index: -1; height: var(--draft-h, 100%); border-radius: inherit; background: var(--color-raised); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), var(--shadow-shot); transition: height 210ms var(--ease-out); }
-  .js .asks .asks__panel { translate: 0 calc(-1 * var(--draft-lift, 0px)); transition: translate 280ms var(--ease-out); }
+  .js .scene .draft::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--color-raised); box-shadow: 0 0 0 var(--rule-hair) var(--color-rule), var(--shadow-shot); }
   .js .scene .draft__p { grid-area: 2 / 1; align-self: start; min-width: 0; font-size: var(--step-0); opacity: 0; visibility: hidden; transition: opacity 240ms var(--ease-out), visibility 0s linear 240ms; }
   .js .scene .draft__p.is-shown { opacity: 1; visibility: visible; transition: opacity 240ms var(--ease-out) 120ms, visibility 0s; }
   .js .asks { position: relative; z-index: 1; width: min(100% - var(--space-m), 30rem); margin: calc(-1 * (var(--space-l) + 1.5rem)) var(--space-s) 0 auto; }
   .js .asks .asks__panel { position: relative; isolation: isolate; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "pos tabs" "notes notes"; column-gap: 12px; padding: 4px 14px 52px; }
-  /* The card's surface fits what is on it (--card-h, set by the player) and glides when that changes; the box itself
-     always holds the tallest kind, so nothing around it ever moves. */
-  .js .asks .asks__panel::before { content: ""; position: absolute; inset: 0 0 auto 0; z-index: -1; height: var(--card-h, 100%); background: var(--color-raised); border: 1px solid var(--color-rule-2); border-radius: 10px; box-shadow: var(--shadow-note), 0 18px 40px -18px oklch(20% 0.02 80 / 0.35); transition: height 210ms var(--ease-out); }
-  .js .asks .asks__ctl { position: absolute; right: 4px; bottom: 4px; transform: translateY(calc(-1 * var(--card-lift, 0px))); transition: transform 280ms var(--ease-out); }
+  .js .asks .asks__panel::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--color-raised); border: 1px solid var(--color-rule-2); border-radius: 10px; box-shadow: var(--shadow-note), 0 18px 40px -18px oklch(20% 0.02 80 / 0.35); }
+  .js .asks .asks__ctl { position: absolute; right: 4px; bottom: 4px; }
   .js .asks .asks__bar, .js .asks .asks__head { display: contents; }
   .js .asks .asks__pos { grid-area: pos; align-self: center; }
   .js .asks .asks__tabs { grid-area: tabs; gap: 4px; }
@@ -559,7 +555,8 @@ html:not(.js) .modes { display: none; }
 .speed-slot { position: relative; margin-top: var(--space-l); aspect-ratio: 520 / 550; }
 @media (min-width: 60em) { .speed-slot { margin-top: 0; aspect-ratio: 600 / 520; } }
 .cloud-svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; font-family: var(--font-draft); }
-.cloud-svg--wide { display: none; }
+.cloud-svg--wide, .cloud-svg--phone { display: none; }
+@media (min-width: 37.5em) { .cloud-svg--small { display: none; } .cloud-svg--phone { display: block; } }
 /* One column from a tablet up: the editor stops growing and sits centred, like the Graph's
    tall drawing, with its bar at the size it has on a desktop. */
 @media (min-width: 37.5em) and (max-width: 59.99em) {
