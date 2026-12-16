@@ -1780,6 +1780,20 @@ pub(crate) fn effective_provider(prefs: &ReaderPrefs) -> Provider {
 /// The one place a saved choice becomes the running one: a dev-proxy pick this
 /// build does not list, and any provider this platform cannot run (the local
 /// row on web or Android, carried there by synced prefs), both count as not
+/// The provider whose detail the Settings page shows: the row being looked
+/// at when there is one, else the effective (active) provider. Looking is
+/// not using: the active provider changes only on connect or on choosing a
+/// connected row.
+pub(crate) fn viewed_provider(cx: &App, prefs: &ReaderPrefs) -> Provider {
+    if cx.has_global::<ReaderUi>()
+        && let Some(v) = cx.global::<ReaderUi>().viewed
+        && v != Provider::NotConnected
+    {
+        return v;
+    }
+    effective_provider(prefs)
+}
+
 /// connected. Nothing downstream then renders its detail, probes for it, or
 /// writes the saved choice back.
 fn effective_from(p: Provider, available: bool, dev_listed: bool) -> Provider {
@@ -2368,6 +2382,10 @@ pub(crate) enum LocalProbe {
 
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
 pub(crate) struct ReaderUi {
+    /// The provider row being looked at (its detail is shown); `None` looks
+    /// at the active provider. Looking never activates: a provider becomes
+    /// active when connected, or when chosen while already connected.
+    pub(crate) viewed: Option<Provider>,
     secrets: Secrets,
     field: Entity<TextField>,
     editing: bool,
@@ -2606,6 +2624,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         _ => {}
     });
     cx.set_global(ReaderUi {
+        viewed: None,
         secrets,
         field,
         editing: false,
@@ -3631,8 +3650,9 @@ impl Workspace {
         };
         // Effective, not raw: a saved choice this platform cannot run (the local
         // row on web or Android, synced there) renders as not connected, probes
-        // nothing, and is never written back from here.
-        let p = effective_provider(&prefs);
+        // nothing, and is never written back from here. A row being looked at
+        // shows its own detail without becoming the active provider.
+        let p = viewed_provider(cx, &prefs);
         // Opening this page looks once for a server on this computer when the row is
         // chosen: nothing at launch, and no polling while the page stays closed (the
         // state flips synchronously here so a re-render cannot spawn a second probe).
@@ -4000,7 +4020,7 @@ impl Workspace {
         signed_in: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let on = q == prefs.provider;
+        let on = q == viewed_provider(cx, prefs);
         let keyed = has_key(secrets, q) || builtin::present(q);
         let check = if cx.has_global::<ReaderUi>() {
             cx.global::<ReaderUi>().key_checks.get(&q)
@@ -4028,14 +4048,26 @@ impl Workspace {
         let t = td();
         let tile_mode = delu_mobile::metrics::current() == Layout::Compact;
         let on_pick = cx.listener(move |w, _, _, cx| {
-            let ui = cx.global_mut::<ReaderUi>();
-            ui.model_open = false;
-            ui.editing = false;
-            ui.store_failed = false;
-            ui.removing = false;
-            w.set_pref(|p| p.reader.pick_provider(q), cx);
-            if q.is_remote() && crate::delu_settings::provider_ready(cx, q) {
-                crate::delu_consent::key_saved(w, cx);
+            let prefs_now = crate::settings::prefs().reader;
+            let ready = crate::delu_settings::provider_ready(cx, q)
+                || (q == Provider::OnThisComputer
+                    && (cx.global::<ReaderUi>().local_found.is_some()
+                        || Provider::custom_address_in_use(&prefs_now)));
+            {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.model_open = false;
+                ui.editing = false;
+                ui.store_failed = false;
+                ui.removing = false;
+                // Looking at a row never changes what Delu uses: only a
+                // connected provider becomes active on this click.
+                ui.viewed = Some(q);
+            }
+            if ready {
+                w.set_pref(|p| p.reader.pick_provider(q), cx);
+                if q.is_remote() {
+                    crate::delu_consent::key_saved(w, cx);
+                }
             }
             // Picking a row makes no call: the field shows the last check
             // result stored for this provider (in `ReaderUi::key_checks`,
@@ -4201,7 +4233,7 @@ impl Workspace {
         if td() {
             order.sort_by_key(|q| matches!(q, Provider::NotConnected) || q.is_dev_proxy());
         }
-        let picked = effective_provider(&prefs);
+        let picked = viewed_provider(cx, &prefs);
         let mut out: Vec<AnyElement> = Vec::new();
         for q in order {
             out.push(self.provider_row(q, &prefs, &secrets, signed_in, cx));
@@ -4234,7 +4266,7 @@ impl Workspace {
     pub(crate) fn gs_connect_detail(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let p = effective_provider(&prefs);
+        let p = viewed_provider(cx, &prefs);
         let (secrets, editing, check, looks_like, store_failed, removing, field) = {
             let ui = cx.global::<ReaderUi>();
             (
@@ -5277,7 +5309,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let prefs_now = crate::settings::prefs().reader;
-        let save: Option<(LocalKind, Option<String>)> = {
+        let save: (Option<LocalKind>, Option<String>) = {
             let ui = cx.global_mut::<ReaderUi>();
             if ui.local_probe_gen != generation {
                 return;
@@ -5292,34 +5324,38 @@ impl Workspace {
                     ui.local_probe = LocalProbe::Found;
                     ui.local_error = None;
                     // A valid typed address is never overwritten by discovery.
-                    (prefs_now.provider == Provider::OnThisComputer
-                        && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
-                        && !Provider::custom_address_in_use(&prefs_now))
-                    .then(|| {
-                        let kind = match found.kind {
-                            delu_llm::LocalServerKind::Ollama => LocalKind::Ollama,
-                            delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
-                            delu_llm::LocalServerKind::Custom => LocalKind::Custom,
-                        };
-                        let model = (!ids.is_empty()
-                            && !ids.iter().any(|id| id == &prefs_now.model))
+                    // The shown default model (the first the server lists) is
+                    // saved whenever the saved pick is missing there — what
+                    // Settings shows is then what a relaunch uses, whichever
+                    // row is active.
+                    let model = (!ids.is_empty() && !ids.iter().any(|id| id == &prefs_now.model))
                         .then(|| ids.first().cloned())
                         .flatten();
-                        (kind, model)
-                    })
+                    let kind = (prefs_now.provider == Provider::OnThisComputer
+                        && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
+                        && !Provider::custom_address_in_use(&prefs_now))
+                    .then_some(match found.kind {
+                        delu_llm::LocalServerKind::Ollama => LocalKind::Ollama,
+                        delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
+                        delu_llm::LocalServerKind::Custom => LocalKind::Custom,
+                    });
+                    (kind, model)
                 }
                 None => {
                     ui.local_probe = LocalProbe::NotFound;
                     ui.local_found = None;
-                    None
+                    (None, None)
                 }
             }
         };
-        if let Some((kind, model)) = save {
+        if save.0.is_some() || save.1.is_some() {
+            let (kind, model) = save;
             self.set_pref(
                 |p| {
-                    p.reader.local_kind = kind;
-                    p.reader.local_address.clear();
+                    if let Some(k) = kind {
+                        p.reader.local_kind = k;
+                        p.reader.local_address.clear();
+                    }
                     if let Some(m) = model {
                         p.reader.model = m;
                     }
@@ -5695,6 +5731,12 @@ impl Workspace {
         col.into_any_element()
     }
 
+    /// Looks once for a local server's models (the sync path's one look when
+    /// the choice has no model yet): the probe the Settings page would run.
+    pub(crate) fn reader_fetch_local_models(&mut self, cx: &mut Context<Self>) {
+        self.reader_fetch_models(Provider::OnThisComputer, cx);
+    }
+
     /// Fetches the provider's live model list once per session, when the picker opens
     /// (F16): one GET to the picked provider with the saved key, no note text. Failure
     /// leaves the bundled snapshot standing.
@@ -5813,7 +5855,7 @@ impl Workspace {
 
     fn model_field(&self, prefs: &ReaderPrefs, open: bool, cx: &mut Context<Self>) -> AnyElement {
         use crate::design::{MenuItem, Popover};
-        let provider = effective_provider(prefs);
+        let provider = viewed_provider(cx, prefs);
         // No provider, no model to pick: the field (and its "No models yet" face) stays hidden.
         if provider == Provider::NotConnected {
             return div().hidden().into_any_element();

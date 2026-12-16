@@ -1041,6 +1041,11 @@ impl Workspace {
         // local provider at launch has had no settings change to apply yet, and its
         // runs must record no dollars from the first read on.
         self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
+        // A local choice with no model yet (saved pick empty, no probe answer
+        // this session): look once, so the shown default is the one used.
+        if choice.model.is_empty() && choice.provider.is_local() {
+            self.reader_fetch_local_models(cx);
+        }
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
@@ -2505,6 +2510,7 @@ impl Workspace {
             self.reader_clear_stopped(cx);
         }
         let mut trouble = None;
+        let mut declined = false;
         let mut hint: Option<String> = None;
         let mut settled_calm = false;
         let mut empty_validated: Option<usize> = None;
@@ -2597,7 +2603,17 @@ impl Workspace {
                             streamed_cards,
                             &vec![(llm_error_label(&e), 1)],
                         );
-                        trouble = Some(self.reader_friendly(&e));
+                        // All kinds off refuses before anything was sent: it
+                        // is said on the line, never as a failure.
+                        if matches!(
+                            &e,
+                            super::bridge::BridgeError::Reader(delu_reader::ReaderError::NoKinds)
+                        ) {
+                            declined = true;
+                            self.reader.set_line_at(key, Some(self.reader_friendly(&e)));
+                        } else {
+                            trouble = Some(self.reader_friendly(&e));
+                        }
                     }
                 }
             } else {
@@ -2611,6 +2627,7 @@ impl Workspace {
         }
         if trouble.is_none()
             && !settled_calm
+            && !declined
             && let Some(why) = failed_call.as_deref()
         {
             trouble = Some(why.to_owned());
@@ -2637,6 +2654,8 @@ impl Workspace {
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
                 self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
             }
+            // A declined run (all kinds off) already said its reason on the line.
+            None if declined => {}
             None => self.reader.set_line_at(key, None),
         }
         // A manual failure is also a toast with one action the person can choose. Nothing retries
