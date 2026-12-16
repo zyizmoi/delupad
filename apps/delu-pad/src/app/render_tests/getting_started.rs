@@ -2104,6 +2104,7 @@ fn ai_step_paste_now(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
         "sk-sample-0000000001".to_string(),
     ));
     click(cx, "reader-paste");
+    cx.run_until_parked();
     draw(cx, ws, (1440., 900.));
 }
 
@@ -2127,9 +2128,11 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
         "sk-sample-0000000001".to_string(),
     ));
     click(cx, "reader-paste");
-    // The fake bridge goes in right after the paste click, before anything
-    // parks: any reader call the save path made would land on it (spec §5.5;
-    // the key check itself rides models_http, a failing double under test).
+    // The save settles first (activation and the consent hold happen on
+    // save, not on the click): the fake bridge then covers every later
+    // call (spec §5.5; the key check itself rides models_http, a failing
+    // double under test).
+    cx.run_until_parked();
     let (mock, http) = fake_bridge_http(&ws, cx);
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
@@ -2259,8 +2262,8 @@ fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
         "sk-sample-0000000001".to_string(),
     ));
     click(cx, "reader-paste");
-    let (mock, http) = fake_bridge_http(&ws, cx);
     cx.run_until_parked();
+    let (mock, http) = fake_bridge_http(&ws, cx);
     click(cx, "gs-next");
     draw(cx, &ws, (1360., 900.));
     assert!(
@@ -3409,9 +3412,11 @@ fn meet_delu_local_detail_open_on_arrival_scrolls_into_view(cx: &mut TestAppCont
 fn meet_delu_detail_scrolls_into_view_keyboard(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(false, false, 0);
     reset_connect_pick(&ws, cx);
     open_flow(&ws, cx, 4);
     draw(cx, &ws, (900., 700.));
+    set_fake_local(cx, &fake);
     draw(cx, &ws, (900., 700.));
     focus_primary(cx);
     // From the primary, Tab wraps: close, the sample's Fair point and
@@ -3428,10 +3433,18 @@ fn meet_delu_detail_scrolls_into_view_keyboard(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     cx.run_until_parked();
     key_up(cx, "enter");
+    let viewed = cx.update(|_, cx| {
+        crate::delu_settings::viewed_provider(cx, &crate::settings::prefs().reader)
+    });
+    assert_eq!(
+        viewed,
+        crate::delu_settings::Provider::OnThisComputer,
+        "arrows reached the local tile and Enter viewed it"
+    );
     assert_eq!(
         crate::settings::prefs().reader.provider,
-        crate::delu_settings::Provider::OnThisComputer,
-        "arrows reached the local tile and Enter picked it"
+        crate::delu_settings::Provider::NotConnected,
+        "viewing without a found server does not activate"
     );
     draw(cx, &ws, (900., 700.));
     draw(cx, &ws, (900., 700.));
@@ -3852,5 +3865,84 @@ fn step5_try_again_growth_does_not_move_rows(cx: &mut TestAppContext) {
         (f32::from(off1.y) - f32::from(off0.y)).abs() <= 0.5,
         "scroll position stayed: {off0:?} -> {off1:?}"
     );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Looking at a row opens its detail but never makes it active: with no key
+/// saved, Start writing keeps what was active before (here: no AI).
+#[gpui::test]
+fn step5_viewing_unconnected_row_keeps_previous_provider(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "OpenAI");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("reader-key").is_some(),
+        "choosing the row opened its detail"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        crate::delu_settings::Provider::NotConnected,
+        "looking did not activate OpenAI"
+    );
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.getting_started.open),
+        "Start writing closed the flow"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        crate::delu_settings::Provider::NotConnected,
+        "still without AI after Start writing"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// A local server found with a model while its row is chosen becomes the
+/// active provider with the shown model — after Start writing, and after
+/// a restart (the saved preferences reload).
+#[gpui::test]
+fn step5_local_found_with_model_becomes_active(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalProbe, Provider};
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, false, 0);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 1));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OnThisComputer,
+        "found with a model while viewed: active"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.model,
+        "fake-model-0:latest",
+        "with the shown model"
+    );
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| !w.getting_started.open),
+        "Start writing closed the flow"
+    );
+    crate::settings::load();
+    let p = crate::settings::prefs().reader;
+    assert_eq!(
+        p.provider,
+        Provider::OnThisComputer,
+        "still active after restart"
+    );
+    assert_eq!(p.model, "fake-model-0:latest", "shown model after restart");
     crate::design::motion::set_test_level(None);
 }

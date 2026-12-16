@@ -502,10 +502,18 @@ needs no key, and neither does a model running on this computer.
   choice that can run here. On desktop the rows sit in two columns,
   as on the Delu AI page, so the whole card fits an 800 px high
   window (§5.3); an opened row takes the full width below them.
-  Tapping a row selects it and opens its
+  Tapping a row views it and opens its
   connection control in place — "Continue with ChatGPT", or the
   key field with Paste — reusing the Settings controls, not
-  copies. No model picker, cadence or caps here, and no Test key
+  copies. Viewing never changes the active provider: only a
+  connected row (key saved, signed in, or a local server found
+  with a model) becomes active when chosen, and a local server
+  found with a model while its row is viewed becomes active
+  with the shown model at once. The thick frame and filled
+  tile mark the viewed row on both pages (DESIGN.md
+  "Selected"); the active provider is known by its state word
+  (Connected, Found). No model picker, cadence or caps here, and
+  no Test key
   button: saving a key runs the shared automatic check in place
   (Settings › Delu AI, same path), so there is nothing left for a
   button to do. Row state text follows the Settings rule: a state
@@ -837,6 +845,12 @@ tour; the consent and selection-bar suites must stay green untouched.
     `step5_try_again_growth_does_not_move_rows` — the guidance
     swapping for the model choice below the tile moves neither
     the rows above nor the scroll position.
+    `step5_viewing_unconnected_row_keeps_previous_provider`
+    and `step5_local_found_with_model_becomes_active` —
+    viewing a row without a key never activates it (Start
+    writing keeps the previous provider), while a local server
+    found with a model under the viewed row becomes active with
+    the shown model, at Start writing and after a restart.
 26. `first_run_local_probe_finds_fake_ollama`,
     `first_run_local_probe_found_many_shows_model_choice`,
     `first_run_local_probe_down_ends_not_found`,

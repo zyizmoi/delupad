@@ -1447,7 +1447,9 @@ pub(crate) fn begin_local_probe_if_due(cx: &mut App) -> Option<u64> {
         return None;
     }
     let prefs = crate::settings::prefs().reader;
-    let p = effective_provider(&prefs);
+    // The search belongs to the viewed row: looking at On this computer
+    // (in Settings or the tour) asks, whether or not it is the active one.
+    let p = viewed_provider(cx, &prefs);
     if p != Provider::OnThisComputer || p.saved_custom_refused(&prefs) {
         return None;
     }
@@ -4424,8 +4426,7 @@ impl Workspace {
             picked == Provider::OnThisComputer
                 && ((ui.local_found.is_some()
                     && ui.local_found.as_ref().map_or(0, |f| f.models.len()) == 1)
-                    || (ui.local_found.is_none()
-                        && ui.local_probe == LocalProbe::Probing))
+                    || (ui.local_found.is_none() && ui.local_probe == LocalProbe::Probing))
         };
         let reserve_h = if td() { 91. } else { 77. };
         let mut out: Vec<AnyElement> = Vec::new();
@@ -4497,14 +4498,14 @@ impl Workspace {
         if !ui.editing {
             return false;
         }
-        let p = effective_provider(&crate::settings::prefs().reader);
+        let p = viewed_provider(cx, &crate::settings::prefs().reader);
         if !matches!(p.caps().auth, Auth::ApiKey) {
             return false;
         }
         !ui.field.read(cx).text.trim().is_empty()
     }
 
-    /// Getting started's connection control for the effective provider: the Settings
+    /// Getting started's connection control for the viewed provider: the Settings
     /// `key_field` with no model field and no Test key (`bare`). Saving goes through
     /// the same paths and stores; the consent sheet never opens over the flow
     /// (`delu_consent::key_saved` stands down while it is up).
@@ -5243,6 +5244,9 @@ impl Workspace {
                                     |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&t))),
                                     cx,
                                 );
+                                // A saved key is a connected provider: it
+                                // becomes active (in Settings and the tour).
+                                w.set_pref(|prefs| prefs.reader.pick_provider(p), cx);
                                 crate::delu_consent::key_saved(w, cx);
                                 w.reader_apply_prefs(cx);
                                 {
@@ -5564,6 +5568,9 @@ impl Workspace {
     /// Begins and spawns discovery in one step (button, picker, and Getting
     /// started paths: the flow's AI screen calls this when it enters).
     pub(crate) fn reader_probe_local_now(&mut self, cx: &mut Context<Self>) {
+        if !cx.has_global::<ReaderUi>() {
+            return;
+        }
         if cx.global::<ReaderUi>().local_probe == LocalProbe::Probing {
             return;
         }
@@ -5582,7 +5589,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let prefs_now = crate::settings::prefs().reader;
-        let save: (Option<LocalKind>, Option<String>) = {
+        let save: (Option<LocalKind>, Option<String>, bool) = {
             let ui = cx.global_mut::<ReaderUi>();
             if ui.local_probe_gen != generation {
                 return;
@@ -5604,7 +5611,14 @@ impl Workspace {
                     let model = (!ids.is_empty() && !ids.iter().any(|id| id == &prefs_now.model))
                         .then(|| ids.first().cloned())
                         .flatten();
-                    let kind = (prefs_now.provider == Provider::OnThisComputer
+                    // Found with a model while its row is the one being
+                    // looked at: connected, so it becomes active with the
+                    // shown model (whichever surface is showing it).
+                    let activate = ui.viewed == Some(Provider::OnThisComputer)
+                        && !ids.is_empty()
+                        && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
+                        && !Provider::custom_address_in_use(&prefs_now);
+                    let kind = ((prefs_now.provider == Provider::OnThisComputer || activate)
                         && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
                         && !Provider::custom_address_in_use(&prefs_now))
                     .then_some(match found.kind {
@@ -5612,19 +5626,22 @@ impl Workspace {
                         delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
                         delu_llm::LocalServerKind::Custom => LocalKind::Custom,
                     });
-                    (kind, model)
+                    (kind, model, activate)
                 }
                 None => {
                     ui.local_probe = LocalProbe::NotFound;
                     ui.local_found = None;
-                    (None, None)
+                    (None, None, false)
                 }
             }
         };
-        if save.0.is_some() || save.1.is_some() {
-            let (kind, model) = save;
+        if save.0.is_some() || save.1.is_some() || save.2 {
+            let (kind, model, activate) = save;
             self.set_pref(
                 |p| {
+                    if activate {
+                        p.reader.pick_provider(Provider::OnThisComputer);
+                    }
                     if let Some(k) = kind {
                         p.reader.local_kind = k;
                         p.reader.local_address.clear();

@@ -2039,7 +2039,8 @@ impl Workspace {
         // shift by the same delta this frame applies).
         let on_delu = SCREENS[self.getting_started.step].id == ScreenId::Delu;
         let detail_present = on_delu && self.getting_started.detail_bounds.get().is_some();
-        let picked_now = crate::delu_settings::effective_provider(&crate::settings::prefs().reader);
+        let picked_now =
+            crate::delu_settings::viewed_provider(cx, &crate::settings::prefs().reader);
         let vp_key = (
             picked_now,
             f32::from(vp.size.width).to_bits(),
