@@ -653,6 +653,13 @@ impl Decisions {
         self.by_edge.values()
     }
 
+    /// Every folded record, one per edge and idea pair (the note-level record of an edge
+    /// included). Unlike [`Decisions::iter`], nothing is projected away: this is what
+    /// reading the log back as finds needs.
+    pub fn records(&self) -> impl Iterator<Item = &Decision> {
+        self.by_key.values()
+    }
+
     /// The events about an edge, oldest first, up to and including Unix ms `as_of` (or all).
     pub fn history<'a>(
         &'a self,
