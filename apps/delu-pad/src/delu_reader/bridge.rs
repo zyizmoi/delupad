@@ -1480,12 +1480,16 @@ impl Bridge {
     /// The half-typed replies of the note filed under `note`, by card id:
     /// `.delu/drafts/<note id>.json`, beside its comments and never in the
     /// note. The person's words, so they stay until sent, emptied, or the card
-    /// or the note is gone for good.
-    pub(crate) fn reply_drafts(&self, note: &str) -> BTreeMap<String, String> {
-        drafts_file(note)
-            .and_then(|f| self.vault.read_current(&f))
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+    /// or the note is gone for good. `None` when the file is there and cannot
+    /// be read, which is not the same as no drafts.
+    pub(crate) fn reply_drafts(&self, note: &str) -> Option<BTreeMap<String, String>> {
+        let Some(file) = drafts_file(note) else {
+            return Some(BTreeMap::new());
+        };
+        match self.vault.read_current(&file) {
+            Some(b) => serde_json::from_slice(&b).ok(),
+            None => self.vault.is_absent(&file).then(BTreeMap::new),
+        }
     }
 
     /// Keeps `drafts` as that note's half-typed replies; an empty map removes

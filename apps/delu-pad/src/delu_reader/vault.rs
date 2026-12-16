@@ -419,6 +419,19 @@ impl SidecarVault {
         }
     }
 
+    /// True when there is no file at `path`: one that is there and cannot be
+    /// read is not absent.
+    pub(crate) fn is_absent(&self, path: &VaultPath) -> bool {
+        match self.disk_path(path) {
+            Some(disk) => delu_doc::vfs::metadata(disk)
+                .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+            None => matches!(
+                crate::delu_reader::bridge::drive(self.mem.read(path)),
+                Some(Err(PortError::NotFound(_)))
+            ),
+        }
+    }
+
     /// Removes `path` from disk and memory, whether or not this vault had
     /// loaded it.
     pub(crate) fn drop_file(&self, path: &VaultPath) -> Result<(), PortError> {

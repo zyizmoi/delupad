@@ -322,6 +322,17 @@ impl TextField {
         self.history = History::default();
     }
 
+    /// The same field's words as another window saved them: the caret and selection stay where
+    /// the words before them are unchanged, and a caret at the end stays at the end.
+    pub(crate) fn take_text(&mut self, s: &str, cx: &mut Context<Self>) {
+        let (sel, reversed) = (self.sel.clone(), self.reversed);
+        let keep = sel.start < self.text.len() && s.starts_with(&self.text[..sel.end]);
+        self.set_text(s, cx);
+        if keep {
+            (self.sel, self.reversed) = (sel, reversed);
+        }
+    }
+
     fn snapshot(&self) -> Snapshot {
         Snapshot {
             text: self.text.clone(),

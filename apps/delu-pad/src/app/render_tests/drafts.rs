@@ -414,3 +414,235 @@ fn a_dismissed_cards_draft_waits_for_the_undo(cx: &mut TestAppContext) {
     let (_ws, _cx) = restart(ws, cx, &dir);
     assert_eq!(on_disk(&dir), "", "gone with the card");
 }
+
+/// A second window on the same library and the same note.
+fn second(cx: &mut VisualTestContext) -> (Entity<Workspace>, VisualTestContext) {
+    let mut app = cx.cx.clone();
+    let (ws, cx) = app.add_window_view(Workspace::new);
+    let mut cx = cx.clone();
+    front(&mut cx);
+    ws.update(&mut cx, |w, _| w.reader.window_active = true);
+    open(&ws, &mut cx, "Parking.md");
+    draw(&mut cx, &ws, DESKTOP);
+    (ws, cx)
+}
+
+/// The person turns to this window.
+fn front(cx: &mut VisualTestContext) {
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+}
+
+/// A click elsewhere: the reply field closes.
+fn close_field(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_select(None, window, cx)));
+    cx.run_until_parked();
+}
+
+fn draft(ws: &Entity<Workspace>, cx: &mut VisualTestContext, card: &str) -> Option<String> {
+    ws.read_with(cx, |w, _| w.reader.reply_drafts.get(card).cloned())
+}
+
+/// The one draft file's words, `""` with none.
+fn saved(dir: &Path) -> String {
+    let text = on_disk(dir);
+    serde_json::from_str::<std::collections::BTreeMap<String, String>>(&text)
+        .ok()
+        .and_then(|m| m.into_values().next())
+        .unwrap_or(text)
+}
+
+/// Window A types "abc" and leaves the field open; window B opens the same card and types " def".
+macro_rules! two_windows {
+    ($cx:ident => $a:ident, $ax:ident, $b:ident, $bx:ident, $card:ident, $dir:ident) => {
+        let Setup {
+            ws: $a,
+            cx: $ax,
+            card: $card,
+            dir: $dir,
+            ..
+        } = setup($cx);
+        front($ax);
+        type_reply(&$a, $ax, &$card, "abc");
+        pause($ax);
+        assert_eq!(saved(&$dir), "abc", "setup");
+        #[allow(unused_mut, reason = "not every test closes it")]
+        let ($b, mut $bx) = second($ax);
+        type_reply(&$b, &mut $bx, &$card, " def");
+        pause(&mut $bx);
+        assert_eq!(saved(&$dir), "abc def", "setup");
+    };
+}
+
+/// The review's steps: A, untouched since, never writes its old field over B's newer words.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_window_that_typed_nothing_takes_the_other_windows_words(cx: &mut TestAppContext) {
+    two_windows!(cx => a, ax, b, bx, card, dir);
+    close_field(&b, &mut bx);
+    front(ax);
+    assert_eq!(field(&a, ax), "abc def", "into the open field too");
+    front(&mut bx);
+    pause(&mut bx);
+    assert_eq!(saved(&dir), "abc def");
+    assert_eq!(draft(&b, &mut bx, &card).as_deref(), Some("abc def"));
+}
+
+/// The look keeps the caret where the words before it are the same.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn words_taken_from_another_window_leave_the_caret_in_place(cx: &mut TestAppContext) {
+    let Setup {
+        ws: a,
+        cx: ax,
+        card,
+        dir,
+        ..
+    } = setup(cx);
+    front(ax);
+    type_reply(&a, ax, &card, "abc");
+    ax.simulate_keystrokes("left");
+    pause(ax);
+    let (b, mut bx) = second(ax);
+    type_reply(&b, &mut bx, &card, " def");
+    pause(&mut bx);
+    front(ax);
+    ax.simulate_input("X");
+    pause(ax);
+    assert_eq!(field(&a, ax), "abXc def");
+    assert_eq!(saved(&dir), "abXc def");
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_reply_sent_in_another_window_does_not_come_back(cx: &mut TestAppContext) {
+    two_windows!(cx => a, ax, b, bx, card, dir);
+    super::ai::fake_bridge(&b, &mut bx);
+    b.update(&mut bx, |w, cx| {
+        w.reader.window_active = true;
+        w.reader_submit_reply(cx)
+    });
+    bx.run_until_parked();
+    confirm(&b, &mut bx);
+    assert_eq!(stored(&b, &mut bx, &card), ["abc def"], "setup: sent");
+    assert_eq!(saved(&dir), "", "setup");
+    front(ax);
+    assert_eq!(field(&a, ax), "", "the old field clears");
+    a.update(ax, |w, cx| assert!(w.flush(cx)));
+    open(&a, ax, "Other.md");
+    assert_eq!(saved(&dir), "");
+    assert_eq!(draft(&a, ax, &card), None);
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_reply_thrown_away_in_another_window_does_not_come_back(cx: &mut TestAppContext) {
+    two_windows!(cx => a, ax, b, bx, card, dir);
+    bx.simulate_keystrokes("escape");
+    bx.run_until_parked();
+    assert_eq!(saved(&dir), "", "setup: thrown away");
+    front(ax);
+    assert_eq!(field(&a, ax), "", "the old field clears");
+    a.update(ax, |w, cx| assert!(w.flush(cx)));
+    open(&a, ax, "Other.md");
+    assert_eq!(saved(&dir), "");
+    assert_eq!(draft(&a, ax, &card), None);
+}
+
+/// Both hold new words (A's typed without a look at the file): the saved ones, then this window's.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn new_words_in_both_windows_are_both_kept(cx: &mut TestAppContext) {
+    two_windows!(cx => a, ax, b, bx, card, dir);
+    ax.simulate_input(" xyz");
+    pause(ax);
+    assert_eq!(saved(&dir), "abc def abc xyz");
+    assert_eq!(field(&a, ax), "abc def abc xyz", "shown, not only filed");
+    pause(ax);
+    a.update(ax, |w, cx| assert!(w.flush(cx)));
+    assert_eq!(saved(&dir), "abc def abc xyz", "joined once");
+    front(ax);
+    front(&mut bx);
+    assert_eq!(field(&b, &mut bx), "abc def abc xyz");
+}
+
+/// A closes without having been looked at since B typed; then B does, with A left behind.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_closed_window_writes_no_old_words(cx: &mut TestAppContext) {
+    two_windows!(cx => a, ax, b, bx, card, dir);
+    assert!(ax.simulate_close(), "saved, so it may close");
+    ax.update(|window, _| window.remove_window());
+    drop(a);
+    ax.run_until_parked();
+    assert_eq!(saved(&dir), "abc def");
+    open(&b, &mut bx, "Other.md");
+    open(&b, &mut bx, "Parking.md");
+    assert_eq!(draft(&b, &mut bx, &card).as_deref(), Some("abc def"));
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_newer_words_come_back_after_a_restart(cx: &mut TestAppContext) {
+    two_windows!(cx => a, ax, b, bx, card, dir);
+    // quit: every window saves, the one not looked at last
+    b.update(&mut bx, |w, cx| w.reader_keep_replies(cx));
+    a.update(ax, |w, cx| w.reader_keep_replies(cx));
+    bx.update(|window, _| window.remove_window());
+    drop(b);
+    let (ws, cx) = restart(a, ax, &dir);
+    assert_eq!(saved(&dir), "abc def");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_begin_reply(&card, window, cx)));
+    assert_eq!(field(&ws, cx), "abc def");
+}
+
+/// The sheet holds A's reply while B types on: what is sent goes, the newer words stay a draft.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn words_typed_elsewhere_under_the_sheet_stay(cx: &mut TestAppContext) {
+    let Setup {
+        ws: a,
+        cx: ax,
+        card,
+        dir,
+        ..
+    } = setup(cx);
+    front(ax);
+    type_reply(&a, ax, &card, WORDS);
+    send_into_sheet(&a, ax);
+    let (b, mut bx) = second(ax);
+    type_reply(&b, &mut bx, &card, " and bikes");
+    pause(&mut bx);
+    front(ax);
+    close_field(&a, ax);
+    confirm(&a, ax);
+    assert_eq!(stored(&a, ax, &card), [WORDS], "setup: sent");
+    assert_eq!(saved(&dir), format!("{WORDS} and bikes"));
+}
+
+/// A drafts file that cannot be read is not a thrown-away reply.
+#[cfg(unix)]
+#[gpui::test]
+fn an_unreadable_drafts_file_empties_no_field(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Setup {
+        ws, cx, card, dir, ..
+    } = setup(cx);
+    type_reply(&ws, cx, &card, WORDS);
+    pause(cx);
+    let file = std::fs::read_dir(dir.join(".delu/drafts"))
+        .expect("the drafts")
+        .flatten()
+        .map(|e| e.path())
+        .next()
+        .expect("one file");
+    let mode =
+        |m: u32| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).expect("mode");
+    mode(0o000);
+    ws.update(cx, |w, cx| w.reader_keep_replies(cx));
+    let (text, kept) = (field(&ws, cx), draft(&ws, cx, &card));
+    mode(0o600);
+    assert_eq!(text, WORDS);
+    assert_eq!(kept.as_deref(), Some(WORDS));
+    assert_eq!(saved(&dir), WORDS);
+}
