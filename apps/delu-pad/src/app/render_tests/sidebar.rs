@@ -4,9 +4,9 @@
 
 use super::settings::draw_until_view;
 use super::{
-    assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready, open_files,
-    open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text, phone_touch,
-    select_text, sidebar_frames_keep_their_edge, text_blocks,
+    PermGuard, assert_inside, crumb_frames_keep_clear_of_the_status, draw, draw_graph_until_ready,
+    open_files, open_in_subfolder, open_in_subfolder_titled, open_with_note, open_with_text,
+    phone_touch, select_text, sidebar_frames_keep_their_edge, text_blocks,
 };
 use crate::app::View;
 use crate::delu_graph::ui::Mode;
@@ -34,11 +34,9 @@ fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
             .join("C")
     });
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
-            .expect("C goes read-only");
-    }
+    let mut guard = PermGuard::new();
+    #[cfg(unix)]
+    guard.freeze(&dir, 0o555);
     ws.update(cx, |w, cx| {
         w.move_docs(std::slice::from_ref(&id), Some(folder), cx)
     });
@@ -53,10 +51,7 @@ fn a_failed_move_shows_one_plain_message(cx: &mut TestAppContext) {
         }
     }
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
-    }
+    guard.thaw();
     // The label is the folder row's title (a store-made folder's id here; a
     // folder from disk carries its name, as in the real app's toast).
     assert_eq!(

@@ -94,9 +94,79 @@ fn track_test_dir(dir: &std::path::Path) {
         p.push(dir.to_path_buf());
         while p.len() > 8 {
             let old = p.remove(0);
+            // A folder a test froze and a panic left frozen cannot be
+            // removed (its dirs refuse the unlink); the error was swallowed
+            // and the path dropped from this list, so it stayed in the
+            // shared temp dir forever and once blocked deleting a whole
+            // worktree. Make it writable first (PermGuard below keeps new
+            // freezes from needing this).
+            make_removable(&old);
             let _ = std::fs::remove_dir_all(old);
         }
     });
+}
+
+/// Owner-writable again, recursively, so `remove_dir_all` can take the tree.
+fn make_removable(dir: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let Ok(meta) = std::fs::metadata(dir) else {
+            return;
+        };
+        let add = if meta.is_dir() { 0o700 } else { 0o200 };
+        let _ = std::fs::set_permissions(
+            dir,
+            std::fs::Permissions::from_mode(meta.permissions().mode() | add),
+        );
+        if meta.is_dir()
+            && let Ok(entries) = std::fs::read_dir(dir)
+        {
+            for entry in entries.flatten() {
+                make_removable(&entry.path());
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// Permissions remembered and put back on drop, panic included. Declare it
+/// before freezing (and before anything that might panic), so the restore
+/// runs when the test ends or unwinds, ahead of the temporary library's
+/// removal above: a frozen folder left behind blocks deleting its tree.
+pub(crate) struct PermGuard {
+    saved: Vec<(std::path::PathBuf, std::fs::Permissions)>,
+}
+
+impl PermGuard {
+    pub(crate) fn new() -> Self {
+        Self { saved: Vec::new() }
+    }
+
+    /// Remember `path`'s permissions, then set `mode` (unix).
+    #[cfg(unix)]
+    pub(crate) fn freeze(&mut self, path: &std::path::Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = std::fs::metadata(path) {
+            self.saved.push((path.to_path_buf(), meta.permissions()));
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+            .expect("the freeze lands");
+    }
+
+    /// Put everything back now (a mid-test thaw); drop then has nothing left.
+    pub(crate) fn thaw(&mut self) {
+        for (path, perms) in self.saved.drain(..).rev() {
+            let _ = std::fs::set_permissions(&path, perms);
+        }
+    }
+}
+
+impl Drop for PermGuard {
+    fn drop(&mut self) {
+        self.thaw();
+    }
 }
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
