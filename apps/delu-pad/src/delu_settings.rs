@@ -1735,7 +1735,6 @@ pub(crate) fn seed_test_key_check(cx: &mut App, p: Provider, check: KeyCheck) {
             ui.switch_gen += 1;
             ui.switch_undo = Some(SwitchUndo {
                 generation: ui.switch_gen,
-                provider: p,
                 prev_provider: prefs.provider,
                 prev_model: prefs.model.clone(),
                 prev_picks: prefs.model_picks.clone(),
@@ -2994,8 +2993,6 @@ fn notify_press_dropped(dropped: PressRecheck, cx: &mut Context<Workspace>) {
 #[derive(Clone)]
 pub(crate) struct SwitchUndo {
     generation: u64,
-    /// The provider the switch moved to.
-    provider: Provider,
     prev_provider: Provider,
     prev_model: String,
     prev_picks: Vec<(String, String)>,
@@ -3064,9 +3061,9 @@ pub(crate) struct ReaderUi {
     /// Why the last custom address was refused, in plain words.
     local_error: Option<String>,
     /// The key's Remove confirmation is open.
-    removing: bool,
+    pub(crate) removing: bool,
     /// The signed-in ChatGPT account (desktop), read from the secret store.
-    account: Option<String>,
+    pub(crate) account: Option<String>,
     /// A sign-in is waiting for the browser.
     waiting: bool,
     /// Why the last sign-in failed.
@@ -3502,6 +3499,8 @@ impl Workspace {
         // in-flight answer match the next check's generation (review H1).
         *ui.check_gens.entry(Provider::ChatGpt).or_insert(0) += 1;
         ui.pending_activate.remove(&Provider::ChatGpt);
+        // Any sign-out ends the Undo offer (review round 2).
+        self.end_switch_offer(cx);
         // Signing out of the provider in use leaves nothing in use.
         if crate::settings::prefs().reader.provider == Provider::ChatGpt {
             self.set_pref(|p| p.reader.pick_provider(Provider::NotConnected), cx);
@@ -5015,7 +5014,9 @@ impl Workspace {
                             .cursor_pointer()
                             .child("Forget consent")
                             .on_click(cx.listener(move |w, _, _, cx| {
-                                w.set_pref(|prefs| prefs.reader.forget(), cx)
+                                w.set_pref(|prefs| prefs.reader.forget(), cx);
+                                // Forgetting consent ends any Undo offer.
+                                w.end_switch_offer(cx);
                             }))
                     })),
             );
@@ -6598,7 +6599,6 @@ impl Workspace {
                 .switch_undo
                 .replace(SwitchUndo {
                     generation,
-                    provider: p,
                     prev_provider: prev,
                     prev_model: prefs_now.model.clone(),
                     prev_picks: prefs_now.model_picks.clone(),
@@ -6630,6 +6630,28 @@ impl Workspace {
         self.show_toast_with(toast, cx);
     }
 
+    /// Ends the switch Undo offer at once: snapshot dropped, its toast
+    /// dismissed where it stands. Called by every key removal,
+    /// replacement, sign-out and consent change, for any provider
+    /// (review round 2): the offer was made against that state and
+    /// must not outlive it. A cleared yes is never restored by
+    /// anything but the person saying yes again.
+    pub(crate) fn end_switch_offer(&mut self, cx: &mut Context<Self>) {
+        // Consent can be answered before the settings page ever ensured
+        // ReaderUi (the Getting started flow): no global, no offer.
+        if !cx.has_global::<ReaderUi>() {
+            return;
+        }
+        let title = cx
+            .global_mut::<ReaderUi>()
+            .switch_undo
+            .take()
+            .map(|s| s.toast_title);
+        if let Some(t) = title {
+            crate::design::toast::dismiss_where(self.window, |_, title| title == &*t, cx);
+        }
+    }
+
     /// Undo a switch (the toast's action): restores exactly what the
     /// switch changed (provider, model picks, consent answers, pending
     /// marks), generation-checked so a newer switch replaces the offer.
@@ -6644,6 +6666,26 @@ impl Workspace {
             }
         };
         let Some(snap) = snap else { return };
+        // Second guard (review round 2): the way back must still be
+        // there at the press: the provider it returns to still has its
+        // key or sign-in, and consent stands exactly as the snapshot
+        // recorded it. Otherwise nothing happens and nothing is
+        // switched on; a cleared yes is never restored here.
+        {
+            let prefs_now = crate::settings::prefs().reader;
+            let secrets = cx.global::<ReaderUi>().secrets.clone();
+            let still_has = match snap.prev_provider {
+                Provider::ChatGpt => cx.global::<ReaderUi>().account.is_some(),
+                p if p.is_local() => true,
+                p => has_key(&secrets, p),
+            };
+            let consent_same = prefs_now.consent_once == snap.prev_consent_once
+                && prefs_now.consent_declined == snap.prev_consent_declined
+                && prefs_now.consent_version == snap.prev_consent_version;
+            if !still_has || !consent_same {
+                return;
+            }
+        }
         self.set_pref(
             |prefs| {
                 prefs.reader.provider = snap.prev_provider;
@@ -6685,7 +6727,7 @@ impl Workspace {
             },
             cx,
         );
-        let toast_title = {
+        {
             let ui = cx.global_mut::<ReaderUi>();
             ui.removing = false;
             ui.store_failed = false;
@@ -6694,15 +6736,9 @@ impl Workspace {
             // Never reset the generation (review H1).
             *ui.check_gens.entry(p).or_insert(0) += 1;
             ui.wrong_service.remove(&p);
-            if ui.switch_undo.as_ref().is_some_and(|s| s.provider == p) {
-                ui.switch_undo.take().map(|s| s.toast_title)
-            } else {
-                None
-            }
-        };
-        if let Some(t) = toast_title {
-            crate::design::toast::dismiss_where(self.window, |_, title| title == &*t, cx);
         }
+        // Any key removal, for any provider, ends the Undo offer.
+        self.end_switch_offer(cx);
         self.reader_apply_prefs(cx);
         cx.notify();
     }
@@ -6723,6 +6759,8 @@ impl Workspace {
             cx.notify();
             return;
         }
+        // Any key replacement ends the Undo offer (review round 2).
+        self.end_switch_offer(cx);
         clear_opencode_unavailable(self, cx);
         self.set_pref(
             |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(text))),
