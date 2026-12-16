@@ -202,6 +202,82 @@ impl Card {
     pub fn marks_there(&self) -> Vec<RelationKey> {
         marks_in(&self.sources, &self.other)
     }
+
+    /// The menu this card offers (§5.1). A pick that this card does not offer has no row, and
+    /// a row disabled by a mark in the other note cannot be chosen: the only way to carry a
+    /// pick out is a [`Chosen`] from here.
+    #[must_use]
+    pub fn picks(&self) -> Picks {
+        let here = self.marks_here();
+        let there = self.marks_there();
+        let enabled = there.is_empty() || !here.is_empty();
+        let open_other = matches!(self.change, ChangeHere::OnlyInOtherNote(_));
+        let shown_find = self
+            .find()
+            .and_then(|f| f.relation().frontmatter_key())
+            .and_then(RelationKey::parse);
+        let has_find = self
+            .sources
+            .iter()
+            .any(|s| matches!(s, CardSource::Found(_)));
+        let mut rows: Vec<PickRow> = Vec::new();
+        let mut push = |pick: Pick, ticked: bool| {
+            if !rows.iter().any(|r: &PickRow| r.pick == pick) {
+                rows.push(PickRow {
+                    pick,
+                    ticked,
+                    enabled,
+                });
+            }
+        };
+        if let Some(f) = self.find() {
+            match f.relation() {
+                EdgeType::Supports => push(Pick::Agrees, true),
+                EdgeType::PullsAgainst => push(Pick::Disagrees, true),
+                EdgeType::ExpandsOn | EdgeType::SameQuestion => push(Pick::KeepFind, true),
+                _ => {}
+            }
+        }
+        let ticked = |key: RelationKey| {
+            if !here.is_empty() {
+                here.contains(&key)
+            } else if !there.is_empty() {
+                there.contains(&key)
+            } else {
+                shown_find == Some(key)
+            }
+        };
+        push(Pick::Agrees, ticked(RelationKey::Supports));
+        push(Pick::Disagrees, ticked(RelationKey::PullsAgainst));
+        let linked = self
+            .sources
+            .iter()
+            .any(|s| matches!(s, CardSource::Link { .. }));
+        if !here.is_empty() || !there.is_empty() || (has_find && (linked || similar)) {
+            push(
+                if linked {
+                    Pick::JustLinked
+                } else {
+                    Pick::JustSimilarTopic
+                },
+                false,
+            );
+        }
+        if has_find && here.is_empty() && there.is_empty() {
+            push(Pick::NotRelated, false);
+        }
+        Picks {
+            rows,
+            open_other,
+            context: PickContext {
+                open: self.open.clone(),
+                other: self.other.clone(),
+                marks_here: here,
+                shown_find,
+                has_find,
+            },
+        }
+    }
 }
 
 fn marks_in(sources: &[CardSource], note: &NoteKey) -> Vec<RelationKey> {
@@ -847,10 +923,6 @@ pub enum LogPick {
 pub enum NothingWhy {
     /// The note already holds that mark.
     AlreadyMarked(RelationKey),
-    /// There is no mark in this note to take back.
-    NoMarkToTakeBack,
-    /// There is no find on this card.
-    NoFind,
 }
 
 /// What one pick means, as a value the app carries out.
@@ -859,12 +931,18 @@ pub enum NothingWhy {
 pub enum PickEffect {
     /// Edit the open note's frontmatter.
     Note(NoteChange),
+    /// Edit the note, and settle the find it stood on with one logged event, so the pair
+    /// does not come back unless a passage changes.
+    NoteAndSettle {
+        /// The note edit.
+        change: NoteChange,
+        /// The event to log.
+        log: LogPick,
+    },
     /// Write one event to `.delu/` instead of touching a note.
     Log(LogPick),
     /// Nothing changes, and why.
     Nothing(NothingWhy),
-    /// The mark is in the other note; it can only be changed there.
-    Elsewhere(NoteKey),
 }
 
 /// What the one Undo after a pick restores.
@@ -873,6 +951,8 @@ pub enum PickEffect {
 pub enum Undo {
     /// The inverse note edit.
     Note(NoteChange),
+    /// The inverse note edit, and the settled find comes back.
+    NoteAndRestore(NoteChange),
     /// The app appends the inverse event: the relation comes back.
     RestoreRelation,
 }
@@ -883,64 +963,150 @@ impl PickEffect {
     pub fn undo(&self) -> Option<Undo> {
         match self {
             Self::Note(change) => Some(Undo::Note(change.undo())),
+            Self::NoteAndSettle { change, .. } => Some(Undo::NoteAndRestore(change.undo())),
             Self::Log(_) => Some(Undo::RestoreRelation),
-            Self::Nothing(_) | Self::Elsewhere(_) => None,
+            Self::Nothing(_) => None,
         }
     }
 }
 
-/// What one pick in the menu of `card` means: which key of which note is written or
-/// removed, which event is logged, or why nothing happens (§5.1).
+/// One row of a card's menu (§5.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct PickRow {
+    pick: Pick,
+    ticked: bool,
+    enabled: bool,
+}
+
+impl PickRow {
+    /// The pick this row is.
+    #[must_use]
+    pub fn pick(self) -> Pick {
+        self.pick
+    }
+
+    /// True when the row shows the current word.
+    #[must_use]
+    pub fn is_ticked(self) -> bool {
+        self.ticked
+    }
+
+    /// False when the mark is in the other note: the row is shown but cannot be pressed.
+    #[must_use]
+    pub fn is_enabled(self) -> bool {
+        self.enabled
+    }
+}
+
+/// A pick chosen from a card's own menu. Made only by [`Picks::choose`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chosen {
+    pick: Pick,
+    effect: PickEffect,
+}
+
+impl Chosen {
+    /// The row the person pressed.
+    #[must_use]
+    pub fn pick(&self) -> Pick {
+        self.pick
+    }
+}
+
+/// The menu of one card (§5.1), made by [`Card::picks`]. A row is either pressable here or
+/// shown disabled because the mark is in the other note; there is no other pick to ask for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picks {
+    rows: Vec<PickRow>,
+    open_other: bool,
+    context: PickContext,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PickContext {
+    open: NoteKey,
+    other: NoteKey,
+    marks_here: Vec<RelationKey>,
+    shown_find: Option<RelationKey>,
+    has_find: bool,
+}
+
+impl Picks {
+    /// The rows, in menu order.
+    #[must_use]
+    pub fn rows(&self) -> &[PickRow] {
+        &self.rows
+    }
+
+    /// True when the mark is in the other note: the menu offers Open that note.
+    #[must_use]
+    pub fn open_other(&self) -> bool {
+        self.open_other
+    }
+
+    /// The row as a chosen pick, or `None` when this card does not offer it or it is disabled.
+    #[must_use]
+    pub fn choose(&self, pick: Pick) -> Option<Chosen> {
+        let row = self.rows.iter().find(|r| r.pick == pick)?;
+        if !row.enabled {
+            return None;
+        }
+        let c = &self.context;
+        let effect = match pick {
+            Pick::Agrees => mark(&c.open, &c.other, &c.marks_here, RelationKey::Supports),
+            Pick::Disagrees => mark(&c.open, &c.other, &c.marks_here, RelationKey::PullsAgainst),
+            // The row exists only when the shown find has a key Delu can write.
+            Pick::KeepFind => mark(&c.open, &c.other, &c.marks_here, c.shown_find?),
+            Pick::JustSimilarTopic | Pick::JustLinked => {
+                let neutral = if pick == Pick::JustLinked {
+                    LogPick::JustLinked
+                } else {
+                    LogPick::JustSimilarTopic
+                };
+                if c.marks_here.is_empty() {
+                    PickEffect::Log(neutral)
+                } else {
+                    let change = take_back(&c.open, &c.other, &c.marks_here);
+                    if c.has_find {
+                        PickEffect::NoteAndSettle {
+                            change,
+                            log: neutral,
+                        }
+                    } else {
+                        PickEffect::Note(change)
+                    }
+                }
+            }
+            Pick::NotRelated => PickEffect::Log(LogPick::NotRelated),
+        };
+        Some(Chosen { pick, effect })
+    }
+}
+
+/// What the chosen pick means: which key of which note is written or removed, which event is
+/// logged, or why nothing changes (§5.1).
 #[must_use]
-pub fn pick_effect(card: &Card, pick: Pick) -> PickEffect {
-    let here = card.marks_here();
-    let there = card.marks_there();
-    if let ChangeHere::OnlyInOtherNote(other) = &card.change {
-        return PickEffect::Elsewhere(other.clone());
-    }
-    let other = card.other.clone();
-    match pick {
-        Pick::Agrees => mark(card, &here, RelationKey::Supports),
-        Pick::Disagrees => mark(card, &here, RelationKey::PullsAgainst),
-        Pick::KeepFind => match card.find() {
-            Some(f) => match f.relation().frontmatter_key().and_then(RelationKey::parse) {
-                Some(key) => mark(card, &here, key),
-                None => PickEffect::Nothing(NothingWhy::NoFind),
-            },
-            None => PickEffect::Nothing(NothingWhy::NoFind),
-        },
-        Pick::JustSimilarTopic | Pick::JustLinked => {
-            if here.is_empty() && there.is_empty() {
-                return PickEffect::Nothing(NothingWhy::NoMarkToTakeBack);
-            }
-            if here.is_empty() {
-                return PickEffect::Elsewhere(other);
-            }
-            let ops: Vec<NoteOp> = RelationKey::ALL
-                .into_iter()
-                .filter(|k| here.contains(k))
-                .map(|key| NoteOp::Remove {
-                    key,
-                    target: other.clone(),
-                })
-                .collect();
-            NoteChange::new(card.open.clone(), ops).map_or(
-                PickEffect::Nothing(NothingWhy::NoMarkToTakeBack),
-                PickEffect::Note,
-            )
-        }
-        Pick::NotRelated => {
-            if card.find().is_some() {
-                PickEffect::Log(LogPick::NotRelated)
-            } else {
-                PickEffect::Nothing(NothingWhy::NoFind)
-            }
-        }
+pub fn pick_effect(chosen: Chosen) -> PickEffect {
+    chosen.effect
+}
+
+fn take_back(open: &NoteKey, other: &NoteKey, here: &[RelationKey]) -> NoteChange {
+    let ops = RelationKey::ALL
+        .into_iter()
+        .filter(|k| here.contains(k))
+        .map(|key| NoteOp::Remove {
+            key,
+            target: other.clone(),
+        })
+        .collect();
+    NoteChange {
+        note: open.clone(),
+        ops,
     }
 }
 
-fn mark(card: &Card, here: &[RelationKey], wanted: RelationKey) -> PickEffect {
-    let other = card.other.clone();
+fn mark(open: &NoteKey, other: &NoteKey, here: &[RelationKey], wanted: RelationKey) -> PickEffect {
     let mut ops: Vec<NoteOp> = Vec::new();
     for key in RelationKey::ALL {
         if key != wanted && here.contains(&key) {
@@ -953,10 +1119,10 @@ fn mark(card: &Card, here: &[RelationKey], wanted: RelationKey) -> PickEffect {
     if !here.contains(&wanted) {
         ops.push(NoteOp::Add {
             key: wanted,
-            target: other,
+            target: other.clone(),
         });
     }
-    NoteChange::new(card.open.clone(), ops).map_or(
+    NoteChange::new(open.clone(), ops).map_or(
         PickEffect::Nothing(NothingWhy::AlreadyMarked(wanted)),
         PickEffect::Note,
     )
