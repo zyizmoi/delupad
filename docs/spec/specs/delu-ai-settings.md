@@ -43,6 +43,75 @@ Owner decisions, 13 Dec 2026:
    behaviour stay as they are. §2 inventories today's screen element
    by element and says where each cut element goes.
 
+Update, 16 Dec 2026 (owner, beta.3): direction A is built, with the
+owner's changes: the provider list is always open (no button opens or
+closes it; a row's detail opens under the row), and the provider in
+the sentence is plain bold text — no menu, no box, no arrow; only the
+model has a menu. Copy is reduced: a line shows only what the page
+does not already show. This update replaces §3's layout paragraph and
+copy table and §4's state copy where they differ.
+Mockup: [`design/mockup-delu-ai-settings.html`](../../../design/mockup-delu-ai-settings.html)
+(beta.3 states at 1280/900/800/390, light and dark).
+
+Behaviour: looking at a row never changes what is in use; **Use**
+switches, with Undo in the toast ("Now using OpenAI"). Exactly one
+provider is in use or none is; its row says "In use" with a tick and
+its tile is dark. A key is saved for and checked with the provider on
+screen: with nothing connected in use an accepted key or sign-in
+comes into use; with something in use, "Connect and use" is the
+deliberate choice and switches once the key is accepted; a refused
+key changes nothing in use. One model is remembered per provider
+(the single saved model moves to the provider in use at load). A
+missing model is never replaced ("<name> · not found"). Removing
+the key in use leaves nothing in use; Delu never picks another by
+itself. "Nothing sent today", "What leaves this device" and the
+limit follow the provider in use. The consent sheet and OpenCode
+Go's terms step stay as they are. Pointing at the Delu mark in the
+header says "Delu uses Anthropic with Claude Sonnet 5.5"; a message
+that Delu has stopped names provider and model, on a phone too.
+Meet Delu shares these rows, words and rules in its own layout.
+
+| Where | Copy |
+|---|---|
+| Intro | Delu asks questions about your writing. It never writes for you. |
+| Sentence | Delu uses **Anthropic** with [Claude Sonnet 5.5]. Local: **Ollama**, **LM Studio**, or **your own server** for another address. Nothing in use: heading "Delu isn't connected yet" |
+| Line under the sentence, cloud fine | Only the link "What leaves this device" |
+| Line, local fine | Stays on this computer |
+| Line, key refused | Anthropic refused your key · [Replace key] |
+| Line, server not running | Ollama isn't running · [Look again] |
+| Line, model missing | No line; the model menu reads "qwen3:4b · not found", the mark is worried · [Look again] |
+| Line, offline | You're offline |
+| Row ChatGPT | Sign in with your ChatGPT plan; connected: Connected · GPT-6.1 Terra; right: Sign in / Use / In use |
+| Row OpenAI, Anthropic | Your own API key; connected: Connected · <model>; right: Add key / Use / In use |
+| Row OpenCode Zen | Your own key, pay as you go; connected as above |
+| Row OpenCode Go | Your Go plan; connected as above |
+| Row On this computer | Ollama or LM Studio; found: Ollama · qwen3:4b (nothing in use: Ollama is ready); right: Look again / Use / In use |
+| Detail, no key | Field "Paste your OpenAI key", [Connect and use], fact line "Key stays in the keychain · paragraphs go to api.openai.com" (session only: "Key kept until you quit · …") |
+| Detail, ChatGPT | [Sign in and use] only; while waiting the button says "Waiting for your browser…" |
+| Detail, connected | Key hint, [Replace], [Remove]; no line |
+| Detail, refused | OpenAI refused this key (at the field) |
+| Detail, remove confirm | In use: "Remove this key? Delu stops." Not in use: "Remove this key?" |
+| Detail, local not found | Ollama or LM Studio isn't running · [Look again] · Use another address |
+| After a switch | Sentence changes; toast "Now using OpenAI" with Undo; screen reader hears the whole sentence |
+| Check section label + segments | When Delu checks · After each paragraph · Every 5 minutes · Only when I ask |
+| Also check | Also check when I save |
+| Day line | "4 checks today · $0.21 of $1.00"; local "7 checks today"; none "Nothing sent today"; limit reached: "Limit reached · Check me still works" |
+| More: battery | On battery, check only when I ask |
+| More: daily limit | Daily limit + stepper, no line under it |
+| More: comments | At most 3 comments per check, one per paragraph |
+| What leaves this device (cloud) | The note you are writing, and up to five short passages from earlier notes, go to Anthropic (api.anthropic.com). When you Argue back, your reply and Delu's note go too. Graph checks send passages from the two notes being compared. Your key goes only to Anthropic. <per-provider facts: who bills, training, log retention> Your own comments, highlights, search index and graph stay on this device. |
+| What leaves this device (local) | Nothing. Ollama runs on this computer. |
+
+Verified against the code (16 Dec 2026): a critique run sends the
+whole note, not only the paragraphs under review
+(`crates/delu-reader/src/session.rs` snapshot), plus up to five
+earlier passages of at most 800 characters, cloud only
+(`crates/delu-reader/src/retrieve.rs`); Argue back sends the note's
+title and body with the author's reply; Graph relation checks send
+passages from the two notes compared. A custom local address is
+loopback-only at use, so it is never called "on this computer"
+unless it resolves there.
+
 Design read: redesign-preserve. Existing Delupad tokens win
 (`design/design-notes.md` §3, `DESIGN.md` §7 "Settings rows", §9
 motion); this spec adds no new visual language. Mockup frames reuse
@@ -148,7 +217,7 @@ ship them verbatim or come back through this spec.
 | Where | Copy |
 |---|---|
 | Heading | Delu AI |
-| Intro | Delupad asks questions about your writing. It never writes for you. |
+| Intro | Delu asks questions about your writing. It never writes for you. |
 | List label | Connect |
 | Row: ChatGPT | ChatGPT |
 | Row: OpenAI | OpenAI |
@@ -162,9 +231,9 @@ ship them verbatim or come back through this spec.
 | Detail title: OpenCode Zen | OpenCode Zen API key |
 | Detail title: OpenCode Go | OpenCode Go API key |
 | Detail title: OpenCode Go, alpha built-in form | OpenCode Go |
-| Cadence label + segments | When it reads · After each paragraph · Every 5 minutes · Only when I ask |
+| Cadence label + segments | When Delu checks · After each paragraph · Every 5 minutes · Only when I ask |
 | Disclosure | More |
-| Daily line | As today: "4 runs today · $0.0021 of $1.00 · cache hit 82%" |
+| Daily line | "4 checks today · $0.21 of $1.00" (see the 16 Dec update above) |
 
 Provider-specific copy lives in §4 with its states. Platform facts
 keep today's exact sentences where they exist: the key line
