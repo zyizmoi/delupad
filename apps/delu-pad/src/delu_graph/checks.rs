@@ -521,7 +521,8 @@ pub(crate) fn held_reason(
 /// Why the caps said no, for the status strip.
 pub(crate) fn denied_reason(d: Denied) -> &'static str {
     match d {
-        Denied::HourlyCap => "hourly limit reached",
+        // No control shows this limit, so the line doesn't name one.
+        Denied::HourlyCap => "more comparisons later",
         _ => "daily limit reached",
     }
 }
@@ -754,7 +755,7 @@ mod tests {
         assert!(gate.try_start(1, 0, &budget, MicroUsd(1_000)).is_ok());
         assert_eq!(
             denied_reason(gate.try_start(2, 0, &budget, MicroUsd(1_000)).unwrap_err()),
-            "hourly limit reached"
+            "more comparisons later"
         );
         let mut fresh = RelationGate::new(6);
         let mut spent = DailyBudget::new(MicroUsd(10_000));

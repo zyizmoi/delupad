@@ -6,11 +6,14 @@
 use delu_graph::BuildConfig;
 use serde::{Deserialize, Serialize};
 
-/// Similar notes shown per note. Fixed (ai-connections §10.2); a file that saved fewer keeps
-/// fewer, so an update never compares more than before.
+/// Similar notes shown per note in a new library. No control any more (ai-connections
+/// §10.2); a number a person chose keeps working as chosen.
 pub const PER_NOTE: u8 = 5;
-/// Relation checks per hour, fixed the same way.
+/// Relation checks per hour in a new library, kept the same way.
 pub const CHECKS_PER_HOUR: u8 = 6;
+/// The most the old controls could save.
+const PER_NOTE_MAX: u8 = 10;
+const CHECKS_MAX: u8 = 12;
 
 /// The settings of the idea graph. Everything that costs power or tokens is off or cheap by default.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +28,7 @@ pub struct GraphPrefs {
     /// Notes in these folders are left out of similar and same question; they stay on the graph with links only.
     pub ignore_folders: Vec<String>,
     /// Similar notes shown per note. No control any more: see [`PER_NOTE`].
+    /// A saved number stands.
     pub per_note: u8,
     /// Lay the graph out on battery (off: only when the person presses Tidy, capped at 3 s).
     pub layout_on_battery: bool,
@@ -59,11 +63,11 @@ impl Default for GraphPrefs {
             similar: true,
             same_question: true,
             ignore_folders: vec!["Journal".to_owned()],
-            per_note: 5,
+            per_note: PER_NOTE,
             layout_on_battery: false,
             ai_relations: false,
             ai_relations_decided: false,
-            checks_per_hour: delu_graph::DEFAULT_HOURLY_CAP as u8,
+            checks_per_hour: CHECKS_PER_HOUR,
             onboarded: false,
             idea_nodes: true,
             excerpts: true,
@@ -97,16 +101,16 @@ impl GraphPrefs {
         self.ai_relations_on() && (self.ai_relations_decided || traces_checked)
     }
 
-    /// Similar notes per note: at most [`PER_NOTE`].
+    /// Similar notes per note: what is saved, within what could be chosen.
     #[must_use]
     pub fn per_note(&self) -> usize {
-        usize::from(self.per_note.clamp(1, PER_NOTE))
+        usize::from(self.per_note.clamp(1, PER_NOTE_MAX))
     }
 
-    /// Relation checks per hour: at most [`CHECKS_PER_HOUR`].
+    /// Relation checks per hour, the same way.
     #[must_use]
     pub fn hourly_cap(&self) -> u32 {
-        u32::from(self.checks_per_hour.clamp(1, CHECKS_PER_HOUR))
+        u32::from(self.checks_per_hour.clamp(1, CHECKS_MAX))
     }
 
     /// The build settings these preferences ask for.
@@ -208,10 +212,11 @@ mod tests {
     }
 
     #[test]
-    fn old_numbers_never_grow_and_old_files_load() {
+    fn chosen_numbers_keep_working_and_old_files_load() {
         let more: GraphPrefs =
-            serde_json::from_str(r#"{"per_note":10,"checks_per_hour":12}"#).unwrap();
-        assert_eq!((more.per_note(), more.hourly_cap()), (5, 6));
+            serde_json::from_str(r#"{"per_note":8,"checks_per_hour":12}"#).unwrap();
+        assert_eq!((more.per_note(), more.hourly_cap()), (8, 12));
+        assert_eq!(more.build_config().similar.per_note_cap, 8);
         let fewer: GraphPrefs =
             serde_json::from_str(r#"{"per_note":3,"checks_per_hour":1}"#).unwrap();
         assert_eq!((fewer.per_note(), fewer.hourly_cap()), (3, 1));
