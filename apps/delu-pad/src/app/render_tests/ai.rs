@@ -396,6 +396,8 @@ fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
         "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
     );
     draw(cx, &ws, (1360., 900.));
+    // Local AI is on for this test (the suite default is off).
+    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -492,6 +494,7 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
         "# Zebra crossings\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
     );
     draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -570,6 +573,7 @@ fn a_missing_saved_model_press_rechecks_the_server_once(cx: &mut TestAppContext)
         "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
     );
     draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -738,6 +742,7 @@ fn missing_model_gated_setup_files<'a>(
 
     let (ws, cx) = open_files(cx, files);
     draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| {
@@ -7140,6 +7145,7 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
 
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
@@ -7357,6 +7363,7 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
 
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });

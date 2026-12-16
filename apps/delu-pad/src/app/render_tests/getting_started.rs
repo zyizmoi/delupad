@@ -25,6 +25,17 @@ fn seen() -> bool {
 }
 
 fn click(cx: &mut VisualTestContext, selector: &'static str) {
+    // A control can join the page between draws (the local row when a
+    // test switches local AI on): resize-repaint until it is there.
+    for _ in 0..8 {
+        if cx.debug_bounds(selector).is_some() {
+            break;
+        }
+        let size = cx.update(|window, _| window.viewport_size());
+        cx.simulate_resize(size);
+        let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
     let b = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("{selector} is drawn"));
@@ -2921,14 +2932,166 @@ impl delu_ports::HttpClient for FakeLocal {
 }
 
 pub(crate) fn set_fake_local(cx: &mut VisualTestContext, fake: &FakeLocal) {
+    crate::delu_settings::set_local_ai_on_for_test(true);
     let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
     cx.update(|_, app| {
         crate::delu_settings::set_local_http_for_test(app, Some(http));
     });
+    // The local row joins the page only now that the switch is on: paint
+    // one frame so its bounds are the ones a following click reads.
+    let _ = cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
 }
 
 fn probe_snapshot(cx: &mut VisualTestContext) -> (crate::delu_settings::LocalProbe, usize) {
     cx.update(|_, app| crate::delu_settings::local_probe_snapshot(app))
+}
+
+/// Local AI off (the suite default, on from 0.3.0): no "On this computer"
+/// row on either page, no request to a local port from start through
+/// Check me, and a saved local choice counts as nothing connected while
+/// staying saved.
+#[gpui::test]
+fn local_ai_off_hides_rows_sends_nothing_and_keeps_the_saved_choice(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1280., 800.));
+    // A saved local choice from a development build.
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "fake-model-0:latest".to_owned();
+            },
+            cx,
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1280., 800.));
+    // A counting fake transport, installed without switching local AI on
+    // (after the settings page exists, so the install lands).
+    let fake = FakeLocal::new(true, false, 0);
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
+    cx.update(|_, app| {
+        crate::delu_settings::set_local_http_for_test(app, Some(http));
+    });
+    for _ in 0..5 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert!(
+        cx.debug_bounds("On this computer").is_none(),
+        "no local row in Settings while off"
+    );
+    assert_eq!(fake.hits(), 0, "no probe to a local port at Settings open");
+
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(fake.hits(), 0, "no request to a local port from Check me");
+    let (in_use, kept, effective) = ws.read_with(cx, |w, _| {
+        let prefs = crate::settings::prefs().reader;
+        (
+            w.reader.choice.as_ref().map(|c| c.provider),
+            prefs.provider,
+            crate::delu_settings::effective_provider(&prefs),
+        )
+    });
+    assert_eq!(
+        in_use,
+        Some(crate::delu_settings::Provider::NotConnected),
+        "the choice in use is nothing connected"
+    );
+    assert_eq!(
+        kept,
+        crate::delu_settings::Provider::OnThisComputer,
+        "the saved choice is neither used nor deleted"
+    );
+    assert_eq!(
+        effective,
+        crate::delu_settings::Provider::NotConnected,
+        "while off it counts as nothing connected"
+    );
+
+    // Meet Delu shows no local row either.
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1280., 800.));
+    assert!(
+        cx.debug_bounds("On this computer").is_none(),
+        "no local row on Meet Delu while off"
+    );
+    assert_eq!(fake.hits(), 0, "the tour sent nothing local either");
+}
+
+/// The same saved local choice works again once local AI is switched on:
+/// the probe finds its model and Check me runs in that state.
+#[gpui::test]
+fn a_saved_local_choice_works_again_when_local_ai_turns_on(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1280., 800.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1280., 800.));
+    let fake = FakeLocal::new(true, false, 0);
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
+    cx.update(|_, app| {
+        crate::delu_settings::set_local_http_for_test(app, Some(http));
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "fake-model-0:latest".to_owned();
+            },
+            cx,
+        );
+    });
+    // Off: the press refuses and asks nothing.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert_eq!(fake.hits(), 0, "off: nothing asked");
+
+    // On: the probe finds the saved model and the press runs.
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    assert!(fake.hits() > 0, "on: the server was asked");
+    // Syncing the client recomputes the refusal from the answered list:
+    // with the saved model found, none stands (asserted without pressing,
+    // so no real run starts in this harness).
+    ws.update(cx, |w, cx| w.reader_sync_client(cx));
+    let (in_use, refused) = ws.read_with(cx, |w, _| {
+        (
+            w.reader.choice.as_ref().map(|c| c.provider),
+            w.reader.refusal.clone(),
+        )
+    });
+    assert_eq!(
+        in_use,
+        Some(crate::delu_settings::Provider::OnThisComputer),
+        "on: the saved choice is the one in use again"
+    );
+    assert_eq!(refused, None, "on: no refusal stands for the found model");
 }
 
 /// First run, fake Ollama up: picking On this computer on Meet Delu starts
