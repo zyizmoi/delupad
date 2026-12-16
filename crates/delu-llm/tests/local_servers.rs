@@ -8,10 +8,10 @@
 //! Faults the suite would like fixed are written as the desired
 //! behaviour and marked `#[ignore]` with their finding number from
 //! `docs/research/local-model-servers.md` / the local-servers audit:
-//! F2 non-chat models offered, F3 no choice when two servers run, F4
-//! schema/reasoning refusal wordings missed, F5 `<think>` text holding
-//! braces, F6 Ollama reached as a custom `/v1` address without a sized
-//! context. Removing an `ignore` is the fix landing. Every wire shape
+//! F3 no choice when two servers run, F4 schema/reasoning refusal
+//! wordings missed, F5 `<think>` text holding braces, F6 Ollama reached
+//! as a custom `/v1` address without a sized context. Removing an
+//! `ignore` is the fix landing. Every wire shape
 //! here is quoted in the research doc's Quotes table (part 0).
 
 #![cfg(not(target_family = "wasm"))]
@@ -286,6 +286,14 @@ async fn ollama_profile_lists_native_and_chats_native() {
                 r#"{"models":[{"name":"llama3.1:8b","size":4661222400,"details":{"parameter_size":"8B"}}]}"#
                     .to_owned(),
             )
+        } else if req.first_line.starts_with("POST /api/show") {
+            // Only the presence of "completion" is relied on (quoted);
+            // the other capability string here is illustrative.
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"capabilities":["completion","thinking"]}"#.to_owned(),
+            )
         } else if req.first_line.starts_with("POST /api/chat") {
             Resp::Json(
                 200,
@@ -306,6 +314,11 @@ async fn ollama_profile_lists_native_and_chats_native() {
     assert_eq!(found.models.len(), 1);
     assert_eq!(found.models[0].id, "llama3.1:8b");
     assert_eq!(found.models[0].size_bytes, Some(4_661_222_400));
+    assert_eq!(
+        found.models[0].chat,
+        Some(true),
+        "/api/show capabilities holding completion chat"
+    );
 
     let c = client(ProviderKind::Ollama, Some(fake.root.clone()), "llama3.1:8b");
     let reply = c
@@ -437,6 +450,11 @@ async fn llama_profile_streams_reasoning_separately_from_text() {
         .expect("llama profile found as custom");
     assert_eq!(found.kind, LocalServerKind::Custom);
     assert_eq!(found.models[0].id, "m.gguf");
+    assert_eq!(
+        found.models[0].chat,
+        Some(true),
+        "output modality text chats (quoted architecture)"
+    );
 
     let kind = ProviderKind::OpenAiCompatible {
         base_url: format!("{}/v1", fake.root),
@@ -961,11 +979,11 @@ async fn llama_profile_reports_context_length_from_props() {
     fake.stop();
 }
 
-/// F2: LM Studio's REST list says which models are embeddings (and its
-/// `/v1` list may hold them beside chat models); the picker must never
-/// offer those as a chat choice.
+/// F2: the server says what each model is (LM Studio REST `type`, here
+/// the v1 list's `llm`/`embedding`); known non-chat models are marked
+/// and `chat_model_ids` never offers them, while the full probe answer
+/// still lists everything the server holds.
 #[tokio::test]
-#[ignore = "F2: probe returns embedding models as chat choices"]
 async fn lmstudio_profile_offers_only_chat_models() {
     let fake = start(|req: &Seen| match req.first_line.as_str() {
         l if l.starts_with("GET /v1/models") => Resp::Json(
@@ -973,10 +991,10 @@ async fn lmstudio_profile_offers_only_chat_models() {
             "application/json",
             r#"{"data":[{"id":"chat-7b"},{"id":"text-embedding-nomic"}]}"#.to_owned(),
         ),
-        l if l.starts_with("GET /api/v0/models") => Resp::Json(
+        l if l.starts_with("GET /api/v1/models") => Resp::Json(
             200,
             "application/json",
-            r#"{"data":[{"id":"chat-7b","type":"llm","state":"loaded"},{"id":"text-embedding-nomic","type":"embeddings","state":"not-loaded"}]}"#
+            r#"{"models":[{"type":"llm","key":"chat-7b","loaded_instances":[{"id":"chat-7b","config":{"context_length":8192}}],"max_context_length":32768},{"type":"embedding","key":"text-embedding-nomic","loaded_instances":[],"max_context_length":2048}]}"#
                 .to_owned(),
         ),
         _ => Resp::Json(404, "application/json", "{}".to_owned()),
@@ -985,8 +1003,14 @@ async fn lmstudio_profile_offers_only_chat_models() {
     let found = probe(&fake.root, LocalServerKind::LmStudio, 2_000)
         .await
         .expect("found");
-    let ids: Vec<&str> = found.models.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["chat-7b"], "embedding model is not a chat choice");
+    assert_eq!(found.models.len(), 2, "the probe still lists everything");
+    assert_eq!(found.models[0].chat, Some(true));
+    assert_eq!(found.models[1].chat, Some(false));
+    assert_eq!(
+        delu_llm::chat_model_ids(&found.models),
+        ["chat-7b"],
+        "embedding model is not offered as a chat choice"
+    );
     fake.stop();
 }
 

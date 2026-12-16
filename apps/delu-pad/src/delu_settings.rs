@@ -9231,6 +9231,7 @@ mod tests {
             size_bytes: None,
             context_length: None,
             max_context_length: None,
+            chat: None,
         };
         let found = |kind, models: Vec<&str>| delu_llm::DiscoveredLocalServer {
             kind,
