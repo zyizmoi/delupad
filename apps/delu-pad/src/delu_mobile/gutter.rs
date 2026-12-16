@@ -47,11 +47,16 @@ pub(crate) struct GutterItem {
 }
 
 /// Pushes glyphs down so that no two tiles overlap (6 px apart), keeping the order of `ys`.
-pub(crate) fn stack(ys: &[f32]) -> Vec<f32> {
+/// `above` is one tile already drawn above the gutter (its top, such as the comments' failure
+/// marker): the first glyph keeps the same 6 px from it, and the ones too close to that glyph
+/// follow. `None` leaves every `y` where it is.
+pub(crate) fn stack_below(ys: &[f32], above: Option<f32>) -> Vec<f32> {
     let mut out: Vec<f32> = Vec::with_capacity(ys.len());
+    let mut last = above;
     for y in ys {
-        let min = out.last().map_or(f32::MIN, |p| p + TILE + GAP);
+        let min = last.map_or(f32::MIN, |p| p + TILE + GAP);
         out.push(y.max(min));
+        last = out.last().copied();
     }
     out
 }
@@ -95,13 +100,16 @@ fn tile(item: &GutterItem) -> AnyElement {
     }
 }
 
-/// The gutter: a column `width` wide whose glyphs sit at their blocks' tops. `on_pick` gets the id of the tapped one.
+/// The gutter: a column `width` wide whose glyphs sit at their blocks' tops. `below` is a tile
+/// already drawn above them (the comments' failure marker) that the first glyph clears by the
+/// stacking rule. `on_pick` gets the id of the tapped one.
 pub(crate) fn glyph_gutter(
     items: &[GutterItem],
     width: f32,
+    below: Option<f32>,
     on_pick: Rc<dyn Fn(&str, &mut Window, &mut App)>,
 ) -> impl IntoElement {
-    let ys = stack(&items.iter().map(|i| i.y).collect::<Vec<_>>());
+    let ys = stack_below(&items.iter().map(|i| i.y).collect::<Vec<_>>(), below);
     let mut col = div().relative().flex_none().w(px(width)).h_full();
     for (n, (item, y)) in items.iter().zip(ys).enumerate() {
         let (id, p) = (item.id.clone(), on_pick.clone());
@@ -120,7 +128,15 @@ pub(crate) fn glyph_gutter(
                 .justify_center()
                 .cursor_pointer()
                 .on_click(move |_, window, cx| p(&id, window, cx))
-                .child(tile(item)),
+                // the tile's own box, for a test that measures it against its block
+                .child(
+                    div()
+                        .debug_selector({
+                            let id = item.id.clone();
+                            move || format!("glyph-tile-{id}")
+                        })
+                        .child(tile(item)),
+                ),
         );
     }
     col
@@ -132,9 +148,19 @@ mod tests {
 
     #[test]
     fn stacking_keeps_order_and_clears_overlaps() {
-        assert_eq!(stack(&[0., 10., 100.]), vec![0., 32., 100.]);
-        assert_eq!(stack(&[]), Vec::<f32>::new());
-        assert_eq!(stack(&[50.]), vec![50.]);
+        assert_eq!(stack_below(&[0., 10., 100.], None), vec![0., 32., 100.]);
+        assert_eq!(stack_below(&[], None), Vec::<f32>::new());
+        assert_eq!(stack_below(&[50.], None), vec![50.]);
+    }
+
+    #[test]
+    fn a_marker_above_moves_only_the_tiles_it_reaches() {
+        // the marker's tile top 11: a tile under it starts at 11 + 26 + 6
+        assert_eq!(stack_below(&[10., 60.], Some(11.)), vec![43., 75.]);
+        // a tile already clear of it keeps its block's top
+        assert_eq!(stack_below(&[50.], Some(11.)), vec![50.]);
+        // no marker: nothing moves
+        assert_eq!(stack_below(&[10., 60.], None), vec![10., 60.]);
     }
 
     #[test]

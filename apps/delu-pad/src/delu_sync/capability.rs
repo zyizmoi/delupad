@@ -27,15 +27,6 @@ pub(crate) fn set_for_test(value: Option<MeaningSearch>) {
     TEST_CAPABILITY.with(|c| c.set(value));
 }
 
-/// The contradiction row's sub-line: the browser compares shared words, not embeddings.
-pub(crate) fn contradiction_copy() -> &'static str {
-    if cfg!(target_family = "wasm") {
-        "Compares shared words in the browser. The desktop app can compare by meaning."
-    } else {
-        ""
-    }
-}
-
 /// The capability from its two inputs: a forced test answer otherwise whether an
 /// embedder stands ready. No build is forced desktop-only any more (slice E): with
 /// no embedder every build needs the download — on the web the model lands in the

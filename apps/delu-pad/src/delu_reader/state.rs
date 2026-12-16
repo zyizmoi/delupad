@@ -156,6 +156,10 @@ pub(crate) struct Stopped {
     /// The provider-named future reset, when it gave one (its date is
     /// already in `line` for quota failures).
     pub(crate) reset_ms: Option<u64>,
+    /// Who was in use when Delu stopped (display names, empty when not
+    /// captured): the message names them, on a phone too.
+    pub(crate) provider: String,
+    pub(crate) model: String,
 }
 
 impl Stopped {
@@ -166,6 +170,8 @@ impl Stopped {
             action: plain.action,
             until_ms,
             reset_ms: plain.reset_ms,
+            provider: String::new(),
+            model: String::new(),
         }
     }
 }
@@ -182,6 +188,13 @@ pub(crate) fn stopped_line(s: &Stopped, tz_offset_ms: i64) -> String {
     let mut out = s.line.clone();
     if let Some(first) = out.get_mut(0..1) {
         first.make_ascii_uppercase();
+    }
+    if !s.provider.is_empty() {
+        if s.model.is_empty() {
+            out.push_str(&format!(" \u{b7} {}", s.provider));
+        } else {
+            out.push_str(&format!(" \u{b7} {} with {}", s.provider, s.model));
+        }
     }
     if let Some(at) = s.reset_ms {
         let date = delu_reader::day_month(at, tz_offset_ms);
@@ -1051,12 +1064,20 @@ impl DeluReader {
         let waiting = self.press_waiting(cx, window);
         match self.core_kind(now, waiting) {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
-            CoreKind::Consent => return "held until you choose".into(),
+            CoreKind::Consent => return "needs your permission".into(),
             CoreKind::Stopped => {
                 let s = self.stopped.as_ref().expect("stopped is active");
+                let who = if s.provider.is_empty() {
+                    String::new()
+                } else if s.model.is_empty() {
+                    format!(" \u{b7} {}", s.provider)
+                } else {
+                    format!(" \u{b7} {} with {}", s.provider, s.model)
+                };
                 return format!(
-                    "stopped \u{b7} {} \u{b7} try again {} \u{b7} Check me to try",
+                    "stopped \u{b7} {}{} \u{b7} try again {} \u{b7} Check me to try",
                     s.line,
+                    who,
                     in_about(now, s.until_ms)
                 );
             }
@@ -1142,7 +1163,7 @@ impl DeluReader {
             // the short word stays empty so the pill never carries it.
             CoreKind::Consent => BarStatus {
                 word: String::new(),
-                tip: "held until you choose".into(),
+                tip: "needs your permission".into(),
                 worried: self.troubled(),
             },
             CoreKind::Stopped => {
@@ -1240,21 +1261,25 @@ mod tests {
             action: delu_reader::FailureAction::ChangeModel,
             until_ms: 1_797_897_600_000,
             reset_ms: Some(1_797_897_600_000),
+            provider: "Anthropic".into(),
+            model: "Claude Sonnet 5.5".into(),
         };
         assert_eq!(
             stopped_line(&s, 0),
-            "Plan limit reached \u{b7} resets 22 Dec"
+            "Plan limit reached \u{b7} Anthropic with Claude Sonnet 5.5 \u{b7} resets 22 Dec"
         );
         // The same instant reads 21 Dec at UTC-8.
         assert_eq!(
             stopped_line(&s, -8 * 3_600_000),
-            "Plan limit reached \u{b7} resets 21 Dec"
+            "Plan limit reached \u{b7} Anthropic with Claude Sonnet 5.5 \u{b7} resets 21 Dec"
         );
         let bare = Stopped {
             line: "plan limit reached".into(),
             action: delu_reader::FailureAction::ChangeModel,
             until_ms: 0,
             reset_ms: None,
+            provider: String::new(),
+            model: String::new(),
         };
         assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
         assert_eq!(held_phrase("on battery"), Some("paused on battery"));

@@ -485,7 +485,7 @@ Small local models name fallacies close to chance (RuozhiBench, arXiv 2502.13125
 
 ### 5.7 Relation proposals (built with the idea graph)
 
-Opt-in, separate from the margin notes ("Find relations with your model"). The reader checks pairs of notes that the local graph already finds similar and may propose a typed relation: backs up, expands on, pulls against, or asks the same question. Full detail: [specs/idea-visualisation.md](specs/idea-visualisation.md) §11.
+On by default once a provider is connected and the consent sheet answered yes, separate from the margin notes ("Find relations with your model"; switch it off in Settings › Connections and graph — a chosen off stays off). The reader checks pairs of notes that the local graph already finds similar and may propose a typed relation: backs up, expands on, pulls against, or asks the same question. Full detail: [specs/idea-visualisation.md](specs/idea-visualisation.md) §11.
 
 **What a proposal shows:**
 

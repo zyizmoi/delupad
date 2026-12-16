@@ -831,7 +831,7 @@ impl MarginView {
         ),
         (detached, detached_open, detached_sheet): (Vec<super::state::Detached>, bool, bool),
         focus: gpui::FocusHandle,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let text_right = ml + content;
@@ -968,8 +968,9 @@ impl MarginView {
             window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
         }
         // A failed open or save of the comments, folded to the gutter: the line is in the
-        // sheet, so the marker above the glyphs carries the state (DESIGN.md §1) in the
-        // worried Delu mark every other failed state uses. No words of its own.
+        // sheet, so the marker over the glyphs carries the state (DESIGN.md §1) in the
+        // worried Delu mark every other failed state uses. No words of its own; its name
+        // and tooltip are the line's sentence, for a reader who cannot see the face.
         let trouble = comments_trouble != CommentsTrouble::None;
         let open_comments = {
             let ws = self.ws.clone();
@@ -983,6 +984,11 @@ impl MarginView {
                 });
             }
         };
+        // The marker is chrome over the gutter, never a row of it: a tile keeps its
+        // paragraph's top. Only at the page's top does a tile that would sit under the
+        // marker move, by the gutter's own stacking rule.
+        let at_top = self.editor.read(cx).page.scroll_top_px() <= px(0.5);
+        let below_marker = (trouble && at_top).then_some((HIT - TILE) / 2.);
         div()
             .id("reader-margin")
             .absolute()
@@ -997,43 +1003,50 @@ impl MarginView {
                     .top_0()
                     .left(px(text_right + gap + f32::from(cards_x)))
                     .h_full()
+                    .child(glyph_gutter(&items, width, below_marker, pick))
                     .when(trouble, |d| {
-                        d.child(
+                        let sentence = comments_trouble.sentence().unwrap_or_default();
+                        let marker = crate::design::focus::control(
                             div()
                                 .id("comments-trouble")
-                                .when(cfg!(test), |d| {
-                                    d.debug_selector(|| "comments-trouble".into())
-                                })
-                                .w(px(width))
+                                .debug_selector(|| "comments-trouble".into())
+                                .role(Role::Button)
+                                .aria_label(sentence)
+                                .tip(&sentence, None)
+                                .absolute()
+                                .top_0()
+                                .left(px((width - HIT) / 2.))
+                                .w(px(HIT))
                                 .h(px(HIT))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
-                                .on_click(move |_, window, cx| open_comments(window, cx))
-                                .child(
-                                    div()
-                                        .size(px(TILE))
-                                        .rounded(px(6.))
-                                        .bg(delu::color(Token::Paper3))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(icon(
-                                            crate::delu_face::mark(true),
-                                            16.,
-                                            ink(Token::Ink),
-                                        )),
-                                ),
+                                .on_click(move |_, window, cx| open_comments(window, cx)),
+                            6.,
+                            false,
+                            false,
+                            false,
+                            window,
+                            cx,
+                        );
+                        d.child(
+                            marker.child(
+                                div()
+                                    .size(px(TILE))
+                                    .rounded(px(6.))
+                                    .bg(delu::color(Token::Paper3))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child(icon(
+                                        crate::delu_face::mark(true),
+                                        16.,
+                                        ink(Token::Ink),
+                                    )),
+                            ),
                         )
-                    })
-                    .child(
-                        // the glyphs start under the marker, never on it
-                        div()
-                            .when(trouble, |d| d.pt(px(HIT)))
-                            .h_full()
-                            .child(glyph_gutter(&items, width, pick)),
-                    ),
+                    }),
             )
             .children(layer.map(|l| l.el))
             .into_any_element()
