@@ -433,13 +433,18 @@ impl Bridge {
     }
 
     /// The mirror note id of the note at `path`, if it has one.
-    #[cfg(test)]
     pub(crate) fn note_id_at(&self, path: &str) -> Option<String> {
         let vp = Self::path(path).ok()?;
         self.ws
             .note(&vp)
             .and_then(|n| n.id.clone())
             .map(|i| i.as_str().to_owned())
+    }
+
+    /// The mirror text of the note at `path`, if this bridge holds it.
+    pub(crate) fn text_of(&self, path: &str) -> Option<&str> {
+        let vp = Self::path(path).ok()?;
+        self.ws.text(&vp)
     }
 
     /// Reserves the note's id in memory (minting it if it has none yet):

@@ -532,7 +532,7 @@ pub struct Store {
     /// Per note id, the (end top, source length, source mtime) last settled
     /// from this top (derived data, may be lost): an unchanged source log
     /// whose note still ends in the same top costs no read of the target.
-    pub(crate) settled_lens: HashMap<String, (PathBuf, u64, u64)>,
+    pub(crate) settled_lens: HashMap<String, (PathBuf, u64, String)>,
     /// `not_utf8_list` no longer matches `not_utf8`.
     not_utf8_due: bool,
     /// `.xml` files looked inside (`shown::ours`) this session, by path:
@@ -975,7 +975,10 @@ pub use save_order::Superseded;
 mod subdocs;
 #[path = "welcome_import.rs"]
 mod welcome_import;
-pub use across::{MoveRecord, Place, carry_orphaned_logs, read_move_records, resolve_move_chain};
+pub use across::{
+    MoveRecord, Place, SettleJob, carry_orphaned_logs, read_move_records, resolve_move_chain,
+    settle_job_file,
+};
 
 #[derive(Serialize, Deserialize)]
 struct FormatMarker {

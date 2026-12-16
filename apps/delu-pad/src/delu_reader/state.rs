@@ -523,6 +523,9 @@ pub(crate) struct DeluReader {
     /// Try again can resubmit and Cancel leaves the half-written note
     /// open; only leaving without it clears them.
     pub(crate) comment_failed: Option<(String, String, bool)>,
+    /// A settle pass is out on the background executor (planned here,
+    /// executed there, booked here); one at a time.
+    pub(crate) settling: bool,
     pub(crate) note_field: Entity<TextField>,
     /// Every model run that is out, by the id of the note it belongs to: a check keeps its own
     /// note's line, progress and Stop.
@@ -665,6 +668,7 @@ impl DeluReader {
             editing: None,
             fresh: false,
             comment_failed: None,
+            settling: false,
             note_field: cx.new(|cx| {
                 let mut f = TextField::new("Your note", cx);
                 f.wrap = true;

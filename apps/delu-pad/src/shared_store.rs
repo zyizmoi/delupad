@@ -1224,17 +1224,33 @@ impl SharedStore {
             .map(|r| r.key.clone())
     }
 
-    /// Unions every open top's leftover logs into where their notes live
-    /// now (move-record chains), clearing a source log only after its
-    /// events are verified in the target. In slices: at most a few ids
-    /// per top per call, so a backlog of hundreds of moves never stalls
-    /// the window, typing or the panel — later repair passes continue.
-    pub fn settle_move_records(&self) {
+    /// Decides settle jobs for every open top (records, carriers, stamps
+    /// only — no log contents read): the window thread's whole share.
+    /// `priority` (the shown note's id) goes first in its top.
+    pub fn plan_settle(&self, priority: Option<&str>) -> Vec<delu_doc::store::SettleJob> {
+        self.follow();
+        let mut sh = self.0.borrow_mut();
+        let mut out = vec![];
+        for r in sh.tops.folders.iter_mut() {
+            if let Some(s) = r.store.as_mut() {
+                out.extend(s.plan_settle(priority, 64));
+            }
+        }
+        out
+    }
+
+    /// Books executed settle jobs back into their tops (stamps remembered,
+    /// cleared ids' records removed). Short borrow: no file work here.
+    pub fn apply_settled(&self, results: &[(delu_doc::store::SettleJob, bool)]) {
         self.follow();
         let mut sh = self.0.borrow_mut();
         for r in sh.tops.folders.iter_mut() {
             if let Some(s) = r.store.as_mut() {
-                s.settle_move_records_limited(8);
+                for (job, ok) in results {
+                    if job.src.starts_with(s.top_dir()) {
+                        s.apply_settled(job, *ok);
+                    }
+                }
             }
         }
     }
