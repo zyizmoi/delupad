@@ -216,9 +216,10 @@ changing it. A keeps every combination a person has set (§7).
    - *Ask questions about my writing* (Your AI): "Delu underlines and
      asks about the paragraph you just wrote. It never writes."
    - *Find similar notes* (This device): "Finds notes on the same subject, on this
-     device without AI." While the row below is off or has no AI, it goes on:
-     "To see whether they agree, use the option below." With the files
-     missing, it ends with "One 30 MB download."
+     device without AI." With the files missing, "One 30 MB download." comes
+     next. While the row below is off or has no AI, it ends with "To see
+     whether they agree, use the option below." The download never comes
+     last: there it would seem to belong to the row below.
      While it runs: "Downloading 12 of 30 MB". While it waits: "Downloads 30 MB
      when you're on Wi-Fi." The bar or Download now stands in its picture
      (§6.1). Same question belongs to it; the two separate switches move to
