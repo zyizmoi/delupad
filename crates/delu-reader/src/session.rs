@@ -1226,8 +1226,10 @@ impl<L: LlmClient> ReaderSession<L> {
     /// else the local tier minus what the person has really turned off.
     /// Only a kind with a switch can be off (`disabled_kinds` comes from
     /// the switches); the tier kinds without a switch (question, evidence
-    /// gap, ambiguity) are on whenever any switch is on, even though they
-    /// never appear in a cloud run's kinds.
+    /// gap, ambiguity) are on whenever any switch is on. Cloud runs carry
+    /// them in `enabled_kinds` the same way (the settings layer adds them
+    /// when any switch is on), so a cloud reply naming one is no longer
+    /// dropped for its kind.
     fn local_kinds(disabled: &[delu_ai::Kind], any_switch_on: bool) -> Vec<delu_ai::Kind> {
         if !any_switch_on {
             return Vec::new();
