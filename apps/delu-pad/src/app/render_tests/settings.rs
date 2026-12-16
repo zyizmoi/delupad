@@ -710,6 +710,137 @@ fn the_settings_cadence_reads_held_and_offers_review(cx: &mut TestAppContext) {
     }
 }
 
+/// One state of the Delu AI page at 320, in one look: after `setup`, every
+/// element the page paints (each debug selector, in paint order) must lie
+/// inside the page column. The test platform's fallback text is wider than
+/// the app's fonts, so this is the stricter case; a text that cannot wrap
+/// runs past the column even there.
+fn ai_page_fits_320(
+    cx: &mut TestAppContext,
+    look: &str,
+    setup: &dyn Fn(&Entity<Workspace>, &mut VisualTestContext),
+) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (320., 844.));
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.appearance = look.into(), cx);
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (320., 844.));
+    setup(&ws, cx);
+    for _ in 0..2 {
+        draw(cx, &ws, (320., 844.));
+    }
+    let column = cx
+        .debug_bounds("reader-column")
+        .unwrap_or_else(|| panic!("{look}: the AI page column is drawn"));
+    let records = cx.update(|window, _| window.debug_bounds_all().to_vec());
+    let start = records
+        .iter()
+        .position(|(s, _)| s == "reader-page")
+        .unwrap_or_else(|| panic!("{look}: the AI page is painted"));
+    for (selector, b) in &records[start + 1..] {
+        assert!(
+            b.left() >= column.left() - px(0.5) && b.right() <= column.right() + px(0.5),
+            "{look}: {selector} at {b:?} runs past the column {column:?}"
+        );
+    }
+}
+
+/// The page approves picture 1: nothing connected.
+#[gpui::test]
+fn the_delu_ai_page_fits_320_nothing_connected(cx: &mut TestAppContext) {
+    for look in ["light", "dark"] {
+        ai_page_fits_320(cx, look, &|_, _| {});
+    }
+}
+
+/// Picture 2: a provider connected and in use.
+#[gpui::test]
+fn the_delu_ai_page_fits_320_connected(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    for look in ["light", "dark"] {
+        ai_page_fits_320(cx, look, &|ws, cx| {
+            ready_remote(ws, cx);
+            ws.update(cx, |w, cx| w.set_pref(|p| p.reader.consent_once = true, cx));
+            cx.update(|_, app| {
+                crate::delu_settings::seed_test_key_check(
+                    app,
+                    Provider::Anthropic,
+                    KeyCheck::Works("claude-sonnet-5-5".into()),
+                )
+            });
+        });
+    }
+}
+
+/// Picture 3: the OpenAI row open before it has a key.
+#[gpui::test]
+fn the_delu_ai_page_fits_320_row_open_no_key(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, ReaderUi};
+    for look in ["light", "dark"] {
+        ai_page_fits_320(cx, look, &|_, cx| {
+            cx.update(|_, app| {
+                let ui = app.global_mut::<ReaderUi>();
+                ui.viewed = Some(Provider::OpenAi);
+                ui.editing = true;
+                ui.key_provider = Some(Provider::OpenAi);
+            });
+        });
+    }
+}
+
+/// Picture 4: a refused key, its row open.
+#[gpui::test]
+fn the_delu_ai_page_fits_320_key_refused(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
+    for look in ["light", "dark"] {
+        ai_page_fits_320(cx, look, &|_, cx| {
+            cx.update(|_, app| {
+                crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000");
+                crate::delu_settings::seed_test_key_check(app, Provider::OpenAi, KeyCheck::Refused);
+                let ui = app.global_mut::<ReaderUi>();
+                ui.viewed = Some(Provider::OpenAi);
+            });
+        });
+    }
+}
+
+/// Picture 5: a key and a remote provider, the permission not given.
+#[gpui::test]
+fn the_delu_ai_page_fits_320_permission_missing(cx: &mut TestAppContext) {
+    for look in ["light", "dark"] {
+        ai_page_fits_320(cx, look, &|ws, cx| ready_remote(ws, cx));
+    }
+}
+
+/// Picture 6: More open.
+#[gpui::test]
+fn the_delu_ai_page_fits_320_more_open(cx: &mut TestAppContext) {
+    for look in ["light", "dark"] {
+        ai_page_fits_320(cx, look, &|_, cx| {
+            cx.update(|_, app| crate::delu_settings::set_reader_advanced_open(app, true));
+        });
+    }
+}
+
+/// Picture 7: the remove-key confirmation.
+#[gpui::test]
+fn the_delu_ai_page_fits_320_remove_sheet(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, ReaderUi};
+    for look in ["light", "dark"] {
+        ai_page_fits_320(cx, look, &|ws, cx| {
+            ready_remote(ws, cx);
+            ws.update(cx, |w, cx| w.set_pref(|p| p.reader.consent_once = true, cx));
+            cx.update(|_, app| {
+                let ui = app.global_mut::<ReaderUi>();
+                ui.viewed = Some(Provider::Anthropic);
+                ui.removing = true;
+            });
+        });
+    }
+}
+
 /// Closing Settings mirrors the open (owner, 6 Dec 2026): the page and its section column stay
 /// drawn at the place they had, over the place underneath (drawn on the same frame), and fade out
 /// over `--dur-exit`; the column is part of the surface, so the page never shifts when the
@@ -984,6 +1115,126 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
     assert!(
         cx.debug_bounds("No internet. The key is saved.").is_none(),
         "an unchecked key never reads as no internet"
+    );
+}
+
+/// More at 390: a line that wraps keeps the padding of its one-line
+/// neighbours, so it never touches the hairline above it (owner review,
+/// 16 Dec).
+#[gpui::test]
+fn a_wrapped_more_row_keeps_its_padding(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    cx.update(|_, app| crate::delu_settings::set_reader_advanced_open(app, true));
+    for _ in 0..2 {
+        draw(cx, &ws, (390., 844.));
+    }
+    let row = cx
+        .debug_bounds("reader-max-notes-row")
+        .expect("the max-notes row is drawn");
+    let line = cx
+        .debug_bounds("reader-max-notes-text")
+        .expect("its text is drawn");
+    assert!(
+        line.size.height > px(30.),
+        "the line wraps at phone width: {line:?}"
+    );
+    assert!(
+        line.top() - row.top() >= px(12.),
+        "the wrapped line keeps the top padding of its neighbours: row {row:?}, line {line:?}"
+    );
+    assert!(
+        row.bottom() - line.bottom() >= px(12.),
+        "and the bottom padding: row {row:?}, line {line:?}"
+    );
+}
+
+/// A phone's model menu draws at the touch size (44, the same as the other
+/// controls), not a small field inside a large invisible target; a mouse
+/// keeps the small field (owner review, 16 Dec).
+#[gpui::test]
+fn the_model_menu_draws_at_touch_size_on_a_phone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    ready_remote(&ws, cx);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    for _ in 0..2 {
+        draw(cx, &ws, (390., 844.));
+    }
+    let target = cx
+        .debug_bounds("reader-model")
+        .expect("the model menu is drawn");
+    let face = cx
+        .debug_bounds("reader-model-face")
+        .expect("its face is drawn");
+    assert!(
+        target.size.height >= px(44.),
+        "the touch target is 44: {target:?}"
+    );
+    assert_eq!(
+        face.size.height,
+        px(44.),
+        "the face is drawn at 44: {face:?}"
+    );
+    // A mouse at a width that is not the phone shell: the small field stays.
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    for _ in 0..2 {
+        draw(cx, &ws, (1000., 800.));
+    }
+    let face = cx
+        .debug_bounds("reader-model-face")
+        .expect("its face is drawn");
+    assert!(
+        face.size.height < px(44.),
+        "a mouse keeps the small field: {face:?}"
+    );
+}
+
+/// A failed key is said once, with one face: under the name while its row is
+/// closed, and in the field beside the key while it is open (owner review,
+/// 16 Dec).
+#[gpui::test]
+fn a_refused_key_is_said_once(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000");
+        crate::delu_settings::seed_test_key_check(app, Provider::OpenAi, KeyCheck::Refused);
+        app.global_mut::<ReaderUi>().viewed = Some(Provider::OpenAi);
+    });
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        cx.debug_bounds("Key refused").is_none(),
+        "the open row leaves the refusal to the field"
+    );
+    assert!(
+        cx.debug_bounds("OpenAI refused this key.").is_some(),
+        "the field says it once"
+    );
+    ws.update(cx, |_, cx| cx.global_mut::<ReaderUi>().viewed = None);
+    for _ in 0..2 {
+        draw(cx, &ws, (1440., 900.));
+    }
+    assert!(
+        cx.debug_bounds("Key refused").is_some(),
+        "the closed row carries it"
+    );
+    assert!(
+        cx.debug_bounds("OpenAI refused this key.").is_none(),
+        "the closed row has no field line"
     );
 }
 
