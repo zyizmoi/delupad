@@ -1035,6 +1035,15 @@ pub struct ReaderPrefs {
     /// forgetting the choice clears it.
     #[serde(default)]
     pub consent_declined: bool,
+    /// The version of the consent sheet last answered. 1 names the pairs
+    /// relation checks send (the sheet's text since 2026-12-12, in every
+    /// shipped build since beta.1); 0 is no answer, or an answer to a
+    /// sheet that did not name them (a v0.1.0-era yes, or a migrated
+    /// per-provider answer). Relation checks wait for version 1 (asked
+    /// again before pairs are sent); ordinary reads rest on
+    /// `consent_once` at any version.
+    #[serde(default)]
+    pub consent_version: u8,
     /// The per-provider answers from before consent was asked once ever. Read once at load,
     /// migrated into `consent_once`, then dropped: never saved again.
     #[serde(default, skip_serializing)]
@@ -1113,6 +1122,7 @@ impl Default for ReaderPrefs {
             key_hints: Vec::new(),
             consent_once: false,
             consent_declined: false,
+            consent_version: 0,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
             dev: false,
@@ -1346,6 +1356,7 @@ impl ReaderPrefs {
     pub fn confirm(&mut self) {
         self.consent_once = true;
         self.consent_declined = false;
+        self.consent_version = self.consent_version.max(CURRENT_CONSENT_VERSION);
     }
 
     /// Records a “Not now”: the hold stays, and nothing opens the sheet by itself again
@@ -1374,6 +1385,7 @@ impl ReaderPrefs {
     pub fn forget(&mut self) {
         self.consent_once = false;
         self.consent_declined = false;
+        self.consent_version = 0;
     }
 
     /// Load-time migration: a library saved on the old Ollama or LM Studio row moves to
@@ -1406,6 +1418,27 @@ impl ReaderPrefs {
         self.confirmed.clear();
         true
     }
+}
+
+/// The current consent sheet version: the first sheet that names the
+/// pairs relation checks send is version 1 (its text since 2026-12-12).
+pub(crate) const CURRENT_CONSENT_VERSION: u8 = 1;
+
+/// Whether relation checks (pairs sent) still owe the person the current
+/// sheet: they answered yes to an older sheet that did not name the
+/// pairs (version 0), with a remote provider ready to send. Ordinary
+/// reads are not held by this; only pairs wait, and the sheet is asked
+/// again before any pair is sent.
+#[must_use]
+pub(crate) fn relations_consent_stale(
+    prefs: &ReaderPrefs,
+    choice: Option<&crate::delu_reader::provider::Choice>,
+) -> bool {
+    let p = effective_provider(prefs);
+    prefs.consent_once
+        && prefs.consent_version < CURRENT_CONSENT_VERSION
+        && p.is_remote()
+        && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
 }
 
 /// The hold: a remote provider is ready to send (it has a key or a sign-in) and the once-ever
@@ -4407,7 +4440,14 @@ impl Workspace {
             }));
         let leaves = crate::design::Button::outline("reader-status-leaves")
             .label("What leaves this device")
-            .sized(sized)
+            // At touch density this button keeps the small button's
+            // weight (44px target, small padding and text), not the
+            // 48px phone-action box.
+            .sized(if td() {
+                crate::design::ButtonSize::SmTouch
+            } else {
+                crate::design::ButtonSize::Sm
+            })
             .debug_selector(|| "reader-status-leaves".into())
             .on_click(cx.listener(|_, _, _, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
@@ -5689,6 +5729,8 @@ impl Workspace {
         let (line, good, retry): (Option<String>, bool, bool) = if let Some(e) = key_error {
             (Some(e), false, false)
         } else if store_failed {
+            // One plain sentence for the one button below: the save did
+            // not land (nothing about keeping is claimed beyond that).
             (
                 Some(
                     if session_only {
@@ -6295,10 +6337,11 @@ impl Workspace {
         } else {
             let shown = shown_key_text(keyed, prefs.key_hint(p));
             // With a saved key the hint face shrinks to its text so
-            // Replace and Remove sit on the same line (the mockup).
+            // Replace and Remove sit on the same line (the mockup). At
+            // touch width the face takes its own line instead (below).
             let keyed_face = shown.is_some();
             input_face("reader-key")
-                .when(keyed_face, |d| d.flex_none())
+                .when(keyed_face && !td(), |d| d.flex_none())
                 .cursor_text()
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(match shown {
@@ -6318,13 +6361,10 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let mut row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(face);
-        if !p.is_local() && !alpha_builtin {
+        let mut actions: Vec<AnyElement> = Vec::new();
+        // While a save stands failed, the status line's Try again is the
+        // one save button; Connect and use would only say the same, twice.
+        if !p.is_local() && !alpha_builtin && !store_failed {
             // Before any key is saved the button is "Connect and use";
             // with one saved it is Replace (paste a new key). While the
             // field is being edited the button submits what was typed,
@@ -6364,19 +6404,27 @@ impl Workspace {
         // Local rows make no check call of their own here: the probe (On this
         // computer, above) is the real answer, never a button that guesses.
         if keyed && !p.is_local() && !from_builtin {
-            row = row.child(button("reader-remove", "Remove", 34.).on_click(cx.listener(
-                |_, _, _, cx| {
-                    cx.global_mut::<ReaderUi>().removing = true;
-                    cx.notify();
-                },
-            )));
+            actions.push(
+                button("reader-remove", "Remove", 34.)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.global_mut::<ReaderUi>().removing = true;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
         }
         // The one fact line before a key exists: where the key stays and
         // where paragraphs go. Nothing else says it before a key is
         // pasted; the full facts live in "What leaves this device".
-        // Bare (Getting started) carries no fact line.
-        let help: Option<String> =
-            if bare || alpha_builtin || p.caps().auth != Auth::ApiKey || has_key(secrets, p) {
+        // Bare (Getting started) carries no fact line, and a failed save
+        // shows none either: the status sentence above is the one truth
+        // for what happened.
+        let help: Option<String> = if bare
+            || alpha_builtin
+            || store_failed
+            || p.caps().auth != Auth::ApiKey
+            || has_key(secrets, p)
+        {
                 None
             } else {
                 let kept = if session_only {
@@ -7721,13 +7769,11 @@ impl Workspace {
                 cx.notify();
             };
             let face_at = bounds.clone();
-            let mut menu = Popover::new("reader-model-menu")
-                .menu()
-                .w(px(at.size.width.into()))
-                // the field toggles the menu itself
-                .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
-                .keyboard(crate::docmenu::on_ws(cx, close));
             let filter = cx.global::<ReaderUi>().model_filter.clone();
+            let filter_low = filter.to_ascii_lowercase();
+            let matches_filter = |text: &str| {
+                filter_low.is_empty() || text.to_ascii_lowercase().contains(&filter_low)
+            };
             // A typed id that no entry names becomes the menu's last entry
             // (computed before the loops consume the list).
             let typed_entry = menu_long
@@ -7737,9 +7783,18 @@ impl Workspace {
                 } else {
                     !list.iter().any(|m| m == &filter)
                 };
-            let filter_low = filter.to_ascii_lowercase();
-            let matches_filter = |text: &str| {
-                filter_low.is_empty() || text.to_ascii_lowercase().contains(&filter_low)
+            // The menu's order (menu_model_order) and its width: the
+            // longest name shown, plus the tick's room, capped by the
+            // window; past the cap a name wraps instead of ellipsizing.
+            let shown: Vec<String> = Self::menu_model_order(provider, &list)
+                .into_iter()
+                .filter(|m| {
+                    !menu_long || matches_filter(&format!("{} {}", provider.label_for(m), m))
+                })
+                .collect();
+            let geo = crate::design::geo();
+            let measure = |s: &str, size: f32| {
+                crate::delu_shell::bar_text_w(window, s, size, FontWeight(400.))
             };
             if menu_long {
                 let fh = {
@@ -7803,6 +7858,7 @@ impl Workspace {
                     )))
                     .label(format!("{} \u{b7} not found", provider.label_for(&current)))
                     .checked(true)
+                    .wrap(wrap_labels)
                     .disabled(true),
                 );
             }
@@ -7826,10 +7882,12 @@ impl Workspace {
                             format!("{desc} \u{b7} Not available with this key")
                         };
                     }
+                    widest = widest.max(measure(&desc, geo.text_xs));
                     let mut item =
                         MenuItem::new(SharedString::from(format!("reader-model-{}", row.id)))
                             .label(row.name.clone())
                             .checked(row.id == current)
+                            .wrap(wrap_labels)
                             .description(desc);
                     if row.go_only || !menu_live {
                         // Go-plan chat models may serve decision calls only under a
@@ -7856,10 +7914,20 @@ impl Workspace {
                 }
             } else {
                 let infos = local_infos_for(cx, provider);
-                for m in list {
-                    if menu_long && !matches_filter(&format!("{} {}", provider.label_for(&m), m)) {
-                        continue;
+                let mut separated = false;
+                for m in &shown {
+                    // A hairline after the recommended group, when the
+                    // shown rows include both groups.
+                    if !separated && !provider.models().contains(&m.as_str()) {
+                        separated = true;
+                        if shown
+                            .iter()
+                            .any(|x| provider.models().contains(&x.as_str()))
+                        {
+                            menu = menu.child(crate::design::MenuSeparator::new());
+                        }
                     }
+                    let m = m.clone();
                     let note = provider.model_note(&m).map(str::to_owned).or_else(|| {
                         infos
                             .as_ref()
@@ -7869,7 +7937,8 @@ impl Workspace {
                     });
                     let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
                         .label(provider.label_for(&m))
-                        .checked(m == current);
+                        .checked(m == current)
+                        .wrap(wrap_labels);
                     if menu_live {
                         item = item.on_click(cx.listener(move |w, _, _, cx| {
                             cx.global_mut::<ReaderUi>().model_open = false;
@@ -7879,6 +7948,7 @@ impl Workspace {
                         item = item.disabled(true);
                     }
                     if let Some(n) = &note {
+                        widest = widest.max(measure(n, geo.text_xs));
                         item = item.description(n.clone());
                     }
                     menu = menu.child(item);
@@ -7888,7 +7958,8 @@ impl Workspace {
             if typed_entry {
                 let id = filter.clone();
                 let mut item = MenuItem::new(SharedString::from(format!("reader-model-{filter}")))
-                    .label(filter.clone());
+                    .label(filter.clone())
+                    .wrap(wrap_labels);
                 if menu_live {
                     item = item.on_click(cx.listener(move |w, _, _, cx| {
                         cx.global_mut::<ReaderUi>().model_open = false;
@@ -7899,6 +7970,10 @@ impl Workspace {
                 }
                 menu = menu.child(item);
             }
+            // The width fits the longest name (and any description line),
+            // capped by the window; the face's own width plays no part.
+            let width = (widest + row_extras).min(avail);
+            menu = menu.w(px(width));
             let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
             deferred(
                 anchored()
