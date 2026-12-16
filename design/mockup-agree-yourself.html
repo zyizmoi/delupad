@@ -53,7 +53,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .note{position:relative;padding:34px 36px;min-width:0;min-height:0}
 .note .t{font-size:32px;font-weight:750;letter-spacing:-.03em;line-height:1.1}
 .note .w{font:400 19px/1.55 var(--prose);margin-top:14px;max-width:620px}
-.chip{background:var(--paper-3);border-radius:4px;padding:1px 5px}
+.chip{-webkit-box-decoration-break:clone;box-decoration-break:clone;background:var(--paper-3);border-radius:4px;padding:1px 5px}
 .pn{display:flex;flex-direction:column;min-width:0;min-height:0;border-left:1px solid var(--rule);font-size:13px;line-height:1.4;position:relative}
 .ph{display:flex;align-items:center;min-height:44px;padding:0 16px;gap:8px}.ph b{font-size:14px;font-weight:650}.ph span{font:500 11px var(--mono);color:var(--ink-3)}
 .fl{display:flex;gap:2px;padding:0 10px 10px;border-bottom:1px solid var(--rule)}
@@ -86,7 +86,9 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .mn button{display:flex;align-items:center;gap:9px;width:100%;min-height:32px;padding:0 8px;border-radius:6px;text-align:left}
 .mn button[aria-checked=true]{font-weight:650}.mn .ck{margin-left:auto}
 .mn button:focus-visible{outline-offset:-2px}
+.mn button[aria-disabled]{cursor:default}.mn button[aria-disabled]:hover{background:none}.mn button[aria-disabled]:not([aria-checked=true]){opacity:.45}
 .by{border-top:1px solid var(--rule);margin:5px 3px 0;padding:8px 5px 5px;font-size:12px;color:var(--ink-3)}
+.by div+div{margin-top:9px}.by b{font-weight:600;color:var(--ink-2)}
 .by q{display:block;font:400 14px/1.35 var(--prose);color:var(--ink-2);margin-top:4px;quotes:"“" "”"}
 
 /* reminder, toast, foot */
@@ -162,7 +164,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 <body>
 <main>
 <h1>Say yourself that two notes agree or disagree</h1>
-<p class="lead">Press the small line above a title and pick. Then try the last line of the list: Delu can do it for you, and the line is gone.</p>
+<p class="lead">Press the small word above a title and pick. Then try the last line of the list: Delu can do it for you, and the line is gone.</p>
 <div class="sw" id="sw" role="group" aria-label="Mock-up settings"></div>
 <p class="try" id="try" aria-live="polite"></p>
 <div class="stage" id="stage"></div>
@@ -176,11 +178,12 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 
 <h2>How it works</h2>
 <dl class="ans">
-<dt>What do the neutral lines mean?</dt><dd>“You link to it” is your own link: it says that the two belong together, not how. “Similar topic” is found on this device, without AI: the same subject, not more. A note you link to is always the first, also when its topic is similar.</dd>
+<dt>What do the words mean?</dt><dd>“Linked”: one of the two notes links to the other. It says that they belong together, not how. “Similar topic”: the same subject, found on this device without AI. “Agrees” and “Disagrees” say how. Each word is the same from both notes, and a linked note is never “Similar topic”.</dd>
+<dt>Which note has the link, or the mark?</dt><dd>Open the menu: “Linked in this note”, or “Linked in” and the other note’s title, with the sentence. If both link, you see both. A mark made in the other note is changed in that note, and the menu takes you to it. In the Graph, the arrow starts at the note that agrees.</dd>
 <dt>Everything is on</dt><dd>Connect an AI and say yes once: questions, notes that agree or disagree, and notes on a similar topic are all on. Before that yes, nothing leaves the device. “Not now” keeps it all off.</dd>
 <dt>Does Delu ask me to confirm?</dt><dd>No. What Delu finds simply counts, in the list, under Tensions and in the Graph. Nothing is written into your note.</dd>
-<dt>What if Delu is wrong?</dt><dd>Press the line above the title and pick another word, or Not related. One Undo. Delu does not bring the pair back unless one of the two passages changes.</dd>
-<dt>Where does a card come from?</dt><dd>Open its menu: “From your link” with the sentence, “Found on this device, no AI”, or “Found by Delu” with the two passages. Pick a word yourself and it is yours. Only then is it written into your note’s header.</dd>
+<dt>What if Delu is wrong?</dt><dd>Press the word above the title and pick another, or Not related. One Undo. Delu does not bring the pair back unless one of the two passages changes.</dd>
+<dt>Where does a card come from?</dt><dd>Open its menu: “Linked in” with the sentence, “Found on this device, no AI”, or “Found by Delu” with the two passages. Pick a word yourself and it is yours. Only then is it written into the header of the note you have open.</dd>
 <dt>Off stays off</dt><dd>Whatever you switch off stays off, also after an update or with another AI.</dd>
 <dt>When is there a line at the end?</dt><dd>Only while there is something for you to do: no AI yet, comparing is off, or a download on mobile data. Otherwise the list just ends.</dd>
 <dt>How do I see that Delu found something?</dt><dd>On the note itself, in the count on Tensions and in the Graph. The list never scrolls by itself.</dd>
@@ -202,11 +205,11 @@ const NOTES=[
  {id:'shops',t:'Shops do fine without parking',p:'Most people on our high street came on foot or by bus. The shops that count their customers know it.',b:'similar',x:78,y:130,l:['Shops do fine','without parking']},
  {id:'near',t:'Keep some parking by the shops',p:'My mum cannot walk far. A space outside the chemist is how she gets her tablets.',b:'similar',x:286,y:150,l:['Keep some parking','by the shops']},
  {id:'long',t:'What we lost when the market square became a car park, and what it would take to get it back',p:'The Saturday stalls fed half the town, and you met everyone you knew.',b:'similar',x:70,y:372,l:['What we lost when','the market square…']},
- {id:'library',t:'Open the library late',p:'It is the last warm room in town that asks nothing of you.',b:'link',back:1,s:'If they build <span class="chip">Homes on car parks</span>, give one ground floor to a library.',x:188,y:440,l:['Open the','library late']},
- {id:'bus',t:'Bus lanes first',p:'A full bus carries sixty people past the queue. Paint is cheap.',b:'link',s:'And with <span class="chip">Bus lanes first</span>, fewer of us would need the car at all.',x:296,y:364,l:['Bus lanes first']}];
-const ME={x:184,y:258},by=id=>NOTES.find(n=>n.id===id);
+ {id:'library',t:'Open the library late',p:'It is the last warm room in town that asks nothing of you.',b:'link',s:{them:'If they build <span class="chip">Homes on car parks</span>, give one ground floor to a library.'},x:188,y:440,l:['Open the','library late']},
+ {id:'bus',t:'Bus lanes first',p:'A full bus carries sixty people past the queue. Paint is cheap.',b:'link',s:{me:'And with <span class="chip">Bus lanes first</span>, fewer of us would need the car at all.',both:'Fewer parked cars leave room for <span class="chip">Homes on car parks</span>.'},x:296,y:364,l:['Bus lanes first']}];
+const HERE='Homes on car parks',ME={x:184,y:258},by=id=>NOTES.find(n=>n.id===id);
 const fresh=()=>({said:{},filter:'all',answered:false,gone:null,found:false,toast:null,undo:null,menu:null,sheet:null,pick:null,prov:'OpenAI',away:false,yes:false,run:null,mb:0,locked:false});
-const S={ai:'none',sim:'ready',local:'yes',theme:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',device:'desktop',...fresh()};
+const S={ai:'none',sim:'ready',other:'none',local:'yes',theme:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',device:'desktop',...fresh()};
 const root=document.documentElement,shot=()=>root.classList.contains('shot'),still=()=>shot()||matchMedia('(prefers-reduced-motion:reduce)').matches;
 const ic={x:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
  ck:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 8.5 3 3 6-7"/></svg>',
@@ -215,23 +218,28 @@ const ic={x:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke=
 const line=k=>'<svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true" fill="none">'+({similar:'<path d="M1 6h20" stroke="var(--rule-3)" stroke-dasharray="2 3"/>',link:'<path d="M1 6h20" stroke="var(--rule-3)"/>',
  ag:'<path d="M1 6h14" stroke="var(--ink-2)" stroke-width="1.5"/><path d="M14 2l7 4-7 4z" fill="var(--ink-2)"/>',
  di:'<path d="M1 4.2h20M1 7.8h20" stroke="var(--contra)" stroke-width="1.5"/>'}[k])+'</svg>';
-const SAY={similar:'Similar topic',link:'You link to it',ag:'This note agrees with it',di:'This note disagrees with it'};
+const SAY={similar:'Similar topic',link:'Linked',ag:'Agrees',di:'Disagrees'};
+/* read aloud the word is a whole sentence */
+const SAID={similar:'Similar topic to ',link:'Linked with ',ag:'Agrees with ',di:'Disagrees with '};
+/* a mark written in the other note: the same word from both sides, changed only in that note */
+const theirs=id=>S.other==='marked'&&id==='library'?'ag':'',held=id=>!!theirs(id)&&!S.said[id]&&!isFind(id);
 /* what Delu found counts like any relation, until the person says something else */
 const QUOTES=['Build homes on the ones nearest the station.','A space outside the chemist is how she gets her tablets.'];
 const isFind=id=>S.ai==='on'&&S.sim!=='off'&&S.found&&id==='near'&&!S.answered&&!S.said.near;
 const asks=id=>isFind(id)||(S.ai==='on'&&S.sim!=='off'&&S.found&&id==='near'&&S.said.near==='di');
-const kind=id=>isFind(id)?'di':S.said[id]||by(id).b;
+const kind=id=>isFind(id)||[S.said[id],theirs(id)].includes('di')?'di':S.said[id]||theirs(id)||by(id).b;
 const seen=()=>NOTES.filter(n=>n.id!==S.gone&&(S.sim==='ready'||n.b==='link'||S.said[n.id]));
 /* a link is the person's own and stays neutral: it wins over what the device finds about the same note */
-const says=(k,n)=>'<span class="says '+k+'">'+line(k)+'<span>'+(k==='link'&&n.back?'It links here':SAY[k])+'</span></span>';
-const plain=n=>n.b==='link'?'Just a link':'Just a similar topic';
-/* where the card comes from; a relation the person picked needs no such line */
-const from=n=>isFind(n.id)?'Found by Delu'+QUOTES.map(q=>'<q>'+q+'</q>').join(''):S.said[n.id]?'':n.b==='link'?'From your link<q>'+n.s+'</q>':'Found on this device, no AI';
+const says=k=>'<span class="says '+k+'">'+line(k)+'<span>'+SAY[k]+'</span></span>';
+const DONE={ag:'agreeing',di:'disagreeing'};
+const plain=n=>n.b==='link'?'Just linked':'Just a similar topic';
+/* where the card comes from; a relation the person picked in this note needs no such line */
+const from=n=>isFind(n.id)?'Found by Delu'+QUOTES.map(q=>'<q>'+q+'</q>').join(''):theirs(n.id)?(!S.said[n.id]?'Marked in <b>'+n.t+'</b>. The mark can only be changed in that note.':S.said[n.id]===theirs(n.id)?'Also marked in <b>'+n.t+'</b>.':'Marked as '+DONE[S.said[n.id]]+' in this note, as '+DONE[theirs(n.id)]+' in <b>'+n.t+'</b>.'):S.said[n.id]?'':n.b==='link'?[n.s.me&&['this note',n.s.me],n.s.them&&['<b>'+n.t+'</b>',n.s.them],S.other==='both'&&n.s.both&&['<b>'+n.t+'</b>',n.s.both]].filter(Boolean).map(([w,q])=>'<div>Linked in '+w+'<q>'+q+'</q></div>').join(''):'Found on this device, no AI';
 
 function card(n){const k=kind(n.id),v=S.said[n.id];
- return '<article class="cd'+(S.fresh&&isFind(n.id)?' in':'')+'" data-id="'+n.id+'"><div class="relrow"><button class="rel '+k+'" data-do="menu" aria-haspopup="menu" aria-expanded="'+(S.menu===n.id)+'"'+(S.locked?' disabled':'')+'>'+says(k,n)+(S.locked?'':ic.dn)+'</button></div><button class="tt" data-do="open">'+n.t+'</button><p>'+n.p+'</p>'+(asks(n.id)?'<div class="ask">Could the new homes keep a few spaces for people who cannot walk far?</div>':'')+(S.menu===n.id?menu(n,v):'')+'</article>'}
-const menu=(n,v)=>{const f=isFind(n.id),src=from(n),cur=f?'di':v||'',rows=[['ag',SAY.ag],['di',SAY.di],['',plain(n)]].concat(f?[['no','Not related']]:[]);
- return '<div class="mn"><div role="menu" aria-label="How the two notes relate"'+(src?' aria-describedby="by"':'')+'>'+rows.map(([o,w])=>'<button role="menuitemradio" data-do="pick" data-v="'+o+'" aria-checked="'+(cur===o)+'">'+(o==='no'?'<span style="width:22px;flex:none"></span>':line(o||n.b))+w+(cur===o?'<span class="ck">'+ic.ck+'</span>':'')+'</button>').join('')+'</div>'+(src?'<div class="by" id="by">'+src+'</div>':'')+'</div>'};
+ return '<article class="cd'+(S.fresh&&isFind(n.id)?' in':'')+'" data-id="'+n.id+'" aria-label="'+n.t+'"><div class="relrow"><button class="rel '+k+'" data-do="menu" aria-label="'+SAID[k]+HERE+(S.locked?'':held(n.id)?', marked in '+n.t:', change')+'" aria-haspopup="menu" aria-expanded="'+(S.menu===n.id)+'"'+(S.locked?' disabled':'')+'>'+says(k)+(S.locked?'':ic.dn)+'</button></div><button class="tt" data-do="open">'+n.t+'</button><p>'+n.p+'</p>'+(asks(n.id)?'<div class="ask">Could the new homes keep a few spaces for people who cannot walk far?</div>':'')+(S.menu===n.id?menu(n,v):'')+'</article>'}
+const menu=(n,v)=>{const f=isFind(n.id),src=from(n),no=held(n.id),cur=f?'di':v||(no?theirs(n.id):''),rows=[['ag',SAY.ag],['di',SAY.di],['',plain(n)]].concat(f?[['no','Not related']]:[]);
+ return '<div class="mn"><div role="menu" aria-label="How the two notes relate"'+(src?' aria-describedby="by"':'')+'>'+rows.map(([o,w])=>'<button role="menuitemradio" data-do="pick" data-v="'+o+'" aria-checked="'+(cur===o)+'"'+(no?' aria-disabled="true"':'')+'>'+(o==='no'?'<span style="width:22px;flex:none"></span>':line(o||n.b))+w+(cur===o?'<span class="ck">'+ic.ck+'</span>':'')+'</button>').join('')+(no?'<button role="menuitem" data-do="open"><span style="width:22px;flex:none"></span>Open that note</button>':'')+'</div>'+(src?'<div class="by" id="by">'+src+'</div>':'')+'</div>'};
 
 /* the last line of the list: only while there is something for the person to do */
 function offer(){const mk=(t,d,w,x)=>'<div class="hint"><span>'+t+'</span><button class="btn" data-do="'+d+'">'+w+'</button>'+(x?'<button class="x" data-do="away" aria-label="Put away for good">'+ic.x+'</button>':'<span></span>')+'</div>';
@@ -259,14 +267,14 @@ function sheet(){if(!S.sheet)return '';let h;
 function showSheet(f){$('#veil').innerHTML=sheet();$$('.note,.pn,.gr').forEach(e=>e.inert=!!S.sheet);if(!shot())$(f||(S.sheet==='sent'?'.sheet':'.sheet button'))?.focus({preventScroll:S.device!=='phone'&&innerWidth>=640})}
 
 /* graph */
-function edge(id){const n=by(id),k=kind(id),dx=n.x-ME.x,dy=n.y-ME.y,d=Math.hypot(dx,dy),ux=dx/d,uy=dy/d,a=[ME.x+ux*15,ME.y+uy*15],z=[n.x-ux*9,n.y-uy*9],P=(o,e=0)=>'M'+(a[0]-uy*o)+' '+(a[1]+ux*o)+'L'+(z[0]-uy*o-ux*e)+' '+(z[1]+ux*o-uy*e),mx=(a[0]+z[0])/2,my=(a[1]+z[1])/2;
+function edge(id){const n=by(id),k=kind(id),[f,t,rf,rt]=held(id)?[n,ME,9,n.y>ME.y+60?42:15]:[ME,n,15,9],dx=t.x-f.x,dy=t.y-f.y,d=Math.hypot(dx,dy),ux=dx/d,uy=dy/d,a=[f.x+ux*rf,f.y+uy*rf],z=[t.x-ux*rt,t.y-uy*rt],P=(o,e=0)=>'M'+(a[0]-uy*o)+' '+(a[1]+ux*o)+'L'+(z[0]-uy*o-ux*e)+' '+(z[1]+ux*o-uy*e),mx=(a[0]+z[0])/2,my=(a[1]+z[1])/2;
  if(k==='ag')return '<path class="e ag" pathLength="1" d="'+P(0,6)+'"/><path class="ah" d="M'+z[0]+' '+z[1]+'l'+(-ux*9-uy*4.5)+' '+(-uy*9+ux*4.5)+'l'+(uy*9)+' '+(-ux*9)+'z"/>';
  if(k==='di')return '<path class="e '+k+'" pathLength="1" d="'+P(1.75)+'"/><path class="e '+k+'" pathLength="1" d="'+P(-1.75)+'"/><g class="tl"><rect class="tile" x="'+(mx-10)+'" y="'+(my-10)+'" width="20" height="20" rx="6"/><path class="tg" d="M'+(mx-4.5)+' '+(my-2)+'h9M'+(mx-4.5)+' '+(my+2)+'h9M'+(mx+2.5)+' '+(my-5)+'l-5 10"/></g>';
  return '<path class="e '+k+'" d="'+P(0)+'"/>'}
-const drawn={};
+const drawn={},ek=id=>kind(id)+held(id); /* the same word from the other side turns the arrow */
 function graph(){const a=seen(),ns=a.map(n=>'<g data-n="'+n.id+'"><circle class="n" cx="'+n.x+'" cy="'+n.y+'" r="5.5"/><text x="'+n.x+'" y="'+(n.y<ME.y?n.y-(n.l.length>1?28:14):n.y+21)+'">'+n.l.map((w,i)=>'<tspan x="'+n.x+'" dy="'+(i?15:0)+'">'+w+'</tspan>').join('')+'</text></g>').join('');
- return '<div class="ph"><b>Graph</b></div><svg class="g" viewBox="'+(isPhone()?'-10 88 388 398':'0 60 368 450')+'" role="img" aria-label="Graph of this note and the notes around it"><g id="es">'+a.map(n=>{drawn[n.id]=kind(n.id);return '<g data-e="'+n.id+'">'+edge(n.id)+'</g>'}).join('')+'</g>'+ns+'<circle class="me" cx="'+ME.x+'" cy="'+ME.y+'" r="12"/><text class="me" style="fill:var(--ink);stroke:var(--paper);stroke-width:5px" x="'+ME.x+'" y="'+(ME.y+30)+'">Homes on car parks</text></svg>'}
-function edges(){seen().forEach(n=>{const k=kind(n.id);if(k===drawn[n.id])return;drawn[n.id]=k;const o=$('[data-e="'+n.id+'"]:not(.old)'),g=document.createElementNS('http://www.w3.org/2000/svg','g');g.dataset.e=n.id;g.innerHTML=edge(n.id);g.setAttribute('class','new');o.classList.add('old');o.after(g);setTimeout(()=>o.remove(),still()?0:120)})}
+ return '<div class="ph"><b>Graph</b></div><svg class="g" viewBox="'+(isPhone()?'-10 88 388 398':'0 60 368 450')+'" role="img" aria-label="Graph of this note and the notes around it"><g id="es">'+a.map(n=>{drawn[n.id]=ek(n.id);return '<g data-e="'+n.id+'">'+edge(n.id)+'</g>'}).join('')+'</g>'+ns+'<circle class="me" cx="'+ME.x+'" cy="'+ME.y+'" r="12"/><text class="me" style="fill:var(--ink);stroke:var(--paper);stroke-width:5px" x="'+ME.x+'" y="'+(ME.y+30)+'">Homes on car parks</text></svg>'}
+function edges(){seen().forEach(n=>{const k=ek(n.id);if(k===drawn[n.id])return;drawn[n.id]=k;const o=$('[data-e="'+n.id+'"]:not(.old)'),g=document.createElementNS('http://www.w3.org/2000/svg','g');g.dataset.e=n.id;g.innerHTML=edge(n.id);g.setAttribute('class','new');o.classList.add('old');o.after(g);setTimeout(()=>o.remove(),still()?0:120)})}
 
 const loc=()=>S.local==='yes'&&!isPhone();
 const isPhone=()=>S.device==='phone'||innerWidth<640;
@@ -288,7 +296,7 @@ function sync(){const bd=$('#bd'),f=document.activeElement,key=f&&bd.contains(f)
 /* the one place that says Delu is at work; read aloud when the word changes, not at every MB */
 function status(){const r=S.ai==='on'&&S.run,t={dl:'Downloading',wait:'Waiting for Wi-Fi',look:'Reading'}[r]||'Up to date';if($('#ft').textContent!==t)$('#ft').textContent=t;$('#mb').textContent=r==='dl'?S.mb+' of 30 MB':''}
 function tell(){$('#try').textContent=S.sim==='off'&&!S.run?'Similar topics are switched off: only links, and what you mark yourself.':S.ai==='none'?(S.away?'Put away for good. Start again brings it back here.':'The line about Delu is the last one in the list.'):S.ai==='off'?(S.away?'Put away for good. The switch is in Settings.':'Comparing is off, so the offer is the last line of the list.'):S.ai==='chose'?'Switched off in Settings: what Delu found is out of the list, your own marks stay. Press Connected and it is back.':S.run==='wait'?'On mobile data there is something to decide, so there is a line.':S.run?'Watch the foot of the list, the count on Tensions and the Graph.':'Delu found one: Keep some parking by the shops. Wrong? Press its line and pick.';
- const sw=[['ai','Delu AI',[['none','No AI'],['on','Connected'],['off','Comparing off'],['chose','Off in Settings']]],['sim','Similar topics',[['ready','Ready'],['wifi','Not yet, Wi-Fi'],['mobile','Not yet, mobile data'],['off','Off']]],['local','Local models',[['yes','From 0.3.0'],['no','Before']]],['theme','Look',[['light','Light'],['dark','Dark']]],['device','Size',[['desktop','Desktop'],['phone','Phone']]]].filter(([k])=>k!=='device'||innerWidth>=640).map(([k,w,o])=>'<fieldset><legend>'+w+'</legend><div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='sim'?S.simSet||S.sim:S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>').join('')+'<button class="again" data-again>Start again</button>';if($('#sw').dataset.h!==sw){$('#sw').dataset.h=sw;$('#sw').innerHTML=sw}}
+ const sw=[['ai','Delu AI',[['none','No AI'],['on','Connected'],['off','Comparing off'],['chose','Off in Settings']]],['sim','Similar topics',[['ready','Ready'],['wifi','Not yet, Wi-Fi'],['mobile','Not yet, mobile data'],['off','Off']]],['other','Other notes',[['none','As they are'],['both','Bus lanes links back'],['marked','Library is marked']]],['local','Local models',[['yes','From 0.3.0'],['no','Before']]],['theme','Look',[['light','Light'],['dark','Dark']]],['device','Size',[['desktop','Desktop'],['phone','Phone']]]].filter(([k])=>k!=='device'||innerWidth>=640).map(([k,w,o])=>'<fieldset><legend>'+w+'</legend><div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='sim'?S.simSet||S.sim:S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>').join('')+'<button class="again" data-again>Start again</button>';if($('#sw').dataset.h!==sw){$('#sw').dataset.h=sw;$('#sw').innerHTML=sw}}
 
 let tm,wk;
 const stop=()=>{clearTimeout(wk);clearInterval(wk)};
@@ -300,7 +308,7 @@ function set(id,v){const was=S.said[id]||'',f=isFind(id);if(!f&&v===was)return;
  if(v==='ag'||v==='di')S.said[id]=v;else delete S.said[id];
  if(id==='near'&&S.found)S.answered=true; /* the person has spoken about this pair: Delu does not bring it back */
  if(v==='no')S.gone=id;
- S.toast={m:v==='no'?'Marked as not related':v?'Marked as '+(v==='ag'?'agreeing':'disagreeing'):f?'Marked as '+plain(by(id)).toLowerCase():'Mark removed'};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);redraw()}
+ S.toast={m:v==='no'?'Marked as not related':v?'Marked as '+DONE[v]:f?'Marked as '+plain(by(id)).toLowerCase():theirs(id)?'Mark removed in this note':'Mark removed'};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);redraw()}
 function undo(){const u=S.undo;if(!u)return;clearTimeout(tm);Object.assign(S,u);S.undo=S.toast=null;redraw()}
 /* a note that leaves or comes back changes the Graph's notes, not only its lines */
 function redraw(){if(seen().some(n=>!$('[data-e="'+n.id+'"]'))||$$('#gr g[data-n]').length!==seen().length)$('#gr').innerHTML=graph();sync()}
@@ -308,7 +316,7 @@ function redraw(){if(seen().some(n=>!$('[data-e="'+n.id+'"]'))||$$('#gr g[data-n
 const toLast=()=>{const c=$$('#bd .cd').at(-1);(c?$('.rel',c)||$('.tt',c):$('#fl [aria-pressed=true]')).focus({preventScroll:true})};
 const toLine=()=>{const b=$('.hint:not(.gone) .btn');b?b.focus({preventScroll:true}):toLast()};
 function act(b,id){const v=b.dataset.v;({
- pick(){const l=$$('#bd .cd'),i=l.findIndex(c=>c.dataset.id===id),nx=(l[i+1]||l[i-1])?.dataset.id;S.menu=null;set(id,v);sync();($('[data-id="'+id+'"] .rel')||$('[data-id="'+nx+'"] .rel')).focus({preventScroll:true})},
+ pick(){if(b.getAttribute('aria-disabled'))return;const l=$$('#bd .cd'),i=l.findIndex(c=>c.dataset.id===id),nx=(l[i+1]||l[i-1])?.dataset.id;S.menu=null;set(id,v);sync();($('[data-id="'+id+'"] .rel')||$('[data-id="'+nx+'"] .rel')).focus({preventScroll:true})},
  menu(){S.menu=S.menu===id?null:id;sync();$('.mn button[aria-checked=true]')?.focus({preventScroll:true})},undo,
  away(){S.away=true;sync();toLast()},
  setup(){S.sheet='pick';S.pick=null;showSheet()},
@@ -316,11 +324,11 @@ function act(b,id){const v=b.dataset.v;({
  connect(){S.sheet='sent';showSheet()},close(){S.sheet=null;showSheet();toLine()},
  yes(){if(S.sim==='off')S.sim=S.simSet='ready';Object.assign(S,{yes:true,ai:'on',sheet:null});showSheet();work();toLast()},notnow(){Object.assign(S,{ai:'off',yes:false,sheet:null});showSheet();sync();toLine()},
  on(){if(!S.yes){S.sheet='sent';showSheet();return}S.ai='on';work();toLast()},now(){S.sim='wifi';load();toLast()},
- open(){$('#try').textContent='In the app this opens “'+by(id).t+'”.'},retry(){S.toast=null;sync()}})[b.dataset.do]?.()}
+ open(){if(S.menu){S.menu=null;sync();$('[data-id="'+id+'"] .rel').focus({preventScroll:true})}$('#try').textContent='In the app this opens “'+by(id).t+'”.'},retry(){S.toast=null;sync()}})[b.dataset.do]?.()}
 const begin=()=>{stop();clearTimeout(tm);const k=S.simSet||S.sim,keep=S.keep&&{said:S.said,answered:S.answered,gone:S.gone};S.keep=false;Object.assign(S,fresh(),keep||{});S.simSet=k;S.sim=k;if(S.ai!=='none')S.yes=true;if(S.ai==='on'&&k==='ready')S.found=true;draw();if(S.ai==='on'&&k!=='ready'&&k!=='off')work()};
 document.addEventListener('click',e=>{const b=e.target.closest('button'),c=e.target.closest('.cd');
  if(b?.dataset.k){const k=b.dataset.k,v=b.dataset.v;if(k==='sim'){S.simSet=v;S.keep=true}else{if(k==='ai')S.keep=['on','chose'].includes(S.ai)&&['on','chose'].includes(v);S[k]=v}if(k==='ai'||k==='sim')begin();else{S.menu=null;draw()}$('[data-k='+k+'][data-v='+v+']').focus({preventScroll:true});return}
- if(b&&'again' in b.dataset){S.ai='none';S.simSet='ready';begin();$('[data-again]').focus({preventScroll:true});return}
+ if(b&&'again' in b.dataset){S.ai='none';S.simSet='ready';S.other='none';begin();$('[data-again]').focus({preventScroll:true});return}
  if(b?.dataset.f){S.filter=b.dataset.f;sync();$('[data-f="'+S.filter+'"]').focus({preventScroll:true});return}
  if(S.menu&&!b?.dataset.do){S.menu=null;sync()}
  if(b?.dataset.do)act(b,c?.dataset.id)});
@@ -341,13 +349,13 @@ const SH={full:{v:'full',said:{shops:'ag',near:'di'},toast:'Marked as disagreein
  t1:OFF,t2:{...ON,said:{},run:'look'},t3:{...ON,said:{},found:true,fresh:true},
  s0:{},s1:{v:'sh',sheet:'pick'},s2:{v:'sh',sheet:'pick',pick:'Anthropic'},s3:{v:'sh',sheet:'sent',sim:'wifi'},s4:{v:'sh',sheet:'sent',prov:'Local model'},s5:{v:'sh',sheet:'sent',sim:'mobile',theme:'dark'},s6:{local:'no'},
  d0:{sim:'off',said:{bus:'ag'}},d1:{...ON,said:{},sim:'wifi',run:'dl',mb:12},d2:{...ON,said:{},sim:'mobile',run:'wait'},
- rest:{away:true},menu:{away:true,menu:'shops'},lmenu:{away:true,menu:'bus'},bmenu:{...P,away:true,menu:'library',theme:'dark'},focus:{away:true,fo:'library'},chosen:{away:true,said:{shops:'ag',near:'di'}},found:{...ON,found:true},fmenu:{...ON,said:{},found:true,menu:'near'},notrel:{...P,...ON,said:{},found:true,answered:true,gone:'near',toast:'Marked as not related'},fmphone:{...P,...ON,said:{},found:true,menu:'near',theme:'dark'},toastp:{...P,away:true,said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},removed:{...P,away:true,said:{shops:'ag'},toast:'Mark removed'},
+ rest:{away:true},menu:{away:true,menu:'shops'},lmenu:{away:true,menu:'bus'},bmenu:{...P,away:true,menu:'library',theme:'dark'},both:{away:true,other:'both',menu:'bus'},their:{away:true,other:'marked',menu:'library'},theirp:{...P,away:true,other:'marked',menu:'library',theme:'dark'},focus:{away:true,fo:'library'},chosen:{away:true,said:{shops:'ag',near:'di'}},found:{...ON,found:true},fmenu:{...ON,said:{},found:true,menu:'near'},notrel:{...P,...ON,said:{},found:true,answered:true,gone:'near',toast:'Marked as not related'},fmphone:{...P,...ON,said:{},found:true,menu:'near',theme:'dark'},toastp:{...P,away:true,said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},removed:{...P,away:true,said:{shops:'ag'},toast:'Mark removed'},
  locked:{away:true,locked:true,said:{shops:'ag'}},error:{...P,away:true,toast:'Could not save. Nothing changed.',bad:1},phone:{...P,away:true,menu:'shops'},phdark:{...P,...OFF,theme:'dark'}};
 const CAP={wideA:{full:['Just marked','The card, the Graph and one plain message say the same thing. '],fulldark:['Dark, with everything on','One of these Delu found, two you marked. They look the same and count the same.']},
  picsT:{t1:['1. The offer','An AI is connected, but comparing is off. The line is there from the start.'],t2:['2. Pressed','The line is gone. Reading, at the foot, is all that says Delu is at work.'],t3:['3. Found','It counts at once: the card, the count on Tensions and the line in the Graph. Nothing to confirm, and nothing is written into your note.']},
  picsS:{s0:['1. The last line of the list','There from the start. The cross puts it away for good.'],s1:['2. Choose','The same list as in Settings.'],s2:['3. Paste a key','It opens in place. ChatGPT signs in instead.'],s3:['4. One yes','It names everything that is sent, and the download.'],s4:['With a local model','Nothing is sent, so it says only that.'],s6:['Before 0.3.0','Without local models.']},
  picsD:{d0:['Switched off, no AI','Only links, and what you marked yourself. It is the same before the download.'],d1:['On Wi-Fi','Nothing to decide, so no line. The foot says how far it is.'],d2:['On mobile data','It starts by itself on Wi-Fi, or you press now.'],s5:['The yes on mobile data','Dark']},
- picsB:{rest:['At rest','The line above each title is a button.'],menu:['A similar topic','Its menu says it was found on this device, without AI.'],lmenu:['A note you link to','Neutral until you say more. The menu shows your sentence with the link.'],bmenu:['A note that links here, phone, dark','The sentence is from that note.'],focus:['By keyboard','Up and down go from card to card, Enter opens the menu.'],chosen:['Marked','Each card is one plain sentence.'],found:['What Delu found','A card like every other, with Delu’s question under it.'],fmenu:['Its menu','It says who found it, and the two passages. Pick one yourself and it is your word.'],notrel:['Not related, phone','The note leaves the list. One Undo.'],fmphone:['Its menu, phone, dark',''],toastp:['The message, phone',''],removed:['Taken back','By picking Just a similar topic.'],error:['Could not save',''],locked:['Note cannot be changed','No menu, the words stay.'],phone:['Menu, phone','Every target is 48 high.'],phdark:['The offer, phone, dark','']}};
+ picsB:{rest:['At rest','The word above each title is a button.'],menu:['A similar topic','Its menu says it was found on this device, without AI.'],lmenu:['Linked in this note','Neutral until you say more. The menu shows the sentence with the link.'],bmenu:['Linked in the other note, phone, dark','The same word on the card. The menu names the note.'],both:['Both link','One card, both sentences.'],their:['Marked in the other note','Changed only there, so the menu says so and takes you to it.'],theirp:['The same, phone, dark',''],focus:['By keyboard','Up and down go from card to card, Enter opens the menu.'],chosen:['Marked','One word, the same from both notes.'],found:['What Delu found','A card like every other, with Delu’s question under it.'],fmenu:['Its menu','It says who found it, and the two passages. Pick one yourself and it is your word.'],notrel:['Not related, phone','The note leaves the list. One Undo.'],fmphone:['Its menu, phone, dark',''],toastp:['The message, phone',''],removed:['Taken back','By picking Just a similar topic.'],error:['Could not save',''],locked:['Note cannot be changed','No menu, the words stay.'],phone:['Menu, phone','Every target is 48 high.'],phdark:['The offer, phone, dark','']}};
 const PIC=/*PICS*/{}/*/PICS*/;
 for(const g in CAP)$('#'+g).innerHTML=Object.entries(CAP[g]).filter(([k])=>PIC[k]).map(([k,[b,t]])=>'<figure><img src="'+PIC[k]+'" alt="'+b+'"><figcaption><b>'+b+'.</b> '+t+'</figcaption></figure>').join('');
 const sh=location.hash.match(/^#shot=(\w+)/);
