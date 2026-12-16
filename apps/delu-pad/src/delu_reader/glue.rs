@@ -1886,6 +1886,10 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The probe timeouts in use (discovery, a typed address, a model fetch),
+    /// longest first: a press waiting longer than this starts anew.
+    const PRESS_RECHECK_LIMIT_MS: u64 = 3_000;
+
     /// Whether `why` is the missing-saved-model refusal for the choice in
     /// use right now (its text names the saved pick the live list lacks).
     fn reader_missing_model(&self, cx: &mut Context<Self>, why: &str) -> bool {
@@ -1904,11 +1908,14 @@ impl Workspace {
     /// list: ask the server once (the shared short probe) before refusing.
     /// The look's completion resumes this press (`reader_after_models_looked`);
     /// found in the same press runs the check, still missing refuses. One
-    /// look per press, never polling. True when the press now waits.
+    /// look per press, never polling. A press still waiting past the
+    /// probe's time limit starts anew instead of waiting forever. True
+    /// when the press now waits (the bar shows its busy word meanwhile).
     fn reader_missing_recheck(
         &mut self,
         why: &str,
         kind: CheckKind,
+        key: &str,
         cx: &mut Context<Self>,
     ) -> bool {
         if !self.reader_missing_model(cx, why) || !cx.has_global::<crate::delu_settings::ReaderUi>()
@@ -1919,9 +1926,18 @@ impl Workspace {
         if crate::delu_settings::Provider::OnThisComputer.saved_custom_refused(&prefs) {
             return false;
         }
-        let ui = cx.global_mut::<crate::delu_settings::ReaderUi>();
-        if ui.press_recheck.is_some() {
-            return true;
+        let now = super::clock::now_ms();
+        let mut expired = false;
+        {
+            let ui = cx.global::<crate::delu_settings::ReaderUi>();
+            if let Some(p) = &ui.press_recheck {
+                if p.note_key == key
+                    && now.saturating_sub(p.started_ms) <= Self::PRESS_RECHECK_LIMIT_MS
+                {
+                    return true;
+                }
+                expired = p.note_key == key;
+            }
         }
         ui.press_recheck = Some(kind);
         self.reader_probe_local_now(cx);
@@ -1942,6 +1958,17 @@ impl Workspace {
         else {
             return;
         };
+        self.reader.press_waiting = false;
+        // The provider or the note changed while the look was out: this
+        // press answers none of it. Dropped, never checked elsewhere.
+        let prefs_now = crate::settings::prefs().reader;
+        if crate::delu_settings::effective_provider(&prefs_now) != pending.provider
+            || self.reader.note_key() != Some(pending.note_key.as_str())
+        {
+            cx.notify();
+            return;
+        }
+        let kind = pending.kind;
         self.reader_sync_client(cx);
         // The choice can stand while its refusal goes stale (the list moved
         // under it): when the saved pick is listed again, the refusal is
@@ -2012,7 +2039,7 @@ impl Workspace {
             return;
         }
         if let Some(why) = self.reader.refusal.clone() {
-            if !rechecked && self.reader_missing_recheck(&why, kind, cx) {
+            if !rechecked && self.reader_missing_recheck(&why, kind, &key, cx) {
                 cx.notify();
                 return;
             }
@@ -4451,11 +4478,9 @@ impl Workspace {
             .into_iter()
             .find(|(_, r, _)| !r.is_empty())
         else {
-            if let Some(key) = self.reader.note_key().map(str::to_owned) {
-                self.reader
-                    .set_line_at(&key, Some("Select the new words in the note first".into()));
-            }
-            cx.notify();
+            // Nothing selected: draw the eye to the panel's own sentence
+            // for one motion beat (its ink, announced), then let it be.
+            self.flash_detached_hint(cx);
             return;
         };
         let Some(b) = self.reader.bridge.as_mut() else {
