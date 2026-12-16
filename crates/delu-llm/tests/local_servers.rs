@@ -1586,6 +1586,36 @@ async fn a_well_known_port_names_its_app_only_by_its_answer() {
     lm_studio.stop();
 }
 
+/// An embedding model whose `/api/show` never answers is still not offered.
+#[tokio::test]
+async fn an_embedder_that_misses_the_deadline_is_not_offered() {
+    let slow = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /api/tags") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"models":[
+                    {"name":"qwen3:4b","details":{"family":"qwen3"}},
+                    {"name":"all-minilm","details":{"family":"bert"}},
+                    {"name":"nomic","details":{"family":"nomic-bert"}},
+                    {"name":"qwen3-Embedding:0.6b","details":{"family":"qwen3"}}]}"#
+                    .to_owned(),
+            )
+        } else {
+            Resp::Hold
+        }
+    })
+    .await;
+    let http = FetchHttp::no_proxy();
+    let mut found = probe_local_server(&http, &slow.root, LocalServerKind::Ollama, None, 500)
+        .await
+        .unwrap();
+    delu_llm::retain_chat_models(&mut found.models);
+    let ids: Vec<&str> = found.models.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["qwen3:4b"]);
+    slow.stop();
+}
+
 /// H8: one limit for the whole look, however many models a server lists and however
 /// slowly it answers about each, and beside a server that never answers at all.
 #[tokio::test]
