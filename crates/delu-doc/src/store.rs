@@ -4053,6 +4053,19 @@ impl Store {
         self.serialize_with_copies(id, doc, disk).0
     }
 
+    /// `serialize_doc`, and the refusal a preserving save would hit (audit
+    /// H3/later): link-rewriting writers must leave the file alone and say
+    /// so rather than write the candidate text over it.
+    fn serialize_doc_checked(
+        &self,
+        id: &str,
+        doc: &Document,
+        disk: Option<&str>,
+    ) -> (String, Option<String>) {
+        let (text, _copies, refusal) = self.serialize_with_copies(id, doc, disk);
+        (text, refusal)
+    }
+
     /// `serialize_doc`, and the library files a 本机文件 needs copied beside
     /// it: (source, path relative to its folder). The third element refuses
     /// the save (audit F2): writing would rewrite blocks nobody touched.
@@ -6330,7 +6343,14 @@ impl Store {
             .get(id)
             .cloned()
             .or_else(|| self.read_doc_text(id).ok());
-        Ok(self.serialize_doc(id, doc, base.as_deref()))
+        // A refused serialization is reported as itself on the merge path,
+        // not flattened into the candidate text under changed-on-disk
+        // wording (review "later").
+        let (text, refusal) = self.serialize_doc_checked(id, doc, base.as_deref());
+        match refusal {
+            Some(why) => Err(anyhow::anyhow!(why)),
+            None => Ok(text),
+        }
     }
 
     /// Writes a merged text (H1) in place of the outside change a refused save
@@ -9181,6 +9201,56 @@ mod tests {
             "the mid-save race is named: {err}"
         );
         assert_eq!(crate::vfs::read_to_string(&file).unwrap(), outside);
+    }
+
+    /// H3 (review): the refusal itself is pinned — the save errors with the
+    /// refusal message, the file's bytes and modification time are
+    /// unchanged, the merge path (`editor_text`) reports the refusal as
+    /// itself, and the editor's words survive as a kept version. Removing
+    /// the bail in `write_doc_against` fails this test.
+    #[test]
+    fn refused_serialize_keeps_file_time_and_editor_words() {
+        let lib = Lib::new("editor-refusal-pinned");
+        let mut s = lib.open();
+        let d = crate::markdown::parse_file("Base line.\n", "Note", None);
+        let id = s.create_markdown(&d, "").unwrap();
+        let file = lib.0.join("Note.md");
+        let base = crate::vfs::read_to_string(&file).unwrap();
+        let mtime0 = crate::vfs::metadata(&file)
+            .and_then(|m| m.modified())
+            .unwrap();
+        s.load_for_edit(&id, false).unwrap();
+        let editor = crate::markdown::parse_file("Edited words here.\n", "Note", None);
+        crate::markdown::FORCE_REFUSAL.with(|f| f.set(true));
+        let merge_err = s.editor_text(&id, &editor).unwrap_err();
+        assert!(
+            merge_err.to_string().contains("could not save this note"),
+            "merge path names the refusal: {merge_err}"
+        );
+        let err = s.save_editor(&id, &editor).unwrap_err();
+        crate::markdown::FORCE_REFUSAL.with(|f| f.set(false));
+        assert!(
+            err.to_string().contains("could not save this note"),
+            "refusal message shown: {err}"
+        );
+        assert_eq!(crate::vfs::read_to_string(&file).unwrap(), base);
+        assert_eq!(
+            crate::vfs::metadata(&file)
+                .and_then(|m| m.modified())
+                .unwrap(),
+            mtime0,
+            "a refused save does not touch the file's time"
+        );
+        // The editor's words are kept recoverable.
+        s.keep_unsaved(&id, &editor);
+        let vs = s.versions(&id);
+        assert!(!vs.is_empty(), "a version keeps the refused edit");
+        assert!(
+            vs.iter().any(|v| s
+                .version_text(&id, &v.name)
+                .is_ok_and(|t| t.contains("Edited words here"))),
+            "a kept version holds the editor's words"
+        );
     }
 
     /// H1: with no local edits the save still refuses; the caller reloads or

@@ -2325,7 +2325,14 @@ pub(crate) fn write_file_with_layout(
     // saver refuses the save, keeping the person's words in the editor —
     // unless even the canonical form misreads (a construct the writer cannot
     // say), where the preserving candidate is the least wrong text there is.
+    const REFUSAL_MSG: &str = "Delupad could not save this note without rewriting parts you did not touch, so the file was left as it was. Your words are kept in the editor; copy them or save a copy elsewhere.";
     let (body, refusal) = match opts.original {
+        // Test seam (audit H3): an armed refusal takes the fallback outcome
+        // directly, whatever the attempts would have done.
+        _ if refusal_armed() => (
+            preserve(layout, &pieces, &opts, false, true, false, 0),
+            Some(REFUSAL_MSG.to_string()),
+        ),
         Some(_) => {
             let mut refusal: Option<String> = None;
             // The fifth form loosens the gaps around edited blocks (a block
@@ -2351,10 +2358,7 @@ pub(crate) fn write_file_with_layout(
             .find(|body| reads_as(body, &canonical, &opts))
             .unwrap_or_else(|| {
                 if reads_as(&canonical, &canonical, &opts) {
-                    refusal = Some(
-                        "Delupad could not save this note without rewriting parts you did not touch, so the file was left as it was. Your words are kept in the editor; copy them or save a copy elsewhere."
-                            .to_string(),
-                    );
+                    refusal = Some(REFUSAL_MSG.to_string());
                 }
                 preserve(layout, &pieces, &opts, false, true, false, 0)
             });
@@ -2969,6 +2973,24 @@ fn joined(pieces: &[Piece]) -> String {
         .trim_end()
         .to_string()
         + "\n"
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam (audit H3): force the refusal fallback so the saver's bail
+    /// is pinned by a test even though no real document reaches it now.
+    pub(crate) static FORCE_REFUSAL: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn refusal_armed() -> bool {
+    FORCE_REFUSAL.with(|f| f.get())
+}
+
+#[cfg(not(test))]
+fn refusal_armed() -> bool {
+    false
 }
 
 /// Whether `body` reads back as the blocks that were written as `canonical`.
