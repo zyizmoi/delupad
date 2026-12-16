@@ -1682,8 +1682,10 @@ version = "0.2.0-beta.2"
 dependencies = [
  "bytes",
  "delu-ai",
+ "delu-core",
  "delu-native",
  "delu-ports",
+ "delu-reader",
  "futures",
  "http",
  "log",
