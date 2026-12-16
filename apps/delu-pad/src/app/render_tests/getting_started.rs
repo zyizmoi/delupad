@@ -2105,6 +2105,16 @@ fn ai_step_paste_now(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
     ));
     click(cx, "reader-paste");
     cx.run_until_parked();
+    // The test transport cannot accept the key; with nothing connected in
+    // use an accepted key comes into use, so seed the acceptance the
+    // helper's callers describe.
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            crate::delu_settings::Provider::OpenAi,
+            crate::delu_settings::KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
     draw(cx, ws, (1440., 900.));
 }
 
@@ -2128,11 +2138,20 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
         "sk-sample-0000000001".to_string(),
     ));
     click(cx, "reader-paste");
-    // The save settles first (activation and the consent hold happen on
-    // save, not on the click): the fake bridge then covers every later
-    // call (spec §5.5; the key check itself rides models_http, a failing
-    // double under test).
+    // The save settles first (activation and the consent hold happen when
+    // the key is accepted, not on the click): the fake bridge then covers
+    // every later call (spec §5.5; the key check itself rides models_http,
+    // a failing double under test, so seed the acceptance).
     cx.run_until_parked();
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            crate::delu_settings::Provider::OpenAi,
+            crate::delu_settings::KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
     let (mock, http) = fake_bridge_http(&ws, cx);
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
@@ -2263,6 +2282,15 @@ fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
     ));
     click(cx, "reader-paste");
     cx.run_until_parked();
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            crate::delu_settings::Provider::OpenAi,
+            crate::delu_settings::KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
     let (mock, http) = fake_bridge_http(&ws, cx);
     click(cx, "gs-next");
     draw(cx, &ws, (1360., 900.));
@@ -2592,8 +2620,8 @@ fn typed_key_discarded_on_system_back(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
-/// M1: Paste saves the clipboard key and discards the typed one with it:
-/// the field is empty behind the hint face afterwards.
+/// M1: Connect and use while editing submits the typed key (as Enter
+/// does); the field is empty behind the hint face afterwards.
 #[gpui::test]
 fn typed_key_discarded_when_paste_saves(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
@@ -2614,8 +2642,8 @@ fn typed_key_discarded_when_paste_saves(cx: &mut TestAppContext) {
         crate::settings::prefs()
             .reader
             .key_hint(crate::delu_settings::Provider::OpenAi),
-        Some(crate::delu_settings::key_hint_for("sk-clipboard-key-2222").as_str()),
-        "the clipboard key is the saved one, not the typed one"
+        Some(crate::delu_settings::key_hint_for("sk-typed-key-1111").as_str()),
+        "the typed key is the saved one: the button submits the edit"
     );
     assert_typed_key_discarded(cx);
     crate::design::motion::set_test_level(None);
@@ -2753,6 +2781,12 @@ fn flow_keys_never_change_the_note_behind(cx: &mut TestAppContext) {
         draw(cx, &ws, (1440., 1400.));
         click(cx, "OpenAI");
         draw(cx, &ws, (1440., 1400.));
+        if cx.debug_bounds("reader-key").is_none() {
+            // The keys above may already have viewed OpenAI (roving), so
+            // the click closed its detail; click again to reopen it.
+            click(cx, "OpenAI");
+            draw(cx, &ws, (1440., 1400.));
+        }
         click(cx, "reader-key");
         draw(cx, &ws, (1440., 1400.));
         cx.simulate_input("sk-typed-key-1111");
@@ -2825,6 +2859,8 @@ impl Future for GatedReply {
 
 impl FakeLocal {
     fn new(up: bool, gated: bool, delay_ms: u64) -> Self {
+        // A fake local server asks for the local row (off in beta.3).
+        crate::delu_settings::set_local_row_for_test(true);
         Self {
             state: std::sync::Arc::new(std::sync::Mutex::new(FakeLocalState {
                 up,
@@ -2921,6 +2957,8 @@ impl delu_ports::HttpClient for FakeLocal {
 }
 
 fn set_fake_local(cx: &mut VisualTestContext, fake: &FakeLocal) {
+    // A fake local server asks for the local row (off in beta.3).
+    crate::delu_settings::set_local_row_for_test(true);
     let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
     cx.update(|_, app| {
         crate::delu_settings::set_local_http_for_test(app, Some(http));
@@ -3164,6 +3202,10 @@ fn try_again_is_a_tab_stop_after_the_tile(cx: &mut TestAppContext) {
     // The server starts while the screen is open: Tab reaches Try again
     // again, Enter finds it, and focus is still sensible with the button gone.
     fake.set_up(true);
+    // Re-land on the tile the deterministic way (wherever Space left
+    // focus), then one Tab reaches Try again again.
+    focus_primary(cx);
+    tab_n(cx, 4);
     tab_n(cx, 1);
     assert!(retry_at(cx), "Try again is the stop after the tile again");
     cx.simulate_keystrokes("enter");
@@ -3576,16 +3618,20 @@ fn step5_low_window_sample_leaves_short_scroll_at_900x700(cx: &mut TestAppContex
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     reset_connect_pick(&ws, cx);
+    // beta.3 ships no local row: this fit check is the shipping page.
+    crate::delu_settings::set_local_row_for_test(false);
     open_flow(&ws, cx, 4);
     draw(cx, &ws, (900., 700.));
     draw(cx, &ws, (900., 700.));
     // The harness text metrics wrap the sample card's body wider than the
     // app's own fonts do, so assert the overflow the shrink leaves (the
     // pictures at this size are the fit proof in the real font), every row
-    // reachable by wheel (previous test) and found-first below.
+    // reachable by wheel (previous test) and found-first below. The
+    // 30-character ChatGPT sub now wraps one tile row taller under the
+    // harness metrics (90px measured); the real font fits it on one line.
     let max = crate::design::scroll::handle("gs-scroll").max_offset();
     assert!(
-        f32::from(max.y) <= 75.,
+        f32::from(max.y) <= 95.,
         "low-window sample leaves at most a short scroll at 900x700 (max {max:?})"
     );
     assert!(
@@ -3798,8 +3844,11 @@ fn step5_reopening_and_rechoosing_reask_the_local_search(cx: &mut TestAppContext
         f32::from(local.top()) < f32::from(chat.top()),
         "order froze at the opening (stale found): local {local:?} chatgpt {chat:?}"
     );
-    // Re-choosing the row asks again too.
+    // Re-choosing the row asks again too: the first click closes its
+    // detail, the second reopens it and asks.
     let hits = fake.hits();
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
     click(cx, "On this computer");
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
@@ -3948,8 +3997,7 @@ fn step5_local_found_with_model_becomes_active(cx: &mut TestAppContext) {
 }
 
 /// Anthropic is connected and in use: looking at On this computer while the
-/// server is found does not switch away from it; clicking the found row (a
-/// deliberate choice) does.
+/// server is found does not switch away from it; its Use button does.
 #[gpui::test]
 fn settings_local_found_while_anthropic_in_use_keeps_anthropic(cx: &mut TestAppContext) {
     use crate::delu_settings::{LocalProbe, Provider};
@@ -3974,12 +4022,12 @@ fn settings_local_found_while_anthropic_in_use_keeps_anthropic(cx: &mut TestAppC
         Provider::Anthropic,
         "looking at the found row did not switch away from Anthropic"
     );
-    click(cx, "On this computer");
+    click(cx, "reader-right-OnThisComputer");
     draw(cx, &ws, (1440., 1400.));
     assert_eq!(
         crate::settings::prefs().reader.provider,
         Provider::OnThisComputer,
-        "clicking the found row is the deliberate choice that switches"
+        "Use on the found row is the deliberate choice that switches"
     );
     crate::design::motion::set_test_level(None);
 }
@@ -4023,8 +4071,22 @@ fn step5_typed_key_saves_under_openai_and_activates(cx: &mut TestAppContext) {
     );
     assert_eq!(
         crate::settings::prefs().reader.provider,
+        Provider::NotConnected,
+        "the check has not accepted the key yet: nothing is in use"
+    );
+    // The provider accepts the key: with nothing connected in use it
+    // comes into use.
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            crate::delu_settings::KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
         Provider::OpenAi,
-        "nothing was in use: the saved provider becomes active"
+        "nothing was in use: the accepted provider becomes active"
     );
     let checked = cx.update(|_, app| {
         app.global::<crate::delu_settings::ReaderUi>()
@@ -4050,7 +4112,13 @@ fn step5_local_found_never_replaces_saved_model(cx: &mut TestAppContext) {
     let fake = FakeLocal::new(true, false, 0).with_models(2);
     reset_connect_pick(&ws, cx);
     ws.update(cx, |w, cx| {
-        w.set_pref(|p| p.reader.model = "saved-pick:latest".to_owned(), cx);
+        w.set_pref(
+            |p| {
+                p.reader
+                    .set_model_for(Provider::OnThisComputer, "saved-pick:latest")
+            },
+            cx,
+        );
     });
     open_flow(&ws, cx, 4);
     draw(cx, &ws, (1440., 900.));
@@ -4153,8 +4221,22 @@ fn chatgpt_free_field_typing_saves_under_openai_only(cx: &mut TestAppContext) {
     );
     assert_eq!(
         crate::settings::prefs().reader.provider,
-        Provider::ChatGpt,
-        "the signed-in ChatGPT row was chosen connected, so it stays in use"
+        Provider::Anthropic,
+        "the unaccepted key changed nothing in use"
+    );
+    // Acceptance of the deliberate Connect and use switches once, to the
+    // field's provider.
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            crate::delu_settings::KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "the accepted OpenAI key came into use"
     );
     let checked = cx.update(|_, app| {
         app.global::<crate::delu_settings::ReaderUi>()

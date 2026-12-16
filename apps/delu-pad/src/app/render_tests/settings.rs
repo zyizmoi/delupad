@@ -937,8 +937,8 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("reader-check-status").is_some(),
-        "Works shows in the field"
+        cx.debug_bounds("reader-check-status").is_none(),
+        "Works shows no line in the field: the row already reads Connected"
     );
     assert!(
         cx.debug_bounds("reader-check-retry").is_none(),
@@ -952,6 +952,10 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
     assert!(
         cx.debug_bounds("reader-check-status").is_some(),
         "the refusal shows in the field"
+    );
+    assert!(
+        cx.debug_bounds("OpenAI refused this key.").is_some(),
+        "the refusal names the provider on screen"
     );
     assert!(
         cx.debug_bounds("reader-check-retry").is_some(),
@@ -1319,8 +1323,12 @@ fn delu_advanced_is_closed_by_default_and_opens_the_caps_and_kinds(cx: &mut Test
             "the daily line is Tier 1 at {w}"
         );
         assert!(
-            cx.debug_bounds("reader-privacy-line").is_some(),
-            "the privacy line is Tier 1 at {w}"
+            cx.debug_bounds("Delu isn't connected yet").is_some(),
+            "the heading is Tier 1 at {w}"
+        );
+        assert!(
+            cx.debug_bounds("reader-privacy-block").is_none(),
+            "the privacy block hides behind More at {w}"
         );
         assert!(
             cx.debug_bounds("reader-kind-0").is_none(),
@@ -1522,6 +1530,7 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
         "reader-cap-less",
         "privacy-guide",
         "search-meaning",
+        "reader-privacy-block",
     ] {
         assert!(
             cx.debug_bounds(sel).is_none(),
@@ -1529,7 +1538,7 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
         );
     }
     for sel in [
-        "reader-privacy-line",
+        "reader-sentence",
         "reader-usage-line",
         "reader-cadence-paragraph",
     ] {
@@ -1638,6 +1647,12 @@ fn keyboard_only_connect_path(cx: &mut TestAppContext) {
     let probe =
         |ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext, key: &str, want: Provider| {
             for _ in 0..48 {
+                // An Add key / Sign in stop opens the detail with the key
+                // field focused; Escape closes the field so Tab walks on.
+                if cx.update(|_, app| Workspace::reader_typed_key_state(app)).0 {
+                    cx.simulate_keystrokes("escape");
+                    cx.run_until_parked();
+                }
                 cx.simulate_keystrokes("tab");
                 cx.run_until_parked();
                 cx.simulate_keystrokes(key);
