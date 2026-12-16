@@ -5,6 +5,10 @@
 //!
 //! The upstream is a fake on loopback that refuses every call; the keys are made up.
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)] // a test
+#![allow(
+    clippy::disallowed_methods,
+    reason = "a native test: the fake upstream has its own thread"
+)]
 
 use std::fmt::Write as _;
 use std::io::{Read, Write};
@@ -98,10 +102,11 @@ async fn note(session: &mut ReaderSession<Client>) -> (Ws, VaultPath) {
             "\nNobody has ever shown that {topic} could work any other way, and everyone agrees, so the debate about point {i} is settled for good.\n"
         );
     }
-    text.push_str(&format!(
+    let _ = write!(
+        text,
         "\n{}\n",
         "Every city that tried it failed, which proves it cannot be done. ".repeat(60)
-    ));
+    );
     let vault = MemoryVault::new();
     vault.put("essay.md", &text).unwrap();
     let mut ws = Workspace::open(vault, FixedClock::new(0), SeqUlidGen::new())
