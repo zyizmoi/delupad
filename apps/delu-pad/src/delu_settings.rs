@@ -6442,15 +6442,15 @@ impl Workspace {
             || p.caps().auth != Auth::ApiKey
             || has_key(secrets, p)
         {
-                None
+            None
+        } else {
+            let kept = if session_only {
+                "Key kept until you quit"
             } else {
-                let kept = if session_only {
-                    "Key kept until you quit"
-                } else {
-                    "Key stays in the keychain"
-                };
-                Some(format!("{kept} \u{b7} paragraphs go to {}", p.send_host()))
+                "Key stays in the keychain"
             };
+            Some(format!("{kept} \u{b7} paragraphs go to {}", p.send_host()))
+        };
         let unavailable_card = (p == Provider::OpenCode)
             .then(|| opencode_unavailable_model(cx))
             .flatten()
