@@ -8,8 +8,8 @@
 //! Faults the suite would like fixed are written as the desired
 //! behaviour and marked `#[ignore]` with their finding number from
 //! `docs/research/local-model-servers.md` / the local-servers audit:
-//! F5 `<think>` text holding braces, F6 Ollama reached as a custom
-//! `/v1` address without a sized context. Removing an
+//! F6 Ollama reached as a custom `/v1` address without a sized
+//! context. Removing an
 //! `ignore` is the fix landing. Every wire shape
 //! here is quoted in the research doc's Quotes table (part 0).
 
@@ -553,7 +553,7 @@ async fn think_tags_in_content_stay_out_of_the_parsed_reply() {
     let c = client(kind.clone(), None, "m");
     let reply = c.complete(shaped(kind, "m")).await.expect("answers");
     let parsed: delu_ai::CritiqueResponse = serde_json::from_value(
-        delu_ai::extract_json(&reply.text).expect("json spans the think block"),
+        delu_ai::extract_json_local(&reply.text).expect("json spans the think block"),
     )
     .expect("critique parses");
     assert_eq!(parsed.annotations.len(), 1);
@@ -1092,14 +1092,21 @@ async fn schema_refusal_in_other_words_still_retries() {
     fake.stop();
 }
 
-/// F5: thinking text that itself holds braces breaks the outermost-span
-/// extraction, so one thinking model can make every read unreadable.
+/// F5: thinking text that itself holds braces used to break the
+/// outermost-span extraction (one thinking model could make every read
+/// unreadable). Local extraction cuts the span first; the plain
+/// extractor is unchanged for cloud replies.
 #[test]
-#[ignore = "F5: extract_json takes the outermost span, braces in <think> break it"]
 fn think_text_with_braces_still_extracts_the_reply() {
     let raw = "<think>consider {a} and {b} here</think>{\"annotations\":[]}";
-    let value = delu_ai::extract_json(raw).expect("reply object extracted past the think block");
+    let value =
+        delu_ai::extract_json_local(raw).expect("reply object extracted past the think block");
     assert_eq!(value["annotations"], serde_json::json!([]));
+    // Cloud path unchanged: the braces still defeat the plain extractor.
+    assert!(
+        delu_ai::extract_json(raw).is_err()
+            || delu_ai::extract_json(raw).expect("x")["annotations"].is_null()
+    );
 }
 
 /// F6: Ollama reached as a custom `/v1` address (any non-default port)
