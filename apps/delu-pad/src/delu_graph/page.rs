@@ -213,6 +213,7 @@ impl Workspace {
         } else {
             match st.held {
                 "off" => "Delu's automatic checks are off".to_owned(),
+                h if h == crate::delu_reader::state::say::PERMISSION => h.to_owned(),
                 h => format!("Held: {h}"),
             }
         };

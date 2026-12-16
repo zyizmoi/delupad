@@ -3,12 +3,154 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    block_with_text, body_text, caret_point, draw, long_note, note_markdown, open, open_bytes_with,
-    open_files, open_with_note, open_with_text, open_with_two_notes, overlap, painted_glyphs_at,
-    quotes_of, select_text, select_words, shape_of, text_block, text_blocks, utf16,
+    block_with_text, body_text, caret_point, draw, full_key_press, full_return_press, long_note,
+    note_markdown, note_snapshot, open, open_bytes_with, open_files, open_with_note,
+    open_with_text, open_with_two_notes, overlap, painted_glyphs_at, quotes_of, select_text,
+    select_words, shape_of, text_block, text_blocks, utf16,
 };
 use crate::app::{View, Workspace};
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
+
+/// Return held down in the title: the first press moves into the body (by
+/// design), and its text tail and held repeats must not split the body.
+#[gpui::test]
+fn held_return_in_the_title_never_splits_the_body(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel = crate::editor::core::Selection::caret(crate::editor::core::Pos::new(
+                crate::editor::core::TITLE,
+                7,
+            ));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (plain0, _, bytes0) = note_snapshot(&ws, cx);
+    full_return_press(&ws, cx, (1440., 900.));
+    let (plain1, _, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(
+        plain1, plain0,
+        "the title's Return left the body text alone"
+    );
+    assert_eq!(bytes1, bytes0, "the file is byte for byte the same");
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_ne!(
+            ed.core.sel.head.block,
+            crate::editor::core::TITLE,
+            "setup: the first Return did move into the body"
+        );
+    });
+}
+
+/// Return in the link popup applies the link and closes the popup; that
+/// press's tail and held repeat must not split the paragraph behind it.
+#[gpui::test]
+fn return_in_the_link_popup_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (1440., 900.));
+    let (block, _) = text_block(&ws, cx);
+    let text = body_text(&ws, cx, block);
+    let start = text.find("parking quota").expect("the words");
+    let range = start..start + "parking quota".len();
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.open_link_panel(block, range.clone(), false, window, cx)
+        });
+    });
+    draw(cx, &ws, (1440., 900.));
+    let link_focused = cx.update(|window, cx| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .link_field
+                .read(cx)
+                .is_focused(window)
+        })
+    });
+    assert!(link_focused, "setup: the link field holds the keys");
+    cx.simulate_input("https://example.com/quota");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (plain0, _, _) = note_snapshot(&ws, cx);
+    let blocks0 = text_blocks(&ws, cx).len();
+    full_return_press(&ws, cx, (1440., 900.));
+    let (plain1, _, _) = note_snapshot(&ws, cx);
+    assert_eq!(
+        plain1, plain0,
+        "the popup's Return left the note text alone"
+    );
+    assert_eq!(
+        text_blocks(&ws, cx).len(),
+        blocks0,
+        "no paragraph split behind the popup"
+    );
+    assert_eq!(
+        body_text(&ws, cx, block),
+        text,
+        "the linked words still read as written"
+    );
+    let menu_closed = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note is open")
+            .read(cx)
+            .menu
+            .is_none()
+    });
+    assert!(menu_closed, "the popup closed on Return");
+}
+
+/// Esc held down in Find closes it once and never acts on the note behind it.
+#[gpui::test]
+fn held_escape_in_find_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.find_in_doc(false, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("parking");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (plain0, gen0, bytes0) = note_snapshot(&ws, cx);
+    full_key_press(
+        &ws,
+        cx,
+        (1440., 900.),
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "escape".into(),
+            key_char: None,
+        },
+    );
+    let (plain1, gen1, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(plain1, plain0, "Find's Esc left the note text alone");
+    assert_eq!(gen1, gen0, "Find's Esc made no edit step");
+    assert_eq!(bytes1, bytes0, "the file is byte for byte the same");
+    let editor_focused = cx.update(|window, cx| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .focus
+                .is_focused(window)
+        })
+    });
+    assert!(
+        editor_focused,
+        "setup: closing Find hands the keys to the note"
+    );
+}
 
 /// Filing a voice note into the open note reloads it from inside a click or a key handler, with this
 /// window on GPUI's stack: it must not read that window again ("already on the stack", then RefCell

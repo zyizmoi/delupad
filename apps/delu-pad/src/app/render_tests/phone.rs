@@ -1709,32 +1709,43 @@ fn the_drawer_footer_name_stays_on_one_line(cx: &mut TestAppContext) {
     );
 }
 
-/// Item 41: tapping the notes pill (or the top-bar count chip) with no comments
-/// says so with a toast instead of visibly doing nothing.
+/// The pill with no comments opens the one comments sheet (it used to show a
+/// toast): every word in the bar opens it, with nothing to show or not.
 #[gpui::test]
-fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
+fn the_notes_pill_opens_the_sheet_when_there_is_nothing(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
-    // PO follow-up 2: with no AI connected the toast says the state in plain
-    // words, not a bare "nothing here".
-    ws.update(cx, |w, _| w.reader.held = "no provider ready");
+    // PO follow-up 2: with no AI connected the sheet says the state in plain
+    // words, not a bare "nothing here", with the way to connect one.
+    ws.update(cx, |w, _| {
+        w.reader.held = crate::delu_reader::state::Hold::NoProvider
+    });
     let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
     cx.simulate_click(pill.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("toaster").is_some(),
-        "tapping the empty pill shows a toast"
+        cx.debug_bounds("touch-sheet").is_some(),
+        "tapping the empty pill opens the sheet"
     );
-    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
     assert!(
-        titles
-            .iter()
-            .any(|t| t == "Connect an AI and Delu can read this note."),
-        "the toast says the plain state line: {titles:?}"
+        cx.debug_bounds("sheet-sentence").is_some(),
+        "the sheet carries the plain state line"
     );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.reader.sentence(cx, ws.entity_id())),
+        Some((
+            "Connect an AI and Delu can read this note.".to_owned(),
+            Some(crate::delu_reader::state::SentenceAction::SetUp)
+        )),
+    );
+    assert!(cx.debug_bounds("sheet-sentence-action").is_some(), "Set up");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
@@ -2534,6 +2545,43 @@ fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(w.reader.selected.is_none(), "× closes the own-note sheet");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// A phone own-note save that cannot land: the sheet's line says to tap
+/// Done (no keyboard in hand), and the bar keeps its calm face.
+#[gpui::test]
+fn a_failed_own_note_save_on_a_phone_says_tap_done(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five six\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    select_text(&ws, cx, block, 4, 7);
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("own-note-field").is_some(),
+        "setup: the sheet editor is open"
+    );
+    let field = ws.read_with(cx, |w, _| w.reader.note_field.clone());
+    field.update(cx, |f, cx| f.set_text("words that will not save", cx));
+    // No bridge: the save cannot land (the frozen sidecar's twin).
+    ws.update(cx, |w, _| w.reader.bridge = None);
+    ws.update(cx, |w, cx| w.reader_note_submit(cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("note-save-failed").is_some(),
+        "the sheet's failed line is drawn (Tap Done wording)"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.comment_failed.is_some(), "the failure is recorded");
+        assert!(
+            !w.reader.troubled(),
+            "no failed word for a local keeping failure"
+        );
     });
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

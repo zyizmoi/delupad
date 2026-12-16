@@ -406,6 +406,18 @@ pub enum LlmError {
         /// HTTP status, 0 if unknown.
         status: u16,
     },
+    /// The model itself is gone at the provider (retired or withdrawn: an
+    /// HTTP 410, or a 404/400/403 whose body names the model as unknown or
+    /// unavailable, decided from the status and body in `delu-llm`, never
+    /// from user-facing text). Retrying the same model can never help:
+    /// callers stop sending to it until another model is picked.
+    #[error("model gone: {model} at {provider}")]
+    ModelGone {
+        /// The model id the provider no longer offers.
+        model: String,
+        /// The provider's display name ("OpenCode Go", "OpenAI", ...).
+        provider: String,
+    },
     /// The provider refused the structured-output schema itself (a 400
     /// naming `response_format` or `json_schema`): the same request without
     /// the schema is a different request, unlike a generic refusal.
