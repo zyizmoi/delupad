@@ -5,10 +5,11 @@ import { Glob } from "bun";
 // Kept in pieces so this file passes its own check and the repo's brand guard.
 const banned = [["mar", "gin"], ["reads", " along"], ["qui", "et"], ["Delu", " Pad"]].map((p) => p.join(""));
 // Stylesheets are left out: a CSS property name is not copy.
-const roots = ["dist/**/*.html", "src/**/*.{astro,ts}", "*.md", "scripts/*.mjs"];
+const roots = [[process.env.COPY_DIST ?? "dist", "**/*.html"], [".", "src/**/*.{astro,ts}"], [".", "*.md"], [".", "scripts/*.mjs"]];
 let bad = 0;
-for (const pattern of roots) {
-  for await (const path of new Glob(pattern).scan(".")) {
+for (const [cwd, pattern] of roots) {
+  for await (const found of new Glob(pattern).scan({ cwd })) {
+    const path = cwd === "." ? found : `${cwd}/${found}`;
     const text = await Bun.file(path).text();
     text.split("\n").forEach((line, i) => {
       for (const word of banned) {

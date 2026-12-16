@@ -15,6 +15,18 @@ cd worker && bun install && bun test   # the click handler's tests
 
 `dist/` is plain files. Any static host works, and so does `python3 -m http.server --directory dist`.
 
+## Checks
+
+```sh
+bunx playwright install chromium webkit   # once
+bun run check       # every change, about 10 s
+bun run check:all   # before a merge, about 30 s
+```
+
+Both build into `../target/site-check` (never `dist/`), then run `tsc`, the copy rules, the thought scene's physics as plain `bun test` (`tests/unit/`) and the browser checks (`tests/browser/`): the scene frame by frame (black words, words on words), every control changes something in view, pressed buttons stay put, nothing sticks out sideways, reduced motion, the keyboard. `check` uses 390 and 1352x1370; `check:all` adds 320, 768, 900, 1440, WebKit for the scene, and the long-task check, which runs alone and is not judged when the machine's load is over 12.
+
+The browser checks never sleep: time is Playwright's fake clock and every wait is for a state. One browser per engine, at most four pages at once. `ONLY="controls 390" bun tests/browser.mjs` runs one check against the last build.
+
 ## Opening the beta
 
 The beta section is a table: each platform with its icon and status. The rows and the platform sentence live in `src/config.ts`. One more value there adds a download button:
