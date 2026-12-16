@@ -1330,7 +1330,7 @@ impl GraphModel {
         }
     }
 
-    /// "Check the whole library once": how many calls and about what it costs, before anything is sent.
+    /// "Check the whole library once": how many pairs and about what it costs, before anything is sent.
     /// Counting the pairs walks the whole library, so the answer is kept until the graph is
     /// rebuilt, a check is billed or the model changes: the Tensions view asks on every frame.
     pub(crate) fn library_estimate(&self) -> (usize, delu_ai::MicroUsd) {
@@ -1379,7 +1379,8 @@ impl GraphModel {
                 .max()
                 .unwrap_or(1_000)
         };
-        (calls, delu_ai::MicroUsd(per * calls as u64))
+        // The person is told how many pairs; the money follows the calls, several pairs each.
+        (pairs, delu_ai::MicroUsd(per * calls as u64))
     }
 
     /// Starts the first pass over the whole library, inside the same two caps.

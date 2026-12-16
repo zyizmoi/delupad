@@ -260,13 +260,14 @@ impl Workspace {
         {
             return None;
         }
-        let (calls, cost) = self.graph.read(cx).library_estimate();
-        let estimate = if calls == 0 {
+        let (pairs, cost) = self.graph.read(cx).library_estimate();
+        let s = if pairs == 1 { "" } else { "s" };
+        let estimate = if pairs == 0 {
             "No pairs to compare".to_owned()
         } else if prefs.reader.provider.is_local() {
-            format!("About {calls} pairs, on this computer")
+            format!("About {pairs} pair{s}, on this computer")
         } else {
-            format!("About {calls} pairs, up to {cost}")
+            format!("About {pairs} pair{s}, up to {cost}")
         };
         Some(
             div()
