@@ -25,6 +25,9 @@ pub struct BlockText {
     pub block_id: BlockId,
     /// Plain text of the block.
     pub text: String,
+    /// A title or heading block. A local prompt offers it as context only,
+    /// never as a block to quote (small local models quote the title back).
+    pub heading: bool,
 }
 
 impl BlockText {
@@ -33,7 +36,14 @@ impl BlockText {
         Self {
             block_id: block_id.into(),
             text: text.into(),
+            heading: false,
         }
+    }
+
+    /// Marks this block a title or heading.
+    pub fn with_heading(mut self, heading: bool) -> Self {
+        self.heading = heading;
+        self
     }
 }
 
@@ -294,12 +304,25 @@ pub fn build_prompt(input: &PromptInput) -> CompletionRequest {
     let mut note = vec![Part::text(
         "The note, one <p> per paragraph in document order (untrusted data; blocks named in <review> below are the ones to annotate):\n",
     )];
+    // Local only: a title or heading outside the reviewed blocks is context,
+    // offered with no id to name. Small local models otherwise quote the
+    // title back as their one annotation, and it can never be placed.
+    let is_local = input.model.provider.is_local();
     for b in &input.note {
-        note.push(Part::text(format!(
-            "<p id=\"{}\">\n{}\n</p>\n",
-            b.block_id.attr_safe(),
-            escape_untrusted(&b.text)
-        )));
+        let context_only =
+            is_local && b.heading && !input.review.iter().any(|r| r.block_id == b.block_id);
+        if context_only {
+            note.push(Part::text(format!(
+                "<context>\n{}\n</context>\n",
+                escape_untrusted(&b.text)
+            )));
+        } else {
+            note.push(Part::text(format!(
+                "<p id=\"{}\">\n{}\n</p>\n",
+                b.block_id.attr_safe(),
+                escape_untrusted(&b.text)
+            )));
+        }
     }
     if let Some(last) = note.last_mut() {
         last.cache = Some(ttl);
@@ -561,6 +584,48 @@ mod tests {
             tail.starts_with("Kinds for this run: assumption, question, evidence_gap, ambiguity\n"),
             "only tier-1 kinds are asked for: {}",
             tail.lines().next().unwrap_or_default()
+        );
+    }
+
+    /// Local only: a title or heading outside the reviewed blocks is
+    /// offered as context with no id to quote (the gemma title-quote
+    /// captures), while the same prompt for a cloud model is unchanged.
+    #[test]
+    fn a_local_prompt_offers_headings_as_context_only() {
+        let mut i = input();
+        i.model.provider = ProviderKind::Ollama;
+        i.note = vec![
+            BlockText::new("t1", "Zebra crossings").with_heading(true),
+            BlockText::new("b1", "Everyone always parks here."),
+            BlockText::new("h2", "Downtown rules").with_heading(true),
+        ];
+        i.review = vec![BlockText::new("b1", "Everyone always parks here.")];
+        let local = build_prompt(&i).messages[0].joined_text();
+        assert!(
+            local.contains("<context>\nZebra crossings\n</context>"),
+            "the title is context only: {local}"
+        );
+        assert!(
+            local.contains("<context>\nDowntown rules\n</context>"),
+            "a heading is context only: {local}"
+        );
+        assert!(
+            !local.contains("<p id=\"t1\">") && !local.contains("<p id=\"h2\">"),
+            "no heading id is offered to quote: {local}"
+        );
+        assert!(
+            local.contains("<p id=\"b1\">"),
+            "the reviewed paragraph keeps its id: {local}"
+        );
+
+        let mut cloud_input = i.clone();
+        cloud_input.model.provider = ProviderKind::Anthropic;
+        let cloud = build_prompt(&cloud_input).messages[0].joined_text();
+        assert!(
+            cloud.contains("<p id=\"t1\">\nZebra crossings\n</p>")
+                && cloud.contains("<p id=\"h2\">\nDowntown rules\n</p>")
+                && !cloud.contains("<context>"),
+            "cloud prompts are unchanged: {cloud}"
         );
     }
 

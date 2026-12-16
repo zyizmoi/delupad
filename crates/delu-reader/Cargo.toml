@@ -8,6 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+log.workspace = true
 delu-ai = { path = "../delu-ai" }
 delu-annot = { path = "../delu-annot" }
 delu-core = { path = "../delu-core" }

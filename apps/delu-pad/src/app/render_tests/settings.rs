@@ -2501,7 +2501,7 @@ fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
 #[gpui::test]
 fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAppContext) {
     use crate::delu_settings::{KeyCheck, Provider};
-    crate::delu_settings::set_local_row_for_test(false);
+    crate::delu_settings::clear_local_ai_override_for_test();
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1440., 1200.));
     ready_remote(&ws, cx);
