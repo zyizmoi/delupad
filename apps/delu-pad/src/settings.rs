@@ -6240,6 +6240,19 @@ pub(crate) fn plain_file_error(message: &str) -> String {
     strip_os_error(&msg)
 }
 
+/// [`plain_file_error`] for a background job whose details go to the log
+/// where they happen: a message no template knows becomes one plain sentence
+/// with no path and no OS number. The sweep and the trash's emptying show it
+/// in a toast, where a raw path is noise (PO-FINDINGS 101).
+pub(crate) fn plain_file_error_brief(message: &str) -> String {
+    let plain = plain_file_error(message);
+    if plain != strip_os_error(&diagnostic(message)) {
+        // a template answered: its sentence is already plain
+        return plain;
+    }
+    "Something went wrong with that file; nothing was changed, so try again.".to_owned()
+}
+
 /// Removes every " (os error N)" from a message, leaving the words.
 fn strip_os_error(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
@@ -6424,6 +6437,19 @@ mod localization_tests {
         // The core's own sentences still come through the templates.
         let exists = plain_file_error("已存在同名文件：Parking.md");
         assert_eq!(exists, "A file with this name is already there: Parking.md");
+    }
+
+    #[test]
+    fn unknown_file_errors_lose_their_path() {
+        use super::plain_file_error_brief;
+        let path = "/Users/someone/Notes/Essays/Parking.md";
+        let line = plain_file_error_brief(&format!("a folder under {path} could not be read"));
+        assert!(!line.contains(path), "no path: {line}");
+        assert!(!line.contains("os error"), "no code: {line}");
+        assert!(line.contains("try again"), "what to do: {line}");
+        // A known template still answers with its own plain sentence.
+        let denied = plain_file_error_brief("Permission denied (os error 13)");
+        assert!(denied.contains("could not write"), "{denied}");
     }
 
     #[test]
