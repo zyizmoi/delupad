@@ -10056,6 +10056,77 @@ fn the_phone_sheet_has_no_empty_row_and_its_actions_fit(cx: &mut TestAppContext)
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// A doubtful comment adds "Keep here" to the action row. Down to 320 px every button stays
+/// on the screen, none covers the next, and on a small phone every label keeps 8 px inside.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_phone_action_row_fits_with_keep_here(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::CoreKind;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_files(cx, &[("Untitled 5".to_owned(), THREE_PARAS.to_owned())]);
+    draw(cx, &ws, (390., 844.));
+    close_banner(&ws, cx);
+    for width in [390., 360., 320.] {
+        let size = (width, 844.);
+        open_state_sheet(
+            &ws,
+            cx,
+            &CoreKind::Reading("reading\u{2026}".into()),
+            true,
+            size,
+        );
+        ws.update(cx, |w, cx| {
+            w.reader.cards[0].state = delu_annot::State::Uncertain;
+            cx.notify();
+        });
+        for _ in 0..3 {
+            draw(cx, &ws, size);
+        }
+        let keep = cx.debug_bounds("act-keep-here").expect("Keep here");
+        let mut row = vec![
+            ("act-keep-here", "act-keep-here-label"),
+            ("act-fair", "act-fair-label"),
+            ("act-dismiss", "act-dismiss-label"),
+        ];
+        if width >= 360. {
+            row.push(("act-argue", "act-argue-label"));
+        }
+        let mut edge = px(0.);
+        for (button, label) in row {
+            let b = cx.debug_bounds(button).expect("the button");
+            if button != "act-keep-here" {
+                assert!(
+                    b.origin.y >= keep.bottom(),
+                    "{width}: {button} is under Keep here"
+                );
+                assert!(
+                    b.origin.x >= edge,
+                    "{width}: {button} covers its neighbour: {b:?}"
+                );
+                edge = b.right();
+            }
+            assert!(
+                b.right() <= px(width),
+                "{width}: {button} is on the screen: {b:?}"
+            );
+            let l = cx.debug_bounds(label).expect("its label");
+            // The test face is wider than the real one: the pictures check the wider phones.
+            if width < 360. {
+                assert!(
+                    l.origin.x - b.origin.x >= px(8.) && b.right() - l.right() >= px(8.),
+                    "{width}: {button} keeps 8 px inside: {l:?} in {b:?}"
+                );
+            }
+        }
+        let pin = cx.debug_bounds("card-pin").expect("the pin");
+        assert!(
+            pin.origin.x >= edge && pin.right() <= px(width),
+            "{width}: the pin stays on the screen: {pin:?}"
+        );
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// A provider that is ready but not yet allowed: the hold, with its banner.
 #[cfg(not(target_family = "wasm"))]
 fn held_with_banner(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
