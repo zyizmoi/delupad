@@ -41,6 +41,9 @@ pub(crate) struct SyncPrefs {
     pub(crate) last_sync_secs: u64,
     /// Earlier-note search by meaning (a local embedding model, downloaded on first use).
     pub(crate) meaning_search: bool,
+    /// A press once asked for the similar-notes files, or they were found on this device.
+    /// Without it a switch that is on but has no files shows off: it was never fetched.
+    pub(crate) similar_started: bool,
     /// Delu Sync (encrypted sync) of one library folder; see `dsync` in this module.
     pub(crate) delu_enabled: bool,
     /// The library folder Delu Sync is on for (absolute path), set when it is turned on.
@@ -84,6 +87,7 @@ impl SyncPrefs {
             device: String::new(),
             last_sync_secs: 0,
             meaning_search: false,
+            similar_started: false,
             delu_enabled: false,
             delu_root: String::new(),
             delu_vault_id: String::new(),

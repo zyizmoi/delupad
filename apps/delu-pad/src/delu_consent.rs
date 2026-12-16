@@ -195,6 +195,11 @@ pub(crate) fn pending(cx: &App, id: EntityId) -> Option<Action> {
 /// Opens the sheet for a request the user made (Check me, Review, Argue back, Check relations).
 /// Returns true when it opened (the caller must not send).
 pub(crate) fn request(action: Action, cx: &mut Context<Workspace>) -> bool {
+    // "Ask questions about my writing" is off: Check me says so instead of reading.
+    if matches!(action, Action::CheckMe) && !crate::settings::prefs().reader.questions_enabled {
+        crate::delu_ai_rows::say_questions_off(cx);
+        return true;
+    }
     if !live_held(cx) {
         return false;
     }
@@ -208,6 +213,9 @@ pub(crate) fn request(action: Action, cx: &mut Context<Workspace>) -> bool {
 /// title). After `Not now` these never reopen it. Returns true when it opened.
 pub(crate) fn request_auto(action: Action, cx: &mut Context<Workspace>) -> bool {
     let id = cx.entity_id();
+    if matches!(action, Action::AutoRead) && !crate::settings::prefs().reader.questions_enabled {
+        return true;
+    }
     if !live_held(cx) {
         return false;
     }

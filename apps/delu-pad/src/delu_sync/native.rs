@@ -12,13 +12,13 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, Context, Global};
 
-use super::EmbedPhase;
 use super::embed::{self, HttpFetch, MODEL_FILES};
 use super::engine::{self, Target};
 use super::focus::{CatchUp, Stamps};
 use super::model::{Item, ItemKind, Status, notices_from};
 use super::prefs;
 use super::watch::LibraryWatch;
+use super::{EmbedPhase, SimilarFiles};
 use crate::app::Workspace;
 use crate::delu_reader::bridge::drive;
 
@@ -932,6 +932,18 @@ impl Workspace {
         }
     }
 
+    /// Loads files already found on this device, without the network.
+    pub(crate) fn similar_load_kept(&mut self, cx: &mut Context<Self>) {
+        self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
+        // Tests stop at the phase: this machine's cache is never read.
+        if cfg!(test) {
+            self.sync.embed = EmbedPhase::Loading;
+            return;
+        }
+        let generation = self.sync.embed_gen;
+        self.sync_spawn_load(embed::cache_dir(), generation, cx);
+    }
+
     /// Whether the download generation `generation` is still the wanted one: the
     /// switch is on and no newer start or stop superseded it.
     fn sync_embed_still(&self, generation: u64) -> bool {
@@ -964,6 +976,7 @@ impl Workspace {
                     Ok(model) if w.sync_embed_still(generation) => {
                         w.sync.native.embedder = Some(model);
                         w.sync.embed = EmbedPhase::Ready;
+                        w.sync.similar_files = SimilarFiles::Kept;
                         w.sync_embed_push();
                         w.graph_push_embedder(cx);
                     }
@@ -1089,7 +1102,10 @@ impl Workspace {
             self.gx_live_clear();
         }
         self.sync.embed_armed = on;
-        let _ = prefs::update(|p| p.meaning_search = on);
+        let _ = prefs::update(|p| {
+            p.meaning_search = on;
+            p.similar_started |= on;
+        });
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }

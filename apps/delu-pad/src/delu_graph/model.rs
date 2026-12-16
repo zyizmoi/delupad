@@ -1086,8 +1086,10 @@ impl GraphModel {
         let held = checks::held_reason(
             self.sensed,
             self.battery_on_ask,
-            self.prefs
-                .ai_relations_may_run(self.relations_traces_checked),
+            crate::settings::prefs().reader.tensions_row
+                && self
+                    .prefs
+                    .ai_relations_may_run(self.relations_traces_checked),
             self.llm.as_ref().is_some_and(|l| l.disclosure_held)
                 || self.relations_consent_stale(cx),
             self.llm.as_ref().and_then(|l| l.refusal.as_deref()),
