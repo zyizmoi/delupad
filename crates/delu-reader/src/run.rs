@@ -48,9 +48,6 @@ pub struct PendingRun {
     /// run as [`RunOutcome::TooLong`], so it is not asked about again on its own until
     /// its text changes.
     pub(crate) too_long: bool,
-    /// The reviewed blocks left out to fit the local model's known window. Empty when
-    /// nothing was left out. They stay unread.
-    pub(crate) unsent: Vec<BlockText>,
     /// How far the note is read when the model's window took only part of it.
     pub(crate) part: Option<PartRead>,
     /// Every kind a local model may raise is turned off: never sent, and

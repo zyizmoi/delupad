@@ -1595,7 +1595,6 @@ impl<L: LlmClient> ReaderSession<L> {
             earlier,
             allowed: Vec::new(),
             too_long,
-            unsent,
             part,
             no_kinds,
         }
@@ -1622,6 +1621,9 @@ impl<L: LlmClient> ReaderSession<L> {
             return None;
         }
         let st = self.notes.get_mut(path)?;
+        // Out of the run now, not when it lands: typing in a paragraph that was never
+        // sent leaves the run alone, and nothing unsent is ever marked read.
+        st.engine.leave_unread(plan.run_id, unsent);
         st.engine.forget_read(reread);
         st.engine.set_aside(plan.run_id, oversize);
         let doc = delu_md::parse(ws.text(path).unwrap_or_default());
@@ -1770,8 +1772,6 @@ impl<L: LlmClient> ReaderSession<L> {
             }
             return Ok(RunOutcome::Discarded);
         }
-        // What a shrunk run never sent stays unread, however this run settles.
-        st.engine.leave_unread(run_id, &run.unsent);
         // The model that actually answered (a fallback retry names it on the reply);
         // annotations from this run are stored under it, so the card meta line shows
         // the model that ran, never the one that was refused.
@@ -3763,6 +3763,21 @@ mod tests {
         assert!(!read(&session, &path, 2));
         assert!(session.tick(&ws, 300_000, ENV).is_empty());
         assert_eq!(session.next_wake(300_000), None);
+    }
+
+    /// Typing in a paragraph that was not sent leaves the run alone.
+    #[test]
+    fn typing_in_an_unsent_paragraph_keeps_the_read_out() {
+        let note = parts_note(2, english);
+        let (mut ws, mut session, path, _llm) = windowed(&note, window_for(1, english));
+        let run = session.check_me(&ws, &path, &blocks(2), 1_000).unwrap();
+        assert_eq!(sent(&run, 2, english), [1]);
+        let changed = english(2).replace("for good", "forever");
+        edit(&mut ws, &mut session, &path, 2, &changed, 2_000);
+        let outcome = futures::executor::block_on(session.run(&mut ws, run, 3_000)).unwrap();
+        assert_ne!(outcome, RunOutcome::Discarded);
+        assert!(read(&session, &path, 1));
+        assert!(!read(&session, &path, 2));
     }
 
     /// Automatic reads take the newest edit first and go on by themselves, one per gap.
