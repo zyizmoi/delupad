@@ -217,6 +217,8 @@ fn looking_at_a_provider_row_does_not_activate_it(cx: &mut TestAppContext) {
             crate::delu_settings::KeyCheck::Works("gpt-6.1-terra".into()),
         );
     });
+    // An open row carries no button of its own: close it, then Use.
+    click(cx, "OpenAI");
     click(cx, "reader-right-OpenAi");
     assert_eq!(
         crate::settings::prefs().reader.provider,

@@ -958,8 +958,8 @@ fn key_check_status_shows_in_the_field_with_retry_on_failure(cx: &mut TestAppCon
         "the refusal names the provider on screen"
     );
     assert!(
-        cx.debug_bounds("reader-check-retry").is_some(),
-        "a refused key offers Try again"
+        cx.debug_bounds("reader-check-retry").is_none(),
+        "a refused key offers Replace, never Try again (that is for could-not-reach)"
     );
     // An unchecked key (the web's opaque refusal) also offers Try again,
     // beside a status that does not blame the connection.
@@ -1443,20 +1443,38 @@ fn static_model_line_is_full_height(cx: &mut TestAppContext) {
 #[gpui::test]
 fn a_long_model_list_scrolls_and_filters_at_both_widths(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 900.));
+    let list = crate::delu_settings::Provider::OpenRouter.effective_models(None, "");
+    // The model control shows once a key is saved (none before a key);
+    // seeding its answer also plants the live list, so no fetch spawns.
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::OpenRouter,
+            "or-test-1",
+        );
+        crate::delu_settings::seed_test_key_check(
+            app,
+            crate::delu_settings::Provider::OpenRouter,
+            crate::delu_settings::KeyCheck::Works(list[0].clone()),
+        );
+    });
     ws.update(cx, |w, cx| {
         w.set_pref(
             |p| p.reader.provider = crate::delu_settings::Provider::OpenRouter,
             cx,
         );
     });
-    let list = crate::delu_settings::Provider::OpenRouter.effective_models(None, "");
     assert!(list.len() > 24, "the snapshot list is long: {}", list.len());
     let needle = list
         .iter()
         .find(|id| !id.to_lowercase().contains("claude"))
         .expect("a non-claude model")
         .clone();
-    for (wd, ht) in [(1440., 900.), (390., 844.)] {
+    // The phone window is taller than a handset's: the in-use provider's
+    // detail (and its model face) sits low on the page, past an 844 fold.
+    for (wd, ht) in [(1440., 900.), (390., 1150.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
             cx.notify();
@@ -1495,6 +1513,11 @@ fn a_long_model_list_scrolls_and_filters_at_both_widths(cx: &mut TestAppContext)
             cx.simulate_keystrokes(&ch.to_string());
             frame(cx);
         }
+        // The filter row may have grown (typed text wrapping): aim from
+        // its current bounds, not the pre-typing ones.
+        let filter = cx
+            .debug_bounds("reader-model-filter")
+            .unwrap_or_else(|| panic!("the filter row after typing at {wd}"));
         let tap = gpui::point(filter.center().x, filter.bottom() + px(10.));
         assert!(
             tap.y < px(ht),
@@ -2079,6 +2102,8 @@ fn sentence_names_in_use_and_use_switches_with_undo(cx: &mut TestAppContext) {
         Provider::Anthropic,
         "looking at OpenAI switched nothing"
     );
+    // An open row carries no button of its own: close it, then Use.
+    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
     click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
     assert_eq!(
         crate::settings::prefs().reader.provider,
@@ -2511,6 +2536,8 @@ fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAp
         "the sentence still reads Anthropic"
     );
     // Refused: Replace key on the row, no Use (its button opens the field).
+    // The loop left this row open (its button gone): close it first.
+    click_and_draw(cx, &ws, "OpenCode Go", (1440., 1200.));
     assert!(
         cx.debug_bounds("reader-right-OpenCodeGo").is_some(),
         "the refused row carries its right button"

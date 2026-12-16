@@ -716,6 +716,19 @@ impl Provider {
         }
     }
 
+    /// Where paragraphs and the key really go, named short: in the web
+    /// dev build the calls ride the dev proxy on this computer first
+    /// (the shipped web build calls the provider directly;
+    /// docs/architecture/network.md).
+    #[must_use]
+    pub fn send_host(self) -> String {
+        if self.is_dev_proxy() {
+            format!("Delupad's proxy to {}", self.host())
+        } else {
+            self.host().to_owned()
+        }
+    }
+
     /// The name in the consent sheet and the facts (ChatGPT is OpenAI's, and says so).
     #[must_use]
     pub fn disclosure_name(self) -> &'static str {
@@ -818,27 +831,27 @@ impl Provider {
             return if session_only && !cfg!(target_family = "wasm") {
                 format!(
                     "Signing in keeps the account token for this session only. The access token goes only to {}.",
-                    self.host()
+                    self.send_host()
                 )
             } else {
                 format!(
                     "Signing in keeps the account token in {where_}. The access token goes only to {}.",
-                    self.host()
+                    self.send_host()
                 )
             };
         }
         if cfg!(target_family = "wasm") {
             format!(
                 "Kept in this tab's memory, never in your notes. Goes only to {}.",
-                self.host()
+                self.send_host()
             )
         } else if session_only {
             format!(
                 "Kept for this session only, never in the keychain or your notes. Goes only to {}.",
-                self.host()
+                self.send_host()
             )
         } else {
-            format!("Lives in {where_}. It goes only to {}.", self.host())
+            format!("Lives in {where_}. It goes only to {}.", self.send_host())
         }
     }
 }
@@ -4758,10 +4771,10 @@ impl Workspace {
                     _ if u.is_dev_proxy() => u.proxy_for().map_or_else(|| u.name(), |q| q.name()),
                     _ => u.name(),
                 };
-                lines.push(format!(
+                lines.push(                format!(
                     "The note you are writing, and up to five short passages from earlier notes, go to {} ({}).",
                     u.disclosure_name(),
-                    u.host()
+                    u.send_host()
                 ));
                 lines.push(format!(
                     "When you Argue back, your reply and Delu's note go to {short} too. Graph checks send passages from the two notes being compared."
@@ -4949,8 +4962,23 @@ impl Workspace {
                 | RowRight::Replace
                 | RowRight::TryAgain,
             ) => RowRight::None,
+            // An open row carries no right button of its own: looking at
+            // the row shows its detail, whose actions are the only ones.
+            (
+                _,
+                RowRight::Use
+                | RowRight::SignIn
+                | RowRight::AddKey
+                | RowRight::LookAgain
+                | RowRight::Replace
+                | RowRight::TryAgain,
+            ) if viewed => RowRight::None,
             (_, r) => r,
         };
+        // A refused key is a problem, not a neutral status: ink, not the
+        // grey status colour, with the worried sign beside the word
+        // (DESIGN §3.4: no warning palette; ink, rules and words).
+        let refused_sub = matches!(check, Some(KeyCheck::Refused)) && keyed;
         let t = td();
         let radius = if t { 10. } else { 6. };
         let sname = sentence_provider_name(q, prefs, found.as_ref());
@@ -5135,13 +5163,14 @@ impl Workspace {
                                             .line_height(px(19.))
                                             .child(q.name()),
                                     )
-                                    .child(
+                                    .child(if refused_sub {
                                         div()
                                             .text_size(px(12.))
                                             .line_height(px(16.))
                                             .text_color(ink(Token::Ink3))
-                                            .child(div().child(sub.clone())),
-                                    ),
+                                            .child(div().child(sub.clone()))
+                                            .into_any_element()
+                                    }),
                             ),
                         10.,
                     )
@@ -5166,7 +5195,6 @@ impl Workspace {
                         .border_color(ink(Token::Rule2))
                         .bg(ink(Token::Raised))
                 })
-                .when(viewed && !flow, |d| d.bg(ink(Token::Paper3)))
                 .when(viewed && flow, |d| {
                     d.border_2().border_color(ink(Token::Ink))
                 })
@@ -5200,8 +5228,12 @@ impl Workspace {
                                     .justify_center()
                                     .font_weight(FontWeight(750.))
                                     .text_size(px(13.))
+                                    // The tile keeps its own surface in the
+                                    // open row (whose fill is Paper3 too).
                                     .bg(if in_use {
                                         ink(Token::Ink)
+                                    } else if viewed {
+                                        ink(Token::Raised)
                                     } else {
                                         ink(Token::Paper3)
                                     })
@@ -5223,13 +5255,14 @@ impl Workspace {
                                             .line_height(px(if t { 19. } else { 18.9 }))
                                             .child(q.name()),
                                     )
-                                    .child(
+                                    .child(if refused_sub {
                                         div()
                                             .text_size(px(if t { 12.5 } else { 12. }))
                                             .line_height(px(16.8))
                                             .text_color(ink(Token::Ink3))
-                                            .child(sub),
-                                    ),
+                                            .child(sub)
+                                            .into_any_element()
+                                    }),
                             ),
                         radius,
                     )
@@ -5259,10 +5292,11 @@ impl Workspace {
             .id(SharedString::from(format!("reader-detail-{q:?}")))
             .debug_selector(move || format!("reader-detail-{q:?}"))
             .px(px(10.))
-            .pb(px(12.))
+            .pt(px(2.))
+            .pb(px(14.))
             .child(
                 div()
-                    .pl(px(46.))
+                    .pl(px(38.))
                     .flex()
                     .flex_col()
                     .gap(px(14.))
@@ -5281,10 +5315,26 @@ impl Workspace {
                         false,
                         false,
                     ))
-                    .child(self.model_field_for(q, prefs, model_open, window, cx, false)),
+                    // No model control before there is a key (or sign-in,
+                    // or a found server): connecting loads the remembered
+                    // pick, it does not need choosing first.
+                    .children(
+                        if keyed
+                            || signed_in
+                            || found.as_ref().is_some_and(|f| !f.models.is_empty())
+                        {
+                            vec![self.model_field_for(q, prefs, model_open, window, cx, false)]
+                        } else {
+                            Vec::new()
+                        },
+                    ),
             )
             .into_any_element();
+        // Row and detail are one selected surface (DESIGN: --paper-3 when
+        // selected), the detail inset like the mockup's 48px from the edge.
         div()
+            .rounded(px(radius))
+            .bg(ink(Token::Paper3))
             .flex()
             .flex_col()
             .child(head)
@@ -6142,7 +6192,11 @@ impl Workspace {
                 .child(div().flex_1().min_w_0().child(field.clone()))
         } else {
             let shown = shown_key_text(keyed, prefs.key_hint(p));
+            // With a saved key the hint face shrinks to its text so
+            // Replace and Remove sit on the same line (the mockup).
+            let keyed_face = shown.is_some();
             input_face("reader-key")
+                .when(keyed_face, |d| d.flex_none())
                 .cursor_text()
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(match shown {
@@ -6228,7 +6282,7 @@ impl Workspace {
                 } else {
                     "Key stays in the keychain"
                 };
-                Some(format!("{kept} \u{b7} paragraphs go to {}", p.host()))
+                Some(format!("{kept} \u{b7} paragraphs go to {}", p.send_host()))
             };
         let unavailable_card = (p == Provider::OpenCode)
             .then(|| opencode_unavailable_model(cx))
@@ -7437,35 +7491,30 @@ impl Workspace {
         let face = if inline {
             // The sentence's model menu: a compact bordered face, not a
             // full-width field (the provider beside it is plain text).
+            // The model control is the shared select trigger (the same
+            // control as Last used in General), in the sentence and in
+            // the detail alike.
             div()
                 .id("reader-model")
                 .debug_selector(|| "reader-model".into())
                 .relative()
                 .flex_none()
-                .h(px(if td() { 48. } else { 30. }))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .border_1()
-                .border_color(ink(Token::Rule3))
-                .rounded(px(6.))
-                .bg(ink(Token::Raised))
-                .font_family(theme::UI_FONT)
-                .text_size(px(15.))
-                .font_weight(FontWeight(600.))
-                .text_color(ink(Token::Ink))
                 .when(!list.is_empty(), |d| d.cursor_pointer())
                 .child(
                     div()
-                        .flex_none()
                         .debug_selector({
                             let t = face_text.clone();
                             move || t
                         })
-                        .child(face_text),
+                        .child(
+                            crate::design::Field::select_value(
+                                "reader-model-value",
+                                face_text.clone(),
+                            )
+                            .sized(crate::design::FieldSize::Sm)
+                            .open(open),
+                        ),
                 )
-                .child(glyph("chevron-down", 16., ink(Token::Ink3)))
                 .child(
                     canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
                         .absolute()
@@ -7475,20 +7524,27 @@ impl Workspace {
                     w.toggle_model_menu(provider, menu_long, window, cx);
                 }))
         } else {
-            input_face("reader-model")
+            div()
+                .id("reader-model")
+                .debug_selector(|| "reader-model".into())
                 .relative()
+                .flex_none()
                 .when(!list.is_empty(), |d| d.cursor_pointer())
                 .child(
                     div()
-                        .flex_1()
-                        .min_w_0()
                         .debug_selector({
                             let t = face_text.clone();
                             move || t
                         })
-                        .child(face_text),
+                        .child(
+                            crate::design::Field::select_value(
+                                "reader-model-value",
+                                face_text.clone(),
+                            )
+                            .sized(crate::design::FieldSize::Sm)
+                            .open(open),
+                        ),
                 )
-                .child(glyph("chevron-down", 16., ink(Token::Ink3)))
                 .child(
                     canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
                         .absolute()
@@ -7511,6 +7567,15 @@ impl Workspace {
                 .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
                 .keyboard(crate::docmenu::on_ws(cx, close));
             let filter = cx.global::<ReaderUi>().model_filter.clone();
+            // A typed id that no entry names becomes the menu's last entry
+            // (computed before the loops consume the list).
+            let typed_entry = menu_long
+                && !filter.is_empty()
+                && if provider == Provider::OpenCode {
+                    !rows.iter().any(|r| r.id == filter)
+                } else {
+                    !list.iter().any(|m| m == &filter)
+                };
             let filter_low = filter.to_ascii_lowercase();
             let matches_filter = |text: &str| {
                 filter_low.is_empty() || text.to_ascii_lowercase().contains(&filter_low)
@@ -7673,9 +7738,7 @@ impl Workspace {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(crate::design::focus::control(
-                    face, 6., true, false, true, window, cx,
-                ))
+                .child(face)
                 .children(manage_usage)
                 .children(menu)
                 .into_any_element();

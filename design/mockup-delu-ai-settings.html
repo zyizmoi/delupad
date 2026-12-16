@@ -98,6 +98,7 @@ h2.page{font-size:28px;font-weight:750;letter-spacing:-.025em;margin:0;white-spa
 .who{min-width:0}
 .nm{display:block;font-size:13.5px;font-weight:650;line-height:1.4}
 .sb{display:block;font-size:12px;line-height:1.4;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sb.bad{color:var(--ink);font-weight:600}
 .frame[data-w="390"] .sb{white-space:normal}
 .inuse{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:12.5px;font-weight:650;color:var(--ink);white-space:nowrap}
 .rbtn{flex:none}
@@ -323,7 +324,7 @@ function detail(id){
   return h+'<div style="margin-top:8px"><button class="link" data-a="addr" aria-expanded="'+S.addr+'">Use another address</button></div>'+(S.addr?'<div class="line"><span class="inp"><input placeholder="http://127.0.0.1:8080/v1" aria-label="Address"></span>'+btn('noop','Use this address')+'</div>':'')}
  if(S.conn[id]&&!S.edit){
   if(p.auth==='sign')return '<div class="line"><span>Signed in as you@example.com</span>'+btn('rem','Sign out',{id})+'</div>';
-  return '<div class="line"><span class="keyface">'+I.key(16)+'<span>'+esc(p.pre+'\u2026'+({anthropic:'3f9a',openai:'81cd'}[id]||'7b20'))+'</span></span>'+btn('replace','Replace',{id})+btn('rem','Remove',{id})+'</div>'+(ready(id)?'<div class="line">'+modelPick(id)+'</div>':'')}
+  return '<div class="line"><span class="keyface">'+I.key(16)+'<span>'+esc(p.pre+'\u2026'+({anthropic:'3f9a',openai:'81cd'}[id]||'7b20'))+'</span></span>'+btn('replace','Replace',{id,pri:S.refused===id})+btn('rem','Remove',{id})+'</div>'+(S.refused===id?'<div class="err">'+mark(true,16)+'<span>'+p.n+' refused this key.</span></div>':'')+(ready(id)?'<div class="line">'+modelPick(id)+'</div>':'')}
  if(p.auth==='sign')return '<div class="line">'+btn('connect',S.busy==='chatgpt'?'Waiting for your browser\u2026':'Sign in and use',{id,pri:1,dis:S.busy==='chatgpt'})+'</div>';
  const busy=S.busy===id;
  return '<div class="line"><label class="inp">'+I.key(16)+'<span class="sr">'+p.n+' API key</span><input type="password" autocomplete="off" data-f="key" placeholder="Paste your '+p.n+' key"></label>'+btn('connect',busy?'Checking\u2026':'Connect and use',{id,pri:1,dis:busy})+'</div>'+
@@ -337,10 +338,11 @@ const subOf=id=>{
 function row(id){
  const used=S.use===id,op=S.look===id,r=ready(id);
  const right=used?'<span class="inuse">'+I.check(14)+'In use</span>'
+  :op?''
   :r?btn('use','Use',{id,al:'Use '+sname(id)+' with '+mdl(id)})
   :id==='local'?(S.local==='gone'?btn('again',S.busy?'Looking\u2026':'Look again',{dis:!!S.busy}):'')
   :btn('look',P[id].auth==='sign'?'Sign in':'Add key',{id,al:(P[id].auth==='sign'?'Sign in to ':'Add key for ')+P[id].n});
- return '<li class="prow'+(op?' open':'')+'"><div class="rh"><button class="look" data-a="look" data-id="'+id+'" aria-expanded="'+op+'" aria-label="'+esc(P[id].n+(used?', in use':''))+'"><span class="chev">'+I.right(16)+'</span><span class="tile '+(used?'on':'')+'" aria-hidden="true">'+P[id].t+'</span><span class="who"><span class="nm">'+esc(P[id].n)+'</span><span class="sb">'+esc(subOf(id))+'</span></span></button><span class="rbtn">'+right+'</span></div>'+(op?'<div class="det">'+detail(id)+'</div>':'')+'</li>'}
+ return '<li class="prow'+(op?' open':'')+'"><div class="rh"><button class="look" data-a="look" data-id="'+id+'" aria-expanded="'+op+'" aria-label="'+esc(P[id].n+(used?', in use':''))+'"><span class="chev">'+I.right(16)+'</span><span class="tile '+(used?'on':'')+'" aria-hidden="true">'+P[id].t+'</span><span class="who"><span class="nm">'+esc(P[id].n)+'</span><span class="sb'+(S.refused===id?' bad':'')+'">'+(S.refused===id?mark(true,12)+' ':'')+esc(subOf(id))+'</span></span></button><span class="rbtn">'+right+'</span></div>'+(op?'<div class="det">'+detail(id)+'</div>':'')+'</li>'}
 function leavesBlock(){
  const u=S.use;
  if(!u)return '<p>Nothing is sent.</p>';
