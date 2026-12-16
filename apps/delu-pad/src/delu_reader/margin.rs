@@ -835,7 +835,9 @@ impl MarginView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let text_right = ml + content;
-        use crate::delu_mobile::gutter::{GlyphKind, GutterItem, glyph_gutter, width_for};
+        use crate::delu_mobile::gutter::{
+            GlyphKind, GutterItem, HIT, TILE, glyph_gutter, width_for,
+        };
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let (width, gap, nudge) = (
             width_for(compact),
@@ -965,6 +967,22 @@ impl MarginView {
             let editor = self.editor.clone();
             window.on_next_frame(move |_, cx| editor.update(cx, |e, cx| e.relayout(cx)));
         }
+        // A failed open or save of the comments, folded to the gutter: the line is in the
+        // sheet, so the marker above the glyphs carries the state (DESIGN.md §1) in the
+        // worried Delu mark every other failed state uses. No words of its own.
+        let trouble = comments_trouble != CommentsTrouble::None;
+        let open_comments = {
+            let ws = self.ws.clone();
+            let first_card = cards.first().map(|c| c.id.clone());
+            move |window: &mut Window, cx: &mut App| {
+                let first = first_card.clone();
+                let _ = ws.update(cx, |w, cx| match first {
+                    // the card opened on the marker shows the line itself
+                    Some(id) => w.reader_select(Some(id), window, cx),
+                    None => w.reader_toggle_notes(window, cx),
+                });
+            }
+        };
         div()
             .id("reader-margin")
             .absolute()
@@ -979,7 +997,43 @@ impl MarginView {
                     .top_0()
                     .left(px(text_right + gap + f32::from(cards_x)))
                     .h_full()
-                    .child(glyph_gutter(&items, width, pick)),
+                    .when(trouble, |d| {
+                        d.child(
+                            div()
+                                .id("comments-trouble")
+                                .when(cfg!(test), |d| {
+                                    d.debug_selector(|| "comments-trouble".into())
+                                })
+                                .w(px(width))
+                                .h(px(HIT))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .on_click(move |_, window, cx| open_comments(window, cx))
+                                .child(
+                                    div()
+                                        .size(px(TILE))
+                                        .rounded(px(6.))
+                                        .bg(delu::color(Token::Paper3))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(icon(
+                                            crate::delu_face::mark(true),
+                                            16.,
+                                            ink(Token::Ink),
+                                        )),
+                                ),
+                        )
+                    })
+                    .child(
+                        // the glyphs start under the marker, never on it
+                        div()
+                            .when(trouble, |d| d.pt(px(HIT)))
+                            .h_full()
+                            .child(glyph_gutter(&items, width, pick)),
+                    ),
             )
             .children(layer.map(|l| l.el))
             .into_any_element()

@@ -8134,6 +8134,38 @@ fn comments_that_cannot_open_say_so_on_a_phone(cx: &mut TestAppContext) {
     guard.thaw();
 }
 
+/// Folded to the gutter (900 px: no sheet and no column line), the comments'
+/// failure shows on the marker above the glyphs, in the worried Delu mark the
+/// app's other failed states use; the line itself stays in the sheet.
+#[gpui::test]
+fn a_failed_comment_save_shows_on_the_gutter_marker(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (900., 900.));
+    assert!(
+        cx.debug_bounds("comments-trouble").is_none(),
+        "no marker while the comments are well"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader.comments_trouble = CommentsTrouble::NotSaved;
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+    draw(cx, &ws, (900., 900.));
+    assert!(
+        cx.debug_bounds("comments-trouble").is_some(),
+        "the marker carries the failed save"
+    );
+    assert!(
+        cx.debug_bounds("comments-save-failed").is_none(),
+        "the line itself is not drawn in the gutter"
+    );
+}
+
 /// The other failure: nothing could be loaded (the bridge would not open).
 /// The line says the comments could not be opened, never that a change was
 /// not saved, and Try again clears it once the open succeeds.
