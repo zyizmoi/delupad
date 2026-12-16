@@ -1181,7 +1181,7 @@ fn put_shard(path: &Path, bytes: &[u8]) -> Result<bool> {
         Err(_) => {}
     }
     // Ordered, not flushed: old or new after a power cut; `write_own` decides on the flush.
-    write_atomic_with(path, bytes, false, Flush::Ordered)?;
+    write_atomic_with(path, bytes, false, Flush::Ordered, None)?;
     Ok(true)
 }
 
@@ -1396,6 +1396,7 @@ pub(super) fn to_shards(root: &Path, me: &Device, warnings: &mut Vec<String>) ->
         &serde_json::to_vec_pretty(me)?,
         false,
         Flush::Ordered,
+        None,
     )?;
     for (n, items) in shards {
         write_atomic_with(
@@ -1403,6 +1404,7 @@ pub(super) fn to_shards(root: &Path, me: &Device, warnings: &mut Vec<String>) ->
             &serde_json::to_vec_pretty(&ShardFile { v: 1, items })?,
             false,
             Flush::Ordered,
+            None,
         )?;
     }
     #[cfg(unix)]
