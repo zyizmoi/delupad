@@ -8971,13 +8971,19 @@ mod tests {
     }
 
     /// Owner-writable again, recursively, so a tree can be removed.
+    /// Never follows a link: a symlinked entry is left alone entirely
+    /// (its target may be outside the test tree; `remove_dir_all` takes
+    /// the link itself without following).
     fn make_removable(dir: &std::path::Path) {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let Ok(meta) = std::fs::metadata(dir) else {
+            let Ok(meta) = std::fs::symlink_metadata(dir) else {
                 return;
             };
+            if meta.file_type().is_symlink() {
+                return;
+            }
             let add = if meta.is_dir() { 0o700 } else { 0o200 };
             let _ = std::fs::set_permissions(
                 dir,

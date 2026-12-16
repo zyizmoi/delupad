@@ -107,13 +107,19 @@ fn track_test_dir(dir: &std::path::Path) {
 }
 
 /// Owner-writable again, recursively, so `remove_dir_all` can take the tree.
+/// Never follows a link: a symlinked entry is left alone entirely (its
+/// target may be a folder outside the test tree; `remove_dir_all` takes
+/// the link itself without following, which is all that is wanted).
 fn make_removable(dir: &std::path::Path) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let Ok(meta) = std::fs::metadata(dir) else {
+        let Ok(meta) = std::fs::symlink_metadata(dir) else {
             return;
         };
+        if meta.file_type().is_symlink() {
+            return;
+        }
         let add = if meta.is_dir() { 0o700 } else { 0o200 };
         let _ = std::fs::set_permissions(
             dir,
@@ -129,6 +135,50 @@ fn make_removable(dir: &std::path::Path) {
     }
     #[cfg(not(unix))]
     let _ = dir;
+}
+
+#[cfg(unix)]
+mod make_removable_tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    /// M2: a symlinked folder inside the tree being made removable keeps
+    /// its target's permissions untouched (the link itself is all
+    /// `remove_dir_all` takes, and it does not follow).
+    #[test]
+    fn make_removable_never_follows_a_symlink() {
+        let base =
+            std::env::temp_dir().join(format!("delu-make-removable-test-{}", std::process::id()));
+        let victim = base.join("victim");
+        let tree = base.join("tree");
+        std::fs::create_dir_all(victim.join("sub")).expect("victim tree");
+        std::fs::write(victim.join("sub/file.txt"), "x").expect("victim file");
+        std::fs::create_dir_all(&tree).expect("tree");
+        std::os::unix::fs::symlink(&victim, tree.join("link")).expect("the link");
+        for p in [&victim, &victim.join("sub")] {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o500))
+                .expect("victim dir frozen");
+        }
+        std::fs::set_permissions(
+            victim.join("sub/file.txt"),
+            std::fs::Permissions::from_mode(0o400),
+        )
+        .expect("victim file frozen");
+        super::make_removable(&tree);
+        for (p, mode) in [
+            (&victim, 0o500),
+            (&victim.join("sub"), 0o500),
+            (&victim.join("sub/file.txt"), 0o400),
+        ] {
+            let got = std::fs::metadata(p)
+                .expect("victim still there")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(got, mode, "{p:?} keeps its mode through the link");
+        }
+        super::make_removable(&base);
+        std::fs::remove_dir_all(&base).expect("the tree removes");
+    }
 }
 
 /// Permissions remembered and put back on drop, panic included. Declare it
