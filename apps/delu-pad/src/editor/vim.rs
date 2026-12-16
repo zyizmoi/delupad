@@ -187,6 +187,10 @@ impl Editor {
         }
         let Some(vk) = to_vim_key(ks) else { return };
         if self.run_vim_key(vk, window, cx) {
+            // held, a Vim key keeps applying (Backspace, Enter as motions); Esc acts once
+            if !esc {
+                crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
+            }
             cx.stop_propagation();
             self.time_which_key(cx);
         }
@@ -200,6 +204,7 @@ impl Editor {
         {
             cx.propagate();
         } else {
+            crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
             self.time_which_key(cx);
         }
     }

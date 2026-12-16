@@ -1289,7 +1289,15 @@ static VIM_IME: AtomicBool = AtomicBool::new(true);
 static CODE_KEYS: AtomicBool = AtomicBool::new(false);
 /// Vim 编辑模式 is on (read on every key and frame, so not through `prefs()`).
 pub fn vim() -> bool {
-    VIM.load(Ordering::Relaxed)
+    #[cfg(test)]
+    {
+        // A test reads its own snapshot, as `code_keys` does.
+        prefs().vim
+    }
+    #[cfg(not(test))]
+    {
+        VIM.load(Ordering::Relaxed)
+    }
 }
 /// Vim 编辑模式 › 自动切换输入法.
 pub fn vim_ime() -> bool {

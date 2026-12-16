@@ -29,6 +29,8 @@ mod formatting;
 mod getting_started;
 mod graph;
 
+mod held_keys;
+
 mod history_scrub;
 
 mod history_pick;
