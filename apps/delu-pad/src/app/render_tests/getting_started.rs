@@ -3983,3 +3983,189 @@ fn settings_local_found_while_anthropic_in_use_keeps_anthropic(cx: &mut TestAppC
     );
     crate::design::motion::set_test_level(None);
 }
+
+/// Meet Delu, typed key: it lands under OpenAI only, is checked there
+/// only, and becomes active because nothing connected was in use.
+#[gpui::test]
+fn step5_typed_key_saves_under_openai_and_activates(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 1400.));
+    click(cx, "OpenAI");
+    draw(cx, &ws, (1440., 1400.));
+    click(cx, "reader-key");
+    draw(cx, &ws, (1440., 1400.));
+    cx.simulate_input("sk-tour-typed-3333");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+    }
+    draw(cx, &ws, (1440., 1400.));
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-tour-typed-3333"),
+        "typed key saved under OpenAI"
+    );
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::Anthropic)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        None,
+        "nothing saved under Anthropic"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "nothing was in use: the saved provider becomes active"
+    );
+    let checked = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .key_checks
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        checked.contains(&Provider::OpenAi) && !checked.contains(&Provider::Anthropic),
+        "checked for OpenAI only: {checked:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// A saved model pick is never replaced by the probe, even in the same
+/// answer that activates the found local row on the first run.
+#[gpui::test]
+fn step5_local_found_never_replaces_saved_model(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalProbe, Provider};
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, false, 0).with_models(2);
+    reset_connect_pick(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.model = "saved-pick:latest".to_owned(), cx);
+    });
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 2));
+    let p = crate::settings::prefs().reader;
+    assert_eq!(
+        p.provider,
+        Provider::OnThisComputer,
+        "first run: the found row became active"
+    );
+    assert_eq!(p.model, "saved-pick:latest", "the saved pick was kept");
+    crate::design::motion::set_test_level(None);
+}
+
+/// The key field under ChatGPT (a Free sign-in) opens for OpenAI: clicking
+/// into it records OpenAI as the field's provider, and a typed key there
+/// lands under OpenAI and is checked there only, never under the provider
+/// in use.
+#[gpui::test]
+fn chatgpt_free_field_typing_saves_under_openai_only(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    ready_remote(&ws, cx);
+    cx.update(|_, app| {
+        let store = crate::delu_settings::secrets(app);
+        let json = r#"{"access":"a","refresh":"r","expires_at_unix":9999999999,"scopes":["openid"],"client_id":"c","ext_agent_host_id":"h","subject":"acct-free","email":"free@example.com"}"#;
+        let _ = crate::delu_reader::bridge::drive(delu_ports::SecretStore::set(
+            &store,
+            crate::delu_reader::chatgpt::TOKENS_KEY,
+            delu_ports::SecretValue::new(json),
+        ));
+    });
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    click(cx, "ChatGPT");
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        cx.debug_bounds("reader-free-key").is_some(),
+        "the free ChatGPT field is drawn"
+    );
+    // Click the face until it opens: in this harness the hit path settles
+    // over the first clicks (the prompt span takes most of the face).
+    for _ in 0..10 {
+        let face = cx.debug_bounds("reader-free-key").expect("free face drawn");
+        for frac in [0.5f32, 0.98] {
+            cx.simulate_click(
+                gpui::point(face.left() + face.size.width * frac, face.center().y),
+                Modifiers::none(),
+            );
+            cx.run_until_parked();
+            if cx.update(|_, app| app.global::<crate::delu_settings::ReaderUi>().editing) {
+                break;
+            }
+        }
+        if cx.update(|_, app| app.global::<crate::delu_settings::ReaderUi>().editing) {
+            break;
+        }
+        draw(cx, &ws, (1360., 900.));
+    }
+    let (editing, key_provider) = cx.update(|_, app| {
+        let ui = app.global::<crate::delu_settings::ReaderUi>();
+        (ui.editing, ui.key_provider)
+    });
+    assert_eq!(
+        (editing, key_provider),
+        (true, Some(Provider::OpenAi)),
+        "the field opened for OpenAI, not for the provider in use"
+    );
+    cx.simulate_input("sk-free-typed-4444");
+    cx.simulate_keystrokes("enter");
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+    }
+    draw(cx, &ws, (1360., 900.));
+    let secrets = cx.update(|_, app| crate::delu_settings::secrets(app));
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::OpenAi)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-free-typed-4444"),
+        "typed key saved under OpenAI"
+    );
+    assert_eq!(
+        crate::delu_settings::resolve_key(&secrets, Provider::Anthropic)
+            .map(|v| v.expose().to_owned())
+            .as_deref(),
+        Some("sk-test-000000000000"),
+        "Anthropic's key untouched"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::ChatGpt,
+        "the signed-in ChatGPT row was chosen connected, so it stays in use"
+    );
+    let checked = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .key_checks
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        checked.contains(&Provider::OpenAi) && !checked.contains(&Provider::Anthropic),
+        "checked for OpenAI only: {checked:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}

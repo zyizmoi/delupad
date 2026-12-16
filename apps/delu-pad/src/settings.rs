@@ -6621,6 +6621,8 @@ mod preference_tests {
             current,
             "a current file is not rewritten for the tour"
         );
+    }
+
     /// Provider and model live in the one app-wide preferences file; a
     /// library's own (old-style) preferences file carries only its look.
     /// Two libraries in turn: the look follows the library, the reader

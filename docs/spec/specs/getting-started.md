@@ -849,8 +849,10 @@ tour; the consent and selection-bar suites must stay green untouched.
     swapping for the model choice below the tile moves neither
     the rows above nor the scroll position.
     `step5_viewing_unconnected_row_keeps_previous_provider`,
-    `step5_local_found_with_model_becomes_active` and
-    `settings_local_found_while_anthropic_in_use_keeps_anthropic` —
+    `step5_local_found_with_model_becomes_active`,
+    `settings_local_found_while_anthropic_in_use_keeps_anthropic`,
+    `step5_typed_key_saves_under_openai_and_activates` and
+    `step5_local_found_never_replaces_saved_model` —
     viewing a row without a key never activates it (Start
     writing keeps the previous provider), while a local server
     found with a model under the viewed row becomes active with
