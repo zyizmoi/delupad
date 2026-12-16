@@ -2302,7 +2302,7 @@ impl PendingReply {
 mod tests {
     use super::*;
     use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind};
-    use delu_ports::{FixedClock, MemoryVault, SeqUlidGen};
+    use delu_ports::{FixedClock, MemoryVault, SeqIdGen, SeqUlidGen};
 
     type Ws = Workspace<MemoryVault, FixedClock, SeqUlidGen>;
     type Session = ReaderSession<MockLlm>;
@@ -2547,7 +2547,7 @@ mod tests {
         let ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqIdGen::new("id"),
+            SeqUlidGen::new("id"),
         ))
         .unwrap();
         let llm = Arc::new(llm);
