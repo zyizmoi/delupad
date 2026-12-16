@@ -686,21 +686,6 @@ impl Workspace {
             self.file_history.requests.clear();
             return;
         }
-        // Appends to the moving notes' logs wait in their bridges while the
-        // undo/redo crosses run in the background.
-        let gated_move: Vec<(String, String, Vec<String>, Vec<String>)> = across
-            .iter()
-            .map(|a| {
-                let (fk, tk) = if redo {
-                    (a.from.clone(), a.to.clone())
-                } else {
-                    (a.to.clone(), a.from.clone())
-                };
-                let rels = self.store.entry_rels(&fk, &a.id);
-                let ids = self.gate_move(&fk, &rels);
-                (fk, tk, ids, rels)
-            })
-            .collect();
         let task = cx.background_executor().spawn(async move {
             let mut ws = writers;
             let at = |ws: &[(String, u64, crate::store::Store)], k: &str| {
@@ -761,14 +746,6 @@ impl Workspace {
                     entries = w.store.adopt_written(&key, n, writer, listed);
                 }
                 w.tops_moved(cx);
-                for (fk, tk, ids, rels) in &gated_move {
-                    let dest = if result.is_ok() {
-                        w.store.top_path(tk)
-                    } else {
-                        None
-                    };
-                    w.release_move(fk, ids, dest, rels);
-                }
                 if !record.across.is_empty() {
                     w.store.moved_across();
                     for a in &record.across {

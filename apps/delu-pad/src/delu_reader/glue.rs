@@ -928,6 +928,7 @@ impl Workspace {
         // Interrupted moves resolve first (their journals), then the
         // journal-less cases below.
         self.store.recover_move_journals();
+        self.store.settle_move_records();
         // A note moved between top-level folders while the app was closed left
         // its log behind in the old top: bring each orphaned log to the one
         // note here carrying its id (exactly one in all tops, or nothing).
@@ -3462,45 +3463,6 @@ impl Workspace {
     /// id, a migrated legacy log's id, a duplicate repair loser's removal):
     /// the file's frontmatter is the durable identity, the mirror only
     /// proposes. Best-effort and silent on the status line — a failure is
-    /// Hold the annotation appends of the notes at `rels` (in top `from`)
-    /// while their move runs: they wait in memory and land where the note
-    /// ends up. Returns the held note ids.
-    pub(crate) fn gate_move(&mut self, from: &str, rels: &[String]) -> Vec<String> {
-        let mut gated = vec![];
-        if let Some(b) = self.reader.bridge_for(Some(from)) {
-            for rel in rels {
-                if let Some(did) = b.note_id_at(rel) {
-                    b.gate_id(&did);
-                    gated.push(did);
-                }
-            }
-        }
-        gated
-    }
-
-    /// Release held appends: merged into `dest` (the top the move landed
-    /// in) or back to `from` when it failed. On a landing, `paths` are
-    /// remembered in the bridge so a check finishing later (even for a
-    /// note with no id yet) still appends in the new top.
-    pub(crate) fn release_move(
-        &mut self,
-        from: &str,
-        ids: &[String],
-        dest: Option<std::path::PathBuf>,
-        paths: &[String],
-    ) {
-        if let Some(b) = self.reader.bridge_for(Some(from)) {
-            for id in ids {
-                b.release_id(id, dest.clone());
-            }
-            if let Some(dest) = &dest {
-                for p in paths {
-                    b.note_moved_to(p, dest.clone());
-                }
-            }
-        }
-    }
-
     /// logged; the annotation log still holds the cards.
     pub(crate) fn reader_drain_id_writes(&mut self) {
         let Some(b) = self.reader.bridge.as_mut() else {

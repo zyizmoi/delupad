@@ -966,7 +966,7 @@ pub use save_order::Superseded;
 mod subdocs;
 #[path = "welcome_import.rs"]
 mod welcome_import;
-pub use across::{Place, carry_orphaned_logs};
+pub use across::{MoveRecord, Place, carry_orphaned_logs, read_move_records, resolve_move_chain};
 
 #[derive(Serialize, Deserialize)]
 struct FormatMarker {
@@ -2879,8 +2879,10 @@ impl Store {
         }
         if recover {
             // A move to another top-level folder that a crash cut short:
-            // finish or roll it back from its journal before anything lists them.
+            // resolve it from its journal before anything lists the tops,
+            // then settle any logs their notes left behind.
             store.recover_move_journal();
+            store.settle_move_records();
         }
         Ok(store)
     }

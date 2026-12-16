@@ -1194,23 +1194,17 @@ impl SharedStore {
             }
         }
     }
-    /// The paths (in `top`) of `id` and, for a folder, of everything in it:
-    /// whose annotation appends a move of `id` must hold.
-    pub fn entry_rels(&self, top: &str, id: &str) -> Vec<String> {
+    /// Unions every open top's leftover logs into where their notes live
+    /// now (move-record chains), clearing a source log only after its
+    /// events are verified in the target.
+    pub fn settle_move_records(&self) {
         self.follow();
         let mut sh = self.0.borrow_mut();
-        let Some(s) = sh.tops.store(top) else {
-            return vec![];
-        };
-        let list = s.list();
-        let Some(root) = list.iter().find(|e| e.id == id) else {
-            return vec![];
-        };
-        let (rel, folder) = (root.meta.rel.clone(), root.meta.folder.is_some());
-        list.iter()
-            .filter(|e| e.id == id || (folder && e.meta.rel.starts_with(&format!("{rel}/"))))
-            .map(|e| e.meta.rel.clone())
-            .collect()
+        for r in sh.tops.folders.iter_mut() {
+            if let Some(s) = r.store.as_mut() {
+                s.settle_move_records();
+            }
+        }
     }
     /// Orphaned annotation logs brought to the note carrying their id in another
     /// top-level folder (a note moved between tops while the app was closed):
