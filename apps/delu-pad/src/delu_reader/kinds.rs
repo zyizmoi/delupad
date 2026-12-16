@@ -16,8 +16,6 @@ pub(crate) enum Underline {
     Dashed,
     /// Two 1.5 px lines.
     Double,
-    /// No line: the question kinds (BRIEF 5.3) show only their gutter glyph.
-    None,
 }
 
 /// A kind's colours: line (underline, glyph), tint (glyph tile) and ink (label text).
@@ -94,9 +92,10 @@ impl KindStyle {
     }
 }
 
-/// The style of `kind`. Kinds without an underline style in the design table (questions,
-/// evidence gaps, ambiguity) share the question glyph and the azure hue. They have no underline
-/// (BRIEF 5.3: shown as a question): only the gutter glyph marks them.
+/// The style of `kind`. Questions, evidence gaps and ambiguity share the
+/// question glyph and a solid azure underline (DESIGN.md, "Underline
+/// styles": solid, 1.5, azure line), so the reader's presence is in the
+/// text at rest like every other kind (PO-FINDINGS 82).
 pub(crate) fn style(kind: Kind) -> KindStyle {
     let s = |label, glyph, underline, thickness, hue| KindStyle {
         label,
@@ -138,14 +137,14 @@ pub(crate) fn style(kind: Kind) -> KindStyle {
         Kind::EvidenceGap => s(
             "Evidence gap",
             "circle-question",
-            Underline::None,
-            0.,
+            Underline::Solid,
+            1.5,
             AZURE,
         ),
-        Kind::Ambiguity => s("Ambiguity", "circle-question", Underline::None, 0., AZURE),
+        Kind::Ambiguity => s("Ambiguity", "circle-question", Underline::Solid, 1.5, AZURE),
         Kind::Highlight => s("Highlight", "pen-line", Underline::Solid, 1.5, AMBER),
         Kind::Comment => s("Your note", "pen-line", Underline::Solid, 2., AMBER),
-        _ => s("Question", "circle-question", Underline::None, 0., AZURE),
+        _ => s("Question", "circle-question", Underline::Solid, 1.5, AZURE),
     }
 }
 
@@ -196,9 +195,12 @@ mod tests {
     }
 
     #[test]
-    fn question_kinds_have_no_underline_only_the_glyph() {
+    fn question_kinds_carry_the_solid_azure_underline() {
+        // DESIGN.md "Underline styles": Question, evidence gap and
+        // ambiguity are solid 1.5 in the azure line (PO-FINDINGS 82).
         for k in [Kind::Question, Kind::EvidenceGap, Kind::Ambiguity] {
-            assert_eq!(style(k).underline, Underline::None);
+            assert_eq!(style(k).underline, Underline::Solid);
+            assert_eq!(style(k).thickness, 1.5);
             assert_eq!(style(k).glyph, "circle-question");
         }
     }

@@ -1,7 +1,7 @@
 //! Settings › Delu AI: the three rows and what hangs on them, one test per state of
 //! docs/spec/specs/ai-connections.md §4.3. Library data is temporary; nothing is sent.
 
-use super::{draw, open_with_note};
+use super::{draw, open_library, open_with_note};
 use crate::app::Workspace;
 use crate::delu_sync::capability::set_similar_files_for_test;
 use crate::delu_sync::prefs::{set_meaning_for_test, set_started_for_test};
@@ -20,6 +20,9 @@ const SIMILAR_TO_FETCH: &str = "Finds notes on the same subject, on this device 
 const AGREE: &str = "Delu compares similar notes and says whether they agree. Uses your AI.";
 const AGREE_NO_AI: &str = "Delu compares similar notes and says whether they agree. Needs an AI.";
 const FIRST: &str = "Turn on Find similar notes first.";
+
+/// A library with the folders the chips name.
+const WITH_FOLDERS: [&str; 3] = ["Parking", "Journal/Monday", "Work/Plan"];
 
 /// The saved sync choices and the files as one test sees them.
 struct Device;
@@ -401,7 +404,7 @@ fn check_me_says_questions_are_off(cx: &mut TestAppContext) {
 #[gpui::test]
 fn skipped_folders_are_chips_that_can_go_and_come(cx: &mut TestAppContext) {
     let _device = Device::new(true, false, false);
-    let (ws, cx) = open_with_note(cx);
+    let (ws, cx) = open_library(cx, &WITH_FOLDERS);
     show(&ws, cx, WIDE);
     all(cx, &["reader-folder-0", "reader-folder-add"]);
     press(&ws, cx, "reader-folder-remove-0");
@@ -616,7 +619,7 @@ fn general_has_the_rebuild(cx: &mut TestAppContext) {
 #[gpui::test]
 fn the_daily_line_keeps_clear_of_the_stepper_on_a_phone(cx: &mut TestAppContext) {
     let _device = Device::new(true, false, true);
-    let (ws, cx) = open_with_note(cx);
+    let (ws, cx) = open_library(cx, &WITH_FOLDERS);
     for width in [390., 320.] {
         show(&ws, cx, (width, 2600.));
         let words = cx

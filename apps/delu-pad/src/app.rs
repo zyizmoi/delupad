@@ -171,11 +171,6 @@ fn menu_bar(markdown: bool) -> Vec<Menu> {
                         k::SelectAll,
                         OsAction::SelectAll,
                     ),
-                    MenuItem::separator(),
-                    MenuItem::action(
-                        tr("整理本文空格", "Add Spaces Between Chinese and English"),
-                        k::SpaceCjk,
-                    ),
                 ]
             },
             disabled: false,
@@ -4814,6 +4809,8 @@ pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 mod offscreen_capture;
 #[cfg(test)]
 mod render_tests;
+#[cfg(all(test, target_os = "macos"))]
+mod state_word_shots;
 
 #[path = "app/non_utf8.rs"]
 mod non_utf8;

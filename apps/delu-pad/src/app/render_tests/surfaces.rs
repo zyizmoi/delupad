@@ -640,9 +640,10 @@ fn drawer_and_sheet_close(cx: &mut TestAppContext) {
     );
 }
 
-/// QA 24 item 7: the top bar keeps the whole title at medium widths, sidebar shown or not.
+/// QA 24 item 7 under the owner's one rule (2026-12-16): at medium widths the title
+/// keeps its minimum, sidebar shown or not; the whole title waits for a wide bar.
 #[gpui::test]
-fn the_title_stays_whole_at_medium_widths(cx: &mut TestAppContext) {
+fn the_title_keeps_its_minimum_at_medium_widths(cx: &mut TestAppContext) {
     let name = "A street is a room without a ceiling";
     let (ws, cx) = open_files(
         cx,
@@ -661,12 +662,20 @@ fn the_title_stays_whole_at_medium_widths(cx: &mut TestAppContext) {
             draw(cx, &ws, (w, 800.));
         }
         let title = cx.debug_bounds("top-bar-title").expect("title drawn");
-        let need = 6. * name.chars().count() as f32;
-        assert!(
-            f32::from(title.size.width) >= need,
-            "the title is cut at {w}, sidebar {sidebar}: {} < {need}",
-            f32::from(title.size.width)
-        );
+        // The owner's one rule (2026-12-16): the title keeps its minimum while
+        // every earlier step has its room; the whole title waits for the wide bar.
+        let got = f32::from(title.size.width);
+        if w >= 900. {
+            assert!(
+                got >= 200. - 1.,
+                "the title is cut under its minimum at {w}, sidebar {sidebar}: {got}"
+            );
+        } else {
+            assert!(
+                got > 0.,
+                "the title is drawn at {w}, sidebar {sidebar}: {got}"
+            );
+        }
     }
 }
 
