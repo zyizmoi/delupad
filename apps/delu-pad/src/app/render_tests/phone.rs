@@ -2083,8 +2083,9 @@ fn phone_a_swipe_close_returns_the_selection_bar_and_handles(cx: &mut TestAppCon
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// A Check me that lands nothing leaves the count on the phone chip. The old notice phrase was
-/// squeezed to one character in a 36 px pill; a count never is.
+/// A Check me that lands nothing leaves the phone chip the face alone: at zero there is no
+/// count to show. The old notice phrase was squeezed to one character in a 36 px pill; a count
+/// never is.
 #[gpui::test]
 fn the_phone_count_chip_never_shows_a_word(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
