@@ -5392,3 +5392,45 @@ fn the_keyboard_presses_check_the_whole_library(cx: &mut TestAppContext) {
     activate(cx, &ws, "enter");
     assert!(asked.get(), "Enter presses it");
 }
+
+/// Rest 13: the line by "Check the whole library" counts pairs, not the calls that carry them.
+#[gpui::test]
+fn the_library_check_counts_pairs(cx: &mut TestAppContext) {
+    let files: Vec<(String, String)> = (0..4)
+        .map(|i| {
+            let more = ["downtown", "near schools", "by stations", "on arterials"][i];
+            (
+                format!("Parking {i}"),
+                format!(
+                    "# Parking {i}\n\nCities copy the same parking quota from each other, and \
+                     nobody checks whether the quota fits the street {more}.\n"
+                ),
+            )
+        })
+        .collect();
+    let (ws, cx) = open_files(cx, &files);
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| {
+            g.set_embedder(
+                Some((
+                    std::sync::Arc::new(delu_embed::HashingEmbedder::new(64))
+                        as std::sync::Arc<dyn delu_embed::Embedder>,
+                    "test-hashing".to_owned(),
+                )),
+                true,
+                cx,
+            );
+        });
+        w.gx_open(Mode::Graph, cx);
+    });
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    for _ in 0..1000 {
+        draw(cx, &ws, (1440., 900.));
+        if ws.read_with(cx, |w, cx| w.graph.read(cx).similar_ready()) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let (pairs, _) = ws.read_with(cx, |w, cx| w.graph.read(cx).library_estimate());
+    assert_eq!(pairs, 3, "three pairs, which one call carries");
+}
