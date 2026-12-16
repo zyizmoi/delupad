@@ -263,7 +263,7 @@ windows = { version = "0.61", features = ["Networking_Connectivity", "Win32_Foun
 [lints.rust]
 unsafe_code = "deny"
 # `objc`'s msg_send! checks `feature = "cargo-clippy"`, which rustc no longer knows about.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("cargo-clippy"))', 'cfg(delu_ime_counters)'] }
 
 [lints.clippy]
 # Style lints that fight the code's deliberate shape (GPUI closures with long types, pixel tables
