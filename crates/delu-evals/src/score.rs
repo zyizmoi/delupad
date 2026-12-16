@@ -547,10 +547,17 @@ mod tests {
     }
 
     #[test]
+    fn score_case_counts_a_repeated_question() {
+        let item = r#"{"block_id":"b","quote":"Everyone loves it, so it is good","kind":"question","fallacy_name":"","severity":"minor","confidence":"high","title":"Peak occupancy","body":"You cite half-empty car parks. What occupancy have you seen at peak times on Saturdays?","question_for_author":"What peak-time occupancy have you counted on Saturdays?","sources":[]}"#;
+        let s = score_case(&case("f"), Some(&reply(&[item.to_owned()])), None);
+        assert_eq!(s.tone_repeated_question, 1);
         assert_eq!(
             (s.tone_verdict, s.tone_third_person, s.tone_replacement),
             (0, 0, 0)
         );
+    }
+
+    #[test]
     fn right_kind_wrong_name_is_a_hit_but_not_a_name_match() {
         let r = reply(&[ann("fallacy", "post_hoc", "Everyone loves it")]);
         let s = score_case(&case("f"), Some(&r), None);
