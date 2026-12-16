@@ -2018,6 +2018,7 @@ pub(crate) fn local_server_label(kind: delu_llm::LocalServerKind) -> &'static st
     match kind {
         delu_llm::LocalServerKind::Ollama => "Ollama",
         delu_llm::LocalServerKind::LmStudio => "LM Studio",
+        delu_llm::LocalServerKind::LlamaCpp => "llama.cpp",
         delu_llm::LocalServerKind::Custom => "Another app",
     }
 }
@@ -5779,6 +5780,7 @@ impl Workspace {
                     .then_some(match found.kind {
                         delu_llm::LocalServerKind::Ollama => LocalKind::Ollama,
                         delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
+                        delu_llm::LocalServerKind::LlamaCpp => LocalKind::Custom,
                         delu_llm::LocalServerKind::Custom => LocalKind::Custom,
                     });
                     // The shown default model is saved only into an empty
