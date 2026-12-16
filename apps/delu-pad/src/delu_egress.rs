@@ -317,7 +317,14 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Buil
                 provider: t.kind.clone(),
                 model: c.model.clone(),
             };
-            match new_client(&t, &model.model, bearer) {
+            let client = new_client(&t, &model.model, bearer);
+            // Tests never leave this machine: a client aimed anywhere else fails unsent.
+            #[cfg(test)]
+            let client = client.map(|client| match t.auth.base_url.as_deref() {
+                Some(url) if is_loopback(url) => client,
+                _ => SharedLlm::new(OfflineInTests),
+            });
+            match client {
                 Ok(client) => Built {
                     client: SharedLlm::new(Egress::new(hold.clone(), client, lazy_http())),
                     model,
@@ -329,6 +336,30 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Buil
                 Err(e) => unavailable(Some(e)),
             }
         }
+    }
+}
+
+#[cfg(test)]
+fn is_loopback(url: &str) -> bool {
+    ["//127.0.0.1", "//localhost", "//[::1]"]
+        .iter()
+        .any(|host| url.contains(host))
+}
+
+/// What a test's provider client really is unless it points at a loopback fake.
+#[cfg(test)]
+#[derive(Debug)]
+struct OfflineInTests;
+
+#[cfg(test)]
+impl LlmClient for OfflineInTests {
+    fn complete(
+        &self,
+        _req: CompletionRequest,
+    ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
+        Box::pin(futures::future::ready(Err(LlmError::Unsupported(
+            "no network in tests".to_owned(),
+        ))))
     }
 }
 
