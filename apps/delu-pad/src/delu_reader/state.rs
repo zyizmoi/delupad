@@ -26,6 +26,42 @@ pub(crate) const DELU_GAP: f32 = 28.;
 /// How long a dismissed note stays as an undo strip.
 pub(crate) const UNDO_SECS: u64 = 8;
 
+/// What the comments' failure line says, if anything. The two failures are
+/// not one: nothing could be loaded, or the comments are on screen and a
+/// change to them could not be saved. Each site records the one that is true.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum CommentsTrouble {
+    /// No line: the last open or save landed.
+    #[default]
+    None,
+    /// Nothing was loaded (the bridge would not open): "Comments for this
+    /// note could not be opened."
+    NotOpened,
+    /// The comments are on screen and an update could not be saved:
+    /// "Changes to comments are not saved."
+    NotSaved,
+}
+
+impl CommentsTrouble {
+    /// The line's sentence, or None when there is nothing to say.
+    pub(crate) fn sentence(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::NotOpened => Some("Comments for this note could not be opened."),
+            Self::NotSaved => Some("Changes to comments are not saved."),
+        }
+    }
+
+    /// The line's stable name, for the scripted UI's selectors.
+    pub(crate) fn name(self) -> Option<&'static str> {
+        match self {
+            Self::None => None,
+            Self::NotOpened => Some("comments-open-failed"),
+            Self::NotSaved => Some("comments-save-failed"),
+        }
+    }
+}
+
 /// Where the margin is for a pane of width `w`: beside the text, or (narrow) a panel the toggle
 /// opens, or hidden behind the toggle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,7 +131,7 @@ impl Progress {
             return format!("Turning it over \u{b7} {s} s");
         }
         if self.loading {
-            return "Loading your local model\u{2026}".into();
+            return say::LOADING.into();
         }
         "Reading the whole note\u{2026}".into()
     }
@@ -109,11 +145,10 @@ impl Progress {
     }
 }
 
-/// A used-up plan (or a provider that asked Delu to slow down): automatic
-/// reads stop until a manual try works again or the try-again time passes.
-/// The line and the helping action come from the one shared failure mapping
-/// (`delu_reader::plain_llm_failure`); `until_ms` is when automatic calls
-/// may resume (the provider's named reset, or the one-hour fallback).
+/// A stop that still holds for this choice: automatic reads wait until its
+/// time passes or another model, key or provider is picked. The line and
+/// the helping action are read from the stop's reason; `until_ms` is when
+/// automatic calls may resume (every stop has one).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stopped {
     /// The plain failure line, lower case ("plan limit used up until 22 Dec").
@@ -129,19 +164,69 @@ pub(crate) struct Stopped {
     /// captured): the message names them, on a phone too.
     pub(crate) provider: String,
     pub(crate) model: String,
+    /// The model itself is gone: no other try can answer.
+    pub(crate) gone: bool,
 }
 
 impl Stopped {
-    /// Builds the stopped state from a failed call's plain failure.
-    pub(crate) fn from_failure(plain: &delu_reader::PlainFailure, until_ms: u64) -> Self {
-        Stopped {
-            line: plain.line.clone(),
-            action: plain.action,
-            until_ms,
-            reset_ms: plain.reset_ms,
-            provider: String::new(),
-            model: String::new(),
-        }
+    /// The bar's form of a stop, or `None` for a reason this build does not
+    /// know (an older or newer settings file: ignored, never guessed at).
+    pub(crate) fn from_stop(stop: &delu_ai::Stop, now: u64, tz_offset_ms: i64) -> Option<Self> {
+        use delu_ai::StopReason as R;
+        let end = stop.end_from(now);
+        let (line, action, reset_ms) = match stop.reason {
+            R::Quota | R::Plan => (
+                format!(
+                    "plan limit used up until {}",
+                    delu_reader::day_month(end, tz_offset_ms)
+                ),
+                delu_reader::FailureAction::ChangeModel,
+                Some(end),
+            ),
+            R::RateLimit => (
+                "the model asked Delu to slow down".to_owned(),
+                delu_reader::FailureAction::TryAgain,
+                Some(end),
+            ),
+            R::Auth => (
+                "couldn't sign in to the model".to_owned(),
+                delu_reader::FailureAction::ChangeModel,
+                None,
+            ),
+            R::ModelGone => (
+                if stop.provider.is_local() {
+                    say::model_gone_here(&stop.model)
+                } else {
+                    format!(
+                        "{} is no longer offered by {}.",
+                        stop.model,
+                        stop.provider.display_name()
+                    )
+                },
+                delu_reader::FailureAction::ChangeModel,
+                None,
+            ),
+            // Unknown, and any reason a newer build adds: ignored.
+            _ => return None,
+        };
+        Some(Self {
+            line,
+            action,
+            until_ms: end,
+            reset_ms,
+            // An app known only by its address is left out, not called "the provider".
+            provider: if matches!(
+                stop.provider,
+                delu_ai::ProviderKind::OpenAiCompatible { .. }
+            ) && stop.provider.is_local()
+            {
+                String::new()
+            } else {
+                stop.provider.display_name().to_owned()
+            },
+            model: stop.model.clone(),
+            gone: stop.reason == R::ModelGone,
+        })
     }
 }
 
@@ -174,33 +259,223 @@ pub(crate) fn stopped_line(s: &Stopped, tz_offset_ms: i64) -> String {
     out
 }
 
+/// Why automatic reads are paused, as a state: the bar, the Graph and the
+/// consent surfaces match on it, never on the words drawn for it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Hold {
+    /// Nothing holds the reader.
+    #[default]
+    None,
+    /// The window lost focus.
+    Window,
+    /// The system is in low-power mode.
+    LowPower,
+    /// On battery, with reads only when asked.
+    Battery,
+    /// The daily spend cap is used up.
+    DailyLimit,
+    /// This hour's cap is used up (the Graph's checks only).
+    HourlyLimit,
+    /// A stop from the provider or the plan.
+    Stopped,
+    /// A remote provider is ready but where the text goes is not confirmed.
+    Consent,
+    /// No key or no provider.
+    NoProvider,
+}
+
+impl Hold {
+    /// The hold behind a reason string from the Graph's checks.
+    pub(crate) fn from_reason(reason: &str) -> Option<Hold> {
+        [
+            Hold::LowPower,
+            Hold::Battery,
+            Hold::DailyLimit,
+            Hold::HourlyLimit,
+            Hold::NoProvider,
+        ]
+        .into_iter()
+        .find(|h| h.as_str() == reason)
+    }
+
+    /// The short form for debug output and logs.
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Hold::None => "",
+            Hold::Window => "window not focused",
+            Hold::LowPower => "low-power mode",
+            Hold::Battery => "on battery",
+            Hold::DailyLimit => "daily limit reached",
+            Hold::HourlyLimit => "hourly limit reached",
+            Hold::Stopped => "stopped",
+            Hold::Consent => "consent",
+            Hold::NoProvider => "no provider ready",
+        }
+    }
+}
+
 /// Why automatic reads are paused, in the words the bar and the Connections
 /// panel share ("paused on battery"). `None` for holds with their own line
 /// (consent, a lost window) and for no hold.
-pub(crate) fn held_phrase(held: &str) -> Option<&'static str> {
+pub(crate) fn held_phrase(held: Hold) -> Option<&'static str> {
     match held {
-        "on battery" => Some("paused on battery"),
-        "low-power mode" => Some("paused in low-power mode"),
-        "daily limit reached" => Some("paused at the daily limit"),
-        "no provider ready" => Some("paused: no provider ready"),
+        Hold::Battery => Some("paused on battery"),
+        Hold::LowPower => Some("paused in low-power mode"),
+        Hold::DailyLimit => Some("paused at today's limit"),
+        Hold::HourlyLimit => Some("paused at this hour's limit"),
+        Hold::NoProvider => Some("paused until an AI is connected"),
         _ => None,
+    }
+}
+
+/// The one plain sentence each bar state says, shared by the bar's popover,
+/// the phone's comments sheet and the consent surfaces. Code matches the
+/// state, never these words.
+pub(crate) mod say {
+    /// A remote provider is ready, but where the text goes is not confirmed.
+    pub(crate) const PERMISSION: &str = "Delu needs your permission before it sends anything.";
+    /// The short bar word for the same state, where a sentence has no room.
+    pub(crate) const PERMISSION_SHORT: &str = "needs your permission";
+    /// The same beside the lock on a narrow bar.
+    pub(crate) const PERMISSION_NARROW: &str = "permission";
+    /// No AI is connected.
+    pub(crate) const CONNECT: &str = "Connect an AI and Delu can read this note.";
+    /// The same where the Graph panel says where to connect one.
+    pub(crate) const CONNECT_IN_SETTINGS: &str = "Connect an AI in Settings \u{203a} Delu AI";
+    /// Nothing has been read here yet.
+    pub(crate) const NOT_READ: &str = "Delu has not read this note yet";
+    /// A read is under way.
+    pub(crate) const READING: &str = "Delu is reading this note.";
+    /// A read landed no notes.
+    pub(crate) const NOTHING: &str = "Delu read this and has nothing to ask.";
+    /// The model's answer could not be read.
+    pub(crate) const UNREADABLE: &str = "Delu couldn't read the answer.";
+
+    /// A model on this computer is loading before it can read.
+    pub(crate) const LOADING: &str = "Loading your local model\u{2026}";
+    /// It was still loading when the read gave up.
+    pub(crate) const STILL_LOADING: &str =
+        "Your local model was still loading. Try again in a moment.";
+    /// The model on this computer answers, too slowly.
+    pub(crate) const TOO_SLOW: &str = "This model took too long. Try a smaller one.";
+    /// LM Studio's server is a switch inside it.
+    pub(crate) const OPEN_LM_STUDIO: &str = "Open LM Studio and turn on its local server.";
+    /// No app was ever chosen or found.
+    pub(crate) const OPEN_ANY_APP: &str = "Open your local model app, such as Ollama or LM Studio.";
+
+    /// The app that runs the model on this computer does not answer.
+    pub(crate) fn not_running(app: &str) -> String {
+        format!("{app} isn't answering. Open it, then try again.")
+    }
+
+    /// The app is not there yet: what to open.
+    pub(crate) fn open_app(app: &str) -> String {
+        format!("Open {app}.")
+    }
+
+    /// The Settings status line when the app in use did not answer the look.
+    pub(crate) fn closed(app: &str) -> String {
+        format!("{app} isn't running. Open it.")
+    }
+
+    /// The Settings status line when the chosen model is not in the provider's list.
+    pub(crate) fn not_listed(model: &str, provider: &str) -> String {
+        format!("{model} is no longer in {provider}. Choose another model.")
+    }
+
+    /// The chosen model is no longer on this computer.
+    pub(crate) fn model_gone_here(model: &str) -> String {
+        format!("{model} isn't on this computer any more.")
+    }
+
+    /// The same, where the sentence has to say what to do.
+    pub(crate) fn model_gone_here_choose(model: &str) -> String {
+        format!(
+            "{} Choose a model in Settings \u{203a} Delu AI.",
+            model_gone_here(model)
+        )
+    }
+
+    /// The waiting state: what it waits for, and when.
+    pub(crate) fn will_read(now: u64, wake: Option<u64>) -> String {
+        match wake {
+            Some(t) if t > now => {
+                format!("Delu will read this note {}.", super::in_about(now, t))
+            }
+            _ => "Delu will read this note in a moment.".into(),
+        }
     }
 }
 
 /// The one reader state both formatters read (see `core_kind`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum CoreKind {
+pub(crate) enum CoreKind {
     ReadOnly,
     Consent,
-    Stopped,
+    /// Stopped, carrying the plain reason so the bar can pick its word
+    /// ("model gone" for a withdrawn model, "stopped" otherwise).
+    Stopped(String),
     Reading(String),
     Failure(String),
+    /// A plain line the last read left on this note (couldn't read / couldn't
+    /// place / everything switched off): drawn beside the note until the
+    /// next read, calmly, on desktop and phone alike.
+    Line(String),
     Waiting,
     Nothing,
     Idle,
 }
 
-/// The bar's short state beside the count: one word ("waiting", "reading",
+/// The sticky plain lines: a read's own verdict, kept on the note until the
+/// next read (edits and bridge rebuilds do not clear them).
+fn is_sticky_line(text: &str) -> bool {
+    text == "Delu found nothing it could point to"
+        || text == crate::delu_settings::unreadable_line(true)
+        || text == crate::delu_settings::unreadable_line(false)
+}
+
+/// The bar's one short word for a plain line: a whole plain phrase on its
+/// own ("nothing switched on", "couldn't place it"), never a bare word
+/// that needs the tooltip to mean anything.
+fn line_word(text: &str) -> &'static str {
+    if text == delu_reader::NO_KINDS_LINE {
+        "nothing switched on"
+    } else if text.starts_with("Delu found nothing") {
+        "couldn't place it"
+    } else if text.starts_with("Delu couldn't read") {
+        "couldn't read"
+    } else {
+        "read"
+    }
+}
+
+/// The helping button beside the bar's sentence, when there is one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SentenceAction {
+    /// Open Settings (the everything-off line).
+    OpenSettings,
+    /// Open Settings to connect an AI (none is connected).
+    SetUp,
+    /// Open Settings at the model picker (a stop that needs another model).
+    ChangeModel,
+    /// Send the same check again (a stop that may pass).
+    TryAgain,
+    /// Open the consent sheet (where the text goes).
+    Review,
+    /// Stop the read under way.
+    Stop,
+}
+
+impl SentenceAction {
+    /// Whether the helping button is the surface's one main button. It never
+    /// is beside a comment, whose Fair point is that button, and Stop never
+    /// is anywhere: nobody is invited to stop.
+    pub(crate) fn is_main(self, beside_comments: bool) -> bool {
+        !beside_comments && self != Self::Stop
+    }
+}
+
+/// The bar's short state beside the count: one word ("will read", "reading",
 /// "nothing new", "stopped", or "failed" with the sentence in the tooltip),
 /// the long form for its tooltip (or the stopped line for its popover),
 /// and whether the face is the worried one.
@@ -211,6 +486,30 @@ pub(crate) struct BarStatus {
     pub(crate) worried: bool,
 }
 
+/// The one button the Delu button's small window offers (see
+/// `DeluReader::status_popover`): the press that moves the state along.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StatusAction {
+    /// Ask Delu to read the note now.
+    CheckMe,
+    /// A read is running: stop it (its button must say so, never "Check me").
+    Stop,
+    /// No AI is connected: open Delu AI settings to connect one.
+    OpenAiSettings,
+    /// Automatic reads wait on the consent sheet: reopen it.
+    ReviewConsent,
+}
+
+/// One Argue back answer on its way: its number on the note, and the sender
+/// that drops its model call.
+#[derive(Debug)]
+pub(crate) struct ReplyCall {
+    /// Tells this answer from the others on the same note.
+    pub(crate) id: u64,
+    /// Drops this answer's call. Stop takes it; a second answer never does.
+    pub(crate) stop: Option<futures::channel::oneshot::Sender<()>>,
+}
+
 /// Argue back answers on their way for one note, as the note sees them.
 #[derive(Debug, Default)]
 pub(crate) struct Replying {
@@ -218,6 +517,9 @@ pub(crate) struct Replying {
     pub(crate) count: usize,
     /// The library folder whose bridge carries them (None for a note with no folder).
     pub(crate) top: Option<String>,
+    /// One entry per answer on its way: each has its own call to drop, so a
+    /// second answer never takes the first one's Stop.
+    pub(crate) calls: Vec<ReplyCall>,
 }
 
 /// One model run that is out, as the note it belongs to sees it. Runs are kept per note (by the
@@ -230,6 +532,11 @@ pub(crate) struct Run {
     pub(crate) started_at: Option<Instant>,
     /// Stops this run: the Check me button on its own note, pressed again.
     pub(crate) cancel: Option<futures::channel::oneshot::Sender<()>>,
+    /// The author stopped this run by hand. A stream that ends as an
+    /// error after the stop raced through as a failure (line + toast) on
+    /// top of the bar's "stopped": the finish path reads this flag and
+    /// says "stopped" once, with no toast (double-message fix).
+    pub(crate) stopped_by_author: bool,
     /// The library folder the run's bridge covers (None for a note with no folder).
     pub(crate) top: Option<String>,
     /// The provider that started this run runs on this computer, captured at
@@ -544,6 +851,16 @@ pub(crate) struct DeluReader {
     /// Try again can resubmit and Cancel leaves the half-written note
     /// open; only leaving without it clears them.
     pub(crate) comment_failed: Option<(String, String, bool)>,
+    /// What the comments' line says, if anything: opening them failed, or
+    /// the ones on screen could not take a change. The margin shows one
+    /// plain line where the comments are, with Try again — never the
+    /// failed-read face, never a toast per event.
+    pub(crate) comments_trouble: CommentsTrouble,
+    /// The last card action on an annotation could not be saved (a reply,
+    /// Fair point, Dismiss, delete, re-attach): its annotation id, and
+    /// whether a field is open on it (then the card's line carries the
+    /// retry hint, as the comment field's does).
+    pub(crate) card_failed: Option<(String, bool)>,
     /// A settle pass is out on the background executor (planned here,
     /// executed there, booked here); one at a time.
     pub(crate) settling: bool,
@@ -561,6 +878,11 @@ pub(crate) struct DeluReader {
     /// bridge carries them (several replies can be out for one note; they never take that note's
     /// reader run's place).
     pub(crate) replies: HashMap<String, Replying>,
+    /// Answer ids Stop has already taken, kept until their call ends: an answer that lands
+    /// after Stop is neither stored nor shown.
+    pub(crate) stopped_replies: std::collections::HashSet<u64>,
+    /// The last answer id given out.
+    reply_seq: u64,
     /// The consent sheet is running the request it held: automatic work waits, so a due read
     /// cannot take that send's place (a reply and a due read never share a note's line).
     pub(crate) defer_auto: bool,
@@ -586,9 +908,10 @@ pub(crate) struct DeluReader {
     pub(crate) jump_to: Option<String>,
     /// The margin shown although the window is narrow.
     pub(crate) margin_open: bool,
-    /// On a phone, the comments sheet open on the Detached list alone (no
-    /// living card to open it on): the notes pill asked for it.
-    pub(crate) detached_sheet: bool,
+    /// On a phone, the comments sheet open with no card selected: the
+    /// notes pill asked for it (it carries the bar's sentence and the
+    /// Detached list).
+    pub(crate) sheet_alone: bool,
     /// The bottom bar's notes pill, so closing the sheet it opened can
     /// return the keys to the control that opened it.
     pub(crate) notes_pill_focus: FocusHandle,
@@ -599,6 +922,9 @@ pub(crate) struct DeluReader {
     /// Until when (ms) the detached panel's select-words sentence flashes
     /// its ink after R (or its button) with nothing selected.
     pub(crate) detached_hint_until: u64,
+    /// The detached entry that sentence belongs to: it is drawn inside
+    /// that entry, where the eye already is (PO-FINDINGS 80).
+    pub(crate) detached_hint_id: Option<String>,
     /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
     pub(crate) reserve: Rc<Cell<f32>>,
     /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
@@ -648,8 +974,8 @@ pub(crate) struct DeluReader {
     pub(crate) test_double: bool,
     /// The client and model the session runs on, for the voice choice and title calls.
     pub(crate) llm: Option<(crate::delu_egress::SharedClient, delu_ai::ModelRef)>,
-    /// Why automatic runs are held right now ("" when none).
-    pub(crate) held: &'static str,
+    /// Why automatic runs are held right now.
+    pub(crate) held: Hold,
     /// A used-up plan: automatic calls stop, Check me can still be tried.
     pub(crate) stopped: Option<Stopped>,
     /// When the next automatic run could start (cached by `reader_evaluate`
@@ -663,6 +989,10 @@ pub(crate) struct DeluReader {
     pub(crate) nothing_until: u64,
     /// The stopped line's popover is open (the bar's status was clicked).
     pub(crate) stopped_open: bool,
+    /// The status popover is open: with no comments to show, the Delu
+    /// button opens the last state and Check me instead of an empty
+    /// margin (PO-FINDINGS 77).
+    pub(crate) status_open: bool,
     /// Where the bar's status cluster was last drawn (the stopped popover
     /// hangs from it, measured each frame like the library menu's bounds).
     pub(crate) status_bounds: Rc<RefCell<Option<Bounds<Pixels>>>>,
@@ -692,13 +1022,16 @@ impl DeluReader {
             highlights: Vec::new(),
             detached: Vec::new(),
             detached_open: true,
-            detached_sheet: false,
-            notes_pill_focus: cx.focus_handle(),
+            sheet_alone: false,
+            notes_pill_focus: cx.focus_handle().tab_stop(true),
             reattach_pending: Vec::new(),
             detached_hint_until: 0,
+            detached_hint_id: None,
             editing: None,
             fresh: false,
             comment_failed: None,
+            comments_trouble: CommentsTrouble::None,
+            card_failed: None,
             settling: false,
             settle_failed: std::collections::HashSet::new(),
             settle_fresh_pending: false,
@@ -712,6 +1045,8 @@ impl DeluReader {
             }),
             runs: HashMap::new(),
             replies: HashMap::new(),
+            stopped_replies: std::collections::HashSet::new(),
+            reply_seq: 0,
             defer_auto: false,
             app_alive: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true)),
             selected: None,
@@ -754,12 +1089,13 @@ impl DeluReader {
             decider: None,
             test_double: false,
             llm: None,
-            held: "",
+            held: Hold::None,
             stopped: None,
             wake_at: None,
             gate_nothing: false,
             nothing_until: 0,
             stopped_open: false,
+            status_open: false,
             status_bounds: Rc::new(RefCell::new(None)),
             consent_held: false,
             hold: None,
@@ -796,6 +1132,13 @@ impl DeluReader {
             .is_some_and(|r| r.count > 0)
     }
 
+    /// Whether the open note's replies on their way can be stopped.
+    fn replying_stoppable(&self) -> bool {
+        self.note_key()
+            .and_then(|k| self.replies.get(k))
+            .is_some_and(|r| r.count > 0 && r.calls.iter().any(|c| c.stop.is_some()))
+    }
+
     /// True while the open note has any answer on its way (a read, or an Argue back reply): the
     /// line and the phone's mark follow this.
     pub(crate) fn busy(&self) -> bool {
@@ -817,11 +1160,24 @@ impl DeluReader {
         self.runs.len() + replies
     }
 
-    /// An Argue back answer was sent for `key` from `top`.
-    pub(crate) fn begin_reply(&mut self, key: &str, top: Option<String>) {
+    /// An Argue back answer was sent for `key` from `top`, with the sender that drops its
+    /// call: its id, for this answer's own end.
+    pub(crate) fn begin_reply(
+        &mut self,
+        key: &str,
+        top: Option<String>,
+        stop: futures::channel::oneshot::Sender<()>,
+    ) -> u64 {
+        self.reply_seq = self.reply_seq.wrapping_add(1);
+        let id = self.reply_seq;
         let replying = self.replies.entry(key.to_owned()).or_default();
         replying.count += 1;
         replying.top = top;
+        replying.calls.push(ReplyCall {
+            id,
+            stop: Some(stop),
+        });
+        id
     }
 
     /// The library folder whose bridge carries `key`'s replies, while any is out.
@@ -832,14 +1188,45 @@ impl DeluReader {
             .map(|r| r.top.clone())
     }
 
-    /// An Argue back answer landed for `key`.
-    pub(crate) fn end_reply(&mut self, key: &str) {
-        if let Some(replying) = self.replies.get_mut(key) {
-            replying.count = replying.count.saturating_sub(1);
-            if replying.count == 0 {
-                self.replies.remove(key);
+    /// Stop on the note takes every answer on its way, since the one Stop names them all:
+    /// the count ends now, and each call still ends on its own. False when none was out.
+    pub(crate) fn stop_replies(&mut self, key: &str) -> bool {
+        let Some(replying) = self.replies.get_mut(key) else {
+            return false;
+        };
+        let mut any = false;
+        for mut call in replying.calls.drain(..) {
+            if let Some(stop) = call.stop.take() {
+                let _ = stop.send(());
+                self.stopped_replies.insert(call.id);
+                any = true;
             }
         }
+        if any {
+            replying.count = 0;
+            self.replies.remove(key);
+        }
+        any
+    }
+
+    /// One answer ended: its call leaves and the count falls. True when Stop had already
+    /// taken it, so a late answer is neither stored nor shown.
+    pub(crate) fn settle_reply(&mut self, key: &str, id: u64) -> bool {
+        if self.stopped_replies.remove(&id) {
+            // Stop already took this answer out of the count: an entry there now is
+            // a later send's, which this end must not touch.
+            return true;
+        }
+        let mut done = false;
+        if let Some(replying) = self.replies.get_mut(key) {
+            replying.calls.retain(|c| c.id != id);
+            replying.count = replying.count.saturating_sub(1);
+            done = replying.count == 0;
+        }
+        if done {
+            self.replies.remove(key);
+        }
+        false
     }
 
     /// What the open note's line says that is not the facts (a failure, a hint, "stopped").
@@ -862,13 +1249,16 @@ impl DeluReader {
 
     /// Clears the note's line only when it is not saying a failure: a failed
     /// read stays visible through later edits until a new attempt starts or
-    /// lands. Hints ("stopped", "read · nothing to ask") do clear.
+    /// lands. Hints ("stopped", "read · nothing to ask") do clear; the
+    /// sticky read-result lines (see [`is_sticky_line`]) stay until the next
+    /// read settles the note's line anew.
     pub(crate) fn clear_hint_at(&mut self, key: &str) {
         let is_failure = self
             .errors
             .get(key)
             .is_some_and(|e| self.failures.get(key).is_some_and(|f| f == e));
-        if !is_failure {
+        let sticky = self.errors.get(key).is_some_and(|e| is_sticky_line(e));
+        if !is_failure && !sticky {
             self.errors.remove(key);
         }
     }
@@ -876,16 +1266,21 @@ impl DeluReader {
     /// True when automatic calls are stopped by a used-up plan at `now_ms`
     /// (no reset time given, or it has not passed yet).
     pub(crate) fn stopped_active(&self, now_ms: u64) -> bool {
-        match &self.stopped {
-            Some(s) => s.until_ms > now_ms,
-            None => false,
-        }
+        self.stopped.as_ref().is_some_and(|s| s.until_ms > now_ms)
     }
 
     /// A failed attempt leaves its words and the worried mark on its own note's line.
     pub(crate) fn set_trouble_at(&mut self, key: &str, why: String) {
         self.failures.insert(key.to_owned(), why.clone());
         self.errors.insert(key.to_owned(), why);
+    }
+
+    /// Drops a note's failure line outright: the person resolved the thing
+    /// it was about (deleting the detached comment it kept naming), so the
+    /// header must not keep saying "failed" after that (PO-FINDINGS 80).
+    pub(crate) fn clear_trouble_at(&mut self, key: &str) {
+        self.failures.remove(key);
+        self.errors.remove(key);
     }
 
     /// Whether a note's own line is still saying its failure (the worried mark).
@@ -939,11 +1334,28 @@ impl DeluReader {
         });
     }
 
-    /// Notes that count in the status: open, accepted or pinned (not dismissed).
+    /// Delu's notes that are not dismissed: the reader's own list, for the
+    /// engine and its tests. What the person sees counted anywhere (bar,
+    /// pill, panel, card position) is [`ReaderState::comments`] instead:
+    /// one set, yours and Delu's together, so the number never changes
+    /// when you open one of your own (PO-FINDINGS 47/49/58/70).
     pub(crate) fn live(&self) -> impl Iterator<Item = &Card> {
         self.cards
             .iter()
             .filter(|c| c.state != State::Dismissed && !c.is_own())
+    }
+
+    /// Every comment standing in the margin of the open note, in document
+    /// order: Delu's and your own, dismissed excluded. Detached comments
+    /// are counted apart, where the Detached list shows them.
+    pub(crate) fn comments(&self) -> impl Iterator<Item = &Card> {
+        self.cards.iter().filter(|c| c.state != State::Dismissed)
+    }
+
+    /// How many comments the margin holds: the one number the bar, the
+    /// phone pill, the sheet tabs and the card positions all show.
+    pub(crate) fn comment_count(&self) -> usize {
+        self.comments().count()
     }
 
     /// The "open points": notes the writer accepted or pinned (DESIGN.md, card states).
@@ -981,7 +1393,13 @@ impl DeluReader {
             return CoreKind::Consent;
         }
         if self.stopped_active(now) {
-            return CoreKind::Stopped;
+            return CoreKind::Stopped(
+                self.stopped
+                    .as_ref()
+                    .expect("stopped is active")
+                    .line
+                    .clone(),
+            );
         }
         if let Some(run) = self.run() {
             return CoreKind::Reading(
@@ -996,15 +1414,37 @@ impl DeluReader {
         if waiting {
             return CoreKind::Reading("reading\u{2026}".into());
         }
-        // A failure stays until a new attempt. A plain line (stopped, a hint)
-        // is no failure however it reads: only a trouble line counts here.
+        // Every kind switched off: computed from the settings, never stored
+        // per note, so the word comes and goes the moment a switch moves.
+        if !crate::settings::prefs().reader.any_kind_on() {
+            return CoreKind::Line(delu_reader::NO_KINDS_LINE.to_owned());
+        }
+        // A failure stays until a new attempt - but only once it is over:
+        // while the engine still owes a retry (`wake_at`), the read will be
+        // tried again by itself, so it is not failed yet (see below).
         if self.troubled()
+            && self.wake_at.is_none()
             && let Some(e) = self.note_key().and_then(|k| self.failures.get(k))
         {
             return CoreKind::Failure(e.to_owned());
         }
         if self.wake_at.is_some() {
+            // A retry owed after a failure: anything of the read is still on
+            // its way, so the word is reading, never failed.
+            if self.troubled() {
+                return CoreKind::Reading("reading\u{2026}".into());
+            }
             return CoreKind::Waiting;
+        }
+        // A plain line the last read left here (never a failure: those
+        // returned above). The timed nothing-to-ask line and the bare
+        // stopped word are not plain lines: the first shows only while
+        // its seconds run (Nothing below), the second only while stopped.
+        if let Some(line) = self.error()
+            && line != "read \u{b7} nothing to ask"
+            && line != "stopped"
+        {
+            return CoreKind::Line(line.to_owned());
         }
         if now < self.nothing_until {
             return CoreKind::Nothing;
@@ -1013,17 +1453,31 @@ impl DeluReader {
     }
 
     /// The status line after "Delu": "read to ¶5 · 4 comments · 1 open point".
-    /// It always says what Delu is doing: waiting to read (and roughly
+    /// It always says what Delu is doing: will read (and roughly
     /// when), reading, read with nothing to ask, stopped with the reason,
     /// or a failure that stays until a new attempt lands.
     pub(crate) fn status_text(&self, cx: &gpui::App, window: gpui::EntityId) -> String {
         let now = super::clock::now_ms();
         let waiting = self.press_waiting(cx, window);
-        match self.core_kind(now, waiting) {
+        let kind = self.core_kind(now, waiting);
+        // No AI connected: say the one plain thing that helps, not an
+        // internal hold (PO follow-up 2). Once comments exist the count
+        // line below carries the hold as a plain suffix instead.
+        if matches!(kind, CoreKind::Waiting | CoreKind::Nothing | CoreKind::Idle)
+            && self.held == Hold::NoProvider
+            && self.comment_count() == 0
+        {
+            return say::CONNECT.into();
+        }
+        match kind {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
-            CoreKind::Consent => return "needs your permission".into(),
-            CoreKind::Stopped => {
+            CoreKind::Consent => return say::PERMISSION.into(),
+            CoreKind::Stopped(_) => {
                 let s = self.stopped.as_ref().expect("stopped is active");
+                if s.gone {
+                    // A gone model: no try-again promise, ever.
+                    return stopped_line(s, 0);
+                }
                 let who = if s.provider.is_empty() {
                     String::new()
                 } else if s.model.is_empty() {
@@ -1040,6 +1494,36 @@ impl DeluReader {
             }
             CoreKind::Reading(msg) => return msg,
             CoreKind::Failure(e) => return e,
+            CoreKind::Line(line) => {
+                // The plain line stands beside the counts, as a failure or
+                // the nothing-new words do.
+                let n = self.comment_count();
+                let pts = self.open_points();
+                let plural =
+                    |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+                if n == 0 {
+                    let mut s = line;
+                    if let Some(suffix) = self.cadence_suffix() {
+                        s.push_str(" \u{b7} ");
+                        s.push_str(suffix);
+                    }
+                    if let Some(held) = self.held_suffix() {
+                        s.push_str(" \u{b7} ");
+                        s.push_str(held);
+                    }
+                    return s;
+                }
+                let mut parts = Vec::new();
+                if let Some(p) = self.read_to {
+                    parts.push(format!("read to \u{b6}{p}"));
+                }
+                parts.push(plural(n, "comment"));
+                if pts > 0 {
+                    parts.push(plural(pts, "open point"));
+                }
+                parts.push(line);
+                return parts.join(" \u{b7} ");
+            }
             CoreKind::Waiting | CoreKind::Nothing | CoreKind::Idle => {}
         }
         // Waiting: a finished paragraph is owed a read at `wake_at` (the
@@ -1047,16 +1531,16 @@ impl DeluReader {
         // which the gate may still ask for nothing, said when it happens).
         let waiting = self.wake_at.map(|t| {
             if t > now {
-                format!("waiting to read \u{b7} {}", in_about(now, t))
+                format!("will read {}", in_about(now, t))
             } else {
-                "waiting to read\u{2026}".into()
+                "will read soon".into()
             }
         });
         // Nothing to ask: the last read landed no notes, or the gate
         // looked at the paragraph and passed it by, for a few seconds only
         // (`nothing_until`), then the count alone. Never over a wait.
         let nothing = self.wake_at.is_none() && now < self.nothing_until;
-        let n = self.live().count();
+        let n = self.comment_count();
         let pts = self.open_points();
         let plural = |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
         if n == 0 {
@@ -1106,11 +1590,87 @@ impl DeluReader {
 
     /// The bar's short state (see [`BarStatus`]): the word beside the count,
     /// its tooltip form and the worried face. The count itself is drawn by
-    /// the bar around this; with no cards the bar reads "Delu · waiting".
+    /// the bar around this; with no cards the bar reads "Delu · will read".
     pub(crate) fn bar_status(&self, cx: &gpui::App, window: gpui::EntityId) -> BarStatus {
         let now = super::clock::now_ms();
         let waiting = self.press_waiting(cx, window);
-        match self.core_kind(now, waiting) {
+        Self::bar_of(
+            self.core_kind(now, waiting),
+            self.stopped.as_ref(),
+            now,
+            self.wake_at,
+            self.troubled(),
+            self.held == Hold::NoProvider,
+        )
+    }
+
+    /// Whether a press can stop something: a run, a reply on its way, or the
+    /// press still waiting on its fresh look at the server (the moment before
+    /// a read starts, when no run exists yet).
+    fn stoppable(&self, waiting: bool) -> bool {
+        self.run().is_some_and(|r| r.cancel.is_some()) || self.replying_stoppable() || waiting
+    }
+
+    /// The sentence for what the bar says now and the button that helps
+    /// beside it: the one source the desktop popover and the phone's
+    /// comments sheet draw from. `None` when there is nothing to say.
+    pub(crate) fn sentence(
+        &self,
+        cx: &gpui::App,
+        window: gpui::EntityId,
+    ) -> Option<(String, Option<SentenceAction>)> {
+        let now = super::clock::now_ms();
+        let waiting = self.press_waiting(cx, window);
+        let kind = self.core_kind(now, waiting);
+        let no_ai = self.held == Hold::NoProvider;
+        // No AI connected: the one sentence that helps, with its way there.
+        if no_ai && matches!(kind, CoreKind::Waiting | CoreKind::Idle) {
+            return Some((say::CONNECT.into(), Some(SentenceAction::SetUp)));
+        }
+        let bare = Self::bar_of(
+            kind.clone(),
+            self.stopped.as_ref(),
+            now,
+            self.wake_at,
+            self.troubled(),
+            no_ai,
+        );
+        if bare.tip.is_empty() {
+            return None;
+        }
+        let action = match &kind {
+            CoreKind::Line(line) if line.as_str() == delu_reader::NO_KINDS_LINE => {
+                Some(SentenceAction::OpenSettings)
+            }
+            CoreKind::Line(line)
+                if line.as_str() == crate::delu_settings::unreadable_line(false) =>
+            {
+                Some(SentenceAction::TryAgain)
+            }
+            CoreKind::Consent => Some(SentenceAction::Review),
+            CoreKind::Reading(_) => self.stoppable(waiting).then_some(SentenceAction::Stop),
+            CoreKind::Stopped(_) => self.stopped.as_ref().and_then(|s| match s.action {
+                delu_reader::FailureAction::ChangeModel => Some(SentenceAction::ChangeModel),
+                delu_reader::FailureAction::TryAgain => Some(SentenceAction::TryAgain),
+                _ => None,
+            }),
+            _ => None,
+        };
+        Some((bare.tip, action))
+    }
+
+    /// One bar status per core kind: the short word, its sentence and the
+    /// worried face. A word never stands without its sentence (the popover
+    /// and the phone pill open it), walked by `every_bar_word_opens_a_sentence`.
+    fn bar_of(
+        kind: CoreKind,
+        stopped: Option<&Stopped>,
+        now: u64,
+        wake: Option<u64>,
+        worried: bool,
+        no_ai: bool,
+    ) -> BarStatus {
+        match kind {
             CoreKind::ReadOnly => BarStatus {
                 word: String::new(),
                 tip: delu_annot::UPDATE_NOTICE.into(),
@@ -1120,20 +1680,24 @@ impl DeluReader {
             // the short word stays empty so the pill never carries it.
             CoreKind::Consent => BarStatus {
                 word: String::new(),
-                tip: "needs your permission".into(),
-                worried: self.troubled(),
+                tip: say::PERMISSION.into(),
+                worried,
             },
-            CoreKind::Stopped => {
-                let s = self.stopped.as_ref().expect("stopped is active");
+            CoreKind::Stopped(_) => {
+                let s = stopped.expect("stopped is active");
                 BarStatus {
-                    word: "stopped".into(),
+                    word: if s.gone {
+                        "model gone".into()
+                    } else {
+                        "stopped".into()
+                    },
                     tip: stopped_line(s, super::env::tz_offset_at_ms(s.until_ms)),
                     worried: true,
                 }
             }
-            CoreKind::Reading(msg) => BarStatus {
+            CoreKind::Reading(_) => BarStatus {
                 word: "reading".into(),
-                tip: msg,
+                tip: say::READING.into(),
                 worried: false,
             },
             CoreKind::Failure(e) => BarStatus {
@@ -1141,28 +1705,86 @@ impl DeluReader {
                 tip: e,
                 worried: true,
             },
-            CoreKind::Waiting => {
-                let t = self.wake_at.unwrap_or(now);
-                BarStatus {
-                    word: "waiting".into(),
-                    tip: if t > now {
-                        format!("Waiting to read \u{b7} {}", in_about(now, t))
-                    } else {
-                        "Waiting to read\u{2026}".into()
-                    },
-                    worried: false,
-                }
-            }
+            CoreKind::Line(line) => BarStatus {
+                word: line_word(&line).into(),
+                tip: if line == crate::delu_settings::unreadable_line(false) {
+                    say::UNREADABLE.into()
+                } else {
+                    line
+                },
+                worried: false,
+            },
+            // No AI connected: the bar says only "Delu"; the sentence that
+            // helps is the tooltip's.
+            CoreKind::Waiting if no_ai => BarStatus {
+                word: String::new(),
+                tip: say::CONNECT.into(),
+                worried: false,
+            },
+            CoreKind::Waiting => BarStatus {
+                word: "will read".into(),
+                tip: say::will_read(now, wake),
+                worried: false,
+            },
             CoreKind::Nothing => BarStatus {
                 word: "nothing new".into(),
-                tip: "Read \u{b7} nothing to ask".into(),
+                tip: say::NOTHING.into(),
                 worried: false,
             },
             CoreKind::Idle => BarStatus {
                 word: String::new(),
                 tip: String::new(),
-                worried: self.troubled(),
+                worried,
             },
+        }
+    }
+
+    /// What the Delu button's small window says when there are no comments
+    /// to open (PO follow-up 2): one plain line for the state Delu is in,
+    /// and the one button that moves it. Check me is offered only where a
+    /// press can work; with no AI connected it cannot, so the button is
+    /// Set up (Delu AI settings) instead. While a read runs the button is
+    /// Stop (a Check me press there would stop it anyway, glue's press
+    /// path); on a read-only note there is no button, only the reason.
+    pub(crate) fn status_popover(
+        &self,
+        cx: &gpui::App,
+        window: gpui::EntityId,
+    ) -> (String, Option<StatusAction>) {
+        let now = super::clock::now_ms();
+        let waiting = self.press_waiting(cx, window);
+        let kind = self.core_kind(now, waiting);
+        if matches!(kind, CoreKind::ReadOnly) {
+            return (self.status_text(cx, window), None);
+        }
+        if self.consent_held {
+            return (say::PERMISSION.into(), Some(StatusAction::ReviewConsent));
+        }
+        if self.held == Hold::NoProvider {
+            return (say::CONNECT.into(), Some(StatusAction::OpenAiSettings));
+        }
+        match kind {
+            // Stop only where a press can stop something.
+            CoreKind::Reading(_) => (
+                self.status_text(cx, window),
+                self.stoppable(waiting).then_some(StatusAction::Stop),
+            ),
+            // By state, not by string (follow-up L1): the idle line with its
+            // cadence and held suffixes becomes one plain sentence.
+            CoreKind::Idle if self.comment_count() == 0 => {
+                let mut line = say::NOT_READ.to_owned();
+                if let Some(s) = self.cadence_suffix() {
+                    line.push_str(" \u{b7} ");
+                    line.push_str(s);
+                }
+                if let Some(h) = self.held_suffix() {
+                    line.push_str(" \u{b7} ");
+                    line.push_str(h);
+                }
+                line.push('.');
+                (line, Some(StatusAction::CheckMe))
+            }
+            _ => (self.status_text(cx, window), Some(StatusAction::CheckMe)),
         }
     }
 
@@ -1207,6 +1829,87 @@ fn is_troubled(read_only: bool, reading: bool, error: Option<&str>, failure: Opt
 }
 
 #[cfg(test)]
+impl DeluReader {
+    /// Every bar state, for the phone sheet's walk. The match below is
+    /// exhaustive on purpose: a new state does not compile without a case,
+    /// so none can be added without the sheet carrying its sentence.
+    pub(crate) fn all_core_kinds_for_test() -> Vec<CoreKind> {
+        let all = vec![
+            CoreKind::ReadOnly,
+            CoreKind::Consent,
+            CoreKind::Stopped("plan limit used up".into()),
+            CoreKind::Reading("reading\u{2026}".into()),
+            CoreKind::Failure("Delu couldn't reach the model.".into()),
+            CoreKind::Line(delu_reader::NO_KINDS_LINE.into()),
+            CoreKind::Line("Delu couldn't read the answer. Try again.".into()),
+            CoreKind::Waiting,
+            CoreKind::Nothing,
+            CoreKind::Idle,
+        ];
+        for kind in &all {
+            match kind {
+                CoreKind::ReadOnly
+                | CoreKind::Consent
+                | CoreKind::Stopped(_)
+                | CoreKind::Reading(_)
+                | CoreKind::Failure(_)
+                | CoreKind::Line(_)
+                | CoreKind::Waiting
+                | CoreKind::Nothing
+                | CoreKind::Idle => {}
+            }
+        }
+        all
+    }
+
+    /// Makes the reader report `kind` now: only the fields `core_kind`
+    /// reads, cleared first so one case cannot leak into the next.
+    pub(crate) fn set_core_kind_for_test(&mut self, kind: &CoreKind) {
+        let now = super::clock::now_ms();
+        let key = self.note_key().map(str::to_owned).unwrap_or_default();
+        self.read_only = false;
+        self.consent_held = false;
+        self.stopped = None;
+        self.runs.clear();
+        self.replies.clear();
+        self.wake_at = None;
+        self.nothing_until = 0;
+        self.errors.remove(&key);
+        self.failures.remove(&key);
+        match kind {
+            CoreKind::ReadOnly => self.read_only = true,
+            CoreKind::Consent => self.consent_held = true,
+            CoreKind::Stopped(line) => {
+                self.stopped = Some(Stopped {
+                    line: line.clone(),
+                    action: delu_reader::FailureAction::ChangeModel,
+                    until_ms: now + 60_000,
+                    reset_ms: None,
+                    provider: String::new(),
+                    model: String::new(),
+                    gone: false,
+                });
+            }
+            CoreKind::Reading(_) => {
+                self.runs.insert(
+                    key.clone(),
+                    Run {
+                        progress: Some(Progress::new(now)),
+                        cancel: Some(futures::channel::oneshot::channel().0),
+                        ..Run::default()
+                    },
+                );
+            }
+            CoreKind::Failure(e) => self.set_trouble_at(&key, e.clone()),
+            CoreKind::Line(l) => self.set_line_at(&key, Some(l.clone())),
+            CoreKind::Waiting => self.wake_at = Some(now + 60_000),
+            CoreKind::Nothing => self.nothing_until = now + 60_000,
+            CoreKind::Idle => {}
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use delu_annot::{Anchor, Annotation};
@@ -1220,6 +1923,7 @@ mod tests {
             reset_ms: Some(1_797_897_600_000),
             provider: "Anthropic".into(),
             model: "Claude Sonnet 5.5".into(),
+            gone: false,
         };
         assert_eq!(
             stopped_line(&s, 0),
@@ -1237,10 +1941,60 @@ mod tests {
             reset_ms: None,
             provider: String::new(),
             model: String::new(),
+            gone: false,
         };
         assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
-        assert_eq!(held_phrase("on battery"), Some("paused on battery"));
-        assert_eq!(held_phrase("stopped"), None);
+        assert_eq!(held_phrase(Hold::Battery), Some("paused on battery"));
+        assert_eq!(
+            held_phrase(Hold::DailyLimit),
+            Some("paused at today's limit")
+        );
+        assert_eq!(
+            held_phrase(Hold::HourlyLimit),
+            Some("paused at this hour's limit")
+        );
+        assert_eq!(
+            held_phrase(Hold::NoProvider),
+            Some("paused until an AI is connected")
+        );
+        assert_eq!(held_phrase(Hold::Stopped), None);
+    }
+
+    /// Every word the bar can say carries its sentence: the popover and the
+    /// phone pill open it, so a new word must bring one. This walks them all.
+    #[test]
+    fn every_bar_word_opens_a_sentence() {
+        let stopped = Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: 1_797_897_600_000,
+            reset_ms: None,
+            provider: String::new(),
+            model: String::new(),
+            gone: false,
+        };
+        let kinds = [
+            CoreKind::ReadOnly,
+            CoreKind::Consent,
+            CoreKind::Stopped("plan limit used up".into()),
+            CoreKind::Reading("reading\u{2026}".into()),
+            CoreKind::Failure("Something went wrong.".into()),
+            CoreKind::Line(delu_reader::NO_KINDS_LINE.into()),
+            CoreKind::Line("Delu couldn't read the answer. Try again.".into()),
+            CoreKind::Line("Delu found nothing it could point to".into()),
+            CoreKind::Waiting,
+            CoreKind::Nothing,
+            CoreKind::Idle,
+        ];
+        for kind in kinds {
+            let what = format!("{kind:?}");
+            let bare = DeluReader::bar_of(kind, Some(&stopped), 0, Some(60_000), false, false);
+            assert!(
+                bare.word.is_empty() || !bare.tip.is_empty(),
+                "the word {:?} ({what}) has no sentence to open",
+                bare.word
+            );
+        }
     }
 
     #[test]

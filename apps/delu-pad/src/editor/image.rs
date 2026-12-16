@@ -80,6 +80,11 @@ actions!(
     ]
 );
 
+/// Stepping and zooming go on while the key is held (`app::PressGuard`).
+fn lb_held(window: &Window, cx: &mut App) {
+    crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+}
+
 /// The lightbox keys (viewer ~1195, ~4505).
 pub fn bind_keys(cx: &mut App) {
     let c = Some("Lightbox");
@@ -2391,7 +2396,12 @@ impl Editor {
 
     // ---- lightbox
 
-    fn open_lightbox(&mut self, id: BlockId, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_lightbox(
+        &mut self,
+        id: BlockId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let mut ids = vec![];
         self.core.doc.for_each_block(&mut |b: &Block| {
             if matches!(b.kind, BlockKind::Image { .. }) {
@@ -3016,10 +3026,22 @@ impl Editor {
             .bg(theme::rgbaf(0, 0, 0, 0.8))
             .opacity(fade)
             .on_action(cx.listener(|e, _: &LbClose, window, cx| e.close_lightbox(window, cx)))
-            .on_action(cx.listener(|e, _: &LbPrev, _, cx| e.lb_go(-1, cx)))
-            .on_action(cx.listener(|e, _: &LbNext, _, cx| e.lb_go(1, cx)))
-            .on_action(cx.listener(|e, _: &LbZoomIn, _, cx| e.lb_zoom(1.15, cx)))
-            .on_action(cx.listener(|e, _: &LbZoomOut, _, cx| e.lb_zoom(1. / 1.15, cx)))
+            .on_action(cx.listener(|e, _: &LbPrev, window, cx| {
+                lb_held(window, cx);
+                e.lb_go(-1, cx)
+            }))
+            .on_action(cx.listener(|e, _: &LbNext, window, cx| {
+                lb_held(window, cx);
+                e.lb_go(1, cx)
+            }))
+            .on_action(cx.listener(|e, _: &LbZoomIn, window, cx| {
+                lb_held(window, cx);
+                e.lb_zoom(1.15, cx)
+            }))
+            .on_action(cx.listener(|e, _: &LbZoomOut, window, cx| {
+                lb_held(window, cx);
+                e.lb_zoom(1. / 1.15, cx)
+            }))
             .on_action(cx.listener(|e, _: &LbToggle, _, cx| e.lb_toggle(cx)))
             .on_action(cx.listener(|e, _: &LbFit, _, cx| {
                 e.lb_fit();
@@ -3028,7 +3050,10 @@ impl Editor {
                 }
                 cx.notify();
             }))
-            .on_action(cx.listener(|e, _: &LbRotate, _, cx| e.lb_rotate(cx)))
+            .on_action(cx.listener(|e, _: &LbRotate, window, cx| {
+                lb_held(window, cx);
+                e.lb_rotate(cx)
+            }))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|e, ev: &MouseDownEvent, _, cx| {

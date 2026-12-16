@@ -143,10 +143,6 @@ impl PriceTable {
             // 01:00-04:00 and 06:00-10:00 UTC; the table keeps the base price.
             ("deepseek-v4-1-flash", price(150_000, 600_000, 3_000, 0, 0)),
             ("hy4-flash", price(70_000, 281_000, 3_000, 0, 0)),
-            // Muse Ember 1.1 free promo id on OpenCode Go (GET /v1/models, 13 Dec 2026), at $0.
-            // Only the `-free` id is priced: the bare canonical id on another provider must
-            // never be estimated at $0 (the daily cap would never trip for it).
-            ("muse-ember-1-1-free", price(0, 0, 0, 0, 0)),
             // DeepSeek V4.1 Flash Free on OpenCode (Console models page, 13 Dec 2026), at $0.
             ("deepseek-v4-1-flash-free", price(0, 0, 0, 0, 0)),
         ];
@@ -349,34 +345,47 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_key_model_is_priced_at_its_listed_free_price() {
+    fn free_ids_price_from_the_catalogue_never_from_the_suffix() {
         let t = PriceTable::bundled();
+        // Listed free on OpenCode: the catalogue's own $0 entry prices it.
         assert_eq!(
-            t.price_for("muse-ember-1.1-free"),
+            t.price_for("subq-savant-1.4-free"),
             Some(price(0, 0, 0, 0, 0))
         );
+        // A paid provider's id that merely ends in `-free` is not inferred
+        // free: it stays unpriced, so the daily cap counts it at the fallback.
+        assert_eq!(t.price_for("some-new-model-free"), None);
         assert_eq!(
-            t.price_for("meta/muse-ember-1.1"),
-            None,
-            "the bare canonical id on another provider is not priced at the promo's $0"
+            t.cost(
+                "some-new-model-free",
+                &Usage {
+                    input: 100_000,
+                    ..Usage::default()
+                }
+            ),
+            None
+        );
+        assert!(
+            t.price_for("meta/muse-ember-1.1")
+                .is_some_and(|p| p.input > 0),
+            "the bare canonical id is priced at its listed paid price, never inferred free"
         );
         assert_eq!(
             t.cost(
-                "muse-ember-1.1-free",
+                "subq-savant-1.4-free",
                 &Usage {
                     input: 100_000,
                     output: 10_000,
                     ..Usage::default()
                 }
             ),
-            Some(MicroUsd(0)),
-            "a reported cost still wins over the table"
+            Some(MicroUsd(0))
         );
         let reported = Usage {
             reported_cost: Some(MicroUsd(7)),
             ..Usage::default()
         };
-        assert_eq!(t.cost("muse-ember-1.1-free", &reported), Some(MicroUsd(7)));
+        assert_eq!(t.cost("subq-savant-1.4-free", &reported), Some(MicroUsd(7)));
     }
 
     #[test]

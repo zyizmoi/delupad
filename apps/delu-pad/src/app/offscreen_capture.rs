@@ -173,6 +173,14 @@ fn note_page_offscreen() {
         })
         .expect("the edited label");
     cx.run_until_parked();
+    // The app's own open callbacks are not run here: attach the reader once,
+    // so margin scenarios (NPE_MARGIN, NPE_COMMENTS) have their panel.
+    handle
+        .update(&mut cx, |workspace, window, cx| {
+            workspace.reader_open(window, cx);
+        })
+        .expect("the reader");
+    cx.run_until_parked();
 
     // `NPE_SIDEBAR`: pin the library beside the page (the tablet widths).
     if std::env::var_os("NPE_SIDEBAR").is_some() {
@@ -492,6 +500,33 @@ fn note_page_offscreen() {
                 cx.notify();
             })
             .expect("the detached scenario state");
+        cx.run_until_parked();
+        frame(&mut cx);
+        frame(&mut cx);
+    }
+
+    if let Ok(state) = std::env::var("NPE_COMMENTS") {
+        // The comments' failure line: `opened` (nothing loaded) or `saved`
+        // (a card is on screen, a change could not be written). `-sheet`
+        // opens the phone's comments sheet, where the line lives there.
+        handle
+            .update(&mut cx, |workspace, window, cx| {
+                workspace.reader.comments_trouble = match state.as_str() {
+                    "opened" | "opened-sheet" => {
+                        crate::delu_reader::state::CommentsTrouble::NotOpened
+                    }
+                    _ => crate::delu_reader::state::CommentsTrouble::NotSaved,
+                };
+                workspace.reader.margin_open = true;
+                if state.ends_with("-sheet") {
+                    workspace.reader_toggle_notes(window, cx);
+                }
+                if let Some(m) = workspace.reader.margin.clone() {
+                    m.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            })
+            .expect("the comments scenario state");
         cx.run_until_parked();
         frame(&mut cx);
         frame(&mut cx);
@@ -1393,5 +1428,457 @@ fn ai_settings_offscreen() {
         image.width(),
         image.height()
     );
+    let _ = std::fs::remove_dir_all(&lib);
+}
+
+/// The comments sheet and the bar's sentence popover, one picture per row of
+/// the sentence table: 390, 360 and 320 with and without comments, the desktop
+/// popover at 1440, and the permission with its banner up (the bar and the
+/// phone), all light and dark. `TONE_SHOT_DIR` names the folder (inert
+/// otherwise; a JSON beside each PNG records the sentence, action and boxes).
+///
+/// ```sh
+/// TONE_SHOT_DIR=target/shots/tone-live \
+///   cargo test -p delu-pad --bin delu-pad tone_sheet_offscreen -- --exact
+/// ```
+#[test]
+fn tone_sheet_offscreen() {
+    use crate::delu_reader::state::{Card, CoreKind};
+    use delu_annot::{Anchor, Annotation, Author, Kind};
+
+    let Ok(dir_raw) = std::env::var("TONE_SHOT_DIR") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(dir_raw);
+    std::fs::create_dir_all(&dir).expect("shots dir");
+
+    let lib = std::env::temp_dir().join(format!("delu-tone-shot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&lib);
+    std::fs::create_dir_all(&lib).expect("shot library");
+    std::fs::write(
+        lib.join("Plan.md"),
+        "# Plan\n\nEveryone always agrees with this claim and nobody has ever shown otherwise at all. A second paragraph follows it here.\n",
+    )
+    .expect("shot note");
+
+    let root = delu_doc::app_dirs::reset_test_root("tone-sheet-offscreen");
+    crate::settings::clear_prefs_for_test();
+    crate::settings::set_has_folders(false);
+    delu_doc::store::Store::set_active_dir(&root);
+    crate::settings::load();
+    let mut prefs = crate::settings::prefs();
+    prefs.getting_started_seen = true;
+    crate::settings::set_prefs_for_test(prefs);
+
+    let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
+    let mut cx = HeadlessAppContext::with_platform(
+        text,
+        std::sync::Arc::new(crate::assets::Assets),
+        gpui_platform::current_headless_renderer,
+    );
+    cx.update(|cx| {
+        crate::delu_fonts::load(cx);
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&lib)
+            .expect("the library folder");
+    });
+    cx.run_until_parked();
+
+    /// A window at `size` over the one library, with Plan open.
+    fn open(
+        cx: &mut HeadlessAppContext,
+        (w, h): (f32, f32),
+    ) -> (gpui::Entity<Workspace>, AnyWindowHandle) {
+        let handle = cx
+            .open_window(gpui::size(gpui::px(w), gpui::px(h)), |window, cx| {
+                cx.new(|cx| Workspace::new(window, cx))
+            })
+            .expect("a window");
+        cx.run_until_parked();
+        let ws = handle.root(cx).expect("the workspace root");
+        if let Some(id) = cx.update(|app| {
+            ws.read(app)
+                .entries
+                .iter()
+                .find(|e| e.title == "Plan")
+                .map(|e| e.id.clone())
+        }) {
+            handle
+                .update(cx, |w, window, cx| w.open(&id, window, cx))
+                .expect("the note opens");
+            cx.run_until_parked();
+        }
+        (ws, handle.into())
+    }
+
+    let frame =
+        |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
+            cx.update(|app| {
+                // The margin is its own entity: a state set on the reader redraws
+                // only when the margin is told too (as its own methods do).
+                ws.update(app, |w, cx| {
+                    if let Some(m) = w.reader.margin.clone() {
+                        m.update(cx, |_, cx| cx.notify());
+                    }
+                    cx.notify();
+                });
+            });
+            cx.update_window(any, |_, window, cx| {
+                window.draw(cx).clear(cx);
+            })
+            .expect("a frame");
+            cx.run_until_parked();
+        };
+    let settle =
+        |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
+            for _ in 0..10 {
+                cx.advance_clock(Duration::from_millis(50));
+                frame(cx, ws, any);
+            }
+            // Arrival fades and the theme's cross-fade run on the real clock in
+            // these captures: a still frame is what the comparison wants.
+            std::thread::sleep(Duration::from_millis(700));
+            cx.run_until_parked();
+            frame(cx, ws, any);
+        };
+    let rect = |cx: &mut HeadlessAppContext, any: AnyWindowHandle, name: &'static str| {
+        cx.update_window(any, |_, window, _| window.debug_bounds(name))
+            .ok()
+            .flatten()
+            .map(|b| {
+                serde_json::json!({
+                    "x": f32::from(b.origin.x), "y": f32::from(b.origin.y),
+                    "w": f32::from(b.size.width), "h": f32::from(b.size.height),
+                })
+            })
+    };
+    let shot =
+        |cx: &mut HeadlessAppContext, any: AnyWindowHandle, name: &str, info: serde_json::Value| {
+            let image = cx.capture_screenshot(any).expect("a screenshot");
+            image.save(dir.join(name)).expect("the PNG");
+            std::fs::write(
+                dir.join(name.replace(".png", ".json")),
+                serde_json::to_vec_pretty(&info).expect("json"),
+            )
+            .expect("the shot JSON");
+        };
+
+    let states: [(&str, CoreKind); 6] = [
+        ("reading", CoreKind::Reading("reading\u{2026}".into())),
+        ("nothing-to-ask", CoreKind::Nothing),
+        (
+            "answer-unreadable",
+            CoreKind::Line(crate::delu_settings::unreadable_line(false).into()),
+        ),
+        (
+            "everything-off",
+            CoreKind::Line(delu_reader::NO_KINDS_LINE.into()),
+        ),
+        ("permission-missing", CoreKind::Consent),
+        ("waiting", CoreKind::Waiting),
+    ];
+    let mut annotation = Annotation::new(
+        "a1",
+        "n1",
+        Kind::Counterpoint,
+        Author::Ai {
+            model: "mock".into(),
+        },
+        Anchor::from_range("Everyone always agrees", 2, 26),
+        0,
+    );
+    annotation.title = "Paint and punctuality".into();
+    annotation.body =
+        "A painted lane is cheap, but a bus stuck behind parked cars still arrives late.".into();
+    annotation.question_for_author =
+        Some("What keeps the lane clear enough that the bus arrives on time?".into());
+    let card = Card::from_annotation(&annotation, &|_| None);
+
+    let dress = |cx: &mut HeadlessAppContext, dark: bool| {
+        let mut prefs = crate::settings::prefs();
+        prefs.appearance = if dark { "dark".into() } else { "light".into() };
+        crate::settings::set_prefs_for_test(prefs);
+        cx.update(|cx| {
+            crate::settings::sync_dark(cx);
+            crate::themes::load(&crate::settings::prefs().theme_id(), false, Vec::new);
+        });
+    };
+    let themed = |dark: bool| if dark { "dark" } else { "light" };
+    let commented = |with: bool| if with { "with-comments" } else { "no-comments" };
+    // The banner's × (the window has drawn, so its sheet record exists).
+    let close_banner =
+        |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
+            frame(cx, ws, any);
+            cx.update(|app| crate::delu_consent::hide_banner(app, ws.entity_id()));
+            frame(cx, ws, any);
+        };
+    // How far inside its 16 px box the x's stroke ends (assets/icons/x.svg).
+    let ink_inset = 16. * (24. - 17.81) / 24.;
+    let n = |b: &serde_json::Value, k: &str| b[k].as_f64().unwrap_or_default();
+
+    // The phone: the comments sheet at 390 and 320, with and without comments,
+    // the banner closed (the sheet says the permission sentence itself).
+    for width in [390., 360., 320.] {
+        // A window per width: a resized one keeps its first layout here.
+        let (phone, phone_win) = open(&mut cx, (width, 844.));
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        close_banner(&mut cx, &phone, phone_win);
+        for with_comments in [false, true] {
+            for dark in [false, true] {
+                dress(&mut cx, dark);
+                for (name, kind) in &states {
+                    phone.update(&mut cx, |w, cx| {
+                        w.reader.set_core_kind_for_test(kind);
+                        w.reader.cards = if with_comments {
+                            vec![card.clone()]
+                        } else {
+                            Vec::new()
+                        };
+                        w.reader.selected = with_comments.then(|| card.id.clone());
+                        w.reader.sheet_alone = !with_comments;
+                        cx.notify();
+                    });
+                    settle(&mut cx, &phone, phone_win);
+                    let (sentence, action) = cx.update(|app| {
+                        let r = phone.read(app);
+                        let (s, a) = r
+                            .reader
+                            .sentence(app, phone.entity_id())
+                            .unwrap_or_default();
+                        (s, a.map(|a| format!("{a:?}")).unwrap_or_default())
+                    });
+                    let close = rect(&mut cx, phone_win, "sheet-close");
+                    let glyph = rect(&mut cx, phone_win, "sheet-close-glyph");
+                    let sentence_box = rect(&mut cx, phone_win, "sheet-sentence");
+                    let action_box = rect(&mut cx, phone_win, "sheet-sentence-action");
+                    let pin = rect(&mut cx, phone_win, "card-pin");
+                    let picture = format!(
+                        "v7-{name}-{}-{}-{width}",
+                        commented(with_comments),
+                        themed(dark)
+                    );
+                    shot(
+                        &mut cx,
+                        phone_win,
+                        &format!("{picture}.png"),
+                        serde_json::json!({
+                            "picture": picture, "sentence": sentence, "action": action,
+                            "close": close, "sentenceBox": sentence_box,
+                            "actionBox": action_box, "pin": pin,
+                        }),
+                    );
+                    // In the real face every action keeps its label 8 px inside.
+                    for (button, label) in [
+                        ("act-fair", "act-fair-label"),
+                        ("act-dismiss", "act-dismiss-label"),
+                        ("act-argue", "act-argue-label"),
+                    ] {
+                        let (Some(b), Some(l)) = (
+                            rect(&mut cx, phone_win, button),
+                            rect(&mut cx, phone_win, label),
+                        ) else {
+                            continue;
+                        };
+                        assert!(
+                            n(&l, "x") - n(&b, "x") >= 8.
+                                && n(&b, "x") + n(&b, "w") - n(&l, "x") - n(&l, "w") >= 8.,
+                            "{picture}: {button} keeps 8 px inside: {l} in {b}"
+                        );
+                    }
+                    let sentence_box = sentence_box.expect("the sentence is drawn");
+                    let sheet = rect(&mut cx, phone_win, "touch-sheet").expect("the sheet");
+                    assert_eq!(n(&sheet, "w"), f64::from(width), "{picture}: the width");
+                    let close = close.expect("the close");
+                    assert_eq!(
+                        (n(&close, "w"), n(&close, "h")),
+                        (44., 44.),
+                        "{picture}: the close keeps its 44 px target"
+                    );
+                    let glyph = glyph.expect("the glyph");
+                    let below = if with_comments { &pin } else { &action_box };
+                    if let Some(b) = below {
+                        let ink = n(&glyph, "x") + n(&glyph, "w") - ink_inset;
+                        assert!(
+                            (ink - n(b, "x") - n(b, "w")).abs() <= 0.5,
+                            "{picture}: the x lines up with the button below"
+                        );
+                    }
+                    if let Some(a) = &action_box {
+                        assert_eq!(
+                            n(a, "h"),
+                            if with_comments { 44. } else { 48. },
+                            "{picture}: the action's height"
+                        );
+                        if width == 390.
+                            && with_comments
+                            && matches!(*name, "reading" | "answer-unreadable")
+                        {
+                            assert!(
+                                n(a, "y") < n(&sentence_box, "y") + n(&sentence_box, "h"),
+                                "{picture}: one line in the real face"
+                            );
+                        }
+                    }
+                    phone.update(&mut cx, |w, cx| {
+                        w.reader.sheet_alone = false;
+                        w.reader.selected = None;
+                        cx.notify();
+                    });
+                    settle(&mut cx, &phone, phone_win);
+                }
+            }
+        }
+    }
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+
+    // The desktop popover at 1440, once per row (the banner closed).
+    let (desk, desk_win) = open(&mut cx, (1440., 900.));
+    close_banner(&mut cx, &desk, desk_win);
+    for dark in [false, true] {
+        dress(&mut cx, dark);
+        for (name, kind) in &states {
+            frame(&mut cx, &desk, desk_win);
+            desk.update(&mut cx, |w, cx| {
+                w.reader.set_core_kind_for_test(kind);
+                w.reader.stopped_open = false;
+                cx.notify();
+            });
+            frame(&mut cx, &desk, desk_win);
+            desk.update(&mut cx, |w, cx| {
+                w.reader.stopped_open = true;
+                cx.notify();
+            });
+            settle(&mut cx, &desk, desk_win);
+            let popover = rect(&mut cx, desk_win, "reader-sentence");
+            let action_box = rect(&mut cx, desk_win, "reader-sentence-action");
+            let (sentence, action) = cx.update(|app| {
+                let r = desk.read(app);
+                let (s, a) = r.reader.sentence(app, desk.entity_id()).unwrap_or_default();
+                (s, a.map(|a| format!("{a:?}")).unwrap_or_default())
+            });
+            let picture = format!("v7-{name}-popover-{}-1440", themed(dark));
+            assert!(popover.is_some(), "{picture}: the popover is up");
+            shot(
+                &mut cx,
+                desk_win,
+                &format!("{picture}.png"),
+                serde_json::json!({
+                    "picture": picture, "sentence": sentence, "action": action,
+                    "popover": popover, "actionBox": action_box,
+                }),
+            );
+            desk.update(&mut cx, |w, cx| {
+                w.reader.stopped_open = false;
+                cx.notify();
+            })
+        }
+    }
+
+    // The permission with its banner up, from a real hold: a provider with a
+    // key and no yes. The bar, the phone's comments, and the review a press
+    // opens when there are none.
+    cx.update(|cx| {
+        crate::delu_settings::use_test_secrets(cx);
+        crate::delu_settings::save_test_key(
+            cx,
+            crate::delu_settings::Provider::Anthropic,
+            "sk-test-000000000000",
+        );
+    });
+    let hold = |cx: &mut HeadlessAppContext, ws: &gpui::Entity<Workspace>, any: AnyWindowHandle| {
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.provider = crate::delu_settings::Provider::Anthropic;
+                    p.reader.model.clear();
+                    p.reader.consent_once = false;
+                    p.reader.confirmed.clear();
+                },
+                cx,
+            );
+        });
+        settle(cx, ws, any);
+    };
+    for dark in [false, true] {
+        dress(&mut cx, dark);
+        for width in [720., 760., 900., 1440.] {
+            let (ws, win) = open(&mut cx, (width, 900.));
+            hold(&mut cx, &ws, win);
+            // The pref write puts the stored look back: dress after it.
+            dress(&mut cx, dark);
+            settle(&mut cx, &ws, win);
+            let words = rect(&mut cx, win, "reader-held-words");
+            let picture = format!("v7-permission-missing-bar-{}-{width}", themed(dark));
+            println!(
+                "{picture}: banner {} held {} words {}",
+                rect(&mut cx, win, "consent-banner").is_some(),
+                rect(&mut cx, win, "reader-held").is_some(),
+                words.is_some()
+            );
+            if width >= 900. {
+                assert!(
+                    rect(&mut cx, win, "consent-banner").is_some()
+                        && rect(&mut cx, win, "reader-held").is_some()
+                        && words.is_some(),
+                    "{picture}: held, with its banner and words"
+                );
+            }
+            shot(
+                &mut cx,
+                win,
+                &format!("{picture}.png"),
+                serde_json::json!({ "picture": picture, "words": words }),
+            );
+        }
+        for width in [390., 320.] {
+            for with_comments in [false, true] {
+                let (ws, win) = open(&mut cx, (width, 844.));
+                cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+                hold(&mut cx, &ws, win);
+                dress(&mut cx, dark);
+                if with_comments {
+                    ws.update(&mut cx, |w, cx| {
+                        w.reader.cards = vec![card.clone()];
+                        cx.notify();
+                    });
+                }
+                // the bar's Delu: the pill
+                cx.update_window(win, |_, window, cx| {
+                    ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
+                })
+                .expect("the press");
+                settle(&mut cx, &ws, win);
+                let picture = format!(
+                    "v7-permission-missing-banner-{}-{}-{width}",
+                    commented(with_comments),
+                    themed(dark)
+                );
+                assert_eq!(
+                    rect(&mut cx, win, "touch-sheet").is_some(),
+                    with_comments,
+                    "{picture}: the sheet is for comments"
+                );
+                assert_eq!(
+                    cx.update(|app| crate::delu_consent::is_open(app, ws.entity_id())),
+                    !with_comments,
+                    "{picture}: with none the review opens"
+                );
+                assert!(
+                    rect(&mut cx, win, "sheet-sentence").is_none(),
+                    "{picture}: said once"
+                );
+                shot(
+                    &mut cx,
+                    win,
+                    &format!("{picture}.png"),
+                    serde_json::json!({ "picture": picture }),
+                );
+                cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, false));
+            }
+        }
+    }
     let _ = std::fs::remove_dir_all(&lib);
 }

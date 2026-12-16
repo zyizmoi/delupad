@@ -1,5 +1,9 @@
 //! Crate error type.
 
+/// The plain line for "every kind is off": shown beside the note when a
+/// press (or a local run) is refused because nothing may be sent.
+pub const NO_KINDS_LINE: &str = "Everything Delu looks for is switched off.";
+
 /// Why a [`ReaderSession`](crate::ReaderSession) call failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
@@ -53,6 +57,9 @@ impl ReaderError {
                 "There is nothing to read yet. Write a paragraph first.".into()
             }
             Self::Engine(delu_ai::EngineError::NotNow(why)) => format!("Not now: {why}."),
+            Self::Engine(delu_ai::EngineError::NoKinds) | Self::NoKinds => {
+                format!("{NO_KINDS_LINE} Turn one back on in Settings \u{203a} Delu AI.")
+            }
             Self::Engine(_) => "Delu can't read right now. Try again in a moment.".into(),
             Self::Core(_) => "Delu could not use the note. Reopen it and try again.".into(),
             Self::NoteNotOpen(_) | Self::UnknownBlock(_) => {
@@ -60,9 +67,6 @@ impl ReaderError {
             }
             Self::NoSuchAnnotation(_) | Self::NotAiAnnotation(_) => {
                 "That note is gone or not Delu's to change.".into()
-            }
-            Self::NoKinds => {
-                "All kinds are off. Turn one back on in Settings \u{203a} Delu AI.".into()
             }
         }
     }
@@ -86,6 +90,9 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
         }
         E::ModelRefused { .. } => {
             "Delu couldn't use that model with this key. Pick another in Settings \u{203a} Delu AI.".into()
+        }
+        E::ModelGone { model, provider } => {
+            format!("{model} is no longer offered by {provider}. Pick another in Settings \u{203a} Delu AI.")
         }
         E::Network(_) => {
             "Delu couldn't reach the model. Check your connection and try again.".into()
@@ -174,11 +181,56 @@ pub fn quota_reset_ms(e: &delu_ai::LlmError, now_ms: u64) -> Option<u64> {
     }
 }
 
+/// The longest a withdrawn-model stop lasts: a day. The provider's list
+/// naming the model again, or the person's own Check me, ends it sooner;
+/// nothing may hold it for good.
+pub const MODEL_GONE_MS: u64 = 86_400_000;
+
 /// When automatic calls may resume after `e`: its named future reset, or
-/// one hour from now when it gave none (unknown or past alike).
+/// one hour from now when it gave none (unknown or past alike). A gone
+/// model is capped at [`MODEL_GONE_MS`] by [`stop_for_failure`].
 #[must_use]
 pub fn stopped_until_ms(e: &delu_ai::LlmError, now_ms: u64) -> u64 {
     quota_reset_ms(e, now_ms).unwrap_or_else(|| now_ms.saturating_add(RESET_FALLBACK_MS))
+}
+
+/// The stop a failed call raises, for the failures that hold automatic
+/// calls: quota, plan, a refused key, a rate limit and a withdrawn model.
+/// The record names what was asked (provider, model, a fingerprint of the
+/// key or sign-in, never the key), why, and until when: the provider's
+/// named reset, one hour for a timed reason, or a day for a gone model
+/// (the provider listing it again, or a press, ends that sooner).
+/// `None` for a failure that says nothing about the choice (network,
+/// unreadable answer, server error).
+#[must_use]
+pub fn stop_for_failure(
+    e: &delu_ai::LlmError,
+    model: &delu_ai::ModelRef,
+    key: &str,
+    now_ms: u64,
+) -> Option<delu_ai::Stop> {
+    use delu_ai::{LlmError as E, Stop, StopReason};
+    let reason = match e {
+        E::QuotaExceeded(_) => StopReason::Quota,
+        E::PlanRefused(_) => StopReason::Plan,
+        E::Auth => StopReason::Auth,
+        E::RateLimited { .. } => StopReason::RateLimit,
+        E::ModelGone { .. } => StopReason::ModelGone,
+        _ => return None,
+    };
+    let until = if reason.is_model() {
+        now_ms.saturating_add(MODEL_GONE_MS)
+    } else {
+        stopped_until_ms(e, now_ms)
+    };
+    Some(Stop::new(
+        model.provider.clone(),
+        model.model.clone(),
+        key.to_owned(),
+        reason,
+        until,
+        now_ms,
+    ))
 }
 
 /// `now + dur` when both fit and the result is a sane instant (2020..2100).
@@ -538,6 +590,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
             FailureAction::ChangeModel,
             None,
         ),
+        E::ModelGone { model, provider } => plain(
+            &format!("{model} is no longer offered by {provider}."),
+            FailureAction::ChangeModel,
+            None,
+        ),
         E::ProviderRefused { .. } => plain(
             "the AI service turned the request down",
             FailureAction::ChangeModel,
@@ -571,7 +628,7 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
 mod tests {
     use super::{
         FailureAction, day_month, gate_refusal_until, plain_llm_failure, quota_reset_ms,
-        reset_from_body, stopped_until_ms,
+        reset_from_body, stop_for_failure, stopped_until_ms,
     };
 
     const NOW: u64 = 1_766_105_600_000; // 2025-12-15T00:00:00Z
@@ -603,6 +660,31 @@ mod tests {
             stopped_until_ms(&delu_ai::LlmError::QuotaExceeded("x".into()), NOW),
             NOW + 3_600_000
         );
+    }
+
+    #[test]
+    fn a_gone_model_stop_ends_too() {
+        // Every stop has an end: a gone model's is 24 hours, its shortest
+        // honest span (the provider may list it again at any moment).
+        let model = delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "m".into(),
+        };
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "m".into(),
+            provider: "Anthropic".into(),
+        };
+        let s = stop_for_failure(&gone, &model, "k", NOW).expect("a gone model stops");
+        assert_eq!(s.reason, delu_ai::StopReason::ModelGone);
+        assert_eq!(s.end_from(NOW), NOW + super::MODEL_GONE_MS);
+        assert!(!s.holds(
+            NOW + super::MODEL_GONE_MS,
+            &delu_ai::StopSubject {
+                provider: Some(delu_ai::ProviderKind::Anthropic),
+                model: "m".into(),
+                key: "k".into(),
+            }
+        ));
     }
 
     #[test]

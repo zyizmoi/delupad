@@ -902,8 +902,11 @@ async fn error_bodies_map_without_panic_or_retry_storm() {
     assert_eq!(run("badkey").await, Err(LlmError::Auth));
     assert_eq!(
         run("gone").await,
-        Err(LlmError::ProviderRefused { status: 404 }),
-        "a named missing model is a refusal, never a panic"
+        Err(LlmError::ModelGone {
+            model: "gone".into(),
+            provider: "the provider".into(),
+        }),
+        "a named missing model is a gone model here too (main's rule), never a panic"
     );
     assert_eq!(
         run("toolong").await,

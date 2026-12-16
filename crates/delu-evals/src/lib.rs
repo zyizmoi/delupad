@@ -70,7 +70,10 @@ pub use report::{
     UsageTotals, VerdictRow,
 };
 pub use runner::{Budget, Run, RunConfig, run, run_budgeted, run_with, run_with_related};
-pub use score::{AnnotationVerdict, CaseScore, KindCounts, Outcome, score_case};
+pub use score::{
+    AnnotationVerdict, AnnotationWords, CaseScore, KindCounts, Outcome, ToneFlags, score_case,
+    tone_flags,
+};
 pub use voice::{
     ModelArm, PlacementReport, RoutingReport, TitleReport, VoiceEvalError, VoiceEvalInput,
     VoiceReport, library_notes, run_voice, run_voice_with, spoken,
