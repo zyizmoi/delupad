@@ -102,10 +102,6 @@ struct Crossed {
     lists: Vec<(String, u64, Store, Vec<Entry>)>,
     changes: Vec<FileDelta>,
     warnings: Vec<String>,
-    /// Note ids whose appends the bridge held while the move ran.
-    gated: Vec<String>,
-    /// Their paths in the source top (for a landed move's path record).
-    rels: Vec<String>,
 }
 
 fn move_failed(e: &anyhow::Error) -> String {
@@ -456,10 +452,6 @@ impl Workspace {
             return self.save_next_tree_write(cx);
         }
         self.tree_writes.saving = true;
-        // Appends to the moving notes' logs wait in the bridge while the
-        // move runs in the background, then land where the notes ended up.
-        let rels = self.store.entry_rels(&from, &m.id);
-        let gated = self.gate_move(&from, &rels);
         let (epoch, window) = (self.tree_writes.epoch, self.window);
         let (parent, before) = (
             self.store
@@ -500,8 +492,6 @@ impl Workspace {
                 lists,
                 changes: journal.take(),
                 warnings,
-                gated,
-                rels,
             }
         });
         cx.spawn(async move |this, cx| {
@@ -537,15 +527,7 @@ impl Workspace {
             lists,
             changes,
             warnings,
-            gated,
-            rels,
         } = done;
-        let dest = if result.is_ok() {
-            self.store.top_path(to)
-        } else {
-            None
-        };
-        self.release_move(from, &gated, dest, &rels);
         for warning in warnings {
             crate::logging::write(&warning);
         }
@@ -733,8 +715,6 @@ impl Workspace {
                         .real_parent(m.before.as_deref())
                         .map(str::to_string),
                 );
-                let rels = self.store.entry_rels(&from, &m.id);
-                let gated = self.gate_move(&from, &rels);
                 let mut result = self.store.move_across(
                     &from,
                     &to,
@@ -749,12 +729,6 @@ impl Workspace {
                         result = Ok(());
                     }
                 }
-                let dest = if result.is_ok() {
-                    self.store.top_path(&to)
-                } else {
-                    None
-                };
-                self.release_move(&from, &gated, dest, &rels);
                 let changes = journal.take();
                 match result {
                     Ok(()) => {
