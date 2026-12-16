@@ -1197,7 +1197,7 @@ impl Store {
             Some(v) => v.or(reserved),
             None => crate::vfs::read_to_string(self.path(id))
                 .ok()
-                .and_then(|t| delu_md::own_note_id(&t))
+                .and_then(|t| delu_md::identity_note_id(&t))
                 .or(reserved),
         }
     }
@@ -1605,6 +1605,8 @@ impl Store {
     fn settle_inner(&mut self, limit: usize) {
         let jobs = self.plan_settle(None, limit, &HashSet::new());
         for job in &jobs {
+            #[cfg(test)]
+            settle_work::job();
             let ok = settle_job_file(job).is_ok();
             self.apply_settled(job, ok);
         }
@@ -1639,6 +1641,47 @@ pub struct SettleJob {
     pub tokens: Vec<String>,
 }
 
+/// Counts one settle write for tests; empty and inlined away in a release build.
+#[inline]
+fn counted_write() {
+    #[cfg(test)]
+    settle_work::write();
+}
+
+/// Counts settle work for tests. Elapsed milliseconds multiply with
+/// machine load; these counts do not, so "the second settle is cheap" is
+/// asserted as "no job, no source read, no write" whatever the machine.
+#[cfg(test)]
+mod settle_work {
+    use std::cell::Cell;
+    thread_local! {
+        static JOBS: Cell<u64> = const { Cell::new(0) };
+        static SOURCE_READS: Cell<u64> = const { Cell::new(0) };
+        static WRITES: Cell<u64> = const { Cell::new(0) };
+    }
+    pub(super) fn reset() {
+        JOBS.with(|c| c.set(0));
+        SOURCE_READS.with(|c| c.set(0));
+        WRITES.with(|c| c.set(0));
+    }
+    pub(super) fn snapshot() -> (u64, u64, u64) {
+        (
+            JOBS.with(Cell::get),
+            SOURCE_READS.with(Cell::get),
+            WRITES.with(Cell::get),
+        )
+    }
+    pub(super) fn job() {
+        JOBS.with(|c| c.set(c.get() + 1));
+    }
+    pub(super) fn source_read() {
+        SOURCE_READS.with(|c| c.set(c.get() + 1));
+    }
+    pub(super) fn write() {
+        WRITES.with(|c| c.set(c.get() + 1));
+    }
+}
+
 /// Executes one settle job: file reads, unions and verifies only — no
 /// store is touched, so it runs on the background executor while the
 /// window thread goes about its business. The source log is never
@@ -1647,8 +1690,12 @@ pub struct SettleJob {
 pub fn settle_job_file(job: &SettleJob) -> Result<()> {
     if job.aside_source {
         // The source is itself a set-aside file from an interrupted clearing.
+        #[cfg(test)]
+        settle_work::source_read();
         let text = crate::vfs::read_to_string(&job.src)?;
-        settle_union(&job.dst, &text)?;
+        if settle_union(&job.dst, &text)? {
+            counted_write();
+        }
         let landed = crate::vfs::read_to_string(&job.dst)?;
         anyhow::ensure!(
             raw_event_ids(&text).is_subset(&raw_event_ids(&landed)),
@@ -1668,15 +1715,23 @@ pub fn settle_job_file(job: &SettleJob) -> Result<()> {
         return Ok(());
     }
     if job.union_first {
+        #[cfg(test)]
+        settle_work::source_read();
         let text = crate::vfs::read_to_string(&job.src)?;
-        settle_union(&job.dst, &text)?;
+        if settle_union(&job.dst, &text)? {
+            counted_write();
+        }
     }
     if job.clear
         && let Some(aside) = &job.aside
     {
         crate::vfs::rename(&job.src, aside)?;
+        #[cfg(test)]
+        settle_work::source_read();
         let aside_text = crate::vfs::read_to_string(aside)?;
-        settle_union(&job.dst, &aside_text)?;
+        if settle_union(&job.dst, &aside_text)? {
+            counted_write();
+        }
         let landed = crate::vfs::read_to_string(&job.dst)?;
         anyhow::ensure!(
             raw_event_ids(&aside_text).is_subset(&raw_event_ids(&landed)),
@@ -3492,15 +3547,20 @@ mod tests {
         let t1 = std::time::Instant::now();
         a.settle_move_records();
         let first_settle = t1.elapsed();
+        // Count work, not milliseconds: machine load multiplies elapsed
+        // time without changing what runs. The length memory means the
+        // second settle plans no job at all: no source read, no write.
+        settle_work::reset();
         let t2 = std::time::Instant::now();
         a.settle_move_records();
         let second_settle = t2.elapsed();
         eprintln!(
             "NUMBERS first_open={first_open:?} first_settle={first_settle:?} second_settle={second_settle:?}"
         );
-        assert!(
-            second_settle < std::time::Duration::from_millis(50),
-            "second settle (length memory) under 50 ms: {second_settle:?}"
+        assert_eq!(
+            settle_work::snapshot(),
+            (0, 0, 0),
+            "second settle is a length-cache hit: no job, no source read, no write"
         );
     }
 

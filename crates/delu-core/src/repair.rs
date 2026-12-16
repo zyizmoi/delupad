@@ -36,6 +36,11 @@ pub struct LogSnapshot {
     /// keeper in duplicate ownership or adoption: a path alone never
     /// proves a note is the same note.
     pub home_ok: bool,
+    /// The log's note was seen deleted, trashed or replaced while the app
+    /// ran. Its cards are never adopted or moved by quotes in this pass:
+    /// only the restored note (same whole text) or the same file may bring
+    /// them back, and that is decided before a plan is made.
+    pub gone: bool,
 }
 
 /// One thing the apply step does. Actions are independent except that a
@@ -108,9 +113,12 @@ impl RepairPlan {
     }
 }
 
-/// The note's `delu-id:` from a snapshot text.
+/// The note's owner as the index names it: the modern `delu-id:` line,
+/// else the legacy beta.2 `id:` (`delu_md::identity_note_id`). The
+/// planner must ask this same question as the index, or a beta.2 note
+/// looks ownerless to the plan while the rest of the app knows its log.
 fn delu_id(text: &str) -> Option<NoteId> {
-    delu_md::own_note_id(text).map(NoteId::new)
+    delu_md::identity_note_id(text).map(NoteId::new)
 }
 
 /// The deterministic mint for a move into `home` from log `source`:
@@ -144,9 +152,12 @@ fn move_mint(source: &NoteId, home: &VaultPath) -> NoteId {
 #[must_use]
 pub fn plan_repairs(notes: &[NoteSnapshot], logs: &[LogSnapshot]) -> RepairPlan {
     let mut ctx = PlanCtx::new(notes);
-    ctx.plan_duplicates(logs);
+    // A gone log names no owner and must not choose one for others: its
+    // quotes may be all that is left of a deleted note.
+    let live: Vec<&LogSnapshot> = logs.iter().filter(|l| !l.gone).collect();
+    ctx.plan_duplicates(&live);
     for log in logs {
-        if delu_md::is_safe_note_id(log.id.as_str()) {
+        if !log.gone && delu_md::is_safe_note_id(log.id.as_str()) {
             let events = delu_annot::parse_jsonl(&log.text).events;
             let anns = delu_annot::fold(&events);
             let raw_home = delu_annot::home_path(&events).map(str::to_owned);
@@ -329,7 +340,7 @@ impl<'a> PlanCtx<'a> {
         }
     }
 
-    fn plan_duplicates(&mut self, logs: &[LogSnapshot]) {
+    fn plan_duplicates(&mut self, logs: &[&LogSnapshot]) {
         let mut by_id: BTreeMap<NoteId, Vec<&NoteSnapshot>> = BTreeMap::new();
         for n in self.notes {
             if let Some(id) = delu_id(&n.text) {
@@ -346,7 +357,7 @@ impl<'a> PlanCtx<'a> {
             self.dup_ids.insert(id.clone());
             let mut quotes: Vec<String> = Vec::new();
             let mut recorded_home: Option<String> = None;
-            for l in logs.iter().filter(|l| &l.id == id) {
+            for l in logs.iter().copied().filter(|l| &l.id == id) {
                 let events = delu_annot::parse_jsonl(&l.text).events;
                 if l.home_ok
                     && let Some(h) = delu_annot::home_path(&events)
@@ -559,5 +570,82 @@ impl<'a> PlanCtx<'a> {
                 self.reattach_action(&to, a, home_text);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The sample library's notes (the beta.2 sample the reader tests build:
+    /// two `id:` ULIDs and a never-opened note), plus the modern, person-key,
+    /// both-lines and neither shapes. The planner and the index must name the
+    /// same owner for every one: when they disagree, a repair treats a note
+    /// the rest of the app knows as a log's owner as ownerless and moves its
+    /// cards away.
+    #[test]
+    fn the_planner_and_the_index_name_the_same_owner_for_the_sample_library() {
+        let notes = [
+            "---\nid: 01M9XPQR080009Q59WX2PSCK01\n---\n# Defence\n\nPick the dull tool and keep it for ten years. See [[Why I quit]].\n",
+            "---\nid: 01M9XPQR080009Q59WX2PSCK02\ncreated: 2026-09-19\n---\n# Why I quit\n\nI kept the tool for six weeks.\n",
+            "---\nid: 01M9XPQR080009Q59WX2PSCK03\n---\n# Third\n\nEveryone hates parking here too.\n",
+            "---\ndelu-id: 01M9XPQR080009Q59WX2PSCK04\n---\n# Modern\n\nA modern line.\n",
+            "---\nid: my-note-1\n---\n# Person\n\nA person's own key is not identity.\n",
+            "---\nid: 01M9XPQR080009Q59WX2PSCK05\ndelu-id: 01M9XPQR080009Q59WX2PSCK06\n---\n# Both\n\nThe modern line wins.\n",
+            "---\n---\n# Neither\n\nNo identity.\n",
+        ];
+        for text in notes {
+            assert_eq!(
+                delu_id(text),
+                crate::index::own_id(text),
+                "planner and index disagree on: {text:?}"
+            );
+        }
+    }
+
+    /// A beta.2 note owns its log by the legacy `id:` line: even when one of
+    /// its cards quotes words another note shares (so adoption could not be
+    /// clean), the plan must not move its other card away.
+    #[test]
+    fn a_beta2_owner_keeps_both_of_its_cards() {
+        let id = "01M9XPQR080009Q59WX2PSCK01";
+        let shared = "Everyone hates parking in this town.";
+        let unique = "Parking quotas are the reason trams lose.";
+        let notes = vec![
+            NoteSnapshot {
+                path: VaultPath::new("Cars.md").unwrap(),
+                text: format!("---\nid: {id}\n---\n# Cars\n\n{shared}\n\n{unique}\n"),
+                modified: 0,
+            },
+            NoteSnapshot {
+                path: VaultPath::new("Other.md").unwrap(),
+                text: format!("---\nid: 01M9XPQR080009Q59WX2PSCK02\n---\n# Other\n\n{shared}\n"),
+                modified: 0,
+            },
+        ];
+        let card = |n: u32, kind: &str, by: &str, exact: &str| {
+            format!(
+                r#"{{"type":"created","event_id":"EV{n:02}","at":{n},"annotation":{{"id":"AN{n:02}","note_id":"{id}","kind":"{kind}","by":"{by}","model":"mock","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":0,"end":{len}}},"title":"t","body":"b","severity":"low","state":"open","replies":[],"at":{n},"updated_at":{n}}}}}"#,
+                len = exact.chars().count()
+            )
+        };
+        let logs = vec![LogSnapshot {
+            id: NoteId::new(id),
+            text: format!(
+                "{}\n{}\n",
+                card(1, "comment", "user", shared),
+                card(2, "contradiction", "ai", unique)
+            ),
+            home_ok: false,
+            gone: false,
+        }];
+        let plan = plan_repairs(&notes, &logs);
+        assert!(
+            !plan
+                .actions
+                .iter()
+                .any(|a| matches!(a, RepairAction::MoveCard { .. })),
+            "the owner's cards stay: {plan:?}"
+        );
     }
 }

@@ -193,9 +193,19 @@ pub(crate) struct Bridge {
     /// The evidence index changed in memory; flush it at rest (drain,
     /// quit, open adoption), never per save.
     evidence_dirty: bool,
-    /// Telling quotes per log (up to three), from the logs at open:
-    /// quote evidence for adoption checks.
-    telling_quotes: HashMap<NoteId, Vec<String>>,
+    /// The telling quotes of each log's open cards, from the logs at
+    /// open: quote evidence for adoption checks. All of them, not a
+    /// sample: adoption must hold every open card's words, so dropping
+    /// one would let a template quote pass for the whole log.
+    open_quotes: HashMap<NoteId, Vec<String>>,
+    /// Logs whose note was seen deleted, trashed or replaced while this
+    /// bridge ran. A quote never adopts them again: only the restored
+    /// note (same whole text) or the same file does. In memory only:
+    /// a deletion while the app was closed is the accepted leftover
+    /// (docs/spec/BRIEF.md, note identity). Bounded by [`GONE_KEEP`].
+    gone_ids: HashSet<NoteId>,
+    /// The insertion order `gone_ids` is capped by (oldest out first).
+    gone_order: std::collections::VecDeque<NoteId>,
     /// Paths whose next sync is the editor's own save (marked by
     /// `sync_note_with_map`): identity continuity there is the
     /// session's, not evidence's — typing may replace the file and
@@ -208,6 +218,10 @@ pub(crate) struct Bridge {
     quote_unique: std::cell::RefCell<HashMap<String, bool>>,
 }
 
+/// How many gone identities stay remembered (a long session may delete many
+/// notes; the oldest is forgotten first, and forgetting one only means the
+/// accepted leftover case can apply to it again).
+const GONE_KEEP: usize = 4096;
 /// How many earlier texts of a note keep their anchors (a few hundred small records, no text).
 const HISTORY: usize = 256;
 /// How many notes keep a history: the least recently edited one is forgotten past this (A09-09),
@@ -378,7 +392,9 @@ impl Bridge {
             home_by_id: HashMap::new(),
             evidence: HashMap::new(),
             evidence_dirty: false,
-            telling_quotes: HashMap::new(),
+            open_quotes: HashMap::new(),
+            gone_ids: HashSet::new(),
+            gone_order: std::collections::VecDeque::new(),
             own_saves: HashSet::new(),
             quote_unique: std::cell::RefCell::new(HashMap::new()),
         };
@@ -580,7 +596,13 @@ impl Bridge {
                             .is_some_and(|t| self.evidence_ok(&id, home, t))
                     })
                 });
-                out.push(delu_core::LogSnapshot { id, text, home_ok });
+                let gone = self.gone_ids.contains(&id);
+                out.push(delu_core::LogSnapshot {
+                    id,
+                    text,
+                    home_ok,
+                    gone,
+                });
             }
         }
         out
@@ -673,28 +695,88 @@ impl Bridge {
         self.quote_evidence(id, path, text)
     }
 
-    /// Quote evidence: the log's telling quote survives in `text`, at
-    /// the SAME path the log's home names, and the quote is not shared
-    /// boilerplate (it occurs in no other note of the library). Across
-    /// paths a quote never counts — only the same file or the same
-    /// whole text do (see `evidence_ok`).
-    fn quote_evidence(&self, id: &NoteId, path: &str, text: &str) -> bool {
-        let same_path = self
-            .evidence
+    /// Remembers that `id`'s note was seen gone, keeping the set bounded
+    /// (the oldest identity is forgotten first).
+    fn mark_gone(&mut self, id: NoteId) {
+        if !self.gone_ids.insert(id.clone()) {
+            return;
+        }
+        self.gone_order.push_back(id);
+        while self.gone_order.len() > GONE_KEEP {
+            if let Some(old) = self.gone_order.pop_front() {
+                self.gone_ids.remove(&old);
+            }
+        }
+    }
+
+    /// Whether `path` is the path the log's home (or its evidence record)
+    /// names.
+    fn same_recorded_path(&self, id: &NoteId, path: &str) -> bool {
+        self.evidence
             .get(id.as_str())
             .is_some_and(|r| path_eq(path, &r.home) || path.eq_ignore_ascii_case(&r.home))
             || self
                 .home_by_id
                 .get(id)
-                .is_some_and(|h| path_eq(path, h) || path.eq_ignore_ascii_case(h));
-        if !same_path {
+                .is_some_and(|h| path_eq(path, h) || path.eq_ignore_ascii_case(h))
+    }
+
+    /// Non-quote evidence: the same file (device, number, creation time)
+    /// or the same whole normalized text.
+    fn strong_evidence_ok(&self, id: &NoteId, path: &str, text: &str) -> bool {
+        let Some(rec) = self.evidence.get(id.as_str()) else {
+            return false;
+        };
+        if let Some(fid) = rec.file_identity()
+            && self.current_file_identity(path) == Some(fid)
+        {
+            return true;
+        }
+        !rec.fingerprint.is_empty() && rec.fingerprint == delu_annot::text_fingerprint(text)
+    }
+
+    /// Quote evidence for identity continuity: the log's telling quote
+    /// survives in `text`, at the SAME path the log's home names, and the
+    /// quote is not shared boilerplate (it occurs in no other note of the
+    /// library). Across paths a quote never counts — only the same file
+    /// or the same whole text do (see `evidence_ok`). A log whose note was
+    /// seen gone is never re-tied by a quote: only the restored note
+    /// (same whole text) or the same file gets it back.
+    fn quote_evidence(&self, id: &NoteId, path: &str, text: &str) -> bool {
+        if self.gone_ids.contains(id) || !self.same_recorded_path(id, path) {
             return false;
         }
-        let Some(qs) = self.telling_quotes.get(id) else {
+        let Some(qs) = self.open_quotes.get(id) else {
             return false;
         };
         qs.iter()
             .any(|q| text.contains(q.as_str()) && self.quote_unique(q, path))
+    }
+
+    /// The stricter rule for adopting a log into a note that carries it
+    /// nowhere yet, when neither the file identity nor the whole text is
+    /// the same: every open card's quote that can be judged must be in the
+    /// text, and at least one of them, 40 characters or longer, must be
+    /// unique in the library. One surviving quote is not enough: a
+    /// template sentence can be all that is left of a note deleted a
+    /// moment ago (its other copy deleted too), so a single quote only
+    /// adopts when it is long and unique. A quote can be judged when it
+    /// is telling (`delu_annot::telling_quote`): empty or trivial ones
+    /// prove nothing either way. Returns false when the note was seen
+    /// gone: quotes never bring it back.
+    fn adoption_quote_ok(&self, id: &NoteId, path: &str, text: &str) -> bool {
+        if self.gone_ids.contains(id) || !self.same_recorded_path(id, path) {
+            return false;
+        }
+        let Some(qs) = self.open_quotes.get(id) else {
+            return false;
+        };
+        let judged: Vec<&String> = qs.iter().filter(|q| delu_annot::telling_quote(q)).collect();
+        !judged.is_empty()
+            && judged.iter().all(|q| text.contains(q.as_str()))
+            && judged
+                .iter()
+                .any(|q| q.chars().count() >= 40 && self.quote_unique(q, path))
     }
 
     /// Whether `q` occurs in no other note's text than `except`'s
@@ -724,8 +806,9 @@ impl Bridge {
     /// The one id `path`/`text` may adopt by evidence, if exactly one
     /// candidate passes: candidates are ids whose recorded home is this
     /// path, whose recorded file or fingerprint matches what is here,
-    /// or whose telling quote survives in the text.
-    fn try_adopt(&self, path: &str, text: &str) -> Option<NoteId> {
+    /// or whose telling quote survives in the text. A quote alone is held
+    /// to [`Self::adoption_quote_ok`], never to mere survival.
+    fn try_adopt(&mut self, path: &str, text: &str) -> Option<NoteId> {
         let mut candidates: std::collections::HashSet<NoteId> = std::collections::HashSet::new();
         for (id, home) in &self.home_by_id {
             if path_eq(path, home) || path.eq_ignore_ascii_case(home) {
@@ -741,7 +824,7 @@ impl Bridge {
                 candidates.insert(NoteId::new(id));
             }
         }
-        for (id, qs) in &self.telling_quotes {
+        for (id, qs) in &self.open_quotes {
             if qs.iter().any(|q| text.contains(q.as_str())) {
                 candidates.insert(id.clone());
             }
@@ -754,7 +837,7 @@ impl Bridge {
             let nid = NoteId::new(&l);
             let log_exists = self.evidence.contains_key(l.as_str())
                 || self.home_by_id.contains_key(&nid)
-                || self.telling_quotes.contains_key(&nid)
+                || self.open_quotes.contains_key(&nid)
                 || VaultPath::new(format!(".delu/annotations/{l}.jsonl")).is_ok_and(|p| {
                     drive(delu_ports::Vault::read(&self.vault, &p))
                         .and_then(Result::ok)
@@ -765,14 +848,26 @@ impl Bridge {
                 candidates.insert(nid);
             }
         }
-        let mut passing = candidates
+        // The same file or the same whole text proves identity outright;
+        // a quote only under the stricter adoption rule above (one
+        // surviving template quote is not enough).
+        let passing: Vec<NoteId> = candidates
             .into_iter()
-            .filter(|id| Some(id) == legacy_pass.as_ref() || self.evidence_ok(id, path, text));
-        let one = passing.next()?;
-        if passing.next().is_some() {
+            .filter(|id| {
+                Some(id) == legacy_pass.as_ref()
+                    || self.strong_evidence_ok(id, path, text)
+                    || self.adoption_quote_ok(id, path, text)
+            })
+            .collect();
+        let [one] = passing.as_slice() else {
             return None;
+        };
+        // A note that came back by its file or its whole text is no
+        // longer gone: quotes may count for it again later.
+        if self.strong_evidence_ok(one, path, text) {
+            self.gone_ids.remove(one);
         }
-        Some(one)
+        Some(one.clone())
     }
 
     /// Records (in memory; flushed at rest) what this id's file is now:
@@ -806,19 +901,18 @@ impl Bridge {
             return;
         };
         let mut qs: Vec<String> = vec![];
-        for e in delu_annot::parse_jsonl(&text).events {
-            if let delu_annot::Event::Created { annotation, .. } = e
-                && qs.len() < 3
-                && delu_annot::telling_quote(&annotation.anchor.exact)
-                && !qs.contains(&annotation.anchor.exact)
+        for a in delu_annot::fold(&delu_annot::parse_jsonl(&text).events) {
+            if a.state == State::Open
+                && delu_annot::telling_quote(&a.anchor.exact)
+                && !qs.contains(&a.anchor.exact)
             {
-                qs.push(annotation.anchor.exact);
+                qs.push(a.anchor.exact);
             }
         }
         if qs.is_empty() {
-            self.telling_quotes.remove(id);
+            self.open_quotes.remove(id);
         } else {
-            self.telling_quotes.insert(id.clone(), qs);
+            self.open_quotes.insert(id.clone(), qs);
         }
     }
 
@@ -878,7 +972,7 @@ impl Bridge {
         // splice writes `delu-id:` beside it. (Syncs precede actions,
         // so the mirror text is this file's.)
         if delu_md::legacy_note_id(&text).as_deref() == Some(id.as_str())
-            && delu_md::own_note_id(&text).is_none()
+            && delu_md::own_line_id(&text).is_none()
         {
             return true;
         }
@@ -931,17 +1025,16 @@ impl Bridge {
                 self.home_by_id.insert(l.id.clone(), h.to_owned());
             }
             let mut qs: Vec<String> = vec![];
-            for e in &events {
-                if let delu_annot::Event::Created { annotation, .. } = e
-                    && qs.len() < 3
-                    && delu_annot::telling_quote(&annotation.anchor.exact)
-                    && !qs.contains(&annotation.anchor.exact)
+            for a in delu_annot::fold(&events) {
+                if a.state == State::Open
+                    && delu_annot::telling_quote(&a.anchor.exact)
+                    && !qs.contains(&a.anchor.exact)
                 {
-                    qs.push(annotation.anchor.exact.clone());
+                    qs.push(a.anchor.exact.clone());
                 }
             }
             if !qs.is_empty() {
-                self.telling_quotes.insert(l.id.clone(), qs);
+                self.open_quotes.insert(l.id.clone(), qs);
             }
         }
     }
@@ -1193,7 +1286,7 @@ impl Bridge {
     /// The note's modern id in `md`: its `delu-id:` value only (the
     /// splice-tracking key). Identity reads go through `identity_of`.
     fn effective_id(md: &str) -> Option<String> {
-        delu_md::own_note_id(md)
+        delu_md::own_line_id(md)
     }
 
     /// The identity a text carries for reading: modern `delu-id:`, else
@@ -1252,6 +1345,9 @@ impl Bridge {
                     Self::with_effective_id(md, &id)
                 }
                 Some(_) => {
+                    // The path now holds a different text. Not remembered as
+                    // gone: a checkout away and back is no deletion, and the
+                    // strict quote rule below still guards a real adoption.
                     evicting = true;
                     md.to_owned()
                 }
@@ -1290,7 +1386,7 @@ impl Bridge {
             // reanchor the old log's cards onto the new text and write
             // those events into the old log. An evicted identity's log
             // is written by no one; the new note starts with no entry.
-            self.remove_note(path)?;
+            self.remove_note_evicted(path)?;
         }
         drive(self.ws.external_change(&vp, wanted.as_bytes())).ok_or(BridgeError::NotReady)??;
         if let Some(id) = self.ws.note(&vp).and_then(|n| n.id.clone()) {
@@ -2197,6 +2293,17 @@ impl Bridge {
         )
     )]
     pub(crate) fn remove_note(&mut self, path: &str) -> Result<(), BridgeError> {
+        self.remove_note_inner(path, true)
+    }
+
+    /// `remove_note` for a sync that evicted an identity because the path now
+    /// holds a different text: that is an edit, not a deletion, so a later
+    /// restore may still prove itself by its quotes (`seen_gone` false).
+    fn remove_note_evicted(&mut self, path: &str) -> Result<(), BridgeError> {
+        self.remove_note_inner(path, false)
+    }
+
+    fn remove_note_inner(&mut self, path: &str, seen_gone: bool) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
         // The note's pending-read sidecar goes with it (ids and hashes only,
         // never text, so a leftover would be inert; deleting keeps the
@@ -2220,6 +2327,12 @@ impl Bridge {
         }
         if let Some(id) = &id {
             self.pending_home.remove(&NoteId::new(id));
+        }
+        // Whose log this path held is now a fact of the past: a quote
+        // must never adopt it onto a later note at this path (only the
+        // restored note, same whole text, or the same file gets it back).
+        if seen_gone && let Some(id) = self.ws.text(&vp).and_then(Self::identity_of) {
+            self.mark_gone(NoteId::new(id));
         }
         self.ws.external_remove(&vp);
         self.session.close_note(&vp);
@@ -2711,7 +2824,7 @@ mod tests {
         // stays; ownership is decided in `.delu`, and the copy counts
         // as id-less in the mirror until the person's own action there.
         assert_eq!(
-            delu_md::own_note_id(&texts[1].1).as_deref(),
+            delu_md::own_line_id(&texts[1].1).as_deref(),
             Some(id.as_str()),
             "the copy's file byte for byte untouched: {:?}",
             texts[1].1
@@ -2722,7 +2835,7 @@ mod tests {
             "in the mirror the copy carries no id"
         );
         assert_eq!(
-            delu_md::own_note_id(&texts[0].1).as_deref(),
+            delu_md::own_line_id(&texts[0].1).as_deref(),
             Some(id.as_str())
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -2853,13 +2966,13 @@ mod tests {
         ];
         assert!(plan_once(&mut b, &mut texts), "the duplicate plans");
         assert_eq!(
-            delu_md::own_note_id(&texts[0].1).as_deref(),
+            delu_md::own_line_id(&texts[0].1).as_deref(),
             Some(id.as_str()),
             "the original keeps the shared id: {:?}",
             texts[0].1
         );
         assert_eq!(
-            delu_md::own_note_id(&texts[1].1).as_deref(),
+            delu_md::own_line_id(&texts[1].1).as_deref(),
             Some(id.as_str()),
             "the copy's file is untouched by the plan: {:?}",
             texts[1].1
@@ -3607,7 +3720,25 @@ mod tests {
             )
             .unwrap(),
         );
-        let t0 = std::time::Instant::now();
+        // One warm-up append primes the caches (the parsed records, the
+        // log's own mirror), then 30 appends are counted, not timed: a
+        // loaded machine multiplies milliseconds, never this work.
+        b.annotate_user(
+            "Cars.md",
+            Kind::Comment,
+            "Everyone hates parking",
+            "",
+            "",
+            "warm",
+        )
+        .unwrap();
+        let id = b.note_id_at("Cars.md").expect("its id");
+        let log_path = VaultPath::new(format!(".delu/annotations/{id}.jsonl")).unwrap();
+        let before = b.vault.work_counts();
+        let before_len = drive(delu_ports::Vault::read(&b.vault, &log_path))
+            .unwrap()
+            .unwrap()
+            .len();
         for i in 0..30 {
             b.annotate_user(
                 "Cars.md",
@@ -3619,11 +3750,32 @@ mod tests {
             )
             .unwrap();
         }
-        let took = t0.elapsed();
-        eprintln!("NUMBERS appends30={took:?}");
+        let after = b.vault.work_counts();
+        let after_len = drive(delu_ports::Vault::read(&b.vault, &log_path))
+            .unwrap()
+            .unwrap()
+            .len();
+        let delta = |f: fn(&super::super::vault::WorkCounts) -> u64| f(&after) - f(&before);
+        assert_eq!(delta(|c| c.append_writes), 30, "one write per append");
         assert!(
-            took < std::time::Duration::from_millis(500),
-            "30 appends: {took:?}"
+            delta(|c| c.records_reads) <= 1,
+            "the move records are parsed at most once: {}",
+            delta(|c| c.records_reads)
+        );
+        assert_eq!(
+            delta(|c| c.log_reads),
+            30,
+            "one read-back per append, never per event"
+        );
+        assert!(
+            delta(|c| c.settle_source_reads) <= 30,
+            "settle reads the source at most once per append: {}",
+            delta(|c| c.settle_source_reads)
+        );
+        assert_eq!(
+            delta(|c| c.bytes_written),
+            (after_len - before_len) as u64,
+            "exactly the appended lines are written"
         );
         let _ = std::fs::remove_dir_all(&root_a);
         let _ = std::fs::remove_dir_all(&root_b);
@@ -3997,7 +4149,7 @@ mod tests {
             "the beta.2 log plans at first open"
         );
         assert_eq!(
-            delu_md::own_note_id(&texts[0].1),
+            delu_md::own_line_id(&texts[0].1),
             None,
             "no note file changes at first open (Article 7): {:?}",
             texts[0].1
@@ -4051,6 +4203,8 @@ mod tests {
         .unwrap();
         let inbox = include_str!("test_fixtures/leak-after/Inbox cmd title.md");
         let smallest = include_str!("test_fixtures/leak-after/Smallest case one.md");
+        std::fs::write(dir.join("Inbox cmd title.md"), inbox).unwrap();
+        std::fs::write(dir.join("Smallest case one.md"), smallest).unwrap();
         let mut b = with_mock(
             Bridge::open(
                 &[
@@ -4101,6 +4255,15 @@ mod tests {
         {
             assert!(log_after.contains(line), "kept line: {line}");
         }
+        // And no note file changed: opening and repairing wrote only .delu.
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Inbox cmd title.md")).unwrap(),
+            inbox
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Smallest case one.md")).unwrap(),
+            smallest
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4127,7 +4290,7 @@ mod tests {
             };
             let text = format!("{fm}# Note {i}\n\nUnique words number {i} for searching.\n");
             std::fs::write(dir.join(format!("Note {i}.md")), &text).unwrap();
-            delu_ids.push(delu_md::own_note_id(&text).map(delu_annot::NoteId::new));
+            delu_ids.push(delu_md::own_line_id(&text).map(delu_annot::NoteId::new));
             notes.push((format!("Note {i}.md"), text));
         }
         // One unsolvable orphan log: its quote lives in no note.
@@ -4216,7 +4379,7 @@ mod tests {
         let original = std::fs::read_to_string(dir.join("Note 0.md")).unwrap();
         std::fs::write(dir.join("Note 0 copy.md"), &original).unwrap();
         b.sync_note("Note 0 copy.md", &original).unwrap();
-        let copied_id = delu_md::own_note_id(&original)
+        let copied_id = delu_md::own_line_id(&original)
             .map(delu_annot::NoteId::new)
             .unwrap();
         let mut delu_ids2 = delu_ids.clone();
@@ -4250,7 +4413,7 @@ mod tests {
     fn plan_once(b: &mut Bridge, texts: &mut [(String, String)]) -> bool {
         let ids: Vec<Option<delu_annot::NoteId>> = texts
             .iter()
-            .map(|(_, t)| delu_md::own_note_id(t).map(delu_annot::NoteId::new))
+            .map(|(_, t)| delu_md::own_line_id(t).map(delu_annot::NoteId::new))
             .collect();
         // Stale homes, as glue computes them from the index.
         let stale: Vec<delu_annot::NoteId> = ids
@@ -5065,8 +5228,9 @@ mod tests {
     /// library must not carry a deleted note's log to a different note
     /// — at a different path a quote never counts, and at the same
     /// path a boilerplate quote (also in another note) does not count
-    /// either. Once the template is unique to the path again, the
-    /// surviving quote is evidence there.
+    /// either. Later, when it is the only note carrying the line, the
+    /// surviving 40-character quote is evidence again (a shorter one
+    /// would not be: see `adoption_quote_ok`).
     #[test]
     fn a_template_quote_never_carries_a_log_inside_the_library() {
         let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
@@ -5137,8 +5301,8 @@ mod tests {
             a_log,
             "the evicted log is byte-identical: no detached event, no marker"
         );
-        // Once no other note carries the line, the surviving quote at
-        // the same path is evidence again.
+        // Once no other note carries the line, the surviving quote (40
+        // characters, unique) is evidence again.
         std::fs::write(dir.join("Other.md"), c_clean).unwrap();
         b.sync_note("Other.md", c_clean).unwrap();
         let b_clean = "# B\n\nB without the template line either.\n";
@@ -5148,7 +5312,7 @@ mod tests {
         assert_eq!(
             b.annotations("Cars.md").len(),
             1,
-            "unique quote at the same path re-ties the log"
+            "a 40-character unique quote at the same path re-ties the log"
         );
         // Re-adoption is the note proving itself again, so its own
         // session maintenance may reanchor (the mirror line shifts
@@ -5170,6 +5334,127 @@ mod tests {
                 );
             }
         }
+        drop(b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// TMPL-S (round 9): a note is deleted while the app runs and a new note
+    /// is made at its path from the same template, carrying only the long
+    /// template quote. Uniqueness at that moment is not evidence (the other
+    /// copy is gone), so nothing may be shown and the old log stays
+    /// untouched; the exact note restored at the path gets its card back by
+    /// its whole text, never by the quote.
+    #[test]
+    fn a_template_at_a_deleted_notes_path_never_adopts_by_quote() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let template = "Please add agenda items below, with owners and due dates.";
+        let old_text = format!("# Standup\n\n{template}\n\nYesterday: shipped the parser.\n");
+        std::fs::write(dir.join("Standup.md"), &old_text).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Standup.md".into(), old_text.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.annotate_user("Standup.md", Kind::Highlight, template, "", "", "")
+            .unwrap();
+        let id = b.note_id_at("Standup.md").expect("its id");
+        assert_eq!(b.annotations("Standup.md").len(), 1);
+        let log = std::fs::read(dir.join(format!(".delu/annotations/{id}.jsonl"))).unwrap();
+        // Deleted (or trashed) while the app runs.
+        b.remove_note("Standup.md").unwrap();
+        assert!(b.annotations("Standup.md").is_empty());
+        assert!(
+            b.gone_ids.contains(&NoteId::new(id.as_str())),
+            "the removal is remembered: {:?}",
+            b.gone_ids
+        );
+        let new_text = format!("# Standup\n\n{template}\n\nToday: nothing yet.\n");
+        // A new file, as a recreated note is (a truncating write would keep
+        // the old file identity and prove the old note by it).
+        std::fs::remove_file(dir.join("Standup.md")).unwrap();
+        std::fs::write(dir.join("Standup.md"), &new_text).unwrap();
+        b.sync_note("Standup.md", &new_text).unwrap();
+        assert!(
+            b.annotations("Standup.md").is_empty(),
+            "a long template quote alone adopts nothing for a note seen gone"
+        );
+        b.repair_now().unwrap();
+        b.sync_note("Standup.md", &new_text).unwrap();
+        assert!(
+            b.annotations("Standup.md").is_empty(),
+            "and repair moves nothing there either"
+        );
+        assert_eq!(
+            std::fs::read(dir.join(format!(".delu/annotations/{id}.jsonl"))).unwrap(),
+            log,
+            "the old log is untouched"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Standup.md")).unwrap(),
+            new_text,
+            "the new note file is untouched"
+        );
+        // The exact note comes back at the path: same whole text.
+        std::fs::write(dir.join("Standup.md"), &old_text).unwrap();
+        b.sync_note("Standup.md", &old_text).unwrap();
+        assert_eq!(
+            b.annotations("Standup.md").len(),
+            1,
+            "the restored note (same whole text) gets its card back"
+        );
+        assert_eq!(b.note_id_at("Standup.md").as_deref(), Some(id.as_str()));
+        assert_eq!(
+            std::fs::read_to_string(dir.join("Standup.md")).unwrap(),
+            old_text,
+            "restoring wrote no note file"
+        );
+        drop(b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One surviving long quote is not enough when the log has another open
+    /// card: adoption must hold every open card's quote that can be judged.
+    #[test]
+    fn adoption_needs_every_open_cards_quote() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let q1 = "The tram line on Fourth Street should run every ten minutes.";
+        let q2 = "Parking minimums make every new building wider than its street.";
+        let old_text = format!("# Transit\n\n{q1}\n\n{q2}\n");
+        std::fs::write(dir.join("Transit.md"), &old_text).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Transit.md".into(), old_text.clone())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.annotate_user("Transit.md", Kind::Highlight, q1, "", "", "")
+            .unwrap();
+        b.annotate_user("Transit.md", Kind::Highlight, q2, "", "", "")
+            .unwrap();
+        let id = b.note_id_at("Transit.md").expect("its id");
+        assert_eq!(b.annotations("Transit.md").len(), 2);
+        b.remove_note("Transit.md").unwrap();
+        // Only the long, unique first quote survives.
+        let partial = format!("# Transit\n\n{q1}\n\nA different second paragraph.\n");
+        std::fs::remove_file(dir.join("Transit.md")).unwrap();
+        std::fs::write(dir.join("Transit.md"), &partial).unwrap();
+        b.sync_note("Transit.md", &partial).unwrap();
+        assert!(
+            b.annotations("Transit.md").is_empty(),
+            "a missing open quote blocks adoption, however unique the survivor"
+        );
+        // Both are back: the whole open set is there.
+        std::fs::write(dir.join("Transit.md"), &old_text).unwrap();
+        b.sync_note("Transit.md", &old_text).unwrap();
+        assert_eq!(b.annotations("Transit.md").len(), 2);
+        assert_eq!(b.note_id_at("Transit.md").as_deref(), Some(id.as_str()));
         drop(b);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -5511,6 +5796,73 @@ mod tests {
             "one own action queues the delu-id line: {writes:?}"
         );
         drop(b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Blocking 1 (round 9): a beta.2 log whose note carries the legacy
+    /// `id:` line, holding one card whose quote another note shares and one
+    /// unique card. Before the planner read the same identity as the index,
+    /// the log looked ownerless; adoption failed on the shared card, and the
+    /// first repair moved the unique card into a minted `mv-` log (then the
+    /// card stayed invisible). Two repairs must leave both cards on the note.
+    #[test]
+    fn a_beta2_log_keeps_its_cards_through_two_repairs() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join(".delu/annotations")).unwrap();
+        let id = "01M9XPQR080009Q59WX2PSCK01";
+        let shared = "Everyone hates parking in this town.";
+        let unique = "Parking quotas are the reason trams lose.";
+        let cars = format!("---\nid: {id}\n---\n# Cars\n\n{shared}\n\n{unique}\n");
+        let other = "---\nid: 01M9XPQR080009Q59WX2PSCK02\n---\n# Other\n\nEveryone hates parking in this town.\n";
+        std::fs::write(dir.join("Cars.md"), &cars).unwrap();
+        std::fs::write(dir.join("Other.md"), other).unwrap();
+        let event = |n: u32, kind: &str, by: &str, exact: &str| {
+            format!(
+                r#"{{"type":"created","event_id":"EV{n:02}","at":{n},"annotation":{{"id":"AN{n:02}","note_id":"{id}","kind":"{kind}","by":"{by}","model":"mock","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":0,"end":{len}}},"title":"t","body":"b","severity":"low","state":"open","replies":[],"at":{n},"updated_at":{n}}}}}"#,
+                len = exact.chars().count()
+            )
+        };
+        let log = format!(
+            "{}\n{}\n",
+            event(1, "comment", "user", shared),
+            event(2, "contradiction", "ai", unique)
+        );
+        std::fs::write(dir.join(format!(".delu/annotations/{id}.jsonl")), log).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[
+                    ("Cars.md".into(), cars.clone()),
+                    ("Other.md".into(), other.into()),
+                ],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.sync_note("Cars.md", &cars).unwrap();
+        b.sync_note("Other.md", other).unwrap();
+        for round in 1..=2 {
+            b.repair_now().unwrap();
+            b.sync_note("Cars.md", &cars).unwrap();
+            let anns = b.annotations("Cars.md");
+            assert_eq!(anns.len(), 2, "round {round}: both cards stay: {anns:?}");
+            assert!(
+                anns.iter().any(|a| a.anchor.exact == unique),
+                "round {round}: the unique card is not moved away"
+            );
+            assert!(
+                anns.iter().any(|a| a.anchor.exact == shared),
+                "round {round}: the shared card stays"
+            );
+        }
+        // No mv- log was minted for this note.
+        assert!(
+            !std::fs::read_dir(dir.join(".delu/annotations"))
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("mv-")),
+            "no card was moved into a minted log"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -6105,7 +6457,9 @@ mod tests {
     #[test]
     fn quotes_find_their_text_again_when_no_history_remains() {
         let paras = [
-            "Alpha alpha alpha one.",
+            // One quote of 40+ characters: a note re-adopted after its text
+            // went away needs one long unique quote among the open cards.
+            "Alpha alpha alpha one, a sentence long enough to prove the note.",
             "Bravo bravo bravo two.",
             "Charlie charlie three.",
             "Delta delta delta four.",
