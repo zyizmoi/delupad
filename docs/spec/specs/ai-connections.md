@@ -138,19 +138,19 @@ need; "1 disagrees" and "1 pulls against" fail there.)
 | Supporting passages | Agrees, everywhere (card, menu, Graph line, legend, table) | This note agrees with it, It agrees with this note, Agrees with this note, Backs up (the arrow keeps the `supports:` direction) |
 | Developing a note | Expands on | (kept; no plainer word exists) |
 | A relation Delu found | "Found by Delu", at the foot of the open menu, nowhere else | Proposed, Suggested, Confirm, "not yet confirmed", "counts only if you confirm it" |
-| Same subject, found on the device | Similar topic (card line, group heading, Graph legend and table); Find notes on a similar topic (Settings row); Similar topics (status and other sentences) | Similar, Similar notes, Similar passages, Similar while you write, Find notes about the same thing, earlier-note search, search model, by meaning; Near this paragraph as a feature name (group heading may stay) |
+| Same subject, found on the device | Similar topic (card line, group heading, Graph legend and table); Find similar notes (Settings row, last line); similar notes (every other sentence) | Find notes on a similar topic, Similar, Similar passages, Similar while you write, Find notes about the same thing, earlier-note search, search model, by meaning; Near this paragraph as a feature name (group heading may stay) |
 | Asked twice | Same question, only as the "?" line's legend word | (kept) |
 | A link the person made | Linked (card, Graph line, legend, table); Just linked in the menu; Links where it is counted (filter, group) | You link to it, It links here, Linked here, Just a link; Similar topic on a linked note |
 | Where a card comes from | One line at the foot of its open menu: Linked in this note / Linked in <title> / Found on this device, no AI / Found by Delu / Marked in <title> (§5.5) | From your link, a sign on the card, "found by meaning 0.62" |
-| Agree/disagree pair work | Point out notes that agree or disagree (row) | Suggest how notes relate, relation checks, pairs compared |
+| Agree/disagree pair work | Spot where notes agree or disagree (row) | Point out notes that agree or disagree, Suggest how notes relate, relation checks, pairs compared |
 | Device work sign | This device | On this device · no network as a group banner over contradictory copy |
 | Provider work sign | Your AI | To api.openai.com per row (host named once, on the Your AI line) |
 | Skipped folders | Folders Delu skips | Folders left out |
 | When work runs | When (After each paragraph / Every 5 minutes / Only when I ask) | cadence in user copy |
 
 Rule that fixes the first draft's contradiction: a sign never sits over
-text that sends. The row for similar topics says only device facts
-("Found on this device"); the one downstream fact, that matched
+text that sends. The row for similar notes says only device facts
+("Runs on this device, without AI."); the one downstream fact, that matched
 passages can ride along on a read, lives once in More's privacy block
 and on the Tension kind's sub-line there, where the send belongs.
 
@@ -188,7 +188,7 @@ note, which the person asked for, but it is not a relation: no card, no
 count, no line.
 
 Decided
-15 Dec: the "Point out notes that agree or disagree" row covers both
+15 Dec: the "Spot where notes agree or disagree" row covers both
 paths. Row off means neither margin tensions nor pair checks happen.
 Both paths are on after the one yes (§6, 16 Dec). Migration is §7.
 
@@ -215,31 +215,36 @@ changing it. A keeps every combination a person has set (§7).
    sign (Your AI / This device):
    - *Ask questions about my writing* (Your AI): "Delu underlines and
      asks about the paragraph you just wrote. It never writes."
-   - *Point out notes that agree or disagree* (Your AI): "When two of
-     your notes say opposite things, Delu puts them side by side. When
-     one agrees with the other, it says so." Covers tensions found
+   - *Find similar notes* (This device): "Runs on this device, without AI." With the
+     files missing: "Runs on this device, without AI. One 30 MB download."
+     While it runs: "Downloading 12 of 30 MB". While it waits: "Downloads 30 MB
+     when you're on Wi-Fi." The bar or Download now stands in its picture
+     (§6.1). Same question belongs to it; the two separate switches move to
+     More as single features.
+   - *Spot where notes agree or disagree* (Your AI): on or off, "Delu compares
+     similar notes, using your AI." No AI: "Needs an AI." with a Set up button
+     in the place of the switch; it goes to Your AI at the top of the page.
+     Similar notes off: "Needs Find similar notes."; the switch keeps its
+     position, and the row it needs is the one above.
+     Covers tensions found
      while reading and pair checks (§3). Off means neither. On
      by default, like every row (§6). The two halves are single
      features in More: the compare switch and the Tension kind.
-     Until the download is there its sentence is "Starts when the
-     download is done." and only margin tensions by keywords run (§3).
-     With the row below off it is "Needs notes on a similar topic." with
-     Turn on beside it, which switches that row on.
+     Until the download is there only margin tensions by keywords run (§3).
      This switch is the only way to turn it off again. Then what Delu
-     found leaves the list, the counts and the Graph; the person's own
-     marks stay; the answer of a call already sent is dropped. The finds
+     found leaves the list, the counts and the Graph; what the person
+     picked stays; the answer of a call already sent is dropped. The finds
      stay in `.delu/`: switched on again they are back at once, without a
      new call, except where a passage changed meanwhile. In More, the
      compare switch does this for pair checks, the Tension kind for
      tensions found while reading. Disconnecting the AI is not switching
      off: finds stay. The line in the list then offers
      Turn on (§5.2).
-   - *Find notes on a similar topic* (This device): "Notes about the
-     same subject, and questions you asked twice. Found on this device,
-     no AI." The download runs in its picture (§6.1). Off: "Off. The list
-     shows links and your own marks." Similar topic and Same question are
-     one thing to a person; their separate switches move to More as
-     single features.
+
+   One runs on the device and the other uses the AI: the texts say that and no
+   more. Find similar notes comes first, because the other builds on it. The
+   switch shows on or off, so no text says "Off.". Ask questions keeps its
+   sentence when it is off, and with no AI it says "Needs an AI." with Set up too.
 
    All three are on once an AI is connected and the person has said yes
    (§6). With no AI, the two AI rows are held, not off.
@@ -292,8 +297,8 @@ changes with it.
 ### 4.3 States as pages
 
 All frames show the whole page (all three rows, When, limit, folders):
-`s-none` (provider list open, AI rows and When held with "Connect
-your AI above", limit held, similar topics live), `s-nodl` (download on
+`s-none` (provider list open, AI rows and When held with "Needs an AI."
+and Set up, limit held, similar notes live), `s-nodl` (download on
 its way: bar and "12 of 30 MB" in the similar-topic picture, agree row on and
 waiting), `s-wifi` (the same row on mobile data: Download now), `s-stopped` (notice,
 full bar, When held), `s-off` (all rows off). Dark labelled dark.
@@ -359,17 +364,18 @@ is the other note: `confirm.rs::confirm_relation`. That changes.)
 | Nothing | Nothing is written |
 
 - **The message**: "Marked as agreeing" or "Marked as disagreeing", with
-  Undo, 8 s, also ⌘Z. Taking a mark back says "Mark removed". No key
+  Undo, 8 s, also ⌘Z. Taking a pick back says what it is now: "Marked as just a similar
+  topic" or "Marked as just linked". No key
   name and no word about properties, here or in any other message.
 - **A mark written in the other note** shows the same word. The menu ticks
-  it, its three choices are disabled, the foot says "Marked in <title>. The
-  mark can only be changed in that note." and a last row, **Open that
+  it, its three choices are disabled, the foot says "Marked in <title>.
+  You can only change it in that note." and a last row, **Open that
   note**, goes there. Without this a pick would seem to do nothing: the
   other note's mark would still stand.
 - **Marks in both notes.** The same word: the menu works for the mark in
   this note, and the foot says "Also marked in <title>." Taken back, the
   card keeps the word, now as the other note's mark, and the message says
-  "Mark removed in this note". Two different words: the card says
+  "Removed from this note". Two different words: the card says
   Disagrees (tension first, §3), the tick stands on this note's word, and
   the foot says "Marked as agreeing in this note, as disagreeing in
   <title>."
@@ -444,20 +450,20 @@ the pair back unless one of the two passages changes, as with today's Not relate
 The line follows two plain facts and nothing else. There is never more
 than one.
 
-| | Similar topics on | Similar topics off, or never fetched |
+| | Similar notes on | Similar notes off, or never fetched |
 |---|---|---|
-| **No AI** | Delu can spot where notes agree or disagree, with your own API key or a local model. **Set up** × | Find notes on a similar topic, right on this device. No AI needed, 30 MB once. **Turn on** × |
-| **AI on** | none: the list ends with its last card, with no line and no empty space | Find notes on a similar topic, and where they agree or disagree. 30 MB once. **Turn on** × |
+| **No AI** | Delu can spot where notes agree or disagree. Needs your own API key or a local model. **Set up** × | Find similar notes on this device, without AI. One 30 MB download. **Turn on** × |
+| **AI on** | none: the list ends with its last card, with no line and no empty space | Find similar notes and where they agree or disagree. One 30 MB download. **Turn on** × |
 | **AI switched off** | Delu can spot where notes agree or disagree. **Turn on** × | as AI on; the press switches both on, as the line says |
 
-- **Similar topics come first**, because agreeing and disagreeing is found
+- **Similar notes come first**, because agreeing and disagreeing is found
   among them. They are free and need no AI, so nobody has to connect one to
   learn about them.
-- **"30 MB once" only while the files are not on the device.** Switched off
-  with the files there: the line ends before it ("No AI needed." and
-  "... agree or disagree."), and the press works at once.
+- **"One 30 MB download." only while the files are not on the device.**
+  Switched off with the files there, that sentence goes, and the press works
+  at once.
 - In a build before 0.3.0, and on a device that cannot run a local model
-  (phones), the Set up line ends at "with your own API key." The rest of the
+  (phones), the Set up line says "Needs your own API key." The rest of the
   table is the same on phones.
 - **An empty list** ("Nothing here yet.") has the same line under it, in each
   of the six cases.
@@ -469,7 +475,7 @@ than one.
   default if a provider is set up"* and *"if switched off and ai connected
   then yes there should be the panel to prompt to switch on"*. How it got off
   makes no difference: switched off, Not now, or an old file that says off.
-- *Similar topics off*: their row is off, or the files are missing and
+- *Similar notes off*: their row is off, or the files are missing and
   nobody has started the download. With no AI these two are the same to a
   person, so they get one offer. With an AI and the yes given, the download
   starts by itself (§6.1), so there off means switched off. A download that
@@ -481,16 +487,19 @@ The line is there from the start; nothing has to be marked first. It scrolls
 with the list, so it never covers a card. A download that waits for Wi-Fi by
 itself is no case of this table and has its own line (§6.1).
 
+In short: the switch or line about similar notes says "without AI", the one
+about agreeing and disagreeing says "your AI".
+
 **Turn on works right there**, without a trip to Settings, and does what its
 line says:
 
-- *No AI*: switches similar topics on. No sheet, because nothing is sent to
+- *No AI*: switches similar notes on. No sheet, because nothing is sent to
   anyone: one file comes to the device. The line folds away, the foot says
   Downloading 12 of 30 MB, then the cards and the dotted Graph lines fade in
   where they belong (240 ms; reduced motion: at once).
-- *Similar topics on, AI switched off*: switches on the agree row and its
+- *Similar notes on, AI switched off*: switches on the agree row and its
   compare switch.
-- *Similar topics off, with an AI*: switches on similar topics, and the agree
+- *Similar notes off, with an AI*: switches on similar notes, and the agree
   row with its compare switch if they are off.
 - If the one yes (§6) was never given, the sheet comes first whenever an AI
   is connected. Not now there changes nothing.
@@ -499,7 +508,7 @@ line says:
 - A Tension kind the person switched off in More stays off. Switching off
   again is done in Settings (§4.1); then the line that fits is there.
 
-**The next offer waits.** After similar topics were switched on with no AI,
+**The next offer waits.** After similar notes were switched on with no AI,
 Set up does not follow in the same sitting. First the person sees what they
 got. The line comes when a note is opened after a list was shown with the
 files there, also if that list had no similar topic to show. Opening
@@ -507,8 +516,8 @@ the same note again counts, and so does coming back from Settings. It is kept
 in memory only; a restart is a new sitting. While the download runs there is
 no line either, because there is nothing to press.
 
-**Never called a local model.** The 30 MB are "notes on a similar topic",
-"this device" and "30 MB", on every surface. "Local model" and "this
+**Never called a local model.** The 30 MB are "similar notes",
+"this device" and "30 MB download", on every surface. "Local model" and "this
 computer" are for the model a person runs themselves (Ollama, LM Studio),
 which is an AI like any other in the list. The words to change are in §5.5.
 
@@ -560,7 +569,7 @@ replace a page with eight controls, and Delu's first work is on that note.
    path, no second list. Sign in, Add key or Choose opens in its row.
    Not now closes the sheet; nothing is stored and the line stays.
 2. **The one yes** (§6). Then the line is gone and Delu starts, as in §5.2.
-   Not now here leaves the AI connected and switched off; similar topics stay as
+   Not now here leaves the AI connected and switched off; similar notes stay as
    they were, and the line says Turn on.
 
 The sheet holds only the first connection. Model choice, More providers
@@ -627,7 +636,7 @@ and the open menu says who knows it.
 | The device found the same subject | Similar topic | thin, dashed (2 3) | Found on this device, no AI |
 | Delu found a relation | Agrees, Disagrees, Expands on, Same question | the relation's line | Found by Delu, and the two passages |
 | The person marked it in this note | Agrees, Disagrees | the relation's line | none: the tick is their own word |
-| The person marked it in the other note | Agrees, Disagrees | the relation's line, the arrow starting there | Marked in <title>. The mark can only be changed in that note. |
+| The person marked it in the other note | Agrees, Disagrees | the relation's line, the arrow starting there | Marked in <title>. You can only change it in that note. |
 
 **A link wins over what the device finds.** A note the person links to is
 always "Linked", also when the device finds its topic similar or
@@ -646,7 +655,7 @@ ink-2 at weight 600 so that it reads as a name; a long title wraps.
 - A mark or a find on a linked note takes its place on the card, as on
   every card. Taken back, the card is "Linked" again.
 - Filters: Links counts every linked note, also a marked one. Related is
-  as before, similar topics and agreements.
+  as before, similar notes and agreements.
 - The sentence is read from the open notes and the link index, when the
   menu opens. Nothing is stored and nothing is sent.
 - "No AI" is meant literally: the 30 MB file is a fixed table of word
@@ -662,17 +671,17 @@ link, one the person wrote stays before it.
 
 **Without the download, or with the row off**, the list holds:
 
-| | Links | The person's marks | Similar topic | What Delu finds |
+| | Links | What the person picked | Similar topic | What Delu finds |
 |---|---|---|---|---|
 | No AI | yes | yes | no; the line offers them, no AI needed (§5.2) | no |
 | AI on, download not there yet | yes | yes | no | only tensions found while reading, from notes that share words (§3); earlier finds stay |
-| AI on, similar topics switched off | yes | yes | no | the same; finds of pair checks go until it is on again; the line offers Turn on for both (§5.2) |
-| AI switched off, similar topics off | yes | yes | no | no; one line, and Turn on switches both on (§5.2) |
+| AI on, similar notes switched off | yes | yes | no | the same; finds of pair checks go until it is on again; the line offers Turn on for both (§5.2) |
+| AI switched off, similar notes off | yes | yes | no | no; one line, and Turn on switches both on (§5.2) |
 
 Nothing stands in for the missing cards: no word comparison, no
-placeholder. With no link and no mark the list says "Nothing here yet."
+placeholder. With no link and nothing picked the list says "Nothing here yet."
 Marking works in every state. The page shows these states with its two rows,
-Delu AI and Similar topics.
+Delu AI and Similar notes.
 
 **The browser.** It has the same model and does not compare words for this
 list. On the person's press it downloads the same 30 MB files into the
@@ -704,7 +713,10 @@ and `ui/mod.rs` :87 (heading becomes Near this paragraph), "You link to it
 here" and "Linked here" `panel.rs` :1587 (both become Linked), "found by meaning 0.62"
 `graph_view.rs` :1786, the notices :2757 to :2761, "Similar passages are off"
 `embed.rs` :42, the rows of `page.rs` :196 to :479 (§4) and the switch in
-`getting_started.rs` :3472. DESIGN.md's word table (:97), the section label "Linked here"
+`getting_started.rs` :3472. The switch in Getting started takes the title and
+the texts of *Find similar notes* (§4.1). No surface says "mark" or "marks" for
+what a person did: "what you picked". The message "Marked as …" stays.
+DESIGN.md's word table (:97), the section label "Linked here"
 (:217), the line table (:786) and the compass (:828, "Backs up") change in
 the same commit.
 
@@ -716,13 +728,13 @@ app may not call the download a model too. The mock-ups have no such mix-up
 
 | Place | Today | After |
 |---|---|---|
-| `getting_started.rs` :3885 to :3891 | Checking / Loading the model on this device… | Getting ready… |
-| `delu_sync/ui.rs` :677 to :713, `delu_sync/stub.rs` :571 to :591 | Downloads a 30 MB model from huggingface.co once; Checking / Loading the model | 30 MB, once; Getting ready… (the row moves to §4) |
-| `delu_sync/embed.rs` :42, :51 | the model didn't load; Could not download the search model | Similar topics are not ready. / The download did not finish. · Try again |
+| `getting_started.rs` :3885 to :3891 | Checking / Loading the model on this device… | Downloading 12 of 30 MB, and then "Runs on this device, without AI." |
+| `delu_sync/ui.rs` :677 to :713, `delu_sync/stub.rs` :571 to :591 | Downloads a 30 MB model from huggingface.co once; Checking / Loading the model | the four texts of the row in §4.1 |
+| `delu_sync/embed.rs` :42, :51 | the model didn't load; Could not download the search model | Similar notes are not ready. / The download did not finish. · Try again |
 | `delu_graph/page.rs` :212 to :221 | Checking / Loading the model; The search model is not downloaded yet | gone with the page (§4) |
 | `delu_graph/ui/panel.rs` :3185, :4033 | search model not downloaded; This browser build does not download the search model | the line of §5.2; the second is untrue since the browser has it |
-| `delu_graph/ui/panel.rs` :4095 to :4191 | A 30 MB model downloads once; Downloading / Checking / Loading the search model; The search model isn't downloaded yet | the line of §5.2 and the foot: Downloading 12 of 30 MB, Getting ready |
-| `trash.rs` :1395 | the downloaded search model | the 30 MB download for similar topics |
+| `delu_graph/ui/panel.rs` :4095 to :4191 | A 30 MB model downloads once; Downloading / Checking / Loading the search model; The search model isn't downloaded yet | the line of §5.2 and the foot: Downloading 12 of 30 MB |
+| `trash.rs` :1395 | the downloaded search model | the 30 MB download for similar notes |
 
 Where the download comes from (huggingface.co) is said once, in More › What
 leaves this device. The app's name for the person's own model, "On this
@@ -735,9 +747,9 @@ default if a provider is set up"*. This replaces the two scopes of 15 Dec.
 
 **The rule.** An AI is connected **and** the person has said yes once: then
 everything Delu does with AI is on. Questions, all five kinds, notes that
-agree or disagree, and notes on a similar topic. Before the yes nothing
+agree or disagree, and similar notes. Before the yes nothing
 leaves the device: no paragraph, no passage, and no download starts by itself.
-Similar topics need no AI and so no yes: their own press fetches the 30 MB and
+Similar notes need no AI and so no yes: their own press fetches the 30 MB and
 sends nothing (§5.2). Constitution 6.3 ("Nothing
 leaves the device unless the user turns it on") and 6.5 ("The user knows
 what an AI call sends") stay whole; the yes is the turning on. The key
@@ -749,7 +761,7 @@ check sends the key and no note text, as today.
 > **What you are writing.** The paragraphs Delu asks about, with the note's title.
 > **Passages from your other notes.** A few short ones at a time, to see which agree and which disagree.
 > Skips your Journal folder unless you press Check me there. Delu stops by itself at $1.00 a day.
-> Downloads 30 MB once, to find notes on a similar topic, on this device.
+> Downloads 30 MB once to find similar notes on this device.
 > You can switch off any part in Settings.
 > [Turn on Delu] [Not now]
 
@@ -757,9 +769,9 @@ check sends the key and no note text, as today.
   Work ..."; from three on, "Skips 4 folders ..."; none, no line). The
   amount is the set limit. A plan sign-in says "Counts toward your plan."
 - The download line is left out when the files are there, and when similar
-  topics were switched off by the person: then they stay off. On mobile data:
-  "Downloads 30 MB once, when you are on Wi-Fi, to find ...", but not after
-  Turn on in a line that named the size: that press fetches at once.
+  topics were switched off by the person: then they stay off. It is the
+  same sentence on mobile data; the row and the foot say that it waits for
+  Wi-Fi. After Turn on in a line that named the size it does not wait.
 - Exact sizes stay in More › What leaves this device: up to five passages
   of 800 characters with a read, pairs of 600 characters, five pairs a
   call. Voice sends keep their own line on the sheet when they are on.
@@ -775,7 +787,7 @@ that is picked names the new provider. One exception: a yes given for a
 local model said "nothing is sent", so it does not cover a provider on the
 internet. The first such provider opens the sheet.
 
-**Not now** keeps everything off that needs the AI; similar topics stay as
+**Not now** keeps everything off that needs the AI; similar notes stay as
 they were. The sheet does not open by itself
 again. Check me, Turn on in the list or a row's switch open it.
 
@@ -792,7 +804,7 @@ pair checks keep their own 6 an hour (§8).
 
 ### 6.1 The 30 MB download
 
-Agreeing and disagreeing notes are found among notes on a similar topic,
+Agreeing and disagreeing notes are found among similar notes,
 and finding those needs one download of about 30 MB. It is part of the same yes, with
 its size on the sheet. It is never a second question. Without an AI, or after
 it was switched off, it starts with a press that names the size: the last line
@@ -804,18 +816,18 @@ the row fetches at once, on every connection.
 | Connection | After the yes | Status at the foot | Last line of the list |
 |---|---|---|---|
 | Wi-Fi or cable | Starts at once, in the background | Downloading 12 of 30 MB | none |
-| Mobile data, or marked as limited by the system | Waits for Wi-Fi, starts by itself then | Waiting for Wi-Fi | Finding similar topics needs a 30 MB download. · Download now |
+| Mobile data, or marked as limited by the system | Waits for Wi-Fi, starts by itself then | Waiting for Wi-Fi | Finding similar notes needs a 30 MB download. · Download now |
 | The system cannot tell (some browsers) | On a phone as mobile data, else as Wi-Fi | as above | as above |
 | Offline or broken off | Goes on by itself when there is a connection | Waiting for a connection | none |
 
 - **Until it is there**: questions work. Contradictions with earlier notes
   are still found while reading, by keywords (§3). The list shows links
-  and the person's marks (§5.5). Similar topics and comparing wait; they
+  and the person's marks (§5.5). Similar notes and comparing wait; they
   start by themselves, and the status then goes on as in §5.2. Only
   mobile data leaves something to decide, so only there does the download
   have a line after the last card. It comes only while both facts of §5.2 are
   on, where that table has no line, so there are never two.
-- The row for similar topics in Settings shows the same states in its
+- The row for similar notes in Settings shows the same states in its
   picture (`s-nodl`, `s-wifi`).
 - Limited connections: Android `ConnectivityManager.isActiveNetworkMetered`,
   macOS `NWPath.isExpensive` or `isConstrained`, Windows connection cost,
@@ -864,7 +876,7 @@ table is §10.2; the rules that decide it:
   person's; Not related ones stay away. An older Delupad on another
   device still shows the same events as proposed, with Confirm; both
   write the same key, so nothing is lost either way.
-- Row for similar topics on iff `meaning_search && (similar || same_question)`;
+- Row for similar notes on iff `meaning_search && (similar || same_question)`;
   individual values preserved in More. Row off writes `meaning_search=false`.
   The default is on in new saves although nothing was fetched, so the row alone
   cannot say what the person sees. New `similar_started`: set by a press on
@@ -953,7 +965,7 @@ pictures checked against §4/§5 frames.
    writes the same pref as the Settings row.
 3. **One yes, download, folder skip.** §6 sheet and the on-by-default
    rule; §6.1 download inside the yes with the limited-connection check;
-   §4.2 skip semantics in retrieval, reads, similar topics and pair candidates;
+   §4.2 skip semantics in retrieval, reads, similar notes and pair candidates;
    Journal one-time notice. Needs slice 2. `docs/architecture/network.md`
    (what turns the download and pair checks on) changes in the same commit.
    Tests: no note text and no download before the yes, for every path; after
@@ -1040,11 +1052,11 @@ pictures checked against §4/§5 frames.
    - "Similar" alone, "by meaning" and "shared words" are on no surface.
    The line (§5.2), one test per case of its table, each with cards, with an
    empty list, on a phone and after a restart:
-   - No AI, similar topics off and never fetched: the same line, with the size
-     only while the files are missing; No AI, similar topics on: Set up;
-   - AI on and similar topics on: no line and no space (the mobile-data line
-     of §6.1 apart); AI on or off with similar topics off: the line that names
-     both; AI off with similar topics on: Turn on;
+   - No AI, similar notes off and never fetched: the same line, with the size
+     only while the files are missing; No AI, similar notes on: Set up;
+   - AI on and similar notes on: no line and no space (the mobile-data line
+     of §6.1 apart); AI on or off with similar notes off: the line that names
+     both; AI off with similar notes on: Turn on;
    - AI off gives the same line for each way to get there: the agree row, the
      compare switch, Not now on the consent sheet, an old file with
      `ai_relations` false and the yes given;
@@ -1076,11 +1088,11 @@ pictures checked against §4/§5 frames.
 | At most notes per read (Delu AI › More) | removed, fixed 3 | dropped |
 | On battery switch (Delu AI › More) | More | unchanged (`battery_on_ask`) |
 | Never mid-sentence row (Delu AI › More) | More, one fact line | n/a (rule) |
-| Earlier-note search row (Delu AI › More) | merged into **Find notes on a similar topic** row | unchanged (`meaning_search`, §7 rule) |
+| Earlier-note search row (Delu AI › More) | merged into **Find similar notes** row | unchanged (`meaning_search`, §7 rule) |
 | Privacy block, What leaves, Forget consent (Delu AI) | More; sheet copy per §6 | unchanged (§7) |
 | Consent sheet yes/no (first send) | one sheet, one yes (§6) | unchanged (`consent_once`, `consent_declined`); new `consent_local_only` |
 | State line Ready… (Graph page) | deleted; Graph strip in-app keeps counts | derived |
-| Find notes about the same thing master + Download (Graph page) | **Find notes on a similar topic** row; download by the one yes (§6.1) or its row | unchanged (§7 rule) |
+| Find notes about the same thing master + Download (Graph page) | **Find similar notes** row; download by the one yes (§6.1) or its row | unchanged (§7 rule) |
 | Similar switch (Graph page) | More single feature | unchanged (`similar`) |
 | Same question switch (Graph page) | More single feature | unchanged (`same_question`) |
 | How many similar per note (Graph page) | removed, fixed 5 | dropped |
@@ -1100,7 +1112,7 @@ pictures checked against §4/§5 frames.
 | (new) Questions row | — | `questions_enabled`, migration true |
 | (new) Agree row master | — | `tensions_row`, migration = Tension kind on |
 | (new) Last line of the list | Connections list (§5.2) | `agree_hint`: the pair of facts × was pressed in; missing = line shown; cleared when the pair changes |
-| (new) Similar topics started | — | `similar_started` (§7) |
+| (new) Similar notes started | — | `similar_started` (§7) |
 | (new) Journal notice | in-app one-time line | `skip_notice_seen` |
 
 Old builds ignore the new fields; new builds default them as tabled.
@@ -1173,7 +1185,7 @@ error, success: n/a; work and failures stand in the footer.
 
 **Last line of the list (§5.2).** Default: hairline above, ink-2 text, one
 outlined button, ×. Hover, focus, active: as every
-button. Wraps, never cut; "30 MB once" stays together. Under "Nothing here
+button. Wraps, never cut; "30 MB" stays together. Under "Nothing here
 yet." it is the same. Pressed: it folds away in 160 ms and leaves no
 space. Disabled, loading, error, success: n/a; those show in the footer
 and on the card.
@@ -1228,15 +1240,21 @@ Approved by the owner, 16 Dec 2026:
   right here" (§5.2).
 - **Two facts, one line, one kind of off** (§5.2): "there should also be
   options for if the user didnt enable the local model". Meant is the 30 MB
-  that find similar topics on the device. The line follows the AI (none, on,
-  off) and similar topics (on, off); similar topics come first. How something
+  that find similar notes on the device. The line follows the AI (none, on,
+  off) and similar notes (on, off); similar notes come first. How something
   got off makes no difference ("whats the diff between 'comparing off' and
   'off in settings'?" None). × lasts as long as the pair of facts. Replaces
-  the three states of earlier that day, and "similar topics off counts as AI
+  the three states of earlier that day, and "similar notes off counts as AI
   switched off".
-- **One offer at a sitting** (§5.2): after similar topics are switched on
+- **One offer at a sitting** (§5.2): after similar notes are switched on
   without an AI, Set up waits until a note is opened again.
 - **The 30 MB are never called a model** (§5.2, §5.5).
+- **Short texts for the two switches** (§4.1, §5.2): "Off. The list shows
+  links and your own marks. 30 MB, once.' this is bad. also make clear the
+  distinction between the 2 options without overexplaining". Find similar
+  notes runs on the device, Spot where notes agree or disagree uses the AI.
+  Replaces "Find notes on a similar topic" and "Point out notes that agree or
+  disagree"; a card still says Similar topic.
 - **The line is there only when there is something to do** (§5.2): not while
   Delu works, not for what it found. Results show on the card, in the
   count and in the Graph; switching off lives only in Settings (§4.1).
