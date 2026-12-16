@@ -4461,7 +4461,9 @@ impl Store {
         expected: Option<&[u8]>,
     ) -> Result<()> {
         if self.batch.lock.is_none() {
-            return write_atomic_checked(path, bytes, expected);
+            write_atomic_checked(path, bytes, expected)?;
+            self.record_written(path);
+            return Ok(());
         }
         write_atomic_then(path, bytes, false)?;
         self.record_written(path);
