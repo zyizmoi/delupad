@@ -457,9 +457,12 @@ impl TextField {
         )
     }
 
-    fn backspace(&mut self, _: &Backspace, _: &mut Window, cx: &mut Context<Self>) {
+    fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         if self.text.is_empty() {
-            cx.emit(TextFieldEvent::BackspaceEmpty);
+            // Held, it empties the field and stops there: only a new press goes on.
+            if !crate::app::press_repeating(cx, window) {
+                cx.emit(TextFieldEvent::BackspaceEmpty);
+            }
             return;
         }
         if self.sel.is_empty() {

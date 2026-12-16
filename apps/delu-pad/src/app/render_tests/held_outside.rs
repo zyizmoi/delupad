@@ -9,7 +9,7 @@ const SIZE: (f32, f32) = (1440., 900.);
 
 /// The parking essay (the margin has cards to reply to) with one of each place a key could
 /// write: a paragraph, a list item, a code block and a table cell.
-fn note() -> String {
+pub(super) fn note() -> String {
     format!(
         "{}\nfirst plain paragraph here\n\n- one\n    - second item\n- three\n\n```\n    first code line\nsecond code line\n```\n\n| left | right |\n| --- | --- |\n| north cell | south |\n| east | west |\n",
         include_str!(
@@ -19,7 +19,7 @@ fn note() -> String {
 }
 
 /// Where the keys land in the note, by the text of the block the caret is in.
-const ENDINGS: [(&str, &str); 4] = [
+pub(super) const ENDINGS: [(&str, &str); 4] = [
     ("paragraph", "first plain paragraph here"),
     ("list item", "second item"),
     ("code block", "    first code line\nsecond code line"),
@@ -44,7 +44,7 @@ const KEYS: [&str; 12] = [
 
 /// One frame, enough for the focus and the dispatch tree to be current. [`draw`] settles every
 /// animation, which these hundreds of presses would pay for thousands of times.
-fn frame(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+pub(super) fn frame(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     ws.update(cx, |_, cx| cx.notify());
     cx.run_until_parked();
     cx.update(|window, cx| window.draw(cx).clear(cx));
@@ -53,7 +53,7 @@ fn frame(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
 
 /// One key event as a platform delivers it: the text goes to the note only when nothing took
 /// the key.
-fn down(
+pub(super) fn down(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
     keystroke: &gpui::Keystroke,
@@ -83,7 +83,7 @@ fn down(
     frame(ws, cx);
 }
 
-fn up(ws: &Entity<Workspace>, cx: &mut VisualTestContext, keystroke: &gpui::Keystroke) {
+pub(super) fn up(ws: &Entity<Workspace>, cx: &mut VisualTestContext, keystroke: &gpui::Keystroke) {
     let event = gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
         keystroke: keystroke.clone(),
     });
@@ -94,7 +94,7 @@ fn up(ws: &Entity<Workspace>, cx: &mut VisualTestContext, keystroke: &gpui::Keys
     frame(ws, cx);
 }
 
-fn stroke(source: &'static str) -> gpui::Keystroke {
+pub(super) fn stroke(source: &'static str) -> gpui::Keystroke {
     gpui::Keystroke::parse(source)
         .expect("a keystroke")
         .with_simulated_ime()
@@ -102,7 +102,7 @@ fn stroke(source: &'static str) -> gpui::Keystroke {
 
 /// The note's caret on the second and third letters of the block reading `text`, and the keys
 /// with it.
-fn into_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
+pub(super) fn into_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
     ws.update_in(cx, |w, window, cx| {
         let ed = w.editor.clone().expect("the note is open");
         window.focus(&ed.read(cx).focus.clone(), cx);
@@ -141,7 +141,7 @@ fn into_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext, text: &str) {
 }
 
 /// The note's selection, both ends.
-fn focused(cx: &mut VisualTestContext) -> Option<gpui::FocusHandle> {
+pub(super) fn focused(cx: &mut VisualTestContext) -> Option<gpui::FocusHandle> {
     cx.update(|window, cx| window.focused(cx))
 }
 
@@ -153,7 +153,7 @@ fn caret(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (Pos, Pos) {
 }
 
 /// The note's file after a save.
-fn file(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<u8> {
+pub(super) fn file(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<u8> {
     ws.update_in(cx, |w, window, cx| {
         let ed = w.editor.clone().expect("the note is open");
         window.focus(&ed.read(cx).focus.clone(), cx);
@@ -167,13 +167,13 @@ fn file(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<u8> {
 }
 
 /// The note with a few edits to undo, and a text on the clipboard.
-struct Fixture {
-    note: String,
+pub(super) struct Fixture {
+    pub(super) note: String,
     core: crate::editor::core::Core,
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
 }
 
-fn fixture(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Fixture {
+pub(super) fn fixture(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Fixture {
     for (_, text) in ENDINGS {
         into_note(ws, cx, text);
     }
@@ -228,7 +228,7 @@ fn unchanged(
 
 /// A place outside the note where a press can begin.
 #[derive(Clone, Copy)]
-enum Place {
+pub(super) enum Place {
     TopBarButton,
     SidebarButton,
     SidebarRow,
@@ -253,7 +253,7 @@ impl std::fmt::Display for Place {
 }
 
 /// Closes whatever a press left open and shows the fixture's note again.
-fn back_to_the_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext, note: &str) {
+pub(super) fn back_to_the_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext, note: &str) {
     ws.update_in(cx, |w, window, cx| {
         w.sidebar_open = true;
         if w.current.as_deref() != Some(note) {
@@ -274,7 +274,7 @@ fn back_to_the_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext, note: &s
     frame(ws, cx);
 }
 
-fn card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+pub(super) fn card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     for _ in 0..80 {
         cx.run_until_parked();
@@ -462,7 +462,7 @@ fn held_in_a_field_never_writes_in_the_note(cx: &mut TestAppContext) {
 }
 
 /// [`go_to`], with the note's caret left in the ending's block.
-fn go_to_from(
+pub(super) fn go_to_from(
     place: Place,
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,

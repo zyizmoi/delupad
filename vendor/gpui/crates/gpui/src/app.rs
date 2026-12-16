@@ -54,7 +54,7 @@ use crate::{
     AnyWindowHandle, AppContext, AppLifecyclePhase, Arena, ArenaBox, Asset, AssetSource,
     BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, CursorStyle, DispatchPhase,
     DisplayChanges, DisplayEvent, DisplayId, EventEmitter, ExternalDragPayload, FocusHandle,
-    FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, Keymap, Keystroke, LayoutId,
+    FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, KeyUpEvent, Keymap, Keystroke, LayoutId,
     Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformDisplay,
     PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority, PromptBuilder,
     PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
@@ -464,6 +464,9 @@ type Listener = Box<dyn FnMut(&dyn Any, &mut App) -> bool + 'static>;
 type MissingGlyphCallback = Box<dyn FnMut(&[MissingGlyph], &mut App) + 'static>;
 pub(crate) type KeystrokeObserver =
     Box<dyn FnMut(&KeystrokeEvent, &mut Window, &mut App) -> bool + 'static>;
+// delu: see `App::observe_key_releases`.
+pub(crate) type KeyReleaseObserver =
+    Box<dyn FnMut(&KeyUpEvent, &mut Window, &mut App) -> bool + 'static>;
 type QuitHandler = Box<dyn FnOnce(&mut App) -> LocalBoxFuture<'static, ()> + 'static>;
 type WindowClosedHandler = Box<dyn FnMut(&mut App, WindowId)>;
 type ReleaseListener = Box<dyn FnOnce(&mut dyn Any, &mut App) + 'static>;
@@ -993,6 +996,7 @@ pub struct App {
     pub(crate) event_listeners: SubscriberSet<EntityId, (TypeId, Listener)>,
     pub(crate) keystroke_observers: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
+    pub(crate) key_release_observers: SingleSubscriberSet<KeyReleaseObserver>,
     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
     pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
@@ -1150,6 +1154,7 @@ impl App {
                 release_listeners: SubscriberSet::new(),
                 keystroke_observers: SingleSubscriberSet::new(),
                 keystroke_interceptors: SingleSubscriberSet::new(),
+                key_release_observers: SingleSubscriberSet::new(),
                 keyboard_layout_observers: SingleSubscriberSet::new(),
                 text_scale_factor_observers: SingleSubscriberSet::new(),
                 missing_glyph_callback: Rc::default(),
@@ -2991,6 +2996,22 @@ impl App {
         mut f: impl FnMut(&KeystrokeEvent, &mut Window, &mut App) + 'static,
     ) -> Subscription {
         self.keystroke_interceptors
+            .insert(Box::new(move |event, window, cx| {
+                f(event, window, cx);
+                true
+            }))
+    }
+
+    /// Register a callback for every key release in any window, run before any
+    /// element's listeners. delu: a release is dispatched along the focused
+    /// element's path, which is the bare root once the focused handle is no
+    /// longer drawn, and an element may stop it: an app that keeps state from a
+    /// press to its release needs to hear all of them.
+    pub fn observe_key_releases(
+        &mut self,
+        mut f: impl FnMut(&KeyUpEvent, &mut Window, &mut App) + 'static,
+    ) -> Subscription {
+        self.key_release_observers
             .insert(Box::new(move |event, window, cx| {
                 f(event, window, cx);
                 true
