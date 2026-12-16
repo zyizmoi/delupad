@@ -1,6 +1,6 @@
 """重命名 and 移动到 show at once and are written in the background (src/tree_writes.rs).
 
-Build with --release --features devtools, then run this file. Every case
+Build with --features devtools, then run this file. Every case
 renames in the sidebar with the write held back (`FDL_TREE_WRITE_DELAY`), acts
 while it is on its way, and then checks the rows and the files on disk:
 
@@ -34,6 +34,8 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+from app_launch import app_env, resolve_binary
 work = Path(tempfile.mkdtemp(prefix="delu-optimistic-rename-"))
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 DELAY = "1500"
@@ -133,8 +135,8 @@ def run_locked(name, script, src, locked):
     shutil.rmtree(lib, ignore_errors=True)
     shutil.copytree(src, lib)
     (out / "s.txt").write_text("resize 1300 850\nwait 300\nmove 700 500\nwait 1200\n" + script + "\nquit\n")
-    binary = os.environ.get("FDL_BIN") or str(here.parent.parent / "target" / "release" / "delu-pad")
-    env = {"HOME": os.path.expanduser("~"), "DELU_HOME": str(lib), "FDL_SCRIPT": str(out / "s.txt"), "FDL_SHOTS": str(out), "PATH": "/usr/bin:/bin", "FDL_NOBLINK": "1", "FDL_TREE_WRITE_DELAY": DELAY}
+    binary = resolve_binary()
+    env = app_env({"HOME": os.path.expanduser("~"), "DELU_HOME": str(lib), "FDL_SCRIPT": str(out / "s.txt"), "FDL_SHOTS": str(out), "PATH": "/usr/bin:/bin", "FDL_NOBLINK": "1", "FDL_TREE_WRITE_DELAY": DELAY})
     os.chmod(lib / locked, 0o555)
     try:
         code = subprocess.run(binary, env=env, cwd=out, stdout=open(out / "log", "w"), stderr=subprocess.STDOUT, timeout=180).returncode

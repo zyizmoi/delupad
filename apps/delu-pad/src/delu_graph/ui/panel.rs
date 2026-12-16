@@ -3101,8 +3101,15 @@ impl Workspace {
             ("Looking for tensions\u{2026}".to_owned(), true, None, false)
         } else if let Some(e) = &st.error {
             // One plain line from the shared mapping (`delu_reader::plain_llm_failure`):
-            // never the provider's raw body, which stays in the call log.
-            (e.display_line(), false, Some(e.action), false)
+            // never the provider's raw body, which stays in the call log. A local
+            // model that stopped answering (or took too long) says so by name, the
+            // same shared line the toast and the bar use.
+            (
+                crate::delu_settings::local_panel_line(&crate::settings::prefs().reader, e),
+                false,
+                Some(e.action),
+                false,
+            )
         } else if let Some(s) = self.reader.stopped.as_ref().filter(|_| {
             self.reader
                 .stopped_active(crate::delu_reader::clock::now_ms())

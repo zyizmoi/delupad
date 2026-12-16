@@ -459,8 +459,11 @@ impl Workspace {
             );
 
         let connected = reader.provider != crate::delu_settings::Provider::NotConnected;
+        let local = reader.provider.is_local();
         let estimate = if calls == 0 {
             "No pairs to compare (it never starts on its own)".to_owned()
+        } else if local {
+            format!("About {calls} pairs, on this computer (it never starts on its own)")
         } else {
             format!("About {calls} pairs, up to {cost} (it never starts on its own)")
         };
@@ -503,17 +506,29 @@ impl Workspace {
                 Some("How notes relate"),
                 vec![
                     if connected {
-                        row("Suggest how notes relate", desc("First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do."),
+                        row("Suggest how notes relate", desc(if local {
+                            "First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do. Pair checks run on this computer too, when you turn them on."
+                        } else {
+                            "First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do."
+                        }),
                             switch("graph-ai", p.ai_relations).on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.graph.ai_relations = !p.graph.ai_relations, cx)))).into_any_element()
                     } else {
                         row("Suggest how notes relate", desc("First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do."),
                             button("graph-ai-connect", "Connect Delu AI").debug_name("graph-ai-connect").on_click(cx.listener(|w, _, _, cx| w.open_settings(crate::settings::Page::Reader, cx))).into_any_element()).into_any_element()
                     },
                     if p.ai_relations {
-                        row("Pairs compared per hour", desc("Delu compares at most this many pairs each hour. The cost counts toward Delu's daily limit in Settings › Delu AI."),
+                        row("Pairs compared per hour", desc(if local {
+                            "Delu compares at most this many pairs each hour, on this computer. There is no cost to count."
+                        } else {
+                            "Delu compares at most this many pairs each hour. The cost counts toward Delu's daily limit in Settings › Delu AI."
+                        }),
                             counter("graph-checks", p.hourly_cap().to_string(), false, |x| x.graph.step_checks(-1), |x| x.graph.step_checks(1), cx)).into_any_element()
                     } else {
-                        row_off("Pairs compared per hour", desc("Turn on above to set this. The cost counts toward Delu's daily limit in Settings › Delu AI."),
+                        row_off("Pairs compared per hour", desc(if local {
+                            "Turn on above to set this. It runs on this computer, with no cost."
+                        } else {
+                            "Turn on above to set this. The cost counts toward Delu's daily limit in Settings › Delu AI."
+                        }),
                             counter("graph-checks", p.hourly_cap().to_string(), true, |x| x.graph.step_checks(-1), |x| x.graph.step_checks(1), cx)).into_any_element()
                     },
                     row("Check the whole library", Some(estimate.into()),

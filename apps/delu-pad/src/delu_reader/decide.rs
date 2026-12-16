@@ -165,6 +165,36 @@ extern "C" {
     fn console_log(s: &str);
 }
 
+/// Counts of cards a reply lost on the way to the note (no note text, no
+/// quotes): how many the checks dropped, how many passed validation, how
+/// many of those could not be anchored, and how many were stored. Printed
+/// as `delu-drops {...}` beside the usage lines.
+pub(crate) fn log_drops(
+    task: &'static str,
+    model: &str,
+    validated: usize,
+    unlocated: usize,
+    stored: usize,
+    drops: &delu_ai::DropCounts,
+) {
+    let reasons: serde_json::Map<String, serde_json::Value> = drops
+        .iter()
+        .map(|(k, n)| ((*k).to_owned(), serde_json::json!(n)))
+        .collect();
+    let line = format!(
+        "delu-drops {}",
+        serde_json::json!({
+            "at": super::clock::now_ms(), "task": task, "model": model,
+            "validated": validated, "unlocated": unlocated, "stored": stored,
+            "drops": reasons,
+        })
+    );
+    #[cfg(target_family = "wasm")]
+    console_log(&line);
+    #[cfg(not(target_family = "wasm"))]
+    eprintln!("{line}");
+}
+
 /// Adds a call to the ring. The web build prints it to the console and the native build to logcat
 /// as `delu-usage {...}`, for live-AI measurements on both platforms.
 pub(crate) fn log_call(call: Call) {

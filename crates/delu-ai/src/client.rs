@@ -280,6 +280,11 @@ pub struct CompletionRequest {
     pub temperature: Option<f32>,
     /// Thinking or reasoning effort.
     pub thinking: Thinking,
+    /// This endpoint refused a local reasoning-off field before: send none
+    /// (set by the client from its per-address memory, like the schema-less
+    /// retry; callers leave it `false`).
+    #[serde(default)]
+    pub no_reasoning_effort: bool,
     /// Stable per-note key for cache affinity.
     pub session_key: Option<SessionKey>,
 }
@@ -297,6 +302,7 @@ impl CompletionRequest {
             truncated_retry_ceiling: None,
             temperature: None,
             thinking: Thinking::Off,
+            no_reasoning_effort: false,
             session_key: None,
         }
     }
@@ -400,6 +406,16 @@ pub enum LlmError {
         /// HTTP status, 0 if unknown.
         status: u16,
     },
+    /// The provider refused the structured-output schema itself (a 400
+    /// naming `response_format` or `json_schema`): the same request without
+    /// the schema is a different request, unlike a generic refusal.
+    #[error("provider refused the structured output schema")]
+    SchemaRefused,
+    /// A local server refused the reasoning-off field itself (a 400 naming
+    /// `reasoning_effort`/`reasoning`): the same request without that field
+    /// is a different request.
+    #[error("provider refused the reasoning setting")]
+    ReasoningRefused,
     /// ChatGPT plan usage was refused for this account, workspace or grant (the SIWC
     /// `subscription_sharing_user_not_eligible` and `chatpass_v2_*` codes): explain the
     /// restriction; do not loop through sign-in or retry the same request.
