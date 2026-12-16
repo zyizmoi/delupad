@@ -1248,6 +1248,8 @@ impl Editor {
             .on_key_down(cx.listener(move |e, ev: &KeyDownEvent, window, cx| {
                 if ev.keystroke.key == "enter" || ev.keystroke.key == "space" {
                     cx.stop_propagation();
+                    // held, the menu opens once
+                    crate::app::press_took(cx, window, crate::app::PressTook::Once);
                     e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), window, cx);
                 }
             }))
@@ -3809,6 +3811,7 @@ impl Editor {
         if !self.guard(window, cx) {
             return;
         }
+        claim_held(window, cx);
         if self.cropping() {
             self.save_crop(false, window, cx);
         }
@@ -4004,6 +4007,7 @@ impl Editor {
         if !self.guard(window, cx) {
             return;
         }
+        claim_held(window, cx);
         self.marked = None;
         let fake = crate::clipboard::FAKE_CLIPBOARD.lock().unwrap().clone();
         let item = if fake.is_some() {
@@ -4175,6 +4179,7 @@ impl Editor {
         if !self.guard(window, cx) {
             return;
         }
+        claim_held(window, cx);
         self.cancel_crop(cx);
         self.slash = None;
         self.marked = None;
@@ -4186,6 +4191,7 @@ impl Editor {
         if !self.guard(window, cx) {
             return;
         }
+        claim_held(window, cx);
         self.cancel_crop(cx);
         self.slash = None;
         self.marked = None;
@@ -4537,6 +4543,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
             self.settle_armed_text_drag(cx);
             if self.core.duplicate_lines(false) {
                 self.changed(window, cx);
@@ -4551,6 +4558,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
             self.settle_armed_text_drag(cx);
             if self.core.duplicate_lines(true) {
                 self.changed(window, cx);
@@ -4590,6 +4598,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
             self.settle_armed_text_drag(cx);
             if self.core.insert_line(true) {
                 self.changed(window, cx);
@@ -4598,13 +4607,17 @@ impl Editor {
     }
 
     fn on_select_line(&mut self, _: &k::SelectLine, window: &mut Window, cx: &mut Context<Self>) {
-        if self.guard(window, cx) && !self.read_only && self.core.select_line() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.select_line() {
+                self.changed(window, cx);
+            }
         }
     }
 
     fn on_join_lines(&mut self, _: &k::JoinLines, window: &mut Window, cx: &mut Context<Self>) {
         if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
             self.settle_armed_text_drag(cx);
             if self.core.join_lines() {
                 self.changed(window, cx);
@@ -4613,8 +4626,11 @@ impl Editor {
     }
 
     fn on_indent_lines(&mut self, _: &k::IndentLines, window: &mut Window, cx: &mut Context<Self>) {
-        if self.guard(window, cx) && !self.read_only && self.core.indent_lines() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.indent_lines() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -4624,8 +4640,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.outdent_lines() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.outdent_lines() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -4646,8 +4665,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.select_next_occurrence() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.select_next_occurrence() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -4668,8 +4690,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.skip_occurrence() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.skip_occurrence() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -4679,8 +4704,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.undo_last_selection() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.undo_last_selection() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -4690,8 +4718,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.add_caret_above() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.add_caret_above() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -4701,8 +4732,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.add_caret_below() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.add_caret_below() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -4712,8 +4746,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.expand_selection() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.expand_selection() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -4723,8 +4760,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.guard(window, cx) && !self.read_only && self.core.shrink_selection() {
-            self.changed(window, cx);
+        if self.guard(window, cx) && !self.read_only {
+            claim_held(window, cx);
+            if self.core.shrink_selection() {
+                self.changed(window, cx);
+            }
         }
     }
 
@@ -6431,6 +6471,12 @@ fn keeps_carets(name: &str) -> bool {
             | "Copy"
             | "Cut"
     )
+}
+
+/// The note's text takes the key press being handled: held, it keeps applying
+/// it (`app::PressGuard`).
+fn claim_held(window: &Window, cx: &mut App) {
+    crate::app::press_took(cx, window, crate::app::PressTook::NoteText);
 }
 
 /// An editor action handler that stands aside while 倒计时设置 holds the

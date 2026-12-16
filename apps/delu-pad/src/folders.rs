@@ -373,6 +373,7 @@ impl Workspace {
             .when_some(focus, |d, f| d.track_focus(&f))
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 if w.create_menu_key(&ev.keystroke.key, window, cx) {
+                    crate::app::press_list_key(cx, window, &ev.keystroke.key);
                     cx.stop_propagation();
                 }
             }))

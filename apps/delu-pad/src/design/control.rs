@@ -606,6 +606,8 @@ impl RenderOnce for Slider {
                     let Some(to) = slider_step(v, step, ev.keystroke.key.as_str()) else {
                         return;
                     };
+                    // held, the arrows keep adjusting
+                    crate::app::press_list_key(cx, window, &ev.keystroke.key);
                     f(to, window, cx);
                     super::focus::show(window);
                     cx.stop_propagation();

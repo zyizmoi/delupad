@@ -466,10 +466,12 @@ impl gpui::Global for QuitDeadline {}
 /// The rule (round 2): a held repeat acts in the note, or starts a window
 /// action, only if the fresh press of the same key was itself taken by the
 /// note's text (the editor records that where it applies the key) or by a
-/// repeatable command (arrows stepping a menu, list or palette). Everything
-/// else that took the fresh press — a field, the title's Enter, a menu pick,
-/// a consent sheet, a dialog, a command nobody recorded — keeps its repeats
-/// and its text tail, and the key-up ends the press. The interceptor in
+/// repeatable command (undo, arrows stepping a menu, list or palette).
+/// Everything else that took the fresh press — a field, the title's Enter, a
+/// menu pick, a consent sheet, a dialog, a command nobody recorded — keeps its
+/// repeats and its text tail, and the key-up ends the press. What acts once
+/// (`held_keys`: open, close, send, create, toggle) never repeats, not even
+/// where its press began. The interceptor in
 /// `Workspace::new` records each fresh press untaken before any action
 /// runs; repeats are stopped there and again in the workspace's capture
 /// listener, and the editor's text input drops the tail. The matching
@@ -486,6 +488,8 @@ pub(crate) struct PressOrigin {
     in_field: bool,
     /// Or with the caret in the note's title.
     in_title: bool,
+    /// The bound action this key runs here acts once (`held_keys`).
+    once: bool,
     took: PressTook,
 }
 
@@ -501,6 +505,9 @@ pub(crate) enum PressTook {
     /// A repeatable command applied it (an arrow stepping a menu, list or
     /// palette): the same movement may repeat while the key is held.
     Repeatable,
+    /// The place that applied it did something that happens once (a one-line
+    /// field's send, a list's open): no repeat, not even there.
+    Once,
 }
 
 impl PressOrigin {
@@ -511,8 +518,12 @@ impl PressOrigin {
             || (self.in_title && in_title_now)
     }
 
-    /// A held repeat of this press may not act: nobody repeatable took it
-    /// and it is no longer at its origin. ⌘Return is stopped even at its
+    fn acts_once(&self) -> bool {
+        self.once || self.took == PressTook::Once
+    }
+
+    /// A held repeat of this press may not act: it acts once, or nobody
+    /// repeatable took it and it is no longer at its origin. ⌘Return is stopped even at its
     /// origin — a field takes it as nothing, never as the window's
     /// Check me behind it.
     fn repeat_blocked(
@@ -521,6 +532,9 @@ impl PressOrigin {
         in_title_now: bool,
         modifiers: &gpui::Modifiers,
     ) -> bool {
+        if self.acts_once() {
+            return true;
+        }
         if self.took != PressTook::Other {
             return false;
         }
@@ -533,7 +547,8 @@ impl PressOrigin {
     /// The text tail of this press (the "\n" arriving after handling moved
     /// the keys) is not the note's when an untaken press left its origin.
     fn tail_blocked(&self, window: &Window, in_title_now: bool) -> bool {
-        self.took == PressTook::Other && !self.still_at_origin(window, in_title_now)
+        matches!(self.took, PressTook::Other | PressTook::Once)
+            && !self.still_at_origin(window, in_title_now)
     }
 }
 
@@ -600,9 +615,68 @@ pub(crate) fn press_took(cx: &mut App, window: &Window, took: PressTook) {
     }
 }
 
+/// Claims the press for a key handler of a list, menu or page: a step (held,
+/// it keeps stepping) or anything else it did with the key (once per press).
+pub(crate) fn press_list_key(cx: &mut App, window: &Window, key: &str) {
+    let step = matches!(
+        key,
+        "up" | "down" | "left" | "right" | "home" | "end" | "pageup" | "pagedown" | "[" | "]" | "u"
+    );
+    let took = if step {
+        PressTook::Repeatable
+    } else {
+        PressTook::Once
+    };
+    press_took(cx, window, took);
+}
+
+/// Whether the action `keystroke` runs in `context` acts once per press.
+fn press_acts_once(cx: &App, keystroke: &gpui::Keystroke, context: &[gpui::KeyContext]) -> bool {
+    let keymap = cx.key_bindings();
+    let (bindings, _) = keymap
+        .borrow()
+        .bindings_for_input(std::slice::from_ref(keystroke), context);
+    bindings.first().is_some_and(|b| {
+        crate::held_keys::held(b.action().name()) == Some(crate::held_keys::Held::Once)
+    })
+}
+
+/// Records a fresh press of `keystroke`, untaken until the place that applies
+/// it claims it. `margin` is whether the margin itself holds the keys: its
+/// card letters (accept, pin, dismiss, reply, delete) act once.
+pub(crate) fn press_fresh(
+    cx: &mut App,
+    window: &Window,
+    keystroke: &gpui::Keystroke,
+    context: &[gpui::KeyContext],
+    in_title: bool,
+    margin: bool,
+) {
+    let card_key = margin
+        && !keystroke.modifiers.modified()
+        && matches!(
+            keystroke.key.as_str(),
+            "a" | "d" | "p" | "r" | "e" | "backspace" | "delete"
+        );
+    let once = card_key || press_acts_once(cx, keystroke, context);
+    press_begin(
+        cx,
+        window,
+        PressOrigin {
+            key: keystroke.key.clone(),
+            focus: window.focused(cx),
+            in_field: context.iter().any(|c| c.contains("TextField")),
+            in_title,
+            once,
+            took: PressTook::Other,
+        },
+    );
+}
+
 /// Whether a held repeat of `keystroke` may not act (see `PressOrigin`).
-/// No record means no fresh press took it here: blocked. Plain untracked
-/// keys (letters while typing) are never blocked; a command chord is
+/// A press that acts once is blocked whatever its key. Otherwise plain
+/// untracked keys (letters while typing) are never blocked, no record means
+/// no fresh press took it here (blocked), and a command chord is
 /// gated like a tracked key, so a held ⌘N or ⌘Return fires once.
 pub(crate) fn press_repeat_blocked(
     cx: &App,
@@ -628,17 +702,14 @@ pub(crate) fn press_repeat_blocked(
     );
     let cmd_chord =
         keystroke.modifiers.platform || keystroke.modifiers.control || keystroke.modifiers.alt;
+    let press = cx
+        .try_global::<PressGuard>()
+        .and_then(|g| g.presses.get(&press_window_id(window)))
+        .and_then(|ps| ps.iter().find(|p| p.key == keystroke.key));
     if !tracked && !cmd_chord {
-        return false;
+        return press.is_some_and(PressOrigin::acts_once);
     }
-    let Some(g) = cx.try_global::<PressGuard>() else {
-        return true;
-    };
-    let Some(p) = g
-        .presses
-        .get(&press_window_id(window))
-        .and_then(|ps| ps.iter().find(|p| p.key == keystroke.key))
-    else {
+    let Some(p) = press else {
         return true;
     };
     p.repeat_blocked(window, in_title_now, &keystroke.modifiers)
@@ -1466,7 +1537,6 @@ impl Workspace {
             let Some(w) = esc_weak.upgrade() else {
                 return;
             };
-            let in_field = event.context_stack.iter().any(|c| c.contains("TextField"));
             let in_title_now = press_in_title(w.read(cx), window, cx);
             if event.is_held {
                 // A held repeat is the same press still down: it never
@@ -1480,18 +1550,12 @@ impl Workspace {
             }
             // A fresh press replaces any stale record of its key (a key-up
             // may never have been delivered to this window).
-            press_begin(
-                cx,
-                window,
-                PressOrigin {
-                    key: ks.key.clone(),
-                    focus: window.focused(cx),
-                    in_field,
-                    in_title: in_title_now,
-                    took: PressTook::Other,
-                },
-            );
-            if ks.key == "enter" && ks.modifiers.platform && in_field {
+            let margin = w.read(cx).reader.focus.is_focused(window);
+            press_fresh(cx, window, ks, &event.context_stack, in_title_now, margin);
+            if ks.key == "enter"
+                && ks.modifiers.platform
+                && event.context_stack.iter().any(|c| c.contains("TextField"))
+            {
                 // ⌘Return in a field is the field's press (no field binds
                 // it, so nothing happens), never the note's ⌘Return behind it.
                 cx.stop_propagation();
@@ -1501,6 +1565,10 @@ impl Workspace {
         let gs_intercept = cx.intercept_keystrokes(move |event, window, cx| {
             let k = &event.keystroke;
             if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
+                return;
+            }
+            // held, the arrows walk the screens; Enter, Space and Esc act once
+            if event.is_held && matches!(k.key.as_str(), "enter" | "space" | "escape") {
                 return;
             }
             if let Some(w) = gs_weak.upgrade() {
@@ -6305,11 +6373,13 @@ impl Workspace {
             }))
             .on_action(
                 cx.listener(|w, _: &crate::nav_history::GoBack, window, cx| {
+                    press_took(cx, window, PressTook::Repeatable);
                     w.go(crate::nav_history::Dir::Back, window, cx)
                 }),
             )
             .on_action(
                 cx.listener(|w, _: &crate::nav_history::GoForward, window, cx| {
+                    press_took(cx, window, PressTook::Repeatable);
                     w.go(crate::nav_history::Dir::Forward, window, cx)
                 }),
             )
@@ -6348,11 +6418,13 @@ impl Workspace {
             )
             .on_action(
                 cx.listener(|w, _: &crate::delu_reader::NextNote, window, cx| {
+                    press_took(cx, window, PressTook::Repeatable);
                     w.reader_step(true, window, cx)
                 }),
             )
             .on_action(
                 cx.listener(|w, _: &crate::delu_reader::PrevNote, window, cx| {
+                    press_took(cx, window, PressTook::Repeatable);
                     w.reader_step(false, window, cx)
                 }),
             )
@@ -6361,11 +6433,13 @@ impl Workspace {
             }))
             .on_action(
                 cx.listener(|w, _: &crate::regions::FocusNextPart, window, cx| {
+                    press_took(cx, window, PressTook::Repeatable);
                     w.focus_part(true, window, cx)
                 }),
             )
             .on_action(
                 cx.listener(|w, _: &crate::regions::FocusPrevPart, window, cx| {
+                    press_took(cx, window, PressTook::Repeatable);
                     w.focus_part(false, window, cx)
                 }),
             )
@@ -6402,12 +6476,14 @@ impl Workspace {
                 }),
             )
             .on_action(cx.listener(|w, _: &crate::editor::vim::ToggleVim, _, cx| w.toggle_vim(cx)))
-            .on_action(
-                cx.listener(|w, _: &crate::zoom::ZoomInText, _, cx| w.zoom_key(Some(true), cx)),
-            )
-            .on_action(
-                cx.listener(|w, _: &crate::zoom::ZoomOutText, _, cx| w.zoom_key(Some(false), cx)),
-            )
+            .on_action(cx.listener(|w, _: &crate::zoom::ZoomInText, window, cx| {
+                press_took(cx, window, PressTook::Repeatable);
+                w.zoom_key(Some(true), cx)
+            }))
+            .on_action(cx.listener(|w, _: &crate::zoom::ZoomOutText, window, cx| {
+                press_took(cx, window, PressTook::Repeatable);
+                w.zoom_key(Some(false), cx)
+            }))
             .on_action(cx.listener(|w, _: &crate::zoom::ResetTextZoom, _, cx| w.zoom_key(None, cx)))
             .on_action(
                 cx.listener(|w, _: &crate::typewriter::ToggleParagraphFocus, _, cx| {
@@ -6481,6 +6557,7 @@ impl Workspace {
                 if (w.theme_menu.is_some() && w.theme_menu_key(&ev.keystroke.key, cx))
                     || (w.pref_menu.is_some() && w.pref_menu_key(&ev.keystroke.key, cx))
                 {
+                    press_list_key(cx, window, &ev.keystroke.key);
                     // ↩ picked a row: its release doesn't click the focused trigger open again
                     crate::design::focus::eat_key_up();
                     if ev.keystroke.key == "escape" {
@@ -6498,6 +6575,7 @@ impl Workspace {
                     && w.focus.is_focused(window)
                     && w.tree_key(&ev.keystroke, window, cx)
                 {
+                    press_list_key(cx, window, &ev.keystroke.key);
                     cx.stop_propagation();
                     return;
                 }
@@ -6508,6 +6586,7 @@ impl Workspace {
                     && ev.keystroke.key != "escape"
                     && w.gx_key(&ev.keystroke.key, window, cx)
                 {
+                    press_list_key(cx, window, &ev.keystroke.key);
                     cx.stop_propagation();
                     return;
                 }
@@ -6816,6 +6895,7 @@ impl Workspace {
                     && matches!(k.key.as_str(), "left" | "right")
                 {
                     let dir = if k.key == "right" { 1 } else { -1 };
+                    press_took(cx, window, PressTook::Repeatable);
                     w.scrub_step(dir, window, cx);
                     cx.stop_propagation();
                     return;
