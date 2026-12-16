@@ -320,6 +320,12 @@ pub struct ReaderSession<L> {
     /// unknown: local runs then go ahead unchecked. Only local runs consult it.
     local_context_cap: Option<u32>,
     settings: ReaderSettings,
+    /// A non-reversible fingerprint of the key or sign-in in use (never
+    /// the key): part of what a stop is matched against.
+    key: String,
+    /// What a call would use now (provider, model, key fingerprint),
+    /// pushed into every open note's engine so its gate can match stops.
+    subject: delu_ai::StopSubject,
     feedback: Feedback,
     notes: BTreeMap<VaultPath, NoteState>,
     meta: BTreeMap<AnnotationId, AnnotationMeta>,
@@ -349,6 +355,11 @@ impl<L> std::fmt::Debug for ReaderSession<L> {
 impl<L: LlmClient> ReaderSession<L> {
     /// A session with no open notes and an empty feedback ledger.
     pub fn new(llm: SharedLlm<L>, model: ModelRef, settings: ReaderSettings) -> Self {
+        let subject = delu_ai::StopSubject {
+            provider: Some(model.provider.clone()),
+            model: model.model.clone(),
+            key: String::new(),
+        };
         Self {
             llm,
             model,
@@ -357,6 +368,8 @@ impl<L: LlmClient> ReaderSession<L> {
             gate: None,
             local_context_cap: None,
             settings,
+            key: String::new(),
+            subject,
             feedback: Feedback::default(),
             notes: BTreeMap::new(),
             meta: BTreeMap::new(),
@@ -474,6 +487,66 @@ impl<L: LlmClient> ReaderSession<L> {
     pub fn set_llm(&mut self, llm: SharedLlm<L>, model: ModelRef) {
         self.llm = llm;
         self.model = model;
+        self.sync_engines();
+    }
+
+    /// Sets the non-reversible fingerprint of the key or sign-in in use
+    /// (never the key). A changed fingerprint ends the stops raised under
+    /// the old one by itself.
+    pub fn set_key_stamp(&mut self, key: String) {
+        if self.key != key {
+            self.key = key;
+            self.sync_engines();
+        }
+    }
+
+    /// What a call for `task` would use now: the effective model of the
+    /// choice (tiers included) and the credential fingerprint.
+    fn subject_for(&self, task: AiTask) -> delu_ai::StopSubject {
+        let (model, _) = self.model_for(task);
+        delu_ai::StopSubject {
+            provider: Some(model.provider),
+            model: model.model,
+            key: self.key.clone(),
+        }
+    }
+
+    /// Pushes the current subject and stops into every open note's engine,
+    /// so each gate matches against what a call would use now: nothing has
+    /// to be lowered when the choice changes.
+    fn sync_engines(&mut self) {
+        self.subject = self.subject_for(AiTask::Critique);
+        let subject = &self.subject;
+        let stops = &self.settings.stops;
+        for st in self.notes.values_mut() {
+            st.engine.set_subject(subject);
+            st.engine.set_stops(stops);
+        }
+    }
+
+    /// Holds a stop the clock pushed further off than its own length to one
+    /// length from `now`: done here, where the clock is, so a clock set back
+    /// cannot stretch a wait (the engines get the repaired list in
+    /// [`Self::sync_engines`]).
+    fn repair_stops(&mut self, now: u64) {
+        for s in &mut self.settings.stops {
+            s.repair(now);
+        }
+    }
+
+    /// Drops every stop that is no longer true for a successful call on
+    /// `model` with the key in use: the key and model just worked.
+    fn clear_stops_for(&mut self, model: &ModelRef, now: u64) {
+        let subject = delu_ai::StopSubject {
+            provider: Some(model.provider.clone()),
+            model: model.model.clone(),
+            key: self.key.clone(),
+        };
+        self.settings.stops.retain(|s| !s.holds(now, &subject));
+        let stops = &self.settings.stops;
+        for st in self.notes.values_mut() {
+            st.engine.set_stops(stops);
+        }
     }
 
     /// Whether later runs use the built-in key (see the field).
@@ -576,6 +649,19 @@ impl<L: LlmClient> ReaderSession<L> {
         &self.settings
     }
 
+    /// What the next automatic call would use, for matching stops: the
+    /// effective critique model and the credential fingerprint (never the
+    /// key).
+    pub fn stop_subject(&self) -> delu_ai::StopSubject {
+        self.subject_for(AiTask::Critique)
+    }
+
+    /// The stop that holds for what the next automatic call would use now.
+    pub fn active_stop(&self, now: u64) -> Option<&delu_ai::Stop> {
+        let subject = self.stop_subject();
+        self.settings.stops.iter().find(|s| s.holds(now, &subject))
+    }
+
     /// Changes the settings for every open note and every note opened later.
     pub fn set_settings(&mut self, settings: ReaderSettings) {
         for st in self.notes.values_mut() {
@@ -642,6 +728,7 @@ impl<L: LlmClient> ReaderSession<L> {
         tracker.sync(delu_md::parse(text).blocks(), None);
         let key = note_key(ws, path);
         let mut engine = ReaderEngine::new(key.clone(), self.settings.clone());
+        engine.set_subject(&self.subject);
         if let Some(g) = &self.gate {
             engine.set_gate(Arc::clone(g));
         }
@@ -842,14 +929,21 @@ impl<L: LlmClient> ReaderSession<L> {
     }
 
     /// The refusal for a model the provider no longer offers: nothing is
-    /// sent to it, automatic or manual, until another model is picked.
-    fn gone_refusal(&self) -> Option<ReaderError> {
-        self.settings.gone_models.contains(&self.model).then(|| {
-            ReaderError::from(delu_ai::LlmError::ModelGone {
-                model: self.model.model.clone(),
-                provider: self.model.provider.display_name().to_owned(),
-            })
-        })
+    /// sent to it, automatic or manual, until another model is picked. Read
+    /// from the stops that still hold for what `task` would use now, so
+    /// picking another model (or going back to a still-gone one) needs no
+    /// stored switch.
+    fn gone_refusal(&self, task: AiTask, now: u64) -> Option<ReaderError> {
+        let subject = self.subject_for(task);
+        let stop = self
+            .settings
+            .stops
+            .iter()
+            .find(|s| s.reason.is_model() && s.holds(now, &subject))?;
+        Some(ReaderError::from(delu_ai::LlmError::ModelGone {
+            model: stop.model.clone(),
+            provider: stop.provider.display_name().to_owned(),
+        }))
     }
 
     fn check_blocks<V: Vault, C: Clock, I: IdGen>(
@@ -860,7 +954,7 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         windows: &[ScopeWindow],
     ) -> Result<PendingRun, ReaderError> {
-        if let Some(refused) = self.gone_refusal() {
+        if let Some(refused) = self.gone_refusal(AiTask::CheckMe, now) {
             return Err(refused);
         }
         self.open_note(ws, path)?;
@@ -988,7 +1082,9 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Result<Option<PendingRun>, ReaderError> {
-        if self.gone_refusal().is_some() {
+        self.repair_stops(now);
+        self.sync_engines();
+        if self.gone_refusal(AiTask::Critique, now).is_some() {
             return Ok(None);
         }
         self.open_note(ws, path)?;
@@ -1026,7 +1122,9 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Vec<PendingRun> {
-        if self.gone_refusal().is_some() {
+        self.repair_stops(now);
+        self.sync_engines();
+        if self.gone_refusal(AiTask::Critique, now).is_some() {
             return Vec::new();
         }
         // Local retrieval runs before the gate: a paragraph the decision model would skip still
@@ -1518,6 +1616,7 @@ impl<L: LlmClient> ReaderSession<L> {
             st.streaming = None;
             return Ok(RunOutcome::TooLong);
         }
+        let call_ok = result.is_ok();
         let mut validate_drops: delu_ai::DropCounts = Vec::new();
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
             let (processed, counts) = delu_ai::try_process_response_counted(
@@ -1572,27 +1671,21 @@ impl<L: LlmClient> ReaderSession<L> {
                 }
                 st.engine.run_failed(run_id);
                 st.streaming = None;
-                // Failures with a named wait stop automatic calls in this
-                // engine (and, via settings, in rebuilt ones on reopen);
-                // a gone model is also remembered so no later session
-                // sends to it again.
-                if let ReaderError::Llm(l) = &e {
-                    use delu_ai::LlmError as LE;
-                    if matches!(
-                        l,
-                        LE::QuotaExceeded(_)
-                            | LE::PlanRefused(_)
-                            | LE::RateLimited { .. }
-                            | LE::Auth
-                            | LE::ModelGone { .. }
-                    ) {
-                        st.engine.stop_until(crate::error::stopped_until_ms(l, now));
-                    }
-                    if matches!(l, LE::ModelGone { .. })
-                        && !self.settings.gone_models.contains(&self.model)
-                    {
-                        self.settings.gone_models.push(self.model.clone());
-                    }
+                // A failure that says something about what was asked raises
+                // a stop: it holds only while the same provider, model and key
+                // would be used, so changing any of them ends it by itself.
+                if let ReaderError::Llm(l) = &e
+                    && let Some(stop) =
+                        crate::error::stop_for_failure(l, &run.request.model, &self.key, now)
+                {
+                    self.settings.stops.retain(|s| {
+                        !(s.provider == stop.provider
+                            && s.model == stop.model
+                            && s.key == stop.key
+                            && s.reason == stop.reason)
+                    });
+                    self.settings.stops.push(stop.clone());
+                    st.engine.raise_stop(stop);
                 }
                 return Err(e);
             }
@@ -1664,6 +1757,11 @@ impl<L: LlmClient> ReaderSession<L> {
             && let Some(st) = self.notes.get_mut(&path)
         {
             st.frontier = Some(candidate);
+        }
+        if call_ok {
+            // The provider answered for this model and key: whatever a stop
+            // said about the same pair is no longer true.
+            self.clear_stops_for(&run.request.model, now);
         }
         outcome
     }
@@ -2148,7 +2246,7 @@ impl<L: LlmClient> ReaderSession<L> {
         body: &str,
         now: u64,
     ) -> Result<PendingReply, ReaderError> {
-        if let Some(refused) = self.gone_refusal() {
+        if let Some(refused) = self.gone_refusal(AiTask::ArgueBack, now) {
             return Err(refused);
         }
         let (found, kind, fp, key) = self.find_ai(ws, path, id).await?;
@@ -3078,9 +3176,12 @@ mod tests {
             // Three reopened sessions on the carried settings: still nothing.
             let carried = session.settings().clone();
             assert!(
-                carried.gone_models.iter().any(|m| m.model == "mock"),
+                carried
+                    .stops
+                    .iter()
+                    .any(|s| s.reason == delu_ai::StopReason::ModelGone && s.model == "mock"),
                 "the session learned the gone model: {:?}",
-                carried.gone_models
+                carried.stops
             );
             for _ in 0..3 {
                 let mut reopened = ReaderSession::new(
@@ -3148,9 +3249,8 @@ mod tests {
                 session.tick(&ws, 61_000, ENV).is_empty(),
                 "automatic waits out the stop in this session"
             );
-            // Reopened: the host carries the stop instant in settings.
-            let mut carried = session.settings().clone();
-            carried.stopped_until_ms = crate::error::stopped_until_ms(&quota, 2_000);
+            // Reopened: the host carries the stop in settings.
+            let carried = session.settings().clone();
             let mut reopened = ReaderSession::new(
                 Arc::clone(&llm),
                 ModelRef {
@@ -3172,6 +3272,9 @@ mod tests {
             assert_eq!(llm.calls(), 2, "the manual press went out");
         });
     }
+    const ONE_PARA_BODY: &str = "Everyone always agrees that minimum parking mandates are \
+        essential for every growing city, and nobody has ever shown that they cause any harm \
+        to housing supply, so the debate is settled.";
 
     /// An unreadable local answer (broken JSON) is not read-and-empty: the
     /// blocks stay unchecked for one automatic retry, then settle until

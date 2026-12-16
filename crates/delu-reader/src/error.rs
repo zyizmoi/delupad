@@ -179,17 +179,46 @@ pub fn quota_reset_ms(e: &delu_ai::LlmError, now_ms: u64) -> Option<u64> {
 }
 
 /// When automatic calls may resume after `e`: its named future reset, or
-/// one hour from now when it gave none (unknown or past alike).
+/// one hour from now when it gave none (unknown or past alike). A gone
+/// model has no wait at all (see [`stop_for_failure`]): another pick ends
+/// it, never the clock, so no far-future instant is made here.
 #[must_use]
 pub fn stopped_until_ms(e: &delu_ai::LlmError, now_ms: u64) -> u64 {
-    // A gone model never comes back by waiting: automatic calls stay
-    // stopped for a year, and picking another model (a new choice stamp)
-    // is what resumes them, never the clock.
-    if matches!(e, delu_ai::LlmError::ModelGone { .. }) {
-        return duration_after(now_ms, 365 * 24 * 3_600_000)
-            .unwrap_or_else(|| now_ms.saturating_add(RESET_FALLBACK_MS));
-    }
     quota_reset_ms(e, now_ms).unwrap_or_else(|| now_ms.saturating_add(RESET_FALLBACK_MS))
+}
+
+/// The stop a failed call raises, for the failures that hold automatic
+/// calls: quota, plan, a refused key, a rate limit and a withdrawn model.
+/// The record names what was asked (provider, model, a fingerprint of the
+/// key or sign-in, never the key), why, and until when: the provider's
+/// named reset or one hour for a timed reason, and no end at all for a gone
+/// model (another pick is what ends it). `None` for a failure that says
+/// nothing about the choice (network, unreadable answer, server error).
+#[must_use]
+pub fn stop_for_failure(
+    e: &delu_ai::LlmError,
+    model: &delu_ai::ModelRef,
+    key: &str,
+    now_ms: u64,
+) -> Option<delu_ai::Stop> {
+    use delu_ai::{LlmError as E, Stop, StopReason};
+    let reason = match e {
+        E::QuotaExceeded(_) => StopReason::Quota,
+        E::PlanRefused(_) => StopReason::Plan,
+        E::Auth => StopReason::Auth,
+        E::RateLimited { .. } => StopReason::RateLimit,
+        E::ModelGone { .. } => StopReason::ModelGone,
+        _ => return None,
+    };
+    let until = (!reason.is_model()).then(|| stopped_until_ms(e, now_ms));
+    Some(Stop::new(
+        model.provider.clone(),
+        model.model.clone(),
+        key.to_owned(),
+        reason,
+        until,
+        now_ms,
+    ))
 }
 
 /// `now + dur` when both fit and the result is a sane instant (2020..2100).
