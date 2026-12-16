@@ -2589,6 +2589,12 @@ pub(crate) fn unreadable_line(local: bool) -> &'static str {
     }
 }
 
+/// What is said when a note did not fit the local model's window whole and only its first
+/// paragraph was read.
+pub(crate) fn read_part_line(planned: usize) -> String {
+    format!("Read 1 of {planned} paragraphs. This model can't take the rest at once.")
+}
+
 /// The line for a failed reader call (typed error in hand): a local model that
 /// stopped answering (or took too long) gets the shared local line; every other
 /// failure keeps its own plain line. A free function because call sites holding
@@ -2610,7 +2616,11 @@ pub(crate) fn bridge_failure_line(
         && let delu_ai::LlmError::Network(msg) = llm
     {
         let m = msg.to_ascii_lowercase();
-        let timed_out = m.contains("timed out") || m.contains("timeout") || m.contains("deadline");
+        // A reply that started and then stopped came from a server that does answer.
+        let timed_out = m.contains("timed out")
+            || m.contains("timeout")
+            || m.contains("deadline")
+            || m.contains("stopped arriving");
         if let Some(line) = local_failure_line(prefs, timed_out) {
             return line;
         }
@@ -2667,7 +2677,14 @@ pub(crate) fn local_context_cap(cx: &App, prefs: &ReaderPrefs, model: &str) -> O
         return None;
     }
     match prefs.provider.kind_in(prefs) {
-        Some(delu_ai::ProviderKind::Ollama) => Some(delu_llm::OLLAMA_MAX_NUM_CTX),
+        // A model trained on less than Ollama's ceiling holds only what it was trained on.
+        Some(delu_ai::ProviderKind::Ollama) => Some(
+            local_infos_for(cx, Provider::OnThisComputer)
+                .and_then(|infos| infos.iter().find(|i| i.id == model)?.context_length)
+                .map_or(delu_llm::OLLAMA_MAX_NUM_CTX, |c| {
+                    c.min(delu_llm::OLLAMA_MAX_NUM_CTX)
+                }),
+        ),
         Some(_) => local_infos_for(cx, Provider::OnThisComputer)
             .and_then(|infos| {
                 infos

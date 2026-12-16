@@ -603,6 +603,16 @@ impl ReaderEngine {
         }
     }
 
+    /// Takes blocks out of the run in flight because they were never sent (a local
+    /// model's window took fewer than were planned): they stay unread and are planned
+    /// again, so `run_completed` never marks a paragraph read that no model saw.
+    pub fn leave_unread(&mut self, run_id: u64, unsent: &[BlockText]) {
+        if let Some(plan) = self.in_flight.as_mut().filter(|p| p.run_id == run_id) {
+            plan.blocks
+                .retain(|b| !unsent.iter().any(|u| u.block_id == b.block_id));
+        }
+    }
+
     /// The model reply for `run_id` was applied: mark its blocks reviewed.
     /// Returns false for a stale (cancelled) run id.
     pub fn run_completed(&mut self, run_id: u64) -> bool {

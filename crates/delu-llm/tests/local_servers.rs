@@ -20,7 +20,7 @@ use delu_ai::{
     CompletionRequest, LlmClient, LlmError, Message, ModelRef, ProviderConfig, ProviderKind, Role,
     StreamEvent, Thinking,
 };
-use delu_llm::{FetchHttp, LocalServerKind, probe_local_server};
+use delu_llm::{Auth, FetchHttp, LocalServerKind, RigClient, probe_local_server};
 use delu_ports::MemorySecretStore;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -40,6 +40,8 @@ enum Resp {
     Sse(String),
     /// Wait, then send the SSE payload (a model loading).
     DelayedSse(Duration, String),
+    /// Wait, then send a status and JSON body.
+    DelayedJson(Duration, u16, String),
     /// Headers plus a partial chunk, then the socket drops.
     BrokenSse(String),
     /// Accept and read the request, answer nothing (stall / cancel).
@@ -149,6 +151,14 @@ where
                         tokio::time::sleep(delay).await;
                         let resp = format!(
                             "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                            payload.len()
+                        );
+                        let _ = sock.write_all(resp.as_bytes()).await;
+                    }
+                    Resp::DelayedJson(delay, code, payload) => {
+                        tokio::time::sleep(delay).await;
+                        let resp = format!(
+                            "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
                             payload.len()
                         );
                         let _ = sock.write_all(resp.as_bytes()).await;
@@ -333,6 +343,11 @@ async fn ollama_profile_lists_native_and_chats_native() {
     assert!(
         chat.contains("\"keep_alive\":\"5m\""),
         "keep_alive sent: {chat}"
+    );
+    // H6: Ollama cuts a long prompt without a word unless told not to.
+    assert!(
+        chat.contains("\"truncate\":false") && chat.contains("\"shift\":false"),
+        "never cut the prompt to fit: {chat}"
     );
     assert!(
         chat.contains("\"think\":false"),
@@ -613,37 +628,144 @@ async fn streamed_schema_refusal_retries_without_and_remembers() {
     fake.stop();
 }
 
-#[tokio::test]
-async fn slow_first_chunk_a_loading_model_still_answers() {
-    // Cold load before the first chunk: the local first-chunk budget
-    // (five minutes) is what applies, not the cloud per-chunk one.
-    let fake = start(|req: &Seen| {
-        if req.first_line.starts_with("POST /v1/chat/completions") {
-            Resp::DelayedSse(
-                Duration::from_millis(1200),
-                format!(
-                    "{}data: [DONE]\n\n",
-                    sse_chunk(serde_json::json!({"content": "{}"}), Some("stop"), None)
-                ),
-            )
-        } else {
-            Resp::Json(404, "application/json", "{}".to_owned())
-        }
-    })
-    .await;
-
+/// The `OpenAI` wire of a local server with short limits, so a test can tell the local
+/// budget from the cloud one in seconds.
+fn hurried(fake: &Fake, cloud_ms: u64, local_ms: u64) -> (RigClient, ProviderKind) {
     let kind = ProviderKind::OpenAiCompatible {
         base_url: format!("{}/v1", fake.root),
     };
-    let c = client(kind.clone(), None, "m");
-    // The server sleeps 1200 ms before its first byte, so an answer at
-    // all proves the wait outlasted the delay (no wall clock here: core
-    // crates must not read one, per the workspace lints).
+    let c = RigClient::new(Auth::default()).with_timeouts(
+        Duration::from_millis(cloud_ms),
+        Duration::from_millis(local_ms),
+    );
+    (c, kind)
+}
+
+fn late_answer(delay_ms: u64) -> Resp {
+    Resp::DelayedSse(
+        Duration::from_millis(delay_ms),
+        format!(
+            "{}data: [DONE]\n\n",
+            sse_chunk(serde_json::json!({"content": "{}"}), Some("stop"), None)
+        ),
+    )
+}
+
+#[tokio::test]
+async fn slow_first_chunk_a_loading_model_still_answers() {
+    // Cold load before the first chunk: the local first-chunk budget is what applies,
+    // not the cloud per-chunk one. The server waits far longer than the cloud limit.
+    let fake = start(|_: &Seen| late_answer(900)).await;
+    let (c, kind) = hurried(&fake, 200, 20_000);
     let reply = c
         .complete_stream(shaped(kind, "m"), &mut |_e: StreamEvent| {})
         .await
         .expect("loading model answers");
     assert_eq!(reply.text, "{}");
+    fake.stop();
+}
+
+/// H7: nothing at all within the local budget is a model still loading, not a server
+/// that could not be reached.
+#[tokio::test]
+async fn no_first_chunk_in_time_is_a_model_still_loading() {
+    let fake = start(|_: &Seen| late_answer(5_000)).await;
+    let (c, kind) = hurried(&fake, 20_000, 300);
+    let got = c
+        .complete_stream(shaped(kind, "m"), &mut |_e: StreamEvent| {})
+        .await;
+    assert_eq!(got, Err(LlmError::ModelLoading));
+    fake.stop();
+}
+
+const LOADING_503: &str =
+    r#"{"error":{"code":503,"message":"Loading model","type":"unavailable_error"}}"#;
+
+/// H7: a server that is still loading when the limit runs out is reported as loading,
+/// on both paths.
+#[tokio::test]
+async fn a_model_that_never_finishes_loading_is_said_to_be_loading() {
+    let fake = start(|_: &Seen| Resp::Json(503, "application/json", LOADING_503.to_owned())).await;
+    let (c, kind) = hurried(&fake, 20_000, 1_200);
+    assert_eq!(
+        c.complete(shaped(kind.clone(), "m")).await,
+        Err(LlmError::ModelLoading)
+    );
+    assert!(fake.seen().len() >= 2, "it was waited for");
+    let mut announced = false;
+    let got = c
+        .complete_stream(shaped(kind, "m"), &mut |e: StreamEvent| {
+            announced |= matches!(e, StreamEvent::Loading);
+        })
+        .await;
+    assert_eq!(got, Err(LlmError::ModelLoading));
+    assert!(announced);
+    fake.stop();
+}
+
+/// The retry after a loading answer gets only what is left of the limit, never a whole
+/// new one.
+#[tokio::test]
+async fn the_loading_wait_never_runs_past_the_limit_by_a_whole_attempt() {
+    use std::sync::atomic::AtomicUsize;
+    for streamed in [false, true] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen_calls = Arc::clone(&calls);
+        let fake = start(move |_: &Seen| {
+            if seen_calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                Resp::DelayedJson(Duration::from_millis(2_500), 503, LOADING_503.to_owned())
+            } else {
+                Resp::Hold
+            }
+        })
+        .await;
+        let (c, kind) = hurried(&fake, 20_000, 3_000);
+        let call = async {
+            if streamed {
+                c.complete_stream(shaped(kind.clone(), "m"), &mut |_e: StreamEvent| {})
+                    .await
+            } else {
+                c.complete(shaped(kind.clone(), "m")).await
+            }
+        };
+        let got = tokio::time::timeout(Duration::from_millis(4_500), call)
+            .await
+            .expect("over within the limit, not limit plus another attempt");
+        assert_eq!(got, Err(LlmError::ModelLoading), "streamed: {streamed}");
+        fake.stop();
+    }
+}
+
+/// H6: each server's own words for a prompt that does not fit settle as too long, never
+/// as a failed read. The Ollama sentence arrives on both paths.
+#[tokio::test]
+async fn every_quoted_too_long_refusal_is_recognised() {
+    let ollama = "the prompt is longer than the context length currently available to the \
+                  model; shorten the prompt, adjust the context length in settings, or use a \
+                  model with a longer context length";
+    let vllm = "This model's maximum context length is 4096 tokens. However, your prompt \
+                contains at least 4097 input tokens, which exceeds this limit even without any \
+                output tokens. Please reduce the length of the input prompt.";
+    let too_long = Err(LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into()));
+    let body = serde_json::json!({ "error": ollama }).to_string();
+    let fake = start(move |_: &Seen| Resp::Json(400, "application/json", body.clone())).await;
+    let c = client(ProviderKind::Ollama, Some(fake.root.clone()), "m");
+    assert_eq!(
+        c.complete(shaped(ProviderKind::Ollama, "m")).await,
+        too_long
+    );
+    let streamed = c
+        .complete_stream(shaped(ProviderKind::Ollama, "m"), &mut |_e: StreamEvent| {})
+        .await;
+    assert_eq!(streamed, too_long);
+    fake.stop();
+
+    let body =
+        serde_json::json!({"error": {"message": vllm, "type": "BadRequestError", "code": 400}})
+            .to_string();
+    let fake = start(move |_: &Seen| Resp::Json(400, "application/json", body.clone())).await;
+    let (c, kind) = hurried(&fake, 20_000, 20_000);
+    assert_eq!(c.complete(shaped(kind, "m")).await, too_long);
     fake.stop();
 }
 
@@ -792,6 +914,7 @@ async fn error_bodies_map_without_panic_or_retry_storm() {
         Err(LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into())),
         "a local too-long refusal maps to the shared marker the reader settles on"
     );
+    assert_eq!(fake.seen().len(), 4, "one request each: no retry storm");
     fake.stop();
 }
 

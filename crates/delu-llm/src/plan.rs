@@ -348,36 +348,10 @@ fn rewrite_for(
         ProviderKind::Ollama => Rewrite {
             marks: None,
             require_parameters: false,
-            ollama_num_ctx: Some(ollama_num_ctx(req)),
+            ollama_num_ctx: Some(delu_ai::ollama_num_ctx(req)),
         },
         _ => Rewrite::default(),
     }
-}
-
-/// The Ollama context size for one request (BRIEF §3.2): 8,192 unless the prompt and note
-/// estimate past it, then the estimate rounded up to a whole thousand-and-more block, capped
-/// at 16,384. The estimate is a quarter of the request's characters (the mock's counting)
-/// plus the output budget.
-fn ollama_num_ctx(req: &Ours) -> u32 {
-    let chars = req.system.len()
-        + req
-            .messages
-            .iter()
-            .flat_map(|m| m.content.iter())
-            .map(|p| p.text.len())
-            .sum::<usize>();
-    let estimate =
-        chars / 4 + usize::try_from(req.max_output_tokens.unwrap_or(1024)).unwrap_or(1024);
-    if estimate <= 8192 {
-        return 8192;
-    }
-    u32::try_from(
-        estimate
-            .div_ceil(1024)
-            .saturating_mul(1024)
-            .min(usize::try_from(crate::OLLAMA_MAX_NUM_CTX).unwrap_or(16384)),
-    )
-    .unwrap_or(crate::OLLAMA_MAX_NUM_CTX)
 }
 
 /// What one provider kind's dialect carries of the options a request may set

@@ -54,13 +54,14 @@ fn secs_to_ms(s: f64) -> u64 {
     (s.max(0.0) * 1000.0).round() as u64
 }
 
-/// A transport failure's message, with one case rewritten: a TLS
+/// A transport failure's message from a server on this computer, with one case rewritten: a TLS
 /// certificate that cannot be checked (a self-signed local server, an
 /// untrusted chain) gets its own plain sentence instead of the raw
 /// client wording, so the app can say exactly that and nothing vaguer.
 /// Every other message passes through untouched.
 pub(crate) fn network_message(msg: String) -> String {
     if msg.to_ascii_lowercase().contains("certificate") {
+        log::debug!("a local server's certificate failed: {msg}");
         "the certificate could not be checked".to_owned()
     } else {
         msg
@@ -133,7 +134,7 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
             }
         }
         ProviderError::Http(_) | ProviderError::Stalled(_) | ProviderError::Truncated => {
-            LlmError::Network(network_message(e.to_string()))
+            LlmError::Network(e.to_string())
         }
         ProviderError::UnsupportedOption(o) => LlmError::Unsupported(o.to_string()),
         ProviderError::Request(_) | ProviderError::Url(_) => LlmError::Unsupported(e.to_string()),
@@ -184,18 +185,11 @@ pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &
     matches!(provider, ProviderKind::OpenCode) && model_unavailable(e, model)
 }
 
-/// The network-error text for a call that spent its whole limit waiting
-/// for a server that kept answering 503 "Loading model" (llama.cpp's
-/// quoted loading refusal), or that produced no first chunk in its
-/// local first-chunk budget. Settings reads this exact sentence to say
-/// the model was still loading — never to advise a smaller model.
-pub(crate) const STILL_LOADING: &str = "the model was still loading";
-
-/// Whether an error is the [`STILL_LOADING`] sentence. Native only:
+/// Whether an error says the server was still loading its model. Native only:
 /// the loading wait that reads it runs where timers exist.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn is_still_loading(e: &LlmError) -> bool {
-    matches!(e, LlmError::Network(m) if m == STILL_LOADING)
+    matches!(e, LlmError::ModelLoading)
 }
 
 /// Whether a provider error is the quoted loading refusal: HTTP 503
@@ -207,15 +201,19 @@ fn is_loading_503(e: &ProviderError) -> bool {
 }
 
 /// Whether a refusal body is a server saying the prompt does not fit its
-/// context window. The first two wordings are quoted from the servers
-/// themselves (llama.cpp `server-context.cpp`: "request (%d tokens)
-/// exceeds the available context size (%d tokens), try increasing it";
-/// Ollama `server/routes.go`: "input after truncation exceeds maximum
-/// context length"); the generic conjunction after them is only a
-/// fallback classification, never quoted as a server's words.
+/// context window. The wordings are quoted from the servers themselves
+/// (docs/research/local-model-servers.md): llama.cpp `server-context.cpp`
+/// "exceeds the available context size"; Ollama `llm/llama_server.go`
+/// "the prompt is longer than the context length currently available" and
+/// `server/routes.go` "input after truncation exceeds maximum context
+/// length"; vLLM `renderers/params.py` "This model's maximum context length
+/// is". The conjunction after them is only a fallback classification, never
+/// quoted as a server's words.
 fn too_long(body_lower: &str) -> bool {
     body_lower.contains("exceeds the available context size")
+        || body_lower.contains("longer than the context length")
         || body_lower.contains("input after truncation exceeds maximum context length")
+        || body_lower.contains("this model's maximum context length is")
         || (body_lower.contains("context")
             && (body_lower.contains("exceed") || body_lower.contains("too long")))
 }
@@ -228,12 +226,13 @@ fn too_long(body_lower: &str) -> bool {
 /// Every other reply maps exactly as [`map`] does (cloud kinds included,
 /// byte for byte: nothing here fires off a loopback row).
 pub(crate) fn map_for(e: &ProviderError, provider: &ProviderKind) -> LlmError {
-    if provider.is_local() && is_loading_503(e) {
-        return LlmError::Network(STILL_LOADING.into());
+    if !provider.is_local() {
+        return map(e);
     }
-    if provider.is_local()
-        && let ProviderError::ProviderResponse(r) = e
-    {
+    if is_loading_503(e) {
+        return LlmError::ModelLoading;
+    }
+    if let ProviderError::ProviderResponse(r) = e {
         let status = r.status.map_or(0, |s| s.as_u16());
         if status == 400 || status == 422 {
             let body = r.body.to_lowercase();
@@ -250,7 +249,10 @@ pub(crate) fn map_for(e: &ProviderError, provider: &ProviderKind) -> LlmError {
             }
         }
     }
-    map(e)
+    match map(e) {
+        LlmError::Network(message) => LlmError::Network(network_message(message)),
+        other => other,
+    }
 }
 
 /// Whether a refusal body names the structured-output machinery itself.

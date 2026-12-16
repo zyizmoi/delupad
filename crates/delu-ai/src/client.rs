@@ -423,6 +423,10 @@ pub enum LlmError {
     /// is a different request.
     #[error("provider refused the reasoning setting")]
     ReasoningRefused,
+    /// A server on this computer was still loading its model when the call's time limit
+    /// ran out: it is there and answering, so this is never reported as unreachable.
+    #[error("the model was still loading")]
+    ModelLoading,
     /// ChatGPT plan usage was refused for this account, workspace or grant (the SIWC
     /// `subscription_sharing_user_not_eligible` and `chatpass_v2_*` codes): explain the
     /// restriction; do not loop through sign-in or retry the same request.

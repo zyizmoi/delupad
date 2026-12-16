@@ -605,14 +605,112 @@ fn a_local_models_thinking_never_becomes_a_comment(cx: &mut TestAppContext) {
     assert_eq!(cards, 0, "a drafted card in the thinking was stored");
 }
 
+/// A local server that says its model is loading and then keeps still.
+struct StillLoading;
+
+impl delu_ai::LlmClient for StillLoading {
+    fn complete(
+        &self,
+        _: delu_ai::CompletionRequest,
+    ) -> delu_ai::LlmFuture<'_, Result<delu_ai::CompletionResponse, delu_ai::LlmError>> {
+        Box::pin(futures::future::pending())
+    }
+
+    fn complete_stream<'a>(
+        &'a self,
+        req: delu_ai::CompletionRequest,
+        sink: &'a mut delu_ai::StreamSink<'a>,
+    ) -> delu_ai::LlmFuture<'a, Result<delu_ai::CompletionResponse, delu_ai::LlmError>> {
+        sink(delu_ai::StreamEvent::Loading);
+        self.complete(req)
+    }
+}
+
+/// A note open with local AI on and Ollama picked, ready for a mock client.
+fn open_on_ollama<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "mock".to_owned();
+            },
+            cx,
+        );
+    });
+    (ws, cx)
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+}
+
+fn note_line(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    })
+}
+
+/// H4: a server still loading its model is said on the status line.
+#[gpui::test]
+fn a_loading_local_model_says_so(cx: &mut TestAppContext) {
+    let (ws, cx) = open_on_ollama(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    install_local_mock(cx, &ws, std::sync::Arc::new(StillLoading));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle(cx);
+    let shown = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.runs[&key]
+            .progress
+            .as_ref()
+            .map(|p| p.shown.clone())
+    });
+    assert_eq!(shown.as_deref(), Some("Loading your local model\u{2026}"));
+}
+
+/// H3: a note that only partly fits the model's window says what was read.
+#[gpui::test]
+fn a_shrunk_local_read_says_what_was_read(cx: &mut TestAppContext) {
+    // Two paragraphs of about 10,000 tokens each: one fits Ollama's 16,384, both do not.
+    let paragraph = "word ".repeat(8_000);
+    let (ws, cx) = open_on_ollama(cx, &format!("# Parking\n\n{paragraph}\n\n{paragraph}\n"));
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_responses([
+        r#"{"annotations":[],"nothing_to_flag":true}"#,
+    ]));
+    install_local_mock(cx, &ws, mock.clone());
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert!(calls >= 1, "the press sent its request (calls {calls})");
+    assert_eq!(
+        note_line(&ws, cx).as_deref(),
+        Some("Read 1 of 2 paragraphs. This model can't take the rest at once.")
+    );
+}
+
 /// Puts a counting mock behind a local Ollama client, after the prefs sync, so the
 /// press-time sync sees the same choice and keeps it.
 fn install_local_mock(
     cx: &mut VisualTestContext,
     ws: &Entity<Workspace>,
-    mock: std::sync::Arc<delu_ai::MockLlm>,
+    shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync>,
 ) {
-    let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock;
     let client = crate::delu_egress::Egress::with_fake_llm_http(
         shared,
         delu_ports::ReplayHttp::new(),
