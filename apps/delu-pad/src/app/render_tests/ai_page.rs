@@ -611,7 +611,8 @@ fn general_has_the_rebuild(cx: &mut TestAppContext) {
     press(&ws, cx, "graph-rebuild");
 }
 
-/// On a phone the daily line wraps beside its stepper, never under it.
+/// On a phone the daily line wraps beside its stepper, never under it, and a skipped
+/// folder's remove is a full touch target.
 #[gpui::test]
 fn the_daily_line_keeps_clear_of_the_stepper_on_a_phone(cx: &mut TestAppContext) {
     let _device = Device::new(true, false, true);
@@ -625,6 +626,13 @@ fn the_daily_line_keeps_clear_of_the_stepper_on_a_phone(cx: &mut TestAppContext)
         assert!(
             words.right() <= less.left(),
             "at {width}: {words:?} {less:?}"
+        );
+        let remove = cx
+            .debug_bounds("reader-folder-remove-0")
+            .expect("the folder chip");
+        assert!(
+            remove.size.width >= gpui::px(44.) && remove.size.height >= gpui::px(44.),
+            "{remove:?}"
         );
     }
 }
