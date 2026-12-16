@@ -137,7 +137,6 @@ button{font:inherit;color:inherit;cursor:pointer;background:none}
 .cd{padding:8px;border-radius:8px}
 .cd b{font-weight:600}
 .cd p{font:400 15.5px/1.4 var(--font-prose);color:var(--ink-2);margin:2px 0 0}
-.cd.tn{background:var(--raised);border:1px solid var(--rule-2);padding:10px 12px;margin:0 2px}
 .cd .k{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;margin-bottom:6px;color:var(--contra-ink)}
 .cd .k em{font-style:normal;font-weight:500;color:var(--ink-3);margin-left:auto}
 .cd .ask{margin-top:8px;font-size:13px}
@@ -171,7 +170,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none}
 <div class="board">
   <header class="head">
     <div class="wm">Three things <mark>Delu</mark> can do</div>
-    <p>The approved page: three things Delu can do, each with a picture of its result. Words as decided: Tensions, Agrees with this note, Suggested as a small state word. Everything is on once an AI is connected and the person has said yes once (16 Dec).</p>
+    <p>The approved page: three things Delu can do, each with a picture of its result. Words as decided: Tensions, Agrees with this note. What Delu finds simply counts; there is nothing to confirm. Everything is on once an AI is connected and the person has said yes once (16 Dec).</p>
   </header>
 
   <!-- A desktop -->
@@ -382,13 +381,11 @@ button{font:inherit;color:inherit;cursor:pointer;background:none}
         <div class="fl"><button class="fb on">All <i>4</i></button><button class="fb">Tensions <i>1</i></button><button class="fb">Related <i>2</i></button><button class="fb">Links <i>1</i></button></div>
         <div class="bd">
           <div class="gh">Tensions<span>1</span></div>
-          <div class="cd tn">
-            <div class="k">≠ Tension <em>Suggested</em></div>
+          <div class="cd">
+            <div class="k">≠ This note disagrees with it <span style="color:var(--ink-3);font-weight:500">⌄</span></div>
             <b>Walking is great</b>
             <p>Walking beats any bus. You see more, and you never wait.</p>
-            <div class="ask">Which one gets you home on a wet night?</div>
-            <div class="ac"><span class="btn btn-p">Confirm</span><span class="btn">Not related</span><span class="btn">Open</span></div>
-          </div>
+            <div class="ask">Which one gets you home on a wet night?</div>          </div>
           <div class="gh">Near this paragraph<span>2</span></div>
           <div class="cd"><b>Walking is great</b><p>A slow walk home is the best part of the day, even in light rain.</p></div>
           <div class="cd"><b>Some thoughts</b><p>The tram is late again. Nobody on the platform minds as much as I do.</p></div>
@@ -403,8 +400,8 @@ button{font:inherit;color:inherit;cursor:pointer;background:none}
           <button class="fb on">All <i>4</i></button><button class="fb">Tensions <i>1</i></button><button class="fb">Related <i>2</i></button><button class="fb">Links <i>1</i></button>
         </div>
         <svg viewBox="0 0 720 330" width="100%" role="img" aria-label="Graph with one tension line" style="display:block;background:var(--paper)">
-          <line x1="160" y1="120" x2="350" y2="90" stroke="var(--rule-2)"/>
-          <line x1="350" y1="90" x2="560" y2="170" stroke="var(--contra)" stroke-width="4"/>
+          <line x1="160" y1="120" x2="350" y2="90" stroke="var(--contra)" stroke-width="4"/>
+          <line x1="350" y1="90" x2="560" y2="170" stroke="var(--rule-2)"/>
           <line x1="190" y1="230" x2="350" y2="90" stroke="var(--rule-3)" stroke-dasharray="1 5" stroke-width="2"/>
           <circle cx="160" cy="120" r="10" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
           <circle cx="350" cy="90" r="7" fill="var(--ink-3)"/><circle cx="560" cy="170" r="7" fill="var(--ink-3)"/><circle cx="190" cy="230" r="6" fill="var(--ink-3)"/>
@@ -412,7 +409,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none}
           <text x="350" y="78" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">Walking is great</text>
           <text x="560" y="158" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">Take the bus</text>
           <text x="190" y="258" text-anchor="middle" font-size="12" fill="var(--ink-2)" font-family="var(--font-ui)">Some thoughts</text>
-          <text x="460" y="118" font-size="11" fill="var(--contra-ink)" font-family="var(--font-mono)">≠ tension</text>
+          <text x="215" y="92" font-size="11" fill="var(--contra-ink)" font-family="var(--font-mono)">≠ tension</text>
         </svg>
         <div class="ft"><span class="dot"></span><span>Up to date · list and map share these filters</span></div>
       </div>
@@ -434,7 +431,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none}
       <span class="wcell"><span class="fchip2">Pulls against · 1</span></span>
       <span class="wlab">Card</span>
       <span class="wcell"><span class="krow2">≠ Disagrees <em style="font-style:normal;color:var(--ink-3);font-weight:500">with this note</em></span></span>
-      <span class="wcell rec"><span class="krow2">≠ Tension <em style="font-style:normal;color:var(--ink-3);font-weight:500">not yet confirmed</em></span></span>
+      <span class="wcell rec"><span class="krow2">≠ This note disagrees with it</span></span>
       <span class="wcell"><span class="krow2">≠ Pulls against <em style="font-style:normal;color:var(--ink-3);font-weight:500">this note</em></span></span>
       <span class="wlab">Graph line</span>
       <span class="wcell"><span style="width:44px;border-top:3px double var(--contra);flex:none"></span>disagrees</span>
@@ -450,7 +447,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none}
       <span class="wcell"><span class="fchip2">Backs up · 2</span></span>
       <span class="wcell rec"><span class="fchip2">Agrees · 2</span></span><span></span>
     </div>
-    <p style="font-size:13px;color:var(--ink-2);margin-top:16px;max-width:92ch">Suggested is not a kind. It is the small state word on a card that is not confirmed yet (dashed line, grey word). It never names a filter or a group.</p>
+    <p style="font-size:13px;color:var(--ink-2);margin-top:16px;max-width:92ch">There is no word for a find of Delu's: it looks and counts like every other relation. Who found it stands in the menu of its line, “Found by Delu”.</p>
   </figure>
 
   <!-- Say it yourself: approved 16 Dec, the clickable page is mockup-agree-yourself.html -->
@@ -466,7 +463,7 @@ button{font:inherit;color:inherit;cursor:pointer;background:none}
       </div>
       <div class="ft"><span class="dot"></span><span>Up to date</span></div>
     </div>
-    <p style="font-size:13px;color:var(--ink-2);margin-top:16px;max-width:92ch">Every state, the message with Undo, the one yes and the download: mockup-agree-yourself.html. The last line is there only while there is something to do; here an AI is connected and comparing is off. Pressed, or put away with the cross, it is gone; switching off again is done here in Settings.</p>
+    <p style="font-size:13px;color:var(--ink-2);margin-top:16px;max-width:92ch">The same menu is on what Delu found, with Not related as a fourth choice and “Found by Delu” under it. Every state, the message with Undo, the one yes and the download: mockup-agree-yourself.html. The last line is there only while there is something to do; here an AI is connected and comparing is off. Pressed, or put away with the cross, it is gone; switching off again is done here in Settings.</p>
   </figure>
 
   <!-- Before / after as pictures -->
