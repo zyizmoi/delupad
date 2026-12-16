@@ -1001,6 +1001,11 @@ pub struct ReaderPrefs {
     pub max_notes: u8,
     /// Which of [`KINDS`] are on.
     pub kinds: [bool; 5],
+    /// "Ask questions about my writing". Off: no automatic reads, and Check me says so.
+    pub questions_enabled: bool,
+    /// "Spot where notes agree or disagree". Off mutes the tension kind and the comparing
+    /// of notes, and keeps the saved state of both.
+    pub tensions_row: bool,
     /// True while the user accepted the OpenCode Go terms warning.
     pub opencode_terms: bool,
     /// ChatGPT accounts that have seen the first-use "You're using your ChatGPT plan"
@@ -1115,6 +1120,8 @@ impl Default for ReaderPrefs {
             battery_on_ask: true,
             max_notes: 3,
             kinds: [true; 5],
+            questions_enabled: true,
+            tensions_row: true,
             opencode_terms: false,
             chatgpt_confirmed: Vec::new(),
             chatgpt_host_id: String::new(),
@@ -1303,10 +1310,16 @@ impl ReaderPrefs {
     /// What the reader session runs with: when it reads, how many notes, which kinds, battery.
     #[must_use]
     pub fn to_settings(&self) -> delu_ai::ReaderSettings {
-        let mode = self.cadence.mode();
+        let mode = if self.questions_enabled {
+            self.cadence.mode()
+        } else {
+            delu_ai::Mode::Manual
+        };
+        let mut kinds = self.kinds;
+        kinds[crate::delu_ai_rows::TENSION_KIND] &= self.tensions_row;
         let enabled_kinds = KINDS
             .iter()
-            .zip(self.kinds)
+            .zip(kinds)
             .filter(|(_, on)| *on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
@@ -1315,7 +1328,7 @@ impl ReaderPrefs {
         // (question, evidence gap, ambiguity) stay on for local models.
         let disabled_kinds = KINDS
             .iter()
-            .zip(self.kinds)
+            .zip(kinds)
             .filter(|(_, on)| !*on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
@@ -1325,7 +1338,7 @@ impl ReaderPrefs {
             on_battery_manual_only: self.battery_on_ask,
             enabled_kinds,
             disabled_kinds,
-            on_save: self.on_save_check,
+            on_save: self.questions_enabled && self.on_save_check,
             ..delu_ai::ReaderSettings::default()
         }
     }

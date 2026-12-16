@@ -37,6 +37,8 @@ mod native;
 mod scan;
 #[cfg(target_family = "wasm")]
 mod stub;
+#[cfg(target_family = "wasm")]
+pub(crate) use stub::web_files_kept;
 pub(crate) mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;
@@ -70,6 +72,16 @@ pub(crate) enum EmbedPhase {
     Failed(String),
 }
 
+/// Whether the similar-notes files are on this device, as far as this window has looked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum SimilarFiles {
+    #[default]
+    Unchecked,
+    Checking,
+    Kept,
+    Missing,
+}
+
 /// Everything sync keeps for one window.
 #[derive(Default)]
 pub(crate) struct SyncState {
@@ -97,6 +109,7 @@ pub(crate) struct SyncState {
     /// preference defaults on (Option A), but the network waits for this:
     /// at startup an unarmed on-switch only loads an already-cached model.
     pub(crate) embed_armed: bool,
+    pub(crate) similar_files: SimilarFiles,
     /// The web build's model embedder, once the OPFS load lands (slice E). Dropped
     /// with the switch, so the model costs 0 MB while off, as on desktop.
     #[cfg(target_family = "wasm")]

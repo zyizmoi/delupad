@@ -41,6 +41,10 @@ impl Workspace {
         self.web_embed_kick(cx);
         #[cfg(target_family = "wasm")]
         self.web_dsync_kick(cx);
+        // Similar notes that are on come back with their files: nothing is fetched.
+        if self.similar_facts().wanted {
+            self.similar_check(cx);
+        }
         let embedder = self.graph_embedder();
         let spend = self.reader.spend.clone();
         let (traces, unchosen_off) = self.graph.update(cx, |g, cx| {

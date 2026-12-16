@@ -14,6 +14,18 @@ use gpui::{
 use super::{EmbedPhase, embed};
 use crate::app::Workspace;
 use crate::delu_theme::{Token, color};
+/// Whether every file is stored and marked as checked. Reads the markers only.
+pub(crate) async fn web_files_kept() -> bool {
+    for f in embed::MODEL_FILES {
+        let pin = format!("{} {}", f.sha256, f.bytes);
+        let marker = crate::web::storage::read_model_file(&format!("{}.verified", f.name)).await;
+        if !marker.ok().flatten().is_some_and(|m| m == pin.as_bytes()) {
+            return false;
+        }
+    }
+    true
+}
+
 /// The demo libraries of the quick builds carry a hashing stand-in instead of a
 /// model (Cargo feature dev-seed), as they did before slice E.
 fn demo_hashing() -> bool {
@@ -42,6 +54,7 @@ thread_local! {
 /// and the errors are the same.
 async fn load_web_model(
     progress: &embed::DownloadProgress,
+    fetch: bool,
 ) -> Result<Arc<delu_embed::StaticModel>, String> {
     let total_all: u64 = embed::MODEL_FILES.iter().map(|f| f.bytes).sum();
     let mut done: u64 = 0;
@@ -81,6 +94,7 @@ async fn load_web_model(
                 progress.report(done, Some(total_all));
                 b
             }
+            _ if !fetch => return Err("the files are not on this device".to_owned()),
             _ => {
                 let fetched = crate::web::storage::fetch_model_file(
                     f.url, f.bytes, progress, done, total_all,
@@ -429,7 +443,10 @@ impl Workspace {
             self.sync.embed_verifying = false;
         }
         self.sync.embed_armed = on;
-        let _ = crate::delu_sync::prefs::update(|p| p.meaning_search = on);
+        let _ = crate::delu_sync::prefs::update(|p| {
+            p.meaning_search = on;
+            p.similar_started |= on;
+        });
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }
@@ -452,9 +469,22 @@ impl Workspace {
         {
             return;
         }
+        self.web_model_load(true, cx);
+    }
+
+    /// Loads files already found in this browser, without the network.
+    pub(crate) fn similar_load_kept(&mut self, cx: &mut Context<Self>) {
+        self.web_model_load(false, cx);
+    }
+
+    fn web_model_load(&mut self, fetch: bool, cx: &mut Context<Self>) {
         self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
         let generation = self.sync.embed_gen;
-        self.sync.embed = EmbedPhase::Downloading;
+        self.sync.embed = if fetch {
+            EmbedPhase::Downloading
+        } else {
+            EmbedPhase::Loading
+        };
         self.sync.embed_received = 0;
         self.sync.embed_total = None;
         self.sync.embed_verifying = false;
@@ -490,7 +520,7 @@ impl Workspace {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let loaded = load_web_model(&progress).await;
+            let loaded = load_web_model(&progress, fetch).await;
             let _ = this.update(cx, |w, cx| {
                 if WEB_MODEL_GEN.with(|g| g.get()) != ticket
                     || !crate::delu_sync::prefs::get().meaning_search
@@ -504,7 +534,13 @@ impl Workspace {
                                 Ok(model.clone() as Arc<dyn delu_embed::Embedder>)
                             })));
                         w.sync.embed = EmbedPhase::Ready;
+                        w.sync.similar_files = super::SimilarFiles::Kept;
                         w.graph_push_embedder(cx);
+                    }
+                    // A look that found the files gone says so on the page, and fetches nothing.
+                    Err(_) if !fetch => {
+                        w.sync.similar_files = super::SimilarFiles::Missing;
+                        w.sync.embed = EmbedPhase::Off;
                     }
                     Err(e) => {
                         w.sync.embed_verifying = false;

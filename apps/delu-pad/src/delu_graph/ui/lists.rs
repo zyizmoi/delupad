@@ -556,7 +556,7 @@ impl Workspace {
         col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Proposed"))
             .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. Confirming saves the link in the note it belongs to."));
         if list.is_empty() {
-            let on = crate::settings::prefs().graph.ai_relations_on();
+            let on = crate::delu_ai_rows::comparing_on(&crate::settings::prefs());
             col = col.child(
                 div()
                     .text_size(px(14.))

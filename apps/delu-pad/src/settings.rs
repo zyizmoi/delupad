@@ -3622,7 +3622,8 @@ impl Workspace {
         if p.reader != old.reader {
             self.reader_apply_prefs(cx);
         }
-        if p.graph != old.graph {
+        // The agree row gates the comparing of notes, which the graph holds.
+        if p.graph != old.graph || p.reader.tensions_row != old.reader.tensions_row {
             let g = p.graph.clone();
             self.graph.update(cx, |m, cx| m.set_prefs(g, cx));
         }
