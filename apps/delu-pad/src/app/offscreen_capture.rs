@@ -1432,7 +1432,7 @@ fn ai_settings_offscreen() {
 }
 
 /// The comments sheet and the bar's sentence popover, one picture per row of
-/// the sentence table: 390 and 320 with and without comments, the desktop
+/// the sentence table: 390, 360 and 320 with and without comments, the desktop
 /// popover at 1440, and the permission with its banner up (the bar and the
 /// phone), all light and dark. `TONE_SHOT_DIR` names the folder (inert
 /// otherwise; a JSON beside each PNG records the sentence, action and boxes).
@@ -1621,7 +1621,7 @@ fn tone_sheet_offscreen() {
 
     // The phone: the comments sheet at 390 and 320, with and without comments,
     // the banner closed (the sheet says the permission sentence itself).
-    for width in [390., 320.] {
+    for width in [390., 360., 320.] {
         // A window per width: a resized one keeps its first layout here.
         let (phone, phone_win) = open(&mut cx, (width, 844.));
         cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
@@ -1656,7 +1656,7 @@ fn tone_sheet_offscreen() {
                     let action_box = rect(&mut cx, phone_win, "sheet-sentence-action");
                     let pin = rect(&mut cx, phone_win, "card-pin");
                     let picture = format!(
-                        "v6-{name}-{}-{}-{width}",
+                        "v7-{name}-{}-{}-{width}",
                         commented(with_comments),
                         themed(dark)
                     );
@@ -1670,6 +1670,24 @@ fn tone_sheet_offscreen() {
                             "actionBox": action_box, "pin": pin,
                         }),
                     );
+                    // In the real face every action keeps its label 8 px inside.
+                    for (button, label) in [
+                        ("act-fair", "act-fair-label"),
+                        ("act-dismiss", "act-dismiss-label"),
+                        ("act-argue", "act-argue-label"),
+                    ] {
+                        let (Some(b), Some(l)) = (
+                            rect(&mut cx, phone_win, button),
+                            rect(&mut cx, phone_win, label),
+                        ) else {
+                            continue;
+                        };
+                        assert!(
+                            n(&l, "x") - n(&b, "x") >= 8.
+                                && n(&b, "x") + n(&b, "w") - n(&l, "x") - n(&l, "w") >= 8.,
+                            "{picture}: {button} keeps 8 px inside: {l} in {b}"
+                        );
+                    }
                     let sentence_box = sentence_box.expect("the sentence is drawn");
                     let sheet = rect(&mut cx, phone_win, "touch-sheet").expect("the sheet");
                     assert_eq!(n(&sheet, "w"), f64::from(width), "{picture}: the width");
@@ -1741,7 +1759,7 @@ fn tone_sheet_offscreen() {
                 let (s, a) = r.reader.sentence(app, desk.entity_id()).unwrap_or_default();
                 (s, a.map(|a| format!("{a:?}")).unwrap_or_default())
             });
-            let picture = format!("v6-{name}-popover-{}-1440", themed(dark));
+            let picture = format!("v7-{name}-popover-{}-1440", themed(dark));
             assert!(popover.is_some(), "{picture}: the popover is up");
             shot(
                 &mut cx,
@@ -1793,7 +1811,7 @@ fn tone_sheet_offscreen() {
             dress(&mut cx, dark);
             settle(&mut cx, &ws, win);
             let words = rect(&mut cx, win, "reader-held-words");
-            let picture = format!("v6-permission-missing-bar-{}-{width}", themed(dark));
+            let picture = format!("v7-permission-missing-bar-{}-{width}", themed(dark));
             println!(
                 "{picture}: banner {} held {} words {}",
                 rect(&mut cx, win, "consent-banner").is_some(),
@@ -1834,7 +1852,7 @@ fn tone_sheet_offscreen() {
                 .expect("the press");
                 settle(&mut cx, &ws, win);
                 let picture = format!(
-                    "v6-permission-missing-banner-{}-{}-{width}",
+                    "v7-permission-missing-banner-{}-{}-{width}",
                     commented(with_comments),
                     themed(dark)
                 );

@@ -1,5 +1,5 @@
-//! Offscreen pictures of the top bar's state words, for review by eye: reading, failed,
-//! stopped, waiting, the consent hold, and the comment count they stand in for. The Metal
+//! Offscreen pictures of the top bar's state words, for review by eye: every word the bar
+//! says, the consent hold, and the comment count they stand in for. The Metal
 //! headless renderer draws them with the real fonts; nothing is typed into the note, no
 //! window shows and nothing leaves the temp dir.
 //!
@@ -16,11 +16,16 @@ use crate::shared_store::SharedStore;
 use gpui::{AnyWindowHandle, AppContext, HeadlessAppContext, px};
 
 const NOTE: &str = "A street is a room without a ceiling";
-const STATES: [&str; 6] = [
+const STATES: [&str; 11] = [
     "reading",
     "failed",
     "stopped",
+    "model-gone",
     "waiting",
+    "nothing-new",
+    "couldnt-read",
+    "couldnt-place",
+    "nothing-switched-on",
     "needs-your-permission",
     "5-comments",
 ];
@@ -62,6 +67,27 @@ fn set_state(w: &mut Workspace, state: &str, cx: &mut gpui::Context<Workspace>) 
             });
         }
         "waiting" => w.reader.wake_at = Some(now + 60_000),
+        "model-gone" => {
+            w.reader.stopped = Some(crate::delu_reader::state::Stopped {
+                line: "mock-model is no longer offered by Anthropic.".into(),
+                action: delu_reader::FailureAction::ChangeModel,
+                until_ms: now + 3_600_000,
+                reset_ms: None,
+                provider: String::new(),
+                model: String::new(),
+            });
+        }
+        "nothing-new" => w.reader.nothing_until = now + 60_000,
+        "couldnt-read" => w.reader.set_line_at(
+            &key,
+            Some(crate::delu_settings::unreadable_line(false).into()),
+        ),
+        "couldnt-place" => w
+            .reader
+            .set_line_at(&key, Some("Delu found nothing it could point to".into())),
+        "nothing-switched-on" => w
+            .reader
+            .set_line_at(&key, Some(delu_reader::NO_KINDS_LINE.into())),
         _ => {}
     }
     w.reader.cards = (0..5)
@@ -218,7 +244,7 @@ fn state_word_offscreen() {
                         let worded = !matches!(state, "5-comments" | "needs-your-permission");
                         assert_eq!(word, worded, "{state} {width}");
                         let name = format!(
-                            "state-{state}-{}-{}{}.png",
+                            "v7-bar-{state}-{}-{}{}.png",
                             width as u32,
                             if dark { "dark" } else { "light" },
                             if touch { "-touch" } else { "" }
