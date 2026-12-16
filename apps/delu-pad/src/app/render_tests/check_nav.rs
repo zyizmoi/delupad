@@ -4,7 +4,7 @@
 //! the reader, and record every request the model saw (which note, which paragraphs) and the line
 //! each note shows. The owner's screenshots (s70/s71) were one note's check printed on another.
 
-use super::{draw, open_files};
+use super::{draw, open_files, select_words};
 use crate::app::Workspace;
 use crate::shared_store::SharedStore;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -487,6 +487,245 @@ fn a_new_note_does_not_inherit_the_last_notes_check(cx: &mut TestAppContext) {
         assert_eq!(w.reader.live().count(), 2, "A's check landed its notes")
     });
     assert_eq!(log.notes(), ["NOTE-A"], "no request for the new note");
+}
+
+/// Makes one note the way New note does (a blank `Untitled.md`, then a title
+/// typed and saved, a body written), reads it with Delu, and adds the person's
+/// own margin note on a selection. Returns (path, list entry id, annotation
+/// log id); asserts every card it shows belongs to that one log and is not
+/// detached.
+#[cfg(not(target_family = "wasm"))]
+fn make_noted_note(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    title: &str,
+    body: &str,
+) -> (String, String, String) {
+    ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
+    cx.run_until_parked();
+    draw(cx, ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        use delu_doc::editor::core::{Pos, Selection};
+        let ed = w.editor.clone().expect("the new note is open");
+        ed.update(cx, |e, cx| {
+            e.set_title(title, cx);
+            let mut target = None;
+            e.core.doc.for_each_block(|b| {
+                if target.is_none() && b.kind.has_text() {
+                    target = Some(b.id);
+                }
+            });
+            e.core.sel = Selection::caret(Pos::new(target.expect("a body block"), 0));
+            e.core.insert_text(body);
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    // The title's rename is debounced like any save: run the save now.
+    ws.update_in(cx, |w, window, cx| {
+        if let Some(ed) = w.editor.clone() {
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        }
+        w.schedule_save(window, cx);
+        let _ = w.flush(cx);
+    });
+    cx.run_until_parked();
+    let (rel, id) = ws.read_with(cx, |w, _| {
+        let e = w
+            .entries
+            .iter()
+            .find(|e| e.meta.rel.starts_with(title))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{title} is listed: {:?}",
+                    w.entries.iter().map(|e| &e.meta.rel).collect::<Vec<_>>()
+                )
+            });
+        (e.meta.rel.clone(), e.id.clone())
+    });
+    // The reader follows the renamed note by its id.
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    cx.run_until_parked();
+    draw(cx, ws, (1360., 900.));
+    // Delu reads it.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    settle_reader(ws, cx);
+    // The person's own note on a selection.
+    select_words(ws, cx, "everyone always loves");
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_note_cancel(cx));
+    let anns = ws.read_with(cx, |w, _| {
+        w.reader.bridge.as_ref().expect("bridge").annotations(&rel)
+    });
+    assert!(!anns.is_empty(), "{rel} kept its cards: {anns:?}");
+    let log_id = anns[0].note_id.as_str().to_owned();
+    for a in &anns {
+        assert_eq!(
+            a.note_id.as_str(),
+            log_id,
+            "{rel}: a card of {} showing here",
+            a.note_id
+        );
+        assert_ne!(
+            a.state,
+            delu_annot::State::Detached,
+            "{rel}: {:?}",
+            a.anchor.exact
+        );
+    }
+    (rel, id, log_id)
+}
+
+/// Every note made by New note starts life as `Untitled.md`; a second one must not
+/// inherit the first's identity (the live web report: three notes' comments in one
+/// log, and the later notes showing the first's cards as Detached). Three notes in a
+/// row, each titled, written, checked by Delu and noted by the person: three ids,
+/// every card under its own note, nothing detached; and a restart finds the same.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn three_new_notes_in_a_row_get_three_identities(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "Parking".to_owned(),
+            "# Parking\n\nCities copy the same parking quota.\n".to_owned(),
+        )],
+    );
+    recording_bridge(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let mut made: Vec<(String, String)> = Vec::new();
+    for (i, title) in ["Hand test A", "Hand test B", "Hand test C"]
+        .iter()
+        .enumerate()
+    {
+        let body = format!(
+            "NOTE-{} everyone always loves a quota, so nobody checks the numbers at all.\n",
+            ["A", "B", "C"][i]
+        );
+        let (rel, _, log_id) = make_noted_note(&ws, cx, title, &body);
+        made.push((rel, log_id));
+    }
+    for (i, (rel, id)) in made.iter().enumerate() {
+        for (j, (_, other)) in made.iter().enumerate() {
+            if i != j {
+                assert_ne!(id, other, "{rel} must not share a log with note {j}");
+            }
+        }
+    }
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.detached.is_empty(),
+            "nothing is detached: {:?}",
+            w.reader
+                .detached
+                .iter()
+                .map(|d| d.id.clone())
+                .collect::<Vec<_>>()
+        );
+    });
+    // A restart: the same notes find the same logs, once each, nothing detached.
+    let dir = cx.update(|_, cx| cx.global::<SharedStore>().top_dirs()[0].clone());
+    app_gone(ws, cx);
+    cx.cx.update(|cx| {
+        cx.set_global(SharedStore::with_top_folders(
+            delu_doc::top_folders::TopFolders::transient(),
+        ));
+        cx.global::<SharedStore>()
+            .add_folder(&dir)
+            .expect("the library opens again");
+    });
+    let (ws, cx) = cx.cx.add_window_view(Workspace::new);
+    cx.run_until_parked();
+    for (rel, log_id) in &made {
+        let entry = ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| &e.meta.rel == rel)
+                .map(|e| e.id.clone())
+                .expect("the note is listed")
+        });
+        ws.update_in(cx, |w, window, cx| w.open(&entry, window, cx));
+        cx.run_until_parked();
+        ws.read_with(cx, |w, _| {
+            let bridge = w.reader.bridge.as_ref().expect("bridge");
+            assert_eq!(
+                bridge.note_id_at(rel).as_deref(),
+                Some(log_id.as_str()),
+                "{rel} keeps its log across a restart"
+            );
+            let anns = bridge.annotations(rel);
+            assert!(!anns.is_empty(), "{rel} shows its cards after a restart");
+            assert!(
+                anns.iter().all(|a| a.note_id.as_str() == log_id),
+                "{rel}: another note's card after a restart: {anns:?}"
+            );
+            assert!(
+                w.reader.detached.is_empty(),
+                "{rel}: nothing is detached after a restart: {:?}",
+                w.reader
+                    .detached
+                    .iter()
+                    .map(|d| d.id.clone())
+                    .collect::<Vec<_>>()
+            );
+        });
+    }
+}
+
+/// A note deleted before the next New note is made: the next note still gets a
+/// new identity, and the deleted note's log never shows on it.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_new_note_after_a_deleted_one_gets_a_new_identity(cx: &mut TestAppContext) {
+    let (ws, cx) = open_files(
+        cx,
+        &[(
+            "Parking".to_owned(),
+            "# Parking\n\nCities copy the same parking quota.\n".to_owned(),
+        )],
+    );
+    recording_bridge(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (_, entry_a, log_a) = make_noted_note(
+        &ws,
+        cx,
+        "Hand test A",
+        "NOTE-A everyone always loves a quota, so nobody checks the numbers at all.\n",
+    );
+    ws.update_in(cx, |w, window, cx| {
+        w.delete_docs(&[entry_a], window, cx);
+    });
+    cx.run_until_parked();
+    let (rel_b, _, log_b) = make_noted_note(
+        &ws,
+        cx,
+        "Hand test B",
+        "NOTE-B everyone always loves a quota, so nobody checks the numbers at all.\n",
+    );
+    assert_ne!(log_a, log_b, "the next note gets a new identity");
+    ws.read_with(cx, |w, _| {
+        let anns = w
+            .reader
+            .bridge
+            .as_ref()
+            .expect("bridge")
+            .annotations(&rel_b);
+        assert!(
+            anns.iter().all(|a| a.note_id.as_str() != log_a),
+            "{rel_b} shows the deleted note's card: {anns:?}"
+        );
+        assert!(
+            w.reader.detached.is_empty(),
+            "nothing is detached: {:?}",
+            w.reader
+                .detached
+                .iter()
+                .map(|d| d.id.clone())
+                .collect::<Vec<_>>()
+        );
+    });
 }
 
 /// Three notes at most are read at once. A fourth Check me says so plainly and stops nothing.

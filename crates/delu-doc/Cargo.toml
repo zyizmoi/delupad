@@ -35,6 +35,7 @@ markup5ever_rcdom.workspace = true
 sha1_smol.workspace = true# Front matter: a Markdown file's whole title is kept there when its file name cannot hold it.
 sha2.workspace = true
 delu-md.workspace = true
+delu-annot.workspace = true
 
 # file_ids: a file's NTFS index (GetFileInformationByHandle), what an inode is elsewhere.
 [target.'cfg(windows)'.dependencies]

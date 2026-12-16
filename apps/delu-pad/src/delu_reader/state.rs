@@ -335,7 +335,7 @@ pub(crate) fn titles_by_id(
 ) -> std::collections::HashMap<String, (String, Option<String>)> {
     notes
         .filter_map(|(title, text)| {
-            let id = delu_md::frontmatter_get(&text, "id").filter(|i| !i.is_empty())?;
+            let id = delu_md::identity_note_id(&text)?;
             let date = delu_md::frontmatter_get(&text, "created").and_then(|d| short_date(&d));
             Some((id, (title, date)))
         })
@@ -526,6 +526,15 @@ pub(crate) struct DeluReader {
     /// Try again can resubmit and Cancel leaves the half-written note
     /// open; only leaving without it clears them.
     pub(crate) comment_failed: Option<(String, String, bool)>,
+    /// A settle pass is out on the background executor (planned here,
+    /// executed there, booked here); one at a time.
+    pub(crate) settling: bool,
+    /// Ids whose settle job failed since the last fresh kick: left out of
+    /// planning (warned once) until the next sweep can change something.
+    pub(crate) settle_failed: std::collections::HashSet<String>,
+    /// A fresh kick arrived while a pass was out: clear `settle_failed`
+    /// when the pass lands and re-plan.
+    pub(crate) settle_fresh_pending: bool,
     pub(crate) note_field: Entity<TextField>,
     /// Every model run that is out, by the id of the note it belongs to: a check keeps its own
     /// note's line, progress and Stop.
@@ -601,6 +610,9 @@ pub(crate) struct DeluReader {
     /// Set while the mirror is behind the editor: the edit's sync waits for a pause in typing
     /// (`SYNC_PAUSE`) so a keystroke does no work proportional to the whole note.
     pub(crate) sync_due: Option<Task<()>>,
+    /// A background repair plan is being computed over the whole library
+    /// (see glue's `reader_maybe_repair`); one at a time.
+    pub(crate) repair_in_flight: bool,
     /// A drop's old/new paragraph, applied to sidecar anchors after the mirror sync.
     pub(crate) pending_move: Option<crate::editor::MovedRun>,
     /// Dropped runs and the quotes they took with them, so one undo puts the
@@ -669,6 +681,9 @@ impl DeluReader {
             editing: None,
             fresh: false,
             comment_failed: None,
+            settling: false,
+            settle_failed: std::collections::HashSet::new(),
+            settle_fresh_pending: false,
             note_field: cx.new(|cx| {
                 let mut f = TextField::new("Your note", cx);
                 f.wrap = true;
@@ -706,6 +721,7 @@ impl DeluReader {
             heights: Rc::default(),
             wake: None,
             sync_due: None,
+            repair_in_flight: false,
             pending_move: None,
             move_history: Vec::new(),
             spend: {
@@ -1445,12 +1461,37 @@ mod tests {
     }
 
     #[test]
+    fn a_persons_own_id_lines_do_not_change_card_titles() {
+        let plain = titles_by_id(
+            [(
+                "A".to_owned(),
+                "---\ndelu-id: abc1\ncreated: 2026-03-14\n---\n# A\n".to_owned(),
+            )]
+            .into_iter(),
+        );
+        let authored = titles_by_id(
+            [
+                (
+                    "A".to_owned(),
+                    "---\nid: project-x\ndelu-id: abc1\ncreated: 2026-03-14\n---\n# A\n".to_owned(),
+                ),
+                (
+                    "B".to_owned(),
+                    "---\nid: 202401011200\ncreated: 2026-03-15\n---\n# B\n".to_owned(),
+                ),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(plain, authored);
+    }
+
+    #[test]
     fn a_source_outside_the_mirror_is_found_by_its_id() {
         let ids = titles_by_id(
             [
                 (
                     "Why I quit tracking habits".to_owned(),
-                    "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TW5\ncreated: 2026-03-14\n---\n# Why\n"
+                    "---\ndelu-id: 01JET5W3CQ8M2K4N6P7R9S0TW5\ncreated: 2026-03-14\n---\n# Why\n"
                         .to_owned(),
                 ),
                 ("No id".to_owned(), "# No id\n".to_owned()),
