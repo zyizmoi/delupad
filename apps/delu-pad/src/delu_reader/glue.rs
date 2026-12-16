@@ -2921,6 +2921,13 @@ impl Workspace {
             .map_or(0, |p| p.cards);
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
         let first_card_ms = run_ui.as_ref().and_then(|r| r.first_card_ms);
+        // A local reply's cards are read only from the whole reply, so its first one lands
+        // as the call ends.
+        let first_card_ms = first_card_ms.or_else(|| {
+            let reply = result.as_ref().ok().filter(|_| was_local && streamed)?;
+            let answer = delu_ai::strip_think_spans(&reply.text);
+            (!delu_ai::CardStream::new().push(&answer).is_empty()).then_some(ms)
+        });
         forget_interrupted(&CheckKey {
             top: run_top.clone(),
             note: key.to_owned(),
