@@ -246,6 +246,15 @@ impl Workspace {
             }
     }
 
+    /// Both single switches are off: the model goes now, not at the next start.
+    pub(crate) fn similar_unused(&mut self, cx: &mut Context<Self>) {
+        crate::delu_sync::similar_model::release(cx);
+        self.sync.embed_armed = false;
+        self.similar_drop_closed();
+        self.gx_live_clear();
+        self.sync_poke();
+    }
+
     /// Something needs similar notes: Connections or the Graph is open (`opened`, a
     /// person's doing), or a comparison is due. Loads the files kept here, once for every
     /// window; missing files are left missing.

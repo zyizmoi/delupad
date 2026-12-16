@@ -3663,6 +3663,11 @@ impl Workspace {
         if p.reader != old.reader {
             self.reader_apply_prefs(cx);
         }
+        // Neither single switch left: nothing uses the similar-notes model.
+        let uses = |p: &Preferences| p.graph.similar || p.graph.same_question;
+        if uses(&old) && !uses(&p) {
+            self.similar_unused(cx);
+        }
         // The agree row gates the comparing of notes, which the graph holds.
         if p.graph != old.graph || p.reader.tensions_row != old.reader.tensions_row {
             let g = p.graph.clone();
