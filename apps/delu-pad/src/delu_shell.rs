@@ -186,6 +186,9 @@ pub(crate) struct BarPlan {
     pub folder: bool,
     /// The Links button: the graph glyph and the word "Links", whole or not at all.
     pub links: bool,
+    /// The Links button as its glyph alone, when the word does not fit:
+    /// it gives way before the status words do.
+    pub links_icon: bool,
     pub words: bool,
     /// The mic button, and whether it keeps its word ("Speak").
     pub mic: bool,
@@ -319,7 +322,16 @@ pub(crate) fn bar_plan(
     links: f32,
     extras: Extras,
 ) -> BarPlan {
-    bar_plan_for(room, title_slack, folder, words_extra, links, extras, false)
+    bar_plan_for(
+        room,
+        title_slack,
+        folder,
+        words_extra,
+        links,
+        if links > 0. { 39. } else { 0. },
+        extras,
+        false,
+    )
 }
 
 /// [`bar_plan`] with the wide desktop's order: there Speak outranks the
@@ -335,6 +347,7 @@ fn bar_plan_for(
     folder: f32,
     words_extra: f32,
     links_w: f32,
+    links_icon_w: f32,
     extras: Extras,
     mic_first: bool,
 ) -> BarPlan {
@@ -358,13 +371,22 @@ fn bar_plan_for(
         room -= folder;
     }
     let links;
+    let mut links_icon = false;
     let (mic, mic_label);
     if mic_first {
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
         links = links_w > 0. && take(&mut room, links_w);
+        if !links && links_w > 0. {
+            // A zero icon width means the caller already charged it as a
+            // fixed cost (the button itself never folds): show the glyph.
+            links_icon = links_icon_w <= 0. || take(&mut room, links_icon_w);
+        }
     } else {
         links = links_w > 0. && take(&mut room, links_w);
+        if !links && links_w > 0. {
+            links_icon = links_icon_w <= 0. || take(&mut room, links_icon_w);
+        }
         mic = extras.mic_icon > 0. && take(&mut room, extras.mic_icon);
         mic_label = mic && extras.mic_label > 0. && take(&mut room, extras.mic_label);
     }
@@ -376,10 +398,13 @@ fn bar_plan_for(
     let palette_field = search_icon && take(&mut room, extras.palette_field - extras.palette_icon);
     let palette_icon = search_icon && !palette_field;
     let new_label = extras.new_label > 0. && take(&mut room, extras.new_label);
-    let words = take(&mut room, words_extra);
+    // Zero-cost words (already charged as a fixed cost by the caller) show
+    // even when the spends above took the room below nothing.
+    let words = words_extra <= 0. || take(&mut room, words_extra);
     BarPlan {
         folder: keep_folder,
         links,
+        links_icon,
         words,
         mic,
         mic_label,
@@ -2285,9 +2310,9 @@ impl Workspace {
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
         let reading = self.reader.busy();
-        let status = self.reader.status_text();
+        let status = self.reader.status_text(cx, cx.entity_id());
         // the worried mark while the status says that something Delu tried went wrong
-        let bare = self.reader.bar_status();
+        let bare = self.reader.bar_status(cx, cx.entity_id());
         let delu_mark = crate::delu_face::mark(bare.worried);
         let status = if touch && !long_status {
             status
@@ -2338,18 +2363,22 @@ impl Workspace {
         let (toggle_dx, group_dx) = crate::shell::chrome::bar_move(true);
         // what room the bar has beside the title: the left side as it is laid out below, the
         // right-hand controls (More, Check me with its key cap, the mic) and the gap
-        let arrows_on = !self.focus_mode.on();
+        let mut arrows_on = !self.focus_mode.on();
         // the measured left side: the shared cluster (toggle, pair) and the gap before the title
-        let left = f32::from(crate::shell::chrome::lead())
+        let mut left = f32::from(crate::shell::chrome::lead())
             + crate::shell::chrome::leading_w(show_toggle, arrows_on)
             + f32::from(crate::shell::chrome::gap());
         // What the right side keeps in any case, and what goes as the room shortens, in the
         // design's order (design/navigation/desktop-medium.png): the mic's word, then Links,
         // then the folder and the status words; the title keeps its minimum. Phones keep all.
         let compact = env.layout == crate::delu_mobile::Layout::Compact;
-        // Links shows on every bar but the phone's (its own top bar carries the same button);
-        // a narrow bar drops it whole rather than shrinking it to a glyph or a count.
-        let has_links = self.gx_chip(cx).filter(|_| !compact).is_some();
+        // Links shows on every bar but the phone's (its own top bar carries the same button).
+        // At 700 and up it is whole (glyph, word, count) or the glyph alone, never gone
+        // and never cut off (QA50, QA56): the glyph is a fixed cost, the word and count
+        // are the upgrade the plan asks for.
+        let chip_counts = self.gx_chip(cx).filter(|_| !compact);
+        let has_links = chip_counts.is_some();
+        let links_count = chip_counts.map(|(all, _, _)| all).unwrap_or(0);
         let gap = if touch { 6. } else { 10. };
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
         // two-pane touch bar shows, 113 on the desktop (the frames' 112).
@@ -2422,6 +2451,28 @@ impl Workspace {
         } else {
             0.
         };
+        // Tight room: the arrows fold before the title is cut or the Links
+        // glyph is pushed out (neither may leave at 700 and up): their width
+        // goes back to the left side's room either way. Judged on the window
+        // width, not the pane's, so the sidebar's slide cannot flip it
+        // mid-animation and jump the title.
+        if arrows_on
+            && left
+                + right_base
+                + title_w
+                + BAR_GAP
+                + BAR_EDGE
+                + if has_links && window.viewport_size().width >= px(700.) {
+                    39.
+                } else {
+                    0.
+                }
+                > f32::from(window.viewport_size().width)
+        {
+            arrows_on = false;
+            left -= crate::shell::chrome::leading_w(show_toggle, true)
+                - crate::shell::chrome::leading_w(show_toggle, false);
+        }
         let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
         let mut extras = if reader && !compact && voice_on {
             Extras {
@@ -2495,26 +2546,46 @@ impl Workspace {
         } else {
             0.
         };
-        // A held bar keeps its words where they never fold: they are a fixed cost like Check me,
-        // so Links, the folder and the extra controls give way instead (QA 50 P2-1: at 1440
-        // the Connections pill took the room and "held until you choose" went with it).
-        let (room, words_extra) = if held {
+        // The status words never fold away (held or not) at desktop widths:
+        // they are a fixed cost like Check me, so Links (to its glyph), the
+        // folder and the extra controls give way instead — below the widths
+        // where they folded, "reading"/"nothing new"/"failed"/"stopped"
+        // could not be read at all (QA 50 P2-1, then the narrow-window
+        // reports). A phone-width pane (< 700) keeps its own fold.
+        let (room, words_extra) = if held || window.viewport_size().width >= px(700.) {
             (room - words_extra, 0.)
         } else {
             (room, words_extra)
         };
         // The Links button measured: padding, the graph glyph, the gap and the word.
+        // (No count is drawn: slice D decided a dot, no badge. The number
+        // lives only in the button's name and tooltip.)
         let links_w = if has_links {
             bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.
         } else {
             0.
+        };
+        // The Links glyph is a fixed cost too at desktop widths (charged
+        // here, asked at zero in the plan; the word is the upgrade, charged
+        // on top): the button itself never folds. Below 700 the phone fold
+        // keeps its own way.
+        let charged_icon = has_links && window.viewport_size().width >= px(700.);
+        let room = if charged_icon {
+            room - links_w.min(39.)
+        } else {
+            room
         };
         let mut plan = bar_plan_for(
             room,
             title_slack,
             crumb_w,
             words_extra,
-            links_w,
+            if charged_icon {
+                (links_w - 39.).max(0.)
+            } else {
+                links_w
+            },
+            if charged_icon { 0. } else { 39. },
             extras,
             env.layout.docked() && !touch,
         );
@@ -2630,14 +2701,33 @@ impl Workspace {
         } else {
             None
         };
-        let links_el = (has_links && plan.links).then(|| {
+        let links_el = (has_links && (plan.links || plan.links_icon)).then(|| {
             let on = self.gx.note_connections;
-            div()
+            let icon_only = !plan.links;
+            // One name in both forms, the count included when there is one:
+            // the tooltip and the screen-reader label never change with
+            // the fold. No count is drawn (slice D: a dot, no badge).
+            let name: SharedString = match links_count {
+                0 => "Links".into(),
+                1 => "1 link".into(),
+                n => format!("{n} links").into(),
+            };
+            let el = div()
                 .id("tb-conn")
                 .debug_selector(|| "tb-conn".into())
+                .role(Role::Button)
+                .aria_label(name.clone())
+                .tip(&name, None)
                 .no_drag()
                 .relative()
-                .h(px(if touch { bh } else { 26. }))
+                .h(px(if icon_only {
+                    if touch { bh } else { 28. }
+                } else if touch {
+                    bh
+                } else {
+                    26.
+                }))
+                .when(icon_only, |d| d.min_w(px(28.)).min_h(px(28.)))
                 .pl(px(8.))
                 .pr(px(9.))
                 .flex()
@@ -2654,11 +2744,11 @@ impl Workspace {
                 .hover(|s| s.bg(c(Token::Paper3)))
                 .active(|s| s.top(px(1.)))
                 .child(glyph("dl-graph", ink3))
-                .child(
+                .children(plan.links.then(|| {
                     div()
                         .debug_selector(|| "tb-conn-label".into())
-                        .child("Links"),
-                )
+                        .child("Links")
+                }))
                 .when(self.gx_live_dot(), |d| {
                     // Slice D: the silent signal — a 6 px ink dot, no badge. Item 14:
                     // inset far enough to sit inside the pill's round end at both
@@ -2690,7 +2780,24 @@ impl Workspace {
                             .border_color(c(Token::Rule3)),
                     )
                 })
-                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)))
+                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)));
+            // The same focus ring in both forms (the glyph alone is a full
+            // button: tab stop, ring, 28 px target, tooltip and name).
+            crate::design::focus::control(
+                el,
+                if touch {
+                    bh / 2.
+                } else if icon_only {
+                    14.
+                } else {
+                    13.
+                },
+                false,
+                false,
+                false,
+                window,
+                cx,
+            )
         });
         div()
             .id("top-bar")
@@ -2905,13 +3012,14 @@ impl Workspace {
                         }))
                         .child("Check me")
                         .children(
-                            (!touch || env.layout.docked() || env.input.hardware_keyboard()).then(
-                                || {
-                                    kbd(c(Token::HlInk)).child(
-                                        crate::shortcuts::keys("\u{2318}\u{21b5}").to_string(),
-                                    )
-                                },
-                            ),
+                            (pane_w >= 1000.
+                                && (!touch
+                                    || env.layout.docked()
+                                    || env.input.hardware_keyboard()))
+                            .then(|| {
+                                kbd(c(Token::HlInk))
+                                    .child(crate::shortcuts::keys("\u{2318}\u{21b5}").to_string())
+                            }),
                         ),
                 )
             })
@@ -3421,6 +3529,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 links: false,
+                links_icon: false,
                 words: true,
                 mic: false,
                 mic_label: false,
@@ -3444,6 +3553,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 links: true,
+                links_icon: false,
                 words: true,
                 mic: false,
                 mic_label: false,
@@ -3468,6 +3578,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 links: true,
+                links_icon: false,
                 words: true,
                 mic: false,
                 mic_label: false,
@@ -3500,6 +3611,7 @@ mod tests {
             BarPlan {
                 folder: true,
                 links: false,
+                links_icon: false,
                 words: true,
                 mic: false,
                 mic_label: false,
@@ -3606,7 +3718,7 @@ mod tests {
         let links = links_w();
         // room for Speak with its word and Links, and one pixel less
         let room = links + 38. + 60. - 1.;
-        let wide = bar_plan_for(room, 0., 0., 0., links, extras, true);
+        let wide = bar_plan_for(room, 0., 0., 0., links, 39., extras, true);
         assert!(wide.mic && wide.mic_label);
         assert!(!wide.links);
         // the same room in the medium order spends it on Links and loses Speak's word

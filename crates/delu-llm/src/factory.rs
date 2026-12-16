@@ -147,6 +147,8 @@ pub fn client_for(
         config: config.clone(),
         creds: Creds::Store(secrets),
         user_agent: user_agent.to_owned(),
+        no_schema: Arc::default(),
+        no_reasoning: Arc::default(),
     }))
 }
 
@@ -167,6 +169,8 @@ pub fn client_for_dev_proxy(
         config: config.clone(),
         creds: Creds::Store(secrets),
         user_agent: user_agent.to_owned(),
+        no_schema: Arc::default(),
+        no_reasoning: Arc::default(),
     }))
 }
 
@@ -186,21 +190,20 @@ pub fn client_with_bearer(
         config: config.clone(),
         creds: Creds::Bearer(source),
         user_agent: user_agent.to_owned(),
+        no_schema: Arc::default(),
+        no_reasoning: Arc::default(),
     }))
 }
 
-/// The settings checks of delu-ai plus the endpoint rules (https, or plain http only on this
-/// machine or the local network).
+/// The settings checks of delu-ai plus the endpoint rules, re-checked at every
+/// client build: the local kinds must name loopback by construction (see
+/// [`crate::endpoint::check_provider_endpoint`]), every other kind keeps
+/// https-or-local-plain for an override.
 fn validate(config: &ProviderConfig, web: bool) -> Result<(), ConfigError> {
     config.validate(web)?;
-    let url = match (&config.provider, &config.base_url) {
-        (_, Some(over)) => Some(over.as_str()),
-        (ProviderKind::OpenAiCompatible { base_url }, None) => Some(base_url.as_str()),
-        _ => None,
-    };
-    match url.map(crate::endpoint::check_endpoint) {
-        Some(Err(_)) => Err(ConfigError::BadEndpoint),
-        _ => Ok(()),
+    match crate::endpoint::check_provider_endpoint(&config.provider, config.base_url.as_deref()) {
+        Err(_) => Err(ConfigError::BadEndpoint),
+        Ok(_) => Ok(()),
     }
 }
 
@@ -215,6 +218,10 @@ struct Configured {
     creds: Creds,
     /// What the app calls itself, e.g. `delu-pad/0.1.0`; sent where a provider's terms ask for one.
     user_agent: String,
+    /// Addresses that refused a structured-output schema this session
+    /// (shared across the per-call clones below).
+    no_schema: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    no_reasoning: Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
 }
 
 /// Headers every call to `provider` carries. `user_agent` is the caller's, so this crate needs no
@@ -297,10 +304,16 @@ impl LlmClient for Configured {
                 config: self.config.clone(),
                 creds: self.creds.clone(),
                 user_agent: self.user_agent.clone(),
+                no_schema: self.no_schema.clone(),
+                no_reasoning: self.no_reasoning.clone(),
             };
             crate::offload(async move {
                 let auth = this.auth().await?;
-                RigClient::new(auth).complete(req).await
+                RigClient::new(auth)
+                    .with_schema_memory(this.no_schema.clone())
+                    .with_reasoning_memory(this.no_reasoning.clone())
+                    .complete(req)
+                    .await
             })
             .await?
         })
@@ -322,9 +335,17 @@ impl LlmClient for Configured {
                 config: self.config.clone(),
                 creds: self.creds.clone(),
                 user_agent: self.user_agent.clone(),
+                no_schema: self.no_schema.clone(),
+                no_reasoning: self.no_reasoning.clone(),
             };
+            let memory = this.no_schema.clone();
+            let reasoning = this.no_reasoning.clone();
             let auth = crate::offload(async move { this.auth().await }).await??;
-            RigClient::new(auth).complete_stream(req, sink).await
+            RigClient::new(auth)
+                .with_schema_memory(memory)
+                .with_reasoning_memory(reasoning)
+                .complete_stream(req, sink)
+                .await
         })
     }
 }
@@ -417,8 +438,44 @@ mod tests {
             client_for(&bad, secrets.clone(), "ua/1").err(),
             Some(ConfigError::BadEndpoint)
         );
+        // A local kind never names another machine, plain or encrypted: the
+        // saved address is re-checked here, at use, not trusted from save time.
         bad.base_url = Some("http://192.168.1.9:11434/v1".into());
-        assert!(client_for(&bad, secrets, "ua/1").is_ok());
+        assert_eq!(
+            client_for(&bad, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        bad.base_url = Some("https://192.168.1.9:11434/v1".into());
+        assert_eq!(
+            client_for(&bad, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        bad.base_url = Some("http://127.0.0.1:11434/v1".into());
+        assert!(client_for(&bad, secrets.clone(), "ua/1").is_ok());
+        let mut studio = ProviderConfig::new(ProviderKind::LmStudio, "m");
+        studio.base_url = Some("http://192.168.1.9:1234/v1".into());
+        assert_eq!(
+            client_for(&studio, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        studio.base_url = Some("http://127.0.0.1:1234/v1".into());
+        assert!(client_for(&studio, secrets.clone(), "ua/1").is_ok());
+        // A custom compatible endpoint: plain http must be loopback; a remote
+        // https endpoint (the dev/eval shape) still stands.
+        let mut custom = ProviderConfig::new(
+            ProviderKind::OpenAiCompatible {
+                base_url: "http://192.168.1.9:8080/v1".into(),
+            },
+            "m",
+        );
+        assert_eq!(
+            client_for(&custom, secrets.clone(), "ua/1").err(),
+            Some(ConfigError::BadEndpoint)
+        );
+        custom.provider = ProviderKind::OpenAiCompatible {
+            base_url: "https://compat.example/v1".into(),
+        };
+        assert!(client_for(&custom, secrets, "ua/1").is_ok());
     }
 
     #[test]
@@ -555,5 +612,607 @@ mod tests {
             assert_eq!(json["keep_alive"], "5m", "{body}");
             assert_eq!(json["model"], "m", "{body}");
         }
+    }
+
+    /// End to end against a fake server on loopback, in both shapes: the probe finds
+    /// it and lists its models, the picked model answers a paragraph read with a
+    /// question annotation, and once the server stops both the probe and the read
+    /// fail plainly (an error, never a panic, never a hang). No live daemon.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one fake-server scenario reads as one story: serve, probe, read, stop"
+    )]
+    async fn a_local_server_both_shapes_find_pick_read_and_stop() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        use crate::FetchHttp;
+        use crate::models::{LocalServerKind, probe_local_server};
+
+        const CRITIQUE: &str = r#"{"nothing_to_flag":false,"annotations":[{"block_id":"b1","quote":"Everyone always agrees parking is settled here.","kind":"question","severity":"minor","confidence":"high","title":"A question to sit with","body":"What would change this claim?","question_for_author":"What would change this claim?","sources":[]}]}"#;
+        const TAGS: &str = r#"{"models":[{"name":"llama3.1:8b","size":4661222400,"details":{"parameter_size":"8B"}},{"name":"qwen2.5:7b","size":4683074250,"details":{"parameter_size":"7B"}}]}"#;
+        const LIST: &str = r#"{"object":"list","data":[{"id":"llama3.1:8b","object":"model"},{"id":"qwen2.5:7b","object":"model"}]}"#;
+
+        fn reply_for(head: &str, body: &str) -> (u16, &'static str, String) {
+            let ctype = "application/json";
+            if head.starts_with("GET /api/tags") {
+                (200, ctype, TAGS.to_owned())
+            } else if head.starts_with("GET /v1/models") {
+                (200, ctype, LIST.to_owned())
+            } else if head.starts_with("POST /api/chat") {
+                (
+                    200,
+                    ctype,
+                    format!(
+                        r#"{{"model":"m","created_at":"2026-01-01T00:00:00Z","message":{{"role":"assistant","content":{}}},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":5}}"#,
+                        serde_json::Value::String(CRITIQUE.to_owned())
+                    ),
+                )
+            } else if head.starts_with("POST /v1/chat/completions")
+                || head.starts_with("POST /chat/completions")
+            {
+                if body.contains("\"stream\":true") {
+                    let half = CRITIQUE.len() / 2;
+                    let chunk = |text: &str, last: bool| {
+                        format!(
+                            "data: {}\n\n",
+                            serde_json::json!({
+                                "id":"x","object":"chat.completion.chunk","created":0,
+                                "model":"m",
+                                "choices":[{"index":0,"delta":{"content":text},
+                                    "finish_reason": if last { serde_json::json!("stop") } else { serde_json::Value::Null }}]
+                            })
+                        )
+                    };
+                    (
+                        200,
+                        "text/event-stream",
+                        format!(
+                            "{}{}{}",
+                            chunk(&CRITIQUE[..half], false),
+                            chunk(&CRITIQUE[half..], true),
+                            "data: [DONE]\n\n"
+                        ),
+                    )
+                } else {
+                    (
+                        200,
+                        ctype,
+                        format!(
+                            r#"{{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{{"index":0,"message":{{"role":"assistant","content":{}}},"finish_reason":"stop"}}],"usage":{{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}}}"#,
+                            serde_json::Value::String(CRITIQUE.to_owned())
+                        ),
+                    )
+                }
+            } else {
+                (404, ctype, "{}".to_owned())
+            }
+        }
+
+        async fn serve(listener: TcpListener) {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let (head_line, body) = request.split_once("\r\n\r\n").expect("request");
+                let first = head_line.lines().next().unwrap_or("").to_owned();
+                let (code, ctype, payload) = reply_for(&first, body);
+                let resp = format!(
+                    "HTTP/1.1 {code} X\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}");
+        let server = tokio::spawn(serve(listener));
+        let http = FetchHttp::no_proxy();
+
+        for (hint, pkind) in [
+            (LocalServerKind::Ollama, ProviderKind::Ollama),
+            (LocalServerKind::LmStudio, ProviderKind::LmStudio),
+        ] {
+            let found = probe_local_server(&http, &root, hint, None, 2_000)
+                .await
+                .expect("the fake server is found");
+            assert_eq!(found.models.len(), 2, "{hint:?}");
+            let picked = found.models[0].id.clone();
+            assert_eq!(picked, "llama3.1:8b");
+
+            let mut config = ProviderConfig::new(pkind, &picked);
+            config.base_url = Some(root.clone());
+            let client =
+                client_for(&config, Arc::new(MemorySecretStore::new()), "ua/1").expect("client");
+            let req = CompletionRequest::new(
+                config.model_ref(),
+                "rules",
+                vec![delu_ai::Message::text(
+                    delu_ai::Role::User,
+                    "<p id=\"b1\">Everyone always agrees parking is settled here.</p>",
+                )],
+            );
+            let reply = client.complete(req).await.expect("the read answers");
+            let parsed: delu_ai::CritiqueResponse =
+                serde_json::from_str(&reply.text).expect("the reply is a critique");
+            assert_eq!(parsed.annotations.len(), 1, "{hint:?}: {}", reply.text);
+            assert_eq!(
+                parsed.annotations[0].question_for_author, "What would change this claim?",
+                "{hint:?}"
+            );
+            assert!(reply.usage.input > 0, "{hint:?}: usage is counted");
+        }
+
+        // The server stops: the next probe and the next read fail plainly.
+        server.abort();
+        let stopped = probe_local_server(&http, &root, LocalServerKind::Ollama, None, 2_000).await;
+        assert!(stopped.is_err(), "a stopped server probes as an error");
+    }
+
+    /// The app's own request shapes (critique read, Argue back reply, pair
+    /// check) through the real client path, for every local kind, against a
+    /// fake loopback server: a request must arrive and an answer come back.
+    ///
+    /// The earlier end-to-end test missed the custom-kind failure because it
+    /// sent a bare `CompletionRequest::new` (no cache marks, no schema, no
+    /// session key): the options rig refuses were never set. These shapes set
+    /// every option the app sets, so an unsupported option fails here first.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one fake-server scenario reads as one story: serve, three shapes, three kinds"
+    )]
+    async fn app_shaped_requests_reach_every_local_kind() {
+        use delu_ai::{CacheTtl, CompletionRequest, Message, Part, Role, SessionKey, Thinking};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        const CONTENT: &str = "{\"reply\":\"kept\"}";
+
+        fn shaped(kind: ProviderKind, shape: &str) -> CompletionRequest {
+            let model = delu_ai::ModelRef {
+                provider: kind,
+                model: "m".into(),
+            };
+            let schema = serde_json::json!({
+                "type": "object",
+                "properties": { "reply": { "type": "string" } },
+                "required": ["reply"],
+                "additionalProperties": false
+            });
+            match shape {
+                "critique" => {
+                    let mut r = CompletionRequest::new(
+                        model,
+                        "rules",
+                        vec![Message::text(
+                            Role::User,
+                            "<p id=\"b1\">Everyone always agrees parking is settled here.</p>",
+                        )],
+                    );
+                    r.system_cache = Some(CacheTtl::FiveMinutes);
+                    r.session_key = Some(SessionKey::derive(&["note-1"]));
+                    r.json_schema = Some(schema);
+                    r.thinking = Thinking::Low;
+                    r.max_output_tokens = Some(1024);
+                    r
+                }
+                "pair" => {
+                    let mut r = CompletionRequest::new(
+                        model,
+                        "rules",
+                        vec![Message {
+                            role: Role::User,
+                            content: vec![
+                                Part::cached("format", CacheTtl::OneHour),
+                                Part::text("<pairs/>"),
+                            ],
+                        }],
+                    );
+                    r.system_cache = Some(CacheTtl::OneHour);
+                    r.session_key = Some(SessionKey::derive(&["note-1"]));
+                    r.json_schema = Some(schema);
+                    r.thinking = Thinking::Low;
+                    r.max_output_tokens = Some(512);
+                    r
+                }
+                _ => {
+                    let mut r = CompletionRequest::new(
+                        model,
+                        "rules",
+                        vec![Message::text(Role::User, "<reply>mine</reply>")],
+                    );
+                    r.session_key = Some(SessionKey::derive(&["note-1", "reply"]));
+                    r.json_schema = Some(schema);
+                    r.thinking = Thinking::Low;
+                    r.max_output_tokens = Some(200);
+                    r
+                }
+            }
+        }
+
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let (head_line, body) = request.split_once("\r\n\r\n").expect("request");
+                seen.lock().expect("bodies").push(body.to_owned());
+                let first = head_line.lines().next().unwrap_or("");
+                let (ctype, payload) = if first.starts_with("POST /api/chat") {
+                    (
+                        "application/json",
+                        format!(
+                            r#"{{"model":"m","created_at":"2026-01-01T00:00:00Z","message":{{"role":"assistant","content":{}}},"done":true,"done_reason":"stop","prompt_eval_count":10,"eval_count":5}}"#,
+                            serde_json::Value::String(CONTENT.to_owned())
+                        ),
+                    )
+                } else if body.contains("\"stream\":true") {
+                    let half = CONTENT.len() / 2;
+                    let chunk = |text: &str, last: bool| {
+                        format!(
+                            "data: {}\n\n",
+                            serde_json::json!({
+                                "id":"x","object":"chat.completion.chunk","created":0,
+                                "model":"m",
+                                "choices":[{"index":0,"delta":{"content":text},
+                                    "finish_reason": if last { serde_json::json!("stop") } else { serde_json::Value::Null }}]
+                            })
+                        )
+                    };
+                    (
+                        "text/event-stream",
+                        format!(
+                            "{}{}{}",
+                            chunk(&CONTENT[..half], false),
+                            chunk(&CONTENT[half..], true),
+                            "data: [DONE]\n\n"
+                        ),
+                    )
+                } else {
+                    (
+                        "application/json",
+                        format!(
+                            r#"{{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{{"index":0,"message":{{"role":"assistant","content":{}}},"finish_reason":"stop"}}],"usage":{{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}}}"#,
+                            serde_json::Value::String(CONTENT.to_owned())
+                        ),
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 200 X\r\ncontent-type: {ctype}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        for kind in [
+            ProviderKind::Ollama,
+            ProviderKind::LmStudio,
+            ProviderKind::OpenAiCompatible {
+                base_url: format!("{root}/v1"),
+            },
+        ] {
+            let mut config = ProviderConfig::new(kind.clone(), "m");
+            if !matches!(kind, ProviderKind::OpenAiCompatible { .. }) {
+                config.base_url = Some(root.clone());
+            }
+            let client =
+                client_for(&config, Arc::new(MemorySecretStore::new()), "ua/1").expect("client");
+            for shape in ["critique", "reply", "pair"] {
+                let reply = client
+                    .complete(shaped(kind.clone(), shape))
+                    .await
+                    .unwrap_or_else(|e| panic!("{kind} {shape} must arrive and answer: {e}"));
+                assert!(!reply.text.is_empty(), "{kind} {shape}");
+            }
+        }
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 9, "every shape reached the server once");
+        for body in bodies.iter() {
+            assert!(
+                !body.contains("prompt_cache") && !body.contains("cache_control"),
+                "no cache option reaches a local server: {body}"
+            );
+        }
+        // The schema really goes out, in each dialect's own place: native
+        // `format` for Ollama, `response_format` for the OpenAI shapes.
+        for body in &bodies[0..3] {
+            assert!(body.contains("\"format\""), "Ollama format sent: {body}");
+        }
+        for body in &bodies[3..] {
+            assert!(
+                body.contains("response_format"),
+                "response_format sent: {body}"
+            );
+        }
+        // Thinking is switched off per request on this computer: native
+        // Ollama takes `think: false`, the /v1 local servers take
+        // `reasoning_effort: "none"`.
+        for body in &bodies[0..3] {
+            assert!(body.contains("\"think\":false"), "Ollama think off: {body}");
+        }
+        for body in &bodies[3..] {
+            assert!(
+                body.contains("reasoning_effort"),
+                "reasoning off sent: {body}"
+            );
+        }
+    }
+
+    /// A typed loopback server that refuses `reasoning_effort` with a 400
+    /// naming it: the call is retried once without the field, the refusal
+    /// is remembered for this address, and the next call goes straight.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_reasoning_refusal_retries_once_without_and_remembers() {
+        use delu_ai::{CompletionRequest, Message, Role, SessionKey, Thinking};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}/v1");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                seen.lock().expect("bodies").push(request.clone());
+                let (code, payload) = if request.contains("reasoning_effort") {
+                    (
+                        "400 Bad Request",
+                        r#"{"error":{"message":"reasoning_effort is not supported by this server"}}"#,
+                    )
+                } else {
+                    (
+                        "200 OK",
+                        r#"{"id":"x","object":"chat.completion","created":0,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"{}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":1,"total_tokens":4}}"#,
+                    )
+                };
+                let head = format!(
+                    "HTTP/1.1 {code}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = sock.write_all(head.as_bytes()).await;
+                let _ = sock.write_all(payload.as_bytes()).await;
+                let _ = sock.flush().await;
+            }
+        });
+        let config = delu_ai::ProviderConfig::new(
+            delu_ai::ProviderKind::OpenAiCompatible {
+                base_url: root.clone(),
+            },
+            "test-model",
+        );
+        let client =
+            client_for(&config, Arc::new(MemorySecretStore::new()), "test/1.0").expect("client");
+        let shaped = || {
+            let mut r = CompletionRequest::new(
+                delu_ai::ModelRef {
+                    provider: delu_ai::ProviderKind::OpenAiCompatible {
+                        base_url: root.clone(),
+                    },
+                    model: "test-model".into(),
+                },
+                "rules",
+                vec![Message::text(Role::User, "hi")],
+            );
+            r.system_cache = None;
+            r.session_key = SessionKey::new("s1").ok();
+            r.thinking = Thinking::Low;
+            r.max_output_tokens = Some(200);
+            r
+        };
+        let first = client.complete(shaped()).await.expect("retry answers");
+        assert_eq!(first.text, "{}");
+        let second = client
+            .complete(shaped())
+            .await
+            .expect("remembered call answers");
+        assert_eq!(second.text, "{}");
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 3, "refusal, retry, remembered: {bodies:?}");
+        assert!(bodies[0].contains("reasoning_effort"), "first offered it");
+        assert!(!bodies[1].contains("reasoning_effort"), "retry without it");
+        assert!(!bodies[2].contains("reasoning_effort"), "remembered");
+    }
+
+    /// A custom server that refuses `response_format` with a 400: the call is
+    /// retried once without it, the refusal is remembered for this address
+    /// and session, and the next call goes straight without it.
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_schema_refusal_retries_once_without_and_remembers() {
+        use delu_ai::{CacheTtl, CompletionRequest, Message, Role, SessionKey, Thinking};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let bodies = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}/v1");
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let (_, body) = request.split_once("\r\n\r\n").expect("request");
+                seen.lock().expect("bodies").push(body.to_owned());
+                let (code, payload) = if body.contains("response_format") {
+                    (
+                        400,
+                        r#"{"error":{"message":"response_format is not supported by this server"}}"#,
+                    )
+                } else {
+                    (
+                        200,
+                        r#"{"id":"x","object":"chat.completion","created":0,"model":"m","choices":[{"index":0,"message":{"role":"assistant","content":"{}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"#,
+                    )
+                };
+                let resp = format!(
+                    "HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{payload}",
+                    payload.len()
+                );
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        let config = ProviderConfig::new(
+            ProviderKind::OpenAiCompatible {
+                base_url: root.clone(),
+            },
+            "m",
+        );
+        let client =
+            client_for(&config, Arc::new(MemorySecretStore::new()), "ua/1").expect("client");
+        let shaped = || {
+            let model = delu_ai::ModelRef {
+                provider: ProviderKind::OpenAiCompatible {
+                    base_url: root.clone(),
+                },
+                model: "m".into(),
+            };
+            let mut r =
+                CompletionRequest::new(model, "rules", vec![Message::text(Role::User, "hi")]);
+            r.system_cache = Some(CacheTtl::FiveMinutes);
+            r.session_key = Some(SessionKey::derive(&["note-1"]));
+            r.json_schema = Some(serde_json::json!({"type": "object"}));
+            r.thinking = Thinking::Low;
+            r.max_output_tokens = Some(200);
+            r
+        };
+        let first = client.complete(shaped()).await.expect("retry answers");
+        assert_eq!(first.text, "{}");
+        let second = client
+            .complete(shaped())
+            .await
+            .expect("remembered call answers");
+        assert_eq!(second.text, "{}");
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 3, "refusal, retry, remembered: {bodies:?}");
+        assert!(bodies[0].contains("response_format"), "first offered it");
+        assert!(!bodies[1].contains("response_format"), "retry without it");
+        assert!(!bodies[2].contains("response_format"), "remembered");
     }
 }

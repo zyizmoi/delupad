@@ -17,6 +17,6 @@ if [ -f "$pidfile" ]; then
   fi
   rm -f "$pidfile"
 fi
-"$bin" --components >"$log" 2>&1 &
+DELU_IN_MEMORY_SECRETS=1 "$bin" --components >"$log" 2>&1 &
 print -r -- $! >"$pidfile"
 echo "component gallery opened: $bin --components (pid $!, log $log)"

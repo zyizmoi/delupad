@@ -1,9 +1,10 @@
-Delu is the reader. It reads along while you write and leaves short notes beside your text: a counterpoint, an unstated assumption, a claim that contradicts an earlier note. It asks questions. It never writes your words, and nothing it says is ever pasted into your text.
+Delu is the reader. It asks questions about what you write and leaves short notes beside your text: a counterpoint, an unstated assumption, a claim that contradicts an earlier note. It never writes your words, and nothing it says is ever pasted into your text.
+
+This needs your AI: sign in or paste a key in Settings › Delu AI. Until you connect AI there, Delu makes no reads at all, and everything else in Delupad works without it.
 
 ## Ask for a check
 
 Press `Cmd+Enter` (`Ctrl+Enter`) or click **Check me** at any time. Try it on a paragraph of your own opinions. A good one to start with is a claim you feel sure about.
-Until you connect AI in Settings › Delu AI, Delu makes no reads at all.
 
 Delu also reads on its own when a paragraph settles, but never while the window is in the background or the battery is low, and not more than a few times an hour.
 

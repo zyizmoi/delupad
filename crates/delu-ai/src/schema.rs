@@ -20,7 +20,18 @@ macro_rules! str_enum {
             /// The wire name.
             pub fn as_str(self) -> &'static str { match self { $($name::$var => $s),+ } }
             /// Parses a wire name; `None` if unknown.
-            pub fn parse(s: &str) -> Option<$name> { match s { $($s => Some($name::$var),)+ _ => None } }
+            pub fn parse(s: &str) -> Option<$name> {
+        // Forgiving in form: case, surrounding space and space/hyphen
+        // separators all read as the wire spelling ("evidence gap",
+        // "Assumption", "EVIDENCE-GAP").
+        let n: String = s
+            .trim()
+            .chars()
+            .map(|c| if c == ' ' || c == '-' { '_' } else { c })
+            .collect::<String>()
+            .to_lowercase();
+        match n.as_str() { $($s => Some($name::$var),)+ _ => None }
+    }
         }
     };
 }
@@ -183,8 +194,40 @@ mod fallacy_name_wire {
 
 /// JSON schema of [`CritiqueResponse`]. Flat: all fields required, no
 /// `oneOf`/`anyOf`, no recursion, no length keywords (lengths are checked
-/// client side).
+/// client side). Unchanged for cloud requests.
 pub fn critique_json_schema() -> Value {
+    critique_json_schema_for(Kind::ALL, false)
+}
+
+/// The critique schema over one kind list, optionally bounded. The list is
+/// the same one the prompt names and the check enforces, so the three
+/// cannot drift: a local model is offered only the kinds it may show, and
+/// the bounds (`maxItems`, `maxLength`) keep a local reply inside its
+/// output budget where the server honours them (Ollama does).
+pub fn critique_json_schema_for(kinds: &[Kind], bounded: bool) -> Value {
+    let mut schema = critique_json_schema_bare(kinds);
+    if bounded {
+        if let Some(annotations) = schema.pointer_mut("/properties/annotations") {
+            annotations["maxItems"] = json!(6);
+        }
+        let fields: [(&str, u64); 4] = [
+            ("quote", 200),
+            ("title", 80),
+            ("body", 600),
+            ("question_for_author", 300),
+        ];
+        for (name, max) in fields {
+            if let Some(field) =
+                schema.pointer_mut(&format!("/properties/annotations/items/properties/{name}"))
+            {
+                field["maxLength"] = json!(max);
+            }
+        }
+    }
+    schema
+}
+
+fn critique_json_schema_bare(kinds: &[Kind]) -> Value {
     let strs = |xs: &[&str]| xs.iter().map(|s| json!(s)).collect::<Vec<_>>();
     let mut fallacies = vec![json!("")];
     fallacies.extend(FallacyName::ALL.iter().map(|n| json!(n.as_str())));
@@ -205,7 +248,7 @@ pub fn critique_json_schema() -> Value {
                         "block_id": {"type": "string"},
                         "quote": {"type": "string"},
                         "kind": {"type": "string",
-                            "enum": names(Kind::ALL.iter().map(|k| k.as_str()).collect())},
+                            "enum": names(kinds.iter().map(|k| k.as_str()).collect())},
                         "fallacy_name": {"type": "string", "enum": fallacies},
                         "severity": {"type": "string",
                             "enum": names(Severity::ALL.iter().map(|k| k.as_str()).collect())},
@@ -250,6 +293,42 @@ mod tests {
             Value::Array(a) => a.iter().for_each(|x| walk(x, f)),
             _ => {}
         }
+    }
+
+    #[test]
+    fn cloud_schema_is_unchanged_and_local_is_bounded() {
+        assert_eq!(
+            critique_json_schema(),
+            critique_json_schema_for(Kind::ALL, false)
+        );
+        let local = critique_json_schema_for(&crate::LOCAL_TIER_KINDS, true);
+        assert_eq!(
+            local.pointer("/properties/annotations/maxItems"),
+            Some(&json!(6))
+        );
+        for (field, max) in [
+            ("quote", 200),
+            ("title", 80),
+            ("body", 600),
+            ("question_for_author", 300),
+        ] {
+            assert_eq!(
+                local.pointer(&format!(
+                    "/properties/annotations/items/properties/{field}/maxLength"
+                )),
+                Some(&json!(max)),
+                "{field}"
+            );
+        }
+        assert_eq!(
+            local.pointer("/properties/annotations/items/properties/kind/enum"),
+            Some(&json!(
+                crate::LOCAL_TIER_KINDS
+                    .iter()
+                    .map(|k| k.as_str())
+                    .collect::<Vec<_>>()
+            )),
+        );
     }
 
     #[test]
