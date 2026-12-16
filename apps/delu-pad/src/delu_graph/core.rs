@@ -307,6 +307,20 @@ impl GraphCore {
         GraphStore::new(&self.vault)
     }
 
+    /// Whether earlier comparison results are on disk: the decision log
+    /// (`.delu/graph/relations.jsonl`) exists and is non-empty. `None`
+    /// when it cannot be read, so the caller holds rather than guesses
+    /// (review H2: the traces that separate a chosen off from the
+    /// automatic `false` old builds wrote).
+    pub(crate) fn relations_traces(&self) -> Option<bool> {
+        let p = delu_ports::VaultPath::new(delu_graph::RELATIONS_PATH).ok()?;
+        match drive(delu_ports::Vault::read(&self.vault, &p)) {
+            Some(Ok(bytes)) => Some(!bytes.is_empty()),
+            Some(Err(delu_ports::PortError::NotFound(_))) => Some(false),
+            _ => None,
+        }
+    }
+
     // ---- persistence
 
     /// Reads the decision log and the saved layout. A missing or damaged file is just empty.
@@ -1449,6 +1463,28 @@ pub(crate) mod tests {
         assert!(
             core.proposals(None).is_empty(),
             "removed, not proposed again"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Review H2: the traces are the decision log on disk — missing or
+    /// empty is no earlier results, non-empty is.
+    #[test]
+    fn relations_traces_read_the_decision_log() {
+        let (dir, core) = library();
+        assert_eq!(core.relations_traces(), Some(false), "no log yet");
+        std::fs::create_dir_all(dir.join(".delu/graph")).unwrap();
+        std::fs::write(dir.join(".delu/graph/relations.jsonl"), "").unwrap();
+        assert_eq!(
+            core.relations_traces(),
+            Some(false),
+            "an empty log is no results"
+        );
+        std::fs::write(dir.join(".delu/graph/relations.jsonl"), "{}\n").unwrap();
+        assert_eq!(
+            core.relations_traces(),
+            Some(true),
+            "results on disk are traces"
         );
         let _ = std::fs::remove_dir_all(dir);
     }
