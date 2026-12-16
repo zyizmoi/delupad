@@ -896,6 +896,91 @@ async fn address_shapes_all_probe_the_same_server() {
     fake.stop();
 }
 
+/// F7: a bare typed address is tried as it is (Docker Model Runner's
+/// Ollama surface lives at its root), and the root that answered is
+/// the root reported for saving and calling.
+#[tokio::test]
+async fn bare_root_answers_on_its_ollama_surface() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /api/tags") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"models":[{"name":"ai/smollm2","size":100}]}"#.to_owned(),
+            )
+        } else if req.first_line.starts_with("POST /api/chat") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"model":"ai/smollm2","message":{"role":"assistant","content":"{}"},"done":true,"done_reason":"stop"}"#
+                    .to_owned(),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let found = probe(&fake.root, LocalServerKind::Custom, 2_000)
+        .await
+        .expect("bare root found on its root surface");
+    assert_eq!(found.kind, LocalServerKind::Ollama);
+    assert_eq!(found.root, fake.root, "the root that answered is reported");
+    assert_eq!(found.models[0].id, "ai/smollm2");
+    fake.stop();
+}
+
+/// F7: an `/engines/v1` surface (Docker Model Runner's OpenAI shapes)
+/// is found from the bare address too, and the reported root is the
+/// engines root that answered, so calls go there.
+#[tokio::test]
+async fn engines_prefix_is_found_from_the_bare_address() {
+    let fake = start(|req: &Seen| {
+        if req.first_line.starts_with("GET /engines/v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                r#"{"data":[{"id":"ai/smollm2","object":"model"}]}"#.to_owned(),
+            )
+        } else if req
+            .first_line
+            .starts_with("POST /engines/v1/chat/completions")
+        {
+            Resp::Json(200, "application/json", openai_reply("{}"))
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await;
+
+    let found = probe(&fake.root, LocalServerKind::Custom, 2_000)
+        .await
+        .expect("engines surface found from the bare address");
+    assert_eq!(found.kind, LocalServerKind::Custom);
+    assert_eq!(
+        found.root,
+        format!("{}/engines/v1", fake.root),
+        "the engines root that answered is reported"
+    );
+
+    let kind = ProviderKind::OpenAiCompatible {
+        base_url: found.root.clone(),
+    };
+    let c = client(kind.clone(), None, "ai/smollm2");
+    let reply = c
+        .complete(shaped(kind, "ai/smollm2"))
+        .await
+        .expect("engines chat answers");
+    assert_eq!(reply.text, "{}");
+    assert!(
+        fake.seen().iter().any(|s| s
+            .first_line
+            .starts_with("POST /engines/v1/chat/completions")),
+        "called under the engines prefix"
+    );
+    fake.stop();
+}
+
 #[tokio::test]
 async fn a_server_that_stops_between_probe_and_call_fails_plainly() {
     let fake = start(|req: &Seen| {

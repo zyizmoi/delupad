@@ -670,6 +670,17 @@ fn lm_v1_infos(value: &Value) -> Vec<LocalModelInfo> {
         .collect()
 }
 
+/// The models URL under one candidate base: a base already ending in
+/// `/v1` (typed, or an `/engines/v1` prefix) takes `/models` directly,
+/// any other base takes `/v1/models`.
+fn models_url(base: &str) -> String {
+    if base.ends_with("/v1") {
+        format!("{base}/models")
+    } else {
+        format!("{base}/v1/models")
+    }
+}
+
 /// Percent-encode a query value (model ids carry `/` and `:`).
 fn url_encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -863,19 +874,47 @@ pub async fn probe_local_server(
             Err(LlmError::Unsupported("not a llama.cpp server".into()))
         }
         LocalServerKind::Custom => {
-            if let Ok(v) = get_json(http, &format!("{bare}/api/tags"), api_key, timeout_ms).await
-                && v.get("models").is_some()
-            {
-                let mut models = tags_infos(&v);
-                enrich_ollama_caps(http, &bare, &mut models, api_key, timeout_ms).await;
-                return Ok(found(LocalServerKind::Ollama, models));
+            // Candidate roots in order: as typed, with a trailing `/v1`
+            // removed (the typed root may carry it), then `/engines/v1`
+            // under the stripped root (Docker Model Runner's OpenAI
+            // surface lives there while its Ollama surface is at the
+            // root). The root that answered is the root reported, so
+            // the caller saves and calls exactly what worked.
+            let mut bases = vec![root.clone()];
+            if bare != root {
+                bases.push(bare.clone());
             }
-            let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
-            let mut models = data_infos(&v);
-            // A llama.cpp-shaped server reports its window at `/props`;
-            // asking never loads a model (`autoload=false`).
-            enrich_llama_props(http, &bare, &mut models, api_key, timeout_ms).await;
-            Ok(found(LocalServerKind::Custom, models))
+            for b in &bases {
+                if let Ok(v) = get_json(http, &format!("{b}/api/tags"), api_key, timeout_ms).await
+                    && v.get("models").is_some()
+                {
+                    let mut models = tags_infos(&v);
+                    enrich_ollama_caps(http, b, &mut models, api_key, timeout_ms).await;
+                    return Ok(found(LocalServerKind::Ollama, models));
+                }
+            }
+            let engines = format!("{bare}/engines/v1");
+            if !bases.contains(&engines) {
+                bases.push(engines);
+            }
+            let mut last_err: Option<LlmError> = None;
+            for b in &bases {
+                match get_json(http, &models_url(b), api_key, timeout_ms).await {
+                    Ok(v) => {
+                        let mut models = data_infos(&v);
+                        // A llama.cpp-shaped server reports its window at
+                        // `/props`; asking never loads a model.
+                        enrich_llama_props(http, &bare, &mut models, api_key, timeout_ms).await;
+                        return Ok(DiscoveredLocalServer {
+                            kind: LocalServerKind::Custom,
+                            root: b.clone(),
+                            models,
+                        });
+                    }
+                    Err(e) => last_err = Some(e),
+                }
+            }
+            Err(last_err.unwrap_or_else(|| LlmError::Network("no address tried".into())))
         }
     }
 }
@@ -1498,9 +1537,12 @@ mod tests {
         .expect("found");
         assert_eq!(found.kind, LocalServerKind::Custom);
         assert_eq!(found.models[0].id, "local-model");
+        // Candidate order (F7): the address as typed first, then with
+        // `/v1` removed; the models list is read under the typed root.
         let seen = http.seen.lock().expect("lock");
-        assert_eq!(seen[0], "http://127.0.0.1:8080/api/tags");
-        assert_eq!(seen[1], "http://127.0.0.1:8080/v1/models");
+        assert_eq!(seen[0], "http://127.0.0.1:8080/v1/api/tags");
+        assert_eq!(seen[1], "http://127.0.0.1:8080/api/tags");
+        assert_eq!(seen[2], "http://127.0.0.1:8080/v1/models");
     }
 
     #[test]
