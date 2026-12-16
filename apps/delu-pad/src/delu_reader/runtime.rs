@@ -289,18 +289,7 @@ impl Spend {
             "{:.2}",
             f64::from(u32::try_from(cap.0 / 10_000).unwrap_or(u32::MAX)) / 100.0
         );
-        let mut s = format!(
-            "{runs} run{} today \u{b7} {} of ${capped}",
-            if runs == 1 { "" } else { "s" },
-            self.spent(now_ms)
-        );
-        if usage.cache_read + usage.cache_write + usage.input > 0 && usage.cache_read > 0 {
-            s.push_str(&format!(
-                " \u{b7} cache hit {:.0}%",
-                usage.hit_rate() * 100.0
-            ));
-        }
-        s
+        format!("{checks} today \u{b7} {} of ${capped}", self.spent(now_ms))
     }
 }
 
