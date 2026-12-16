@@ -1487,7 +1487,13 @@ pub(crate) fn begin_local_probe_if_due(cx: &mut App) -> Option<u64> {
     ui.local_probe = LocalProbe::Probing;
     ui.local_rechecked = true;
     ui.local_probe_gen += 1;
-    Some(ui.local_probe_gen)
+    let probe_gen = ui.local_probe_gen;
+    let dropped = ui.press_recheck.take_if(|p| p.probe_gen != probe_gen);
+    drop(ui);
+    // No notify here: this runs inside a render, and the dropped press's
+    // window redraws at its expiry timer at the latest.
+    let _ = dropped;
+    Some(probe_gen)
 }
 
 /// Sets the test-only local probe transport (a fake server on this computer).
@@ -2493,6 +2499,25 @@ pub(crate) struct PressRecheck {
     pub(crate) started_ms: u64,
     pub(crate) note_key: String,
     pub(crate) provider: Provider,
+    /// The window the press was made in: the look may land in any window,
+    /// the press resumes (or drops) in its own.
+    pub(crate) window: gpui::WeakEntity<Workspace>,
+}
+
+/// The probe timeouts in use (discovery, a typed address, a model fetch),
+/// longest first: a press waiting longer than this starts anew.
+pub(crate) const PRESS_RECHECK_LIMIT_MS: u64 = 3_000;
+
+/// A dropped waiting press redraws its own window (its header derived its
+/// busy word from the press, so losing the press loses the word there).
+/// Deferred: the drop can happen inside the owner window's own update.
+fn notify_press_dropped(dropped: PressRecheck, cx: &mut Context<Workspace>) {
+    let window = dropped.window.clone();
+    cx.defer(move |cx| {
+        if let Some(owner) = window.upgrade() {
+            owner.update(cx, |_, cx| cx.notify());
+        }
+    });
 }
 
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
@@ -5646,9 +5671,6 @@ impl Workspace {
     /// actual probe ([`Self::spawn_local_probe`]) so render-time starts can flip the
     /// state synchronously first.
     fn begin_local_probe(&mut self, cx: &mut Context<Self>) -> u64 {
-        let ui = cx.global_mut::<ReaderUi>();
-        ui.local_probe = LocalProbe::Probing;
-        ui.local_probe_gen += 1;
         // A look begun for any other reason replaces the one a waiting
         // press asked for: that press is dropped, never left waiting on a
         // look that will not land for it.
@@ -5660,11 +5682,7 @@ impl Workspace {
             ui.press_recheck = None;
             self.reader.press_waiting = false;
         }
-        ui.local_error = None;
-        // Any begin spends this opening's one look, so the due check in
-        // begin_local_probe_if_due does not start a second one behind it.
-        ui.local_rechecked = true;
-        ui.local_probe_gen
+        probe_gen
     }
 
     /// The discovery probe: one short look at the two well-known loopback ports, through
@@ -5736,21 +5754,26 @@ impl Workspace {
         found: Option<delu_llm::DiscoveredLocalServer>,
         cx: &mut Context<Self>,
     ) {
+        // Stale look: it ends here. A press waiting on this very look is
+        // dropped with it (its window redrawn), never left Some.
+        let stale_dropped = {
+            let ui = cx.global_mut::<ReaderUi>();
+            (ui.local_probe_gen != generation)
+                .then(|| ui.press_recheck.take_if(|p| p.probe_gen == generation))
+                .flatten()
+        };
+        if let Some(p) = stale_dropped {
+            notify_press_dropped(p, cx);
+            return;
+        }
+        if cx.global::<ReaderUi>().local_probe_gen != generation {
+            return;
+        }
         let prefs_now = crate::settings::prefs().reader;
         let nothing_connected = nothing_connected_in_use(cx, &prefs_now);
         let save: (Option<LocalKind>, Option<String>, bool) = {
             let ui = cx.global_mut::<ReaderUi>();
             if ui.local_probe_gen != generation {
-                // Stale look: it ends here. A press waiting on this very
-                // look is dropped with it, never left Some.
-                if ui
-                    .press_recheck
-                    .as_ref()
-                    .is_some_and(|p| p.probe_gen == generation)
-                {
-                    ui.press_recheck = None;
-                    self.reader.press_waiting = false;
-                }
                 return;
             }
             match &found {

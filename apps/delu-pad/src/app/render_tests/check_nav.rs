@@ -191,7 +191,7 @@ fn recording_bridge_with(
 /// The status the phone's pill shows (its reading paragraph, from the open note's own `read_to`)
 /// and the words after "Delu" on a wide bar: what each note's line says.
 #[cfg(not(target_family = "wasm"))]
-fn reader_line(w: &Workspace) -> String {
+fn reader_line(w: &Workspace, cx: &gpui::App, window: gpui::EntityId) -> String {
     let reading = w.reader.reading().then_some(w.reader.read_to.unwrap_or(1));
     let word = if reading.is_some() { "reading" } else { "" };
     format!(
@@ -202,7 +202,7 @@ fn reader_line(w: &Workspace) -> String {
             word,
             w.reader.detached.len()
         ),
-        w.reader.status_text(),
+        w.reader.status_text(cx, window),
         w.reader.read_to
     )
 }
@@ -275,7 +275,7 @@ fn a_check_belongs_to_its_note_across_a_step_back(cx: &mut TestAppContext) {
         Some(2),
         "B's own check landed"
     );
-    let b_before = ws.read_with(cx, |w, _| reader_line(w));
+    let b_before = ws.read_with(cx, |w, cx| reader_line(w, cx, ws.entity_id()));
     // the young note is opened and checked; its run is out and still streaming
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
@@ -294,10 +294,10 @@ fn a_check_belongs_to_its_note_across_a_step_back(cx: &mut TestAppContext) {
     assert!(
         !ws.read_with(cx, |w, _| w.reader.reading()),
         "another note's check never makes B read: {}",
-        ws.read_with(cx, |w, _| reader_line(w))
+        ws.read_with(cx, |w, cx| reader_line(w, cx, ws.entity_id()))
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| reader_line(w)),
+        ws.read_with(cx, |w, cx| reader_line(w, cx, ws.entity_id())),
         b_before,
         "B's own line is unchanged while A is read"
     );
@@ -307,7 +307,7 @@ fn a_check_belongs_to_its_note_across_a_step_back(cx: &mut TestAppContext) {
     assert!(!ws.read_with(cx, |w, _| w.reader.reading()));
     settle_reader(&ws, cx);
     assert_eq!(
-        ws.read_with(cx, |w, _| reader_line(w)),
+        ws.read_with(cx, |w, cx| reader_line(w, cx, ws.entity_id())),
         b_before,
         "A's check landing does not speak on B"
     );
@@ -1576,24 +1576,24 @@ fn two_empty_checks_keep_their_own_results_on_the_library(cx: &mut TestAppContex
     // B's empty result is B's alone when B opens.
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
+    ws.read_with(cx, |w, cx| {
         assert_eq!(
             w.reader.live().count(),
             0,
             "B landed no notes: {}",
-            reader_line(w)
+            reader_line(w, cx, ws.entity_id())
         );
         assert!(!w.reader.status_text().contains("nothing to add"));
     });
     // A's result waited too, and is the only one A sees.
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
+    ws.read_with(cx, |w, cx| {
         assert_eq!(
             w.reader.live().count(),
             0,
             "A landed no notes: {}",
-            reader_line(w)
+            reader_line(w, cx, ws.entity_id())
         );
         assert!(!w.reader.status_text().contains("nothing to add"));
     });
@@ -1718,11 +1718,11 @@ fn a_failed_check_on_the_library_tells_its_note_on_return(cx: &mut TestAppContex
     for (id, marker) in [(&id_b, "NOTE-B"), (&id_a, "NOTE-A")] {
         ws.update_in(cx, |w, window, cx| w.open(id, window, cx));
         cx.run_until_parked();
-        ws.read_with(cx, |w, _| {
+        ws.read_with(cx, |w, cx| {
             assert!(
                 w.reader.error().is_some(),
                 "{marker}'s failure is on {marker}'s line: {}",
-                reader_line(w)
+                reader_line(w, cx, ws.entity_id())
             );
             assert!(w.reader.troubled(), "{marker} is marked worried");
         });
@@ -1770,11 +1770,11 @@ fn a_failed_check_keeps_its_error_after_a_note_switch_with_on_save_on(cx: &mut T
         w.reader_check_me(cx);
     });
     cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
+    ws.read_with(cx, |w, cx| {
         assert!(
             w.reader.error().is_some(),
             "the failure is on A's line: {}",
-            reader_line(w)
+            reader_line(w, cx, ws.entity_id())
         );
     });
     // away to B and back: the switch flushes A, which must neither clear the line
@@ -1785,11 +1785,11 @@ fn a_failed_check_keeps_its_error_after_a_note_switch_with_on_save_on(cx: &mut T
     cx.run_until_parked();
     settle_reader(&ws, cx);
     assert_eq!(log.notes().len(), 1, "the switch started no extra run");
-    ws.read_with(cx, |w, _| {
+    ws.read_with(cx, |w, cx| {
         assert!(
             w.reader.error().is_some(),
             "A's failure survived the switch: {}",
-            reader_line(w)
+            reader_line(w, cx, ws.entity_id())
         );
         assert!(w.reader.troubled(), "A is marked worried");
     });
@@ -1877,11 +1877,11 @@ fn a_failure_landing_on_its_note_survives_the_library(cx: &mut TestAppContext) {
     }
     ws.update_in(cx, |w, window, cx| w.open(&id_b, window, cx));
     cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
+    ws.read_with(cx, |w, cx| {
         assert!(
             w.reader.error().is_some(),
             "B's failure is still on B's line: {}",
-            reader_line(w)
+            reader_line(w, cx, ws.entity_id())
         );
         assert!(w.reader.troubled(), "B is still marked worried");
     });
@@ -1950,13 +1950,13 @@ fn a_failed_call_that_the_engine_discards_still_says_so(cx: &mut TestAppContext)
     cx.run_until_parked();
     ws.update_in(cx, |w, window, cx| w.open(&id_a, window, cx));
     cx.run_until_parked();
-    ws.read_with(cx, |w, _| {
+    ws.read_with(cx, |w, cx| {
         assert!(
             w.reader
                 .error()
                 .is_some_and(|e| e.contains("couldn't reach")),
             "the failure waits on A: {}",
-            reader_line(w)
+            reader_line(w, cx, ws.entity_id())
         );
         assert!(w.reader.troubled(), "A still has the worried mark");
     });
