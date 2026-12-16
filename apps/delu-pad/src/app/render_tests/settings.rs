@@ -616,8 +616,8 @@ fn appearance_preview_sits_beside_the_rows(cx: &mut TestAppContext) {
         "the sample is cut off at the bottom of the window: {preview:?}"
     );
     assert!(
-        cx.debug_bounds("settings-preview-caption").is_some(),
-        "the sample has a mono caption"
+        cx.debug_bounds("settings-preview-caption").is_none(),
+        "no caption under the sample (PO-FINDINGS 5): the controls beside it say the same"
     );
 }
 /// Check me with a provider that has no key opens Settings at the key field (QA 29).

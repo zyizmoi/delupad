@@ -5730,6 +5730,32 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
     assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
 }
 
+/// PO-FINDINGS 35: on a phone the consent body scrolls under the pinned
+/// footer, and it says so: a chevron chip on the footer's edge while
+/// more is below, so "Your key" is never a heading with nothing under it.
+#[gpui::test]
+fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (360., 640.));
+    draw(cx, &ws, (360., 640.));
+    assert!(
+        cx.debug_bounds("consent-more-below").is_some(),
+        "the more-below chevron is drawn while the body overflows"
+    );
+    assert!(
+        cx.debug_bounds("consent-your-key").is_some(),
+        "the Your key fact is drawn (below the fold, reachable by scroll)"
+    );
+    assert!(
+        cx.debug_bounds("consent-turn-on").is_some(),
+        "the pinned footer stays reachable"
+    );
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+}
+
 /// A manual check that flags nothing says so once, in a toast, and leaves no phrase on the
 /// note: no per-note phrase map and no timer. (Automatic reads stay silent, BRIEF 5.4.)
 #[gpui::test]

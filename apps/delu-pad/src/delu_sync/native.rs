@@ -887,9 +887,40 @@ impl Workspace {
                 .detach();
                 cx.notify();
             }
-            // On by default but never asked this session: no cache check, no
-            // network, no spawn — the Download button arms it (tests stay
-            // deterministic and offline).
+            // On by default but never asked this session: load an already
+            // downloaded model if one is cached (items 15/38: after a
+            // restart the file is on disk but nothing loaded it, so the
+            // page said "not downloaded yet" over a present model). The
+            // probe reads and checks the cache once; when nothing is
+            // there it stays Off and the Download button arms the network
+            // path above. No network here, ever.
+            (true, EmbedPhase::Off) if !self.sync.embed_probed => {
+                self.sync.embed_probed = true;
+                let dir = embed::cache_dir();
+                self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
+                let generation = self.sync.embed_gen;
+                self.sync.embed = EmbedPhase::Verifying;
+                cx.spawn(async move |this, cx| {
+                    let present = cx
+                        .background_executor()
+                        .spawn(async move { embed::present(&dir, &MODEL_FILES) })
+                        .await;
+                    let _ = this.update(cx, |w, cx| {
+                        if !w.sync_embed_still(generation) {
+                            return;
+                        }
+                        if present {
+                            let dir = embed::cache_dir();
+                            w.sync_spawn_load(dir, generation, cx);
+                        } else {
+                            w.sync.embed = EmbedPhase::Off;
+                        }
+                        cx.notify();
+                    });
+                })
+                .detach();
+                cx.notify();
+            }
             (true, EmbedPhase::Off) => {}
             (true, EmbedPhase::Ready) => {
                 self.sync_embed_push();

@@ -467,6 +467,16 @@ pub struct Preferences {
     /// and local only.
     #[serde(default)]
     pub getting_started_seen: bool,
+    /// Where the first-run tour was left (its screen index), so quitting
+    /// half-way resumes there instead of at the first screen (PO-FINDINGS
+    /// 89). A new key: no schema bump.
+    #[serde(default)]
+    pub getting_started_step: u8,
+    /// Bitmask of tour screens passed or skipped (bit i = screen i), so
+    /// once every screen was passed or skipped the tour never offers
+    /// itself again even if it was never finished. A new key: no bump.
+    #[serde(default)]
+    pub getting_started_passed: u32,
     /// Motion (design/motion.md): "off" is Off, "low" is Gentle, and empty (the default) or the
     /// older "high" are Playful. The OS reduced-motion setting overrides all three with Off.
     pub motion: String,
@@ -623,6 +633,8 @@ impl Default for Preferences {
             appearance: String::new(),
             seen_version: String::new(),
             getting_started_seen: false,
+            getting_started_step: 0,
+            getting_started_passed: 0,
             motion: String::new(),
             paper: String::new(),
             dark_style: String::new(),
@@ -4568,14 +4580,8 @@ impl Workspace {
                 .or_else(|| list.first())
                 .map(|t| sample_page(t, PAGE_S))
         };
-        let size_label = if pr.doc_size.is_empty() || pr.doc_size == "default" {
-            "default".to_owned()
-        } else {
-            format!(
-                "{} pt",
-                themes::doc_size_pt(&pr.doc_size, themes::active().num("page.size"))
-            )
-        };
+        // No caption under the preview (PO-FINDINGS 5): it named the theme
+        // and size the controls beside it already say.
         let sample = div()
             .debug_selector(|| "settings-preview-page".into())
             .w_full()
@@ -4589,17 +4595,6 @@ impl Workspace {
                     .h(px(620.))
                     .overflow_y_scroll()
                     .children(shown),
-            )
-            .child(
-                div()
-                    .debug_selector(|| "settings-preview-caption".into())
-                    .pt(px(8.))
-                    .font_family(crate::theme::MONO_FONT)
-                    .text_size(px(11.))
-                    .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink3))
-                    .child(format!(
-                        "document theme {sel_name} · text size {size_label}"
-                    )),
             );
         // Row previews (connections-settings spec §7): a static miniature
         // that follows its switch, so an effect you cannot see on this

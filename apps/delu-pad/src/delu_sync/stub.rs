@@ -39,9 +39,12 @@ thread_local! {
 /// each file on opt-in only. This is the web spelling of `embed::ensure_in`'s loop
 /// (the shared core the native build runs): the browser's storage answers
 /// asynchronously, so the loop cannot be the synchronous one; the pins, the checks
-/// and the errors are the same.
+/// and the errors are the same. With `allow_fetch` false (the start-of-session
+/// probe, items 15/38) a missing or unverified file is an error, never a fetch:
+/// the probe loads what a previous visit downloaded and asks for nothing.
 async fn load_web_model(
     progress: &embed::DownloadProgress,
+    allow_fetch: bool,
 ) -> Result<Arc<delu_embed::StaticModel>, String> {
     let total_all: u64 = embed::MODEL_FILES.iter().map(|f| f.bytes).sum();
     let mut done: u64 = 0;
@@ -80,6 +83,9 @@ async fn load_web_model(
                 done = done.saturating_add(f.bytes);
                 progress.report(done, Some(total_all));
                 b
+            }
+            _ if !allow_fetch => {
+                return Err("not downloaded".to_owned());
             }
             _ => {
                 let fetched = crate::web::storage::fetch_model_file(
@@ -444,14 +450,48 @@ impl Workspace {
     /// loading or loaded (a library opening after a reload). Native ticks the same
     /// states from `sync_poke`; the web has no such tick, so a library opening is
     /// the moment (see `graph_open`).
-    pub(crate) fn web_embed_kick(&mut self, cx: &mut Context<Self>) {
+    /// The start-of-session probe (items 15/38): the saved switch is on but
+    /// nobody tapped Download this session, so load the model a previous
+    /// visit left in OPFS if it is still there — the web file does persist
+    /// (see `load_web_model`'s marker) — and fetch nothing. Absent: back
+    /// to Off, and the Download button arms the fetching kick.
+    pub(crate) fn web_embed_kick_cached(&mut self, cx: &mut Context<Self>) {
         if demo_hashing()
-            || !self.sync.embed_armed
+            || self.sync.embed_armed
+            || self.sync.embed_probed
             || !crate::delu_sync::prefs::get().meaning_search
             || self.sync.embed != EmbedPhase::Off
         {
             return;
         }
+        self.sync.embed_probed = true;
+        self.web_embed_load(cx, false);
+    }
+
+    pub(crate) fn web_embed_kick(&mut self, cx: &mut Context<Self>) {
+        if demo_hashing() {
+            // The demo stand-in counts as ready once armed: phase Ready
+            // keeps the status line honest (no "tap Download" over an
+            // armed switch with no button).
+            if self.sync.embed_armed && self.sync.embed == EmbedPhase::Off {
+                self.sync.embed = EmbedPhase::Ready;
+                self.graph_push_embedder(cx);
+                cx.notify();
+            }
+            return;
+        }
+        if !self.sync.embed_armed
+            || !crate::delu_sync::prefs::get().meaning_search
+            || self.sync.embed != EmbedPhase::Off
+        {
+            return;
+        }
+        self.web_embed_load(cx, true);
+    }
+
+    /// One OPFS model load: fetching when `allow_fetch`, storage only when
+    /// not. The progress ticker and the landing are shared.
+    fn web_embed_load(&mut self, cx: &mut Context<Self>, allow_fetch: bool) {
         self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
         let generation = self.sync.embed_gen;
         self.sync.embed = EmbedPhase::Downloading;
@@ -460,6 +500,11 @@ impl Workspace {
         self.sync.embed_verifying = false;
         let ticket = WEB_MODEL_GEN.with(|g| g.get());
         let progress = embed::DownloadProgress::new();
+        if !allow_fetch {
+            // The probe checks what is stored; it does not download.
+            progress.set_verifying(true);
+            self.sync.embed_verifying = true;
+        }
         // The ticker, as native: copy the newest report into the sync state
         // while this download runs, repainting only on a percent change.
         let tick_progress = progress.clone();
@@ -490,7 +535,7 @@ impl Workspace {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let loaded = load_web_model(&progress).await;
+            let loaded = load_web_model(&progress, allow_fetch).await;
             let _ = this.update(cx, |w, cx| {
                 if WEB_MODEL_GEN.with(|g| g.get()) != ticket
                     || !crate::delu_sync::prefs::get().meaning_search
@@ -505,6 +550,12 @@ impl Workspace {
                             })));
                         w.sync.embed = EmbedPhase::Ready;
                         w.graph_push_embedder(cx);
+                    }
+                    Err(e) if e == "not downloaded" => {
+                        // The probe found nothing stored: not a failure,
+                        // just back to Off for the Download button.
+                        w.sync.embed_verifying = false;
+                        w.sync.embed = EmbedPhase::Off;
                     }
                     Err(e) => {
                         w.sync.embed_verifying = false;
