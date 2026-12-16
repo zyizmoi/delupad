@@ -4,7 +4,10 @@
 //! every form running `new_doc`, the ⌘N action, so each creates where ⌘N does
 //! with the caret in the title.
 
-use super::{draw, editor_focused, open_files_with, open_in_subfolder, open_with_note};
+use super::{
+    draw, editor_focused, open_files_with, open_in_subfolder, open_in_subfolder_titled,
+    open_with_note,
+};
 use crate::app::View;
 use gpui::TestAppContext;
 
@@ -131,7 +134,10 @@ fn top_bar_keeps_search_new_note_and_check_me_from_600_to_1600(cx: &mut TestAppC
 #[gpui::test]
 fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppContext) {
     for (w, h) in [(1024., 800.), (1440., 900.)] {
-        let (ws, cx) = open_with_note(cx);
+        // In a folder with a person's name, not the temp library's own hashed
+        // directory name: the crumb measures the top folder, and the hash
+        // (41 chars) would eat the room this test is about (follow-up B1).
+        let (ws, cx, _path) = open_in_subfolder_titled(cx, "Parking");
         for open in [true, false] {
             ws.update(cx, |v, cx| {
                 v.sidebar_open = open;

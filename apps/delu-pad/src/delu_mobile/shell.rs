@@ -2553,7 +2553,7 @@ impl Workspace {
 mod touch_layout_tests {
     /// Item 9: the active row's reader count pluralises the noun, in plain words.
     #[test]
-    fn note_meta_says_notes_from_delu() {
+    fn note_meta_says_comments_from_delu() {
         let row = crate::sidebar_model::TreeRow {
             id: "n".into(),
             title: "N".into(),
@@ -2565,9 +2565,9 @@ mod touch_layout_tests {
             modified: 0,
         };
         let meta = super::note_meta(&row, true, 5);
-        assert!(meta.contains("5 notes from Delu"), "{meta}");
+        assert!(meta.contains("5 comments from Delu"), "{meta}");
         assert!(!meta.contains("Delus"), "{meta}");
-        assert!(super::note_meta(&row, true, 1).contains("1 note from Delu"));
+        assert!(super::note_meta(&row, true, 1).contains("1 comment from Delu"));
     }
     use super::{TouchItem, TouchListLayout};
 

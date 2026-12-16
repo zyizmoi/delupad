@@ -499,6 +499,28 @@ fn skip_on_the_merged_graph_screen_advances_at_desktop_and_phone_widths(cx: &mut
     crate::design::motion::set_test_level(None);
 }
 
+/// Follow-up L3 (item 30): at 360x640 the sample card's Fair point, Dismiss
+/// and Argue back sit inside the tour card, not sunk below the fold.
+#[gpui::test]
+fn the_sample_buttons_sit_inside_the_card_at_360x640(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (360., 640.));
+    draw(cx, &ws, (360., 640.));
+    let card = card(cx);
+    for sel in ["gs-fair", "gs-sample-dismiss", "gs-sample-argue"] {
+        let b = cx
+            .debug_bounds(sel)
+            .unwrap_or_else(|| panic!("{sel} is drawn"));
+        assert!(
+            b.origin.x >= card.origin.x && b.right() <= card.right() && b.bottom() <= card.bottom(),
+            "{sel} inside the card at 360x640: {b:?} in {card:?}"
+        );
+    }
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
