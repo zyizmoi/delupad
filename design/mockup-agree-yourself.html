@@ -73,9 +73,8 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .btn:active{transform:translateY(1px)}
 .btn{display:inline-flex;align-items:center;min-height:28px;padding:0 10px;border:1px solid var(--rule-2);border-radius:6px;background:var(--raised);font-size:12.5px;font-weight:600;white-space:nowrap}
 .btn.p{background:var(--ink);border-color:var(--ink);color:var(--paper)}
-.cd.sug{background:var(--raised)!important;border:1px dashed var(--ink-4);border-radius:10px;padding:10px 12px;margin:2px 4px 6px}
-.k{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}.k .says{color:var(--ink-2);font-weight:600}.k em{font-style:normal;color:var(--ink-3)}
-.ask{margin-top:8px}.ac{display:flex;gap:6px;margin-top:10px}
+/* Delu's question: sans and ink, so it never reads as the writer's serif words */
+.ask{margin-top:6px;color:var(--ink)}
 
 /* the relation line and its menu */
 .rel{display:inline-flex;align-items:center;gap:7px;min-height:26px;margin:0 0 1px -7px;padding:0 7px;border-radius:6px;font-size:12.5px}
@@ -87,6 +86,8 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .mn button{display:flex;align-items:center;gap:9px;width:100%;min-height:32px;padding:0 8px;border-radius:6px;text-align:left}
 .mn button[aria-checked=true]{font-weight:650}.mn .ck{margin-left:auto}
 .mn button:focus-visible{outline-offset:-2px}
+.by{border-top:1px solid var(--rule);margin:5px 3px 0;padding:8px 5px 5px;font-size:12px;color:var(--ink-3)}
+.by q{display:block;font:400 14px/1.35 var(--prose);color:var(--ink-2);margin-top:4px;quotes:"“" "”"}
 
 /* reminder, toast, foot */
 .dock{background:var(--paper)}
@@ -108,9 +109,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .g text.me{font-weight:650;fill:var(--ink)}.g .n{fill:var(--ink-3)}.g .me{fill:var(--hl);stroke:var(--hl-edge);stroke-width:1.5}
 .g .hot .n{fill:var(--ink)}.g .hot text{fill:var(--ink)}
 .g .e{fill:none}.e.similar{stroke:var(--rule-3);stroke-dasharray:2 3}.e.link{stroke:var(--rule-2)}
-.e.ag{stroke:var(--ink-2);stroke-width:1.5}.e.di{stroke:var(--contra);stroke-width:1.5}.e.sdi{stroke:var(--ink-4);stroke-width:1.5}
-.ah{fill:var(--ink-2)}.tile{fill:var(--contra-tint)}.tg{stroke:var(--contra-ink);stroke-width:1.6;fill:none}.s .tile{fill:var(--paper);stroke:var(--ink-4);stroke-dasharray:3 2}.s .tg{stroke:var(--ink-3)}
-.new .e.ag,.new .e.di{stroke-dasharray:1;animation:draw var(--medium) var(--out)}.new .e.similar,.new .e.link{animation:fade var(--short)}
+.e.ag{stroke:var(--ink-2);stroke-width:1.5}.e.di{stroke:var(--contra);stroke-width:1.5}.ah{fill:var(--ink-2)}.tile{fill:var(--contra-tint)}.tg{stroke:var(--contra-ink);stroke-width:1.6;fill:none}.new .e.ag,.new .e.di{stroke-dasharray:1;animation:draw var(--medium) var(--out)}.new .e.similar,.new .e.link{animation:fade var(--short)}
 .new .ah{animation:fade var(--micro) 200ms backwards}.new .tl{transform-box:fill-box;transform-origin:center;animation:pop var(--medium) var(--pop) 140ms backwards}
 .old{animation:fade var(--exit) reverse forwards}
 @keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}@keyframes fade{from{opacity:0}}@keyframes pop{from{opacity:0;transform:scale(.4)}}
@@ -125,7 +124,8 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .fine{border-top:1px solid var(--rule);padding:11px 0 0}.fine div+div{margin-top:3px}
 .row{display:flex;gap:8px;margin-top:16px}.row .end{margin-left:auto}
 .num{font:500 12px var(--mono)}
-.cd.sug{transition:background var(--medium),border-color var(--medium)}.cd.sug.in{background:var(--paper-3)!important;border-color:var(--ink-2)}
+/* a find just arrived: lit for a moment, then a card like every other */
+.cd{transition:background var(--medium)}.cd.in{background:var(--paper-3)}
 /* medium: note on top, list and Graph side by side */
 @container stage (max-width:1120px){.frame:not(.phone){grid-template-columns:minmax(0,1fr) minmax(0,.92fr);grid-template-rows:auto 640px;height:auto}.frame:not(.phone) .note{grid-column:1/-1;border-bottom:1px solid var(--rule);padding:26px 28px}.frame:not(.phone) .pn{border-left:0}}
 /* phone */
@@ -137,7 +137,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .phone .dock{position:sticky;bottom:0;z-index:4}
 .phone .veil{align-items:flex-end;padding:0}.phone .sheet{position:sticky;bottom:0;max-width:none;border-radius:22px 22px 0 0;border-width:1px 0 0;padding-bottom:24px}.phone .sheet input{height:48px;font-size:16px}
 .phone .cd{padding:8px 12px 4px}.phone .cd .tt{font-size:15px}.phone .cd p{font-size:16.5px}
-.phone .rel,.phone .lk,.phone .mn button{min-height:48px}.phone .mn{top:54px;width:calc(100% - 8px)}.phone .mn.up{top:auto}.phone .btn{min-height:48px;padding:0 13px;font-size:14px}
+.phone .by{font-size:13px}.phone .by q{font-size:15.5px}.phone .rel,.phone .lk,.phone .mn button{min-height:48px}.phone .mn{top:54px;width:calc(100% - 8px)}.phone .mn.up{top:auto}.phone .btn{min-height:48px;padding:0 13px;font-size:14px}
 .phone .x{width:48px;height:48px}.phone .gh{padding-left:12px;padding-right:12px}.phone .hint{padding-right:2px;gap:4px;font-size:14px}.phone .toast{min-height:52px}.phone .says{font-size:13px}
 
 /* states as pictures */
@@ -177,6 +177,9 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 <h2>How it works</h2>
 <dl class="ans">
 <dt>Everything is on</dt><dd>Connect an AI and say yes once: questions, notes that agree or disagree, and similar notes are all on. Before that yes, nothing leaves the device. “Not now” keeps it all off.</dd>
+<dt>Does Delu ask me to confirm?</dt><dd>No. What Delu finds simply counts, in the list, under Tensions and in the Graph. Nothing is written into your note.</dd>
+<dt>What if Delu is wrong?</dt><dd>Press the line above the title and pick another word, or Not related. One Undo. Delu does not bring the pair back unless one of the two passages changes.</dd>
+<dt>Who said it, Delu or me?</dt><dd>Open the menu: “Found by Delu”, with the two passages. Pick a word yourself and it is yours. Only then is it written into your note’s header.</dd>
 <dt>Off stays off</dt><dd>Whatever you switch off stays off, also after an update or with another AI.</dd>
 <dt>When is there a line at the end?</dt><dd>Only while there is something for you to do: no AI yet, comparing is off, or a download on mobile data. Otherwise the list just ends.</dd>
 <dt>How do I see that Delu found something?</dt><dd>On the note itself, in the count on Tensions and in the Graph. The list never scrolls by itself.</dd>
@@ -184,7 +187,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 <dt>How often does the line ask?</dt><dd>It is there from the start and stays until you press its button or the cross. After the cross it never comes back by itself, also not after an update. Switching comparing off in Settings is an answer too: then there is no line.</dd>
 <dt>Why choose the AI right here?</dt><dd>It is the same list as in Settings, and after two steps you are back at the note you were looking at, with Delu at work on it.</dd>
 <dt>The 30 MB</dt><dd>It is part of the same yes. On mobile data it waits for Wi-Fi, unless you press Download now. Until it is there, questions work, your links are in the list, and you can mark them yourself.</dd>
-<dt>You and Delu see it differently?</dt><dd>Your word stands. Delu drops its suggestion for that pair and does not ask about it again.</dd>
+<dt>And if I switch comparing off?</dt><dd>What Delu found leaves the list and the Graph, your own marks stay. Switch it on again and the finds are back, without asking the AI again.</dd>
 </dl>
 
 <h2>Every state of the list</h2>
@@ -201,7 +204,7 @@ const NOTES=[
  {id:'library',t:'Open the library late',p:'It is the last warm room in town that asks nothing of you.',b:'similar',x:188,y:440,l:['Open the','library late']},
  {id:'bus',t:'Bus lanes first',p:'A full bus carries sixty people past the queue. Paint is cheap.',b:'link',x:296,y:364,l:['Bus lanes first']}];
 const ME={x:184,y:258},by=id=>NOTES.find(n=>n.id===id);
-const fresh=()=>({said:{},filter:'all',sug:'open',found:false,toast:null,undo:null,menu:null,sheet:null,pick:null,prov:'OpenAI',away:false,yes:false,run:null,mb:0,locked:false});
+const fresh=()=>({said:{},filter:'all',answered:false,gone:null,found:false,toast:null,undo:null,menu:null,sheet:null,pick:null,prov:'OpenAI',away:false,yes:false,run:null,mb:0,locked:false});
 const S={ai:'none',sim:'ready',local:'yes',theme:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',device:'desktop',...fresh()};
 const root=document.documentElement,shot=()=>root.classList.contains('shot'),still=()=>shot()||matchMedia('(prefers-reduced-motion:reduce)').matches;
 const ic={x:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg>',
@@ -210,17 +213,20 @@ const ic={x:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke=
 /* the same lines as in the Graph, so the list explains the Graph */
 const line=k=>'<svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true" fill="none">'+({similar:'<path d="M1 6h20" stroke="var(--rule-3)" stroke-dasharray="2 3"/>',link:'<path d="M1 6h20" stroke="var(--rule-3)"/>',
  ag:'<path d="M1 6h14" stroke="var(--ink-2)" stroke-width="1.5"/><path d="M14 2l7 4-7 4z" fill="var(--ink-2)"/>',
- di:'<path d="M1 4.2h20M1 7.8h20" stroke="var(--contra)" stroke-width="1.5"/>',sdi:'<path d="M1 4.2h20M1 7.8h20" stroke="var(--ink-4)" stroke-width="1.5"/>'}[k])+'</svg>';
+ di:'<path d="M1 4.2h20M1 7.8h20" stroke="var(--contra)" stroke-width="1.5"/>'}[k])+'</svg>';
 const SAY={similar:'Similar',link:'You link to it',ag:'This note agrees with it',di:'This note disagrees with it'};
-const isSug=id=>S.ai==='on'&&S.found&&id==='near'&&S.sug==='open'&&!S.said.near;
-const kind=id=>isSug(id)?'sdi':S.said[id]||by(id).b;
-const seen=()=>NOTES.filter(n=>S.sim==='ready'||n.b==='link'||S.said[n.id]);
-const says=k=>'<span class="says '+k+'">'+line(k)+'<span>'+(SAY[k]||SAY.di)+'</span></span>';
+/* what Delu found counts like any relation, until the person says something else */
+const QUOTES=['Build homes on the ones nearest the station.','A space outside the chemist is how she gets her tablets.'];
+const isFind=id=>S.ai==='on'&&S.found&&id==='near'&&!S.answered&&!S.said.near;
+const asks=id=>isFind(id)||(S.ai==='on'&&S.found&&id==='near'&&S.said.near==='di');
+const kind=id=>isFind(id)?'di':S.said[id]||by(id).b;
+const seen=()=>NOTES.filter(n=>n.id!==S.gone&&(S.sim==='ready'||n.b==='link'||S.said[n.id]));
+const says=k=>'<span class="says '+k+'">'+line(k)+'<span>'+SAY[k]+'</span></span>';
 
 function card(n){const k=kind(n.id),v=S.said[n.id];
- if(isSug(n.id))return '<article class="cd sug'+(S.fresh?' in':'')+'" data-id="'+n.id+'"><div class="k">'+says('sdi')+'<em>Suggested</em></div><button class="tt" data-do="open">'+n.t+'</button><p>'+n.p+'</p><div class="ask">Could the new homes keep a few spaces for people who cannot walk far?</div><div class="ac"><button class="btn p" data-do="confirm">Confirm</button><button class="btn" data-do="no">Not related</button><button class="btn" data-do="open">Open</button></div></article>';
- return '<article class="cd" data-id="'+n.id+'"><div class="relrow"><button class="rel '+k+'" data-do="menu" aria-haspopup="menu" aria-expanded="'+(S.menu===n.id)+'"'+(S.locked?' disabled':'')+'>'+says(k)+(S.locked?'':ic.dn)+'</button></div><button class="tt" data-do="open">'+n.t+'</button><p>'+n.p+'</p>'+(S.menu===n.id?menu(n,v):'')+'</article>'}
-const menu=(n,v)=>'<div class="mn" role="menu">'+[['ag',SAY.ag],['di',SAY.di],['',n.b==='link'?'Just a link':'Just similar']].map(([o,w])=>'<button role="menuitemradio" data-do="pick" data-v="'+o+'" aria-checked="'+((v||'')===o)+'">'+line(o||n.b)+w+((v||'')===o?'<span class="ck">'+ic.ck+'</span>':'')+'</button>').join('')+'</div>';
+ return '<article class="cd'+(S.fresh&&isFind(n.id)?' in':'')+'" data-id="'+n.id+'"><div class="relrow"><button class="rel '+k+'" data-do="menu" aria-haspopup="menu" aria-expanded="'+(S.menu===n.id)+'"'+(S.locked?' disabled':'')+'>'+says(k)+(S.locked?'':ic.dn)+'</button></div><button class="tt" data-do="open">'+n.t+'</button><p>'+n.p+'</p>'+(asks(n.id)?'<div class="ask">Could the new homes keep a few spaces for people who cannot walk far?</div>':'')+(S.menu===n.id?menu(n,v):'')+'</article>'}
+const menu=(n,v)=>{const f=isFind(n.id),cur=f?'di':v||'',rows=[['ag',SAY.ag],['di',SAY.di],['',n.b==='link'?'Just a link':'Just similar']].concat(f?[['no','Not related']]:[]);
+ return '<div class="mn"><div role="menu" aria-label="How the two notes relate"'+(f?' aria-describedby="by"':'')+'>'+rows.map(([o,w])=>'<button role="menuitemradio" data-do="pick" data-v="'+o+'" aria-checked="'+(cur===o)+'">'+(o==='no'?'<span style="width:22px;flex:none"></span>':line(o||n.b))+w+(cur===o?'<span class="ck">'+ic.ck+'</span>':'')+'</button>').join('')+'</div>'+(f?'<div class="by" id="by">Found by Delu'+QUOTES.map(q=>'<q>'+q+'</q>').join('')+'</div>':'')+'</div>'};
 
 /* the last line of the list: only while there is something for the person to do */
 function offer(){const mk=(t,d,w,x)=>'<div class="hint"><span>'+t+'</span><button class="btn" data-do="'+d+'">'+w+'</button>'+(x?'<button class="x" data-do="away" aria-label="Put away for good">'+ic.x+'</button>':'<span></span>')+'</div>';
@@ -231,7 +237,7 @@ function offer(){const mk=(t,d,w,x)=>'<div class="hint"><span>'+t+'</span><butto
 function fold(bd,h){if(still()||!h)return;const d=document.createElement('div');d.innerHTML=h.html;const g=d.firstChild;g.classList.add('gone');g.inert=true;g.setAttribute('aria-hidden','true');bd.append(g);
  g.animate([{height:h.h+'px',opacity:1},{height:'0px',opacity:0,paddingTop:0,paddingBottom:0,marginTop:0}],{duration:160,easing:'cubic-bezier(.16,1,.3,1)'});setTimeout(()=>g.remove(),160)}
 
-const inF=(id,f)=>{const k=kind(id);return f==='all'||(f==='tensions'?k==='di'||k==='sdi':f==='links'?by(id).b==='link':k==='ag'||k==='similar')};
+const inF=(id,f)=>{const k=kind(id);return f==='all'||(f==='tensions'?k==='di':f==='links'?by(id).b==='link':k==='ag'||k==='similar')};
 function list(){const a=seen();
  return [['Tensions',a.filter(n=>S.top.includes(n.id))],['Similar notes',a.filter(n=>n.b==='similar'&&!S.top.includes(n.id))],['Links',a.filter(n=>n.b==='link'&&!S.top.includes(n.id))]].map(([h,l])=>{l=l.filter(n=>inF(n.id,S.filter));return l.length?'<div class="gh">'+h+'<span>'+l.length+'</span></div>'+l.map(card).join(''):''}).join('')||'<div class="none">'+(S.filter==='tensions'?'No tensions here yet.':'Nothing here yet.')+'</div>'}
 function toast(){const t=S.toast;if(!t)return '';return '<div class="toast" role="status">'+(t.bad?'':ic.ck)+'<span>'+t.m+'</span><button class="lk" data-do="'+(t.bad?'retry':'undo')+'">'+(t.bad?'Try again':'Undo')+'</button></div>'}
@@ -249,7 +255,7 @@ function showSheet(f){$('#veil').innerHTML=sheet();$$('.note,.pn,.gr').forEach(e
 /* graph */
 function edge(id){const n=by(id),k=kind(id),dx=n.x-ME.x,dy=n.y-ME.y,d=Math.hypot(dx,dy),ux=dx/d,uy=dy/d,a=[ME.x+ux*15,ME.y+uy*15],z=[n.x-ux*9,n.y-uy*9],P=(o,e=0)=>'M'+(a[0]-uy*o)+' '+(a[1]+ux*o)+'L'+(z[0]-uy*o-ux*e)+' '+(z[1]+ux*o-uy*e),mx=(a[0]+z[0])/2,my=(a[1]+z[1])/2;
  if(k==='ag')return '<path class="e ag" pathLength="1" d="'+P(0,6)+'"/><path class="ah" d="M'+z[0]+' '+z[1]+'l'+(-ux*9-uy*4.5)+' '+(-uy*9+ux*4.5)+'l'+(uy*9)+' '+(-ux*9)+'z"/>';
- if(k==='di'||k==='sdi')return '<path class="e '+k+'" pathLength="1" d="'+P(1.75)+'"/><path class="e '+k+'" pathLength="1" d="'+P(-1.75)+'"/><g class="tl '+(k==='sdi'?'s':'')+'"><rect class="tile" x="'+(mx-10)+'" y="'+(my-10)+'" width="20" height="20" rx="6"/><path class="tg" d="M'+(mx-4.5)+' '+(my-2)+'h9M'+(mx-4.5)+' '+(my+2)+'h9M'+(mx+2.5)+' '+(my-5)+'l-5 10"/></g>';
+ if(k==='di')return '<path class="e '+k+'" pathLength="1" d="'+P(1.75)+'"/><path class="e '+k+'" pathLength="1" d="'+P(-1.75)+'"/><g class="tl"><rect class="tile" x="'+(mx-10)+'" y="'+(my-10)+'" width="20" height="20" rx="6"/><path class="tg" d="M'+(mx-4.5)+' '+(my-2)+'h9M'+(mx-4.5)+' '+(my+2)+'h9M'+(mx+2.5)+' '+(my-5)+'l-5 10"/></g>';
  return '<path class="e '+k+'" d="'+P(0)+'"/>'}
 const drawn={};
 function graph(){const a=seen(),ns=a.map(n=>'<g data-n="'+n.id+'"><circle class="n" cx="'+n.x+'" cy="'+n.y+'" r="5.5"/><text x="'+n.x+'" y="'+(n.y<ME.y?n.y-(n.l.length>1?28:14):n.y+21)+'">'+n.l.map((w,i)=>'<tspan x="'+n.x+'" dy="'+(i?15:0)+'">'+w+'</tspan>').join('')+'</text></g>').join('');
@@ -258,7 +264,7 @@ function edges(){seen().forEach(n=>{const k=kind(n.id);if(k===drawn[n.id])return
 
 const loc=()=>S.local==='yes'&&!isPhone();
 const isPhone=()=>S.device==='phone'||innerWidth<640;
-function draw(){root.dataset.theme=S.theme;const ph=isPhone();S.top=NOTES.map(n=>n.id).filter(id=>['di','sdi'].includes(kind(id)));
+function draw(){root.dataset.theme=S.theme;const ph=isPhone();S.top=NOTES.map(n=>n.id).filter(id=>kind(id)==='di');
  const l='<section class="pn" aria-label="Connections"><div class="ph"><b>Connections</b><span id="cnt"></span></div><div class="fl" id="fl"></div><div class="bd" id="bd"></div><div class="dock"><div id="toastDock"></div></div><div class="ft"><span id="ft" role="status"></span><span class="num" id="mb"></span></div></section>',g='<section class="gr" id="gr">'+graph()+'</section>';
  $('#stage').innerHTML='<div class="frame'+(ph?' phone':'')+'"><section class="note"><div class="t">Homes on car parks</div><p class="w">Our council owns forty car parks, and most are half empty by six. Build homes on the ones nearest the station.</p><p class="w">People need a place to live more than cars need a place to sleep. And with <span class="chip">Bus lanes first</span>, fewer of us would need the car at all.</p><div id="toastNote"></div></section>'+(ph?g+l:l+g)+'<div id="veil"></div></div>';
  sync();if(S.sheet)showSheet()}
@@ -275,23 +281,29 @@ function sync(){const bd=$('#bd'),f=document.activeElement,key=f&&bd.contains(f)
  edges();tell()}
 /* the one place that says Delu is at work; read aloud when the word changes, not at every MB */
 function status(){const r=S.ai==='on'&&S.run,t={dl:'Downloading',wait:'Waiting for Wi-Fi',look:'Reading'}[r]||'Up to date';if($('#ft').textContent!==t)$('#ft').textContent=t;$('#mb').textContent=r==='dl'?S.mb+' of 30 MB':''}
-function tell(){$('#try').textContent=S.ai==='none'?(S.away?'Put away for good. Start again brings it back here.':'The line about Delu is the last one in the list.'):S.ai==='off'?(S.away?'Put away for good. The switch is in Settings.':'Comparing is off, so the offer is the last line of the list.'):S.ai==='chose'?'You switched it off yourself, so the list just ends. The switch is in Settings.':S.run==='wait'?'On mobile data there is something to decide, so there is a line.':S.run?'Watch the foot of the list, the count on Tensions and the Graph.':'Everything is on, so the list just ends.';
+function tell(){$('#try').textContent=S.ai==='none'?(S.away?'Put away for good. Start again brings it back here.':'The line about Delu is the last one in the list.'):S.ai==='off'?(S.away?'Put away for good. The switch is in Settings.':'Comparing is off, so the offer is the last line of the list.'):S.ai==='chose'?'Switched off in Settings: what Delu found is out of the list, your own marks stay. Press Connected and it is back.':S.run==='wait'?'On mobile data there is something to decide, so there is a line.':S.run?'Watch the foot of the list, the count on Tensions and the Graph.':'Delu found one: Keep some parking by the shops. Wrong? Press its line and pick.';
  const sw=[['ai','Delu AI',[['none','No AI'],['on','Connected'],['off','Comparing off'],['chose','Off in Settings']]],['sim','Similar notes',[['ready','Ready'],['wifi','Not yet, Wi-Fi'],['mobile','Not yet, mobile data']]],['local','Local models',[['yes','From 0.3.0'],['no','Before']]],['theme','Look',[['light','Light'],['dark','Dark']]],['device','Size',[['desktop','Desktop'],['phone','Phone']]]].filter(([k])=>k!=='device'||innerWidth>=640).map(([k,w,o])=>'<fieldset><legend>'+w+'</legend><div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='sim'?S.simSet||S.sim:S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>').join('')+'<button class="again" data-again>Start again</button>';if($('#sw').dataset.h!==sw){$('#sw').dataset.h=sw;$('#sw').innerHTML=sw}}
 
 let tm,wk;
 const stop=()=>{clearTimeout(wk);clearInterval(wk)};
 function work(){stop();S.fresh=false;S.found=false;if(S.sim==='mobile'){S.run='wait';sync();return}if(S.sim==='wifi'){load();return}look()}
 function load(){S.run='dl';S.mb=0;sync();wk=setInterval(()=>{S.mb+=6;if(S.mb>=30){stop();S.sim='ready';$('#gr').innerHTML=graph();look()}else status()},500)}
-function look(){S.run='look';sync();wk=setTimeout(()=>{S.found=true;S.run=null;S.fresh=isSug('near');sync();S.fresh=false;wk=setTimeout(()=>$('.cd.in')?.classList.remove('in'),1200)},1900)}
-function set(id,v){const was=S.said[id]||'';if(v===was)return;S.undo={id,was};if(v)S.said[id]=v;else delete S.said[id]; S.toast={m:v?'Marked as '+(v==='ag'?'agreeing':'disagreeing'):'Mark removed'};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);sync()}
-function undo(){const u=S.undo;if(!u)return;clearTimeout(tm);S.undo=S.toast=null;if(u.was)S.said[u.id]=u.was;else delete S.said[u.id];sync()}
-/* the pressed button is gone: the reading place is the note just above it. Its title or line, never Confirm */
+function look(){S.run='look';sync();wk=setTimeout(()=>{S.found=true;S.run=null;S.fresh=isFind('near');sync();S.fresh=false;wk=setTimeout(()=>$('.cd.in')?.classList.remove('in'),1200)},1900)}
+function set(id,v){const was=S.said[id]||'',f=isFind(id);if(!f&&v===was)return;
+ S.undo={said:{...S.said},answered:S.answered,gone:S.gone};
+ if(v==='ag'||v==='di')S.said[id]=v;else delete S.said[id];
+ if(id==='near'&&S.found)S.answered=true; /* the person has spoken about this pair: Delu does not bring it back */
+ if(v==='no')S.gone=id;
+ S.toast={m:v==='no'?'Marked as not related':v?'Marked as '+(v==='ag'?'agreeing':'disagreeing'):f?'Marked as just similar':'Mark removed'};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);redraw()}
+function undo(){const u=S.undo;if(!u)return;clearTimeout(tm);Object.assign(S,u);S.undo=S.toast=null;redraw()}
+/* a note that leaves or comes back changes the Graph's notes, not only its lines */
+function redraw(){if(seen().some(n=>!$('[data-e="'+n.id+'"]'))||$$('#gr g[data-n]').length!==seen().length)$('#gr').innerHTML=graph();sync()}
+/* the pressed button is gone: the reading place is the note just above it, on its relation line */
 const toLast=()=>{const c=$$('#bd .cd').at(-1);(c?$('.rel',c)||$('.tt',c):$('#fl [aria-pressed=true]')).focus({preventScroll:true})};
 const toLine=()=>{const b=$('.hint:not(.gone) .btn');b?b.focus({preventScroll:true}):toLast()};
 function act(b,id){const v=b.dataset.v;({
- pick(){S.menu=null;set(id,v);sync();$('[data-id="'+id+'"] .rel').focus({preventScroll:true})},
+ pick(){const l=$$('#bd .cd'),i=l.findIndex(c=>c.dataset.id===id),nx=(l[i+1]||l[i-1])?.dataset.id;S.menu=null;set(id,v);sync();($('[data-id="'+id+'"] .rel')||$('[data-id="'+nx+'"] .rel')).focus({preventScroll:true})},
  menu(){S.menu=S.menu===id?null:id;sync();$('.mn button[aria-checked=true]')?.focus({preventScroll:true})},undo,
- confirm(){set(id,'di');$('[data-id="'+id+'"] .rel').focus({preventScroll:true})},no(){S.sug='no';sync();$('[data-id="'+id+'"] .rel').focus({preventScroll:true})},
  away(){S.away=true;sync();toLast()},
  setup(){S.sheet='pick';S.pick=null;showSheet()},
  prov(){S.prov=v;if(v==='ChatGPT'||v==='Local model'){S.sheet='sent';showSheet()}else{S.pick=v;showSheet('.sheet input')}},
@@ -299,9 +311,9 @@ function act(b,id){const v=b.dataset.v;({
  yes(){Object.assign(S,{yes:true,ai:'on',sheet:null});showSheet();work();toLast()},notnow(){Object.assign(S,{ai:'off',yes:false,sheet:null});showSheet();sync();toLine()},
  on(){if(!S.yes){S.sheet='sent';showSheet();return}S.ai='on';work();toLast()},now(){S.sim='wifi';load();toLast()},
  open(){$('#try').textContent='In the app this opens “'+by(id).t+'”.'},retry(){S.toast=null;sync()}})[b.dataset.do]?.()}
-const begin=()=>{stop();clearTimeout(tm);const k=S.simSet||S.sim;Object.assign(S,fresh());S.simSet=k;S.sim=k;if(S.ai!=='none')S.yes=true;if(S.ai==='on'&&k==='ready')S.found=true;draw();if(S.ai==='on'&&k!=='ready')work()};
+const begin=()=>{stop();clearTimeout(tm);const k=S.simSet||S.sim,keep=S.keep&&{said:S.said,answered:S.answered,gone:S.gone};S.keep=false;Object.assign(S,fresh(),keep||{});S.simSet=k;S.sim=k;if(S.ai!=='none')S.yes=true;if(S.ai==='on'&&k==='ready')S.found=true;draw();if(S.ai==='on'&&k!=='ready')work()};
 document.addEventListener('click',e=>{const b=e.target.closest('button'),c=e.target.closest('.cd');
- if(b?.dataset.k){const k=b.dataset.k,v=b.dataset.v;if(k==='sim')S.simSet=v;else S[k]=v;if(k==='ai'||k==='sim')begin();else{S.menu=null;draw()}$('[data-k='+k+'][data-v='+v+']').focus({preventScroll:true});return}
+ if(b?.dataset.k){const k=b.dataset.k,v=b.dataset.v;if(k==='sim')S.simSet=v;else{if(k==='ai')S.keep=['on','chose'].includes(S.ai)&&['on','chose'].includes(v);S[k]=v}if(k==='ai'||k==='sim')begin();else{S.menu=null;draw()}$('[data-k='+k+'][data-v='+v+']').focus({preventScroll:true});return}
  if(b&&'again' in b.dataset){S.ai='none';S.simSet='ready';begin();$('[data-again]').focus({preventScroll:true});return}
  if(b?.dataset.f){S.filter=b.dataset.f;sync();$('[data-f="'+S.filter+'"]').focus({preventScroll:true});return}
  if(S.menu&&!b?.dataset.do){S.menu=null;sync()}
@@ -323,13 +335,13 @@ const SH={full:{v:'full',said:{shops:'ag',near:'di'},toast:'Marked as disagreein
  t1:OFF,t2:{...ON,said:{},run:'look'},t3:{...ON,said:{},found:true,fresh:true},
  s0:{},s1:{v:'sh',sheet:'pick'},s2:{v:'sh',sheet:'pick',pick:'Anthropic'},s3:{v:'sh',sheet:'sent',sim:'wifi'},s4:{v:'sh',sheet:'sent',prov:'Local model'},s5:{v:'sh',sheet:'sent',sim:'mobile',theme:'dark'},s6:{local:'no'},
  d1:{...ON,said:{},sim:'wifi',run:'dl',mb:12},d2:{...ON,said:{},sim:'mobile',run:'wait'},
- rest:{away:true},menu:{away:true,menu:'shops'},focus:{away:true,fo:'library'},chosen:{away:true,said:{shops:'ag',near:'di'}},toastp:{...P,away:true,said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},removed:{...P,away:true,said:{shops:'ag'},toast:'Mark removed'},
- sug:{...ON,found:true},locked:{away:true,locked:true,said:{shops:'ag'}},error:{...P,away:true,toast:'Could not save. Nothing changed.',bad:1},phone:{...P,away:true,menu:'shops'},phdark:{...P,...OFF,theme:'dark'}};
-const CAP={wideA:{full:['Just marked','The card, the Graph and one plain message say the same thing. The same message comes after Confirm.'],fulldark:['Dark, with everything on','Solid lines are your word. The dashed card and the grey line are Delu’s suggestion.']},
- picsT:{t1:['1. The offer','An AI is connected, but comparing is off. The line is there from the start.'],t2:['2. Pressed','The line is gone. Reading, at the foot, is all that says Delu is at work.'],t3:['3. Found','The note itself changes and lights up briefly. The count on Tensions goes up, and the Graph draws its line.']},
+ rest:{away:true},menu:{away:true,menu:'shops'},focus:{away:true,fo:'library'},chosen:{away:true,said:{shops:'ag',near:'di'}},found:{...ON,found:true},fmenu:{...ON,said:{},found:true,menu:'near'},notrel:{...P,...ON,said:{},found:true,answered:true,gone:'near',toast:'Marked as not related'},fmphone:{...P,...ON,said:{},found:true,menu:'near',theme:'dark'},toastp:{...P,away:true,said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},removed:{...P,away:true,said:{shops:'ag'},toast:'Mark removed'},
+ locked:{away:true,locked:true,said:{shops:'ag'}},error:{...P,away:true,toast:'Could not save. Nothing changed.',bad:1},phone:{...P,away:true,menu:'shops'},phdark:{...P,...OFF,theme:'dark'}};
+const CAP={wideA:{full:['Just marked','The card, the Graph and one plain message say the same thing. '],fulldark:['Dark, with everything on','One of these Delu found, two you marked. They look the same and count the same.']},
+ picsT:{t1:['1. The offer','An AI is connected, but comparing is off. The line is there from the start.'],t2:['2. Pressed','The line is gone. Reading, at the foot, is all that says Delu is at work.'],t3:['3. Found','It counts at once: the card, the count on Tensions and the line in the Graph. Nothing to confirm, and nothing is written into your note.']},
  picsS:{s0:['1. The last line of the list','There from the start. The cross puts it away for good.'],s1:['2. Choose','The same list as in Settings.'],s2:['3. Paste a key','It opens in place. ChatGPT signs in instead.'],s3:['4. One yes','It names everything that is sent, and the download.'],s4:['With a local model','Nothing is sent, so it says only that.'],s6:['Before 0.3.0','Without local models.']},
  picsD:{d1:['On Wi-Fi','Nothing to decide, so no line. The foot says how far it is.'],d2:['On mobile data','It starts by itself on Wi-Fi, or you press now.'],s5:['The yes on mobile data','Dark']},
- picsB:{rest:['At rest','The line above each title is a button.'],menu:['Open','Three full sentences.'],focus:['By keyboard','Up and down go from card to card, Enter opens the menu.'],chosen:['Marked','Each card is one plain sentence.'],sug:['Next to Delu’s suggestion','After Not related the card becomes an ordinary one.'],toastp:['The message, phone',''],removed:['Taken back','By picking Just similar.'],error:['Could not save',''],locked:['Note cannot be changed','No menu, the words stay.'],phone:['Menu, phone','Every target is 48 high.'],phdark:['The offer, phone, dark','']}};
+ picsB:{rest:['At rest','The line above each title is a button.'],menu:['Open','Three full sentences.'],focus:['By keyboard','Up and down go from card to card, Enter opens the menu.'],chosen:['Marked','Each card is one plain sentence.'],found:['What Delu found','A card like every other, with Delu’s question under it.'],fmenu:['Its menu','It says who found it, and the two passages. Pick one yourself and it is your word.'],notrel:['Not related, phone','The note leaves the list. One Undo.'],fmphone:['Its menu, phone, dark',''],toastp:['The message, phone',''],removed:['Taken back','By picking Just similar.'],error:['Could not save',''],locked:['Note cannot be changed','No menu, the words stay.'],phone:['Menu, phone','Every target is 48 high.'],phdark:['The offer, phone, dark','']}};
 const PIC=/*PICS*/{}/*/PICS*/;
 for(const g in CAP)$('#'+g).innerHTML=Object.entries(CAP[g]).filter(([k])=>PIC[k]).map(([k,[b,t]])=>'<figure><img src="'+PIC[k]+'" alt="'+b+'"><figcaption><b>'+b+'.</b> '+t+'</figcaption></figure>').join('');
 const sh=location.hash.match(/^#shot=(\w+)/);
