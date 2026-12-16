@@ -3826,7 +3826,10 @@ fn the_status_popover_names_the_state_and_the_fix(cx: &mut TestAppContext) {
             crate::delu_reader::state::Replying {
                 count: 1,
                 top: None,
-                cancel: Some(stop),
+                calls: vec![crate::delu_reader::state::ReplyCall {
+                    id: 1,
+                    stop: Some(stop),
+                }],
             },
         );
     });
