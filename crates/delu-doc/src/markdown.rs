@@ -161,6 +161,13 @@ pub struct Export {
     pub text: String,
     /// Local image files to copy: (source, path relative to the .md file).
     pub files: Vec<(PathBuf, String)>,
+    /// Writing this document in place over `Options::original` would have
+    /// rewritten blocks the person did not touch (audit F1/F2): no form that
+    /// keeps the file's own lines read back as the document. `text` then
+    /// holds the form that keeps untouched blocks verbatim; the saver must
+    /// refuse (`Some` message says so) rather than write it over the file.
+    /// `None` for every other export, which is a fresh text by definition.
+    pub refusal: Option<String>,
 }
 
 #[cfg(test)]
@@ -194,6 +201,7 @@ pub fn export(doc: &Document, opts: &Options) -> Export {
         text: not_front_matter(out),
         files: w.files,
         missing: w.missing,
+        refusal: None,
     }
 }
 
@@ -347,6 +355,18 @@ struct Piece {
     para: bool,
     /// A list item.
     list: bool,
+    /// List-kind group for match soundness: bullets and to-dos group
+    /// together, ordered items apart (a bullet line and an ordered item
+    /// can write the same text in different lists).
+    list_group: u8,
+}
+
+fn list_group(kind: &BlockKind) -> u8 {
+    match kind {
+        BlockKind::Bullet | BlockKind::Todo { .. } => 1,
+        BlockKind::Ordered { .. } => 2,
+        _ => 0,
+    }
 }
 
 struct Writer<'a> {
@@ -439,6 +459,7 @@ impl Writer<'_> {
                 text: s,
                 para: b.kind == BlockKind::Text && b.children.is_empty(),
                 list,
+                list_group: list_group(&b.kind),
             });
             prev_list = list;
         }
@@ -2290,26 +2311,60 @@ pub(crate) fn write_file_with_layout(
         pieces.pop();
     }
     let canonical = joined(&pieces);
-    // Kept lines must still read back as the document; if a kept spacing
-    // changes what a neighbour means, try again more strictly, then give up
-    // on keeping anything.
-    // Edited blocks first keep only the escapes the reader needs (`least_escaped`), then all of them.
-    // Only when none of that reads back is the whole file written afresh, and
-    // not even then where the fresh form misreads too (a construct the writer
-    // cannot say): the file's untouched lines are worth more than a form that is wrong anyway.
-    let body = match opts.original {
-        Some(_) => [(false, true), (true, true), (false, false), (true, false)]
+    // Kept lines must still read back as the document. The strict forms keep
+    // the file's own spacing verbatim (blank lines included) and are tried
+    // first: a looser spacing that also reads back would still rewrite bytes
+    // between blocks the person did not touch (audit F1). Only where keeping
+    // the file's spacing changes what a neighbour means does a looser form
+    // win. Edited blocks first keep only the escapes the reader needs
+    // (`least_escaped`), then all of them.
+    // When no preserving form reads back, the file is never written afresh
+    // from the canonical form in place (audit F2): untouched blocks would be
+    // rewritten. The least-preserving candidate (untouched blocks verbatim,
+    // edited blocks as written) is returned with `refusal` set and the
+    // saver refuses the save, keeping the person's words in the editor —
+    // unless even the canonical form misreads (a construct the writer cannot
+    // say), where the preserving candidate is the least wrong text there is.
+    const REFUSAL_MSG: &str = "Delupad could not save this note without rewriting parts you did not touch, so the file was left as it was. Your words are kept in the editor; copy them or save a copy elsewhere.";
+    let (body, refusal) = match opts.original {
+        // Test seam (audit H3): an armed refusal takes the fallback outcome
+        // directly, whatever the attempts would have done.
+        _ if refusal_armed() => (
+            preserve(layout, &pieces, &opts, false, true, false, 0),
+            Some(REFUSAL_MSG.to_string()),
+        ),
+        Some(_) => {
+            let mut refusal: Option<String> = None;
+            // The fifth form loosens the gaps around edited blocks (a block
+            // whose kind changed cannot always keep the file's spacing and
+            // still read back as itself). The last three write neighbours
+            // whose kept lines would read differently after the edit fresh —
+            // them only (audit H1); untouched blocks otherwise stay verbatim
+            // in every form.
+            let body = [
+                (true, true, false, 0),
+                (true, false, false, 0),
+                (false, true, false, 0),
+                (false, false, false, 0),
+                (false, false, true, 0),
+                (false, false, true, 1),
+                (false, false, true, 2),
+                (false, false, true, 3),
+            ]
             .into_iter()
-            .map(|(strict, least)| preserve(layout, &pieces, &opts, strict, least))
+            .map(|(strict, least, loose, fresh)| {
+                preserve(layout, &pieces, &opts, strict, least, loose, fresh)
+            })
             .find(|body| reads_as(body, &canonical, &opts))
             .unwrap_or_else(|| {
                 if reads_as(&canonical, &canonical, &opts) {
-                    canonical
-                } else {
-                    preserve(layout, &pieces, &opts, false, true)
+                    refusal = Some(REFUSAL_MSG.to_string());
                 }
-            }),
-        None => canonical,
+                preserve(layout, &pieces, &opts, false, true, false, 0)
+            });
+            (body, refusal)
+        }
+        None => (canonical, None),
     };
     let body = if front.is_empty() {
         not_front_matter(body)
@@ -2339,6 +2394,7 @@ pub(crate) fn write_file_with_layout(
         text,
         files: w.files,
         missing: 0,
+        refusal,
     }
 }
 
@@ -2352,6 +2408,8 @@ fn preserve(
     opts: &Options,
     strict: bool,
     least: bool,
+    loose: bool,
+    fresh: u8,
 ) -> String {
     // The BOM is not body data: the caller reattaches it (store) or carries it in `front`
     // (merge_file), so the preserve walk starts at the first body byte. The parser's
@@ -2438,7 +2496,7 @@ fn preserve(
         wiki_images(&mut blocks, dir, vault);
     }
     // The file's blocks as written now, each with the lines it came from.
-    let mut old: Vec<(String, (usize, usize), bool)> = vec![];
+    let mut old: Vec<(String, (usize, usize), bool, u8)> = vec![];
     {
         let mut w = Writer {
             opts,
@@ -2475,7 +2533,12 @@ fn preserve(
             } else {
                 s
             };
-            old.push((s, *span, b.kind == BlockKind::Text && b.children.is_empty()));
+            old.push((
+                s,
+                *span,
+                b.kind == BlockKind::Text && b.children.is_empty(),
+                list_group(&b.kind),
+            ));
             prev_list = list;
         }
     }
@@ -2506,10 +2569,22 @@ fn preserve(
     let tight_at = |k: usize| {
         k > 0 && k < old.len() && old[k - 1].2 && old[k].2 && old[k].1.0 == old[k - 1].1.1
     };
-    let matched = match_pieces(
+    let mut matched = match_pieces(
         &old.iter().map(|o| o.0.as_str()).collect::<Vec<_>>(),
         &pieces.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
     );
+    // A match on written text alone is unsound across list kinds: the
+    // file's `* star` bullet and the document's ordered item can both
+    // write "2. star" in context, but keeping the file's lines would read
+    // back as the wrong kind. Unmatch those; the piece is written fresh
+    // (and the whole-body read-back check still guards every attempt).
+    for (j, m) in matched.iter_mut().enumerate() {
+        if let Some(k) = *m
+            && old[k].3 != pieces[j].list_group
+        {
+            *m = None;
+        }
+    }
     // Where each piece sits in the file: its block, or for an edited one the
     // block it replaced (the next unmatched one), so the spacing around an
     // edit stays the file's too.
@@ -2521,6 +2596,26 @@ fn preserve(
             (next < old.len() && !used.contains(&next)).then_some(next)
         });
     }
+    // Fresh-neighbour levels (audit H1): a kept block can read differently
+    // once its neighbour changed or vanished (tab-indented code after a
+    // list absorbs the lines, a following block joins the edited one). The
+    // smallest change that keeps its meaning is its own canonical text, so
+    // later attempts write such neighbours fresh — them only, never more:
+    // 1 = matched pieces right after an edited or deleted block, 2 = also
+    // right before one, 3 = every matched piece.
+    let is_fresh = |j: usize| -> bool {
+        if matched[j].is_none() || fresh == 0 {
+            return false;
+        }
+        if fresh >= 3 {
+            return true;
+        }
+        let after_edit = j > 0
+            && (matched[j - 1].is_none() || at[j].zip(at[j - 1]).is_some_and(|(k, p)| k > p + 1));
+        let before_edit = j + 1 < pieces.len()
+            && (matched[j + 1].is_none() || at[j].zip(at[j + 1]).is_some_and(|(p, k)| k > p + 1));
+        after_edit || (fresh >= 2 && before_edit)
+    };
     let mut out = String::new();
     let mut last_eol = default_eol;
     for (j, p) in pieces.iter().enumerate() {
@@ -2528,8 +2623,10 @@ fn preserve(
         // A changed paragraph after a paragraph, where the file's are tight:
         // the gap it took over, the one after its neighbour, or at the end
         // the one before that neighbour.
-        let sep = if !strict
-            && j > 0
+        // The tight-sep conversion is spacing preservation too (an inserted
+        // or edited paragraph between tight lines keeps to one break), in
+        // strict forms as much as loose ones (audit F1 regression case).
+        let sep = if j > 0
             && p.para
             && pieces[j - 1].para
             && p.sep == "\n\n"
@@ -2562,8 +2659,20 @@ fn preserve(
                 let edited = m.is_none() || matched[j - 1].is_none();
                 // Two lists the file set apart (`* a`, blank, `+ b`; `1)` then `1.`) stay apart: Obsidian reads them as two.
                 let lists = pieces[j - 1].list && p.list;
-                let keep = if strict {
-                    (break_count == 1) == tight
+                // A paragraph that replaced a list item (its kind changed)
+                // must not sit tight under the list: the previous item
+                // would absorb it as a lazy continuation in other readers,
+                // and our own reader cannot see that (`- a\nb` and
+                // `- a\n\nb` parse alike here). Loosen that one gap.
+                let lazy_para = m.is_none()
+                    && tight
+                    && pieces[j - 1].list
+                    && p.para
+                    && at[j].is_some_and(|k| old[k].3 != 0);
+                let keep = if loose && edited {
+                    false
+                } else if strict {
+                    !lazy_para
                 } else {
                     !edited || ((!tight || lists) && break_count >= 2)
                 };
@@ -2572,7 +2681,7 @@ fn preserve(
             _ => out.push_str(&sep_written),
         }
         match m {
-            Some(k) => {
+            Some(k) if !is_fresh(j) => {
                 out.push_str(&text_of(old[k].1));
                 let end = old[k].1.1;
                 last_eol = if end > 0 {
@@ -2581,8 +2690,26 @@ fn preserve(
                     default_eol
                 };
             }
+            Some(_) => out.push_str(&p.text.replace('\n', written_eol)),
             None if least => {
-                let was = at[j].map(|k| text_of(old[k].1)).unwrap_or_default();
+                // A piece can group several of the file's blocks (a list's
+                // items are one piece, one block each in the file): `was`
+                // then spans as many following blocks as the piece has
+                // lines, so marker/escape pairing sees every replaced line
+                // (audit F1: `1.`/`1.` renumbered when the second item was
+                // edited). Overshoot only loses the pairing, never bytes.
+                let was = at[j]
+                    .map(|k| {
+                        let want = p.text.lines().count();
+                        let mut lines = 0usize;
+                        let mut end = k;
+                        while end < old.len() && lines < want {
+                            lines += old[end].1.1 - old[end].1.0;
+                            end += 1;
+                        }
+                        text_of((old[k].1.0, old[end - 1].1.1))
+                    })
+                    .unwrap_or_default();
                 out.push_str(
                     &least_escaped(&as_written(&p.text, &was, opts), &p.text, &was, opts)
                         .replace('\n', written_eol),
@@ -2593,7 +2720,7 @@ fn preserve(
     }
     // The file's own ending when its last block is still last.
     match (at.last().copied().flatten(), old.last()) {
-        (Some(k), Some((_, (_, end), _))) if k + 1 == old.len() => {
+        (Some(k), Some((_, (_, end), _, _))) if k + 1 == old.len() => {
             if *end > 0 {
                 out.push_str(eol_before(*end));
             }
@@ -2682,7 +2809,12 @@ fn as_written(text: &str, was: &str, opts: &Options) -> String {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        try_it(&mut out, next);
+        // No isolated `reads_as` here: a list item's number is its position,
+        // invisible alone (item 2 alone renumbers to `1.`). The assembled
+        // body's own read-back check in `write_file_with_layout` is the
+        // guard; a marker change that alters meaning loses there and the
+        // next attempt writes the canonical marker (audit F1).
+        out = next;
     }
     // A quote or callout whose lines went on without `>` blank lines between them.
     let blank_quote = |l: &str| !l.is_empty() && l.trim_end().chars().all(|c| c == '>' || c == ' ');
@@ -2843,6 +2975,24 @@ fn joined(pieces: &[Piece]) -> String {
         + "\n"
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam (audit H3): force the refusal fallback so the saver's bail
+    /// is pinned by a test even though no real document reaches it now.
+    pub(crate) static FORCE_REFUSAL: std::cell::Cell<bool> =
+        const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn refusal_armed() -> bool {
+    FORCE_REFUSAL.with(|f| f.get())
+}
+
+#[cfg(not(test))]
+fn refusal_armed() -> bool {
+    false
+}
+
 /// Whether `body` reads back as the blocks that were written as `canonical`.
 fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
     let mut blocks = crate::paste::markdown_to_blocks(
@@ -2870,32 +3020,46 @@ fn reads_as(body: &str, canonical: &str, opts: &Options) -> bool {
     joined(&w.pieces(&blocks)) == canonical
 }
 
-/// For each new piece, the old one it is (longest common subsequence of
-/// equal texts). The unchanged start and end are matched first, so a
-/// typical edit leaves a small middle; a huge middle is left unmatched.
-fn match_pieces(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
-    let mut out = vec![None; new.len()];
-    let mut a = 0;
-    while a < old.len() && a < new.len() && old[a] == new[a] {
-        out[a] = Some(a);
-        a += 1;
+/// Longest increasing subsequence of `new_idx` (the anchors arrive sorted by
+/// old index, their new indices all distinct): patience piles, O(k log k).
+/// Returns the positions in `anchors` that form one longest run.
+fn anchor_lis(new_idx: &[usize]) -> Vec<usize> {
+    let mut tails: Vec<usize> = Vec::new(); // anchor positions
+    let mut prev: Vec<Option<usize>> = vec![None; new_idx.len()];
+    for (i, &v) in new_idx.iter().enumerate() {
+        let at = tails.partition_point(|&t| new_idx[t] < v);
+        if at > 0 {
+            prev[i] = Some(tails[at - 1]);
+        }
+        if at == tails.len() {
+            tails.push(i);
+        } else {
+            tails[at] = i;
+        }
     }
-    let (mut eo, mut en) = (old.len(), new.len());
-    while eo > a && en > a && old[eo - 1] == new[en - 1] {
-        eo -= 1;
-        en -= 1;
-        out[en] = Some(eo);
+    let mut out = Vec::new();
+    let mut cur = tails.last().copied();
+    while let Some(i) = cur {
+        out.push(i);
+        cur = prev[i];
     }
-    let (o, n) = (&old[a..eo], &new[a..en]);
-    if o.is_empty() || n.is_empty() || o.len() * n.len() > 4_000_000 {
-        return out;
+    out.reverse();
+    out
+}
+
+/// Bounded exact LCS for one small remainder segment (the histogram step
+/// leaves only duplicates behind): the same DP as before, refused past the
+/// cell cap so a pathological remainder stays unmatched instead of eating
+/// memory — the segments around it are already matched by then.
+fn lcs_segment(old: &[&str], new: &[&str], out: &mut [Option<usize>], o0: usize, n0: usize) {
+    if old.is_empty() || new.is_empty() || old.len() * new.len() > 4_000_000 {
+        return;
     }
-    // lcs[i][j]: the longest common subsequence of o[i..] and n[j..].
-    let w = n.len() + 1;
-    let mut lcs = vec![0u32; (o.len() + 1) * w];
-    for i in (0..o.len()).rev() {
-        for j in (0..n.len()).rev() {
-            lcs[i * w + j] = if o[i] == n[j] {
+    let w = new.len() + 1;
+    let mut lcs = vec![0u32; (old.len() + 1) * w];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            lcs[i * w + j] = if old[i] == new[j] {
                 lcs[(i + 1) * w + j + 1] + 1
             } else {
                 lcs[(i + 1) * w + j].max(lcs[i * w + j + 1])
@@ -2903,15 +3067,100 @@ fn match_pieces(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
         }
     }
     let (mut i, mut j) = (0, 0);
-    while i < o.len() && j < n.len() {
-        if o[i] == n[j] {
-            out[a + j] = Some(a + i);
+    while i < old.len() && j < new.len() {
+        if old[i] == new[j] {
+            out[n0 + j] = Some(o0 + i);
             i += 1;
             j += 1;
         } else if lcs[(i + 1) * w + j] >= lcs[i * w + j + 1] {
             i += 1;
         } else {
             j += 1;
+        }
+    }
+}
+
+/// Match each new piece to the file block it came from, by exact written
+/// text. Linear in the note's size (audit B1): trim the equal head and
+/// tail, anchor on texts unique to both sides (histogram/patience — an
+/// increasing run of them), and recurse into the gaps; what is left is
+/// duplicates only, taken by a bounded LCS. A final sweep then matches
+/// whatever is still unmatched by exact text in any position, so a moved
+/// block keeps its own lines. Memory is linear: index maps over the texts.
+fn match_pieces(old: &[&str], new: &[&str]) -> Vec<Option<usize>> {
+    let mut out: Vec<Option<usize>> = vec![None; new.len()];
+    // Segments [o0, o1) x [n0, n1) still to match, on a stack (no recursion
+    // depth to blow on a pathological note).
+    let mut stack: Vec<(usize, usize, usize, usize)> = vec![(0, old.len(), 0, new.len())];
+    while let Some((mut o0, mut o1, mut n0, mut n1)) = stack.pop() {
+        while o0 < o1 && n0 < n1 && old[o0] == new[n0] {
+            out[n0] = Some(o0);
+            o0 += 1;
+            n0 += 1;
+        }
+        while o1 > o0 && n1 > n0 && old[o1 - 1] == new[n1 - 1] {
+            o1 -= 1;
+            n1 -= 1;
+            out[n1] = Some(o1);
+        }
+        if o0 >= o1 || n0 >= n1 {
+            continue;
+        }
+        // Texts unique to both sides of this segment, as anchors.
+        let mut count_old: std::collections::HashMap<&str, (usize, usize)> =
+            std::collections::HashMap::new();
+        for i in o0..o1 {
+            let e = count_old.entry(old[i]).or_insert((0, i));
+            e.0 += 1;
+        }
+        let mut count_new: std::collections::HashMap<&str, (usize, usize)> =
+            std::collections::HashMap::new();
+        for j in n0..n1 {
+            let e = count_new.entry(new[j]).or_insert((0, j));
+            e.0 += 1;
+        }
+        let mut anchors: Vec<(usize, usize)> = count_old
+            .iter()
+            .filter(|(t, (c, _))| *c == 1 && count_new.get(*t).is_some_and(|(cn, _)| *cn == 1))
+            .map(|(t, (_, o))| (*o, count_new[*t].1))
+            .collect();
+        anchors.sort_unstable();
+        if anchors.is_empty() {
+            lcs_segment(&old[o0..o1], &new[n0..n1], &mut out, o0, n0);
+            continue;
+        }
+        let chosen = anchor_lis(&anchors.iter().map(|&(_, n)| n).collect::<Vec<_>>());
+        let mut prev_o = o0;
+        let mut prev_n = n0;
+        for &ci in &chosen {
+            let (ao, an) = anchors[ci];
+            out[an] = Some(ao);
+            if prev_o < ao || prev_n < an {
+                stack.push((prev_o, ao, prev_n, an));
+            }
+            prev_o = ao + 1;
+            prev_n = an + 1;
+        }
+        if prev_o < o1 || prev_n < n1 {
+            stack.push((prev_o, o1, prev_n, n1));
+        }
+    }
+    // Moved blocks: whatever is left matches by exact text, in file order,
+    // wherever it now sits.
+    let taken: std::collections::HashSet<usize> = out.iter().flatten().copied().collect();
+    let mut pool: std::collections::HashMap<&str, std::collections::VecDeque<usize>> =
+        std::collections::HashMap::new();
+    for (i, t) in old.iter().enumerate() {
+        if !taken.contains(&i) {
+            pool.entry(*t).or_default().push_back(i);
+        }
+    }
+    for (j, t) in new.iter().enumerate() {
+        if out[j].is_none()
+            && let Some(q) = pool.get_mut(*t)
+            && let Some(i) = q.pop_front()
+        {
+            out[j] = Some(i);
         }
     }
     out

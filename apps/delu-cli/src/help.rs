@@ -299,18 +299,24 @@ a document's path, title and rev loaded into the script (not shown in the
 app; that is `delu open`).
 
   delu call blocks '{\"doc\": \"Weekly\", \"kind\": \"todo\", \"done\": false}'"),
-    (&["mcp"], "delu mcp [--library DIR]
+    (&["mcp"], "delu mcp [--library DIR] [--allow-changes]
 
 An MCP server on stdin/stdout with two tools: `delu` (a command line) and
 `delu_run` (a script). For agents that speak MCP but have no shell. E.g. in
 an MCP client's settings: {\"command\": \"delu\", \"args\": [\"mcp\"]}
 
+The server is read-only as started: calls only preview changes, and
+`apply: true` is refused. Only the person can permit writes, by restarting
+the server with --allow-changes; even then each call previews unless it
+passes apply: true. The tools carry MCP annotations for the mode they were
+started in (readOnlyHint, destructiveHint, idempotentHint, openWorldHint).
+
 Agents are confined to the library: an allowlist of commands (list, read,
 search, create and edit notes) and options. Not available: export, import,
 folders, open, run FILE, call, batch, settings, --library, --cover FILE,
---csv FILE, --to FILE, emptying the trash. Paths must be inside the library
-(no .., ~, symbolic links, or absolute paths elsewhere). `delu_run` only
-previews its changes unless called with apply: true. --library DIR on
+--csv FILE, --to FILE, emptying the trash (refused even with
+--allow-changes). Paths must be inside the library
+(no .., ~, symbolic links, or absolute paths elsewhere). --library DIR on
 `delu mcp` itself picks the library the server works on."),
     (&["folders"], "delu folders [ls] | delu folders add PATH [--force] | delu folders remove NAME|PATH|KEY
 delu folders rename NAME|PATH|KEY NEW | delu folders order NAME|KEY…
