@@ -31,20 +31,24 @@ const spring = (t: number, H: number, v: number, a: number, b: number) =>
 /** back.out(1.2): the page's small spring when a line lands. */
 const back = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 + 2.2 * (x - 1) ** 3 + 1.2 * (x - 1) ** 2);
 
-// Times in seconds from contact. Words of thought k leave at DEP[k] + i * IV[k], fly FL[k], and
-// the line is complete when the last one lands. Tempo rises; each thought starts while the
-// one before is still in the air; between landings the page has 0.1 s or more to lift a line.
-const IV = [0.064, 0.048, 0.042, 0.036];
-const FL = [0.44, 0.5, 0.46, 0.42];
-const GAP = 0.07; // a line has this long to lift before the next thought's first word runs onto the writing line
-const LEAD = 0.07; // the page jumps this long before a line's last word lands, so the word lands on the rising line
-const DEP = [0, 0, 0, 0]; // set below from the geometry
+// Times in seconds from contact (T = 0, the page's arrival). The thoughts pop in first, one
+// after the other, are read for a beat, and then everything happens in under a second: words of
+// thought k leave at DEP[k] + i * IV[k], fly FL[k], and the line is complete when the last one
+// lands, the last of all at about 0.9 s. Each thought starts while the one before is landing.
+const IV = [0.03, 0.026, 0.024, 0.022];
+const FL = [0.3, 0.3, 0.3, 0.3];
+const DEP = [0, 0.17, 0.34, 0.5];
+const LEAD = 0.05; // the page jumps this long before a line's last word lands, so the word lands on the rising line
 // The direction a thought's words first swing out (up, clear of the words still waiting) and
 // how high they climb before they bend: a different round sweep for each thought.
 const SWING = [-92, -104, -84, -76];
 const CLIMB = [70, 125, 100, 150];
-const GROW = 0.2;
-const BOB = 0.95; // bubbles alone, before contact
+const GROW = 0.12;
+const LEAD_IN = 0.7; // pop-ins and the beat to read, before contact
+const POP_GAP = 0.065, POP = 0.17;
+const RISE = 0.12; // the page's shot up
+/** back.out(2.4): a thought popping in. */
+const popIn = (x: number) => (x <= 0 ? 0 : x >= 1 ? 1 : 1 + 3.4 * (x - 1) ** 3 + 2.4 * (x - 1) ** 2);
 
 interface Ev { t: number; hx: number; vx: number; hy: number; vy: number; vr: number; q: number; ax: number; ay: number; anchor?: number }
 interface Word {
@@ -113,21 +117,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   });
   if (clouds.length !== 4 || clouds.some((c) => c.pts.length < 5)) return null;
 
-  // The schedule. The first thought leaves at contact; each next one starts so that its first
-  // word turns onto the writing line GAP after the line before has landed (so the page has
-  // lifted it), while the words before it are still in the air.
   const ease = (x: number) => (x < 0.5 ? 0.5 * Math.pow(2 * x, 1.35) : 1 - 0.5 * Math.pow(2 * (1 - x), 1.8));
-  const easeInv = (u: number) => { let a = 0, b = 1; for (let i = 0; i < 24; i++) { const m = (a + b) / 2; if (ease(m) < u) a = m; else b = m; } return a; };
-  let prevLand = 0;
-  for (let k = 0; k < 4; k++) {
-    if (k) {
-      const cl = clouds[k]!, gy = st + (4 - k) * step - fs * 1.1 - 10;
-      const len1 = 1.2 * Math.hypot(gx - cl.cx, gy - cl.cy) + 80, len2 = land - 50 - gy;
-      const run = (len1 + len2) / (len1 + len2 + 50 + (gx - homeX));
-      DEP[k] = prevLand + GAP - FL[k]! * easeInv(run);
-    }
-    prevLand = DEP[k]! + 4 * IV[k]! + FL[k]! - LEAD;
-  }
   clouds.forEach((cl) => {
     const k = cl.k;
     const flat: { text: string; x: number; y: number }[] = [];
@@ -153,7 +143,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
       return { k, i, text: p.text, lx: o.x, ly: o.y, w: p.w, tx: p.x, dep: DEP[k]! + i * IV[k]!, fl: FL[k]!, el };
     });
     // The last word leaves, and a beat later the thought breaks into its lobes.
-    cl.burst = DEP[k]! + (cl.words.length - 1) * IV[k]! + 0.1;
+    cl.burst = DEP[k]! + (cl.words.length - 1) * IV[k]! + 0.05;
   });
   const done_ = clouds.map((cl) => { const w = cl.words[cl.words.length - 1]!; return w.dep + w.fl; });
   const land_ = done_.map((t) => t - LEAD); // when each line's page jump starts
@@ -187,9 +177,9 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   // --- The page. ---
   const b0 = clouds[0]!.bottom;
   const u0 = 1 - Math.pow((b0 - low) / (hid - low), 0.25);
-  const arrive = 0.32 * (1 - u0); // when the rise ends (the settle follows)
+  const arrive = RISE * (1 - u0); // when the rise ends (the settle follows)
   const topAt = (T: number) => {
-    const u = c01(u0 + T / 0.32);
+    const u = c01(u0 + T / RISE);
     let y = low + (hid - low) * (1 - u) ** 4;
     const t = T - arrive;
     if (t > 0) y -= 5 * Math.exp(-16 * t) * Math.sin(34 * t);
@@ -207,7 +197,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   const along = (p: number[], u: number) => (u < p[16]! ? bez(p, 0, u / p[16]!) : bez(p, 8, (u - p[16]!) / (1 - p[16]!)));
 
   // --- Per-frame state. ---
-  let t0: number | null = null, tb = -1, done = false, running = false, shown = false;
+  let t0: number | null = null, going = false, done = false, running = false, shown = false;
   let revealed = 0;
   const body = (cl: Cloud, c: number, T: number) => {
     const f = 1 + cl.k * 0.13;
@@ -226,7 +216,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     let anch = 0;
     for (const s of sq) if (s[3]) anch += s[0]! * cl.hh;
     // Leaning towards the page just before its words go (and a pull on the outline).
-    const lean = sm((T - DEP[cl.k]! + 0.34) / 0.34) * (1 - sm((T - cl.burst) / 0.1));
+    const lean = sm((T - DEP[cl.k]! + 0.15) / 0.15) * (1 - sm((T - cl.burst) / 0.1));
     const tx = gx - cl.cx, ty = land - cl.cy, tn = Math.hypot(tx, ty) || 1;
     x += (lean * 26 * tx * sc) / tn;
     y += (lean * 16 * ty * sc) / tn;
@@ -240,29 +230,30 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
   };
 
   const frame = (now: number) => {
-    if (tb < 0) tb = now;
-    const c = now - tb;
-    const T = t0 === null ? -9 : now - t0;
-    const top = T < -1 ? low + (hid - low) : topAt(T);
+    // The clock starts on the scene's first tick (an idle ticker's time can be stale).
+    const first = t0 === null;
+    t0 ??= now + LEAD_IN;
+    const T = now - t0, c = T + LEAD_IN;
+    const top = topAt(T);
 
     // The thoughts.
     for (const cl of clouds) {
       if (cl.gone) continue;
-      const ap = sm((c - 0.1 * ((cl.k * 3) % 4) - 0.05) / 0.6);
+      const ap = popIn((c - POP_GAP * cl.k) / POP);
       cl.ap = ap;
       const bd = body(cl, c, T);
-      let y = bd.y + (1 - ap) * 18 * sc;
+      let y = bd.y;
       // The page is a floor: it never covers a thought, it pushes it. And the section's top
       // edge (on the phone, the text above) is a ceiling.
       const bot = cl.bottom + y + bd.anch;
       if (bot > top - 1.5) y -= (bot - top + 1.5) * 0.55;
       const lim = top - 1.5 - y;
       if (cl.top + y < ymin) y = ymin - cl.top;
-      cl.pos.setAttribute("transform", `translate(${r2(bd.x)} ${r2(y)}) rotate(${r2(bd.r)} ${cl.cx} ${cl.cy})`);
-      if (cl.apLast !== ap) {
-        const o = String(r2(c01(ap * 1.6)));
+      cl.pos.setAttribute("transform", `translate(${r2(bd.x)} ${r2(y)}) rotate(${r2(bd.r)} ${cl.cx} ${cl.cy})` + (ap === 1 ? "" : ` translate(${cl.cx} ${cl.cy}) scale(${r2(ap)}) translate(${-cl.cx} ${-cl.cy})`));
+      if (cl.apLast < 0 || (cl.apLast === 0) !== (ap === 0)) {
+        const o = ap > 0 ? "1" : "0";
         cl.g.setAttribute("opacity", o);
-        if (ap < 1 || cl.apLast < 1) cl.words.forEach((w) => w.el.forEach((e) => e.setAttribute("opacity", o)));
+        cl.words.forEach((w) => w.el.forEach((e) => e.setAttribute("opacity", o)));
         cl.apLast = ap;
       }
       const tb2 = T - cl.burst;
@@ -273,7 +264,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
         const n = cl.pts.length, P: number[][] = [];
         for (let j = 0; j < n; j++) {
           const [px, py] = cl.pts[j]!, [ux, uy] = cl.u[j]!;
-          let k = (0.8 + 0.2 * ap) * (1 + 0.04 * Math.sin(cl.om[j]! * 0.2 * c + cl.ps[j]!));
+          let k = (1 + 0.04 * Math.sin(cl.om[j]! * 0.2 * c + cl.ps[j]!));
           for (const s of bd.sq) k += s[5]! * 0.32 * Math.exp(-4.5 * s[4]!) * Math.sin(cl.om[j]! * s[4]! + cl.ps[j]!);
           const pull = Math.max(0, ux! * bd.dx + uy! * bd.dy);
           k += bd.lean * 0.3 * pull * pull;
@@ -320,16 +311,15 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     for (const cl of clouds) {
       const lag = body(cl, c - 0.1, T);
       const k0 = (lag.r * Math.PI) / 180, cs = Math.cos(k0), sn = Math.sin(k0);
-      const rise = (1 - cl.ap) * 18 * sc;
       for (const w of cl.words) {
         const t = T - w.dep;
-        let x: number, y: number, s: number, rot: number, x0 = 1;
+        let x: number, y: number, s: number, rot: number, x0 = 1, sx = 1, th_ = 0;
         if (t < w.fl) {
           // Where the word sits in its thought right now (swaying a beat behind the body).
-          const ox = w.lx - cl.cx, oy = w.ly - cl.cy;
-          const hx = cl.cx + ox * cs - oy * sn + lag.x, hy = cl.cy + ox * sn + oy * cs + lag.y + rise;
+          const ox = (w.lx - cl.cx) * cl.ap, oy = (w.ly - cl.cy) * cl.ap;
+          const hx = cl.cx + ox * cs - oy * sn + lag.x, hy = cl.cy + ox * sn + oy * cs + lag.y;
           if (t < 0) {
-            x = hx; y = hy; s = (cl.fs / fs) * (0.8 + 0.2 * cl.ap); rot = lag.r * 0.6;
+            x = hx; y = hy; s = (cl.fs / fs) * cl.ap; rot = lag.r * 0.6;
           } else {
             if (!w.path) {
               // The route is fixed when the word leaves, from where it is then: a swing out of
@@ -355,7 +345,11 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
             const f = Math.max(0, 1 - x0 / 0.3) ** 2;
             if (f) { x += (hx - p[18]!) * f; y += (hy - p[19]!) * f; }
             const [x1, y1] = along(p, Math.min(1, u + 0.012));
-            rot = ((y1! - y!) / (Math.hypot(x1! - x!, y1! - y!) || 1)) * 14;
+            const d1 = Math.hypot(x1! - x!, y1! - y!) || 1;
+            rot = ((y1! - y!) / d1) * 14;
+            // Speed is felt: a fast word is drawn out along its way.
+            sx = 1 + 0.3 * sm(((d1 / 0.012) * ((ease(Math.min(1, x0 + 0.03)) - u) / 0.03 / w.fl) - 1500) / 3000);
+            th_ = (Math.atan2(y1! - y!, x1! - x!) * 180) / Math.PI;
             s = u < p16 * 0.5 ? s0 + (sg - s0) * sm(u / (p16 * 0.5)) : u < p16 + (1 - p16) * 0.3 ? sg : sg + (1 - sg) * sm((u - p16 - (1 - p16) * 0.3) / ((1 - p16) * 0.7));
           }
           // the last words of a line land as the page jumps: they arrive on the rising line
@@ -363,7 +357,8 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
         } else {
           x = w.tx; y = land - lift(w.k, T); s = 1; rot = 0;
         }
-        const tf = `translate(${r2(x!)} ${r2(y!)}) rotate(${r2(rot!)}) scale(${r2(s!)})`;
+        const mx = (w.w * s!) / 2, my = -fs * s! * 0.3;
+        const tf = `translate(${r2(x!)} ${r2(y!)})` + (sx > 1.01 ? ` translate(${r2(mx)} ${r2(my)}) rotate(${r2(th_)}) scale(${r2(sx)} ${r2(1 / Math.sqrt(sx))}) rotate(${r2(-th_)}) translate(${r2(-mx)} ${r2(-my)})` : "") + ` rotate(${r2(rot!)}) scale(${r2(s!)})`;
         w.el[0]!.setAttribute("transform", tf);
         w.el[1]!.setAttribute("transform", tf);
       }
@@ -394,36 +389,52 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
       revealed++;
     }
     if (caret) caret.style.opacity = String(r2(sm((T - done_[3]! - 0.1) / 0.25)));
+    if (first) slot.classList.add("is-playing");
     if (T > END) finish();
   };
 
-  const run = (on: boolean) => {
-    if (on === running || done) return;
-    running = on;
-    on ? gsap.ticker.add(frame) : gsap.ticker.remove(frame);
-  };
   const triggers: ScrollTrigger[] = [];
   const finish = () => {
     if (done) return;
     done = true;
-    gsap.ticker.remove(frame);
-    triggers.forEach((t) => t.kill());
+    stop();
     sheet.removeAttribute("transform");
     ear.removeAttribute("transform");
     lines.forEach((l) => l.removeAttribute("transform"));
     slot.classList.add("is-done");
   };
-  const dispose = () => { done = true; gsap.ticker.remove(frame); triggers.forEach((t) => t.kill()); };
+  const dispose = () => { done = true; stop(); };
+  // Start once, when about 60 % of what there is to see of the drawing is on screen (the
+  // thoughts reach above the slot on wide screens), at any window height; never before.
+  const box = svg.viewBox.baseVal;
+  const look = () => {
+    if (going || done) return;
+    const r = slot.getBoundingClientRect(), u = r.height / box.height;
+    const a = r.top + Math.min(0, ymin) * u, z = Math.max(r.bottom, r.top + clouds[0]!.bottom * u);
+    const head = 64;
+    if (Math.min(z, innerHeight) - Math.max(a, head) < 0.6 * Math.min(z - a, innerHeight - head)) return;
+    going = true;
+    gsap.ticker.add(frame);
+    removeEventListener("scroll", look);
+  };
+  const stop = () => {
+    gsap.ticker.remove(frame);
+    removeEventListener("scroll", look);
+    removeEventListener("resize", look);
+    triggers.forEach((t) => t.kill());
+  };
 
   // Start states: the sheet below the section, the lines on the one writing line.
   sheet.setAttribute("transform", `translate(0 ${hid - st})`);
   clouds.forEach((cl) => { cl.g.setAttribute("opacity", "0"); cl.shards.forEach((s) => s.el.setAttribute("visibility", "hidden")); });
-  const scene: SpeedScene = { svg, started: () => t0 !== null, settle: finish, dispose };
+  const scene: SpeedScene = { svg, started: () => going, settle: finish, dispose };
   if (location.search.includes("speedqa")) (window as unknown as Record<string, unknown>).__sp = () => ({ T: t0 === null ? null : gsap.ticker.time - t0, words: clouds.flatMap((c) => c.words.map((w) => ({ k: w.k, dep: w.dep, fl: w.fl }))), alive: clouds.map((c) => !c.gone), END });
 
   if (slot.getBoundingClientRect().bottom < 0) { finish(); return scene; }
-  triggers.push(ScrollTrigger.create({ trigger: slot, start: "top 96%", end: "bottom top", onToggle: (self) => { if (t0 === null) run(self.isActive); } }));
-  triggers.push(ScrollTrigger.create({ trigger: slot, start: "top 36%", once: true, onEnter: () => { run(true); t0 = gsap.ticker.time + BOB; } }));
-  triggers.push(ScrollTrigger.create({ trigger: "#speed", start: "bottom top", once: true, onEnter: finish }));
+  addEventListener("scroll", look, { passive: true });
+  addEventListener("resize", look, { passive: true });
+  // Off screen either way, a started scene stops: the finished page is what is left.
+  triggers.push(ScrollTrigger.create({ trigger: "#speed", start: "top bottom", end: "bottom top", onLeave: finish, onLeaveBack: () => { if (going) finish(); } }));
+  look();
   return scene;
 }

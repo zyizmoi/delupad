@@ -46,7 +46,7 @@ export const NOTES: Record<string, BenchNote> = {
     ],
   },
   "Morning runs": {
-    x: 15, y: 39, tags: ["running"],
+    x: 19, y: 36, tags: ["running"],
     b: [
       { t: "Tuesday is a short loop by the canal and Thursday is hills in the park. Run before work, every time." },
       { t: "Training for the", l: "Spring 10k" },

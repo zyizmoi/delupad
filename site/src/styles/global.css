@@ -329,14 +329,14 @@ a.u.is-on { --t: 1; }
 .gx { display: grid; gap: var(--space-m); margin: 0; }
 .gx__svg { width: 100%; height: auto; overflow: visible; }
 .gx__svg--wide { display: none; }
-.gx__svg--tall { max-width: 34rem; margin-inline: auto; }
+.gx__svg--tall { max-width: 26rem; margin-inline: auto; }
 @media (min-width: 60em) {
   .gx__svg--wide { display: block; }
   .gx__svg--tall { display: none; }
 }
 .gx text { font: 600 var(--fs, 18px)/1 var(--font-body); letter-spacing: -0.01em; fill: var(--color-night-ink); }
 .gx .is-end text { font-size: calc(var(--fs, 18px) * 1.16); font-weight: 720; }
-.gx .gx__q { font: 400 min(calc(var(--fs, 18px) * 1.12), 20px) / 1 var(--font-draft); letter-spacing: 0; fill: var(--color-night-ink-2); }
+.gx .gx__q { font: 400 var(--fs, 18px) / 1 var(--font-draft); letter-spacing: 0; fill: var(--color-night-ink-2); }
 .gx .is-2 text { font-size: calc(var(--fs, 18px) * 1.06); }
 .gx__ln { fill: none; stroke: var(--color-night-ink-2); stroke-opacity: 0.5; stroke-width: 1.6; }
 .gx__ln--tag { stroke-dasharray: 2 6; stroke-linecap: round; stroke-opacity: 0.7; }
@@ -370,15 +370,10 @@ html:not(.js) .modes { display: none; }
 .modes__btn[aria-pressed="true"] { background: var(--color-night-ink); color: var(--color-night); }
 .modes__btn:focus-visible { outline: 2px solid var(--color-pear); outline-offset: 2px; }
 .modes__btn[data-mode-btn="tensions"][aria-pressed="true"] { background: var(--color-contra-tint); color: var(--color-contra-ink); }
-/* In a window tall and wide enough to pin, heading and switch sit in a column on the left and
-   the drawing stays large on the right, in every state (arrival included), so engaging the pin
-   changes nothing but a transform: no reflow, no layout shift. Narrower windows keep the
-   stacked drawing, wide enough that its labels stay readable. */
-.graph__grid { transition: transform 0.45s var(--ease-out); }
-@media (min-width: 77.5em) and (min-height: 52em) {
-  .graph__grid { grid-template-columns: 21rem minmax(0, 1fr); align-items: center; gap: 0 var(--space-l); width: min(100% - 2 * var(--gutter), 88rem); }
-  .graph.is-pinned { min-height: 100svh; }
-  .graph.is-pinned .graph__grid { transform: translateY(-2rem); }
+/* Wide windows: heading and switch in a column on the left, the drawing on the right.
+   Narrower ones stack them, so the drawing keeps the width its labels need. */
+@media (min-width: 80em) {
+  .graph__grid { grid-template-columns: 18rem minmax(0, 1fr); align-items: center; gap: 0 var(--space-l); width: min(100% - 2 * var(--gutter), 88rem); }
 }
 
 /* ---------- The small app (try it without AI) ---------- */
@@ -567,6 +562,8 @@ html:not(.motion) .speed-slot .fly-dark { display: none; }
 /* With motion the sheet is brought in by speed.ts; its lines and caret appear as each
    thought lands. Without it they are the finished page. */
 html.motion .speed-slot .sheet { visibility: hidden; }
+/* Nothing is painted before the scene starts: no thought, and no word of one. */
+html.motion .speed-slot:not(.is-playing) :is(.thought-cloud, .fly-light, .fly-dark) { visibility: hidden; }
 html.motion .speed-slot .home-line, html.motion .speed-slot .caret { opacity: 0; }
 /* A safe end for a resize in the middle of the scene, and a final resting state. */
 .speed-slot.is-done .sheet { opacity: 1 !important; visibility: visible !important; }

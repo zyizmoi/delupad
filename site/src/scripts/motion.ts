@@ -8,9 +8,9 @@
 // server, so the heavier plugins would buy nothing here (DESIGN.md records the sizes).
 //
 // Playful, never pushy: transform, opacity and stroke only; nothing loops at rest; a scene
-// plays once (the pinned Graph is the one scrubbed exception, and its buttons seek within the
-// pin, so a visitor's own choice always wins over the scroll). Small things may overshoot
-// (notes dropping in, a tick, the pad); panels and text never do. Reduced motion: this file
+// plays once (no scene is pinned or tied to the scroll position, and a visitor's own choice,
+// the Graph's switch, is never changed by scrolling). Small things may overshoot
+// (notes dropping in, a tick, the pad, the thoughts popping in); panels and page text never do. Reduced motion: this file
 // adds no scenes at all, only the Graph buttons' plain switching.
 import { gsap } from "gsap";
 import { ScrollTrigger } from "gsap/ScrollTrigger";
@@ -64,10 +64,9 @@ const peekPad = (scope: ParentNode) => {
 };
 
 // --- The Graph's two views. Wiring runs with or without motion (reduced motion gets plain
-// switching); the pinned scene further down only takes over the buttons while it exists. ---
+// switching); the arrival further down only draws it. ---
 const graphFig = document.querySelector<HTMLElement>("[data-gx]");
 const graphButtons = graphFig?.closest("section") ?? graphFig;
-let graphPin: ScrollTrigger | null = null;
 const setGraphMode = (mode: "all" | "ten") => {
   if (!graphFig) return;
   graphFig.dataset.mode = mode;
@@ -76,14 +75,14 @@ const setGraphMode = (mode: "all" | "ten") => {
   });
 };
 // Note names never drop below 15 px rendered: each drawing's label size follows its on-screen
-// width (15 px target inside a 1200- or 360-unit viewBox), within D's own 18/15 px sizes above.
+// width (a hair over 15 px inside a 1200- or 360-unit viewBox), never under D's own 18/15.
 const sizeGraphLabels = (): void => {
   if (!graphFig) return;
   all<SVGSVGElement>(".gx__svg", graphFig).forEach((svg) => {
     const wide = svg.classList.contains("gx__svg--wide");
     const w = svg.clientWidth;
     if (!w) return;
-    const fs = Math.min(24, Math.max(wide ? 18 : 15, (15 * (wide ? 1200 : 360)) / w));
+    const fs = Math.max(wide ? 18 : 12, (15.2 * (wide ? 1200 : 360)) / w);
     const val = `${fs.toFixed(1)}px`;
     if (svg.style.getPropertyValue("--fs") !== val) svg.style.setProperty("--fs", val);
   });
@@ -93,17 +92,7 @@ if (graphFig) {
   new ResizeObserver(sizeGraphLabels).observe(graphFig);
   addEventListener("resize", sizeGraphLabels, { passive: true });
   all<HTMLButtonElement>("[data-gx-btn]", graphButtons).forEach((b) => {
-    b.addEventListener("click", () => {
-      const mode = b.dataset.gxBtn === "ten" ? "ten" : "all";
-      if (graphPin) {
-        // Seek within the pin: the scroll position is the timeline, so the choice and the
-        // scene stay in step, and the next scroll takes over from exactly there.
-        const p = mode === "ten" ? 0.66 : 0.05;
-        window.scrollTo({ top: Math.round(graphPin.start + p * (graphPin.end - graphPin.start)), behavior: "auto" });
-      } else {
-        setGraphMode(mode);
-      }
-    });
+    b.addEventListener("click", () => setGraphMode(b.dataset.gxBtn === "ten" ? "ten" : "all"));
   });
 }
 
@@ -130,8 +119,8 @@ if (motionOn) {
       // runs exactly one branch, fractional sizes included (77.49em/51.99em caps left a
       // hairline gap a zoomed window could hit; the old 59.99em cap left the whole
       // 60em to 77.5em tall band with no scene and starting states stuck hidden).
-      wide: "(min-width: 77.5em) and (min-height: 52em)",
-      other: "not all and (min-width: 77.5em) and (min-height: 52em)",
+      wide: "(min-width: 60em)",
+      other: "not all and (min-width: 60em)",
     },
     (context) => {
       const wide = Boolean(context.conditions?.wide);
@@ -224,63 +213,20 @@ if (motionOn) {
           return at + 1.3;
         };
 
-        if (wide) {
-          const svg = graphFig.querySelector(".gx__svg--wide")!;
-          const section = graphFig.closest<HTMLElement>("section")!;
-          // The notes drop in and the links draw scrubbed to the scroll, completing just
-          // before the pin starts, so the first notes are already there when the section
-          // arrives and the pinned scene never opens blank. (Scrubbed, an anchor jump past
-          // the section lands with progress 1: the finished drawing, not a blank stage.)
-          const arrival = gsap.timeline({
-            defaults: { ease: "none" },
-            scrollTrigger: { trigger: graphFig, start: "top bottom", end: "top 45%", scrub: 0.3, refreshPriority: 1 },
-          });
-          const afterDrop = dropNotes(arrival, svg, 0);
-          drawLinks(arrival, svg, afterDrop);
-
-          // Then the pin takes the whole section, heading and switch included, with the
-          // section's own top padding as air under the sticky nav (the drawing is height-
-          // capped while pinned, see .graph.is-pinned in global.css). Inside it, the
-          // tensions pull taut and everything else fades to only the tensions.
-          const tl = gsap.timeline({ defaults: { ease: "none" } });
-          const afterTension = pullTensions(tl, svg, 0.1);
-          tl.to({}, { duration: 0.3 });
-          tl.to(svg.querySelector(".gx__rest"), { opacity: 0, duration: 0.55, ease: "none", clearProps: "opacity" }, afterTension + 0.3);
-          tl.to({}, { duration: 0.45 });
-          const st = ScrollTrigger.create({
-            trigger: section, start: "top top", end: "+=950", pin: true, scrub: 0.4, anticipatePin: 1, refreshPriority: 2,
-            animation: tl,
-            onUpdate: (self) => {
-              graphPin = self;
-              setGraphMode(self.progress > 0.55 ? "ten" : "all");
-            },
-            onToggle: (self) => {
-              // The class compacts the pinned section by transform only (see global.css):
-              // no padding or spacing moves, so engaging the pin shifts no layout at all.
-              section.classList.toggle("is-pinned", self.isActive);
-              if (self.isActive) graphPin = self;
-            },
-          });
-          graphPin = st;
-        } else {
-
-        // Phones and short windows: the same beats, played once on arrival. No pin.
-        graphPin = null;
-        const svg = graphFig.querySelector(".gx__svg--tall") ?? graphFig;
+        // Played once, when the drawing comes into view: notes, links, then the two tensions
+        // with their marks. No pin and nothing tied to the scroll; it rests on Every link and
+        // the switch is the reader's alone.
+        const svg = graphFig.querySelector(wide ? ".gx__svg--wide" : ".gx__svg--tall") ?? graphFig;
         const tl = gsap.timeline({ paused: true }).timeScale(1.35);
         const afterDrop = dropNotes(tl, svg, 0);
         const afterLinks = drawLinks(tl, svg, afterDrop);
         pullTensions(tl, svg, afterLinks);
-        // Resting state, as in D: every link showing, tensions drawn. The switch is the
-        // reader's to flip; nothing changes by itself once the drawing has landed.
         ScrollTrigger.create({
-          trigger: graphFig, start: "top 88%", once: true,
+          trigger: svg, start: "top 80%", once: true,
           onEnter: () => tl.play(0),
-          onEnterBack: () => tl.play(0),
         });
         // Jumped past it (an anchor): the finished drawing, at once.
         if (graphFig.getBoundingClientRect().bottom < 0) tl.progress(1);
-        }
       }
 
       // 5. The small app: the bench arrives as one piece; its map notes drop in. The responses
