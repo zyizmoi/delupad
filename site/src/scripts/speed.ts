@@ -168,16 +168,21 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
     const n = Math.hypot(vx, vy) || 1;
     cl.ev.push({ t, hx: hx * sc, vx: vx * sc, hy, vy: vy * sc, vr, q, ax: anchor ? 0 : vx / n, ay: anchor ? 1 : vy / n, anchor });
   };
-  kick(clouds[0]!, 0, 16, 90, -th[0]!, -th[0]! * 4.6, 55, 0.16, 1);
-  kick(clouds[1]!, 0.07, -12, -250, -th[1]!, -420, -75, 0.2);
-  kick(clouds[2]!, 0.14, 10, 190, -th[2]!, -280, 60, 0.15);
-  kick(clouds[3]!, 0.22, -8, -150, -th[3]!, -200, -50, 0.1);
-  land_.forEach((tl, k) => {
+  // Every thought is thrown, one after the other as if they touched: up and to its free side,
+  // a turn, a squash against the next, then its own spring back (and on).
+  const wide = sc > 0.95;
+  const hxs = wide ? [16, -26, 40, -22] : [10, 36, -30, 50];
+  const vrs = [150, -330, 290, -260], qs = [0.2, 0.3, 0.26, 0.24], t_ = [0, 0.055, 0.115, 0.18];
+  clouds.forEach((cl, k) => kick(cl, t_[k]!, hxs[k]!, hxs[k]! * 9, -th[k]!, -th[k]! * (k ? 8 : 4.6), vrs[k]!, qs[k]!, k ? 0 : 1));
+  // Every landing and every burst pushes the thoughts still there, nearer ones harder.
+  const bump = (at: number, k: number, f: number) => {
     for (let j = k + 1; j < 4; j++) {
       const s = (j + k) % 2 ? 1 : -1, d = j - k;
-      kick(clouds[j]!, tl + 0.025 * d, 0, 150 * s / d, 0, -190 / d, 45 * s, 0.08 / d);
+      kick(clouds[j]!, at + 0.025 * d, 0, (760 * s * f) / d, 0, (-1100 * f) / d, 180 * s * f, 0.1 / d);
     }
-  });
+  };
+  land_.forEach((tl, k) => bump(tl, k, 1));
+  clouds.forEach((cl, k) => bump(cl.burst, k, 0.6));
 
   // --- The page. ---
   const b0 = clouds[0]!.bottom;
@@ -289,7 +294,8 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
           d += (j ? "" : `M${r2(p[0]!)} ${r2(p[1]!)}`) + `A${r2(r)} ${r2(r)} 0 0 1 ${r2(q[0]!)} ${r2(q[1]!)}`;
         }
         cl.shape.setAttribute("d", d + "Z");
-        cl.trail.setAttribute("transform", `translate(${r2(2.4 * Math.sin(1.3 * c + cl.ph[0]!) - bd.x * 0.06)} ${r2(2 * Math.sin(1.7 * c + cl.ph[1]!))})`);
+        const tl = body(cl, c - 0.04, T - 0.08);
+        cl.trail.setAttribute("transform", `translate(${r2(2.4 * Math.sin(1.3 * c + cl.ph[0]!) + (tl.x - bd.x) * 0.9)} ${r2(2 * Math.sin(1.7 * c + cl.ph[1]!) + (tl.y - bd.y) * 0.9)})`);
       } else if (tb2 < 0.34) {
         if (!cl.burstOn) {
           // The thought lets go: its outline goes slack (a plain polygon, no edge) and shrinks
@@ -323,7 +329,7 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
           const ox = w.lx - cl.cx, oy = w.ly - cl.cy;
           const hx = cl.cx + ox * cs - oy * sn + lag.x, hy = cl.cy + ox * sn + oy * cs + lag.y + rise;
           if (t < 0) {
-            x = hx; y = hy; s = (cl.fs / fs) * (0.8 + 0.2 * cl.ap); rot = lag.r;
+            x = hx; y = hy; s = (cl.fs / fs) * (0.8 + 0.2 * cl.ap); rot = lag.r * 0.6;
           } else {
             if (!w.path) {
               // The route is fixed when the word leaves, from where it is then: a swing out of
@@ -333,7 +339,8 @@ export function buildSpeed(slot: HTMLElement, svg: SVGSVGElement): SpeedScene | 
               const gy = st + (4 - w.k) * step - fs * 1.1 - rnd(w.dep * 7) * 20;
               // the words of one thought fan out a little, so a swarm, not a stack
               const a = ((SWING[w.k]! + (w.i - 2) * 4) * Math.PI) / 180, l1 = (0.3 * Math.hypot(gxw - hx, gy - hy) + CLIMB[w.k]!) * (0.96 + 0.03 * w.i), l2 = 0.4 * Math.abs(gy - hy) + 40;
-              const p = [hx, hy, hx + Math.cos(a) * l1, hy + Math.sin(a) * l1, gxw, gy - l2, gxw, gy,
+              const top = ymin + 30 * sc;
+              const p = [hx, hy, hx + Math.cos(a) * l1, Math.max(top, hy + Math.sin(a) * l1), gxw, Math.max(top, gy - l2), gxw, gy,
                 gxw, gy, gxw, land - 6, gxw - 44, land, w.tx, land, 0, cl.fs / fs, hx, hy];
               const len = (i: number) => Math.hypot(p[i + 2]! - p[i]!, p[i + 3]! - p[i + 1]!) + Math.hypot(p[i + 4]! - p[i + 2]!, p[i + 5]! - p[i + 3]!) + Math.hypot(p[i + 6]! - p[i + 4]!, p[i + 7]! - p[i + 5]!);
               p[16] = len(0) / (len(0) + len(8));
