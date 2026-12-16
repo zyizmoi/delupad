@@ -151,11 +151,14 @@ pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
 }
 
 /// Cuts thinking a local model left inside its reply text, before anything is read out
-/// of it. The shapes templates emit: a closed `<think>…</think>` span, an unclosed
-/// `<think>` (everything after it is still thinking), and a lone `</think>` (the template
-/// opened the span itself, so everything before the tag is thinking, drafts of an answer
-/// included). A reply that is JSON from end to end is left untouched, and so is a tag
-/// quoted inside a JSON string.
+/// of it. The shapes templates emit, in any letter case, as `<think>`, `<thinking>`,
+/// `<thought>` or `[THINK]`: a closed span, an unclosed opening tag (everything after it
+/// is still thinking), and a lone closing tag (the template opened the span itself, so
+/// everything before it is thinking, drafts of an answer included). A reply that is JSON
+/// from end to end is left untouched, and so is a tag quoted inside a JSON string.
+///
+/// For an answer in prose, use [`strip_reply_thinking`], which leaves a tag the answer
+/// only mentions.
 #[must_use]
 pub fn strip_think_spans(raw: &str) -> String {
     let mut text = raw.to_owned();
@@ -163,16 +166,16 @@ pub fn strip_think_spans(raw: &str) -> String {
         return text;
     }
     for _ in 0..16 {
-        let open = find_think_tag(&text, "<think");
-        let close = find_think_tag(&text, THINK_CLOSE);
+        let open = find_think_tag(&text, &THINK_OPEN);
+        let close = find_think_tag(&text, &THINK_CLOSE);
         match (open, close) {
-            (Some(o), Some(c)) if o < c => {
-                text.drain(o..c + THINK_CLOSE.len());
+            (Some((o, _)), Some((c, len))) if o < c => {
+                text.drain(o..c + len);
             }
-            (_, Some(c)) => {
-                text.drain(..c + THINK_CLOSE.len());
+            (_, Some((c, len))) => {
+                text.drain(..c + len);
             }
-            (Some(o), None) => {
+            (Some((o, _)), None) => {
                 // A whole answer already stands before the tag: leave the tail alone.
                 if serde_json::from_str::<Value>(text.get(..o).unwrap_or_default().trim()).is_err()
                 {
@@ -186,23 +189,94 @@ pub fn strip_think_spans(raw: &str) -> String {
     text
 }
 
-const THINK_CLOSE: &str = "</think>";
+/// [`strip_think_spans`] for an answer a person reads, where a tag in the middle of a
+/// sentence is the answer's own words. Thinking is cut only where a template puts it: a
+/// span the reply opens with, or a closing tag with no opening one that stands on a line
+/// of its own, ends a line with more below, or has a JSON answer right after it.
+///
+/// ```
+/// use delu_ai::strip_reply_thinking;
+/// assert_eq!(strip_reply_thinking("<think>hm</think>Why so?"), "Why so?");
+/// assert_eq!(strip_reply_thinking("You use <think> as a word."), "You use <think> as a word.");
+/// ```
+#[must_use]
+pub fn strip_reply_thinking(raw: &str) -> String {
+    let mut text = raw.trim_start();
+    if serde_json::from_str::<Value>(text).is_ok() {
+        return text.to_owned();
+    }
+    for _ in 0..16 {
+        if let Some(open) = THINK_OPEN.iter().find(|tag| starts_tag(text, tag)) {
+            let inside = text.get(open.len()..).unwrap_or_default();
+            // Cut off while still thinking: there is no answer.
+            text = first_tag(inside, &THINK_CLOSE)
+                .and_then(|(c, len)| inside.get(c + len..))
+                .unwrap_or_default()
+                .trim_start();
+            continue;
+        }
+        let Some((c, len)) = first_tag(text, &THINK_CLOSE) else {
+            break;
+        };
+        let before = text
+            .get(..c)
+            .unwrap_or_default()
+            .trim_end_matches([' ', '\t']);
+        let after = text.get(c + len..).unwrap_or_default();
+        let next = after.trim_start_matches([' ', '\t', '\r']);
+        let own_line = before.is_empty() || before.ends_with('\n');
+        let answer = next.trim_start();
+        if own_line
+            || (next.starts_with('\n') && !answer.is_empty())
+            || answer.starts_with('{')
+            || answer.starts_with("```")
+        {
+            text = answer;
+            continue;
+        }
+        break;
+    }
+    text.to_owned()
+}
 
-/// Where `tag` first stands outside a JSON string. Quotes count only inside braces or
-/// brackets, so an apostrophe or a quotation in prose hides nothing. A closing tag with
-/// the start of JSON right after it counts even when a half-written draft left a string
-/// open.
-fn find_think_tag(text: &str, tag: &str) -> Option<usize> {
+const THINK_OPEN: [&str; 4] = ["<think>", "<thinking>", "<thought>", "[think]"];
+const THINK_CLOSE: [&str; 4] = ["</think>", "</thinking>", "</thought>", "[/think]"];
+
+/// Whether `text` starts with `tag`, in any letter case.
+fn starts_tag(text: &str, tag: &str) -> bool {
+    text.as_bytes()
+        .get(..tag.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(tag.as_bytes()))
+}
+
+/// Where the first of `tags` stands, and its length.
+fn first_tag(text: &str, tags: &[&str]) -> Option<(usize, usize)> {
+    text.char_indices().find_map(|(i, _)| {
+        let rest = text.get(i..)?;
+        tags.iter()
+            .find(|tag| starts_tag(rest, tag))
+            .map(|tag| (i, tag.len()))
+    })
+}
+
+/// Where the first of `tags` stands outside a JSON string, and its length. Quotes count
+/// only inside braces or brackets, so an apostrophe or a quotation in prose hides nothing.
+/// A closing tag with the start of JSON right after it counts even when a half-written
+/// draft left a string open.
+fn find_think_tag(text: &str, tags: &[&str]) -> Option<(usize, usize)> {
     let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
     for (i, b) in text.bytes().enumerate() {
-        if b == b'<' && text.get(i..).is_some_and(|rest| rest.starts_with(tag)) {
-            let answer_follows = tag == THINK_CLOSE
-                && text.get(i + tag.len()..).is_some_and(|after| {
+        if matches!(b, b'<' | b'[')
+            && let Some(rest) = text.get(i..)
+            && let Some(tag) = tags.iter().find(|tag| starts_tag(rest, tag))
+        {
+            let answer_follows = tags.first() == THINK_CLOSE.first()
+                && rest.get(tag.len()..).is_some_and(|after| {
                     let after = after.trim_start();
                     after.starts_with(['{', '[']) || after.starts_with("```")
                 });
             if !in_string || answer_follows {
-                return Some(i);
+                return Some((i, tag.len()));
             }
         }
         if in_string {
@@ -1876,6 +1950,52 @@ mod tests {
         assert_eq!(strip_think_spans(open_string), "{\"a\":1}");
         let starts_with_draft = "{\"a\":0}\n</think>\n{\"a\":1}";
         assert_eq!(strip_think_spans(starts_with_draft).trim(), "{\"a\":1}");
+    }
+
+    #[test]
+    fn every_thinking_tag_is_cut_in_any_case() {
+        let answer = "{\"a\":1}";
+        for (open, close) in [
+            ("[THINK]", "[/THINK]"),
+            ("<thought>", "</thought>"),
+            ("<thinking>", "</thinking>"),
+            ("<THINK>", "</THINK>"),
+            ("<Thinking>", "</Thinking>"),
+        ] {
+            let draft = "{\"a\":0}";
+            let closed = format!("{open}try {draft}{close}{answer}");
+            assert_eq!(strip_think_spans(&closed), answer, "{open}");
+            let lone = format!("try {draft}{close}\n{answer}");
+            assert_eq!(strip_think_spans(&lone).trim(), answer, "{open}");
+            let unclosed = format!("{open}try {draft}");
+            assert_eq!(strip_think_spans(&unclosed), "", "{open}");
+        }
+    }
+
+    #[test]
+    fn a_reply_keeps_a_tag_it_only_mentions() {
+        for kept in [
+            "You use <think> as a verb here. Why?",
+            "Your note closes with </think> and nothing opens it. Why?",
+            "You write `</think>`\nwithout saying what it does. Why?",
+            "Is [THINK] a tag, or a shout?",
+        ] {
+            assert_eq!(strip_reply_thinking(kept), kept);
+        }
+        for (raw, answer) in [
+            ("<think>weigh it</think>\n\nWhy so?", "Why so?"),
+            ("  [THINK]a[/THINK][think]b[/think] Why so?", "Why so?"),
+            ("<thought>never closed", ""),
+            ("weighing it\n</think>\n\nWhy so?", "Why so?"),
+            ("weighing it</Thinking>\nWhy so?", "Why so?"),
+            (
+                "weighing it</think>{\"reply\":\"Why so?\"}",
+                "{\"reply\":\"Why so?\"}",
+            ),
+            ("{\"reply\":\"a <think> b\"}", "{\"reply\":\"a <think> b\"}"),
+        ] {
+            assert_eq!(strip_reply_thinking(raw), answer, "{raw}");
+        }
     }
 
     /// A local model's thinking is cut before the reply's size is judged, and a draft
