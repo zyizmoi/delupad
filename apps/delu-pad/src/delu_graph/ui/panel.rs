@@ -3150,8 +3150,7 @@ impl Workspace {
                 Phase::Off => ("No library index yet".to_owned(), false, None, false),
                 Phase::Ready if !ai_on => ("Tension checks are off".to_owned(), false, None, true),
                 Phase::Ready if st.held == "no provider ready" => (
-                    "Waiting for a provider \u{b7} connect one in Settings \u{203a} Delu AI"
-                        .to_owned(),
+                    "Connect an AI in Settings \u{203a} Delu AI".to_owned(),
                     false,
                     None,
                     false,
@@ -3159,15 +3158,23 @@ impl Workspace {
                 Phase::Ready if st.held == "needs your permission" => (
                     // Plain words where the person stands, with its button
                     // beside (review L4): no hold words, the sheet is one press away.
-                    "Delu needs your yes to compare notes".to_owned(),
+                    crate::delu_consent::PERMISSION_LINE.to_owned(),
                     false,
                     None,
                     false,
                 ),
                 Phase::Ready if !st.held.is_empty() => (
                     format!(
-                        "Paused \u{b7} {}{}",
-                        st.held,
+                        "{}{}",
+                        crate::delu_reader::state::held_phrase(st.held)
+                            .map(|p| {
+                                let mut c = p.chars();
+                                match c.next() {
+                                    Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+                                    None => p.to_owned(),
+                                }
+                            })
+                            .unwrap_or_else(|| format!("Paused \u{b7} {}", st.held)),
                         if meaning_on {
                             " \u{b7} similar passages on this device"
                         } else {

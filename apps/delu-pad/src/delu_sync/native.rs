@@ -920,9 +920,8 @@ impl Workspace {
                 .detach();
                 cx.notify();
             }
-            // On by default but never asked this session: no cache check, no
-            // network, no spawn — the Download button arms it (tests stay
-            // deterministic and offline).
+            // On by default but never asked this session: nothing loads at start. The files
+            // load on first need (`similar_need`) or a press.
             (true, EmbedPhase::Off) => {}
             (true, EmbedPhase::Ready) => {
                 self.sync_embed_push();

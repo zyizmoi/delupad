@@ -48,7 +48,8 @@ thread_local! {
 /// each file on opt-in only. This is the web spelling of `embed::ensure_in`'s loop
 /// (the shared core the native build runs): the browser's storage answers
 /// asynchronously, so the loop cannot be the synchronous one; the pins, the checks
-/// and the errors are the same.
+/// and the errors are the same. With `fetch` false a missing or unverified file is an
+/// error, never a fetch: a load on first need reads what an earlier visit downloaded.
 async fn load_web_model(
     progress: &embed::DownloadProgress,
     fetch: bool,
@@ -454,13 +455,20 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Starts the OPFS model load when the saved preference is on and nothing is
-    /// loading or loaded (a library opening after a reload). Native ticks the same
-    /// states from `sync_poke`; the web has no such tick, so a library opening is
-    /// the moment (see `graph_open`).
+    /// Starts the OPFS model load after a press (fetching what is missing). Native ticks the
+    /// same states from `sync_poke`; the web has no such tick, so a library opening is the
+    /// moment (see `graph_open`). Nothing loads here unless a person pressed.
     pub(crate) fn web_embed_kick(&mut self, cx: &mut Context<Self>) {
-        if demo_hashing()
-            || !self.sync.embed_armed
+        if demo_hashing() {
+            // The demo stand-in counts as ready once armed.
+            if self.sync.embed_armed && self.sync.embed == EmbedPhase::Off {
+                self.sync.embed = EmbedPhase::Ready;
+                self.graph_push_embedder(cx);
+                cx.notify();
+            }
+            return;
+        }
+        if !self.sync.embed_armed
             || !crate::delu_sync::prefs::get().meaning_search
             || self.sync.embed != EmbedPhase::Off
         {

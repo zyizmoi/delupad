@@ -89,6 +89,14 @@ fn button_size() -> ButtonSize {
     }
 }
 
+/// Whether a left-out folder name is a folder this library has: a saved Journal in a
+/// library with no Journal folder is not listed. The saved list itself is untouched, so
+/// another library that does have the folder still shows it.
+fn folder_left_out_present(name: &str, rels: &[String]) -> bool {
+    let prefix = format!("{name}/");
+    rels.iter().any(|r| r == name || r.starts_with(&prefix))
+}
+
 /// A group's caption over its hairline.
 pub(crate) fn group_head(title: &'static str) -> Div {
     div()
@@ -705,7 +713,12 @@ impl Workspace {
             .gap(px(8.))
             .pt(px(12.))
             .pb(px(4.));
-        for (i, folder) in folders.into_iter().enumerate() {
+        let rels: Vec<String> = self.entries.iter().map(|e| e.meta.rel.clone()).collect();
+        for (i, folder) in folders
+            .into_iter()
+            .filter(|f| folder_left_out_present(f, &rels))
+            .enumerate()
+        {
             let name = folder.clone();
             let remove = crate::design::focus::control(
                 div()
@@ -803,5 +816,20 @@ impl Workspace {
                     ),
             )
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::folder_left_out_present;
+
+    #[test]
+    fn a_left_out_folder_the_library_lacks_is_not_present() {
+        let rels = ["Essays", "Essays/Parking", "Ideas"].map(str::to_owned);
+        assert!(!folder_left_out_present("Journal", &rels));
+        assert!(folder_left_out_present("Essays", &rels));
+        assert!(folder_left_out_present("Ideas", &rels));
+        assert!(!folder_left_out_present("Essay", &rels), "no prefix hits");
+        assert!(!folder_left_out_present("Journal", &[]));
     }
 }
