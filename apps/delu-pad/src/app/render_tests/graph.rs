@@ -968,6 +968,9 @@ fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppC
 #[gpui::test]
 fn the_graph_meaning_notice_opens_the_delu_ai_page(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_two_notes(cx);
+    // The strip speaks once the files are known to be missing.
+    ws.update(cx, |w, cx| w.similar_check(cx));
+    cx.run_until_parked();
     let for_view = ws.clone();
     let (_, cx) = cx.add_window_view(move |_, _| GraphNotice(for_view));
     cx.simulate_resize(size(px(1000.), px(700.)));

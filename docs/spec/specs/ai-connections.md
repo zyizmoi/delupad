@@ -235,6 +235,11 @@ changing it. A keeps every combination a person has set (§7).
      while reading and pair checks (§3). Off means neither. On
      by default, like every row (§6). The two halves are single
      features in More: the compare switch and the Tension kind.
+     With the compare switch off in More the row stays on, because
+     disagreements are still found while reading, and its sentence says
+     so: "Delu checks the paragraph you write. Comparing notes is
+     switched off in More." Switching the row off and on again turns
+     both halves on.
      Until the download is there only margin tensions by keywords run (§3).
      This switch is the only way to turn it off again. Then what Delu
      found leaves the list, the counts and the Graph; what the person
@@ -870,7 +875,8 @@ table is §10.2; the rules that decide it:
   Check me answers that Delu is off), chosen only by the person.
 - Agree row: new `tensions_row`, migration = Tension kind on today, so
   margin tensions continue exactly as today. Row off mutes margin tensions
-  and pair checks; row on restores both, each with its own switch in More.
+  and pair checks; a press that switches the row on turns both on, each
+  with its own switch in More.
 - Compare switch: today's `ai_relations` defaults to off and is always
   saved, so an old file cannot tell "switched off" from "never touched".
   It becomes `compare`: unset (follows the default, on) / on / off.
