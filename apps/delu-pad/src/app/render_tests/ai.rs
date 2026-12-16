@@ -775,8 +775,8 @@ fn press_recheck_state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (b
             .as_ref()
             .map(|p| (p.started_ms, p.provider))
     });
-    let (word, waiting) = ws.read_with(cx, |w, _| {
-        (w.reader.bar_status().word.clone(), w.reader.press_waiting)
+    let word = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).word.clone()
     });
     (
         pending.is_some(),
@@ -811,7 +811,11 @@ fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
         "the press waits on its look: {why}"
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| w.reader.bar_status().word.clone()),
+        ws.read_with(cx, |w, cx| w
+            .reader
+            .bar_status(cx, ws.entity_id())
+            .word
+            .clone()),
         "reading",
         "the header shows the busy word while waiting: {why}"
     );
@@ -935,6 +939,69 @@ fn a_note_change_drops_the_waiting_press(cx: &mut TestAppContext) {
     );
     let runs = ws.read_with(cx, |w, _| w.reader.runs.len());
     assert_eq!(runs, 0, "nothing was checked anywhere by the dropped press");
+}
+
+/// Two windows share the one press_recheck (app-global) but each window
+/// derives its own busy word: a look begun in window 2 drops window 1's
+/// waiting press and redraws window 1, and a look landing in window 2
+/// resumes the press in window 1 (its own window), never checking in
+/// window 2.
+#[gpui::test]
+fn a_look_in_another_window_drops_then_resumes_the_press_in_its_own(cx: &mut TestAppContext) {
+    let (ws, cx, fake) = missing_model_gated_setup(cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        pending && why.contains("word=reading"),
+        "window 1 waits: {why}"
+    );
+
+    // Window 2 begins its own look, replacing window 1's: window 1's press
+    // is dropped there and its busy word goes, derived from the press.
+    let mut tcx = cx.cx.clone();
+    let (ws2, vcx2) = tcx.add_window_view(Workspace::new);
+    vcx2.run_until_parked();
+    ws2.update(cx, |w, cx| w.reader_probe_local_again(cx));
+    vcx2.run_until_parked();
+    pump_ms(cx, 3);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        !pending && !why.contains("word=reading"),
+        "window 2's look dropped window 1's press: {why}"
+    );
+
+    // A fresh press in window 1 attaches to window 2's in-flight look.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(
+        pending && why.contains("word=reading"),
+        "window 1 waits on window 2's look: {why}"
+    );
+    let word2 = ws2.read_with(vcx2, |w, cx| {
+        w.reader.bar_status(cx, ws2.entity_id()).word.clone()
+    });
+    assert_ne!(word2, "reading", "window 2 never shows window 1's press");
+
+    // The look lands in window 2: the press resumes in window 1 (still
+    // missing there, refused neutrally on window 1's own line).
+    fake.open_gate();
+    vcx2.run_until_parked();
+    pump_ms(cx, 10);
+    let (pending, why) = press_recheck_state(&ws, cx);
+    assert!(!pending, "the press resolved: {why}");
+    let line = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    });
+    assert!(
+        line.as_deref()
+            .is_some_and(|l| l.contains("fake-model-1:latest isn't on this computer")),
+        "window 1 refused on its own line: {line:?}"
+    );
+    let runs2 = ws2.read_with(vcx2, |w, _| w.reader.runs.len());
+    assert_eq!(runs2, 0, "window 2 checked nothing for window 1's press");
 }
 
 /// R on a detached comment with no selection: the panel sentence flashes;
@@ -1442,7 +1509,9 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         status.contains("stopped") && status.contains("plan limit"),
         "the bar says stopped and why: {status}"
     );
-    let tip = ws.read_with(cx, |w, _| w.reader.bar_status().tip.clone());
+    let tip = ws.read_with(cx, |w, cx| {
+        w.reader.bar_status(cx, ws.entity_id()).tip.clone()
+    });
     assert!(
         tip.contains("Plan limit used up"),
         "the popover sentence: {tip}"
@@ -1454,8 +1523,11 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         w.reader.consent_held = true;
         w.reader.wake_at = Some(crate::delu_reader::clock::now_ms() + 60_000);
     });
-    let (long, short) = ws.read_with(cx, |w, _| {
-        (w.reader.status_text(), w.reader.bar_status().word.clone())
+    let (long, short) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.status_text(cx, ws.entity_id()),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+        )
     });
     assert_eq!(long, "held until you choose");
     assert_eq!(
@@ -1472,8 +1544,11 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         });
         w.reader.replying = Some("n1".into());
     });
-    let (long, short) = ws.read_with(cx, |w, _| {
-        (w.reader.status_text(), w.reader.bar_status().word.clone())
+    let (long, short) = ws.read_with(cx, |w, cx| {
+        (
+            w.reader.status_text(cx, ws.entity_id()),
+            w.reader.bar_status(cx, ws.entity_id()).word.clone(),
+        )
     });
     assert!(long.starts_with("stopped"), "{long}");
     assert_eq!(short, "stopped");
@@ -4895,7 +4970,9 @@ fn a_streamed_check_that_lands_notes_does_not_say_nothing_to_add(cx: &mut TestAp
         assert!(!w.reader.reading(), "the read is done");
         assert!(!w.reader.cards.is_empty(), "the check landed a note");
         assert!(
-            !w.reader.status_text().contains("nothing to add"),
+            !w.reader
+                .status_text(cx, ws.entity_id())
+                .contains("nothing to add"),
             "notes are the end of the check, not a phrase"
         );
     });
@@ -5668,7 +5745,10 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
         "no toast on top of the bar's nothing-new: {titles:?}"
     );
     assert!(
-        ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to ask")),
+        ws.read_with(cx, |w, cx| w
+            .reader
+            .status_text(cx, ws.entity_id())
+            .contains("nothing to ask")),
         "the bar carries the nothing-new"
     );
     assert_eq!(
@@ -5676,7 +5756,10 @@ fn a_manual_check_that_flags_nothing_says_so_and_leaves_no_phrase(cx: &mut TestA
         "nothing new"
     );
     assert!(
-        !ws.read_with(cx, |w, _| w.reader.status_text().contains("nothing to add")),
+        !ws.read_with(cx, |w, cx| w
+            .reader
+            .status_text(cx, ws.entity_id())
+            .contains("nothing to add")),
         "a check that landed nothing left no phrase behind"
     );
 }

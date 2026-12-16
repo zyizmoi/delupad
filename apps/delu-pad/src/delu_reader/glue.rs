@@ -1955,6 +1955,7 @@ impl Workspace {
             started_ms: now,
             note_key: key.to_owned(),
             provider: active,
+            window: cx.entity().downgrade(),
         });
         // The busy word is derived from the press, so this window redraws
         // when the press runs out of its limit even if no look ever lands.
@@ -1984,7 +1985,16 @@ impl Workspace {
         else {
             return;
         };
-        self.reader.press_waiting = false;
+        // The look landed in another window: the press resumes in its own
+        // window, or drops there with it.
+        if pending.window.upgrade().map(|w| w.entity_id()) != Some(cx.entity_id()) {
+            if let Some(owner) = pending.window.upgrade() {
+                cx.global_mut::<crate::delu_settings::ReaderUi>()
+                    .press_recheck = Some(pending);
+                owner.update(cx, |w, cx| w.reader_after_models_looked(cx));
+            }
+            return;
+        }
         // The provider or the note changed while the look was out: this
         // press answers none of it. Dropped, never checked elsewhere.
         let prefs_now = crate::settings::prefs().reader;

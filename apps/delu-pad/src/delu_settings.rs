@@ -5672,15 +5672,24 @@ impl Workspace {
     /// state synchronously first.
     fn begin_local_probe(&mut self, cx: &mut Context<Self>) -> u64 {
         // A look begun for any other reason replaces the one a waiting
-        // press asked for: that press is dropped, never left waiting on a
-        // look that will not land for it.
-        if ui
-            .press_recheck
-            .as_ref()
-            .is_some_and(|p| p.probe_gen != ui.local_probe_gen)
-        {
-            ui.press_recheck = None;
-            self.reader.press_waiting = false;
+        // press asked for: that press is dropped (and its window redrawn),
+        // never left waiting on a look that will not land for it.
+        let (probe_gen, dropped) = {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.local_probe = LocalProbe::Probing;
+            ui.local_probe_gen += 1;
+            ui.local_error = None;
+            // Any begin spends this opening's one look, so the due check in
+            // begin_local_probe_if_due does not start a second one behind it.
+            ui.local_rechecked = true;
+            let probe_gen = ui.local_probe_gen;
+            (
+                probe_gen,
+                ui.press_recheck.take_if(|p| p.probe_gen != probe_gen),
+            )
+        };
+        if let Some(p) = dropped {
+            notify_press_dropped(p, cx);
         }
         probe_gen
     }
