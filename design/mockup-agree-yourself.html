@@ -171,22 +171,23 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 <div class="pics three" id="picsT"></div>
 <h2>No AI yet: set up without leaving the note</h2>
 <div class="pics three" id="picsS"></div>
-<h2>While the download is on its way</h2>
+<h2>Without similar topics: not there yet, or switched off</h2>
 <div class="pics three" id="picsD"></div>
 
 <h2>How it works</h2>
 <dl class="ans">
-<dt>Everything is on</dt><dd>Connect an AI and say yes once: questions, notes that agree or disagree, and similar notes are all on. Before that yes, nothing leaves the device. “Not now” keeps it all off.</dd>
+<dt>What do the neutral lines mean?</dt><dd>“You link to it” is your own link: it says that the two belong together, not how. “Similar topic” is found on this device, without AI: the same subject, not more. A note you link to is always the first, also when its topic is similar.</dd>
+<dt>Everything is on</dt><dd>Connect an AI and say yes once: questions, notes that agree or disagree, and notes on a similar topic are all on. Before that yes, nothing leaves the device. “Not now” keeps it all off.</dd>
 <dt>Does Delu ask me to confirm?</dt><dd>No. What Delu finds simply counts, in the list, under Tensions and in the Graph. Nothing is written into your note.</dd>
 <dt>What if Delu is wrong?</dt><dd>Press the line above the title and pick another word, or Not related. One Undo. Delu does not bring the pair back unless one of the two passages changes.</dd>
-<dt>Who said it, Delu or me?</dt><dd>Open the menu: “Found by Delu”, with the two passages. Pick a word yourself and it is yours. Only then is it written into your note’s header.</dd>
+<dt>Where does a card come from?</dt><dd>Open its menu: “From your link” with the sentence, “Found on this device, no AI”, or “Found by Delu” with the two passages. Pick a word yourself and it is yours. Only then is it written into your note’s header.</dd>
 <dt>Off stays off</dt><dd>Whatever you switch off stays off, also after an update or with another AI.</dd>
 <dt>When is there a line at the end?</dt><dd>Only while there is something for you to do: no AI yet, comparing is off, or a download on mobile data. Otherwise the list just ends.</dd>
 <dt>How do I see that Delu found something?</dt><dd>On the note itself, in the count on Tensions and in the Graph. The list never scrolls by itself.</dd>
 <dt>Where do I switch it off?</dt><dd>In Settings, Delu AI, with the other switches.</dd>
 <dt>How often does the line ask?</dt><dd>It is there from the start and stays until you press its button or the cross. After the cross it never comes back by itself, also not after an update. Switching comparing off in Settings is an answer too: then there is no line.</dd>
 <dt>Why choose the AI right here?</dt><dd>It is the same list as in Settings, and after two steps you are back at the note you were looking at, with Delu at work on it.</dd>
-<dt>The 30 MB</dt><dd>It is part of the same yes. On mobile data it waits for Wi-Fi, unless you press Download now. Until it is there, questions work, your links are in the list, and you can mark them yourself.</dd>
+<dt>The 30 MB</dt><dd>It is part of the same yes. On mobile data it waits for Wi-Fi, unless you press Download now. Until it is there, or with it switched off, the list holds your links and your own marks. With an AI, Delu can still find a tension while it reads what you write.</dd>
 <dt>And if I switch comparing off?</dt><dd>What Delu found leaves the list and the Graph, your own marks stay. Switch it on again and the finds are back, without asking the AI again.</dd>
 </dl>
 
@@ -201,8 +202,8 @@ const NOTES=[
  {id:'shops',t:'Shops do fine without parking',p:'Most people on our high street came on foot or by bus. The shops that count their customers know it.',b:'similar',x:78,y:130,l:['Shops do fine','without parking']},
  {id:'near',t:'Keep some parking by the shops',p:'My mum cannot walk far. A space outside the chemist is how she gets her tablets.',b:'similar',x:286,y:150,l:['Keep some parking','by the shops']},
  {id:'long',t:'What we lost when the market square became a car park, and what it would take to get it back',p:'The Saturday stalls fed half the town, and you met everyone you knew.',b:'similar',x:70,y:372,l:['What we lost when','the market square…']},
- {id:'library',t:'Open the library late',p:'It is the last warm room in town that asks nothing of you.',b:'similar',x:188,y:440,l:['Open the','library late']},
- {id:'bus',t:'Bus lanes first',p:'A full bus carries sixty people past the queue. Paint is cheap.',b:'link',x:296,y:364,l:['Bus lanes first']}];
+ {id:'library',t:'Open the library late',p:'It is the last warm room in town that asks nothing of you.',b:'link',back:1,s:'If they build <span class="chip">Homes on car parks</span>, give one ground floor to a library.',x:188,y:440,l:['Open the','library late']},
+ {id:'bus',t:'Bus lanes first',p:'A full bus carries sixty people past the queue. Paint is cheap.',b:'link',s:'And with <span class="chip">Bus lanes first</span>, fewer of us would need the car at all.',x:296,y:364,l:['Bus lanes first']}];
 const ME={x:184,y:258},by=id=>NOTES.find(n=>n.id===id);
 const fresh=()=>({said:{},filter:'all',answered:false,gone:null,found:false,toast:null,undo:null,menu:null,sheet:null,pick:null,prov:'OpenAI',away:false,yes:false,run:null,mb:0,locked:false});
 const S={ai:'none',sim:'ready',local:'yes',theme:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',device:'desktop',...fresh()};
@@ -214,39 +215,44 @@ const ic={x:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke=
 const line=k=>'<svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true" fill="none">'+({similar:'<path d="M1 6h20" stroke="var(--rule-3)" stroke-dasharray="2 3"/>',link:'<path d="M1 6h20" stroke="var(--rule-3)"/>',
  ag:'<path d="M1 6h14" stroke="var(--ink-2)" stroke-width="1.5"/><path d="M14 2l7 4-7 4z" fill="var(--ink-2)"/>',
  di:'<path d="M1 4.2h20M1 7.8h20" stroke="var(--contra)" stroke-width="1.5"/>'}[k])+'</svg>';
-const SAY={similar:'Similar',link:'You link to it',ag:'This note agrees with it',di:'This note disagrees with it'};
+const SAY={similar:'Similar topic',link:'You link to it',ag:'This note agrees with it',di:'This note disagrees with it'};
 /* what Delu found counts like any relation, until the person says something else */
 const QUOTES=['Build homes on the ones nearest the station.','A space outside the chemist is how she gets her tablets.'];
-const isFind=id=>S.ai==='on'&&S.found&&id==='near'&&!S.answered&&!S.said.near;
-const asks=id=>isFind(id)||(S.ai==='on'&&S.found&&id==='near'&&S.said.near==='di');
+const isFind=id=>S.ai==='on'&&S.sim!=='off'&&S.found&&id==='near'&&!S.answered&&!S.said.near;
+const asks=id=>isFind(id)||(S.ai==='on'&&S.sim!=='off'&&S.found&&id==='near'&&S.said.near==='di');
 const kind=id=>isFind(id)?'di':S.said[id]||by(id).b;
 const seen=()=>NOTES.filter(n=>n.id!==S.gone&&(S.sim==='ready'||n.b==='link'||S.said[n.id]));
-const says=k=>'<span class="says '+k+'">'+line(k)+'<span>'+SAY[k]+'</span></span>';
+/* a link is the person's own and stays neutral: it wins over what the device finds about the same note */
+const says=(k,n)=>'<span class="says '+k+'">'+line(k)+'<span>'+(k==='link'&&n.back?'It links here':SAY[k])+'</span></span>';
+const plain=n=>n.b==='link'?'Just a link':'Just a similar topic';
+/* where the card comes from; a relation the person picked needs no such line */
+const from=n=>isFind(n.id)?'Found by Delu'+QUOTES.map(q=>'<q>'+q+'</q>').join(''):S.said[n.id]?'':n.b==='link'?'From your link<q>'+n.s+'</q>':'Found on this device, no AI';
 
 function card(n){const k=kind(n.id),v=S.said[n.id];
- return '<article class="cd'+(S.fresh&&isFind(n.id)?' in':'')+'" data-id="'+n.id+'"><div class="relrow"><button class="rel '+k+'" data-do="menu" aria-haspopup="menu" aria-expanded="'+(S.menu===n.id)+'"'+(S.locked?' disabled':'')+'>'+says(k)+(S.locked?'':ic.dn)+'</button></div><button class="tt" data-do="open">'+n.t+'</button><p>'+n.p+'</p>'+(asks(n.id)?'<div class="ask">Could the new homes keep a few spaces for people who cannot walk far?</div>':'')+(S.menu===n.id?menu(n,v):'')+'</article>'}
-const menu=(n,v)=>{const f=isFind(n.id),cur=f?'di':v||'',rows=[['ag',SAY.ag],['di',SAY.di],['',n.b==='link'?'Just a link':'Just similar']].concat(f?[['no','Not related']]:[]);
- return '<div class="mn"><div role="menu" aria-label="How the two notes relate"'+(f?' aria-describedby="by"':'')+'>'+rows.map(([o,w])=>'<button role="menuitemradio" data-do="pick" data-v="'+o+'" aria-checked="'+(cur===o)+'">'+(o==='no'?'<span style="width:22px;flex:none"></span>':line(o||n.b))+w+(cur===o?'<span class="ck">'+ic.ck+'</span>':'')+'</button>').join('')+'</div>'+(f?'<div class="by" id="by">Found by Delu'+QUOTES.map(q=>'<q>'+q+'</q>').join('')+'</div>':'')+'</div>'};
+ return '<article class="cd'+(S.fresh&&isFind(n.id)?' in':'')+'" data-id="'+n.id+'"><div class="relrow"><button class="rel '+k+'" data-do="menu" aria-haspopup="menu" aria-expanded="'+(S.menu===n.id)+'"'+(S.locked?' disabled':'')+'>'+says(k,n)+(S.locked?'':ic.dn)+'</button></div><button class="tt" data-do="open">'+n.t+'</button><p>'+n.p+'</p>'+(asks(n.id)?'<div class="ask">Could the new homes keep a few spaces for people who cannot walk far?</div>':'')+(S.menu===n.id?menu(n,v):'')+'</article>'}
+const menu=(n,v)=>{const f=isFind(n.id),src=from(n),cur=f?'di':v||'',rows=[['ag',SAY.ag],['di',SAY.di],['',plain(n)]].concat(f?[['no','Not related']]:[]);
+ return '<div class="mn"><div role="menu" aria-label="How the two notes relate"'+(src?' aria-describedby="by"':'')+'>'+rows.map(([o,w])=>'<button role="menuitemradio" data-do="pick" data-v="'+o+'" aria-checked="'+(cur===o)+'">'+(o==='no'?'<span style="width:22px;flex:none"></span>':line(o||n.b))+w+(cur===o?'<span class="ck">'+ic.ck+'</span>':'')+'</button>').join('')+'</div>'+(src?'<div class="by" id="by">'+src+'</div>':'')+'</div>'};
 
 /* the last line of the list: only while there is something for the person to do */
 function offer(){const mk=(t,d,w,x)=>'<div class="hint"><span>'+t+'</span><button class="btn" data-do="'+d+'">'+w+'</button>'+(x?'<button class="x" data-do="away" aria-label="Put away for good">'+ic.x+'</button>':'<span></span>')+'</div>';
  if(S.ai==='none')return S.away?'':mk('Delu can spot these for you, with your own API key'+(loc()?' or a local model':'')+'.','setup','Set up',1);
+ if(S.sim==='off')return ''; /* switched off in Settings is an answer */
  if(S.ai==='off')return S.away?'':mk('Delu can spot these for you.'+(S.sim!=='ready'?' Needs 30 MB once.':''),'on','Turn on',1);
- return S.run==='wait'?mk('Similar notes need a 30 MB download.','now','Download now'):''}
+ return S.run==='wait'?mk('Finding similar topics needs a 30 MB download.','now','Download now'):''}
 /* a line that is done folds away, so no empty space stays */
 function fold(bd,h){if(still()||!h)return;const d=document.createElement('div');d.innerHTML=h.html;const g=d.firstChild;g.classList.add('gone');g.inert=true;g.setAttribute('aria-hidden','true');bd.append(g);
  g.animate([{height:h.h+'px',opacity:1},{height:'0px',opacity:0,paddingTop:0,paddingBottom:0,marginTop:0}],{duration:160,easing:'cubic-bezier(.16,1,.3,1)'});setTimeout(()=>g.remove(),160)}
 
 const inF=(id,f)=>{const k=kind(id);return f==='all'||(f==='tensions'?k==='di':f==='links'?by(id).b==='link':k==='ag'||k==='similar')};
 function list(){const a=seen();
- return [['Tensions',a.filter(n=>S.top.includes(n.id))],['Similar notes',a.filter(n=>n.b==='similar'&&!S.top.includes(n.id))],['Links',a.filter(n=>n.b==='link'&&!S.top.includes(n.id))]].map(([h,l])=>{l=l.filter(n=>inF(n.id,S.filter));return l.length?'<div class="gh">'+h+'<span>'+l.length+'</span></div>'+l.map(card).join(''):''}).join('')||'<div class="none">'+(S.filter==='tensions'?'No tensions here yet.':'Nothing here yet.')+'</div>'}
+ return [['Tensions',a.filter(n=>S.top.includes(n.id))],['Similar topic',a.filter(n=>n.b==='similar'&&!S.top.includes(n.id))],['Links',a.filter(n=>n.b==='link'&&!S.top.includes(n.id))]].map(([h,l])=>{l=l.filter(n=>inF(n.id,S.filter));return l.length?'<div class="gh">'+h+'<span>'+l.length+'</span></div>'+l.map(card).join(''):''}).join('')||'<div class="none">'+(S.filter==='tensions'?'No tensions here yet.':'Nothing here yet.')+'</div>'}
 function toast(){const t=S.toast;if(!t)return '';return '<div class="toast" role="status">'+(t.bad?'':ic.ck)+'<span>'+t.m+'</span><button class="lk" data-do="'+(t.bad?'retry':'undo')+'">'+(t.bad?'Try again':'Undo')+'</button></div>'}
 
 /* sheet */
 const PR=()=>[['ChatGPT','Sign in with your plan','Sign in'],['OpenAI','','Add key'],['Anthropic','','Add key'],['OpenCode','','Add key']].concat(loc()?[['Local model','Runs on this computer','Choose']]:[]);
 function sheet(){if(!S.sheet)return '';let h;
  if(S.sheet==='pick')h='<h4>Choose your AI</h4>'+PR().map(([p,s,w])=>'<div class="pr"><span><b>'+p+'</b>'+(s?'<small>'+s+'</small>':'')+'</span>'+(S.pick===p?'':'<button class="btn" data-do="prov" data-v="'+p+'" aria-label="'+p+': '+w+'">'+w+'</button>')+(S.pick===p?'<div class="key"><input type="password" autocomplete="off" aria-label="'+p+' key" placeholder="Paste your key"><button class="btn p" data-do="connect">Connect</button></div>':'')+'</div>').join('')+'<div class="row"><button class="btn end" data-do="close">Not now</button></div>';
- else{const L=S.prov==='Local model',dl=S.sim==='ready'?'':'<div>Downloads 30 MB once, '+(S.sim==='mobile'?'when you are on Wi-Fi, ':'')+'to find similar notes on this device.</div>';
+ else{const L=S.prov==='Local model',dl=S.sim==='ready'?'':'<div>Downloads 30 MB once, '+(S.sim==='mobile'?'when you are on Wi-Fi, ':'')+'to find notes on a similar topic, on this device.</div>';
   h='<h4>'+(L?'Delu stays on this computer':'What Delu sends to '+S.prov)+'</h4>'+(L?'<div class="sent"><span>It reads what you write and compares it with your other notes. Nothing is sent anywhere.</span></div>':'<div class="sent"><b>What you are writing</b><span>The paragraphs Delu asks about, with the note’s title.</span></div><div class="sent"><b>Passages from your other notes</b><span>A few short ones at a time, to see which agree and which disagree.</span></div>')+
   '<div class="fine"><div>Skips your Journal folder unless you press Check me there. '+(L?'':S.prov==='ChatGPT'?'Counts toward your plan.':'Delu stops by itself at $1.00 a day.')+'</div>'+dl+'<div>You can switch off any part in Settings.</div></div><div class="row"><button class="btn p" data-do="yes">Turn on Delu</button><button class="btn" data-do="notnow">Not now</button></div>'}
  return '<div class="veil"><div class="sheet" role="dialog" tabindex="-1" aria-modal="true" aria-label="'+(S.sheet==='pick'?'Choose your AI':'What Delu sends')+'">'+h+'</div></div>'}
@@ -274,15 +280,15 @@ function sync(){const bd=$('#bd'),f=document.activeElement,key=f&&bd.contains(f)
  bd.innerHTML=list()+ln;if(!ln)fold(bd,old);bd.scrollTop=top;
  const now=eyeId&&$('[data-id="'+eyeId+'"]',bd);if(now){const d=now.getBoundingClientRect().top-eyeY;if(Math.abs(d)>1)own?bd.scrollTop+=d:scrollBy(0,d)}
  if(key){const c=key[0]&&$('[data-id="'+key[0]+'"]',bd),q=key[2]?$('.hint .btn',bd):c&&($('[data-do="'+key[1]+'"]',c)||$('.rel',c)||$('.tt',c));q?.focus({preventScroll:true})}
- const m=$('.mn',bd);if(m){const r=m.getBoundingClientRect(),b=isPhone()?{bottom:1e9}:bd.getBoundingClientRect();if(r.bottom>b.bottom)m.classList.add('up')}
+ const m=$('.mn',bd);if(m){const r=m.getBoundingClientRect(),b=bd.getBoundingClientRect();if(r.bottom>b.bottom)m.classList.add('up')}
  const a=seen();$('#cnt').textContent=a.length;status();
  $('#fl').innerHTML=[['all','All'],['tensions','Tensions'],['related','Related'],['links','Links']].map(([f,w])=>'<button data-f="'+f+'" aria-pressed="'+(S.filter===f)+'">'+w+'<i>'+a.filter(n=>inF(n.id,f)).length+'</i></button>').join('');
  const dock=isPhone()||$('#stage').clientWidth<=1120,T=$(dock?'#toastDock':'#toastNote'),O=$(dock?'#toastNote':'#toastDock'),h=toast();O.innerHTML='';O.dataset.h='';if(T.dataset.h!==h){T.dataset.h=h;T.innerHTML=h}
  edges();tell()}
 /* the one place that says Delu is at work; read aloud when the word changes, not at every MB */
 function status(){const r=S.ai==='on'&&S.run,t={dl:'Downloading',wait:'Waiting for Wi-Fi',look:'Reading'}[r]||'Up to date';if($('#ft').textContent!==t)$('#ft').textContent=t;$('#mb').textContent=r==='dl'?S.mb+' of 30 MB':''}
-function tell(){$('#try').textContent=S.ai==='none'?(S.away?'Put away for good. Start again brings it back here.':'The line about Delu is the last one in the list.'):S.ai==='off'?(S.away?'Put away for good. The switch is in Settings.':'Comparing is off, so the offer is the last line of the list.'):S.ai==='chose'?'Switched off in Settings: what Delu found is out of the list, your own marks stay. Press Connected and it is back.':S.run==='wait'?'On mobile data there is something to decide, so there is a line.':S.run?'Watch the foot of the list, the count on Tensions and the Graph.':'Delu found one: Keep some parking by the shops. Wrong? Press its line and pick.';
- const sw=[['ai','Delu AI',[['none','No AI'],['on','Connected'],['off','Comparing off'],['chose','Off in Settings']]],['sim','Similar notes',[['ready','Ready'],['wifi','Not yet, Wi-Fi'],['mobile','Not yet, mobile data']]],['local','Local models',[['yes','From 0.3.0'],['no','Before']]],['theme','Look',[['light','Light'],['dark','Dark']]],['device','Size',[['desktop','Desktop'],['phone','Phone']]]].filter(([k])=>k!=='device'||innerWidth>=640).map(([k,w,o])=>'<fieldset><legend>'+w+'</legend><div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='sim'?S.simSet||S.sim:S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>').join('')+'<button class="again" data-again>Start again</button>';if($('#sw').dataset.h!==sw){$('#sw').dataset.h=sw;$('#sw').innerHTML=sw}}
+function tell(){$('#try').textContent=S.sim==='off'&&!S.run?'Similar topics are switched off: only links, and what you mark yourself.':S.ai==='none'?(S.away?'Put away for good. Start again brings it back here.':'The line about Delu is the last one in the list.'):S.ai==='off'?(S.away?'Put away for good. The switch is in Settings.':'Comparing is off, so the offer is the last line of the list.'):S.ai==='chose'?'Switched off in Settings: what Delu found is out of the list, your own marks stay. Press Connected and it is back.':S.run==='wait'?'On mobile data there is something to decide, so there is a line.':S.run?'Watch the foot of the list, the count on Tensions and the Graph.':'Delu found one: Keep some parking by the shops. Wrong? Press its line and pick.';
+ const sw=[['ai','Delu AI',[['none','No AI'],['on','Connected'],['off','Comparing off'],['chose','Off in Settings']]],['sim','Similar topics',[['ready','Ready'],['wifi','Not yet, Wi-Fi'],['mobile','Not yet, mobile data'],['off','Off']]],['local','Local models',[['yes','From 0.3.0'],['no','Before']]],['theme','Look',[['light','Light'],['dark','Dark']]],['device','Size',[['desktop','Desktop'],['phone','Phone']]]].filter(([k])=>k!=='device'||innerWidth>=640).map(([k,w,o])=>'<fieldset><legend>'+w+'</legend><div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='sim'?S.simSet||S.sim:S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>').join('')+'<button class="again" data-again>Start again</button>';if($('#sw').dataset.h!==sw){$('#sw').dataset.h=sw;$('#sw').innerHTML=sw}}
 
 let tm,wk;
 const stop=()=>{clearTimeout(wk);clearInterval(wk)};
@@ -294,7 +300,7 @@ function set(id,v){const was=S.said[id]||'',f=isFind(id);if(!f&&v===was)return;
  if(v==='ag'||v==='di')S.said[id]=v;else delete S.said[id];
  if(id==='near'&&S.found)S.answered=true; /* the person has spoken about this pair: Delu does not bring it back */
  if(v==='no')S.gone=id;
- S.toast={m:v==='no'?'Marked as not related':v?'Marked as '+(v==='ag'?'agreeing':'disagreeing'):f?'Marked as just similar':'Mark removed'};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);redraw()}
+ S.toast={m:v==='no'?'Marked as not related':v?'Marked as '+(v==='ag'?'agreeing':'disagreeing'):f?'Marked as '+plain(by(id)).toLowerCase():'Mark removed'};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);redraw()}
 function undo(){const u=S.undo;if(!u)return;clearTimeout(tm);Object.assign(S,u);S.undo=S.toast=null;redraw()}
 /* a note that leaves or comes back changes the Graph's notes, not only its lines */
 function redraw(){if(seen().some(n=>!$('[data-e="'+n.id+'"]'))||$$('#gr g[data-n]').length!==seen().length)$('#gr').innerHTML=graph();sync()}
@@ -308,12 +314,12 @@ function act(b,id){const v=b.dataset.v;({
  setup(){S.sheet='pick';S.pick=null;showSheet()},
  prov(){S.prov=v;if(v==='ChatGPT'||v==='Local model'){S.sheet='sent';showSheet()}else{S.pick=v;showSheet('.sheet input')}},
  connect(){S.sheet='sent';showSheet()},close(){S.sheet=null;showSheet();toLine()},
- yes(){Object.assign(S,{yes:true,ai:'on',sheet:null});showSheet();work();toLast()},notnow(){Object.assign(S,{ai:'off',yes:false,sheet:null});showSheet();sync();toLine()},
+ yes(){if(S.sim==='off')S.sim=S.simSet='ready';Object.assign(S,{yes:true,ai:'on',sheet:null});showSheet();work();toLast()},notnow(){Object.assign(S,{ai:'off',yes:false,sheet:null});showSheet();sync();toLine()},
  on(){if(!S.yes){S.sheet='sent';showSheet();return}S.ai='on';work();toLast()},now(){S.sim='wifi';load();toLast()},
  open(){$('#try').textContent='In the app this opens “'+by(id).t+'”.'},retry(){S.toast=null;sync()}})[b.dataset.do]?.()}
-const begin=()=>{stop();clearTimeout(tm);const k=S.simSet||S.sim,keep=S.keep&&{said:S.said,answered:S.answered,gone:S.gone};S.keep=false;Object.assign(S,fresh(),keep||{});S.simSet=k;S.sim=k;if(S.ai!=='none')S.yes=true;if(S.ai==='on'&&k==='ready')S.found=true;draw();if(S.ai==='on'&&k!=='ready')work()};
+const begin=()=>{stop();clearTimeout(tm);const k=S.simSet||S.sim,keep=S.keep&&{said:S.said,answered:S.answered,gone:S.gone};S.keep=false;Object.assign(S,fresh(),keep||{});S.simSet=k;S.sim=k;if(S.ai!=='none')S.yes=true;if(S.ai==='on'&&k==='ready')S.found=true;draw();if(S.ai==='on'&&k!=='ready'&&k!=='off')work()};
 document.addEventListener('click',e=>{const b=e.target.closest('button'),c=e.target.closest('.cd');
- if(b?.dataset.k){const k=b.dataset.k,v=b.dataset.v;if(k==='sim')S.simSet=v;else{if(k==='ai')S.keep=['on','chose'].includes(S.ai)&&['on','chose'].includes(v);S[k]=v}if(k==='ai'||k==='sim')begin();else{S.menu=null;draw()}$('[data-k='+k+'][data-v='+v+']').focus({preventScroll:true});return}
+ if(b?.dataset.k){const k=b.dataset.k,v=b.dataset.v;if(k==='sim'){S.simSet=v;S.keep=true}else{if(k==='ai')S.keep=['on','chose'].includes(S.ai)&&['on','chose'].includes(v);S[k]=v}if(k==='ai'||k==='sim')begin();else{S.menu=null;draw()}$('[data-k='+k+'][data-v='+v+']').focus({preventScroll:true});return}
  if(b&&'again' in b.dataset){S.ai='none';S.simSet='ready';begin();$('[data-again]').focus({preventScroll:true});return}
  if(b?.dataset.f){S.filter=b.dataset.f;sync();$('[data-f="'+S.filter+'"]').focus({preventScroll:true});return}
  if(S.menu&&!b?.dataset.do){S.menu=null;sync()}
@@ -334,14 +340,14 @@ const two={shops:'ag',long:'ag'},OFF={ai:'off',yes:true},ON={ai:'on',yes:true,sa
 const SH={full:{v:'full',said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},fulldark:{v:'full',theme:'dark',...ON,found:true},
  t1:OFF,t2:{...ON,said:{},run:'look'},t3:{...ON,said:{},found:true,fresh:true},
  s0:{},s1:{v:'sh',sheet:'pick'},s2:{v:'sh',sheet:'pick',pick:'Anthropic'},s3:{v:'sh',sheet:'sent',sim:'wifi'},s4:{v:'sh',sheet:'sent',prov:'Local model'},s5:{v:'sh',sheet:'sent',sim:'mobile',theme:'dark'},s6:{local:'no'},
- d1:{...ON,said:{},sim:'wifi',run:'dl',mb:12},d2:{...ON,said:{},sim:'mobile',run:'wait'},
- rest:{away:true},menu:{away:true,menu:'shops'},focus:{away:true,fo:'library'},chosen:{away:true,said:{shops:'ag',near:'di'}},found:{...ON,found:true},fmenu:{...ON,said:{},found:true,menu:'near'},notrel:{...P,...ON,said:{},found:true,answered:true,gone:'near',toast:'Marked as not related'},fmphone:{...P,...ON,said:{},found:true,menu:'near',theme:'dark'},toastp:{...P,away:true,said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},removed:{...P,away:true,said:{shops:'ag'},toast:'Mark removed'},
+ d0:{sim:'off',said:{bus:'ag'}},d1:{...ON,said:{},sim:'wifi',run:'dl',mb:12},d2:{...ON,said:{},sim:'mobile',run:'wait'},
+ rest:{away:true},menu:{away:true,menu:'shops'},lmenu:{away:true,menu:'bus'},bmenu:{...P,away:true,menu:'library',theme:'dark'},focus:{away:true,fo:'library'},chosen:{away:true,said:{shops:'ag',near:'di'}},found:{...ON,found:true},fmenu:{...ON,said:{},found:true,menu:'near'},notrel:{...P,...ON,said:{},found:true,answered:true,gone:'near',toast:'Marked as not related'},fmphone:{...P,...ON,said:{},found:true,menu:'near',theme:'dark'},toastp:{...P,away:true,said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},removed:{...P,away:true,said:{shops:'ag'},toast:'Mark removed'},
  locked:{away:true,locked:true,said:{shops:'ag'}},error:{...P,away:true,toast:'Could not save. Nothing changed.',bad:1},phone:{...P,away:true,menu:'shops'},phdark:{...P,...OFF,theme:'dark'}};
 const CAP={wideA:{full:['Just marked','The card, the Graph and one plain message say the same thing. '],fulldark:['Dark, with everything on','One of these Delu found, two you marked. They look the same and count the same.']},
  picsT:{t1:['1. The offer','An AI is connected, but comparing is off. The line is there from the start.'],t2:['2. Pressed','The line is gone. Reading, at the foot, is all that says Delu is at work.'],t3:['3. Found','It counts at once: the card, the count on Tensions and the line in the Graph. Nothing to confirm, and nothing is written into your note.']},
  picsS:{s0:['1. The last line of the list','There from the start. The cross puts it away for good.'],s1:['2. Choose','The same list as in Settings.'],s2:['3. Paste a key','It opens in place. ChatGPT signs in instead.'],s3:['4. One yes','It names everything that is sent, and the download.'],s4:['With a local model','Nothing is sent, so it says only that.'],s6:['Before 0.3.0','Without local models.']},
- picsD:{d1:['On Wi-Fi','Nothing to decide, so no line. The foot says how far it is.'],d2:['On mobile data','It starts by itself on Wi-Fi, or you press now.'],s5:['The yes on mobile data','Dark']},
- picsB:{rest:['At rest','The line above each title is a button.'],menu:['Open','Three full sentences.'],focus:['By keyboard','Up and down go from card to card, Enter opens the menu.'],chosen:['Marked','Each card is one plain sentence.'],found:['What Delu found','A card like every other, with Delu’s question under it.'],fmenu:['Its menu','It says who found it, and the two passages. Pick one yourself and it is your word.'],notrel:['Not related, phone','The note leaves the list. One Undo.'],fmphone:['Its menu, phone, dark',''],toastp:['The message, phone',''],removed:['Taken back','By picking Just similar.'],error:['Could not save',''],locked:['Note cannot be changed','No menu, the words stay.'],phone:['Menu, phone','Every target is 48 high.'],phdark:['The offer, phone, dark','']}};
+ picsD:{d0:['Switched off, no AI','Only links, and what you marked yourself. It is the same before the download.'],d1:['On Wi-Fi','Nothing to decide, so no line. The foot says how far it is.'],d2:['On mobile data','It starts by itself on Wi-Fi, or you press now.'],s5:['The yes on mobile data','Dark']},
+ picsB:{rest:['At rest','The line above each title is a button.'],menu:['A similar topic','Its menu says it was found on this device, without AI.'],lmenu:['A note you link to','Neutral until you say more. The menu shows your sentence with the link.'],bmenu:['A note that links here, phone, dark','The sentence is from that note.'],focus:['By keyboard','Up and down go from card to card, Enter opens the menu.'],chosen:['Marked','Each card is one plain sentence.'],found:['What Delu found','A card like every other, with Delu’s question under it.'],fmenu:['Its menu','It says who found it, and the two passages. Pick one yourself and it is your word.'],notrel:['Not related, phone','The note leaves the list. One Undo.'],fmphone:['Its menu, phone, dark',''],toastp:['The message, phone',''],removed:['Taken back','By picking Just a similar topic.'],error:['Could not save',''],locked:['Note cannot be changed','No menu, the words stay.'],phone:['Menu, phone','Every target is 48 high.'],phdark:['The offer, phone, dark','']}};
 const PIC=/*PICS*/{}/*/PICS*/;
 for(const g in CAP)$('#'+g).innerHTML=Object.entries(CAP[g]).filter(([k])=>PIC[k]).map(([k,[b,t]])=>'<figure><img src="'+PIC[k]+'" alt="'+b+'"><figcaption><b>'+b+'.</b> '+t+'</figcaption></figure>').join('');
 const sh=location.hash.match(/^#shot=(\w+)/);
