@@ -20,12 +20,14 @@ export default function headers(): AstroIntegration {
         }
         const csp = [
           "default-src 'none'",
-          `script-src 'self' ${[...hashes].sort().join(" ")}`,
+          // Cloudflare adds its visitor statistics (Web Analytics) to the page by itself; they report
+          // to this site's own /cdn-cgi/rum. https://developers.cloudflare.com/web-analytics/faq/
+          `script-src 'self' https://static.cloudflareinsights.com ${[...hashes].sort().join(" ")}`,
           // The font faces are an inline <style>, and the drawings carry style attributes.
           "style-src 'self' 'unsafe-inline'",
           "img-src 'self' data:",
           "font-src 'self'",
-          // The click counter's own /e.
+          // The click counter's own /e, and the visitor statistics' /cdn-cgi/rum.
           "connect-src 'self'",
           "base-uri 'none'",
           "form-action 'none'",
