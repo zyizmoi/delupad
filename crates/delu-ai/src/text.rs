@@ -224,6 +224,12 @@ const STOPWORDS: [&str; 28] = [
     "in", "is", "it", "of", "on", "or", "that", "the", "this", "to", "was", "were", "when", "with",
 ];
 
+/// A text's content words in order: lowercase words of at least three
+/// letters that are no small word (see [`STOPWORDS`]), punctuation off.
+pub(crate) fn content_word_list(s: &str) -> Vec<String> {
+    content_words(&word_tokens(s))
+}
+
 fn content_words(tokens: &[(String, usize, usize)]) -> Vec<String> {
     tokens
         .iter()

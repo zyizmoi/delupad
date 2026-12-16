@@ -294,9 +294,9 @@ pub(crate) fn key_saved(workspace: &mut Workspace, cx: &mut Context<Workspace>) 
     if prefs.consent_declined {
         return;
     }
-    if prefs.provider.is_remote()
+    if provider.is_remote()
         && !prefs.is_confirmed()
-        && crate::delu_settings::provider_ready(cx, prefs.provider)
+        && crate::delu_settings::provider_ready(cx, provider)
     {
         // The hold now has a real key behind it, so the client's own gate goes on before any sheet.
         workspace.reader_sync_client(cx);

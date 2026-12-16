@@ -3142,7 +3142,9 @@ fn not_now_sends_nothing_and_the_hold_stays(cx: &mut TestAppContext) {
         crate::settings::prefs().reader.consent_declined,
         "Not now is saved as the answer"
     );
-    ws.update(cx, crate::delu_consent::key_saved);
+    ws.update(cx, |w, cx| {
+        crate::delu_consent::key_saved(w, cx, crate::settings::prefs().reader.provider)
+    });
     assert!(
         !consent_open(&ws, cx),
         "a later key save does not reopen the sheet"
