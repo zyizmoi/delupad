@@ -38,7 +38,7 @@ pub use blocks::BlockRef;
 pub use error::{
     FailureAction, NO_KINDS_LINE, PlainFailure, RESET_FALLBACK_MS, ReaderError, day_month,
     friendly_llm, gate_refusal_until, plain_llm_failure, quota_reset_ms, reset_from_body,
-    stopped_until_ms,
+    stop_for_failure, stopped_until_ms,
 };
 pub use run::{PendingRun, RunOutcome};
 pub use session::{
