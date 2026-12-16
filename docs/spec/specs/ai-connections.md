@@ -150,7 +150,7 @@ need; "1 disagrees" and "1 pulls against" fail there.)
 
 Rule that fixes the first draft's contradiction: a sign never sits over
 text that sends. The row for similar notes says only device facts
-("Runs on this device, without AI."); the one downstream fact, that matched
+("on this device without AI"); the one downstream fact, that matched
 passages can ride along on a read, lives once in More's privacy block
 and on the Tension kind's sub-line there, where the send belongs.
 
@@ -211,19 +211,23 @@ changing it. A keeps every combination a person has set (§7).
    OpenCode Zen, OpenCode Go, key sign-in field, model where a choice
    exists) shows only when nothing is connected or after Change.
 2. **What Delu does**: exactly three rows. Each has a small picture of
-   its result, a title, at most one plain sentence, a switch, and a
+   its result, a title, one to three short sentences, a switch, and a
    sign (Your AI / This device):
    - *Ask questions about my writing* (Your AI): "Delu underlines and
      asks about the paragraph you just wrote. It never writes."
-   - *Find similar notes* (This device): "Runs on this device, without AI." With the
-     files missing: "Runs on this device, without AI. One 30 MB download."
+   - *Find similar notes* (This device): "Finds notes on the same subject, on this
+     device without AI." While the row below is off or has no AI, it goes on:
+     "To see whether they agree, use the option below." With the files
+     missing, it ends with "One 30 MB download."
      While it runs: "Downloading 12 of 30 MB". While it waits: "Downloads 30 MB
      when you're on Wi-Fi." The bar or Download now stands in its picture
      (§6.1). Same question belongs to it; the two separate switches move to
      More as single features.
    - *Spot where notes agree or disagree* (Your AI): on or off, "Delu compares
-     similar notes, using your AI." No AI: "Needs an AI." with a Set up button
-     in the place of the switch; it goes to Your AI at the top of the page.
+     similar notes and says whether they agree. Uses your AI." No AI: "Delu
+     compares similar notes and says whether they agree. Needs an AI." with a
+     Set up button in the place of the switch; it scrolls up to the providers
+     and puts the focus on the first one (§5.3).
      Similar notes off: "Turn on Find similar notes first."; the switch keeps its
      position, and the row it needs is the one above.
      Covers tensions found
@@ -241,8 +245,11 @@ changing it. A keeps every combination a person has set (§7).
      off: finds stay. The line in the list then offers
      Turn on (§5.2).
 
-   One runs on the device and the other uses the AI: the texts say that and no
-   more. Find similar notes comes first, because the other builds on it. The
+   Similar notes only spots likeness; it makes no judgement about how two
+   notes relate. Agreeing and disagreeing is the second row, and the first
+   sends people there as long as it is not on. On a phone the sentence has the
+   full width, under title and switch: at most three lines at 390. Find similar notes comes first,
+   because the other builds on it. The
    switch shows on or off, so no text says "Off.". Ask questions keeps its
    sentence when it is off, and with no AI it says "Needs an AI." with Set up too.
 
@@ -298,7 +305,7 @@ changes with it.
 
 All frames show the whole page (all three rows, When, limit, folders):
 `s-none` (provider list open, AI rows and When held with "Needs an AI."
-and Set up, limit held, similar notes live), `s-nodl` (download on
+and Set up, limit held, similar notes live and naming the option below), `s-nodl` (download on
 its way: bar and "12 of 30 MB" in the similar-topic picture, agree row on and
 waiting), `s-wifi` (the same row on mobile data: Download now), `s-stopped` (notice,
 full bar, When held), `s-off` (all rows off). Dark labelled dark.
@@ -487,8 +494,8 @@ The line is there from the start; nothing has to be marked first. It scrolls
 with the list, so it never covers a card. A download that waits for Wi-Fi by
 itself is no case of this table and has its own line (§6.1).
 
-In short: the switch or line about similar notes says "without AI", the one
-about agreeing and disagreeing says "your AI".
+In short: similar notes says "without AI" and finds the same subject, agreeing
+and disagreeing needs an AI and says whether two notes agree.
 
 **Turn on works right there**, without a trip to Settings, and does what its
 line says:
@@ -523,7 +530,7 @@ which is an AI like any other in the list. The words to change are in §5.5.
 
 After the press, with an AI:
 
-1. Pressed, or Set up finished: the line folds away in 160 ms (reduced
+1. Pressed, or back from Settings with an AI in use: the line folds away in 160 ms (reduced
    motion: at once). That Delu is at work shows only in the status at
    the foot of the panel: Reading, then Up to date.
 2. A missing download comes first (§6.1). Finds from before are back at once
@@ -551,32 +558,39 @@ control that gets the focus. The status at the foot is the live region
 
 **× hides the line for the present pair of facts**, also after a restart and
 an update, and nothing else steps forward in its place. A change in either
-fact ends that, and the line that fits is there. Not now on either sheet is
-no ×: the line stays, as Set up after the first sheet and as Turn on after
-the consent sheet.
+fact ends that, and the line that fits is there. Going back from Settings with
+no AI is no ×, and the line still says Set up. Not now on the consent sheet is
+no × either, and the line says Turn on.
 
 Stored: `agree_hint`, the pair × was pressed in (one of the five with a
 line). It is cleared as soon as the pair is another one. Files there or
 missing is no part of the pair. No counters, no note names.
 
-### 5.3 Set up, without leaving the note
+### 5.3 Set up opens Settings, Delu AI
 
-Choosing the AI happens in a sheet over the note. It is simpler than
-Settings: the person stays at the note they asked about, two steps
-replace a page with eight controls, and Delu's first work is on that note.
+The owner, 16 Dec: there is one list of providers, in Settings. No sheet
+repeats it.
 
-1. **Choose your AI**: the rows of the Settings list (§4.1), one code
-   path, no second list. Sign in, Add key or Choose opens in its row.
-   Not now closes the sheet; nothing is stored and the line stays.
-2. **The one yes** (§6). Then the line is gone and Delu starts, as in §5.2.
-   Not now here leaves the AI connected and switched off; similar notes stay as
-   they were, and the line says Turn on.
+- **From the last line of the list**, Set up opens Settings › Delu AI at the
+  providers, with the focus on the first one and **Back to note** at the top,
+  on phones too.
+- **From the row in Settings**, the person is already on that page: it scrolls
+  up to the providers (240 ms; reduced motion: at once) and the focus goes to
+  the first one. Nothing opens over the page.
+- Signing in or adding a key happens in the provider's own row, as always,
+  with its check and its error there. Then comes the one yes (§6). Enter in
+  the key field only connects: the sheet takes the focus itself, not its
+  button, so no repeated Enter can say yes.
+- **After the yes the page stays.** The person goes back with Back to note;
+  nothing jumps. After the yes or Not now the focus is on Back to note.
+- **Back at the note** the list is where it was, the line is gone and Delu
+  starts with this note, as in §5.2. The focus goes to the last card, or to
+  the line if one is there. With no AI connected nothing has changed and the
+  line still says Set up. After Not now the AI is connected and switched off,
+  and the line says Turn on.
 
-The sheet holds only the first connection. Model choice, More providers
-and Change stay in Settings. A key that fails its check says so in its
-row, with the field open. Phones get the bottom sheet. Enter in the key
-field only connects: the next sheet takes the focus itself, not its
-button, so no repeated Enter can say yes.
+Why an AI is needed stands in the line itself ("Needs your own API key or a
+local model."), so the page needs no extra words for people who come from it.
 
 ### 5.4 What goes from the app
 
@@ -728,8 +742,8 @@ app may not call the download a model too. The mock-ups have no such mix-up
 
 | Place | Today | After |
 |---|---|---|
-| `getting_started.rs` :3885 to :3891 | Checking / Loading the model on this device… | Downloading 12 of 30 MB, and then "Runs on this device, without AI." |
-| `delu_sync/ui.rs` :677 to :713, `delu_sync/stub.rs` :571 to :591 | Downloads a 30 MB model from huggingface.co once; Checking / Loading the model | the four texts of the row in §4.1 |
+| `getting_started.rs` :3885 to :3891 | Checking / Loading the model on this device… | Downloading 12 of 30 MB, and then the text of the row in §4.1 |
+| `delu_sync/ui.rs` :677 to :713, `delu_sync/stub.rs` :571 to :591 | Downloads a 30 MB model from huggingface.co once; Checking / Loading the model | the texts of the row in §4.1 |
 | `delu_sync/embed.rs` :42, :51 | the model didn't load; Could not download the search model | Similar notes are not ready. / The download did not finish. · Try again |
 | `delu_graph/page.rs` :212 to :221 | Checking / Loading the model; The search model is not downloaded yet | gone with the page (§4) |
 | `delu_graph/ui/panel.rs` :3185, :4033 | search model not downloaded; This browser build does not download the search model | the line of §5.2; the second is untrue since the browser has it |
@@ -778,7 +792,8 @@ check sends the key and no note text, as today.
 - **Local model** (0.3.0): "Delu stays on this computer. It reads what
   you write and compares it with your other notes. Nothing is sent
   anywhere." Same two buttons, same download line, no amount.
-- It opens right after connecting, in Settings and in the list. Getting
+- It opens right after connecting, in Settings, also when Set up in the list
+  led there. Getting
   started only saves the sign-in or key, so there it opens before the
   first send, as today.
 
@@ -1004,7 +1019,8 @@ pictures checked against §4/§5 frames.
    frontmatter keys; the neutral lines and the foot of the menu (§5.5), with
    one card per note; Not related on a find; the new
    messages; the last line
-   in its six cases, and the mobile-data line of §6.1; the choose sheet. Needs slice 3 for Turn on and Set up.
+   in its six cases, and the mobile-data line of §6.1; Set up to
+   Settings and back (§5.3). Needs slice 3 for Turn on and Set up.
    Tests: write, switch, clear and undo round-trips; plain link
    unchanged when nothing is picked; a marked pair is never a candidate
    again; picking the relation Delu found writes the key once and the foot
@@ -1060,6 +1076,12 @@ pictures checked against §4/§5 frames.
    - AI off gives the same line for each way to get there: the agree row, the
      compare switch, Not now on the consent sheet, an old file with
      `ai_relations` false and the yes given;
+   - Set up in the line opens Settings › Delu AI with the focus on the first
+     provider; Back to note returns to the same note, with nothing connected,
+     after the yes (one look at the note, not before) and after Not now; no
+     jump by itself; Set up in the row opens nothing and moves the focus up;
+   - the sentence about the option below stands in the similar notes row
+     exactly while the agree row is off or has no AI;
    - never two lines, also while the download runs, waits or fails;
    - Turn on with no AI: no sheet, no provider call, one fetch at once, also on
      mobile data; the AI stays unconnected; cards and dotted lines appear;
@@ -1190,10 +1212,10 @@ yet." it is the same. Pressed: it folds away in 160 ms and leaves no
 space. Disabled, loading, error, success: n/a; those show in the footer
 and on the card.
 
-**Choose and consent sheet (§5.3, §6).** Default: raised, radius 14, pop
+**Consent sheet (§6).** Default: raised, radius 14, pop
 shadow; bottom sheet on phones. Focus: kept inside, starts on the sheet;
-Esc is Not now. One primary button. Loading: "Checking…" in the row.
-Error: in the row, field open. Success: the sheet closes, the line is gone.
+Esc is Not now. One primary button. Loading, error: n/a; the key is checked before, in its
+row in Settings. Success: the sheet closes, the page behind it stays.
 
 Contrast: ink on paper 16.5:1, ink-3 5.7:1 (design-notes §3). Plum
 only as line, glyph and label. Serif only for the writer's words.
@@ -1263,7 +1285,12 @@ Approved by the owner, 16 Dec 2026:
   and "two scopes" of 15 Dec. Off stays off.
 - **The 30 MB is part of that yes** (§6.1); there mobile data waits for Wi-Fi.
   A press on a line that names the size fetches at once.
-- **The first connection can be made in the list** (§5.3).
+- **Set up opens Settings, Delu AI** (§5.3), with Back to note. Replaces the
+  sheet with a second list of providers over the note.
+- **Similar notes only spots likeness** (§4.1): "make clear it only spot
+  similarities but can't make any judgement of their relationship, and that
+  they should toggle the 'agree or disagree' option if they want that".
+  Replaces the shorter row texts of earlier that day.
 - **"Marked as agreeing" / "Marked as disagreeing"** with Undo.
 - When, manual saves and battery are timing; their defaults stay.
 

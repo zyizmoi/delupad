@@ -6,7 +6,7 @@
 <title>Delupad: say yourself that two notes agree or disagree</title>
 <!--FONTS--><link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:opsz,wght@6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet"><!--/FONTS-->
 <style>
-/* Hallmark · component: relation menu, offer line, consent sheet · genre: editorial · theme: Delu tokens (DESIGN.md wins)
+/* Hallmark · component: relation menu, offer line, settings drawing, consent sheet · genre: editorial · theme: Delu tokens (DESIGN.md wins)
  * states: default · hover · focus · active · disabled (read-only note) · loading (none: the write is local) · error · success
  * spec: docs/spec/specs/ai-connections.md §5.1 */
 :root,[data-theme="light"]{
@@ -126,20 +126,31 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .old{animation:fade var(--exit) reverse forwards}
 @keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}@keyframes fade{from{opacity:0}}@keyframes pop{from{opacity:0;transform:scale(.4)}}
 
-/* sheet: choose an AI, then one yes */
+/* the one yes */
 .veil{position:absolute;inset:0;background:var(--scrim);display:flex;justify-content:center;align-items:center;padding:20px;z-index:9;animation:fade var(--short)}
 .sheet{width:100%;max-width:440px;background:var(--raised);border:1px solid var(--rule-2);border-radius:14px;box-shadow:var(--shadow-pop);padding:20px 22px 18px;font-size:14px;line-height:1.45;animation:rise var(--medium) var(--out)}
 .sheet:focus{outline:none}.sheet h4{margin:0 0 10px;font-size:19px;font-weight:750;letter-spacing:-.02em;line-height:1.2}
-.pr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;min-height:48px;padding:6px 0;border-top:1px solid var(--rule)}.pr b{font-weight:650}.pr small,.fine{display:block;color:var(--ink-3);font-size:12.5px;line-height:1.45}
-.key{grid-column:1/-1;display:flex;gap:8px;padding:4px 0 6px}.key input{flex:1;min-width:0;height:34px;padding:0 10px;border:1px solid var(--rule-3);border-radius:6px;background:var(--paper);color:var(--ink);font:400 12.5px var(--mono)}.key .btn{min-height:34px}
+.fine{display:block;color:var(--ink-3);font-size:12.5px;line-height:1.45}
+/* Set up opens Settings, Delu AI: a drawing of the real page */
+.frame.page{grid-template-columns:196px minmax(0,1fr)}
+.rail{background:var(--paper-2);border-right:1px solid var(--rule);padding:14px 8px;font-size:13px;color:var(--ink-2)}.rail span{display:block;padding:5px 8px;border-radius:6px}.rail .h{font-size:12px;font-weight:600;color:var(--ink-3)}.rail .on{background:var(--paper-3);color:var(--ink);font-weight:650}
+.sp{display:flex;flex-direction:column;min-width:0;min-height:0}
+.sb{display:flex;align-items:center;gap:14px;min-height:44px;padding:0 24px;border-bottom:1px solid var(--rule);font-size:13px;color:var(--ink-3);background:var(--paper)}.sb b{color:var(--ink);font-weight:650}
+.back{display:inline-flex;align-items:center;gap:6px;min-height:32px;margin-left:-8px;padding:0 8px;border-radius:6px;color:var(--ink);font-weight:650;white-space:nowrap}.back svg{transform:rotate(90deg)}
+.sbody{flex:1;min-height:0;overflow:auto;padding:24px 28px 28px}.sbody>*{max-width:620px}
+.st{font-size:26px;font-weight:750;letter-spacing:-.03em;line-height:1.15}.sbody p{color:var(--ink-2);font-size:14px}.su{font-size:18px;font-weight:700;letter-spacing:-.01em;margin:18px 0 2px}
+.pl{margin-top:14px}.pr{display:grid;grid-template-columns:28px minmax(0,1fr) auto;gap:2px 12px;align-items:center;min-height:52px;padding:6px 0}.pr>i{display:grid;place-items:center;width:28px;height:28px;border-radius:6px;background:var(--paper-3);font-style:normal;font-size:12px;font-weight:650}.pr b{font-size:14px;font-weight:650}.pr small{display:block;color:var(--ink-3);font-size:12.5px;line-height:1.35}.pr .use{display:flex;gap:6px;align-items:center;font-size:13px;font-weight:600;white-space:nowrap}
+.key{grid-column:2/-1;display:flex;gap:8px;padding:4px 0 6px}.key input{flex:1;min-width:0;height:34px;padding:0 10px;border:1px solid var(--rule-3);border-radius:6px;background:var(--raised);color:var(--ink);font:400 12.5px var(--mono)}.key .btn{min-height:34px}
+.sbody .set{max-width:620px;margin-top:22px;padding:0;border:0;border-radius:0;background:none}.sbody .set small{font-weight:600}
 .sent{border-top:1px solid var(--rule);padding:11px 0}.sent b{display:block;font-weight:650}.sent span{color:var(--ink-2)}
-.fine{border-top:1px solid var(--rule);padding:11px 0 0}.fine div+div{margin-top:3px}
-.row{display:flex;gap:8px;margin-top:16px}.row .end{margin-left:auto}
+.sheet .fine{border-top:1px solid var(--rule);padding:11px 0 0}.fine div+div{margin-top:3px}
+.row{display:flex;gap:8px;margin-top:16px}
 .num{font:500 12px var(--mono)}
 /* a find just arrived: lit for a moment, then a card like every other */
 .cd{transition:background var(--medium)}.cd.in{background:var(--paper-3)}
 /* medium: note on top, list and Graph side by side */
-@container stage (max-width:1120px){.frame:not(.phone){grid-template-columns:minmax(0,1fr) minmax(0,.92fr);grid-template-rows:auto 826px;height:auto}.frame:not(.phone) .note{grid-column:1/-1;border-bottom:1px solid var(--rule);padding:26px 28px}.frame:not(.phone) .pn{border-left:0}}
+@container stage (max-width:1120px){.frame:not(.phone,.page){grid-template-columns:minmax(0,1fr) minmax(0,.92fr);grid-template-rows:auto 826px;height:auto}.frame:not(.phone,.page) .note{grid-column:1/-1;border-bottom:1px solid var(--rule);padding:26px 28px}.frame:not(.phone) .pn{border-left:0}}
+@container stage (max-width:800px){.frame.page{grid-template-columns:minmax(0,1fr)}.rail{display:none}}
 /* phone */
 .frame.phone{width:390px;max-width:100%;margin:auto;height:auto;grid-template-columns:minmax(0,1fr);border-radius:22px}
 .phone .note{padding:22px 20px}.phone .note .t{font-size:27px}.phone .note .w{font-size:17.5px}.phone .note .w+.w{display:none}
@@ -147,7 +158,8 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .phone .pn{border:0;border-top:1px solid var(--rule);font-size:14px}.phone .bd{overflow:visible}
 .phone .fl{padding:0 8px 8px}.phone .fl button{min-height:48px;padding:0 10px}.phone .ph{min-height:48px}
 .phone .dock{position:sticky;bottom:0;z-index:4}
-.phone .veil{align-items:flex-end;padding:0}.phone .sheet{position:sticky;bottom:0;max-width:none;border-radius:22px 22px 0 0;border-width:1px 0 0;padding-bottom:24px}.phone .sheet input{height:48px;font-size:16px}
+.phone .veil{align-items:flex-end;padding:0}.phone .sheet{position:sticky;bottom:0;max-width:none;border-radius:22px 22px 0 0;border-width:1px 0 0;padding-bottom:24px}
+.frame.phone.page{grid-template-columns:minmax(0,1fr)}.phone .rail,.phone .sb span{display:none}.phone .sb{position:sticky;top:0;z-index:4;min-height:48px;padding:0 20px;border-radius:22px 22px 0 0}.phone .back{min-height:48px}.phone .sbody{overflow:visible;padding:20px 20px 24px}.phone .key{grid-column:1/-1}.phone .key input{height:48px;font-size:16px}
 .phone .cd{padding:8px 12px 4px}.phone .cd .tt{font-size:15px}.phone .cd p{font-size:16.5px}
 .phone .by{font-size:13px}.phone .by q{font-size:15.5px}.phone .rel,.phone .lk,.phone .mn button{min-height:48px}.phone .mn{top:54px;width:calc(100% - 8px)}.phone .mn.up{top:auto}.phone .btn{min-height:48px;padding:0 13px;font-size:14px}
 .phone .x{width:48px;height:48px}.phone .gh{padding-left:12px;padding-right:12px}.phone .hint{padding-right:2px;gap:4px;font-size:14px}.phone .toast{min-height:52px}.phone .says{font-size:13px}
@@ -156,7 +168,8 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .pics{columns:3 320px;column-gap:24px}.pics.wide{columns:1}.pics figure{break-inside:avoid;margin:0 0 26px}
 .pics img{display:block;width:100%;border-radius:10px;border:1px solid var(--rule-2);cursor:zoom-in}.pics figcaption{font-size:13.5px;color:var(--ink-2);padding:8px 2px 0;line-height:1.45}.pics figcaption b{color:var(--ink);font-weight:650}
 .ans{max-width:72ch;margin:0}.ans dt{font-weight:650;margin-top:14px}.ans dd{margin:2px 0 0;color:var(--ink-2)}
-@media(max-width:640px){main{padding:24px 14px 60px}.sw .o button,.sw .again{min-height:44px}.sw .o button{padding:0 10px}.more summary{padding:12px 0}.try .btn,.set .btn{min-height:44px}}.try [hidden]{display:none}
+@media(max-width:640px){main{padding:24px 14px 60px}.sw .o button,.sw .again{min-height:44px}.sw .o button{padding:0 10px}.more summary{padding:12px 0}.try .btn,.set .btn{min-height:44px}.set span{grid-column:1/-1}.set [role=switch],.set .btn{grid-row:1}.set .sr{row-gap:4px}}
+.phone .set span{grid-column:1/-1}.phone .set [role=switch],.phone .set .btn{grid-row:1}.phone .set .sr{row-gap:4px}.try [hidden]{display:none}
 @media(max-width:359px){.sw .two{grid-template-columns:auto;gap:4px}.sw .two .o{margin-bottom:6px}}
 #zoom{position:fixed;inset:0;background:var(--board);display:none;flex-direction:column;z-index:20}#zoom.on{display:flex}
 #zoom nav{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--rule-2)}#zoom nav button{font-weight:600;min-width:44px;height:44px;border:1px solid var(--rule-2);border-radius:8px;background:var(--raised);padding:0 12px}
@@ -167,6 +180,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .shot main>*:not(.stage){display:none}.shot main{padding:0;max-width:none}.shot .stage{width:max-content;min-width:100%}.shot *{animation:none!important;transition:none!important;caret-color:transparent}
 .shot.list .note,.shot.list .gr{display:none}.shot.list .frame{display:block;width:380px;height:auto;box-shadow:none;border-radius:0;border:0}.shot.list .frame.phone{width:390px}.shot.list .pn{border:0}.shot.list .bd{overflow:visible}.shot.list .stage{width:380px;min-width:0}.shot.list.ph9 .stage{width:390px}
 .shot.sh .stage{width:440px;min-width:0}.shot.sh .frame{display:block;height:auto;border:0;border-radius:0;box-shadow:none;background:none}.shot.sh .note,.shot.sh .pn,.shot.sh .gr{display:none}.shot.sh .veil{position:static;padding:0;background:none}.shot.sh .sheet{box-shadow:none}
+.shot.pg .stage{width:760px;min-width:0}.shot.pg.ph9 .stage{width:390px}.shot.pg .frame{height:auto;box-shadow:none;border-radius:0;border:0}
 .shot.full .stage{width:1392px}.shot.full .frame{box-shadow:none;border-radius:0;border:0}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media (max-width:639px){#sw fieldset{max-width:100%;min-width:0}#sw .o{flex-wrap:wrap;overflow:visible;max-width:100%}}
@@ -191,7 +205,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 
 <h2>How it works</h2>
 <dl class="ans">
-<dt>What do the words mean?</dt><dd>Linked: one note links to the other. Similar topic: the same subject, found on this device without AI. Agrees and Disagrees: picked by you or found by Delu.</dd>
+<dt>What do the words mean?</dt><dd>Linked: one note links to the other. Similar topic: the same subject, found on this device without AI. It does not say whether the notes agree. Agrees and Disagrees: picked by you or found by Delu.</dd>
 <dt>What if Delu is wrong?</dt><dd>Press the word above the title and pick another, or Not related. You can undo it.</dd>
 <dt>Does this change my notes?</dt><dd>Only when you pick Agrees or Disagrees yourself. That adds one line to the header of the note you have open.</dd>
 <dt>What is sent?</dt><dd>Finding similar notes sends nothing. To ask questions, Delu sends the paragraph you are writing and the note’s title. To compare two notes, Delu sends passages from both to the AI you chose. With a local model they stay on your computer.</dd>
@@ -213,7 +227,7 @@ const NOTES=[
  {id:'library',t:'Open the library late',p:'It is the last warm room in town that asks nothing of you.',b:'link',s:{them:'If they build <span class="chip">Homes on car parks</span>, give one ground floor to a library.'},x:188,y:440,l:['Open the','library late']},
  {id:'bus',t:'Bus lanes first',p:'A full bus carries sixty people past the queue. Paint is cheap.',b:'link',s:{me:'And with <span class="chip">Bus lanes first</span>, fewer of us would need the car at all.',both:'Fewer parked cars leave room for <span class="chip">Homes on car parks</span>.'},x:296,y:364,l:['Bus lanes first']}];
 const HERE='Homes on car parks',ME={x:184,y:258},by=id=>NOTES.find(n=>n.id===id);
-const fresh=()=>({said:{},filter:'all',answered:false,gone:null,found:false,toast:null,undo:null,menu:null,sheet:null,pick:null,prov:'OpenAI',away:null,yes:false,run:null,mb:0,hold:false,press:false,auto:false,set:false,locked:false});
+const fresh=()=>({said:{},filter:'all',answered:false,gone:null,found:false,toast:null,undo:null,menu:null,sheet:null,page:false,pick:null,prov:'OpenAI',away:null,yes:false,run:null,mb:0,hold:false,press:false,auto:false,locked:false});
 /* two facts, and they never move each other: the AI (none, on, off) and similar notes (on, off); files: the 30 MB are on the device */
 const START={ai:'none',sim:'off',files:false,net:'wifi',other:'none'};
 const S={...START,local:'yes',theme:matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light',device:'desktop',...fresh()};
@@ -266,15 +280,20 @@ function list(){const a=seen();
  return [['Tensions',a.filter(n=>S.top.includes(n.id))],['Similar topic',a.filter(n=>n.b==='similar'&&!S.top.includes(n.id))],['Links',a.filter(n=>n.b==='link'&&!S.top.includes(n.id))]].map(([h,l])=>{l=l.filter(n=>inF(n.id,S.filter));return l.length?'<div class="gh">'+h+'<span>'+l.length+'</span></div>'+l.map(card).join(''):''}).join('')||'<div class="none">'+(S.filter==='tensions'?'No tensions here yet.':'Nothing here yet.')+'</div>'}
 function toast(){const t=S.toast;if(!t)return '';return '<div class="toast" role="status">'+(t.bad?'':ic.ck)+'<span>'+t.m+'</span><button class="lk" data-do="'+(t.bad?'retry':'undo')+'">'+(t.bad?'Try again':'Undo')+'</button></div>'}
 
-/* sheet */
-const PR=()=>[['ChatGPT','Sign in with your plan','Sign in'],['OpenAI','','Add key'],['Anthropic','','Add key'],['OpenCode','','Add key']].concat(loc()?[['Local model','Runs on this computer','Choose']]:[]);
+/* Settings, Delu AI, as the app has it: the only place with the providers */
+const PR=()=>[['ChatGPT','C','Sign in with your ChatGPT plan','Sign in'],['OpenAI','O','Your own API key','Add key'],['Anthropic','A','Your own API key','Add key'],['OpenCode Zen','Z','Your own key, pay as you go','Add key'],['OpenCode Go','Oc','Your Go plan','Add key']].concat(loc()?[['Local model','L','Runs on this computer','Choose']]:[]);
+const prov=()=>{const L=S.prov==='Local model',on=S.ai!=='none';
+ return '<div class="st">Delu AI</div><p>Delu asks questions about your writing. It never writes for you.</p><div class="su">'+(!on?'Delu isn’t connected yet':S.ai==='on'?'Delu uses '+(L?'a local model':S.prov):L?'Your local model is connected':S.prov+' is connected')+'</div><p>'+(!on?'Choose a provider. Until then, nothing is sent.':S.ai==='off'||L?'Nothing is sent.':'It sends the paragraphs it checks to '+S.prov+'.')+'</p><div class="pl">'+
+ PR().map(([p,l,s,w])=>'<div class="pr"><i aria-hidden="true">'+l+'</i><span><b>'+p+'</b><small>'+s+'</small></span>'+(on&&S.prov===p?'<span class="use">'+ic.ck+(S.ai==='on'?'In use':'Connected')+'</span>':'<button class="btn" data-do="prov" data-v="'+p+'" aria-label="'+p+': '+w+'">'+w+'</button>')+(S.pick===p?'<div class="key"><input type="password" autocomplete="off" aria-label="'+p+' key" placeholder="Paste your key"><button class="btn" data-do="connect">Connect and use</button></div>':'')+'</div>').join('')+'</div>'};
+const page=()=>'<nav class="rail" aria-label="Settings"><span class="h">Settings</span><span>General</span><span>Appearance</span><span class="on" aria-current="page">Delu AI</span><span>Shortcuts</span><span>About</span></nav><section class="sp" aria-label="Settings, Delu AI"><div class="sb"><button class="back" data-do="back">'+ic.dn+'Back to note</button><span>Settings › <b>Delu AI</b></span></div><div class="sbody"><div id="prov"></div><div class="set" id="setIn"></div></div></section>';
+
+/* the one yes */
 function sheet(){if(!S.sheet)return '';let h;
- if(S.sheet==='pick')h='<h4>Choose your AI</h4>'+PR().map(([p,s,w])=>'<div class="pr"><span><b>'+p+'</b>'+(s?'<small>'+s+'</small>':'')+'</span>'+(S.pick===p?'':'<button class="btn" data-do="prov" data-v="'+p+'" aria-label="'+p+': '+w+'">'+w+'</button>')+(S.pick===p?'<div class="key"><input type="password" autocomplete="off" aria-label="'+p+' key" placeholder="Paste your key"><button class="btn p" data-do="connect">Connect</button></div>':'')+'</div>').join('')+'<div class="row"><button class="btn end" data-do="close">Not now</button></div>';
- else{const L=S.prov==='Local model',dl=S.files||!(simOn()||S.press||S.auto)?'':'<div>Downloads 30 MB once to find similar notes on this device.</div>';
+ {const L=S.prov==='Local model',dl=S.files||!(simOn()||S.press||S.auto)?'':'<div>Downloads 30 MB once to find similar notes on this device.</div>';
   h='<h4>'+(L?'Delu stays on this computer':'What Delu sends to '+S.prov)+'</h4>'+(L?'<div class="sent"><span>It reads what you write and compares it with your other notes. Nothing is sent anywhere.</span></div>':'<div class="sent"><b>What you are writing</b><span>The paragraphs Delu asks about, with the note’s title.</span></div><div class="sent"><b>Passages from your other notes</b><span>A few short ones at a time, to see which agree and which disagree.</span></div>')+
   '<div class="fine"><div>Skips your Journal folder unless you press Check me there. '+(L?'':S.prov==='ChatGPT'?'Counts toward your plan.':'Delu stops by itself at $1.00 a day.')+'</div>'+dl+'<div>You can switch off any part in Settings.</div></div><div class="row"><button class="btn p" data-do="yes">Turn on Delu</button><button class="btn" data-do="notnow">Not now</button></div>'}
- return '<div class="veil"><div class="sheet" role="dialog" tabindex="-1" aria-modal="true" aria-label="'+(S.sheet==='pick'?'Choose your AI':'What Delu sends')+'">'+h+'</div></div>'}
-function showSheet(f){$('#veil').innerHTML=sheet();$$('.note,.pn,.gr').forEach(e=>e.inert=!!S.sheet);if(!shot())$(f||(S.sheet==='sent'?'.sheet':'.sheet button'))?.focus({preventScroll:S.device!=='phone'&&innerWidth>=640})}
+ return '<div class="veil"><div class="sheet" role="dialog" tabindex="-1" aria-modal="true" aria-label="What Delu sends">'+h+'</div></div>'}
+function showSheet(){$('#veil').innerHTML=sheet();$$('.note,.pn,.gr,.rail,.sp').forEach(e=>e.inert=!!S.sheet);if(!shot())$('.sheet')?.focus({preventScroll:S.device!=='phone'&&innerWidth>=640})}
 
 /* graph */
 function edge(id){const n=by(id),k=kind(id),[f,t,rf,rt]=held(id)?[n,ME,9,n.y>ME.y+60?42:15]:[ME,n,15,9],dx=t.x-f.x,dy=t.y-f.y,d=Math.hypot(dx,dy),ux=dx/d,uy=dy/d,a=[f.x+ux*rf,f.y+uy*rf],z=[t.x-ux*rt,t.y-uy*rt],P=(o,e=0)=>'M'+(a[0]-uy*o)+' '+(a[1]+ux*o)+'L'+(z[0]-uy*o-ux*e)+' '+(z[1]+ux*o-uy*e),mx=(a[0]+z[0])/2,my=(a[1]+z[1])/2;
@@ -288,11 +307,14 @@ function edges(){seen().forEach(n=>{const k=ek(n.id);if(k===drawn[n.id])return;d
 
 const loc=()=>S.local==='yes'&&!isPhone();
 const isPhone=()=>S.device==='phone'||innerWidth<640;
-function draw(){root.dataset.theme=S.theme;const ph=isPhone();S.top=NOTES.map(n=>n.id).filter(id=>kind(id)==='di');
+function draw(){root.dataset.theme=S.theme;const ph=isPhone();
+ if(S.page){$('#stage').innerHTML='<div class="frame page'+(ph?' phone':'')+'">'+page()+'<div id="veil"></div></div>';sync();if(S.sheet)showSheet();return}
+ S.top=NOTES.map(n=>n.id).filter(id=>kind(id)==='di');
  const l='<section class="pn" aria-label="Connections"><div class="ph"><b>Connections</b><span id="cnt"></span></div><div class="fl" id="fl"></div><div class="bd" id="bd"></div><div class="dock"><div id="toastDock"></div></div><div class="ft"><span id="ft" role="status"></span><span class="num" id="mb"></span></div></section>',g='<section class="gr" id="gr">'+graph()+'</section>';
  $('#stage').innerHTML='<div class="frame'+(ph?' phone':'')+'"><section class="note"><div class="t">Homes on car parks</div><p class="w">Our council owns forty car parks, and most are half empty by six. Build homes on the ones nearest the station.</p><p class="w">People need a place to live more than cars need a place to sleep. And with <span class="chip">Bus lanes first</span>, fewer of us would need the car at all.</p><div id="toastNote"></div></section>'+(ph?g+l:l+g)+'<div id="veil"></div></div>';
  sync();if(S.sheet)showSheet()}
-function sync(){if(S.away!==pair())S.away=null; /* the cross lasts as long as the pair of facts it was pressed in */
+function sync(){if(S.page){put('#prov',prov());tell();return}
+ if(S.away!==pair())S.away=null; /* the cross lasts as long as the pair of facts it was pressed in */
  const bd=$('#bd'),f=document.activeElement,key=f&&bd.contains(f)&&[f.closest('[data-id]')?.dataset.id,f.dataset.do,f.closest('.hint')];
  /* what the person is looking at stays where it is, also when a card above it grows */
  const own=bd.scrollHeight>bd.clientHeight+1,moved=own?bd.scrollTop:scrollY,edge=own?bd.getBoundingClientRect().top:0,eye=moved&&$$('.cd',bd).find(c=>c.getBoundingClientRect().bottom>edge),eyeId=eye&&eye.dataset.id,eyeY=eye&&eye.getBoundingClientRect().top,top=bd.scrollTop,was=$('.hint:not(.gone)',bd),old=was&&{html:was.outerHTML,h:was.offsetHeight},ln=offer();
@@ -305,17 +327,19 @@ function sync(){if(S.away!==pair())S.away=null; /* the cross lasts as long as th
  const dock=isPhone()||$('#stage').clientWidth<=1120,T=$(dock?'#toastDock':'#toastNote'),O=$(dock?'#toastNote':'#toastDock'),h=toast();O.innerHTML='';O.dataset.h='';if(T.dataset.h!==h){T.dataset.h=h;T.innerHTML=h}
  edges();tell()}
 /* the one place that says Delu is at work; read aloud when the word changes, not at every MB */
-function status(){const r=S.run,t={dl:'Downloading',wait:'Waiting for Wi-Fi',look:'Reading'}[r]||'Up to date';if($('#ft').textContent!==t)$('#ft').textContent=t;$('#mb').textContent=r==='dl'?S.mb+' of 30 MB':'';simText()}
-/* one runs on the device, the other uses the AI; the switch itself shows on or off */
-function simText(){const e=$('#simt'),t=S.files?'Runs on this device, without AI.':S.run==='dl'?'Downloading '+S.mb+' of 30 MB':S.run==='wait'?'Downloads 30 MB when you’re on Wi-Fi.':'Runs on this device, without AI. One 30 MB download.';if(e&&e.textContent!==t)e.textContent=t}
-function tell(){$('#try').textContent=S.away?'The line stays hidden until you change one of the two rows.':S.run==='dl'?'Watch the download at the foot of the list.':S.run==='look'?'Watch the foot of the list while Delu compares.':S.run==='wait'?'The last line offers to download now.':S.hold?(S.other==='empty'?'Nothing similar was found.':'The similar notes are now in the list.'):{
+function status(){if(S.page)return simText();const r=S.run,t={dl:'Downloading',wait:'Waiting for Wi-Fi',look:'Reading'}[r]||'Up to date';if($('#ft').textContent!==t)$('#ft').textContent=t;$('#mb').textContent=r==='dl'?S.mb+' of 30 MB':'';simText()}
+/* similar notes only spots likeness; whether two notes agree is the other option, and the sentence says so as long as that one is not on */
+function simText(){const e=$('#simt'),t=!S.files&&S.run==='dl'?'Downloading '+S.mb+' of 30 MB':!S.files&&S.run==='wait'?'Downloads 30 MB when you’re on Wi-Fi.':'Finds notes on the same subject, on this device without AI.'+(S.ai==='on'?'':' To see whether they agree, use the option below.')+(S.files?'':' One 30 MB download.');if(e&&e.textContent!==t)e.textContent=t}
+const put=(q,h)=>{const n=$(q);if(n.dataset.h!==h){n.dataset.h=h;n.innerHTML=h}};
+function tell(){$('#try').textContent=S.page?(S.ai==='none'?'Pick a provider on the Delu AI page.':'Press Back to note to see the list.'):S.away?'The line stays hidden until you change one of the two rows.':S.run==='dl'?'Watch the download at the foot of the list.':S.run==='look'?'Watch the foot of the list while Delu compares.':S.run==='wait'?'The last line offers to download now.':S.hold?(S.other==='empty'?'Nothing similar was found.':'The similar notes are now in the list.'):{
   'none-off':'The last line offers to find similar notes.','none-on':'The last line offers to set up an AI.','on-off':'The last line offers to find similar notes and compare them.','off-off':'The last line turns on both.','off-on':'The last line offers to turn the AI back on.','on-on':isFind('near')?'Keep some parking by the shops now says Disagrees.':'The list ends with its last note.'}[pair()];
- $('#re').hidden=!(S.hold&&ready());
- const fs=(k,w,o,hide)=>'<fieldset'+(hide?' aria-label="'+w+'"':'')+'>'+(hide?'':'<legend>'+w+'</legend>')+'<div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='files'?(S.files?'yes':'no'):S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>',put=(q,h)=>{const n=$(q);if(n.dataset.h!==h){n.dataset.h=h;n.innerHTML=h}};
+ $('#re').hidden=!(S.hold&&ready()&&!S.page);
+ const fs=(k,w,o,hide)=>'<fieldset'+(hide?' aria-label="'+w+'"':'')+'>'+(hide?'':'<legend>'+w+'</legend>')+'<div class="o">'+o.map(([v,t])=>'<button data-k="'+k+'" data-v="'+v+'" aria-pressed="'+((k==='files'?(S.files?'yes':'no'):S[k])===v)+'">'+t+'</button>').join('')+'</div></fieldset>';
  put('#sw','<div class="two"><span class="lb">Delu AI</span>'+fs('ai','Delu AI',[['none','No AI'],['on','AI on'],['off','AI switched off']],1)+'<span class="lb">Similar notes</span>'+fs('sim','Similar notes',[['on','On'],['off','Off']],1)+'</div>'+fs('theme','Look',[['light','Light'],['dark','Dark']],1)+(innerWidth>=640?fs('device','Size',[['desktop','Desktop'],['phone','Phone']],1):'')+'<button class="again" data-again>Start again</button>');
  put('#sw2',fs('files','30 MB download',[['no','Not on the device'],['yes','On the device']])+fs('net','Connection',[['wifi','Wi-Fi'],['mobile','Mobile data']])+fs('other','Other notes',[['none','As they are'],['empty','None yet'],['both','Bus lanes links back'],['marked','Library says Agrees']])+fs('local','Local models',[['yes','From 0.3.0'],['no','Before']]));
  const row=(n,t,ctl,s)=>'<div class="sr"><b id="'+n+'">'+t+'</b>'+ctl+'<span'+s+'</span></div>',sw=(n,on,d)=>'<button role="switch" aria-labelledby="'+n+'" aria-checked="'+on+'" data-do="'+d+'"><i></i></button>';
- put('#set','<small>In Settings, Delu AI</small>'+row('setS','Find similar notes',sw('setS',simOn(),'togs'),' id="simt">')+row('setA','Spot where notes agree or disagree',S.ai==='none'?'<button class="btn" data-do="setupS">Set up</button>':sw('setA',S.ai==='on','tog'),'>'+(S.ai==='none'?'Needs an AI.':!simOn()?'Turn on Find similar notes first.':'Delu compares similar notes, using your AI.')));simText()}
+ const DOES='Delu compares similar notes and says whether they agree.',rows=row('setS','Find similar notes',sw('setS',simOn(),'togs'),' id="simt">')+row('setA','Spot where notes agree or disagree',S.ai==='none'?'<button class="btn" data-do="setup">Set up</button>':sw('setA',S.ai==='on','tog'),'>'+(S.ai==='none'?DOES+' Needs an AI.':!simOn()?'Turn on Find similar notes first.':DOES+' Uses your AI.'));
+ put('#set',S.page?'':'<small>In Settings, Delu AI</small>'+rows);$('#set').hidden=S.page;if(S.page)put('#setIn','<small>What Delu does</small>'+rows);simText()}
 
 let tm,wk;
 const stop=()=>{clearTimeout(wk);clearInterval(wk)};
@@ -323,9 +347,10 @@ const stop=()=>{clearTimeout(wk);clearInterval(wk)};
 function work(){stop();S.fresh=false;S.found=false;if(S.files)look();else if(S.net==='mobile'){S.run='wait';sync()}else load()}
 function load(){stop();S.run='dl';S.mb=0;sync();wk=setInterval(()=>{S.mb+=6;if(S.mb>=30){stop();S.files=true;S.run=null;arrive();if(S.ai==='on')look()}else status()},500)}
 /* the new notes come in where they belong, in the list and in the Graph */
-function arrive(){const had=new Set($$('#bd .cd').map(c=>c.dataset.id));redraw();if(still())return;
+function arrive(){if(S.page)return sync();const had=new Set($$('#bd .cd').map(c=>c.dataset.id));redraw();if(still())return;
  seen().filter(n=>!had.has(n.id)).forEach(n=>$$('#bd [data-id="'+n.id+'"],#gr [data-n="'+n.id+'"],#gr [data-e="'+n.id+'"]').forEach(e=>e.animate([{opacity:0},{opacity:1}],{duration:240,easing:'cubic-bezier(.16,1,.3,1)'})))}
-function look(){S.run='look';sync();wk=setTimeout(()=>{S.found=true;S.run=null;S.fresh=isFind('near');sync();S.fresh=false;wk=setTimeout(()=>$('.cd.in')?.classList.remove('in'),1200)},1900)}
+function look(){if(S.page){S.run=null;sync();return} /* it looks at the open note, once the person is back */
+ S.run='look';sync();wk=setTimeout(()=>{S.found=true;S.run=null;S.fresh=isFind('near');sync();S.fresh=false;wk=setTimeout(()=>$('.cd.in')?.classList.remove('in'),1200)},1900)}
 function set(id,v){const was=S.said[id]||'',f=isFind(id);if(!f&&v===was)return;
  S.undo={said:{...S.said},answered:S.answered,gone:S.gone};
  if(v==='ag'||v==='di')S.said[id]=v;else delete S.said[id];
@@ -334,21 +359,28 @@ function set(id,v){const was=S.said[id]||'',f=isFind(id);if(!f&&v===was)return;
  S.toast={m:v==='no'?'Marked as not related':v?'Marked as '+DONE[v]:f?'Marked as '+plain(by(id)).toLowerCase():theirs(id)?'Removed from this note':'Marked as '+plain(by(id)).toLowerCase()};clearTimeout(tm);tm=setTimeout(()=>{S.toast=S.undo=null;sync()},8000);redraw()}
 function undo(){const u=S.undo;if(!u)return;clearTimeout(tm);Object.assign(S,u);S.undo=S.toast=null;redraw()}
 /* a note that leaves or comes back changes the Graph's notes, not only its lines */
-function redraw(){if(seen().some(n=>!$('[data-e="'+n.id+'"]'))||$$('#gr g[data-n]').length!==seen().length)$('#gr').innerHTML=graph();sync()}
+function redraw(){if(S.page)return sync();if(seen().some(n=>!$('[data-e="'+n.id+'"]'))||$$('#gr g[data-n]').length!==seen().length)$('#gr').innerHTML=graph();sync()}
 /* the pressed button is gone: the reading place is the note just above it, on its relation line */
 const toLast=()=>{const c=$$('#bd .cd').at(-1);(c?$('.rel',c)||$('.tt',c):$('#fl [aria-pressed=true]')).focus({preventScroll:true})};
-const toSet=(w='A')=>{S.set=S.auto=false;$('#set [data-do='+(w==='S'?'togs':S.ai==='none'?'setupS':'tog')+']').focus({preventScroll:true})};
+const toSet=(w='A')=>$('.sr [data-do='+(w==='S'?'togs':S.ai==='none'?'setup':'tog')+']').focus({preventScroll:true});
+const toBack=()=>$('.back').focus({preventScroll:true});
 const toLine=()=>{const b=$('.hint:not(.gone) .btn');b?b.focus({preventScroll:true}):toLast()};
 function act(b,id){const v=b.dataset.v;({
  pick(){if(b.getAttribute('aria-disabled'))return;const l=$$('#bd .cd'),i=l.findIndex(c=>c.dataset.id===id),nx=(l[i+1]||l[i-1])?.dataset.id;S.menu=null;set(id,v);sync();($('[data-id="'+id+'"] .rel')||$('[data-id="'+nx+'"] .rel')).focus({preventScroll:true})},
  menu(){S.menu=S.menu===id?null:id;sync();$('.mn button[aria-checked=true]')?.focus({preventScroll:true})},undo,
  away(){S.away=pair();sync();toLast()},
- setup(){S.sheet='pick';S.pick=null;showSheet()},
- /* from Settings: the yes also starts the download when it was never fetched; similar notes the person switched off stay off */
- setupS(){S.set=true;S.auto=!simOn()&&!S.files;S.sheet='pick';S.pick=null;showSheet();$('.sheet').scrollIntoView({block:'nearest'})},
- prov(){S.prov=v;if(v==='ChatGPT'||v==='Local model'){S.sheet='sent';showSheet()}else{S.pick=v;showSheet('.sheet input')}},
- connect(){S.sheet='sent';showSheet()},close(){S.sheet=null;showSheet();if(S.set)toSet();else toLine()},
- yes(){S.yes=true;if(S.ai==='none')S.ai='off';S.sheet=null;showSheet();if(S.only){S.only=false;S.ai='on';if(ready())work();else sync();toSet();return}if(S.set){const a=S.auto;if(!simOn()&&!a){S.ai='on';draw()}else turnOn();toSet();return}turnOn();toLast()},notnow(){Object.assign(S,{ai:'off',yes:false,sheet:null,press:false,only:false});showSheet();sync();if(S.set)toSet();else toLine()},
+ /* the same for the line and for the row: the providers, with the focus on the first one. On the page itself it only scrolls up to them */
+ setup(){const was=S.page;S.auto=!simOn()&&!S.files;if(!was){stop();S.menu=S.toast=null;S.page=true;S.pick=null;draw()}
+  const f=$('.pr .btn'),g=was?$('.su'):$('.frame');if(was||isPhone()||g.getBoundingClientRect().top<0)g.scrollIntoView({block:was?'center':'start',behavior:was&&!still()?'smooth':'auto'});
+  f.focus({preventScroll:true});f.classList.add('is-focus');f.onblur=()=>f.classList.remove('is-focus')},
+ /* the person goes back by themselves; only then Delu looks at this note */
+ back(){S.page=false;S.pick=null;if(!S.run)S.hold=false;draw();if(live()&&!S.found)look();toLine();document.activeElement.scrollIntoView({block:isPhone()?'center':'nearest'})},
+ prov(){if(S.ai!=='none'){S.prov=v;sync();toBack();return}S.prov=v;if(v==='ChatGPT'||v==='Local model'){S.pick=null;S.sheet='sent';sync();showSheet()}else{S.pick=v;sync();$('.key input').focus()}},
+ connect(){S.sheet='sent';showSheet()},
+ yes(){const a=S.auto,only=S.only;S.yes=true;S.sheet=null;S.only=S.auto=false;S.pick=null;showSheet();
+  if(S.page){S.ai='on';if(a)S.sim='on';if(simOn())work();else sync();toBack();return} /* similar notes the person switched off stay off */
+  if(only){S.ai='on';if(ready())work();else sync();toSet();return}turnOn();toLast()},
+ notnow(){Object.assign(S,{ai:'off',yes:false,sheet:null,press:false,only:false,auto:false,pick:null});showSheet();sync();if(S.page)toBack();else toLine()},
  on(){if(S.ai!=='none'&&!S.yes){S.press=!simOn();S.sheet='sent';showSheet();return}S.press=!simOn();turnOn();toLast()},
  tog(){if(S.ai==='on'){halt();S.ai='off';draw()}else if(!S.yes){S.only=true;S.sheet='sent';showSheet();return}else{S.ai='on';draw();if(ready()&&!S.found)look()}toSet()},
  /* coming back from Settings is opening the note again, so only a running download still holds the next offer */
@@ -360,21 +392,22 @@ function turnOn(){stop();const named=S.press;S.press=false;S.sim='on';
  if(S.ai==='none'){S.hold=true;if(S.files)arrive();else load();return}
  S.ai='on';if(!S.files){S.found=false;if(named)load();else work();return}
  S.fresh=S.found&&isFind('near');arrive();if(S.found){S.fresh=false;wk=setTimeout(()=>$('.cd.in')?.classList.remove('in'),1200)}else look()}
-const halt=()=>{stop();clearTimeout(tm);Object.assign(S,{toast:null,undo:null,menu:null,sheet:null,run:null,press:false,only:false,auto:false,set:false})};
+const halt=()=>{stop();clearTimeout(tm);Object.assign(S,{toast:null,undo:null,menu:null,sheet:null,run:null,press:false,only:false,auto:false})};
 /* the rows show a case at rest: nothing is held back, and On means the 30 MB are there, Off that they were never fetched */
 function settle(){S.hold=false;S.away=null;if(live())S.found=true;else if(S.ai==='none'||!S.files)S.found=false;draw();if(simOn()&&!S.files){if(S.ai==='on')work();else{S.hold=S.ai==='none';load()}}}
 function state(v){halt();S.ai=v;S.yes=v!=='none';settle()}
 function topics(v){halt();S.sim=v;S.files=v==='on';settle()}
 document.addEventListener('click',e=>{const b=e.target.closest('button'),c=e.target.closest('.cd');
- if(b?.dataset.k){const k=b.dataset.k,v=b.dataset.v;if(k==='ai')state(v);else if(k==='sim')topics(v);else if(k==='files'||k==='net'){halt();if(k==='net')S.net=v;else S.files=v==='yes';settle()}else{S[k]=v;S.menu=null;draw()}$('[data-k='+k+'][data-v='+v+']').focus({preventScroll:true});return}
+ if(b?.dataset.k){const k=b.dataset.k,v=b.dataset.v;if(/^(ai|sim|files|net)$/.test(k))S.page=false;if(k==='ai')state(v);else if(k==='sim')topics(v);else if(k==='files'||k==='net'){halt();if(k==='net')S.net=v;else S.files=v==='yes';settle()}else{S[k]=v;S.menu=null;draw()}$('[data-k='+k+'][data-v='+v+']').focus({preventScroll:true});return}
  if(b&&'again' in b.dataset){halt();Object.assign(S,fresh(),START,{local:'yes'});draw();$('[data-again]').focus({preventScroll:true});return}
  if(b?.dataset.f){S.filter=b.dataset.f;sync();$('[data-f="'+S.filter+'"]').focus({preventScroll:true});return}
  if(S.menu&&!b?.dataset.do){S.menu=null;sync()}
  if(b?.dataset.do)act(b,c?.dataset.id)});
 document.addEventListener('keydown',e=>{if($('#zoom').classList.contains('on'))return;const a=document.activeElement;
  if(e.key==='Enter'&&e.repeat){e.preventDefault();return} /* a held Enter never presses the next thing */
- if(S.sheet){if(e.key==='Escape'){act({dataset:{do:S.sheet==='pick'?'close':'notnow'}});return}if(e.key==='Enter'&&a.matches('.sheet input')){e.preventDefault();act({dataset:{do:'connect'}});return}
-  if(e.key==='Tab'){const l=$$('.sheet button,.sheet input'),i=l.indexOf(a);e.preventDefault();l[(i+(e.shiftKey?l.length-1:1))%l.length].focus()}return}
+ if(S.sheet){if(e.key==='Escape'){act({dataset:{do:'notnow'}});return}
+  if(e.key==='Tab'){const l=$$('.sheet button'),i=l.indexOf(a);e.preventDefault();l[(i+(e.shiftKey?l.length-1:1))%l.length].focus()}return}
+ if(e.key==='Enter'&&a.matches('.key input')){e.preventDefault();act({dataset:{do:'connect'}});return}
  if((e.metaKey||e.ctrlKey)&&e.key==='z'&&S.undo){e.preventDefault();undo();return}
  if(e.key==='Escape'&&S.menu){const id=S.menu;S.menu=null;sync();$('[data-id="'+id+'"] .rel').focus();return}
  const m=a.closest?.('.mn');if(m&&/^Arrow(Up|Down)$/.test(e.key)){e.preventDefault();const l=$$('button',m),i=l.indexOf(a);l[(i+(e.key==='ArrowDown'?1:l.length-1))%l.length].focus();return}
@@ -386,7 +419,7 @@ let wasP=isPhone();addEventListener('resize',()=>{if(wasP!==isPhone()){wasP=isPh
 const two={shops:'ag',long:'ag'},OFF={ai:'off',yes:true},NO={sim:'off',files:false},ON={ai:'on',yes:true,said:two},P={v:'list ph9',device:'phone'};
 const SH={full:{v:'full',said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},fulldark:{v:'full',theme:'dark',...ON,found:true},
  t1:OFF,t2:{...ON,said:{},run:'look'},t3:{...ON,said:{},found:true,fresh:true},
- s0:{},s1:{v:'sh',sheet:'pick'},s2:{v:'sh',sheet:'pick',pick:'Anthropic'},s3:{v:'sh',sheet:'sent'},s4:{v:'sh',sheet:'sent',prov:'Local model'},s5:{v:'sh',sheet:'sent',files:false,net:'mobile',theme:'dark'},s6:{local:'no'},
+ s0:{},s1:{v:'pg',page:true},s2:{v:'pg',page:true,...ON,said:{}},s7:{v:'pg ph9',device:'phone',page:true,theme:'dark'},s3:{v:'sh',sheet:'sent'},s4:{v:'sh',sheet:'sent',prov:'Local model'},s5:{v:'sh',sheet:'sent',files:false,net:'mobile',theme:'dark'},s6:{local:'no'},
  d0:NO,d1:{files:false,hold:true,run:'dl',mb:12},d3:{hold:true},d4:{...NO,...ON,said:{}},d5:{...NO,...OFF},d6:{sim:'off'},d7:{...NO,...P,theme:'dark'},e1:{...NO,other:'empty'},e2:{other:'empty'},d2:{...ON,said:{},files:false,net:'mobile',run:'wait'},
  rest:{away:'none-on'},menu:{away:'none-on',menu:'shops'},lmenu:{away:'none-on',menu:'bus'},bmenu:{...P,away:'none-on',menu:'library',theme:'dark'},both:{away:'none-on',other:'both',menu:'bus'},their:{away:'none-on',other:'marked',menu:'library'},theirp:{...P,away:'none-on',other:'marked',menu:'library',theme:'dark'},focus:{away:'none-on',fo:'library'},chosen:{away:'none-on',said:{shops:'ag',near:'di'}},found:{...ON,found:true},fmenu:{...ON,said:{},found:true,menu:'near'},notrel:{...P,...ON,said:{},found:true,answered:true,gone:'near',toast:'Marked as not related'},fmphone:{...P,...ON,said:{},found:true,menu:'near',theme:'dark'},toastp:{...P,away:'none-on',said:{shops:'ag',near:'di'},toast:'Marked as disagreeing'},removed:{...P,away:'none-on',said:{shops:'ag'},toast:'Marked as just a similar topic'},
  locked:{away:'none-on',locked:true,said:{shops:'ag'}},error:{...P,away:'none-on',toast:'Could not save. Nothing changed.',bad:1},phone:{...P,away:'none-on',menu:'shops'},phdark:{...P,...OFF,theme:'dark'}};
@@ -396,10 +429,11 @@ const CAP={wideA:{full:['You picked Disagrees, and the card, the Graph and the m
   t2:['After you press Turn on, the line goes away and the foot of the list says Reading.'],
   t3:['Delu found a note that disagrees and lights up its card for a moment.']},
  picsS:{s0:['The last line offers to set up an AI.'],
-  s1:['Set up opens the same list of AIs as Settings.'],
-  s2:['You paste your key without leaving the note.'],
+  s1:['Set up opens the Delu AI page in Settings, with Back to note at the top.'],
   s3:['Before it sends anything, Delu shows what it will send and asks you once.'],
+  s2:['After your key and your yes, you press Back to note and the list is at work.'],
   s4:['With a local model, your notes stay on your computer.'],
+  s7:['This is the same page on a phone in the dark.'],
   s6:['Before version 0.3.0 the line does not mention local models.']},
  picsD:{d0:['Without an AI or similar notes, the list shows your links and one offer.'],
   d1:['After you press Turn on, the foot of the list counts the download.'],
