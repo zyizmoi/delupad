@@ -1232,8 +1232,9 @@ impl GraphModel {
                     }
                     _ => 0,
                 };
+                let answer = checks::answer_of(&resp.text, model.provider.is_local());
                 let applied = self.core.as_mut().map(|c| {
-                    checks::apply_reply(c, plan, &resp.text, &name, i64::try_from(now).unwrap_or(0))
+                    checks::apply_reply(c, plan, &answer, &name, i64::try_from(now).unwrap_or(0))
                 });
                 let proposed = match applied {
                     Some(Ok(o)) => {

@@ -6,6 +6,7 @@
 //! word, a reason of at most 140 characters) before it is logged as a proposal. Nothing here writes a
 //! note, and the reason is shown on the card and nowhere else.
 
+use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 
 use delu_ai::{CacheTtl, CompletionRequest, Message, ModelRef, Part, Role, SessionKey};
@@ -156,6 +157,16 @@ struct ReplyPair {
     reason: String,
     #[serde(default)]
     confidence: String,
+}
+
+/// The answer in a reply. A model on this computer may think inside it, drafts and braces
+/// included; a cloud model's reply is read as it came.
+pub(crate) fn answer_of(text: &str, local: bool) -> Cow<'_, str> {
+    if local {
+        Cow::Owned(delu_ai::strip_reply_thinking(text))
+    } else {
+        Cow::Borrowed(text)
+    }
 }
 
 /// Reads a reply: the pair number and what the model said about it. A reply that does not match the
@@ -735,6 +746,14 @@ mod tests {
 
     #[test]
     fn delu_replies_are_parsed_strictly() {
+        let thought = "<think>Maybe {\"pairs\":[] is wrong</think>\n{\"pairs\":[]}";
+        assert!(parse_reply(&answer_of(thought, true)).unwrap().is_empty());
+        assert_eq!(
+            answer_of(thought, false),
+            thought,
+            "cloud replies as they came"
+        );
+
         let ok = r#"{"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":"q","quote_b":"r","reason":"Why?","confidence":"high"}]}"#;
         assert_eq!(parse_reply(ok).unwrap()[0].1.relation, "supports");
         assert!(parse_reply(&format!("```json\n{ok}\n```")).is_ok());
