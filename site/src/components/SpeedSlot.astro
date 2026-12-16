@@ -21,8 +21,8 @@ import { logoPaths, logoViewBox } from "../logo-paths";
 const THOUGHTS: { page: string; lines: [string, string] }[] = [
   { page: "homes on old car parks", lines: ["homes on old", "car parks"] },
   { page: "close to a bus stop", lines: ["close to a", "bus stop"] },
-  { page: "no taller than the street", lines: ["no taller than", "the street"] },
-  { page: "a share for local families", lines: ["a share for", "local families"] },
+  { page: "rents people can afford", lines: ["rents people", "can afford"] },
+  { page: "a garden to share", lines: ["a garden to", "share"] },
 ];
 
 const TITLE = "A home for everyone";
@@ -34,14 +34,14 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 
 interface CloudSpec {
   cx: number; cy: number; w: number; h: number; fs: number; seed: number; n: number;
-  /** Desired bottom of the silhouette at the start (stroke excluded). */
-  bottom: number;
-  /** How far the page's arrival and the chain throw it up, and the end of its life (s). */
-  throwH: number;
   /** Trail: direction (degrees, 0 = right, 90 = down) and the circle radii. */
   ta: number; tr: number[];
 }
 interface Layout {
+  /** The fastest a thought may fly (units a second). */
+  vmax: number;
+  /** How long the page takes from its hit to rest (s). */
+  settle: number;
   id: string; vbW: number; vbH: number; pageFs: number; step: number; homeOff: number;
   finalTop: number; lowTop: number; hiddenTop: number; homeX: number; ymin: number;
   /** How far the page rises when a line lands. */
@@ -86,8 +86,9 @@ function cloudGeo(spec: CloudSpec) {
     }
     return out;
   };
-  const maxY0 = Math.max(...sampled(raw).map((p) => p[1]));
-  const dy = spec.bottom - maxY0;
+  // Its middle is where the spec puts it.
+  const ys = sampled(raw).map((p) => p[1]);
+  const dy = cy - (Math.min(...ys) + Math.max(...ys)) / 2;
   const pts = raw.map(([x, y]): [number, number] => [x, y + dy]);
   const all = sampled(pts);
   const left = Math.min(...all.map((p) => p[0])); const right = Math.max(...all.map((p) => p[0]));
@@ -134,8 +135,7 @@ function cloudMarkup(spec: CloudSpec, ti: number): string {
     return c;
   }).join("");
   const shards = geo.shards.map((s) => `<circle class="shard" cx="${s.cx}" cy="${s.cy}" r="${s.r}" />`).join("");
-  const pts = geo.pts.map(([x, y]) => `${r1(x)},${r1(y)}`).join(" ");
-  return `<g class="thought-cloud" data-thought="${ti}" data-fs="${fs}" data-cx="${r1(geo.cx)}" data-cy="${r1(geo.cy)}" data-hw="${r1((geo.right - geo.left) / 2)}" data-hh="${r1((geo.bottom - geo.top) / 2)}" data-top="${r1(geo.top)}" data-bottom="${r1(geo.bottom)}" data-throw="${spec.throwH}" data-pts="${pts}">`
+  return `<g class="thought-cloud" data-thought="${ti}" data-fs="${fs}" data-cx="${r1(geo.cx)}" data-cy="${r1(geo.cy)}" data-hw="${r1((geo.right - geo.left) / 2)}" data-hh="${r1((geo.bottom - geo.top) / 2)}">`
     + `<g class="cloud-pos"><path class="cloud-shape" d="${geo.d}" />`
     + `<g class="trail">${trail}</g><g class="shards">${shards}</g>${text}</g></g>`;
 }
@@ -164,9 +164,9 @@ function svgInner(L: Layout): string {
   const bullets = baselines.map((y) => `<circle class="bullet" cx="${r1(L.textX + L.pageFs * 0.22)}" cy="${r1(y - L.pageFs * 0.26)}" r="${r1(L.pageFs * 0.11)}" />`).join("");
   const homeLines = THOUGHTS.map((t, i) =>
     `<text class="home-line" x="${L.homeX}" y="${baselines[i]}" style="font-size:${L.pageFs}px">${t.page}</text>`).join("");
-  // The caret's no-script x comes from the last line's measured width in em (10.1007 em at
+  // The caret's no-script x comes from the last line's measured width in em (7.1549 em at
   // 48 px Newsreader): only a fallback, speed.ts places it exactly after fonts load.
-  const caretX = r1(L.homeX + 10.1007 * L.pageFs + 8);
+  const caretX = r1(L.homeX + 7.1549 * L.pageFs + 8);
   const caretY = baselines[3]!;
   const clouds = L.clouds.map((spec, ti) => cloudMarkup(spec, ti)).join("");
   const clipLight = `speed-light-${L.id}`;
@@ -186,39 +186,39 @@ function svgInner(L: Layout): string {
 // reaches 185 units above and 120 below), so the four thoughts start spread from near the top
 // edge downwards, and the page runs off the bottom of the section.
 const wide: Layout = {
-  id: "wide", vbW: 600, vbH: 520, pageFs: 36, step: 56, lift: 84, homeOff: 246, ymin: -170,
+  id: "wide", vmax: 560, settle: 0.55, vbW: 600, vbH: 520, pageFs: 36, step: 56, lift: 84, homeOff: 246, ymin: -170,
   finalTop: 24, lowTop: 24 + 4 * 84, hiddenTop: 790, textX: 22, homeX: 56,
   sheetX: -20, sheetRight: 600, sheetBottom: 900, padR: 18,
   barH: 56, barFs: 20, titleY: 133, titleFs: 46, tagY: 152,
   clouds: [
-    { cx: 440, cy: 425, w: 322, h: 160, fs: 38, seed: 11, n: 7, bottom: 515, throwH: 157, ta: 142, tr: [13, 8, 5] },
-    { cx: 130, cy: 290, w: 292, h: 156, fs: 38, seed: 23, n: 9, bottom: 376, throwH: 110, ta: 128, tr: [12, 8] },
-    { cx: 436, cy: 145, w: 322, h: 152, fs: 37, seed: 37, n: 10, bottom: 228, throwH: 92, ta: 140, tr: [11, 7] },
-    { cx: 122, cy: -8, w: 284, h: 148, fs: 37, seed: 29, n: 10, bottom: 72, throwH: 74, ta: 125, tr: [12, 8] },
+    { cx: 392, cy: 480, w: 270, h: 108, fs: 34, seed: 11, n: 9, ta: 142, tr: [12, 8, 5] },
+    { cx: 293, cy: 308, w: 262, h: 108, fs: 34, seed: 23, n: 9, ta: 150, tr: [11, 7] },
+    { cx: 392, cy: 136, w: 266, h: 108, fs: 34, seed: 37, n: 10, ta: 36, tr: [11, 7] },
+    { cx: 293, cy: -36, w: 262, h: 108, fs: 34, seed: 29, n: 10, ta: 150, tr: [11, 7] },
   ],
 };
 // One column: the drawing sits below the text (nothing may rise above y = 0, ymin). The four
 // thoughts are staggered in two columns, none touching another, their text clear of the right
 // gutter the words dive down; the page arrives under them and ends inside the drawing.
 const phone: Layout = {
-  id: "phone", vbW: 520, vbH: 550, pageFs: 32, step: 50, lift: 52, homeOff: 244, ymin: 4,
+  id: "phone", vmax: 360, settle: 0.42, vbW: 520, vbH: 550, pageFs: 32, step: 50, lift: 52, homeOff: 244, ymin: 4,
   finalTop: 112, lowTop: 112 + 4 * 52, hiddenTop: 720, textX: 30, homeX: 62,
   sheetX: 0, sheetRight: 520, sheetBottom: 112 + 434, padR: 22,
   barH: 62, barFs: 25, titleY: 130, titleFs: 40, tagY: 148,
   clouds: [
-    { cx: 336, cy: 280, w: 214, h: 94, fs: 25, seed: 5, n: 8, bottom: 338, throwH: 34, ta: 0, tr: [8, 5] },
-    { cx: 108, cy: 210, w: 214, h: 94, fs: 25, seed: 13, n: 9, bottom: 268, throwH: 22, ta: 180, tr: [8, 5] },
-    { cx: 336, cy: 140, w: 214, h: 94, fs: 25, seed: 29, n: 10, bottom: 198, throwH: 16, ta: 0, tr: [8, 5] },
-    { cx: 108, cy: 70, w: 214, h: 94, fs: 25, seed: 29, n: 10, bottom: 128, throwH: 10, ta: 180, tr: [8, 5] },
+    { cx: 325, cy: 345, w: 190, h: 76, fs: 25, seed: 5, n: 9, ta: 40, tr: [8, 5] },
+    { cx: 199, cy: 257, w: 190, h: 76, fs: 25, seed: 13, n: 9, ta: 140, tr: [8, 5] },
+    { cx: 325, cy: 169, w: 190, h: 76, fs: 25, seed: 29, n: 10, ta: 40, tr: [8, 5] },
+    { cx: 199, cy: 81, w: 190, h: 76, fs: 25, seed: 29, n: 10, ta: 140, tr: [8, 5] },
   ],
 };
 ---
 
 <div class="speed-slot" data-speed-slot role="img" aria-label={ALT}>
   <svg class="cloud-svg cloud-svg--wide" viewBox={`0 0 ${wide.vbW} ${wide.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
-    data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-hidden={wide.hiddenTop} data-step={wide.step} data-lift={wide.lift} data-home-off={wide.homeOff} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-sheet-right={wide.sheetRight} data-ymin={wide.ymin} data-vbw={wide.vbW}
+    data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-hidden={wide.hiddenTop} data-step={wide.step} data-lift={wide.lift} data-home-off={wide.homeOff} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-sheet-right={wide.sheetRight} data-ymin={wide.ymin} data-vmax={wide.vmax} data-settle={wide.settle} data-vbw={wide.vbW}
     set:html={svgInner(wide)}></svg>
   <svg class="cloud-svg cloud-svg--phone" viewBox={`0 0 ${phone.vbW} ${phone.vbH}`} preserveAspectRatio="xMidYMid meet" focusable="false" aria-hidden="true"
-    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-hidden={phone.hiddenTop} data-step={phone.step} data-lift={phone.lift} data-home-off={phone.homeOff} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-sheet-right={phone.sheetRight} data-ymin={phone.ymin} data-vbw={phone.vbW}
+    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-hidden={phone.hiddenTop} data-step={phone.step} data-lift={phone.lift} data-home-off={phone.homeOff} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-sheet-right={phone.sheetRight} data-ymin={phone.ymin} data-vmax={phone.vmax} data-settle={phone.settle} data-vbw={phone.vbW}
     set:html={svgInner(phone)}></svg>
 </div>
