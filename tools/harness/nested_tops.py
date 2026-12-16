@@ -1,6 +1,6 @@
 """Two top-level folders, one inside the other (the retired design notes 2.6).
 
-Build with --release --features devtools, then run this file. Outer holds Inner, and
+Build with --features devtools, then run this file. Outer holds Inner, and
 both are top-level folders (`DELU_FOLDERS`); Inner's pages show under Outer's
 folder Inner and under Inner's own heading. Each case changes them through one side
 and checks, after the 2 s poll, that the other side shows the same rows, once each:
@@ -35,6 +35,8 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+from app_launch import app_env, resolve_binary
 work = Path(tempfile.mkdtemp(prefix="delu-nested-tops-"))
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 PROBE = "hoverrow __rows__"
@@ -54,10 +56,11 @@ def run(name, script, note=("Note.xml", "<title>Note</title>\n<p>anchor</p>\n"))
     folders.write_text(json.dumps({"v": 1, "folders": [{"key": "k-outer", "path": str(lib / "Outer"), "added": 1}, {"key": "k-inner", "path": str(lib / "Outer/Inner"), "added": 2}]}))
     (out / "home").mkdir()
     (out / "s.txt").write_text("resize 1300 850\nwait 300\nmove 700 500\nwait 1200\n" + script + "\n" + PROBE + "\n")
-    binary = os.environ.get("FDL_BIN") or str(here.parent.parent / "target" / "release" / "delu-pad")
+    binary = resolve_binary()
     env = {"HOME": str(out / "home"), "DELU_HOME": str(lib / "Outer"), "DELU_FOLDERS": str(folders), "FDL_SCRIPT": str(out / "s.txt"), "FDL_SHOTS": str(out),
            "PATH": "/usr/bin:/bin", "FDL_NOBLINK": "1", "FDL_ANIMATE": "1"}
     if "TMPDIR" in os.environ: env["TMPDIR"] = os.environ["TMPDIR"]
+    env = app_env(env)
     code = subprocess.run(binary, env=env, cwd=out, stdout=open(out / "log", "w"), stderr=subprocess.STDOUT, timeout=180).returncode
     log = (out / "log").read_text(errors="replace")
     seen = re.search(r'titled "__rows__"; shown: (\[.*\])', log)

@@ -106,7 +106,7 @@ if [ "${OPEN:-0}" = 1 ]; then
   if [ -n "$(bundle_pids)" ]; then echo "$exe is still running; not opening" >&2; exit 1; fi
   if [ -n "${DELU_HOME:-}" ] && [ "${DELU_OWNER_REAL_LIBRARY:-0}" != 1 ]; then
     # A scratch library: start the bundle's executable on it directly (open would drop DELU_HOME).
-    env DELU_HOME="$DELU_HOME" "$exe" >"$out/delu-pad.log" 2>&1 &
+    env DELU_HOME="$DELU_HOME" DELU_IN_MEMORY_SECRETS=1 "$exe" >"$out/delu-pad.log" 2>&1 &
     echo "running pid $! on $DELU_HOME (output in $out/delu-pad.log)"
   else
     open "$bundle"

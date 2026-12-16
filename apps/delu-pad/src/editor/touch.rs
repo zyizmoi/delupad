@@ -99,6 +99,12 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        // Only a selection that predates this press may lift: one made by
+        // the editor's own long-press handler from this same press is a
+        // word selection in progress, not a lift (round-3 phone bug).
+        if self.press_had_selection == Some(false) {
+            return false;
+        }
         let Some(pos) = self.touch_selection_pos(p) else {
             return false;
         };

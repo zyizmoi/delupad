@@ -922,7 +922,15 @@ impl Store {
             if !changed {
                 continue;
             }
-            let out = to.serialize_doc(&k, &doc, to.is_markdown(&k).then_some(text.as_str()));
+            let (out, refusal) =
+                to.serialize_doc_checked(&k, &doc, to.is_markdown(&k).then_some(text.as_str()));
+            if let Some(why) = &refusal {
+                self.warnings.push(format!(
+                    "Could not update the links in a note ({}): {why}",
+                    self.index[&k].rel
+                ));
+                continue;
+            }
             // The page as it was stays a version; its history goes along below (#488).
             if out != text {
                 self.keep_version(&k, &text, true, false);
@@ -1075,7 +1083,15 @@ impl Store {
             if !changed {
                 continue;
             }
-            let out = self.serialize_doc(&k, &doc, self.is_markdown(&k).then_some(text.as_str()));
+            let (out, refusal) =
+                self.serialize_doc_checked(&k, &doc, self.is_markdown(&k).then_some(text.as_str()));
+            if let Some(why) = &refusal {
+                self.warnings.push(format!(
+                    "Could not update the links in a note ({}): {why}",
+                    self.index[&k].rel
+                ));
+                continue;
+            }
             if out == text {
                 continue;
             }

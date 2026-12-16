@@ -835,7 +835,7 @@ impl SharedStore {
     pub fn forget_loaded(&self, id: &str) {
         self.on(id, |s| s.forget_loaded(id));
     }
-    pub fn recover_later(&self, doc: &Document) -> Result<()> {
+    pub fn recover_later(&self, doc: &Document) -> Result<PathBuf> {
         self.put(None, |s, _| s.recover_later(doc))
     }
     /// `recover_later` in `id`'s own top-level folder's store, so the recovery
@@ -845,8 +845,8 @@ impl SharedStore {
         dead_code,
         reason = "A05-06's caller in check_folders is B23's side, landing separately"
     )]
-    pub fn recover_later_for(&self, id: &str, doc: &Document) -> Result<()> {
-        self.on_res(id, |s| s.recover_later(doc))
+    pub fn recover_later_for(&self, id: &str, doc: &Document) -> Result<PathBuf> {
+        self.on_res(id, |s| s.recover_later_for(id, doc))
             .or_else(|_| self.recover_later(doc))
     }
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {

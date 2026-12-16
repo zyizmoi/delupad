@@ -38,7 +38,6 @@ mod transport;
 mod usage;
 mod wire;
 
-#[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
 
 use delu_ai::{CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture};
@@ -47,7 +46,10 @@ use rig::operation::Completion;
 use rig_core as rig;
 
 pub use auth::Auth;
-pub use endpoint::{EndpointError, EndpointTrust, check_endpoint};
+pub use endpoint::{
+    EndpointError, EndpointTrust, check_endpoint, check_loopback_endpoint, check_provider_endpoint,
+    is_loopback_candidate, loopback_literal, loopback_resolution,
+};
 pub use factory::{
     BearerSource, BoxedClient, DEV_PROVIDER_IDS, SharedBearer, SharedSecrets, client_for,
     client_for_dev_proxy, client_with_bearer, config_for_id, credential_id,
@@ -55,26 +57,174 @@ pub use factory::{
 pub use fetch_http::FetchHttp;
 #[cfg(not(target_family = "wasm"))]
 pub use http_port::NativeHttp;
-pub use models::{KeyCheckError, check_key, list_models, list_opencode_go_models};
+pub use models::{
+    DiscoveredLocalServer, KeyCheckError, LMSTUDIO_ROOT, LocalModelInfo, LocalServerKind,
+    OLLAMA_ROOT, check_key, discover_local_server, list_local_models, list_models,
+    list_opencode_go_models, probe_local_server,
+};
 
-/// Per-call timeout. (Not on wasm: tokio has no timer in the browser; the page's `fetch` and the
-/// user's cancel button are the limits there.)
+/// Per-call timeout for a cloud provider. (Not applied on wasm: tokio has no timer in the
+/// browser; the page's `fetch` and the user's cancel button are the limits there.)
 #[cfg(not(target_family = "wasm"))]
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The largest context Ollama is asked for in one request (BRIEF §3.2). A prompt whose
+/// estimate exceeds it is shrunk or not sent by the reader (see delu-reader `prepare`);
+/// the settings page reads this as the local cap for Ollama.
+pub const OLLAMA_MAX_NUM_CTX: u32 = 16_384;
+
+/// Timeout for a call to a server on this computer: loading a model there can take far
+/// longer than a cloud answer, so a local call gets five minutes to finish (and, when
+/// streaming, five minutes before the first chunk). Later chunks keep the cloud budget:
+/// a reply that has started and then stalls is cut off like any other.
+#[cfg(not(target_family = "wasm"))]
+const LOCAL_TIMEOUT: Duration = Duration::from_secs(300);
 
 /// An [`LlmClient`] that talks to the providers through rig-core with a fixed [`Auth`].
 ///
 /// Most callers want [`client_for`], which reads the credential from the secret store.
-#[derive(Debug, Default)]
+/// The two timeouts are fields (not constants) so tests can run a slow local server
+/// against a short budget; on wasm they are never consulted.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
+#[derive(Debug)]
 pub struct RigClient {
     auth: Auth,
+    timeout: Duration,
+    local_timeout: Duration,
+    /// Endpoints (provider + base) that refused a structured-output schema
+    /// this session: their calls go without it from the first try.
+    no_schema: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    /// Endpoints that refused the local reasoning-off field this session:
+    /// their calls go without it from the first try.
+    no_reasoning: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+}
+
+impl Default for RigClient {
+    fn default() -> Self {
+        Self::new(Auth::default())
+    }
+}
+
+/// Whether an error reads as the server refusing the structured-output
+/// schema itself: a refusal naming the schema field. A bare 400 (context
+/// length, a bad parameter) is a refusal of the request as a whole and
+/// never qualifies.
+fn schema_refused(e: &LlmError) -> bool {
+    match e {
+        LlmError::SchemaRefused => true,
+        LlmError::Unsupported(m) => {
+            let m = m.to_lowercase();
+            m.contains("response_format") || m.contains("json_schema")
+        }
+        _ => false,
+    }
+}
+
+/// Whether a failed call may be asked once more without the local
+/// reasoning-off field: the refusal named that field, the provider is a
+/// local /v1 server (not Ollama native, whose `think: false` the daemon
+/// always accepts), and the field was actually sent.
+/// Whether the local reasoning-off field applies to this request at all
+/// (the /v1 local dialects; Ollama native takes `think: false` instead).
+fn reasoning_retry_applies(req: &CompletionRequest) -> bool {
+    req.model.provider.is_local() && !matches!(req.model.provider, delu_ai::ProviderKind::Ollama)
+}
+
+fn reasoning_retry(req: &CompletionRequest, e: &LlmError) -> bool {
+    !req.no_reasoning_effort
+        && matches!(e, LlmError::ReasoningRefused)
+        && req.model.provider.is_local()
+        && !matches!(req.model.provider, delu_ai::ProviderKind::Ollama)
+}
+
+/// Whether a failed call may be asked once more without the schema: the
+/// request actually sent carried one, the provider is a local server
+/// (Ollama, LM Studio, a typed loopback address) and the refusal named
+/// the schema field. A cloud request is never sent a second time for
+/// this, and a bare request is never resent identically.
+fn schema_retry(req: &CompletionRequest, sent_with_schema: bool, e: &LlmError) -> bool {
+    sent_with_schema && req.model.provider.is_local() && schema_refused(e)
 }
 
 impl RigClient {
     /// A client that signs every request with `auth`.
     #[must_use]
     pub fn new(auth: Auth) -> Self {
-        Self { auth }
+        #[cfg(not(target_family = "wasm"))]
+        let (timeout, local_timeout) = (TIMEOUT, LOCAL_TIMEOUT);
+        #[cfg(target_family = "wasm")]
+        let (timeout, local_timeout) = (Duration::ZERO, Duration::ZERO);
+        Self {
+            auth,
+            timeout,
+            local_timeout,
+            no_schema: std::sync::Arc::default(),
+            no_reasoning: std::sync::Arc::default(),
+        }
+    }
+
+    /// Shares the schema-refusal memory (one `Configured` client = one
+    /// session): an address that refused the schema once is not offered it
+    /// again.
+    #[must_use]
+    pub fn with_schema_memory(
+        mut self,
+        memory: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    ) -> Self {
+        self.no_schema = memory;
+        self
+    }
+
+    /// Shares the reasoning-refusal memory (see [`Self::with_schema_memory`]).
+    #[must_use]
+    pub fn with_reasoning_memory(
+        mut self,
+        memory: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
+    ) -> Self {
+        self.no_reasoning = memory;
+        self
+    }
+
+    fn schema_key(&self, req: &CompletionRequest) -> String {
+        format!(
+            "{:?}|{}",
+            req.model.provider,
+            self.auth.base_url.as_deref().unwrap_or("")
+        )
+    }
+
+    fn schema_remembered(&self, req: &CompletionRequest) -> bool {
+        self.no_schema
+            .lock()
+            .is_ok_and(|s| s.contains(&self.schema_key(req)))
+    }
+
+    fn remember_no_schema(&self, req: &CompletionRequest) {
+        if let Ok(mut s) = self.no_schema.lock() {
+            s.insert(self.schema_key(req));
+        }
+    }
+
+    fn reasoning_remembered(&self, req: &CompletionRequest) -> bool {
+        self.no_reasoning
+            .lock()
+            .is_ok_and(|s| s.contains(&self.schema_key(req)))
+    }
+
+    fn remember_no_reasoning(&self, req: &CompletionRequest) {
+        if let Ok(mut s) = self.no_reasoning.lock() {
+            s.insert(self.schema_key(req));
+        }
+    }
+
+    /// The timeout for one call to `provider` (with this client's endpoint override).
+    #[cfg(not(target_family = "wasm"))]
+    fn call_timeout(&self, req: &CompletionRequest) -> Duration {
+        if plan::call_is_loopback(&req.model.provider, self.auth.base_url.as_deref()) {
+            self.local_timeout
+        } else {
+            self.timeout
+        }
     }
 }
 
@@ -85,9 +235,53 @@ impl LlmClient for RigClient {
     ) -> LlmFuture<'_, Result<CompletionResponse, LlmError>> {
         Box::pin(async move {
             let first = req.clone();
+            // This local endpoint refused a schema before: do not offer it again.
+            let req = if first.json_schema.is_some()
+                && first.model.provider.is_local()
+                && self.schema_remembered(&first)
+            {
+                let mut bare = first.clone();
+                bare.json_schema = None;
+                bare
+            } else {
+                first.clone()
+            };
+            let req = if !req.no_reasoning_effort
+                && reasoning_retry_applies(&req)
+                && self.reasoning_remembered(&req)
+            {
+                let mut bare = req.clone();
+                bare.no_reasoning_effort = true;
+                bare
+            } else {
+                req
+            };
+            let sent_with_schema = req.json_schema.is_some();
             match self.send(&req).await {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable, truncated_usage)) => {
+                    // A local server refused the structured-output schema
+                    // itself: ask once more without it and remember for this
+                    // address, so the next call goes straight. Cloud kinds
+                    // and generic 400s never take this path.
+                    if reasoning_retry(&req, &e) {
+                        self.remember_no_reasoning(&first);
+                        let mut bare = first.clone();
+                        bare.no_reasoning_effort = true;
+                        return match self.send(&bare).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _)) => Err(e),
+                        };
+                    }
+                    if schema_retry(&first, sent_with_schema, &e) {
+                        self.remember_no_schema(&first);
+                        let mut bare = first.clone();
+                        bare.json_schema = None;
+                        return match self.send(&bare).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _)) => Err(e),
+                        };
+                    }
                     // The provider refused the model itself (the free promo id withdrawn):
                     // retry this one call on the shipped model. The reply names the fallback
                     // (`CompletionResponse::model`), so the card meta line, the spend ledger
@@ -134,9 +328,21 @@ impl LlmClient for RigClient {
 
     fn complete_stream<'a>(
         &'a self,
-        req: CompletionRequest,
+        mut req: CompletionRequest,
         sink: &'a mut delu_ai::StreamSink<'a>,
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
+        if req.json_schema.is_some()
+            && req.model.provider.is_local()
+            && self.schema_remembered(&req)
+        {
+            req.json_schema = None;
+        }
+        if !req.no_reasoning_effort
+            && reasoning_retry_applies(&req)
+            && self.reasoning_remembered(&req)
+        {
+            req.no_reasoning_effort = true;
+        }
         self.stream(&req, sink)
     }
 }
@@ -160,7 +366,7 @@ impl RigClient {
             }
         };
         #[cfg(not(target_family = "wasm"))]
-        let reply = match tokio::time::timeout(TIMEOUT, fut).await {
+        let reply = match tokio::time::timeout(self.call_timeout(req), fut).await {
             Err(_) => {
                 return Err((LlmError::Network("request timed out".into()), false, None));
             }
@@ -205,6 +411,30 @@ impl RigClient {
             match self.attempt_stream(&req, sink).await {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable, emitted, text_emitted, truncated_usage)) => {
+                    if emitted == 0 && text_emitted == 0 && reasoning_retry(&req, &e) {
+                        self.remember_no_reasoning(&req);
+                        let mut bare = req.clone();
+                        bare.no_reasoning_effort = true;
+                        return match self.attempt_stream(&bare, sink).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _, _, _)) => Err(e),
+                        };
+                    }
+                    // A local server refused the schema before anything was
+                    // emitted: ask once more without it (nothing to replay)
+                    // and remember for this address, as in `complete`.
+                    if emitted == 0
+                        && text_emitted == 0
+                        && schema_retry(&req, req.json_schema.is_some(), &e)
+                    {
+                        self.remember_no_schema(&req);
+                        let mut bare = req.clone();
+                        bare.json_schema = None;
+                        return match self.attempt_stream(&bare, sink).await {
+                            Ok(reply) => Ok(reply),
+                            Err((e, _, _, _, _)) => Err(e),
+                        };
+                    }
                     if unavailable
                         && emitted == 0
                         && let Some(fallback) = fallback_request(&req)
@@ -273,8 +503,10 @@ impl RigClient {
             let text_seen = std::sync::Arc::new(AtomicUsize::new(0));
             let text_counter = std::sync::Arc::clone(&text_seen);
             let (tx, mut rx) = futures::channel::mpsc::unbounded::<delu_ai::StreamEvent>();
+            let local_call = plan::call_is_loopback(&provider, self.auth.base_url.as_deref());
+            let timeouts = (self.timeout, self.local_timeout);
             let task = offload(async move {
-                drive(built, provider, model, move |e| {
+                drive(built, provider, model, timeouts, local_call, move |e| {
                     counter.fetch_add(1, Ordering::SeqCst);
                     if let delu_ai::StreamEvent::Text(t) = &e {
                         text_counter.fetch_add(t.len(), Ordering::SeqCst);
@@ -301,13 +533,21 @@ impl RigClient {
         {
             let emitted = std::cell::Cell::new(0usize);
             let text_chars = std::cell::Cell::new(0usize);
-            let result = drive(built, provider, model, |e| {
-                emitted.set(emitted.get() + 1);
-                if let delu_ai::StreamEvent::Text(t) = &e {
-                    text_chars.set(text_chars.get() + t.len());
-                }
-                sink(e);
-            })
+            let local_call = plan::call_is_loopback(&provider, self.auth.base_url.as_deref());
+            let result = drive(
+                built,
+                provider,
+                model,
+                (self.timeout, self.local_timeout),
+                local_call,
+                |e| {
+                    emitted.set(emitted.get() + 1);
+                    if let delu_ai::StreamEvent::Text(t) = &e {
+                        text_chars.set(text_chars.get() + t.len());
+                    }
+                    sink(e);
+                },
+            )
             .await;
             match result {
                 Ok(reply) => Ok(reply),
@@ -369,16 +609,22 @@ fn fallback_request(req: &CompletionRequest) -> Option<CompletionRequest> {
 }
 
 /// Reads one streamed reply, calling `emit` for each fragment. On native a stalled stream (no
-/// event for [`TIMEOUT`]) is an error; reasoning arrives as events too, so a long think is not a stall.
+/// event for the chunk budget) is an error; reasoning arrives as events too, so a long think
+/// is not a stall. A loopback call gets the long budget until its first event: loading a
+/// local model happens before the first chunk, not between chunks.
 async fn drive(
     built: plan::Built,
     provider: delu_ai::ProviderKind,
     model: String,
+    timeouts: (Duration, Duration),
+    local_call: bool,
     mut emit: impl FnMut(delu_ai::StreamEvent),
 ) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
     use futures::StreamExt;
     use rig_core::streaming::{Item, StreamEvent as Rig};
 
+    #[cfg(target_family = "wasm")]
+    let _ = (timeouts, local_call);
     let mut stream = built.model.stream(built.request).map_err(|e| {
         (
             errors::map_model(&e, &provider, &model),
@@ -386,17 +632,27 @@ async fn drive(
             None,
         )
     })?;
+    #[cfg(not(target_family = "wasm"))]
+    let mut first = true;
     loop {
         #[cfg(not(target_family = "wasm"))]
-        let next = tokio::time::timeout(TIMEOUT, stream.next())
-            .await
-            .map_err(|_| {
-                (
-                    LlmError::Network("the reply stopped arriving".into()),
-                    false,
-                    None,
-                )
-            })?;
+        let next = {
+            let budget = if first && local_call {
+                timeouts.1
+            } else {
+                timeouts.0
+            };
+            first = false;
+            tokio::time::timeout(budget, stream.next())
+                .await
+                .map_err(|_| {
+                    (
+                        LlmError::Network("the reply stopped arriving".into()),
+                        false,
+                        None,
+                    )
+                })?
+        };
         #[cfg(target_family = "wasm")]
         let next = stream.next().await;
         match next {
@@ -488,6 +744,7 @@ mod tests {
     use futures::FutureExt;
 
     use super::{CompletionRequest, fallback_request, offload, raised_request};
+    use delu_ai::LlmClient as _;
 
     /// Failure guard only: the test never waits this long when it passes.
     const GUARD: Duration = Duration::from_secs(60);
@@ -624,6 +881,364 @@ mod tests {
                 delu_ai::GO_BUILTIN_KEY_MODEL
             ))
             .is_none()
+        );
+    }
+
+    /// A fake OpenAI-compatible streaming server on loopback: answers after `delay`,
+    /// then streams two chunks and finishes. Returns its base URL.
+    async fn delayed_stream_server(delay: Duration) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        tokio::spawn(async move {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 8192];
+            let mut seen = Vec::new();
+            loop {
+                match sock.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => {
+                        seen.extend_from_slice(&buf[..n]);
+                        if seen.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(delay).await;
+            let chunk = |content: &str, finish: &str, usage: &str| {
+                format!(
+                    "data: {{\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"test-model\",\"choices\":[{{\"index\":0,\"delta\":{{\"content\":\"{content}\"}},\"finish_reason\":{finish}}}]{usage}}}\n\n"
+                )
+            };
+            let body = format!(
+                "{}{}{}data: [DONE]\n\n",
+                chunk("Hel", "null", ""),
+                chunk("lo", "null", ""),
+                chunk(
+                    "",
+                    "\"stop\"",
+                    ",\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}"
+                ),
+            );
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = sock.write_all(head.as_bytes()).await;
+            let _ = sock.write_all(body.as_bytes()).await;
+            let _ = sock.flush().await;
+        });
+        format!("http://127.0.0.1:{port}/v1")
+    }
+
+    fn local_client(base: String, timeout: Duration, local_timeout: Duration) -> super::RigClient {
+        let auth = super::Auth {
+            base_url: Some(base),
+            ..super::Auth::default()
+        };
+        super::RigClient {
+            auth,
+            timeout,
+            local_timeout,
+            no_schema: std::sync::Arc::default(),
+            no_reasoning: std::sync::Arc::default(),
+        }
+    }
+
+    fn local_req() -> CompletionRequest {
+        use delu_ai::{Message, ModelRef, ProviderKind, Role};
+        CompletionRequest::new(
+            ModelRef {
+                provider: ProviderKind::LmStudio,
+                model: "test-model".into(),
+            },
+            "rules",
+            vec![Message::text(Role::User, "hi")],
+        )
+    }
+
+    /// The schema-less retry is local-only, schema-named only, and only
+    /// when the schema was actually sent: every cloud kind with a 400 (or
+    /// even a schema-named refusal) is never sent a second time for this.
+    #[test]
+    fn schema_retry_never_fires_for_cloud_or_generic_refusals() {
+        use delu_ai::{LlmError, ProviderKind};
+        let cloud = [
+            ProviderKind::Anthropic,
+            ProviderKind::OpenAi,
+            ProviderKind::OpenAiChatGpt,
+            ProviderKind::Google,
+            ProviderKind::OpenRouter,
+            ProviderKind::OpenCode,
+            ProviderKind::OpenCodeGo,
+            ProviderKind::VercelAiGateway,
+            ProviderKind::OpenAiCompatible {
+                base_url: "https://api.example.com/v1".into(),
+            },
+        ];
+        let refused = [
+            LlmError::SchemaRefused,
+            LlmError::ProviderRefused { status: 400 },
+            LlmError::Unsupported("response_format unsupported".into()),
+        ];
+        for kind in &cloud {
+            let mut req = local_req();
+            req.model.provider = kind.clone();
+            for e in &refused {
+                assert!(!super::schema_retry(&req, true, e), "{kind:?} with {e:?}");
+            }
+        }
+        let local = [
+            ProviderKind::Ollama,
+            ProviderKind::LmStudio,
+            ProviderKind::OpenAiCompatible {
+                base_url: "http://127.0.0.1:1234/v1".into(),
+            },
+        ];
+        for kind in local {
+            let mut req = local_req();
+            req.model.provider = kind.clone();
+            assert!(
+                super::schema_retry(&req, true, &LlmError::SchemaRefused),
+                "{kind:?}"
+            );
+            assert!(
+                !super::schema_retry(&req, true, &LlmError::ProviderRefused { status: 400 }),
+                "a bare 400 is not a schema refusal: {kind:?}"
+            );
+            assert!(
+                !super::schema_retry(&req, false, &LlmError::SchemaRefused),
+                "never resend a bare request identically: {kind:?}"
+            );
+        }
+    }
+
+    /// A typed loopback server that refuses `response_format` on the
+    /// streaming path: the streamed call retries once without it while
+    /// nothing was emitted, remembers the address, and the next streamed
+    /// call goes straight without it.
+    #[tokio::test]
+    async fn a_streamed_schema_refusal_retries_once_without_and_remembers() {
+        use delu_ai::{LlmClient, Message, ModelRef, ProviderKind, Role};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}/v1");
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                seen.lock().expect("bodies").push(request.clone());
+                if request.contains("response_format") {
+                    let payload = r#"{"error":{"message":"response_format is not supported"}}"#;
+                    let head = format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(payload.as_bytes()).await;
+                } else {
+                    let body = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{}\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\ndata: [DONE]\n\n";
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(body.as_bytes()).await;
+                }
+                let _ = sock.flush().await;
+            }
+        });
+        let client = local_client(
+            root.clone(),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        );
+        let shaped = |client: &super::RigClient| {
+            let mut req = CompletionRequest::new(
+                ModelRef {
+                    provider: ProviderKind::OpenAiCompatible {
+                        base_url: root.clone(),
+                    },
+                    model: "test-model".into(),
+                },
+                "rules",
+                vec![Message::text(Role::User, "hi")],
+            );
+            req.json_schema = Some(serde_json::json!({"type": "object"}));
+            let _ = client;
+            req
+        };
+        let mut sink = |_: delu_ai::StreamEvent| {};
+        let first = client.complete_stream(shaped(&client), &mut sink).await;
+        let _ = first.expect("streamed retry answers");
+        let second = client.complete_stream(shaped(&client), &mut sink).await;
+        let _ = second.expect("remembered streamed call answers");
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 3, "refusal, retry, remembered: {bodies:?}");
+        assert!(bodies[0].contains("response_format"), "first offered it");
+        assert!(!bodies[1].contains("response_format"), "retry without it");
+        assert!(!bodies[2].contains("response_format"), "remembered");
+    }
+
+    /// The streamed twin of the reasoning-refusal retry: a loopback server
+    /// that refuses `reasoning_effort` on the streaming path is asked once
+    /// more without it while nothing was emitted, then remembered.
+    #[tokio::test]
+    async fn a_streamed_reasoning_refusal_retries_once_without_and_remembers() {
+        use delu_ai::{LlmClient, Message, ModelRef, ProviderKind, Role};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let root = format!("http://{addr}/v1");
+        let bodies = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = bodies.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut sock, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut buf: Vec<u8> = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let header_end = loop {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => {
+                            buf.extend_from_slice(&chunk[..n]);
+                            if let Some(p) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                                break p + 4;
+                            }
+                        }
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..header_end]).to_lowercase();
+                let len: usize = head
+                    .lines()
+                    .find_map(|l| l.strip_prefix("content-length:"))
+                    .and_then(|v| v.trim().parse().ok())
+                    .unwrap_or(0);
+                while buf.len() < header_end + len {
+                    match sock.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                seen.lock().expect("bodies").push(request.clone());
+                if request.contains("reasoning_effort") {
+                    let payload = r#"{"error":{"message":"reasoning_effort is not supported"}}"#;
+                    let head = format!(
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        payload.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(payload.as_bytes()).await;
+                } else {
+                    let body = "data: {\"id\":\"x\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"{}\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":1,\"total_tokens\":4}}\n\ndata: [DONE]\n\n";
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = sock.write_all(head.as_bytes()).await;
+                    let _ = sock.write_all(body.as_bytes()).await;
+                }
+                let _ = sock.flush().await;
+            }
+        });
+        let client = local_client(
+            root.clone(),
+            Duration::from_secs(10),
+            Duration::from_secs(10),
+        );
+        let req = || {
+            CompletionRequest::new(
+                ModelRef {
+                    provider: ProviderKind::LmStudio,
+                    model: "test-model".into(),
+                },
+                "rules",
+                vec![Message::text(Role::User, "hi")],
+            )
+        };
+        let mut sink = |_: delu_ai::StreamEvent| {};
+        let first = client.complete_stream(req(), &mut sink).await;
+        let _ = first.expect("streamed reasoning retry answers");
+        let second = client.complete_stream(req(), &mut sink).await;
+        let _ = second.expect("remembered streamed call answers");
+        server.abort();
+        let bodies = bodies.lock().expect("bodies");
+        assert_eq!(bodies.len(), 3, "refusal, retry, remembered: {bodies:?}");
+        assert!(bodies[0].contains("reasoning_effort"), "first offered it");
+        assert!(!bodies[1].contains("reasoning_effort"), "retry without it");
+        assert!(!bodies[2].contains("reasoning_effort"), "remembered");
+    }
+
+    #[tokio::test]
+    async fn a_slow_first_local_answer_gets_the_long_budget() {
+        let base = delayed_stream_server(Duration::from_millis(600)).await;
+        // Chunk budget 100 ms would cut this reply off; the local budget must not.
+        let client = local_client(base, Duration::from_millis(100), Duration::from_secs(10));
+        let mut texts: Vec<String> = Vec::new();
+        let mut sink = |e: delu_ai::StreamEvent| {
+            if let delu_ai::StreamEvent::Text(t) = e {
+                texts.push(t);
+            }
+        };
+        let reply = client
+            .complete_stream(local_req(), &mut sink)
+            .await
+            .expect("slow first local chunk still arrives inside the local budget");
+        assert_eq!(reply.text, "Hello");
+        assert_eq!(texts.concat(), "Hello");
+    }
+
+    #[tokio::test]
+    async fn a_local_call_past_its_budget_times_out() {
+        let base = delayed_stream_server(Duration::from_millis(600)).await;
+        let client = local_client(base, Duration::from_secs(10), Duration::from_millis(100));
+        let reply = client.complete(local_req()).await;
+        assert!(
+            matches!(reply, Err(delu_ai::LlmError::Network(_))),
+            "got {reply:?}"
         );
     }
 }

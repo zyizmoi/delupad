@@ -33,6 +33,14 @@ pub type SharedLlm<L> = std::rc::Rc<L>;
 /// Output budget for one critique.
 const MAX_TOKENS: u32 = 1024;
 
+/// A local model pays time, not money, per token: 1024 cut a four-card
+/// reply in the middle of its last item (922 tokens for three short cards
+/// in one capture), so local runs get 2048; the schema bounds the item
+/// count and lengths, and a cut reply keeps the items that arrived whole.
+fn output_tokens(local: bool, thinking: delu_ai::Thinking) -> u32 {
+    (if local { 2048 } else { MAX_TOKENS }) + delu_ai::thinking_headroom(thinking)
+}
+
 /// Where reading has reached in the synced note text: the block holding the
 /// frontier and a char offset in its text. Display only; never read state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +68,98 @@ struct NoteState {
     /// A pending read restored from the sidecar still waits to be sent:
     /// restored reads start one at a time, 90 s apart, across notes.
     restored_pending: bool,
+    /// Blocks (by id + text hash) whose local reply already came back
+    /// unreadable once: they earn one automatic retry, then settle (see
+    /// `finish`). An edit changes the hash, so edited text retries afresh.
+    weak_retried: std::collections::BTreeSet<(delu_ai::BlockId, u64)>,
+}
+
+/// Char ranges of each annotation's quote in the whole note, `None` if it cannot be placed.
+/// The named paragraph is tried first; failing that, the whole note: a
+/// unique match anywhere lands the card (the text may have moved, or the
+/// model's paragraph may not be the quote's), an ambiguous one drops. A free
+/// function so `finish` can call it while the note state is borrowed mutably.
+fn locate_validated<V: Vault, C: Clock, I: IdGen>(
+    ws: &Workspace<V, C, I>,
+    tracker: Option<&BlockTracker>,
+    path: &VaultPath,
+    validated: &[delu_ai::ValidatedAnnotation],
+    allowed: &std::collections::BTreeSet<delu_ai::BlockId>,
+) -> Vec<Option<(delu_ai::BlockId, (usize, usize))>> {
+    let text = ws.text(path).unwrap_or_default();
+    let doc = delu_md::parse(text);
+    let ids = tracker.map(BlockTracker::ids_in_order);
+    // Only paragraphs this check was asked about (or where one of those has
+    // moved to, same id) may receive a card: never text that was not sent
+    // for review, never a heading, code block or table (not in `allowed`).
+    let blocks: Vec<(delu_ai::BlockId, std::ops::Range<usize>)> = doc
+        .blocks()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            let id = ids.as_ref()?.get(i)?;
+            allowed.contains(id).then(|| (id.clone(), b.range.clone()))
+        })
+        .collect();
+    validated
+        .iter()
+        .map(|va| {
+            if allowed.contains(&va.block_id)
+                && let Some(idx) = tracker.and_then(|t| t.index_of(&va.block_id))
+                && let Some(block) = doc.block(idx)
+                && let Some(found) = locate_quote(text, block.range.clone(), &va.quote)
+            {
+                return Some((va.block_id.clone(), found));
+            }
+            let mut hits = blocks.iter().filter_map(|(id, r)| {
+                locate_quote(text, r.clone(), &va.quote).map(|f| (id.clone(), f))
+            });
+            let first = hits.next()?;
+            if hits.next().is_some() {
+                return None;
+            }
+            Some(first)
+        })
+        .collect()
+}
+
+/// Merges two drop-count lists by reason key, sorted for a stable log line.
+fn merge_drop_counts(
+    mut base: delu_ai::DropCounts,
+    extra: &std::collections::BTreeMap<&'static str, usize>,
+) -> delu_ai::DropCounts {
+    for (key, n) in extra {
+        match base.iter_mut().find(|(k, _)| k == key) {
+            Some((_, c)) => *c += n,
+            None => base.push((key, *n)),
+        }
+    }
+    base.sort_by_key(|(k, _)| *k);
+    base
+}
+
+/// (settled until the text changes); fresh blocks fail the run (left
+/// unchecked for one automatic retry) and are remembered.
+fn settle_weak_local(st: &mut NoteState, run: &PendingRun, run_id: u64) {
+    use std::hash::{Hash, Hasher};
+    let key = |b: &delu_ai::BlockText| {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        b.text.hash(&mut h);
+        (b.block_id.clone(), h.finish())
+    };
+    if run
+        .plan
+        .blocks
+        .iter()
+        .all(|b| st.weak_retried.contains(&key(b)))
+    {
+        st.engine.run_completed(run_id);
+    } else {
+        for b in &run.plan.blocks {
+            st.weak_retried.insert(key(b));
+        }
+        st.engine.run_failed(run_id);
+    }
 }
 
 /// Starts of automatic runs across the whole library inside the last hour
@@ -215,6 +315,10 @@ pub struct ReaderSession<L> {
     builtin_key: bool,
     /// The gate every note's engine uses (`None`: the heuristics).
     gate: Option<Arc<dyn delu_ai::Gate>>,
+    /// The known context cap, in tokens, of a local model, when the server reports one
+    /// (or the host fixes the one it sets per request, as with Ollama). `None` means
+    /// unknown: local runs then go ahead unchecked. Only local runs consult it.
+    local_context_cap: Option<u32>,
     settings: ReaderSettings,
     feedback: Feedback,
     notes: BTreeMap<VaultPath, NoteState>,
@@ -251,6 +355,7 @@ impl<L: LlmClient> ReaderSession<L> {
             tiers: TierSettings::default(),
             builtin_key: false,
             gate: None,
+            local_context_cap: None,
             settings,
             feedback: Feedback::default(),
             notes: BTreeMap::new(),
@@ -399,6 +504,14 @@ impl<L: LlmClient> ReaderSession<L> {
             );
         }
         self.gate = gate;
+    }
+
+    /// Sets the known context cap (tokens) of the local model, or `None` when the server
+    /// does not report one. With a cap, `prepare` first shrinks an over-long local request
+    /// (no earlier passages, one paragraph under review) and only then declines to send
+    /// it; without one, local runs go ahead. Cloud runs never consult it.
+    pub fn set_local_context_cap(&mut self, cap: Option<u32>) {
+        self.local_context_cap = cap;
     }
 
     /// Settled blocks of `path` that the decision model has not been asked about yet.
@@ -559,6 +672,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 frontier: None,
                 streaming: None,
                 restored_pending: false,
+                weak_retried: std::collections::BTreeSet::new(),
             },
         );
         Ok(())
@@ -1132,8 +1246,62 @@ impl<L: LlmClient> ReaderSession<L> {
         }
     }
 
-    /// Builds the prompt for a plan: reviewed blocks, the rest of the note as context, and
-    /// the best related blocks from other notes.
+    /// Whether any kind switch is on, from the engine settings.
+    fn any_switch_on(&self, path: &VaultPath) -> bool {
+        self.notes
+            .get(path)
+            .is_some_and(|st| !st.engine.settings().enabled_kinds.is_empty())
+    }
+
+    /// The kinds turned off with a switch, from the engine settings.
+    fn disabled_kinds(&self, path: &VaultPath) -> Vec<delu_ai::Kind> {
+        self.notes
+            .get(path)
+            .map_or_else(Vec::new, |st| st.engine.settings().disabled_kinds.clone())
+    }
+
+    /// The kinds a local run asks for: nothing when every switch is off,
+    /// else the local tier minus what the person has really turned off.
+    /// Only a kind with a switch can be off (`disabled_kinds` comes from
+    /// the switches); the tier kinds without a switch (question, evidence
+    /// gap, ambiguity) are on whenever any switch is on, even though they
+    /// never appear in a cloud run's kinds.
+    fn local_kinds(disabled: &[delu_ai::Kind], any_switch_on: bool) -> Vec<delu_ai::Kind> {
+        if !any_switch_on {
+            return Vec::new();
+        }
+        LOCAL_TIER_KINDS
+            .iter()
+            .filter(|k| !disabled.contains(k))
+            .copied()
+            .collect()
+    }
+
+    /// The note's blocks in document order (the prompt context) and the
+    /// title block's id (the first level-1 heading), if tracked.
+    fn snapshot_and_title<V: Vault, C: Clock, I: IdGen>(
+        &self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+    ) -> (Vec<BlockText>, Option<delu_ai::BlockId>) {
+        let mut snapshot = Vec::new();
+        let mut title_block: Option<delu_ai::BlockId> = None;
+        if let (Some(text), Some(st)) = (ws.text(path), self.notes.get(path)) {
+            for (i, b) in delu_md::parse(text).blocks().iter().enumerate() {
+                if title_block.is_none()
+                    && matches!(b.kind, delu_md::BlockKind::Heading { level: 1, .. })
+                {
+                    title_block = st.tracker.id_at(i).cloned();
+                }
+                if let Some(id) = st.tracker.id_at(i) {
+                    let heading = matches!(b.kind, delu_md::BlockKind::Heading { .. });
+                    snapshot.push(BlockText::new(id.clone(), b.text.clone()).with_heading(heading));
+                }
+            }
+        }
+        (snapshot, title_block)
+    }
+
     fn prepare<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &Workspace<V, C, I>,
@@ -1148,39 +1316,28 @@ impl<L: LlmClient> ReaderSession<L> {
         if let Some(st) = self.notes.get_mut(path) {
             st.engine.set_in_flight_note_id(plan.note_id.clone());
         }
-        let mut snapshot = Vec::new();
-        if let (Some(text), Some(st)) = (ws.text(path), self.notes.get(path)) {
-            for (i, b) in delu_md::parse(text).blocks().iter().enumerate() {
-                if let Some(id) = st.tracker.id_at(i) {
-                    snapshot.push(BlockText::new(id.clone(), b.text.clone()));
-                }
-            }
-        }
+        let (snapshot, title_block) = self.snapshot_and_title(ws, path);
         let st = self.notes.get(path);
+        // A local model never asks for contradictions (see below), so earlier passages
+        // would only spend its context: none are retrieved for one. This is also the
+        // first shrink a too-long local request gets (see the cap check at the build).
+        let local_model = self.model.provider.is_local();
         // Passages of other notes are sent only to ground contradictions: none when the kind is
         // off or muted in this note (C09-01).
-        let earlier = if st.is_some_and(|st| {
-            self.wants_earlier(
-                &st.engine.settings().enabled_kinds,
-                &plan.note_id,
-                plan.started_at_ms,
-            )
-        }) {
+        let earlier = if !local_model
+            && st.is_some_and(|st| {
+                self.wants_earlier(
+                    &st.engine.settings().enabled_kinds,
+                    &plan.note_id,
+                    plan.started_at_ms,
+                )
+            }) {
             self.related(ws, path, &plan.blocks)
         } else {
             Vec::new()
         };
-        // The text each block had when it was last read, for the word diff of an edited block.
-        let previous: Vec<BlockText> = st.map_or_else(Vec::new, |st| {
-            plan.blocks
-                .iter()
-                .filter_map(|b| {
-                    st.engine
-                        .reviewed_text(&b.block_id)
-                        .map(|t| BlockText::new(b.block_id.clone(), t))
-                })
-                .collect()
-        });
+        // The text each block had when it was last read, for the word diff of an edited block
+        // is worked out per build below, so a shrunk rebuild diffs only what it reviews.
         // The gate cannot see earlier notes, so it never asks for contradictions: ask for them
         // here, whenever retrieval put an earlier block in the prompt.
         if let Some(st) = st {
@@ -1199,35 +1356,75 @@ impl<L: LlmClient> ReaderSession<L> {
         plan.min_severity_auto = self.min_severity_for(task);
         if model.provider.is_local() {
             plan.local_limit = true;
-            plan.kinds.retain(|k| LOCAL_TIER_KINDS.contains(k));
+            // Tier kinds minus switched-off kinds; see `local_kinds`. The title
+            // stays snapshot context, never under review (see the title test).
+            plan.kinds = Self::local_kinds(&self.disabled_kinds(path), self.any_switch_on(path));
+            if let Some(title) = &title_block {
+                plan.blocks.retain(|b| &b.block_id != title);
+            }
         }
-        let mut request = build_prompt(&PromptInput {
-            model,
-            // The run's kinds go in the volatile tail, so they never change the cached prefix.
-            enabled_kinds: plan.kinds.clone(),
-            language: None,
-            max_per_block: plan.max_per_block,
-            max_per_run: plan.max_per_run,
-            max_tokens: MAX_TOKENS + delu_ai::thinking_headroom(thinking),
-            note: snapshot.clone(),
-            earlier: earlier.iter().map(|e| e.block.clone()).collect(),
-            review: plan.blocks.clone(),
-            previous,
-            // A different model per tier has its own cache prefix, so the TTL follows the provider.
-            cache_ttl: if self.model.provider.capabilities().one_hour_cache {
-                delu_ai::CacheTtl::OneHour
-            } else {
-                delu_ai::CacheTtl::FiveMinutes
-            },
-            session_key: Some(delu_ai::SessionKey::derive(&[plan.note_id.as_str()])),
-            thinking,
-        });
+        // The build, twice at most: a local request over the model's known context is
+        // first shrunk to one paragraph under review (earlier passages are already gone
+        // for a local model), and only when even that does not fit is it not sent.
+        let kinds = plan.kinds.clone();
+        let max_per_block = plan.max_per_block;
+        let max_per_run = plan.max_per_run;
+        // A different model per tier has its own cache prefix, so the TTL follows the provider.
+        let cache_ttl = if self.model.provider.capabilities().one_hour_cache {
+            delu_ai::CacheTtl::OneHour
+        } else {
+            delu_ai::CacheTtl::FiveMinutes
+        };
+        let session_key = delu_ai::SessionKey::derive(&[plan.note_id.as_str()]);
+        let earlier_blocks: Vec<delu_ai::EarlierBlock> =
+            earlier.iter().map(|e| e.block.clone()).collect();
+        let build = |review: &[BlockText]| {
+            let previous: Vec<BlockText> = st.map_or_else(Vec::new, |st| {
+                review
+                    .iter()
+                    .filter_map(|b| {
+                        st.engine
+                            .reviewed_text(&b.block_id)
+                            .map(|t| BlockText::new(b.block_id.clone(), t))
+                    })
+                    .collect()
+            });
+            build_prompt(&PromptInput {
+                model: model.clone(),
+                // The run's kinds go in the volatile tail, so they never change the cached prefix.
+                enabled_kinds: kinds.clone(),
+                language: None,
+                max_per_block,
+                max_per_run,
+                max_tokens: output_tokens(model.provider.is_local(), thinking),
+                note: snapshot.clone(),
+                earlier: earlier_blocks.clone(),
+                review: review.to_vec(),
+                previous,
+                cache_ttl,
+                session_key: Some(session_key.clone()),
+                thinking,
+            })
+        };
+        let mut request = build(&plan.blocks);
+        let mut too_long = false;
+        if model.provider.is_local()
+            && let Some(cap) = self.local_context_cap
+        {
+            let cap = usize::try_from(cap).unwrap_or(usize::MAX);
+            if crate::run::estimate_tokens(&request) > cap && plan.blocks.len() > 1 {
+                plan.blocks.truncate(1);
+                request = build(&plan.blocks);
+            }
+            too_long = crate::run::estimate_tokens(&request) > cap;
+        }
         // A manual Check me whose reply truncates at the tier cap retries once
         // with the cap raised toward the task ceiling (both attempts counted);
         // an automatic run never raises (Article 3 budget decision, tiers).
         if plan.manual {
             request.truncated_retry_ceiling = Some(delu_ai::CHECK_ME_TRUNCATED_CEILING);
         }
+        let no_kinds = plan.local_limit && plan.kinds.is_empty();
         PendingRun {
             path: path.clone(),
             plan,
@@ -1235,6 +1432,8 @@ impl<L: LlmClient> ReaderSession<L> {
             snapshot,
             earlier,
             allowed: Vec::new(),
+            too_long,
+            no_kinds,
         }
     }
 
@@ -1302,6 +1501,20 @@ impl<L: LlmClient> ReaderSession<L> {
         None
     }
 
+    /// True when a local run's failure is a weak answer (broken JSON, a reply cut off at
+    /// the cap) rather than a call that never landed: such a run settles as nothing new
+    /// instead of failing. Network and auth failures stay failures on every provider.
+    fn weak_local_rejectable(run: &PendingRun, e: &ReaderError) -> bool {
+        run.request.model.provider.is_local()
+            && matches!(
+                e,
+                ReaderError::Response(_)
+                    | ReaderError::Llm(
+                        delu_ai::LlmError::InvalidResponse(_) | delu_ai::LlmError::Truncated
+                    )
+            )
+    }
+
     /// Applies a model reply. If a reviewed block changed since the run started, the reply is
     /// dropped and nothing is stored. Otherwise each validated annotation is anchored at its
     /// quote, stored through the workspace as an AI annotation, and returned.
@@ -1309,6 +1522,10 @@ impl<L: LlmClient> ReaderSession<L> {
     /// # Errors
     /// [`ReaderError::Llm`] if the call failed and [`ReaderError::Response`] if the reply was
     /// unreadable (the blocks stay unreviewed); [`ReaderError::Core`] if storing failed.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one reply's whole story in wire order: validate, settle, store, frontier"
+    )]
     pub async fn finish<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &mut Workspace<V, C, I>,
@@ -1350,27 +1567,101 @@ impl<L: LlmClient> ReaderSession<L> {
             |_| run.request.model.model.clone(),
             |r| r.served_model(&run.request.model.model).to_owned(),
         );
+        // A run prepare declined to send (over the local model's known context) settles
+        // here without a call ever happening: its blocks count as read, so the same
+        // note is not replanned at it until its text changes.
+        if run.no_kinds {
+            // Declined before sending: settle the run as failed so its
+            // blocks stay pending (turning a kind back on re-reads them)
+            // and no later press meets a phantom in-flight run.
+            st.engine.run_failed(run_id);
+            st.streaming = None;
+            return Err(ReaderError::NoKinds);
+        }
+        if run.too_long_for_model() {
+            st.engine.run_completed(run_id);
+            st.streaming = None;
+            return Ok(RunOutcome::TooLong);
+        }
+        let mut validate_drops: delu_ai::DropCounts = Vec::new();
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
-            try_process_response(
+            let (processed, counts) = delu_ai::try_process_response_counted(
                 &run.plan,
                 &r.text,
                 &run.snapshot,
                 &run.earlier_blocks(),
                 &self.feedback,
                 now,
-            )
-            .map_err(ReaderError::from)
+            );
+            validate_drops = counts;
+            processed.map_err(ReaderError::from)
         }) {
-            Ok(v) => v
-                .into_iter()
-                .filter(|a| run.within_scope(a))
-                .collect::<Vec<delu_ai::ValidatedAnnotation>>(),
+            Ok(v) => {
+                let before = v.len();
+                let mut kept: Vec<delu_ai::ValidatedAnnotation> = Vec::new();
+                for a in v {
+                    if run.within_scope(&a) {
+                        kept.push(a);
+                    } else {
+                        log::warn!(
+                            "delu-drops unplaced: block_id_given={} quote_found=outside_scope quote_len={}",
+                            a.block_id.as_str(),
+                            a.quote.chars().count()
+                        );
+                    }
+                }
+                if kept.len() < before {
+                    let extra = std::collections::BTreeMap::from([(
+                        delu_ai::DropReason::OutsideScope.as_str(),
+                        before - kept.len(),
+                    )]);
+                    validate_drops = merge_drop_counts(validate_drops, &extra);
+                }
+                kept
+            }
             Err(e) => {
+                // A local model whose answer cannot be read (broken JSON, a reply cut
+                // off at the cap) is not read-and-empty: the blocks stay unchecked
+                // for one automatic retry and settle only after the second
+                // unreadable answer (an edit re-arms them: the key includes the
+                // text hash). A manual press replans regardless. A call that never
+                // produced a reply (network, auth) still fails.
+                let weak_local = Self::weak_local_rejectable(&run, &e);
+                if weak_local {
+                    settle_weak_local(st, &run, run_id);
+                    st.streaming = None;
+                    return Ok(RunOutcome::NothingUsable {
+                        unlocated: 0,
+                        drops: validate_drops,
+                    });
+                }
                 st.engine.run_failed(run_id);
                 st.streaming = None;
                 return Err(e);
             }
         };
+        // Every validated card unlocatable in the note: the model found
+        // things but Delu cannot place any of them. That is unreadable,
+        // never read-and-empty: same retry-once settle as a broken reply.
+        if !validated.is_empty()
+            && locate_validated(
+                ws,
+                Some(&st.tracker),
+                &path,
+                &validated,
+                &run.plan.blocks.iter().map(|b| b.block_id.clone()).collect(),
+            )
+            .iter()
+            .all(Option::is_none)
+        {
+            let unlocated = validated.len();
+            settle_weak_local(st, &run, run_id);
+            st.streaming = None;
+            return Ok(RunOutcome::NothingUsable {
+                unlocated,
+                drops: validate_drops.clone(),
+            });
+        }
         let completed = st.engine.run_completed(run_id);
         run.request.model.model.clone_from(&served);
         // The frontier advances to the furthest reviewed block's end (block
@@ -1402,7 +1693,15 @@ impl<L: LlmClient> ReaderSession<L> {
             run.plan.max_per_run.saturating_sub(shown)
         };
         let outcome = self
-            .store(ws, &path, &run, &validated, budget, per_block)
+            .store(
+                ws,
+                &path,
+                &run,
+                &validated,
+                budget,
+                per_block,
+                validate_drops.clone(),
+            )
             .await;
         if let Some(candidate) = frontier_to_set
             && let Some(st) = self.notes.get_mut(&path)
@@ -1467,10 +1766,10 @@ impl<L: LlmClient> ReaderSession<L> {
             return Ok(Vec::new());
         }
         let made = match self
-            .store(ws, &path, run, &validated, 1, per_block.clone())
+            .store(ws, &path, run, &validated, 1, per_block.clone(), Vec::new())
             .await?
         {
-            RunOutcome::Created(v) => v,
+            RunOutcome::Created { cards: v, .. } => v,
             _ => Vec::new(),
         };
         if let Some(v) = validated.first().filter(|_| !made.is_empty())
@@ -1496,6 +1795,14 @@ impl<L: LlmClient> ReaderSession<L> {
     /// Anchors and stores validated annotations, at most `budget` of them, and never more than
     /// the run's `max_per_block` on one paragraph counting `per_block` (cards this run already
     /// showed while it streamed).
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the store's inputs are the run's own facts; a counts struct would hide them"
+    )]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "locate, dedupe, budget and write in one pass, in wire order"
+    )]
     async fn store<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &mut Workspace<V, C, I>,
@@ -1504,11 +1811,34 @@ impl<L: LlmClient> ReaderSession<L> {
         validated: &[delu_ai::ValidatedAnnotation],
         budget: usize,
         mut per_block: BTreeMap<delu_ai::BlockId, usize>,
+        drops: delu_ai::DropCounts,
     ) -> Result<RunOutcome, ReaderError> {
-        let located = self.locate_all(ws, path, validated);
+        let allowed: std::collections::BTreeSet<delu_ai::BlockId> =
+            run.plan.blocks.iter().map(|b| b.block_id.clone()).collect();
+        let located = self.locate_all(ws, path, validated, &allowed);
+        // A card that landed on another checked paragraph carries that
+        // paragraph's id from here on (feedback, caps, fingerprint alike).
+        let validated: Vec<delu_ai::ValidatedAnnotation> = validated
+            .iter()
+            .zip(&located)
+            .map(|(va, loc)| {
+                let mut va = va.clone();
+                if let Some((id, _)) = loc
+                    && va.block_id != *id
+                {
+                    va.block_id = id.clone();
+                    va.refingerprint();
+                }
+                va
+            })
+            .collect();
+        let located: Vec<Option<(usize, usize)>> =
+            located.into_iter().map(|l| l.map(|(_, r)| r)).collect();
         if located.iter().all(Option::is_none) {
             return Ok(RunOutcome::Empty {
                 validated: validated.len(),
+                unlocated: validated.len(),
+                drops,
             });
         }
         // Minting the note id rewrites the frontmatter, which moves every offset: do it once,
@@ -1516,11 +1846,15 @@ impl<L: LlmClient> ReaderSession<L> {
         ws.ensure_note_id(path).await?;
         // The note has its id now: its feedback moves from the path to the id.
         self.sync_key(ws, path)?;
-        let located = self.locate_all(ws, path, validated);
+        let located: Vec<Option<(usize, usize)>> = self
+            .locate_all(ws, path, &validated, &allowed)
+            .into_iter()
+            .map(|l| l.map(|(_, r)| r))
+            .collect();
         let mut made: Vec<AnnotationId> = Vec::new();
         // No two notes on the same quote: a second read of the same text adds nothing.
         let mut all = ws.annotations(path).await?;
-        self.retire_stale_mock(ws, path, run, validated, &located, &mut all)
+        self.retire_stale_mock(ws, path, run, &validated, &located, &mut all)
             .await?;
         let existing: Vec<String> = all
             .iter()
@@ -1556,22 +1890,31 @@ impl<L: LlmClient> ReaderSession<L> {
             }
         }
         let mut quoted: std::collections::BTreeSet<String> = existing.into_iter().collect();
-        for (va, range) in validated.iter().zip(located) {
+        let unlocated = located.iter().filter(|r| r.is_none()).count();
+        let mut extra: std::collections::BTreeMap<&'static str, usize> =
+            std::collections::BTreeMap::new();
+        let located_count = located.len();
+        for (idx, (va, range)) in validated.iter().zip(located).enumerate() {
             if made.len() >= budget {
+                *extra.entry("cap").or_insert(0) += located_count - idx;
                 break;
             }
             let Some(range) = range else { continue };
             if per_block.get(&va.block_id).copied().unwrap_or(0) >= run.plan.max_per_block {
+                *extra.entry("cap").or_insert(0) += 1;
                 continue;
             }
             if !quoted.insert(va.quote.trim().to_owned()) {
+                *extra.entry("duplicate").or_insert(0) += 1;
                 continue;
             }
             let slot = block_at(&text, &blocks, range.0).map(|b| (to_kind(va.kind), b));
             if slot.is_some_and(|s| held.contains(&s)) {
+                *extra.entry("duplicate").or_insert(0) += 1;
                 continue;
             }
             if meanings.as_mut().is_some_and(|m| m.is_repeat(&va.quote)) {
+                *extra.entry("duplicate").or_insert(0) += 1;
                 continue;
             }
             held.extend(slot);
@@ -1594,12 +1937,18 @@ impl<L: LlmClient> ReaderSession<L> {
             .iter()
             .filter_map(|id| stored.iter().find(|a| &a.id == id).cloned())
             .collect();
+        let drops = merge_drop_counts(drops, &extra);
         if created.is_empty() {
             return Ok(RunOutcome::Empty {
                 validated: validated.len(),
+                unlocated,
+                drops,
             });
         }
-        Ok(RunOutcome::Created(created))
+        Ok(RunOutcome::Created {
+            cards: created,
+            drops,
+        })
     }
 
     /// The mock's own stale notes go first: one made by an earlier version of the mock, still open and
@@ -1661,24 +2010,19 @@ impl<L: LlmClient> ReaderSession<L> {
         Ok(())
     }
 
-    /// Char ranges of each annotation's quote in the whole note, `None` if it cannot be placed.
+    /// Char ranges of each annotation's quote in the whole note (see `locate_validated`).
+    /// The named paragraph is tried first; failing that, the whole note: a
+    /// unique match anywhere lands the card (the text may have moved, or the
+    /// model's paragraph may not be the quote's), an ambiguous one drops.
     fn locate_all<V: Vault, C: Clock, I: IdGen>(
         &self,
         ws: &Workspace<V, C, I>,
         path: &VaultPath,
         validated: &[delu_ai::ValidatedAnnotation],
-    ) -> Vec<Option<(usize, usize)>> {
-        let text = ws.text(path).unwrap_or_default();
-        let doc = delu_md::parse(text);
+        allowed: &std::collections::BTreeSet<delu_ai::BlockId>,
+    ) -> Vec<Option<(delu_ai::BlockId, (usize, usize))>> {
         let tracker = self.notes.get(path).map(|st| &st.tracker);
-        validated
-            .iter()
-            .map(|va| {
-                let idx = tracker?.index_of(&va.block_id)?;
-                let block = doc.block(idx)?;
-                locate_quote(text, block.range.clone(), &va.quote)
-            })
-            .collect()
+        locate_validated(ws, tracker, path, validated, allowed)
     }
 
     /// Finds an AI annotation of the note and the key its feedback is filed under.
@@ -2191,5 +2535,568 @@ mod tests {
             1,
             "an hour later the cap reopens"
         );
+    }
+
+    fn setup_with(
+        llm: MockLlm,
+        provider: ProviderKind,
+        text: &str,
+    ) -> (Ws, Session, VaultPath, Arc<MockLlm>) {
+        let vault = MemoryVault::new();
+        vault.put("n.md", text).unwrap();
+        let ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let llm = Arc::new(llm);
+        let model = ModelRef {
+            provider,
+            model: "mock".into(),
+        };
+        let mut session =
+            ReaderSession::new(Arc::clone(&llm), model, delu_ai::ReaderSettings::default());
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        (ws, session, path, llm)
+    }
+
+    /// A card naming the wrong paragraph (or an id spelling the plan never
+    /// issued) still lands on the paragraph its quote is in, when unique.
+    #[test]
+    fn a_card_naming_the_wrong_paragraph_still_lands() {
+        // Block ids are assigned deterministically from the note text, so a
+        // first setup reads them and a second replays against them.
+        let probe = setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let ids: Vec<String> = probe
+            .1
+            .notes
+            .get(&probe.2)
+            .unwrap()
+            .tracker
+            .ids_in_order()
+            .iter()
+            .map(|i| i.as_str().to_owned())
+            .collect();
+        assert!(ids.len() >= 3, "title plus two paragraphs: {ids:?}");
+        let wrong = &ids[1];
+        let reply = format!(
+            r#"{{"nothing_to_flag":false,"annotations":[{{"block_id":"{wrong}","quote":"Nobody ever rides the bus by choice","kind":"assumption","severity":"minor","confidence":"high","title":"A title","body":"A body.","question_for_author":"Who rides, then?","sources":[]}}]}}"#
+        );
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_responses([reply.as_str()]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(2)], 0)
+                .unwrap();
+            match session.run(&mut ws, run, 1_000).await.unwrap() {
+                RunOutcome::Created { cards, .. } => assert_eq!(cards.len(), 1),
+                other => panic!("the card must land: {other:?}"),
+            }
+        });
+    }
+
+    /// A reply whose only card quotes text that is nowhere in the note:
+    /// validated drops it, the outcome says so in counts (never a silent
+    /// read-and-empty at the session level either).
+    #[test]
+    fn a_card_quoting_absent_text_counts_as_dropped() {
+        let probe = setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let ids: Vec<String> = probe
+            .1
+            .notes
+            .get(&probe.2)
+            .unwrap()
+            .tracker
+            .ids_in_order()
+            .iter()
+            .map(|i| i.as_str().to_owned())
+            .collect();
+        let reply = format!(
+            r#"{{"nothing_to_flag":false,"annotations":[{{"block_id":"{}","quote":"a sentence that is nowhere in this note at all","kind":"assumption","severity":"minor","confidence":"high","title":"A title","body":"A body.","question_for_author":"Where?","sources":[]}}]}}"#,
+            ids[1]
+        );
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_responses([reply.as_str()]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+                .unwrap();
+            match session.run(&mut ws, run, 1_000).await.unwrap() {
+                RunOutcome::Empty {
+                    validated,
+                    unlocated,
+                    drops,
+                } => {
+                    assert_eq!(validated, 0);
+                    assert_eq!(unlocated, 0);
+                    assert_eq!(
+                        drops,
+                        vec![("quote_not_found", 1)],
+                        "the dropped card is counted by reason"
+                    );
+                }
+                other => panic!("expected counted Empty: {other:?}"),
+            }
+        });
+    }
+
+    /// The real phi3 reply on the real copied-in note: the app ids differ
+    /// from the probe's, the heading card drops by design (headings are not
+    /// reviewable), and the other three land on their paragraphs.
+    #[test]
+    fn phi3_copied_in_note_three_cards_land() {
+        let note = include_str!("../tests/fixtures/phi3-note.md");
+        let reply = include_str!("../tests/fixtures/phi3-reply.json");
+        let (mut ws, mut session, path, _llm) =
+            setup_with(MockLlm::with_responses([reply]), ProviderKind::Ollama, note);
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(
+                    &ws,
+                    &path,
+                    &[BlockRef::Index(1), BlockRef::Index(2), BlockRef::Index(3)],
+                    0,
+                )
+                .unwrap();
+            match session.run(&mut ws, run, 1_000).await.unwrap() {
+                RunOutcome::Created { cards, .. } => {
+                    assert_eq!(cards.len(), 3, "three cards land: {cards:?}");
+                    let text = ws.text(&path).unwrap();
+                    for card in &cards {
+                        assert!(
+                            text.contains(card.anchor.exact.as_str()),
+                            "quote landed in the note: {}",
+                            card.anchor.exact
+                        );
+                    }
+                }
+                other => panic!("expected 3 created cards: {other:?}"),
+            }
+        });
+    }
+
+    /// The whole-note fallback only places a card in paragraphs this check
+    /// was asked about: a unique quote in an unreviewed paragraph or in the
+    /// heading does not land.
+    #[test]
+    fn locate_fallback_stays_inside_the_checked_paragraphs() {
+        let (ws, session, path, _llm) = setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let ids: Vec<delu_ai::BlockId> = session
+            .notes
+            .get(&path)
+            .unwrap()
+            .tracker
+            .ids_in_order()
+            .clone();
+        let va = |block_id: delu_ai::BlockId, quote: &str| delu_ai::ValidatedAnnotation {
+            run_id: 1,
+            block_id,
+            quote: quote.into(),
+            range: delu_ai::ByteRange::new(0, quote.len()).unwrap(),
+            kind: delu_ai::Kind::Question,
+            fallacy_name: None,
+            severity: delu_ai::Severity::Minor,
+            confidence: delu_ai::Confidence::High,
+            title: "t".into(),
+            body: "b".into(),
+            question_for_author: String::new(),
+            sources: Vec::new(),
+            fingerprint: String::new(),
+            created_at_ms: 0,
+        };
+        let tracker = &session.notes.get(&path).unwrap().tracker;
+        // Allowed set: only the first paragraph (ids[1] after the title ids[0]).
+        let allowed: std::collections::BTreeSet<delu_ai::BlockId> =
+            [ids[1].clone()].into_iter().collect();
+        let para2_quote = "Nobody ever rides the bus by choice";
+        let got = locate_validated(
+            &ws,
+            Some(tracker),
+            &path,
+            &[va(ids[1].clone(), para2_quote)],
+            &allowed,
+        );
+        assert_eq!(got, vec![None], "unreviewed paragraph never receives it");
+        let heading = locate_validated(
+            &ws,
+            Some(tracker),
+            &path,
+            &[va(ids[1].clone(), "T")],
+            &allowed,
+        );
+        assert_eq!(heading, vec![None], "the heading never receives it");
+        let own = locate_validated(
+            &ws,
+            Some(tracker),
+            &path,
+            &[va(ids[1].clone(), "Everyone always agrees")],
+            &allowed,
+        );
+        assert!(own[0].is_some(), "the checked paragraph itself lands");
+    }
+
+    const TWO_PARAS: &str = "# T\n\nEveryone always agrees that minimum parking mandates are \
+        essential for every growing city, and nobody has ever shown that they cause any harm \
+        to housing supply, so the debate is settled.\n\nNobody ever rides the bus by choice, \
+        and transit agencies always waste money on routes that empty buses drive around all \
+        day long without any passengers on board in any city at all.\n";
+
+    /// Over the local model's known context, a run shrinks (one paragraph) and then is
+    /// not sent at all: no call, a `TooLong` outcome, and the blocks settled.
+    #[test]
+    fn a_local_run_over_the_known_context_is_never_sent() {
+        let (mut ws, mut session, path, llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        session.set_local_context_cap(Some(10));
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+                .unwrap();
+            assert!(run.too_long_for_model(), "planned but declined to send");
+            assert_eq!(run.plan().blocks.len(), 1, "shrunk to one paragraph first");
+            let outcome = session.run(&mut ws, run, 1_000).await.unwrap();
+            assert_eq!(outcome, RunOutcome::TooLong);
+        });
+        assert_eq!(llm.calls(), 0, "the client was never called");
+        assert!(
+            session.tick(&ws, 200_000, ENV).is_empty(),
+            "the run settled its blocks instead of replanning them"
+        );
+    }
+
+    /// A weak local answer (broken JSON) settles as nothing usable: no error, no
+    /// retry. The same reply from a cloud provider still fails the run.
+    /// An empty answer and a thinking-only truncated answer are unreadable,
+    /// never a silent read-and-empty: a manual local press settles as
+    /// `NothingUsable` (the honest line upstream), for both shapes.
+    #[test]
+    fn an_empty_or_truncated_local_answer_is_nothing_usable() {
+        let (mut ws, mut session, path, llm) = setup_with(
+            MockLlm::with_results([Err(delu_ai::LlmError::Truncated), Ok(String::new())]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 2_000).await.unwrap();
+            assert!(
+                matches!(outcome, RunOutcome::NothingUsable { .. }),
+                "thinking-only truncation: {outcome:?}"
+            );
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 3_000)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 4_000).await.unwrap();
+            assert!(
+                matches!(outcome, RunOutcome::NothingUsable { .. }),
+                "empty answer: {outcome:?}"
+            );
+        });
+        assert_eq!(llm.calls(), 2);
+    }
+
+    /// For a local model the title block is context, never under review:
+    /// `prepare` drops it from the plan's blocks while the snapshot still
+    /// carries its text. A cloud plan keeps whatever it was given.
+    #[test]
+    fn the_title_is_context_not_review_for_local_models() {
+        for (kind, excluded) in [
+            (ProviderKind::Ollama, true),
+            (ProviderKind::Anthropic, false),
+        ] {
+            let (ws, mut session, path, _llm) = setup_with(MockLlm::new(), kind.clone(), TWO_PARAS);
+            session.open_note(&ws, &path).unwrap();
+            let ids: Vec<delu_ai::BlockId> = session
+                .notes
+                .get(&path)
+                .expect("open")
+                .tracker
+                .ids_in_order();
+            assert!(ids.len() >= 3, "title plus two paragraphs: {ids:?}");
+            let (title_id, para_id) = (ids[0].clone(), ids[1].clone());
+            let plan = {
+                let st = session.notes.get_mut(&path).expect("open");
+                st.engine.track_block(&title_id, "# T", 0);
+                st.engine
+                    .track_block(&para_id, "Everyone always agrees with this.", 0);
+                st.engine
+                    .manual_request(&[title_id.clone(), para_id.clone()], 0)
+                    .unwrap()
+            };
+            let run = session.prepare(&ws, &path, plan);
+            let planned: Vec<&delu_ai::BlockId> =
+                run.plan.blocks.iter().map(|b| &b.block_id).collect();
+            assert_eq!(
+                planned.contains(&&title_id),
+                !excluded,
+                "{kind:?}: title under review = {planned:?}"
+            );
+            assert!(
+                run.snapshot.iter().any(|b| b.block_id == title_id),
+                "{kind:?}: title stays in the snapshot as context"
+            );
+        }
+    }
+
+    /// Records the requests it is sent, answers nothing-to-flag.
+    #[derive(Default)]
+    struct CaptureLlm {
+        seen: std::sync::Mutex<Vec<delu_ai::CompletionRequest>>,
+    }
+
+    impl delu_ai::LlmClient for CaptureLlm {
+        fn complete(
+            &self,
+            req: delu_ai::CompletionRequest,
+        ) -> delu_ai::LlmFuture<'_, Result<delu_ai::CompletionResponse, delu_ai::LlmError>>
+        {
+            self.seen.lock().expect("seen").push(req);
+            Box::pin(futures::future::ready(Ok(delu_ai::CompletionResponse {
+                text: "{\"annotations\":[],\"nothing_to_flag\":true}".into(),
+                usage: delu_ai::Usage::default(),
+                model: "mock".into(),
+            })))
+        }
+    }
+
+    /// From the app's default switch state (five switched kinds, none off)
+    /// to the request a local model is actually sent: the schema enum and
+    /// the prompt's kind list are the four local-tier kinds. Assumption off
+    /// leaves three; every tier kind off runs nothing and says so. A cloud
+    /// run with the same settings keeps exactly the five switched kinds.
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one chain from switch state to request body, case by case"
+    )]
+    fn local_kinds_come_from_switches_to_the_request_body() {
+        use delu_ai::{Kind, ProviderKind};
+        let switched = [
+            Kind::Counterpoint,
+            Kind::Steelman,
+            Kind::Fallacy,
+            Kind::Assumption,
+            Kind::Contradiction,
+        ];
+        let run_case = |provider: ProviderKind, disabled: Vec<Kind>| {
+            let vault = MemoryVault::new();
+            vault.put("n.md", TWO_PARAS).unwrap();
+            let mut ws = futures::executor::block_on(Workspace::open(
+                vault,
+                FixedClock::new(0),
+                SeqIdGen::new("id"),
+            ))
+            .unwrap();
+            let capture = std::sync::Arc::new(CaptureLlm::default());
+            let settings = delu_ai::ReaderSettings {
+                enabled_kinds: switched
+                    .iter()
+                    .copied()
+                    .filter(|k| !disabled.contains(k))
+                    .collect(),
+                disabled_kinds: disabled,
+                ..delu_ai::ReaderSettings::default()
+            };
+            let mut session = ReaderSession::new(
+                std::sync::Arc::clone(&capture),
+                ModelRef {
+                    provider,
+                    model: "mock".into(),
+                },
+                settings,
+            );
+            let path = VaultPath::new("n.md").unwrap();
+            session.open_note(&ws, &path).unwrap();
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let outcome = futures::executor::block_on(session.run(&mut ws, run, 2_000));
+            (capture, outcome)
+        };
+        let enum_of = |capture: &CaptureLlm, i: usize| -> Vec<String> {
+            let seen = capture.seen.lock().expect("seen");
+            seen[i]
+                .json_schema
+                .as_ref()
+                .and_then(|s| s.pointer("/properties/annotations/items/properties/kind/enum"))
+                .and_then(serde_json::Value::as_array)
+                .map_or_else(Vec::new, |a| {
+                    a.iter()
+                        .filter_map(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                        .collect()
+                })
+        };
+        // Default switches: four tier kinds reach the local request.
+        let (capture, outcome) = run_case(ProviderKind::Ollama, vec![]);
+        assert!(outcome.is_ok(), "{outcome:?}");
+        let mut got = enum_of(&capture, 0);
+        got.sort();
+        assert_eq!(
+            got,
+            ["ambiguity", "assumption", "evidence_gap", "question"],
+            "every card kind a local model may raise is offered"
+        );
+        if let Ok(out) = std::env::var("DELU_REQUEST_BODY_OUT") {
+            let seen = capture.seen.lock().expect("seen");
+            let body = serde_json::to_string_pretty(&seen[0]).expect("body");
+            std::fs::write(&out, body).expect("write request body");
+        }
+        // Assumption switched off: three remain.
+        let (capture, _) = run_case(ProviderKind::LmStudio, vec![Kind::Assumption]);
+        let mut got = enum_of(&capture, 0);
+        got.sort();
+        assert_eq!(got, ["ambiguity", "evidence_gap", "question"]);
+        // Everything a local model may raise is off: no call, and told.
+        let (capture, outcome) = run_case(ProviderKind::Ollama, delu_ai::LOCAL_TIER_KINDS.to_vec());
+        assert!(
+            matches!(outcome, Err(ReaderError::NoKinds)),
+            "told, not silent: {outcome:?}"
+        );
+        assert_eq!(capture.seen.lock().expect("seen").len(), 0, "no check runs");
+        // Cloud with the same default switches, unchanged byte for byte:
+        // the prompt names exactly the five switched kinds (question,
+        // evidence_gap and ambiguity never reach a cloud prompt today),
+        // while the schema still lists every kind as it always has.
+        let (capture, _) = run_case(ProviderKind::Anthropic, vec![]);
+        let text: String = {
+            let seen = capture.seen.lock().expect("seen");
+            seen[0]
+                .messages
+                .iter()
+                .flat_map(|m| &m.content)
+                .map(|p| p.text.clone())
+                .collect()
+        };
+        assert!(
+            text.contains(
+                "Kinds for this run: counterpoint, steelman, fallacy, assumption, contradiction"
+            ),
+            "cloud prompt kinds unchanged: {text:.300}"
+        );
+        assert_eq!(
+            enum_of(&capture, 0).len(),
+            8,
+            "cloud schema unchanged (all kinds)"
+        );
+    }
+
+    /// A declined run (all kinds off) settles its engine run: the next
+    /// press is answered the same way, never "already reading".
+    #[test]
+    fn a_declined_run_leaves_nothing_in_flight() {
+        use delu_ai::{Kind, ProviderKind};
+        let vault = MemoryVault::new();
+        vault.put("n.md", TWO_PARAS).unwrap();
+        let mut ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let capture = std::sync::Arc::new(CaptureLlm::default());
+        let settings = delu_ai::ReaderSettings {
+            enabled_kinds: vec![Kind::Counterpoint],
+            disabled_kinds: delu_ai::LOCAL_TIER_KINDS.to_vec(),
+            ..delu_ai::ReaderSettings::default()
+        };
+        let mut session = ReaderSession::new(
+            std::sync::Arc::clone(&capture),
+            ModelRef {
+                provider: ProviderKind::Ollama,
+                model: "mock".into(),
+            },
+            settings,
+        );
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        for now in [1_000u64, 2_000] {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], now)
+                .expect("a second press replans, never already-reading");
+            let outcome = futures::executor::block_on(session.run(&mut ws, run, now + 500));
+            assert!(
+                matches!(outcome, Err(ReaderError::NoKinds)),
+                "declined again, told: {outcome:?}"
+            );
+        }
+        assert_eq!(capture.seen.lock().expect("seen").len(), 0, "nothing sent");
+    }
+
+    /// An unreadable local answer (broken JSON) is not read-and-empty: the
+    /// blocks stay unchecked for one automatic retry, then settle until
+    /// their text changes; a manual press always reads again.
+    #[test]
+    fn a_broken_local_reply_retries_once_then_settles() {
+        let para = "Everyone always agrees that minimum parking mandates are \
+            essential for every growing city, and nobody has ever shown that they cause any harm \
+            to housing supply, so the debate is settled.";
+        let one_para = format!("# T\n\n{para}\n");
+        let (mut ws, mut session, path, llm) = setup_with(
+            MockLlm::with_responses(["{not json", "{still not json", "{never json"]),
+            ProviderKind::Ollama,
+            &one_para,
+        );
+        session
+            .restore_pending(&ws, &path, &[delu_ai::content_hash(para)], &[], 0)
+            .unwrap();
+        futures::executor::block_on(async {
+            // Automatic path: the owed paragraph is pending, so tick plans it.
+            let first = session.tick(&ws, 0, ENV);
+            assert_eq!(first.len(), 1, "the automatic read plans once");
+            let outcome = session
+                .run(&mut ws, first.into_iter().next().unwrap(), 1_000)
+                .await
+                .unwrap();
+            assert!(matches!(outcome, RunOutcome::NothingUsable { .. }));
+            // Not settled: the automatic path plans the same block once more.
+            let retry = session.tick(&ws, 200_000, ENV);
+            assert_eq!(retry.len(), 1, "one automatic retry stays available");
+            let outcome = session
+                .run(&mut ws, retry.into_iter().next().unwrap(), 201_000)
+                .await
+                .unwrap();
+            assert!(matches!(outcome, RunOutcome::NothingUsable { .. }));
+        });
+        assert_eq!(llm.calls(), 2);
+        assert!(
+            session.tick(&ws, 400_000, ENV).is_empty(),
+            "after the one retry the blocks settle until their text changes"
+        );
+        // A press reads again even settled.
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 401_000)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 402_000).await.unwrap();
+            assert!(matches!(outcome, RunOutcome::NothingUsable { .. }));
+        });
+        assert_eq!(llm.calls(), 3, "the press was one more call, no loop");
+
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_responses(["{not json"]),
+            ProviderKind::Anthropic,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+                .unwrap();
+            let err = session.run(&mut ws, run, 1_000).await;
+            assert!(
+                matches!(err, Err(ReaderError::Response(_))),
+                "a cloud broken reply still fails: {err:?}"
+            );
+        });
     }
 }

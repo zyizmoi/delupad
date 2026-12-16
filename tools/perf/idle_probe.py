@@ -32,6 +32,8 @@ import tempfile
 import time
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from app_launch import app_env, resolve_binary
 REPO = HERE.parent.parent
 SCENES = ['short', 'large', 'long', 'photo', 'stress', 'multi', 'burst']
 PARAGRAPH = 'A plain paragraph with some text.\n\n'
@@ -159,8 +161,11 @@ def wait_for_quiescence(usage, pid, description, threshold_pct=0.5, consecutive=
 
 
 def run(args, scene, work, helper, usage):
+    # Through the shared launcher: secrets stay in memory in every profile, a
+    # build without the switch is refused, a release binary needs --release-ok.
+    args.binary = resolve_binary(args.binary, allow_release=args.release_ok)
     library, paths = fixture(work, scene, args.prefs)
-    env = dict(os.environ, DELU_HOME=str(library), DELU_NO_TELEMETRY='1')
+    env = app_env(dict(os.environ, DELU_HOME=str(library), DELU_NO_TELEMETRY='1'))
     for key in ('DELU_FOLDERS', 'FDL_SCRIPT', 'FDL_FRAMES', 'FDL_NOBLINK', 'FDL_ANIMATE'):
         env.pop(key, None)
     start = time.monotonic()
@@ -219,6 +224,8 @@ def run(args, scene, work, helper, usage):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path)
+    parser.add_argument('--release-ok', action='store_true',
+                        help='acknowledge a release binary (a named speed measurement)')
     parser.add_argument('scenes', choices=SCENES, nargs='+')
     parser.add_argument('--warmup', type=int, default=60,
                         help='minimum seconds before visible quiescence can be declared')

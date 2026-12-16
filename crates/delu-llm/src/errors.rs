@@ -91,6 +91,21 @@ pub(crate) fn map(e: &ProviderError) -> LlmError {
             if status != 401 && QUOTA.iter().any(|q| body.contains(q)) {
                 return LlmError::QuotaExceeded(r.body.chars().take(300).collect());
             }
+            // A 400 naming the schema field is the server refusing the
+            // structured-output schema itself, kept apart from a generic
+            // request refusal so only this one may be retried schema-less.
+            if status == 400 && (body.contains("response_format") || body.contains("json_schema")) {
+                return LlmError::SchemaRefused;
+            }
+            if status == 400
+                && (body.contains("reasoning_effort")
+                    || (body.contains("reasoning")
+                        && (body.contains("not supported")
+                            || body.contains("unsupported")
+                            || body.contains("unknown"))))
+            {
+                return LlmError::ReasoningRefused;
+            }
             match status {
                 401 | 403 => LlmError::Auth,
                 429 => LlmError::RateLimited {

@@ -571,15 +571,17 @@ pub fn quit(cx: &mut App) {
     // it, this press proceeds at once. Nothing is waited on twice.
     {
         let store = cx.global::<SharedStore>().clone();
-        let past = cx
-            .try_global::<QuitDeadline>()
-            .is_some_and(|d| d.0.is_some_and(|until| Instant::now() >= until));
+        let past = cx.try_global::<QuitDeadline>().is_some_and(|d| {
+            d.0.is_some_and(|until| cx.background_executor().now() >= until)
+        });
         if store.file_task_busy() && !past {
             if cx
                 .try_global::<QuitDeadline>()
                 .is_none_or(|d| d.0.is_none())
             {
-                cx.set_global(QuitDeadline(Some(Instant::now() + QUIT_WAIT)));
+                cx.set_global(QuitDeadline(Some(
+                    cx.background_executor().now() + QUIT_WAIT,
+                )));
             }
             let waiter = store.file_task_waiter();
             cx.spawn(async move |cx| {
@@ -1100,8 +1102,16 @@ pub struct Workspace {
     pub(crate) esc_press: u64,
     pub(crate) spent_press: Option<u64>,
     pub(crate) _esc_intercept: gpui::Subscription,
+    /// Getting started's keys, intercepted before action dispatch so Escape
+    /// in its key field leaves the flow instead of cancelling the field
+    /// (gs_key decides what is taken; stopping here is what "taken" means).
+    pub(crate) _gs_intercept: gpui::Subscription,
     pub(crate) focus: FocusHandle,
     pub(crate) save_task: Option<Task<()>>,
+    /// Busy-pause recovery copies by note id: (copy path, the workspace edit
+    /// count the copy holds). One per note, replaced at each busy pause;
+    /// discarded once a save holding at least that many edits lands.
+    pub(crate) pause_copies: std::collections::HashMap<String, (std::path::PathBuf, u64)>,
     /// Writes 最近打开 and 阅读位置 once switching documents stops (#324).
     view_state_task: Option<Task<()>>,
     /// When the oldest edit not yet on disk was made: a save waits for a
@@ -1347,6 +1357,20 @@ impl Workspace {
                 cx.stop_propagation();
             }
         });
+        let gs_weak = cx.entity().downgrade();
+        let gs_intercept = cx.intercept_keystrokes(move |event, window, cx| {
+            let k = &event.keystroke;
+            if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
+                return;
+            }
+            if let Some(w) = gs_weak.upgrade() {
+                let key = k.key.clone();
+                let handled = w.update(cx, |w, cx| w.gs_key(&key, window, cx));
+                if handled {
+                    cx.stop_propagation();
+                }
+            }
+        });
         let frame = if !quick {
             Frame::Main
         } else if document.is_some() {
@@ -1489,14 +1513,8 @@ impl Workspace {
                         ed.update(cx, |e, cx| e.files_changed(cx));
                     }
                     cx.notify();
-                } else if !this.store.file_task_busy() {
-                    this.cancel_card_drag(cx);
-                    this.cancel_shortcut_recording(cx);
-                    if !this.tree_writes_pending() {
-                        this.flush(cx);
-                    }
-                    #[cfg(not(target_family = "wasm"))]
-                    this.dsync_background_flush(cx);
+                } else {
+                    this.flush_on_window_inactive(window, cx);
                 }
             }),
             cx.subscribe_in(
@@ -1778,6 +1796,7 @@ impl Workspace {
             esc_press: 0,
             spent_press: None,
             _esc_intercept: esc_intercept,
+            _gs_intercept: gs_intercept,
             folded_tops: Default::default(),
             expanded: HashSet::new(),
             show_all_folders: HashSet::new(),
@@ -1787,6 +1806,7 @@ impl Workspace {
             import_apps: None,
             focus: cx.focus_handle(),
             save_task: None,
+            pause_copies: std::collections::HashMap::new(),
             view_state_task: None,
             dirty_since: None,
             unsaved: false,
@@ -1998,7 +2018,7 @@ impl Workspace {
                     && let Some(ed) = &self.editor
                 {
                     match self.store.recover_later(&ed.read(cx).core.doc) {
-                        Ok(()) => kept = true,
+                        Ok(_) => kept = true,
                         Err(e) => crate::logging::write(&format!(
                             "Could not preserve unsaved note: {e:#}"
                         )),
@@ -2994,7 +3014,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.button_new_allowed(click_count) {
+        if self.button_new_allowed(click_count, cx) {
             self.new_doc(window, cx);
         }
     }
@@ -3002,11 +3022,19 @@ impl Workspace {
     /// The guard itself, shared by every button form (including the empty
     /// folder's centred primary, which creates its own way): true when this
     /// press may make its note, recording the press when it may.
-    pub(crate) fn button_new_allowed(&mut self, click_count: usize) -> bool {
+    pub(crate) fn button_new_allowed(
+        &mut self,
+        click_count: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if click_count > 1 {
             return false;
         }
-        let now = Instant::now();
+        // The executor's clock, not the wall clock: in the app both are the
+        // same monotonic time, and in tests the simulated clock decides,
+        // so two simulated clicks cannot fall outside the window just
+        // because the machine was loaded (gate flake, round 4).
+        let now = cx.background_executor().now();
         // The double-tap window: GPUI's own constant on Linux is 400 ms, and the
         // desktop systems' double-click intervals sit in the same span.
         if let Some(t) = self.last_new_note_press
@@ -4394,6 +4422,87 @@ impl Workspace {
         self.flush_inner(cx)
     }
 
+    /// Window inactive (HOME, screen off, another app in front). Nothing
+    /// pending: flush at once. Busy (a file task on its way, or tree
+    /// writes pending): never settle synchronously — `flush`'s
+    /// settlements queue behind the batch lock (`begin_batch` holds it
+    /// for the whole import/delete batch), so settling here could block
+    /// the window thread for the whole batch, long enough for Android
+    /// to end the app (round-2 review Q3). Instead the recovery copy is
+    /// written at once (no library lock; `recover_later_for`) and a
+    /// landed waiter flushes the note as soon as the batch ends, if the
+    /// process lives; if it dies first, the recovery copy comes back at
+    /// the next open as its own note. A landed normal save discards the
+    /// recovery copy it supersedes.
+    pub(crate) fn flush_on_window_inactive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_card_drag(cx);
+        self.cancel_shortcut_recording(cx);
+        if cx.try_global::<DataRemoved>().is_none() {
+            if !self.store.file_task_busy() && !self.tree_writes_pending() {
+                self.flush(cx);
+            } else if self.unsaved {
+                // One copy per note, replaced at each busy pause and tracked
+                // by the edit count it holds: a later normal save holding at
+                // least that text discards it (see `discard_pause_copies`),
+                // so returning and typing, or pausing busy twice, never
+                // leaves an older copy to resurrect as a second note.
+                if let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) {
+                    let doc = &ed.read(cx).core.doc;
+                    match self.store.recover_later_for(&id, doc) {
+                        Ok(path) => {
+                            self.pause_copies.insert(id, (path, self.edits));
+                        }
+                        Err(error) => {
+                            crate::logging::write(&format!(
+                                "Could not preserve unsaved note: {error:#}"
+                            ));
+                        }
+                    }
+                }
+                self.spawn_landed_flush(window, cx);
+            }
+            #[cfg(not(target_family = "wasm"))]
+            self.dsync_background_flush(cx);
+        }
+    }
+
+    /// After a busy pause: wait for the batch (and queued tree writes) to
+    /// end, then flush on the window thread. Re-checks after every wake,
+    /// so a new batch starting in between re-arms the wait instead of
+    /// queueing its save behind the new lock. The flush discards the
+    /// tracked pause copies it supersedes (`discard_pause_copies`).
+    fn spawn_landed_flush(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.save_task = Some(cx.spawn_in(window, async move |this, cx| {
+            loop {
+                Self::tree_writes_landed(&this, cx).await;
+                let landed = this.update(cx, |w, cx| {
+                    if w.store.file_task_busy() || w.tree_writes_pending() {
+                        return false;
+                    }
+                    w.flush_inner(cx);
+                    true
+                });
+                if landed.unwrap_or(true) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Discard note `id`'s busy-pause recovery copy once a save holding at
+    /// least the edits it holds has landed: the saved file supersedes the
+    /// copy, and keeping it would resurrect a duplicate “(recovered
+    /// copy)” note at the next open. Copies holding newer edits stay.
+    pub(crate) fn discard_pause_copies(&mut self, id: &str, landed_edits: u64) {
+        if let Some((path, edits)) = self.pause_copies.get(id)
+            && *edits <= landed_edits
+        {
+            let path = path.clone();
+            self.pause_copies.remove(id);
+            let _ = delu_doc::vfs::remove_file(&path);
+        }
+    }
+
     /// The save itself. The on-save reader trigger (F10) does not live here: it fires
     /// only from the editor's explicit save (`EditorEvent::Save`), never from the
     /// flushes sync rounds, note switches and quit share.
@@ -4463,6 +4572,14 @@ impl Workspace {
             return submitted && !comment_blocked;
         }
         if !self.unsaved {
+            // Already clean: the last landed save holds this text, so a
+            // pause copy holding no more edits than that is superseded.
+            // (A comment-side failure above does not stop the note's own
+            // text from being saved, so it does not stop the discard.)
+            if let Some(id) = self.current.clone() {
+                let edits = self.edits;
+                self.discard_pause_copies(&id, edits);
+            }
             return submitted && !comment_blocked;
         }
         let (Some(id), Some(ed)) = (self.current.clone(), self.editor.clone()) else {
@@ -4481,12 +4598,14 @@ impl Workspace {
             doc.doc_links(),
             delu_doc::markdown::wiki_links(doc),
         );
+        let landed_edits = self.edits;
         match self
             .store
             .with(Some(&id), |s| s.save_editor_naming_later(&id, doc))
         {
             Ok((meta, name_due)) => {
-                self.saved_ok(id, Some(ed), meta, name_due, parts, true, cx);
+                self.saved_ok(id.clone(), Some(ed), meta, name_due, parts, true, cx);
+                self.discard_pause_copies(&id, landed_edits);
             }
             Err(e) => {
                 // H1: the file changed outside while this note was open. Merge
@@ -4494,7 +4613,10 @@ impl Workspace {
                 if e.downcast_ref::<crate::store::ChangedOnDisk>().is_some()
                     && self.merge_refused_save(&id, cx)
                 {
-                    // Adopted whole: nothing is left unsaved.
+                    // Adopted whole (the merged text was written to disk):
+                    // nothing is left unsaved, and the pause copy's text is
+                    // in that merged save, so it is superseded.
+                    self.discard_pause_copies(&id, landed_edits);
                 } else {
                     self.status = SaveStatus::Failed(crate::localized_format!(
                         "保存失败：{}",
@@ -6498,16 +6620,9 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                // Getting started's keys (consent above it, handled just above).
-                if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
-                    && w.gs_key(k.key.as_str(), window, cx)
-                {
-                    if k.key == "escape" {
-                        w.esc_spend();
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
+                // Getting started's keys are taken by its keystroke interceptor
+                // (registered in build_window), before action dispatch; consent
+                // above still wins through gs_key's own shown check.
                 if !(k.modifiers.platform || k.modifiers.control || k.modifiers.alt)
                     && w.voice_key(k.key.as_str(), window, cx)
                 {
