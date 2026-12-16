@@ -269,6 +269,30 @@ impl IdGen for SeqIdGen {
     }
 }
 
+/// An [`IdGen`] handing out sequential ULID-shaped ids (`01...`), for tests
+/// that need minted note ids to read back as our format.
+#[derive(Debug, Default)]
+pub struct SeqUlidGen {
+    next: AtomicU64,
+}
+
+impl SeqUlidGen {
+    /// A generator starting at the first id.
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            next: AtomicU64::new(1),
+        }
+    }
+}
+
+impl IdGen for SeqUlidGen {
+    fn new_id(&self) -> String {
+        let n = self.next.fetch_add(1, Ordering::SeqCst);
+        crate::ulid(0, u128::from(n))
+    }
+}
+
 /// A [`RandomSource`](crate::RandomSource) that hands out a fixed byte sequence in order,
 /// wrapping at the end. For tests and test vectors only: never in shipped code.
 ///

@@ -14,6 +14,31 @@
 > (minimal dependencies), Article 5 (the AI never writes note text), Article 6
 > (new dependencies reviewed, untrusted input stays inert).
 
+## Note identity (annotation logs)
+
+The reader's durable note identity is the frontmatter `delu-id:` key,
+written by `Store::set_note_id` (`delu-doc`) when a note is first
+annotated and read back by `delu_md::identity_note_id`, which also reads
+a beta.2 library's legacy ULID-shaped `id:` (any other `id:` value is the
+person's own key: never adopted, never removed or changed, whatever its
+shape, block-scalar and list values included). Identity is never derived
+from a path: a blank note transits `Untitled.md`, and every note that
+started there must still get its own id. Repair (`delu_core::plan_repairs`,
+planned off the window thread over the whole library, applied through the
+store) removes only `delu-id:` lines it provably wrote; annotation logs
+left by pre-fix builds under timestamp-0 path-hash names are adopted or
+split by quoted text, append-only. A log whose note was seen deleted or
+trashed while the app ran is never adopted by a quote (only the restored
+note, same whole text, or the same file gets it back); otherwise quote
+adoption at the same path needs every open card's judgeable quote in the
+new text and one of them at least 40 characters and unique in the
+library. A template note deleted while the app was closed is the accepted
+leftover. Frontmatter that does not parse (an unclosed fence) is left
+alone by both the splice and the core mirror (`frontmatter_broken`): the
+id then lives only in session memory until the fence is fixed. A splice
+also leaves alone symlinks, read-only files, and files whose `delu-id:`
+appears twice.
+
 ## 0. Why a spec
 
 Four dev → review rounds each fixed one case and broke or missed another:
