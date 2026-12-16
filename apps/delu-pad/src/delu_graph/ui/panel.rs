@@ -3149,6 +3149,12 @@ impl Workspace {
                 ),
                 Phase::Off => ("No library index yet".to_owned(), false, None, false),
                 Phase::Ready if !ai_on => ("Tension checks are off".to_owned(), false, None, true),
+                Phase::Ready if st.held == crate::delu_reader::state::say::PERMISSION => (
+                    crate::delu_reader::state::say::PERMISSION.to_owned(),
+                    false,
+                    None,
+                    false,
+                ),
                 Phase::Ready if st.held == "no provider ready" => (
                     "Waiting for a provider \u{b7} connect one in Settings \u{203a} Delu AI"
                         .to_owned(),

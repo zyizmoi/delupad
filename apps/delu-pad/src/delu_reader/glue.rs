@@ -506,13 +506,15 @@ impl Workspace {
     /// Delu naps while the writer focuses or a gate holds the reader, and wakes after (design/motion.md
     /// section 5). A window that lost focus changes nothing: nobody is looking.
     fn reader_rest_delu(&self, cx: &mut Context<Self>) {
-        if self.reader.held == "window not focused" {
+        if self.reader.held == super::state::Hold::Window {
             return;
         }
         let nap = self.reader.calm
             || matches!(
                 self.reader.held,
-                "low-power mode" | "on battery" | "daily limit reached"
+                super::state::Hold::LowPower
+                    | super::state::Hold::Battery
+                    | super::state::Hold::DailyLimit
             );
         crate::delu_face::rest_state(nap, cx);
     }
@@ -1469,22 +1471,23 @@ impl Workspace {
         let prefs = crate::settings::prefs().reader;
         // Cheap: Secrets caches every keychain read (delu_settings::Cached).
         self.reader_sync_client(cx);
+        use super::state::Hold;
         let held = if !sensed.focused {
-            "window not focused"
+            Hold::Window
         } else if sensed.low_power == Some(true) {
-            "low-power mode"
+            Hold::LowPower
         } else if prefs.battery_on_ask && sensed.on_battery == Some(true) {
-            "on battery"
+            Hold::Battery
         } else if !self.reader.spend.borrow().allows_auto(now) {
-            "daily limit reached"
+            Hold::DailyLimit
         } else if self.reader.stopped_active(now) {
-            "stopped"
+            Hold::Stopped
         } else if self.reader.consent_held {
-            "held until you choose"
+            Hold::Consent
         } else if self.reader.refusal.is_some() {
-            "no provider ready"
+            Hold::NoProvider
         } else {
-            ""
+            Hold::None
         };
         if self.reader.held != held {
             self.reader.held = held;
@@ -1494,7 +1497,7 @@ impl Workspace {
         // Cache the bar's waiting words before any gate ask: a paragraph
         // finished just now already reads as waiting, not idle. Under a
         // battery hold the look hashes every pending block: skip it.
-        if !matches!(held, "on battery" | "low-power mode") {
+        if !matches!(held, Hold::Battery | Hold::LowPower) {
             self.reader.wake_at = self.reader.bridge.as_ref().and_then(|b| b.next_wake(now));
         }
         let gate_was = self.reader.gate_nothing;
@@ -1505,7 +1508,7 @@ impl Workspace {
                 .any(|r| matches!(r, delu_ai::GateReason::RemoteSkip)),
             _ => false,
         };
-        if held == "held until you choose"
+        if held == Hold::Consent
             && !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id())
             && self
@@ -1520,7 +1523,7 @@ impl Workspace {
             crate::delu_consent::request_auto(crate::delu_consent::Action::AutoRead, cx);
         }
         let mut ticked = false;
-        if held.is_empty() {
+        if held == Hold::None {
             // The decision gate answers first ("speak now?"); the tick follows when it has.
             if self.reader_ask_decision(now, cx) {
                 reader_dbg!("delu-reader evaluate: gate asked, returning without a wake");
@@ -1540,7 +1543,7 @@ impl Workspace {
         // Battery / low-power holds: the cheap re-check hashes nothing, so
         // the due-time look (which hashes every pending block) is skipped
         // and the cached wake stands until the hold lifts.
-        let power_held = matches!(held, "on battery" | "low-power mode");
+        let power_held = matches!(held, Hold::Battery | Hold::LowPower);
         let next = if power_held {
             None
         } else {
@@ -1552,7 +1555,7 @@ impl Workspace {
         // Stopped: the wake waits for the later of the pending read's due
         // time and the stop's end, never a busy recheck.
         let next = match (held, next, self.reader.stopped.as_ref().map(|s| s.until_ms)) {
-            ("stopped", n, Some(u)) => Some(n.map_or(u, |t| t.max(u))),
+            (Hold::Stopped, n, Some(u)) => Some(n.map_or(u, |t| t.max(u))),
             _ => next,
         };
         // The bar's waiting and nothing-to-ask words read this cache: the
@@ -1578,7 +1581,7 @@ impl Workspace {
         let sheet_may_open = !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id());
         let day_end =
-            (held == "daily limit reached").then(|| day_end_ms(now, super::env::tz_offset_ms()));
+            (held == Hold::DailyLimit).then(|| day_end_ms(now, super::env::tz_offset_ms()));
         let Some(delay) = wake_delay(held, next, now, ticked, sheet_may_open, day_end) else {
             reader_dbg!(
                 "delu-reader evaluate: no wake (held={held:?} next={next:?} ticked={ticked})"
@@ -5172,7 +5175,7 @@ impl Workspace {
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),
             "detached": self.reader.detached.iter().map(|d| serde_json::json!({"id": d.id, "kind": format!("{:?}", d.kind), "quote": d.quote, "body": d.body})).collect::<Vec<_>>(),
             "editing": self.reader.editing,
-            "held": self.reader.held, "test_double": self.reader.test_double, "refusal": self.reader.refusal,
+            "held": self.reader.held.as_str(), "test_double": self.reader.test_double, "refusal": self.reader.refusal,
             "provider": self.reader.choice.as_ref().map(|c| format!("{:?}", c.provider)),
             "spend": self.reader.spend.borrow().summary(super::clock::now_ms()),
         })
@@ -5300,27 +5303,28 @@ fn stamp_hash(s: &str) -> String {
 /// timer at all, because only an event (an edit, focus, a key save, the sheet's answer) can change
 /// the outcome.
 fn wake_delay(
-    held: &str,
+    held: super::state::Hold,
     next: Option<u64>,
     now: u64,
     ticked: bool,
     sheet_may_open: bool,
     day_end: Option<u64>,
 ) -> Option<Duration> {
+    use super::state::Hold;
     Some(match (held, next) {
         // Battery / low power: a cheap 5-minute re-check (cached power only,
         // nothing hashed); the web also evaluates on `chargingchange`.
-        ("on battery" | "low-power mode", _) => HELD_RECHECK,
+        (Hold::Battery | Hold::LowPower, _) => HELD_RECHECK,
         // Daily cap: sleep to the day's end, when the cap resets.
-        ("daily limit reached", _) => {
+        (Hold::DailyLimit, _) => {
             Duration::from_millis(day_end.map_or(300_000, |t| t.saturating_sub(now)))
         }
         // A key save or a provider pick evaluates again (reader_apply_prefs): no recheck needed.
         // Stopped with nothing owed and no reset time: only a manual try reopens it.
-        (_, None) if held != "stopped" => return None,
-        ("no provider ready", _) => return None,
-        ("stopped", None) => return None,
-        ("", Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked {
+        (_, None) if held != Hold::Stopped => return None,
+        (Hold::NoProvider, _) => return None,
+        (Hold::Stopped, None) => return None,
+        (Hold::None, Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked {
             Duration::from_secs(1)
         } else {
             Duration::ZERO
@@ -5331,17 +5335,17 @@ fn wake_delay(
         // already due, no timer follows: the focus/visibility event that restores the
         // window evaluates at once (as the consent hold below relies on its answer).
         // One shot only — a recheck loop here would be polling while unfocused.
-        ("window not focused", Some(t)) if t > now => Duration::from_millis(t - now),
+        (Hold::Window, Some(t)) if t > now => Duration::from_millis(t - now),
         // Stopped on a used-up plan: wake when the pending read falls due
         // and, with a reset time, when it passes; with neither, a successful
         // Check me (which evaluates again) is the way back.
-        ("stopped", Some(t)) => Duration::from_millis(t.saturating_sub(now)),
-        ("window not focused", _) => return None,
+        (Hold::Stopped, Some(t)) => Duration::from_millis(t.saturating_sub(now)),
+        (Hold::Window, _) => return None,
         // Nothing ticks under the hold, so a due read stays due: waking for it again would poll.
         // The sheet is the first send, so wake once when a read falls due in the future (the
         // sheet opens then); a read due now has already asked for the sheet, and an open or
         // dismissed sheet waits for the person's answer, which evaluates again.
-        ("held until you choose", Some(t)) => {
+        (Hold::Consent, Some(t)) => {
             if !sheet_may_open || t <= now {
                 return None;
             }
@@ -5577,8 +5581,9 @@ pub(crate) enum CheckKind {
 #[cfg(test)]
 mod wake_tests {
     use super::*;
+    use crate::delu_reader::state::Hold;
 
-    const HOLD: &str = "held until you choose";
+    const HOLD: Hold = Hold::Consent;
 
     /// A09-01: under the consent hold a paragraph that is already due stays due (nothing ticks),
     /// so a floored timer re-armed every second for as long as the window was focused. Once the
@@ -5611,10 +5616,13 @@ mod wake_tests {
     #[test]
     fn stopped_wakes_at_the_due_time_and_never_polls_without_one() {
         assert_eq!(
-            wake_delay("stopped", Some(70_000), 10_000, false, true, None),
+            wake_delay(Hold::Stopped, Some(70_000), 10_000, false, true, None),
             Some(Duration::from_millis(60_000))
         );
-        assert_eq!(wake_delay("stopped", None, 10_000, false, true, None), None);
+        assert_eq!(
+            wake_delay(Hold::Stopped, None, 10_000, false, true, None),
+            None
+        );
     }
 
     #[test]
@@ -5652,7 +5660,7 @@ mod wake_tests {
     #[test]
     fn no_provider_ready_sets_no_recheck() {
         assert_eq!(
-            wake_delay("no provider ready", Some(5), 10, false, true, None),
+            wake_delay(Hold::NoProvider, Some(5), 10, false, true, None),
             None
         );
     }
@@ -5661,7 +5669,7 @@ mod wake_tests {
     /// sleeps to the day's end instead of polling.
     #[test]
     fn power_and_spend_gates_keep_the_slow_recheck() {
-        for held in ["on battery", "low-power mode"] {
+        for held in [Hold::Battery, Hold::LowPower] {
             assert_eq!(
                 wake_delay(held, Some(5), 10, false, true, None),
                 Some(HELD_RECHECK)
@@ -5670,14 +5678,7 @@ mod wake_tests {
         }
         let day_end = 10 + 86_400_000;
         assert_eq!(
-            wake_delay(
-                "daily limit reached",
-                Some(5),
-                10,
-                false,
-                true,
-                Some(day_end)
-            ),
+            wake_delay(Hold::DailyLimit, Some(5), 10, false, true, Some(day_end)),
             Some(Duration::from_millis(86_400_000))
         );
         assert_eq!(day_end_ms(10, 0), 86_400_000);
@@ -5687,19 +5688,19 @@ mod wake_tests {
         // evaluate must not lose it, beta.2 QA F5); one already due gets no timer at
         // all — the focus event re-evaluates, so no polling loop runs while unfocused.
         assert_eq!(
-            wake_delay("window not focused", Some(7_000), 10, false, true, None),
+            wake_delay(Hold::Window, Some(7_000), 10, false, true, None),
             Some(Duration::from_millis(6_990))
         );
         assert_eq!(
-            wake_delay("window not focused", Some(5), 10, false, true, None),
+            wake_delay(Hold::Window, Some(5), 10, false, true, None),
             None
         );
         assert_eq!(
-            wake_delay("", Some(15), 10, true, true, None),
+            wake_delay(Hold::None, Some(15), 10, true, true, None),
             Some(Duration::from_secs(1))
         );
         assert_eq!(
-            wake_delay("", Some(15), 10, false, true, None),
+            wake_delay(Hold::None, Some(15), 10, false, true, None),
             Some(Duration::from_millis(5))
         );
     }

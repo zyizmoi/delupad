@@ -4140,7 +4140,7 @@ impl Workspace {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child("Delu is held. Confirm where your draft goes.")
+                    .child(crate::delu_reader::state::say::PERMISSION)
                     .child(
                         div()
                             .id("privacy-review")
@@ -4261,7 +4261,7 @@ impl Workspace {
                     .text_size(px(12.))
                     .text_color(ink(Token::Ink3))
                     .child(glyph("lock", 14., ink(Token::Ink3)))
-                    .child("No draft leaves this device until you choose."),
+                    .child(crate::delu_reader::state::say::PERMISSION),
             );
         }
         block.into_any_element()
@@ -6835,7 +6835,7 @@ impl Workspace {
                 .text_size(px(12.))
                 .line_height(px(16.8))
                 .text_color(ink(Token::Ink3))
-                .child("Delu is held. Confirm where your draft goes.")
+                .child(crate::delu_reader::state::say::PERMISSION)
                 .child(
                     div()
                         .id("cadence-review")
@@ -7309,7 +7309,7 @@ impl Workspace {
                 } else if !crate::delu_sync::capability::contradiction_copy().is_empty() {
                     crate::delu_sync::capability::contradiction_copy().to_owned()
                 } else if held {
-                    "Automatic reads are held. No draft leaves this device until you choose.".to_owned()
+                    crate::delu_reader::state::say::PERMISSION.to_owned()
                 } else if !keyed {
                     "No key yet \u{b7} nothing sent".to_owned()
                 } else {
