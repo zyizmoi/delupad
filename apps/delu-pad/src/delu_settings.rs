@@ -160,6 +160,17 @@ impl LocalApp {
     }
 }
 
+/// The root the saved server is asked at, `None` when no server is saved or its address
+/// is refused.
+fn saved_root(prefs: &ReaderPrefs) -> Option<String> {
+    Provider::OnThisComputer.kind_in_checked(prefs)?;
+    normalize_local_address(&prefs.local_address).or_else(|| match prefs.local_kind {
+        LocalKind::Ollama => Some(delu_llm::OLLAMA_ROOT.to_owned()),
+        LocalKind::LmStudio => Some(delu_llm::LMSTUDIO_ROOT.to_owned()),
+        LocalKind::Custom => None,
+    })
+}
+
 /// How a found server is saved: its kind, and its address when that is not the one its
 /// kind is found at by itself (so a server keeps the address it answered at).
 fn saved_form(found: &delu_llm::DiscoveredLocalServer) -> (LocalKind, String) {
@@ -7259,28 +7270,38 @@ impl Workspace {
     /// and at the saved address, through the no-proxy transport. Nothing is polled; the
     /// answer lands once.
     pub(crate) fn spawn_local_probe(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.spawn_local_look(generation, false, cx);
+    }
+
+    /// [`Self::spawn_local_probe`], or with `saved_only` a look at the saved server alone:
+    /// the other ports are asked only while the person is looking at the setting.
+    fn spawn_local_look(&mut self, generation: u64, saved_only: bool, cx: &mut Context<Self>) {
         if !local_ai_on() {
             return;
         }
         // A saved address is asked too, with its own key, so it is found where it is.
         let saved = {
             let prefs = crate::settings::prefs().reader;
-            Provider::custom_address_in_use(&prefs)
-                .then(|| normalize_local_address(&prefs.local_address))
-                .flatten()
-                .map(|root| {
-                    let kind = match prefs.local_kind {
-                        LocalKind::Ollama => delu_llm::LocalServerKind::Ollama,
-                        LocalKind::LmStudio => delu_llm::LocalServerKind::LmStudio,
-                        LocalKind::Custom => delu_llm::LocalServerKind::Custom,
-                    };
-                    let key = cx
-                        .try_global::<ReaderUi>()
-                        .and_then(|ui| resolve_key(&ui.secrets, Provider::OnThisComputer))
-                        .map(|k| k.expose().to_owned())
-                        .filter(|k| !k.is_empty());
-                    (root, kind, key)
-                })
+            let root = if saved_only {
+                saved_root(&prefs)
+            } else {
+                Provider::custom_address_in_use(&prefs)
+                    .then(|| normalize_local_address(&prefs.local_address))
+                    .flatten()
+            };
+            root.map(|root| {
+                let kind = match prefs.local_kind {
+                    LocalKind::Ollama => delu_llm::LocalServerKind::Ollama,
+                    LocalKind::LmStudio => delu_llm::LocalServerKind::LmStudio,
+                    LocalKind::Custom => delu_llm::LocalServerKind::Custom,
+                };
+                let key = cx
+                    .try_global::<ReaderUi>()
+                    .and_then(|ui| resolve_key(&ui.secrets, Provider::OnThisComputer))
+                    .map(|k| k.expose().to_owned())
+                    .filter(|k| !k.is_empty());
+                (root, kind, key)
+            })
         };
         cx.spawn(async move |this, cx| {
             let http = cx
@@ -7289,6 +7310,7 @@ impl Workspace {
                 .unwrap_or_else(crate::delu_egress::local_http);
             let roots: Vec<(String, delu_llm::LocalServerKind)> = delu_llm::LOCAL_ROOTS
                 .iter()
+                .filter(|_| !saved_only)
                 .map(|(root, kind)| ((*root).to_owned(), *kind))
                 .collect();
             let typed = async {
@@ -7308,20 +7330,31 @@ impl Workspace {
                     servers.push(server);
                 }
             }
-            let _ = this.update(cx, |w, cx| w.finish_local_probe(generation, servers, cx));
+            let _ = this.update(cx, |w, cx| {
+                if saved_only {
+                    // What an earlier look listed stays listed.
+                    let prefs = crate::settings::prefs().reader;
+                    let saved = (prefs.local_kind, prefs.local_address.trim().to_owned());
+                    let others = cx.global::<ReaderUi>().local_servers.iter();
+                    servers.extend(others.filter(|s| saved_form(s) != saved).cloned());
+                }
+                w.finish_local_probe(generation, servers, cx);
+            });
         })
         .detach();
     }
 
-    /// Begins a fresh look even while one is out (an expired waiting press
-    /// starts anew): the older look's answer lands stale and changes
-    /// nothing.
-    pub(crate) fn reader_probe_local_again(&mut self, cx: &mut Context<Self>) {
-        if !local_ai_on() || !cx.has_global::<ReaderUi>() {
+    /// A Check me's one look at the saved server, when the saved model was not on its
+    /// list. `again` starts anew even while a look is out.
+    pub(crate) fn reader_probe_saved_server(&mut self, again: bool, cx: &mut Context<Self>) {
+        if !local_ai_on()
+            || !cx.has_global::<ReaderUi>()
+            || (!again && cx.global::<ReaderUi>().local_probe == LocalProbe::Probing)
+        {
             return;
         }
         let generation = self.begin_local_probe(cx);
-        self.spawn_local_probe(generation, cx);
+        self.spawn_local_look(generation, true, cx);
         cx.notify();
     }
 
