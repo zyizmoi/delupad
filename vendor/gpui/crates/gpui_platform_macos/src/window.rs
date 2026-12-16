@@ -691,7 +691,10 @@ struct MacWindowState {
     pre_fullscreen_traffic_light_frames: Option<TrafficLightFrames>,
     transparent_titlebar: bool,
     previous_modifiers_changed_event: Option<PlatformInput>,
-    keystroke_for_do_command: Option<Keystroke>,
+    // delu: 0175 held-flag-platforms. The keystroke stashed for
+    // `do_command_by_selector` together with the original event's held
+    // flag, so a key routed through the IME keeps its repeat-ness.
+    keystroke_for_do_command: Option<(Keystroke, bool)>,
     do_command_handled: Option<bool>,
     external_files_dragged: bool,
     // Whether the next left-mouse click is also the focusing click.
@@ -3129,7 +3132,10 @@ extern "C" fn handle_key_event(
             {
                 {
                     let mut lock = window_state.as_ref().lock();
-                    lock.keystroke_for_do_command = Some(key_down_event.keystroke.clone());
+                    lock.keystroke_for_do_command = Some((
+                        key_down_event.keystroke.clone(),
+                        key_down_event.is_held,
+                    ));
                     lock.do_command_handled.take();
                     drop(lock);
                 }
@@ -4034,10 +4040,10 @@ extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, _: Sel) {
     let mut event_callback = lock.event_callback.take();
     drop(lock);
 
-    if let Some((keystroke, callback)) = keystroke.zip(event_callback.as_mut()) {
+    if let Some(((keystroke, is_held), callback)) = keystroke.zip(event_callback.as_mut()) {
         let handled = (callback)(PlatformInput::KeyDown(KeyDownEvent {
             keystroke,
-            is_held: false,
+            is_held,
             prefer_character_input: false,
         }));
         state.as_ref().lock().do_command_handled = Some(!handled.propagate);
