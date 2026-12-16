@@ -367,6 +367,9 @@ impl Workspace {
             },
             cx,
         );
+        // Answering the sheet changes consent: any Undo offer made
+        // against the old answer ends (review round 2).
+        self.end_switch_offer(cx);
         if cx.try_global::<ConsentUi>().is_some() {
             let ui = cx.global_mut::<ConsentUi>();
             if let Some(sheet) = sheet_at(ui, id) {
@@ -428,6 +431,7 @@ impl Workspace {
         }
         if was_open {
             self.set_pref(|prefs| prefs.reader.decline(), cx);
+            self.end_switch_offer(cx);
         }
         cx.notify();
     }
