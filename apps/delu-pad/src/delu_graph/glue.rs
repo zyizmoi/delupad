@@ -45,14 +45,28 @@ impl Workspace {
         self.web_dsync_kick(cx);
         let embedder = self.graph_embedder();
         let spend = self.reader.spend.clone();
-        self.graph.update(cx, |g, cx| {
+        let (traces, unchosen_off) = self.graph.update(cx, |g, cx| {
             g.set_prefs(prefs, cx);
             g.set_env(sensed, cx);
             g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), cx);
             g.set_battery_on_ask(reader.battery_on_ask, cx);
             g.set_spend(spend, cx);
             g.open_library(root, cx);
+            let unchosen_off = !g.prefs().ai_relations_decided && !g.prefs().ai_relations;
+            (g.relations_traces_if_needed(), unchosen_off)
         });
+        // Review H2: a stored off with no choice marker is a person who
+        // switched comparisons off before the marker existed exactly
+        // when earlier results are on disk; those stay off, marker
+        // written. No traces: never chosen, on. Unreadable: checked
+        // stays false and the first automatic comparison holds.
+        if traces.is_some() {
+            self.graph
+                .update(cx, |g, cx| g.mark_relations_traces_checked(cx));
+        }
+        if traces == Some(true) && unchosen_off {
+            self.set_pref(|p| p.graph.set_ai_relations(false), cx);
+        }
         self.reader_open_library(cx);
     }
 

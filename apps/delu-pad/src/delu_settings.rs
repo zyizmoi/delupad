@@ -436,11 +436,14 @@ impl Provider {
             Provider::OpenCodeGo,
             Provider::OnThisComputer,
         ];
-        SHOWN.into_iter().filter(|p| p.available()).chain(
-            Provider::ALL
-                .into_iter()
-                .filter(move |p| dev && p.available() && p.is_dev_proxy()),
-        )
+        SHOWN
+            .into_iter()
+            .filter(|p| p.available() && (*p != Provider::OnThisComputer || local_ai_on()))
+            .chain(
+                Provider::ALL
+                    .into_iter()
+                    .filter(move |p| dev && p.available() && p.is_dev_proxy()),
+            )
     }
 
     /// The extra row for a saved provider the list hides: a library saved on a hidden
@@ -456,6 +459,7 @@ impl Provider {
         if p == Provider::NotConnected
             || listed.contains(&p)
             || !p.available()
+            || (p == Provider::OnThisComputer && !local_ai_on())
             || (dev_only && !dev_options(prefs))
         {
             None
@@ -598,6 +602,28 @@ impl Provider {
         }
     }
 
+    /// A model's name for people under this provider: the curated label
+    /// when one exists, else the bundled catalogue's name for the id,
+    /// else the id itself (local models keep their own names).
+    #[must_use]
+    pub fn label_for(self, id: &str) -> String {
+        let curated = Self::model_label(id);
+        if curated != id {
+            return curated.to_owned();
+        }
+        let kind = self
+            .kind()
+            .or_else(|| self.proxy_for().and_then(|p| p.kind()));
+        if let Some(kind) = kind
+            && let Some(m) = delu_ai::bundled_catalogue(&kind)
+                .iter()
+                .find(|m| m.id == id && !m.name.is_empty())
+        {
+            return m.name.clone();
+        }
+        id.to_owned()
+    }
+
     /// A short line under a model in the menu: which jobs it answers.
     #[must_use]
     pub fn model_note(self, id: &str) -> Option<&'static str> {
@@ -690,6 +716,19 @@ impl Provider {
             Provider::ProxyVercelGateway => Provider::VercelGateway.host(),
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenCodeGo => Provider::OpenCodeGo.host(),
+        }
+    }
+
+    /// Where paragraphs and the key really go, named short: in the web
+    /// dev build the calls ride the dev proxy on this computer first
+    /// (the shipped web build calls the provider directly;
+    /// docs/architecture/network.md).
+    #[must_use]
+    pub fn send_host(self) -> String {
+        if self.is_dev_proxy() {
+            format!("Delupad's proxy to {}", self.host())
+        } else {
+            self.host().to_owned()
         }
     }
 
@@ -795,27 +834,27 @@ impl Provider {
             return if session_only && !cfg!(target_family = "wasm") {
                 format!(
                     "Signing in keeps the account token for this session only. The access token goes only to {}.",
-                    self.host()
+                    self.send_host()
                 )
             } else {
                 format!(
                     "Signing in keeps the account token in {where_}. The access token goes only to {}.",
-                    self.host()
+                    self.send_host()
                 )
             };
         }
         if cfg!(target_family = "wasm") {
             format!(
                 "Kept in this tab's memory, never in your notes. Goes only to {}.",
-                self.host()
+                self.send_host()
             )
         } else if session_only {
             format!(
                 "Kept for this session only, never in the keychain or your notes. Goes only to {}.",
-                self.host()
+                self.send_host()
             )
         } else {
-            format!("Lives in {where_}. It goes only to {}.", self.host())
+            format!("Lives in {where_}. It goes only to {}.", self.send_host())
         }
     }
 }
@@ -996,6 +1035,15 @@ pub struct ReaderPrefs {
     /// forgetting the choice clears it.
     #[serde(default)]
     pub consent_declined: bool,
+    /// The version of the consent sheet last answered. 1 names the pairs
+    /// relation checks send (the sheet's text since 2026-12-12, in every
+    /// shipped build since beta.1); 0 is no answer, or an answer to a
+    /// sheet that did not name them (a v0.1.0-era yes, or a migrated
+    /// per-provider answer). Relation checks wait for version 1 (asked
+    /// again before pairs are sent); ordinary reads rest on
+    /// `consent_once` at any version.
+    #[serde(default)]
+    pub consent_version: u8,
     /// The per-provider answers from before consent was asked once ever. Read once at load,
     /// migrated into `consent_once`, then dropped: never saved again.
     #[serde(default, skip_serializing)]
@@ -1041,6 +1089,20 @@ pub struct ReaderPrefs {
     pub gate_refused_until_ms: Option<u64>,
     #[serde(default)]
     pub gate_refused_stamp: String,
+    /// One remembered model per provider (secret name → model id), the same
+    /// shape as `key_hints`. `model` above mirrors the entry for the provider
+    /// in use; switching away and back restores each provider's own pick.
+    /// A file from before this field has no entries: load moves the single
+    /// saved `model` to the provider in use (`migrate_model_picks`).
+    #[serde(default)]
+    pub model_picks: Vec<(String, String)>,
+    /// Who was in use when Delu stopped (provider and model display names),
+    /// beside the stopped line above, so the message names them after a
+    /// restart too. Empty in files from before this field.
+    #[serde(default)]
+    pub stopped_provider: String,
+    #[serde(default)]
+    pub stopped_model: String,
 }
 
 impl Default for ReaderPrefs {
@@ -1060,6 +1122,7 @@ impl Default for ReaderPrefs {
             key_hints: Vec::new(),
             consent_once: false,
             consent_declined: false,
+            consent_version: 0,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
             dev: false,
@@ -1075,6 +1138,9 @@ impl Default for ReaderPrefs {
             stopped_stamp: String::new(),
             gate_refused_until_ms: None,
             gate_refused_stamp: String::new(),
+            model_picks: Vec::new(),
+            stopped_provider: String::new(),
+            stopped_model: String::new(),
         }
     }
 }
@@ -1119,16 +1185,6 @@ impl ReaderPrefs {
             .unwrap_or("")
     }
 
-    /// The model in use from a picker list (`Provider::effective_models`): the saved one
-    /// when the list has it, else the list's first.
-    #[must_use]
-    pub fn model_in<'a>(&'a self, list: &'a [String]) -> &'a str {
-        if !self.model.is_empty() && list.iter().any(|m| m == &self.model) {
-            return &self.model;
-        }
-        list.first().map_or("", |s| s.as_str())
-    }
-
     /// The stored hint for `p`'s saved key, if one was saved with it.
     #[must_use]
     pub fn key_hint(&self, p: Provider) -> Option<&str> {
@@ -1154,12 +1210,94 @@ impl ReaderPrefs {
         }
     }
 
-    /// Changes provider; the model starts over at that provider's first.
+    /// Changes provider; the outgoing provider's model is remembered and
+    /// the incoming provider's remembered model (if any) becomes current,
+    /// so switching away and back keeps each provider's own pick.
     pub fn pick_provider(&mut self, p: Provider) {
-        if self.provider != p {
-            self.provider = p;
-            self.model.clear();
+        if self.provider == p {
+            return;
         }
+        let old = self.provider;
+        let old_model = std::mem::take(&mut self.model);
+        self.store_pick(old, &old_model);
+        // Read the incoming pick from the stored picks directly: once
+        // `provider` is `p`, `remembered_model(p)` reads `model` itself.
+        let next = self
+            .model_picks
+            .iter()
+            .find(|(n, _)| n == p.secret_key())
+            .map_or_else(String::new, |(_, m)| m.clone());
+        self.provider = p;
+        self.model = next;
+    }
+
+    /// Stores (or, with an empty model, drops) `p`'s remembered pick.
+    /// Returns whether the stored picks changed.
+    fn store_pick(&mut self, p: Provider, model: &str) -> bool {
+        let name = p.secret_key();
+        let before = self.model_picks.clone();
+        if model.is_empty() {
+            self.model_picks.retain(|(n, _)| n != name);
+        } else if let Some(slot) = self.model_picks.iter_mut().find(|(n, _)| n == name) {
+            slot.1 = model.to_owned();
+        } else {
+            self.model_picks.push((name.to_owned(), model.to_owned()));
+        }
+        self.model_picks != before
+    }
+
+    /// The model remembered for `p`: the current `model` for the provider
+    /// in use, its stored pick for any other, empty when none was chosen.
+    #[must_use]
+    pub fn remembered_model(&self, p: Provider) -> &str {
+        if p == self.provider {
+            return &self.model;
+        }
+        self.model_picks
+            .iter()
+            .find(|(n, _)| n == p.secret_key())
+            .map_or("", |(_, m)| m.as_str())
+    }
+
+    /// Records `id` as `p`'s model pick (and as the current model when `p`
+    /// is the provider in use).
+    pub fn set_model_for(&mut self, p: Provider, id: &str) {
+        if p == self.provider {
+            self.model = id.to_owned();
+        }
+        self.store_pick(p, id);
+    }
+
+    /// Load-time migration (beta.3): a file from before per-provider picks
+    /// holds one saved model for the provider in use; move it to that
+    /// provider's entry (the legacy Ollama/LM Studio rows fold into
+    /// "On this computer" first, via `migrate_local_server`). Returns true
+    /// when the file changed, so the caller saves it back once.
+    pub(crate) fn migrate_model_picks(&mut self) -> bool {
+        let mut changed = false;
+        for legacy in [Provider::Ollama, Provider::LmStudio] {
+            let legacy_name = legacy.secret_key();
+            let legacy_pick = self
+                .model_picks
+                .iter()
+                .position(|(n, _)| n == legacy_name)
+                .map(|at| self.model_picks.remove(at).1);
+            if let Some(pick) = legacy_pick {
+                changed = true;
+                if self.remembered_model(Provider::OnThisComputer).is_empty()
+                    && self.provider != Provider::OnThisComputer
+                {
+                    self.store_pick(Provider::OnThisComputer, &pick);
+                } else if self.provider == Provider::OnThisComputer && self.model.is_empty() {
+                    self.model = pick;
+                }
+            }
+        }
+        let current = self.model.clone();
+        changed |= self.store_pick(self.provider, &current);
+        // A current entry that disagrees with `model` (a hand-edited or
+        // downgraded file): `model` is the in-use pick and wins.
+        changed
     }
 
     /// What the reader session runs with: when it reads, how many notes, which kinds, battery.
@@ -1218,6 +1356,7 @@ impl ReaderPrefs {
     pub fn confirm(&mut self) {
         self.consent_once = true;
         self.consent_declined = false;
+        self.consent_version = self.consent_version.max(CURRENT_CONSENT_VERSION);
     }
 
     /// Records a “Not now”: the hold stays, and nothing opens the sheet by itself again
@@ -1246,6 +1385,7 @@ impl ReaderPrefs {
     pub fn forget(&mut self) {
         self.consent_once = false;
         self.consent_declined = false;
+        self.consent_version = 0;
     }
 
     /// Load-time migration: a library saved on the old Ollama or LM Studio row moves to
@@ -1278,6 +1418,27 @@ impl ReaderPrefs {
         self.confirmed.clear();
         true
     }
+}
+
+/// The current consent sheet version: the first sheet that names the
+/// pairs relation checks send is version 1 (its text since 2026-12-12).
+pub(crate) const CURRENT_CONSENT_VERSION: u8 = 1;
+
+/// Whether relation checks (pairs sent) still owe the person the current
+/// sheet: they answered yes to an older sheet that did not name the
+/// pairs (version 0), with a remote provider ready to send. Ordinary
+/// reads are not held by this; only pairs wait, and the sheet is asked
+/// again before any pair is sent.
+#[must_use]
+pub(crate) fn relations_consent_stale(
+    prefs: &ReaderPrefs,
+    choice: Option<&crate::delu_reader::provider::Choice>,
+) -> bool {
+    let p = effective_provider(prefs);
+    prefs.consent_once
+        && prefs.consent_version < CURRENT_CONSENT_VERSION
+        && p.is_remote()
+        && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
 }
 
 /// The hold: a remote provider is ready to send (it has a key or a sign-in) and the once-ever
@@ -1428,12 +1589,17 @@ pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
 /// listening under test, so the answer is planted, not awaited).
 #[cfg(test)]
 pub(crate) fn seed_local_probe(cx: &mut App, found: Option<delu_llm::DiscoveredLocalServer>) {
+    // Seeding probe state is asking for local AI: switch it on (the
+    // shipping switch is off in this build).
     set_local_ai_on_for_test(true);
     if !cx.has_global::<ReaderUi>() {
         return;
     }
     let ui = cx.global_mut::<ReaderUi>();
     ui.local_probe_gen += 1;
+    // A seeded answer is the look already spent: renders must not spend
+    // a real probe over it (panel opens reset this flag themselves).
+    ui.local_rechecked = true;
     match &found {
         Some(f) => {
             ui.live_local_infos
@@ -1532,10 +1698,55 @@ pub(crate) fn seed_test_key_check(cx: &mut App, p: Provider, check: KeyCheck) {
     if !cx.has_global::<ReaderUi>() {
         return;
     }
-    let ui = cx.global_mut::<ReaderUi>();
-    // Take ownership of the generation so an in-flight check cannot overwrite.
-    *ui.check_gens.entry(p).or_insert(0) += 1;
-    ui.key_checks.insert(p, check);
+    let accepted = matches!(check, KeyCheck::Works(_));
+    let works_model = match &check {
+        KeyCheck::Works(m) => Some(m.clone()),
+        _ => None,
+    };
+    let pending = {
+        let ui = cx.global_mut::<ReaderUi>();
+        // Take ownership of the generation so an in-flight check cannot overwrite.
+        *ui.check_gens.entry(p).or_insert(0) += 1;
+        if let Some(m) = &works_model {
+            ui.live_models.insert(p, vec![m.clone()]);
+        }
+        ui.key_checks.insert(p, check);
+        ui.pending_activate.remove(&p)
+    };
+    // Mirror the real completion: a Works answer for the provider in use
+    // applies its model; an accepted key comes into use when it was a
+    // deliberate connect, or when nothing connected was in use.
+    if let Some(model) = &works_model {
+        let prefs = crate::settings::prefs().reader;
+        if prefs.provider == p && !model.is_empty() {
+            let mut next = crate::settings::prefs();
+            next.reader.set_model_for(p, model);
+            crate::settings::set_prefs_for_test(next);
+        }
+    }
+    if accepted && (pending || nothing_connected_in_use(cx, &crate::settings::prefs().reader)) {
+        let prefs = crate::settings::prefs().reader;
+        if prefs.provider != p {
+            let prev_pending = cx.global::<ReaderUi>().pending_activate.clone();
+            let mut next = crate::settings::prefs();
+            next.reader.pick_provider(p);
+            crate::settings::set_prefs_for_test(next);
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.switch_gen += 1;
+            ui.switch_undo = Some(SwitchUndo {
+                generation: ui.switch_gen,
+                prev_provider: prefs.provider,
+                prev_model: prefs.model.clone(),
+                prev_picks: prefs.model_picks.clone(),
+                prev_consent_once: prefs.consent_once,
+                prev_consent_declined: prefs.consent_declined,
+                prev_consent_version: prefs.consent_version,
+                prev_pending,
+                toast_title: String::new().into(),
+            });
+            ui.focus_sentence = true;
+        }
+    }
 }
 
 /// The service name a release-profile test run uses: never the app's real keychain entry.
@@ -1870,12 +2081,12 @@ fn proxy_note() -> String {
 pub(crate) fn effective_provider(prefs: &ReaderPrefs) -> Provider {
     let p = prefs.provider;
     let dev_listed = !p.is_dev_proxy() || Provider::listed(dev_options(prefs)).any(|q| q == p);
-    effective_from(p, p.available(), dev_listed)
+    // beta.3 ships no local AI: a saved local choice counts as not
+    // connected while the switch is off (the code stays for 0.3.0).
+    let local_ok = p != Provider::OnThisComputer || local_ai_on();
+    effective_from(p, p.available(), dev_listed && local_ok)
 }
 
-/// The one place a saved choice becomes the running one: a dev-proxy pick this
-/// build does not list, and any provider this platform cannot run (the local
-/// row on web or Android, carried there by synced prefs), both count as not
 /// The provider whose detail the Settings page shows: the row being looked
 /// at when there is one, else the effective (active) provider. Looking is
 /// not using: the active provider changes only on connect or on choosing a
@@ -1888,6 +2099,148 @@ pub(crate) fn viewed_provider(cx: &App, prefs: &ReaderPrefs) -> Provider {
         return v;
     }
     effective_provider(prefs)
+}
+
+/// The provider in use, if one is connected: the effective provider when
+/// it can send (a saved key, a sign-in, a built-in key, a dev proxy) or is
+/// the local row. A saved remote choice with nothing behind it (its key
+/// was removed, or never added) is in use in name only: nothing is in
+/// use, and Delu never picks another provider by itself.
+pub(crate) fn in_use_provider(cx: &mut App, prefs: &ReaderPrefs) -> Option<Provider> {
+    let p = effective_provider(prefs);
+    match p {
+        Provider::NotConnected => None,
+        p if p.is_local() => Some(p),
+        p if provider_ready(cx, p) => Some(p),
+        _ => None,
+    }
+}
+
+/// What the sentence calls the in-use provider: the company for a cloud
+/// row, the server's own name for a local one ("Ollama", "LM Studio", or
+/// "your own server" for another address). A custom address is only ever
+/// used when it is this computer's by construction and resolution, and
+/// is never called "On this computer" in the sentence.
+#[must_use]
+pub(crate) fn sentence_provider_name(
+    p: Provider,
+    prefs: &ReaderPrefs,
+    found: Option<&delu_llm::DiscoveredLocalServer>,
+) -> String {
+    if let Some(real) = p.proxy_for() {
+        return real.name().to_owned();
+    }
+    if p == Provider::OnThisComputer || p.is_local() {
+        return match p.kind_in(prefs) {
+            Some(delu_ai::ProviderKind::Ollama) => "Ollama".to_owned(),
+            Some(delu_ai::ProviderKind::LmStudio) => "LM Studio".to_owned(),
+            // A well-known loopback root saved as a custom address is the
+            // app it names, not "your own server".
+            Some(delu_ai::ProviderKind::OpenAiCompatible { base_url }) => {
+                match known_kind_for_root(base_url.as_str()) {
+                    Some(LocalKind::Ollama) => "Ollama".to_owned(),
+                    Some(LocalKind::LmStudio) => "LM Studio".to_owned(),
+                    _ => "your own server".to_owned(),
+                }
+            }
+            _ => match found {
+                Some(f) => match f.kind {
+                    delu_llm::LocalServerKind::Ollama => "Ollama".to_owned(),
+                    delu_llm::LocalServerKind::LmStudio => "LM Studio".to_owned(),
+                    delu_llm::LocalServerKind::Custom => "your own server".to_owned(),
+                },
+                None => match prefs.local_kind {
+                    LocalKind::Ollama => "Ollama".to_owned(),
+                    LocalKind::LmStudio => "LM Studio".to_owned(),
+                    LocalKind::Custom => "your own server".to_owned(),
+                },
+            },
+        };
+    }
+    p.name().to_owned()
+}
+
+/// The whole sentence for the header hint and a switch's announcement:
+/// "Delu uses Anthropic with Claude Sonnet 5.5" for the provider in use,
+/// `None` when nothing is in use.
+pub(crate) fn in_use_sentence(cx: &mut App, prefs: &ReaderPrefs) -> Option<String> {
+    let p = in_use_provider(cx, prefs)?;
+    let found = local_found_for(cx, p);
+    let name = sentence_provider_name(p, prefs, found.as_ref());
+    let (model, missing) = shown_model(cx, prefs, p);
+    let label = p.label_for(&model);
+    Some(if label.is_empty() {
+        format!("Delu uses {name}")
+    } else if missing {
+        format!("Delu uses {name} with {label} \u{b7} not found")
+    } else {
+        format!("Delu uses {name} with {label}")
+    })
+}
+
+/// What is wrong with the provider in use, if anything: the line under
+/// the sentence and the worried mark both read this one state.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StatusState {
+    /// Connected and answering (or not checked yet).
+    #[default]
+    Fine,
+    /// The provider refused the in-use key.
+    Refused,
+    /// The in-use local server did not answer.
+    NotRunning,
+    /// The in-use remembered model is no longer offered.
+    Missing,
+    /// The key check never reached the provider.
+    Offline,
+}
+
+/// [`StatusState`] for the provider in use (`None` in use is always Fine:
+/// the page shows the heading and no line then).
+#[must_use]
+pub(crate) fn status_state(cx: &App, prefs: &ReaderPrefs, in_use: Option<Provider>) -> StatusState {
+    let Some(u) = in_use else {
+        return StatusState::Fine;
+    };
+    if !cx.has_global::<ReaderUi>() {
+        return StatusState::Fine;
+    }
+    let ui = cx.global::<ReaderUi>();
+    if u.is_local() {
+        if u.saved_custom_refused(prefs) {
+            return StatusState::NotRunning;
+        }
+        if ui.local_found.is_none() && ui.local_probe == LocalProbe::NotFound {
+            return StatusState::NotRunning;
+        }
+        let saved = prefs.remembered_model(u).to_owned();
+        let live = ui.live_models.get(&u).cloned();
+        if pick_missing(u, &saved, live.as_deref()) {
+            return StatusState::Missing;
+        }
+        return StatusState::Fine;
+    }
+    match ui.key_checks.get(&u) {
+        Some(KeyCheck::Refused) => StatusState::Refused,
+        Some(KeyCheck::NoNetwork) => StatusState::Offline,
+        _ => {
+            let live = ui.live_models.get(&u).cloned();
+            let saved = prefs.remembered_model(u).to_owned();
+            if pick_missing(u, &saved, live.as_deref()) {
+                StatusState::Missing
+            } else {
+                StatusState::Fine
+            }
+        }
+    }
+}
+
+/// The last probe's found server, for sentence naming.
+fn local_found_for(cx: &App, p: Provider) -> Option<delu_llm::DiscoveredLocalServer> {
+    if p != Provider::OnThisComputer || !cx.has_global::<ReaderUi>() {
+        return None;
+    }
+    cx.global::<ReaderUi>().local_found.clone()
 }
 
 /// The model a probe answer saves: the server's first, only when nothing is
@@ -1910,6 +2263,80 @@ pub(crate) fn missing_saved_model(saved: &str, live: Option<&[String]>) -> Optio
     Some(format!(
         "{saved} isn't on this computer any more. Choose a model in Settings \u{203a} Delu AI."
     ))
+}
+
+/// Whether `saved` (a provider's remembered pick) is missing from what the
+/// provider last answered: a live list exists, is non-empty, and does not
+/// contain it — and no curated or catalogue entry knows it either. Local
+/// rows use [`missing_saved_model`]'s rule. The OpenCode rows keep their
+/// own not-available flow and never read as a plain missing pick here.
+#[must_use]
+pub(crate) fn pick_missing(p: Provider, saved: &str, live: Option<&[String]>) -> bool {
+    if saved.is_empty() {
+        return false;
+    }
+    if p.is_local() {
+        return missing_saved_model(saved, live).is_some();
+    }
+    if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
+        return false;
+    }
+    let Some(live) = live.filter(|l| !l.is_empty()) else {
+        return false;
+    };
+    if live.iter().any(|m| m == saved) || p.models().contains(&saved) {
+        return false;
+    }
+    let kind = p.kind().or_else(|| p.proxy_for().and_then(|q| q.kind()));
+    match kind {
+        Some(kind) => !delu_ai::bundled_catalogue(&kind)
+            .iter()
+            .any(|m| m.id == saved),
+        None => true,
+    }
+}
+
+/// The refusal sentence for a missing pick under any provider: kept as the
+/// pick, shown as not found, named here. `None` when the pick is not
+/// missing (see [`pick_missing`]).
+pub(crate) fn missing_pick_line(
+    p: Provider,
+    saved: &str,
+    live: Option<&[String]>,
+) -> Option<String> {
+    if p.is_local() {
+        return missing_saved_model(saved, live);
+    }
+    pick_missing(p, saved, live).then(|| {
+        format!(
+            "{saved} is no longer offered by {}. Choose a model in Settings \u{203a} Delu AI.",
+            p.name()
+        )
+    })
+}
+
+/// The one model name the sentence, the row and the Model box show, and
+/// the model the run really sends: for every provider except the two
+/// tier-mapped OpenCode rows it is exactly [`choice_model`]'s answer over
+/// the effective list (a missing saved pick stays, flagged, and the run
+/// refuses it at client build, so nothing is sent under a gone model).
+/// The OpenCode rows keep their display default: the tier map, not one
+/// model, decides what runs there. Returns (model id, missing).
+#[must_use]
+pub(crate) fn shown_model(cx: &App, prefs: &ReaderPrefs, p: Provider) -> (String, bool) {
+    let saved = prefs.remembered_model(p).to_owned();
+    let live = live_models_for(cx, p);
+    if pick_missing(p, &saved, live.as_deref()) {
+        return (saved, true);
+    }
+    let list = p.effective_models(live.as_deref(), &saved);
+    if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
+        if !saved.is_empty() {
+            return (saved, false);
+        }
+        return (list.first().cloned().unwrap_or_default(), false);
+    }
+    (choice_model(p, &saved, &list, false), false)
 }
 
 /// connected. Nothing downstream then renders its detail, probes for it, or
@@ -2116,18 +2543,17 @@ pub(crate) fn local_status_line(
         (Some(f), _) => {
             let label = local_server_label(f.kind);
             let line = if f.kind == delu_llm::LocalServerKind::Custom {
-                "That app has no models yet. Add one there, then try again.".into()
+                "That app has no models yet. Add one there.".into()
             } else {
-                format!("{label} has no models yet. Add one in {label}, then try again.")
+                format!("{label} has no models yet. Add one in {label}.")
             };
             (line, false)
         }
         (None, LocalProbe::Probing) => ("Looking for Ollama or LM Studio\u{2026}".into(), false),
         (None, _) => {
-            let line = if prefs.local_kind == LocalKind::LmStudio {
-                "Open LM Studio and turn on its local server, then try again."
-            } else {
-                "Open Ollama or LM Studio, then try again."
+            let line = match prefs.local_kind {
+                LocalKind::LmStudio => "Open LM Studio and turn on its local server.",
+                _ => "Open Ollama or LM Studio.",
             };
             (line.into(), false)
         }
@@ -2157,7 +2583,7 @@ pub(crate) fn unreadable_line(local: bool) -> &'static str {
     if local {
         "Delu couldn't read this model's answer. Try a larger model."
     } else {
-        "Delu couldn't read the answer. Try again."
+        "Delu couldn't read the answer."
     }
 }
 
@@ -2559,6 +2985,24 @@ fn notify_press_dropped(dropped: PressRecheck, cx: &mut Context<Workspace>) {
     });
 }
 
+/// What one switch changed, exactly as it was before it: Undo restores
+/// all of it (provider, model picks, consent answers, pending marks)
+/// and never opens the consent sheet. The toast's title rides along so
+/// a later switch or the removal of the switched-to key can take the
+/// offer away where it stands (review H3).
+#[derive(Clone)]
+pub(crate) struct SwitchUndo {
+    generation: u64,
+    prev_provider: Provider,
+    prev_model: String,
+    prev_picks: Vec<(String, String)>,
+    prev_consent_once: bool,
+    prev_consent_declined: bool,
+    prev_consent_version: u8,
+    prev_pending: std::collections::HashSet<Provider>,
+    toast_title: SharedString,
+}
+
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
 pub(crate) struct ReaderUi {
     /// The provider row being looked at (its detail is shown); `None` looks
@@ -2575,19 +3019,22 @@ pub(crate) struct ReaderUi {
     /// and consent all use it, whatever row is looked at or comes into use
     /// while the field is open.
     pub(crate) key_provider: Option<Provider>,
-    secrets: Secrets,
+    pub(crate) secrets: Secrets,
     pub(crate) field: Entity<TextField>,
     pub(crate) editing: bool,
     /// The last automatic check per provider, with the generation that owns it:
     /// a slower earlier check never overwrites a newer key's answer.
     pub(crate) key_checks: std::collections::HashMap<Provider, KeyCheck>,
-    check_gens: std::collections::HashMap<Provider, u64>,
+    pub(crate) check_gens: std::collections::HashMap<Provider, u64>,
     /// On a refused check, the provider whose key this looks like by prefix
     /// (set by the check path only; the key itself never reaches a view).
     wrong_service: std::collections::HashMap<Provider, Provider>,
     /// Saving or removing a key failed: the secret store refused it. Shown in the
     /// key field until the next save succeeds.
     pub(crate) store_failed: bool,
+    /// A paste that was not one key token: shown under the field, never
+    /// saved and never shown back as text.
+    pub(crate) key_error: Option<String>,
     /// The on-this-computer probe: idle until the Delu AI page opens (or the row is
     /// picked), then one short look at the well-known ports. No polling, no launch probe.
     local_probe: LocalProbe,
@@ -2614,13 +3061,29 @@ pub(crate) struct ReaderUi {
     /// Why the last custom address was refused, in plain words.
     local_error: Option<String>,
     /// The key's Remove confirmation is open.
-    removing: bool,
+    pub(crate) removing: bool,
     /// The signed-in ChatGPT account (desktop), read from the secret store.
-    account: Option<String>,
+    pub(crate) account: Option<String>,
     /// A sign-in is waiting for the browser.
     waiting: bool,
     /// Why the last sign-in failed.
     signin_error: Option<String>,
+    /// Providers whose saved key is accepted-pending: a deliberate
+    /// "Connect and use" (or a save while nothing connected is in use)
+    /// switches to them when their check answers Works; a refused key
+    /// changes nothing in use. Cleared when the check lands.
+    pub(crate) pending_activate: std::collections::HashSet<Provider>,
+    /// The last switch's undo snapshot. The toast's Undo carries the
+    /// generation, so a newer switch replaces the offer instead of
+    /// undoing past it.
+    pub(crate) switch_undo: Option<SwitchUndo>,
+    pub(crate) switch_gen: u64,
+    /// A switch landed off-screen (a check answer, a probe): the next
+    /// Settings render puts focus on the sentence.
+    focus_sentence: bool,
+    /// "What leaves this device" was asked for: the next Settings render
+    /// opens More and puts focus on the block.
+    focus_leaves: bool,
     model_open: bool,
     /// Type-to-filter text for a long model list (cleared on open).
     model_filter: String,
@@ -2693,6 +3156,34 @@ fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
+/// One text line of a wrapping row: it shrinks to the row's width and wraps
+/// there, never paints past the column. A flex item's automatic minimum is
+/// its min-content width, and GPUI measures a text line's whole width as that
+/// minimum, so a long sentence would stay on one line and run off the edge.
+/// The debug selector is the text itself: the QA probes find these lines by
+/// their words.
+fn row_text(text: impl Into<SharedString>) -> Div {
+    let text: SharedString = text.into();
+    let sel = text.to_string();
+    div()
+        .debug_selector(move || sel.clone())
+        .min_w_0()
+        .child(text)
+}
+
+/// A key from the clipboard, cleaned exactly as a paste into the field
+/// is (`sanitize_paste_token`, review L5): surrounding quotes and breaks
+/// cut away, anything with whitespace or controls inside refused. The
+/// `Err` is the plain sentence the detail shows instead.
+fn clipboard_key(cx: &App) -> Result<String, &'static str> {
+    match cx.read_from_clipboard().and_then(|i| i.text()) {
+        Some(raw) if !raw.trim().is_empty() => {
+            crate::input::sanitize_paste_token(&raw).ok_or("That doesn't look like a key")
+        }
+        _ => Err("Nothing to paste. Copy the key first."),
+    }
+}
+
 pub(crate) fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
     secret_of(secrets, p).is_some()
 }
@@ -2732,10 +3223,37 @@ pub(crate) fn model_trigger(cx: &App) -> (Option<Bounds<Pixels>>, bool) {
         .map_or((None, false), |ui| (ui.model_bounds.get(), ui.model_open))
 }
 
+/// The sentence's focus handle: not a Tab stop (the provider in the
+/// sentence is text), but a switch puts the keys there so the next Tab
+/// continues from the sentence and a screen reader re-reads it.
+pub(crate) fn sentence_focus_handle(window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state("reader-sentence-focus", cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone()
+}
+
+/// The "What leaves this device" block's focus handle, for the status
+/// link that opens More and lands there.
+pub(crate) fn leaves_focus_handle(window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state("reader-leaves-focus", cx, |_, cx| cx.focus_handle())
+        .read(cx)
+        .clone()
+}
+
 /// Whether the Delu page's Advanced disclosure is open.
 pub(crate) fn reader_advanced_open(cx: &App) -> bool {
     cx.try_global::<ReaderUi>()
         .is_some_and(|ui| ui.advanced_open)
+}
+
+/// Opens or closes More from a test (the phone frame has no pointer to click it).
+#[cfg(test)]
+pub(crate) fn set_reader_advanced_open(cx: &mut App, open: bool) {
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().advanced_open = open;
+    }
 }
 
 /// Makes the session state on first use.
@@ -2745,6 +3263,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
     }
     let secrets = self::secrets(cx);
     let account = signin_account(&secrets);
+    let ws_entity = cx.entity().downgrade();
     let field = cx.new(|cx| {
         let mut f = TextField::new("Paste your key", cx);
         f.mono = true;
@@ -2752,6 +3271,36 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         f.line_height = 18.;
         f.placeholder_color = ink(Token::Ink3);
         f.suggestions = false; // a key is not prose (11.8)
+        // A pasted key is never readable, not for a moment: dots while
+        // typing, and a paste into the empty field saves at once (the
+        // Paste button's own path) and shows only the hint.
+        f.masked = true;
+        let ws_entity = ws_entity.clone();
+        f.on_masked_paste = Some(std::rc::Rc::new(move |field, raw, cx| {
+            if !field.text.is_empty() {
+                return false;
+            }
+            let Some(key) = crate::input::sanitize_paste_token(&raw) else {
+                cx.global_mut::<ReaderUi>().key_error =
+                    Some("That doesn't look like a key".to_owned());
+                if let Some(ws) = ws_entity.upgrade() {
+                    ws.update(cx, |_, cx| cx.notify());
+                }
+                return true;
+            };
+            let Some(p) = cx.global::<ReaderUi>().key_provider else {
+                return false;
+            };
+            let Some(ws) = ws_entity.upgrade() else {
+                return false;
+            };
+            // The save touches this field's entity (clearing it), which
+            // is mid-update running this hook: defer to the frame's end.
+            cx.defer(move |cx| {
+                ws.update(cx, |w, cx| w.reader_save_key(p, &key, cx));
+            });
+            true
+        }));
         f
     });
     let local_field = cx.new(|cx| {
@@ -2781,50 +3330,29 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
                 .key_provider
                 .filter(|p| *p != Provider::NotConnected)
                 .unwrap_or_else(|| crate::settings::prefs().reader.provider);
-            let secrets = cx.global::<ReaderUi>().secrets.clone();
-            if !text.is_empty() && put_key(&secrets, p, &text).is_err() {
-                // Keep the field open with the text in it, and say the save failed.
-                cx.global_mut::<ReaderUi>().store_failed = true;
-                cx.notify();
-                return;
-            }
-            let saved = !text.is_empty();
-            if saved {
-                clear_opencode_unavailable(w, cx);
-                // The hint is stored now, from the pasted key itself; the
-                // secret is never read back to show it later (task E).
-                w.set_pref(
-                    |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&text))),
-                    cx,
-                );
-                // A saved key becomes active only when nothing connected
-                // is in use; otherwise the provider in use stays.
-                if nothing_connected_in_use(cx, &crate::settings::prefs().reader) {
-                    w.set_pref(|prefs| prefs.reader.pick_provider(p), cx);
-                }
-                crate::delu_consent::key_saved(w, cx, p);
-                w.reader_apply_prefs(cx);
-            }
-            f.update(cx, |f, cx| f.set_text("", cx));
-            {
+            if text.is_empty() {
+                f.update(cx, |f, cx| f.set_text("", cx));
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.editing = false;
                 ui.key_provider = None;
                 ui.store_failed = false;
                 ui.removing = false;
+                cx.notify();
+                return;
             }
-            if saved {
-                // One shared check: the saved key is verified against the
-                // provider's model list, no note text sent (task A).
-                w.reader_start_key_check(p, cx);
-            }
-            cx.notify();
+            // The hint is stored at save time, from the pasted key itself;
+            // the secret is never read back to show it later (task E).
+            // Activation waits for the check to accept the key.
+            w.reader_save_key(p, &text, cx);
         }
         TextFieldEvent::Cancel => {
             f.update(cx, |f, cx| f.set_text("", cx));
             let ui = cx.global_mut::<ReaderUi>();
             ui.editing = false;
             ui.key_provider = None;
+            cx.notify();
+        }
+        TextFieldEvent::Changed if cx.global_mut::<ReaderUi>().key_error.take().is_some() => {
             cx.notify();
         }
         _ => {}
@@ -2840,6 +3368,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         check_gens: std::collections::HashMap::new(),
         wrong_service: std::collections::HashMap::new(),
         store_failed: false,
+        key_error: None,
         local_probe: LocalProbe::Idle,
         local_probe_gen: 0,
         local_found: None,
@@ -2854,6 +3383,11 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         account,
         waiting: false,
         signin_error: None,
+        pending_activate: std::collections::HashSet::new(),
+        switch_undo: None,
+        switch_gen: 0,
+        focus_sentence: false,
+        focus_leaves: false,
         model_open: false,
         model_filter: String::new(),
         model_filter_focus: None,
@@ -2909,6 +3443,9 @@ impl Workspace {
             let ui = cx.global_mut::<ReaderUi>();
             ui.waiting = true;
             ui.signin_error = None;
+            // "Sign in and use" is deliberate: pending until the sign-in
+            // returns accepted (its check is the validated result).
+            ui.pending_activate.insert(Provider::ChatGpt);
         }
         cx.open_url(&started.pending.authorize_url);
         cx.notify();
@@ -2981,7 +3518,16 @@ impl Workspace {
         ui.account = None;
         ui.signin_error = None;
         ui.key_checks.remove(&Provider::ChatGpt);
-        ui.check_gens.remove(&Provider::ChatGpt);
+        // The generation only ever rises: removing it would let a stale
+        // in-flight answer match the next check's generation (review H1).
+        *ui.check_gens.entry(Provider::ChatGpt).or_insert(0) += 1;
+        ui.pending_activate.remove(&Provider::ChatGpt);
+        // Any sign-out ends the Undo offer (review round 2).
+        self.end_switch_offer(cx);
+        // Signing out of the provider in use leaves nothing in use.
+        if crate::settings::prefs().reader.provider == Provider::ChatGpt {
+            self.set_pref(|p| p.reader.pick_provider(Provider::NotConnected), cx);
+        }
         self.reader_apply_prefs(cx);
         cx.notify();
     }
@@ -2989,12 +3535,43 @@ impl Workspace {
 
 // ---- small parts
 
+/// Keeps the keyboard's focus in the fold: the focused control's reported
+/// box (a `focus::control` or roving member) is scrolled into view, the
+/// least amount that shows it whole (Getting started's rule).
+fn scroll_focused_into_view(scroll: &ScrollHandle, window: &mut Window, cx: &mut App) {
+    let vp = scroll.bounds();
+    if f32::from(vp.size.height) <= 0. {
+        return;
+    }
+    let Some(focused) = window.focused(cx) else {
+        return;
+    };
+    let Some(b) = crate::design::focus::bounds_of(&focused) else {
+        return;
+    };
+    let off = scroll.offset();
+    let mut y = f32::from(off.y);
+    if b.size.height > vp.size.height {
+        y += f32::from(vp.top() - b.top());
+    } else if b.bottom() > vp.bottom() {
+        y -= f32::from(b.bottom() - vp.bottom());
+    } else if b.top() < vp.top() {
+        y += f32::from(vp.top() - b.top());
+    }
+    let max = f32::from(scroll.max_offset().y).max(0.);
+    y = y.clamp(-max, 0.);
+    if (y - f32::from(off.y)).abs() > 0.5 {
+        scroll.set_offset(point(px(0.), px(y)));
+    }
+}
+
 fn step_button(id: &'static str, text: &'static str) -> Stateful<Div> {
+    let t = td();
     div()
         .id(id)
         .debug_selector(move || id.to_owned())
-        .w(px(28.))
-        .h(px(26.))
+        .w(px(if t { 44. } else { 28. }))
+        .h(px(if t { 44. } else { 26. }))
         .flex()
         .items_center()
         .justify_center()
@@ -3058,7 +3635,7 @@ fn button(id: &'static str, label: impl Into<SharedString>, h: f32) -> Stateful<
 /// `gs_scroll_focus`.)
 fn try_again_button(cx: &mut Context<Workspace>) -> AnyElement {
     let btn = crate::design::Button::outline("reader-local-retry")
-        .label("Try again")
+        .label("Look again")
         .sized(if td() {
             crate::design::ButtonSize::Touch
         } else {
@@ -3079,37 +3656,10 @@ fn try_again_button(cx: &mut Context<Workspace>) -> AnyElement {
         .into_any_element()
 }
 
-fn switch(id: impl Into<ElementId>, on: bool) -> Stateful<Div> {
-    let (w, h, k) = if td() {
-        (44., 26., 22.)
-    } else {
-        (30., 18., 14.)
-    };
-    let knob = div()
-        .absolute()
-        .top(px(2.))
-        .left(px(if on { w - k - 2. } else { 2. }))
-        .size(px(k))
-        .rounded_full()
-        .bg(if on {
-            ink(Token::Paper)
-        } else {
-            ink(Token::Raised)
-        });
-    div()
-        .id(id)
-        .flex_none()
-        .relative()
-        .w(px(w))
-        .h(px(h))
-        .rounded_full()
-        .bg(if on {
-            ink(Token::Ink)
-        } else {
-            ink(Token::Rule3)
-        })
-        .cursor_pointer()
-        .child(knob)
+/// The one switch: the design system's focusable control (a 44 px target on a
+/// phone around the same painted track), never a second mouse-only drawing.
+fn switch(id: impl Into<ElementId>, on: bool) -> crate::design::focus::Focusable {
+    crate::settings::switch(id, on)
 }
 
 fn label(text: impl Into<SharedString>) -> Div {
@@ -3157,72 +3707,37 @@ pub(crate) const CHATGPT_PRIVACY_NOTE: &str = "On personal plans, OpenAI may use
 pub(crate) const OPENAI_PRIVACY_NOTE: &str = "Billed by OpenAI per token, separately from ChatGPT. OpenAI does not train on what you send; abuse-monitoring logs are kept up to 30 days by default.";
 /// Anthropic tier-1 privacy note (spec §4.4).
 pub(crate) const ANTHROPIC_PRIVACY_NOTE: &str = "Billed by Anthropic per token, separately from Claude subscriptions. Anthropic does not train on what you send through the API.";
-/// OpenCode Zen tier-1 privacy note (spec §4.3, §8.4 shortened).
-pub(crate) const OPENCODE_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.";
-/// The same note where the store keeps the key for this session only (a debug build, or the web).
-pub(crate) const OPENCODE_PRIVACY_NOTE_SESSION: &str = "Your key is kept for this session only, in this build's memory, and goes only to opencode.ai. How long OpenCode Zen and the model maker keep what you send depends on the model. Check the note beside each model.";
-/// OpenCode Go tier-1 privacy note (spec §4.3): the plan passes requests on.
-pub(crate) const OPENCODE_GO_PRIVACY_NOTE: &str = "Your key stays in your device keychain and goes only to opencode.ai. Go passes each request to its model provider. Nothing from your notes is sent until you confirm where drafts go.";
-/// The same note where the store keeps the key for this session only.
-pub(crate) const OPENCODE_GO_PRIVACY_NOTE_SESSION: &str = "Your key is kept for this session only, in this build's memory, and goes only to opencode.ai. Go passes each request to its model provider. Nothing from your notes is sent until you confirm where drafts go.";
 
-/// The OpenCode Zen note for the store in use: the keychain wording, or the session-only one.
-fn opencode_privacy_note(session_only: bool) -> &'static str {
-    if session_only {
-        OPENCODE_PRIVACY_NOTE_SESSION
+/// The per-provider facts for "What leaves this device": who bills, what
+/// is trained on, how long logs are kept, and where the key stays — short
+/// sentences, kept in full (never shortened away).
+fn provider_privacy_full_for(p: Provider, session_only: bool) -> Option<String> {
+    let kept = if session_only {
+        "Your key is kept for this session only."
     } else {
-        OPENCODE_PRIVACY_NOTE
-    }
-}
-
-/// The OpenCode Go note for the store in use.
-fn opencode_go_privacy_note(session_only: bool) -> &'static str {
-    if session_only {
-        OPENCODE_GO_PRIVACY_NOTE_SESSION
-    } else {
-        OPENCODE_GO_PRIVACY_NOTE
-    }
-}
-
-/// The short per-provider privacy note shown under the connection control in tier 1.
-fn provider_privacy_note_for(p: Provider, session_only: bool) -> Option<&'static str> {
-    match p {
-        Provider::ChatGpt => Some(CHATGPT_PRIVACY_NOTE),
-        Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
-        Provider::Anthropic => Some(ANTHROPIC_PRIVACY_NOTE),
-        Provider::OpenCode => Some(opencode_privacy_note(session_only)),
-        Provider::OpenCodeGo => Some(opencode_go_privacy_note(session_only)),
-        _ => None,
-    }
-}
-
-/// The full per-provider privacy text for the More block. ChatGPT's is the §15.4 form;
-/// OpenCode's is the §8.4 paragraph updated to the one OpenCode option (spec §4.3).
-fn provider_privacy_full_for(p: Provider, session_only: bool) -> Option<&'static str> {
-    match p {
-        Provider::ChatGpt => Some(if session_only {
-            "Delupad talks to OpenAI directly from this device; your sign-in tokens are kept for this session only and are never sent to us. Delupad never asks for your ChatGPT password."
-        } else {
-            "Delupad talks to OpenAI directly from this device; your sign-in tokens stay in your device keychain and are never sent to us. Delupad never asks for your ChatGPT password."
-        }),
-        Provider::OpenCode => Some(if session_only {
-            "OpenCode. You bring your own OpenCode Console API key. Delupad keeps it for this session only and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes."
-        } else {
-            "OpenCode. You bring your own OpenCode Console API key. Delupad stores it in your device keychain and sends it only to opencode.ai. How long OpenCode and the model provider keep what you send depends on the model: many OpenCode models are zero-retention and not trained on, but some are not. Muse Ember 1.1 Free is not used for training and is retained for 30 days, and is only available in certain regions. Models that train on your content are not listed in Delupad. Check the model note beside each model before sending it private notes."
-        }),
-        Provider::OpenAi => Some(OPENAI_PRIVACY_NOTE),
-        Provider::Anthropic => Some(if session_only {
-            "Anthropic. Your own API key is kept for this session only and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password."
-        } else {
-            "Anthropic. Your own API key is stored in your device keychain and sent only to api.anthropic.com. Anthropic does not train on API inputs; its commercial terms keep abuse-monitoring logs for a limited time. Delupad never asks for your Claude password."
-        }),
-        Provider::OpenCodeGo => Some(if session_only {
-            "OpenCode Go. Your Go plan key is kept for this session only and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted."
-        } else {
-            "OpenCode Go. Your Go plan key is stored in your device keychain and sent only to opencode.ai. Go passes each request to the model provider that serves it. Go is meant for coding agents; Delupad asks you to accept its terms before a Go key can be pasted."
-        }),
-        _ => None,
-    }
+        "Your key stays in your device keychain."
+    };
+    Some(match p {
+        Provider::ChatGpt => format!(
+            "{CHATGPT_PRIVACY_NOTE} {}",
+            if session_only {
+                "Your sign-in token is kept for this session only."
+            } else {
+                "Your sign-in token stays in your device keychain."
+            }
+        ),
+        Provider::OpenCode => format!(
+            "You bring your own OpenCode Console API key, billed per token by OpenCode. How long OpenCode and the model maker keep what you send depends on the model. Muse Ember 1.1 Free is not used for training and is retained for 30 days. {kept}"
+        ),
+        Provider::OpenAi => format!("{OPENAI_PRIVACY_NOTE} {kept}"),
+        Provider::Anthropic => format!(
+            "{ANTHROPIC_PRIVACY_NOTE} Its abuse-monitoring logs are kept for a limited time. {kept}"
+        ),
+        Provider::OpenCodeGo => format!(
+            "Billed by your Go plan through OpenCode. Go passes each request to the model provider that serves it. {kept}"
+        ),
+        _ => return None,
+    })
 }
 
 /// The plan-limit fact (spec §4.1): rendered as this sentence, the Manage usage link,
@@ -3316,25 +3831,50 @@ pub(crate) fn opencode_refused_free_model(
     (free && model == picked).then(|| model.clone())
 }
 
-/// A provider tile's descriptor (under its name) and state (at its right): the copy pass's
-/// four states. No provider connected needs no network, so it says so as a fact, never as a
-/// fault; a ChatGPT sign-in is not a key, so it never reads "No key yet" (F08).
+/// What a provider row's right side carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RowRight {
+    /// Nothing.
+    None,
+    /// This provider is in use (text with a tick, never a button).
+    InUse,
+    /// Connected and switchable.
+    Use,
+    /// ChatGPT before sign-in: opens its detail.
+    SignIn,
+    /// A key provider before a key: opens its detail.
+    AddKey,
+    /// A local server that did not answer: probe again.
+    LookAgain,
+    /// A local probe is running.
+    Looking,
+    /// A refused key: no Use; Replace key opens the detail field.
+    Replace,
+    /// A saved key not yet accepted: no Use; Try again rechecks it.
+    TryAgain,
+}
+
+/// A provider tile's descriptor (under its name) and right side: the
+/// beta.3 copy. Connected means ready to use, never "in use" — the
+/// right side says In use only for the one provider in use. `shown` is
+/// the provider's shown model (remembered pick or its list's first).
+#[allow(clippy::too_many_arguments)]
 fn provider_tile_copy(
     q: Provider,
-    _prefs: &ReaderPrefs,
+    prefs: &ReaderPrefs,
     probe: LocalProbe,
     found: Option<&delu_llm::DiscoveredLocalServer>,
     keyed: bool,
     signed_in: bool,
-    on: bool,
-    model: &str,
+    in_use: bool,
+    nothing_in_use: bool,
+    shown: &str,
+    missing: bool,
     check: Option<&KeyCheck>,
-) -> (String, &'static str) {
-    let first = q.models().first().copied().unwrap_or("");
-    // A failed check must not look connected: only a Works answer earns the
-    // model-name sub. Until then the row reads as it did with no key, and
-    // its state says the check never confirmed it. (No check yet keeps the
-    // saved-key shape: spec section 4.2 Connected (saved).)
+) -> (String, RowRight) {
+    // A failed check must not look connected: only a Works answer (or no
+    // check yet, for a key saved before this session) earns the
+    // Connected sub. A refused key reads "Key refused" instead.
     let failed = matches!(
         check,
         Some(
@@ -3347,72 +3887,106 @@ fn provider_tile_copy(
                 | KeyCheck::Failed
         )
     ) && !builtin::present(q);
+    let refused = matches!(check, Some(KeyCheck::Refused)) && !builtin::present(q);
+    let shown_label = q.label_for(shown);
+    let connected = |label: &str| -> String {
+        if label.is_empty() {
+            "Saved key".to_owned()
+        } else if missing {
+            format!("Connected \u{b7} {label} \u{b7} not found")
+        } else {
+            format!("Connected \u{b7} {label}")
+        }
+    };
     let sub: String = match q {
         Provider::NotConnected => "No provider connected".into(),
         #[cfg(feature = "dev-proxy")]
         p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
         Provider::Ollama => "Ollama".into(),
         Provider::LmStudio => "LM Studio".into(),
-        Provider::OnThisComputer => match (found, probe) {
-            (Some(f), _) if f.models.is_empty() => {
-                format!("{} \u{b7} no models", local_server_label(f.kind))
+        Provider::OnThisComputer => match found {
+            Some(f) if f.models.is_empty() => {
+                let label = match f.kind {
+                    delu_llm::LocalServerKind::Ollama => "Ollama",
+                    delu_llm::LocalServerKind::LmStudio => "LM Studio",
+                    delu_llm::LocalServerKind::Custom => "your own server",
+                };
+                format!("{label} \u{b7} no models")
             }
-            (Some(f), _) => {
-                let n = f.models.len();
-                format!(
-                    "{} \u{b7} {} model{}",
-                    local_server_label(f.kind),
-                    n,
-                    if n == 1 { "" } else { "s" }
-                )
+            Some(f) => {
+                let label = match f.kind {
+                    delu_llm::LocalServerKind::Ollama => "Ollama",
+                    delu_llm::LocalServerKind::LmStudio => "LM Studio",
+                    delu_llm::LocalServerKind::Custom => "your own server",
+                };
+                if in_use || !nothing_in_use {
+                    if missing {
+                        format!("{label} \u{b7} {shown_label} \u{b7} not found")
+                    } else {
+                        format!("{label} \u{b7} {shown_label}")
+                    }
+                } else {
+                    format!("{label} is ready")
+                }
             }
-            (None, LocalProbe::Probing) => "Looking for Ollama or LM Studio\u{2026}".into(),
-            (None, _) => "Ollama or LM Studio".into(),
+            None if probe == LocalProbe::Probing => {
+                "Looking for Ollama or LM Studio\u{2026}".into()
+            }
+            None => {
+                let _ = prefs;
+                "Ollama or LM Studio".into()
+            }
         },
-        Provider::ChatGpt if signed_in => {
-            if on {
-                Provider::model_label(model).to_owned()
-            } else {
-                Provider::model_label(first).to_owned()
-            }
-        }
+        _ if refused && keyed => "Key refused".into(),
+        Provider::ChatGpt if signed_in => connected(&shown_label),
         Provider::ChatGpt => "Sign in with your ChatGPT plan".into(),
         Provider::OpenAi | Provider::Anthropic if !keyed || failed => "Your own API key".into(),
         Provider::OpenCode if (!keyed || failed) && !builtin::present(q) => {
             "Your own key, pay as you go".into()
         }
         Provider::OpenCodeGo if (!keyed || failed) && !builtin::present(q) => "Your Go plan".into(),
-        _ if keyed && !first.is_empty() => {
-            if on {
-                Provider::model_label(model).to_owned()
-            } else {
-                Provider::model_label(first).to_owned()
-            }
-        }
+        _ if keyed && !failed => connected(&shown_label),
         _ if keyed => "Saved key".into(),
+        Provider::OpenAi | Provider::Anthropic => "Your own API key".into(),
+        Provider::OpenCode => "Your own key, pay as you go".into(),
+        Provider::OpenCodeGo => "Your Go plan".into(),
         _ => "No key yet".into(),
     };
-    // The row's right side is presence only ("Saved", "Built in"): the check's
-    // answer (Works, refused, no internet) is shown once, in the key field.
-    let state: &'static str = match q {
-        Provider::NotConnected => "",
-        #[cfg(feature = "dev-proxy")]
-        p if p.is_dev_proxy() => "Dev proxy",
-        Provider::Ollama | Provider::LmStudio => "On this computer",
-        Provider::OnThisComputer => match probe {
-            LocalProbe::Found => "Found",
-            LocalProbe::NotFound => "Not found",
-            _ => "",
-        },
-        // The field shows the signed-in account; the row does not repeat it.
-        Provider::ChatGpt if signed_in => "",
-        Provider::ChatGpt => "Sign in",
-        _ if builtin::present(q) => "Built in",
-        _ if failed && keyed => "Not checked",
-        _ if keyed => "Saved",
-        _ => "No key yet",
+    let right = if in_use {
+        RowRight::InUse
+    } else {
+        match q {
+            Provider::NotConnected => RowRight::None,
+            #[cfg(feature = "dev-proxy")]
+            p if p.is_dev_proxy() => RowRight::Use,
+            Provider::OnThisComputer => {
+                let settled_found = found.is_some_and(|f| !f.models.is_empty());
+                if settled_found {
+                    RowRight::Use
+                } else if probe == LocalProbe::Probing {
+                    RowRight::Looking
+                } else if probe == LocalProbe::NotFound
+                    || found.is_some_and(|f| f.models.is_empty())
+                {
+                    RowRight::LookAgain
+                } else {
+                    RowRight::None
+                }
+            }
+            Provider::Ollama | Provider::LmStudio => RowRight::None,
+            Provider::ChatGpt if signed_in => RowRight::Use,
+            Provider::ChatGpt => RowRight::SignIn,
+            // A refused or merely unchecked key has no Use: Replace key,
+            // or Try again to recheck. Only an accepted (Works) key, or a
+            // built-in one, may switch by Use.
+            _ if refused => RowRight::Replace,
+            _ if builtin::present(q) => RowRight::Use,
+            _ if keyed && matches!(check, Some(KeyCheck::Works(_))) => RowRight::Use,
+            _ if keyed => RowRight::TryAgain,
+            _ => RowRight::AddKey,
+        }
     };
-    (sub, state)
+    (sub, right)
 }
 impl Workspace {
     /// Esc inside Settings, one layer at a time: a page on a phone goes to the page list, and the
@@ -3884,31 +4458,209 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The "Delu AI" page body.
+    /// The line under the sentence: only what the page does not already
+    /// show. Cloud fine is only the "What leaves this device" link;
+    /// local fine, "Stays on this computer"; a missing model gets no
+    /// line at all (the model menu says it), only Look again.
+    fn reader_status_line(
+        &self,
+        prefs: &ReaderPrefs,
+        in_use: Option<Provider>,
+        state: StatusState,
+        held: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some(u) = in_use else {
+            // Nothing in use: the sentence carries the heading; this line
+            // says what that means, or that a found server is ready to Use.
+            let text = match local_found_for(cx, Provider::OnThisComputer) {
+                Some(f) if !f.models.is_empty() => format!(
+                    "{} is ready on this computer.",
+                    sentence_provider_name(Provider::OnThisComputer, prefs, Some(&f))
+                ),
+                _ => "Choose a provider. Until then, nothing is sent.".to_owned(),
+            };
+            return div()
+                .id("reader-status-line")
+                .debug_selector(|| "reader-status-line".into())
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(10.))
+                .text_size(px(if td() { 13. } else { 12.5 }))
+                .line_height(px(18.))
+                .text_color(ink(Token::Ink2))
+                .child(row_text(text))
+                .into_any_element();
+        };
+        let sized = if td() {
+            crate::design::ButtonSize::Touch
+        } else {
+            crate::design::ButtonSize::Sm
+        };
+        let found = local_found_for(cx, u);
+        let sname = sentence_provider_name(u, prefs, found.as_ref());
+        let look_again = crate::design::Button::outline("reader-status-again")
+            .label("Look again")
+            .sized(sized)
+            .debug_selector(|| "reader-status-again".into())
+            .on_click(cx.listener(|w, _, _, cx| {
+                w.reader_probe_local_now(cx);
+            }));
+        let leaves = crate::design::Button::outline("reader-status-leaves")
+            .label("What leaves this device")
+            // At touch density this button keeps the small button's
+            // weight (44px target, small padding and text), not the
+            // 48px phone-action box.
+            .sized(if td() {
+                crate::design::ButtonSize::SmTouch
+            } else {
+                crate::design::ButtonSize::Sm
+            })
+            .debug_selector(|| "reader-status-leaves".into())
+            .on_click(cx.listener(|_, _, _, cx| {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.advanced_open = true;
+                ui.focus_leaves = true;
+                cx.notify();
+            }));
+        let body: AnyElement = match state {
+            StatusState::Refused => div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(10.))
+                .child(
+                    row_text(format!("{sname} refused your key."))
+                        .font_weight(FontWeight(650.))
+                        .text_color(ink(Token::Ink)),
+                )
+                .child(
+                    crate::design::Button::outline("reader-status-replace")
+                        .label("Replace key")
+                        .sized(sized)
+                        .debug_selector(|| "reader-status-replace".into())
+                        .on_click(cx.listener(move |_, _, window, cx| {
+                            let field = {
+                                let ui = cx.global_mut::<ReaderUi>();
+                                ui.viewed = Some(u);
+                                ui.editing = true;
+                                ui.key_provider = Some(u);
+                                ui.removing = false;
+                                ui.field.clone()
+                            };
+                            window.focus(&field.focus_handle(cx), cx);
+                            cx.notify();
+                        })),
+                )
+                .into_any_element(),
+            StatusState::NotRunning => div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(10.))
+                .child(
+                    row_text(format!("{sname} isn't running. Open it."))
+                        .font_weight(FontWeight(650.))
+                        .text_color(ink(Token::Ink)),
+                )
+                .child(look_again)
+                .into_any_element(),
+            StatusState::Missing => {
+                let saved = prefs.remembered_model(u).to_owned();
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .child(row_text(format!(
+                        "{saved} is no longer in {sname}. Choose another model."
+                    )))
+                    .child(look_again)
+                    .into_any_element()
+            }
+            StatusState::Offline => {
+                row_text("You're offline. Delu checks again when you're back.").into_any_element()
+            }
+            StatusState::Fine if held && u.is_remote() => div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(10.))
+                .child(row_text(crate::delu_consent::PERMISSION_LINE))
+                .child(
+                    crate::design::Button::outline("reader-status-review")
+                        .label("Review")
+                        .sized(sized)
+                        .debug_selector(|| "reader-status-review".into())
+                        .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
+                )
+                .into_any_element(),
+            StatusState::Fine if u.is_local() => {
+                // A named address on another machine is never called "on
+                // this computer": it gets the cloud line with its own name.
+                let custom_remote = matches!(
+                    u.kind_in(prefs),
+                    Some(delu_ai::ProviderKind::OpenAiCompatible { .. })
+                );
+                div()
+                    .flex()
+                    .items_center()
+                    .flex_wrap()
+                    .gap(px(10.))
+                    .child(if custom_remote {
+                        row_text(format!("It sends the paragraphs it checks to {sname}."))
+                    } else {
+                        row_text("Your writing stays on this computer.")
+                    })
+                    .child(leaves)
+                    .into_any_element()
+            }
+            StatusState::Fine => div()
+                .flex()
+                .items_center()
+                .flex_wrap()
+                .gap(px(10.))
+                .child(row_text(format!(
+                    "It sends the paragraphs it checks to {sname}."
+                )))
+                .child(leaves)
+                .into_any_element(),
+        };
+        div()
+            .id("reader-status-line")
+            .debug_selector(|| "reader-status-line".into())
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(10.))
+            .text_size(px(if td() { 13. } else { 12.5 }))
+            .line_height(px(18.))
+            .text_color(ink(Token::Ink2))
+            // The body row may shrink to the line: its own minimum would be
+            // its widest text whole (see `row_text`).
+            .child(div().min_w_0().w_full().child(body))
+            .into_any_element()
+    }
+
+    /// The "Delu AI" page body: one sentence, the always-open provider
+    /// list (a row's detail under the row), then what Delu does when it
+    /// checks. Looking never switches; Use does.
     pub(crate) fn reader_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (secrets, editing, store_failed, model_open, field, removing, signed_in, advanced) = {
+        let (secrets, signed_in, model_open, advanced) = {
             let ui = cx.global::<ReaderUi>();
             (
                 ui.secrets.clone(),
-                ui.editing,
-                ui.store_failed,
-                ui.model_open,
-                ui.field.clone(),
-                ui.removing,
                 ui.account.is_some(),
+                ui.model_open,
                 ui.advanced_open,
             )
         };
-        // Effective, not raw: a saved choice this platform cannot run (the local
-        // row on web or Android, synced there) renders as not connected, probes
-        // nothing, and is never written back from here. A row being looked at
-        // shows its own detail without becoming the active provider.
-        let p = viewed_provider(cx, &prefs);
-        // Opening this page looks once for a server on this computer when the row is
-        // chosen: nothing at launch, and no polling while the page stays closed (the
-        // state flips synchronously here so a re-render cannot spawn a second probe).
+        // Opening this page (or looking at the local row) looks once for a
+        // server on this computer; the state flips synchronously here so
+        // a re-render cannot spawn a second probe.
         if let Some(generation) = begin_local_probe_if_due(cx) {
             let ws = cx.entity().downgrade();
             cx.spawn(async move |_, cx| {
@@ -3916,19 +4668,15 @@ impl Workspace {
             })
             .detach();
         }
-        let check = cx.global::<ReaderUi>().key_checks.get(&p).cloned();
-        let looks_like = cx.global::<ReaderUi>().wrong_service.get(&p).copied();
-
+        let in_use_p = in_use_provider(cx, &prefs);
+        let state = status_state(cx, &prefs, in_use_p);
+        let held = settings_consent_held(&prefs, &secrets, signed_in);
         let layout = delu_mobile::metrics::current();
-        // The two-column page needs room for the provider list, the gutter and the fields.
         let narrow_medium = layout == Layout::Overlay
             && f32::from(window.viewport_size().width) < delu_mobile::TWO_COLUMN_MIN;
-        let (compact, medium) = (
-            layout == Layout::Compact || narrow_medium,
-            layout == Layout::Overlay && !narrow_medium,
-        );
+        let compact = layout == Layout::Compact || narrow_medium;
+        let t = td();
         let heading = div()
-            .mb(px(if compact { 2. } else { 22. }))
             .child(
                 div()
                     .font_weight(FontWeight(750.))
@@ -3940,69 +4688,143 @@ impl Workspace {
             .child(
                 div()
                     .mt(px(6.))
-                    .max_w(px(if compact { 420. } else { 760. }))
+                    .max_w(px(620.))
                     .text_size(px(14.5))
                     .line_height(px(20.3))
                     .text_color(ink(Token::Ink2))
-                    .child("Delupad asks questions about your writing. It never writes for you."),
+                    .child("Delu asks questions about your writing. It never writes for you."),
             );
-        // touch layouts list the key providers first, as the design does; the dev ones follow
+        // The sentence: the provider in use as plain bold text (never a
+        // control, never a Tab stop); only the model has a menu.
+        let worried = matches!(
+            state,
+            StatusState::Refused | StatusState::NotRunning | StatusState::Missing
+        );
+        let mark = glyph(
+            if worried {
+                "delu-mark-error"
+            } else {
+                "delu-mark"
+            },
+            22.,
+            ink(Token::Ink),
+        );
+        let (sentence_inner, sentence_text): (AnyElement, String) = match in_use_p {
+            Some(u) => {
+                let found = local_found_for(cx, u);
+                let name = sentence_provider_name(u, &prefs, found.as_ref());
+                let text = in_use_sentence(cx, &prefs).unwrap_or_default();
+                (
+                    div()
+                        .flex()
+                        .items_center()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .text_size(px(19.))
+                        .line_height(px(25.))
+                        .child(mark)
+                        .child("Delu uses")
+                        .child(div().font_weight(FontWeight(750.)).child(name))
+                        .child(div().text_color(ink(Token::Ink2)).child("with"))
+                        .child(self.model_field_for(u, &prefs, model_open, window, cx, true))
+                        .into_any_element(),
+                    text,
+                )
+            }
+            None => (
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(mark)
+                    .child("Delu isn't connected yet")
+                    .into_any_element(),
+                "Delu isn't connected yet".to_owned(),
+            ),
+        };
+        // The whole sentence is one debug text (its aria label), so tests
+        // and probes can find it by the words it reads.
+        let sentence_inner = div()
+            .debug_selector({
+                let t = sentence_text.clone();
+                move || t
+            })
+            .child(sentence_inner)
+            .into_any_element();
+        let sentence_key = format!("reader-sentence-{in_use_p:?}");
+        let sentence = div()
+            .id("reader-sentence")
+            .debug_selector(|| "reader-sentence".into())
+            .track_focus(&sentence_focus_handle(window, cx))
+            .role(Role::Paragraph)
+            .aria_label(SharedString::from(sentence_text))
+            .when(in_use_p.is_none(), |d| {
+                d.text_size(px(20.))
+                    .line_height(px(27.))
+                    .font_weight(FontWeight(750.))
+                    .text_color(ink(Token::Ink))
+            })
+            .child(
+                crate::design::motion::arrive(sentence_key, sentence_inner)
+                    .from(0., 6.)
+                    .over(crate::design::motion::SHORT),
+            )
+            .into_any_element();
+        let status = self.reader_status_line(&prefs, in_use_p, state, held, cx);
         let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
-        // A saved hidden provider still shows its row after the shown rows (spec §5).
         if let Some(hidden) = Provider::saved_hidden_row(&prefs, &order) {
             order.push(hidden);
         }
         if td() {
-            order.sort_by_key(|q| matches!(q, Provider::NotConnected) || q.is_dev_proxy());
+            order.sort_by_key(|q| q.is_dev_proxy());
         }
         let rows: Vec<AnyElement> = order
             .into_iter()
-            .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, false, cx))
+            .map(|q| self.provider_row(q, &prefs, &secrets, signed_in, false, window, cx))
             .collect();
-        let held = settings_consent_held(&prefs, &secrets, signed_in);
-        // Tier 1 (ux-simplify slice 10): the privacy line and the daily-limit
-        // line stay; the full block, kinds, caps and the daily stepper sit
-        // behind the one Advanced disclosure, closed by default.
-        let privacy_line = div()
-            .id("reader-privacy-line")
-            .debug_selector(|| "reader-privacy-line".into())
-            .text_size(px(if td() { 13. } else { 12.5 }))
-            .line_height(px(if td() { 19. } else { 18. }))
-            .text_color(ink(Token::Ink2))
-            .child(self.privacy_line(&prefs, &secrets, held, cx))
-            .into_any_element();
-        let privacy = advanced.then(|| self.privacy_block(&prefs, &secrets, held, cx));
+        let keyed_in_use = in_use_p.is_some_and(|u| u.is_remote());
+        let when = self.when_it_reads(&prefs, held, keyed_in_use, cx);
         let daily_line = self.daily_line(&prefs, cx);
-        let advanced_row = self.advanced_row(cx);
-        let key = self.key_field(
-            p,
-            &prefs,
-            &secrets,
-            editing,
-            check,
-            looks_like,
-            store_failed,
-            removing,
-            &field,
-            window,
-            cx,
-            false,
-        );
-        let model = self.model_field(&prefs, model_open, window, cx);
-        // The sending lines follow the provider in use, never the looked-at one.
-        let in_use = effective_provider(&prefs);
-        let keyed = has_key(&secrets, in_use)
-            || builtin::present(in_use)
-            || in_use.is_dev_proxy()
-            || (in_use.caps().auth == Auth::SignIn && signed_in);
-        let when = self.when_it_reads(&prefs, held, keyed, cx);
-        let caps = advanced.then(|| self.reader_caps(&prefs, cx));
-        let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed, cx));
-        // Earlier-note search sits under More (a Sync-owned row, spec §2).
+        let advanced_row = self.advanced_row(window, cx);
+        let caps = advanced.then(|| self.reader_caps(&prefs, window, cx));
+        let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed_in_use, cx));
         let search = advanced.then(|| self.sync_search_row(cx));
+        let privacy = advanced.then(|| self.privacy_block(&prefs, &secrets, window, cx));
+        // A switch that landed off-screen (a check answer, a probe) and a
+        // "What leaves this device" ask put focus where the change is.
+        let (focus_sentence, focus_leaves) = {
+            let ui = cx.global_mut::<ReaderUi>();
+            (
+                std::mem::take(&mut ui.focus_sentence),
+                std::mem::take(&mut ui.focus_leaves),
+            )
+        };
+        if focus_sentence {
+            let h = sentence_focus_handle(window, cx);
+            window.on_next_frame(move |w, cx| w.focus(&h, cx));
+        }
+        if focus_leaves {
+            let h = leaves_focus_handle(window, cx);
+            window.on_next_frame(move |w, cx| w.focus(&h, cx));
+        }
         let reader_scroll = crate::design::scroll::handle("reader-page");
-        let page = div()
+        // A Tab stop below the fold scrolls the page just enough to show it
+        // whole, so its ring is never off-screen.
+        scroll_focused_into_view(&reader_scroll, window, cx);
+        let check = div()
+            .flex()
+            .flex_col()
+            .gap(px(22.))
+            .child(when)
+            .child(daily_line)
+            .child(advanced_row)
+            .children(caps)
+            .children(looks)
+            .children(search)
+            .children(privacy);
+        div()
             .id("reader-page")
+            .debug_selector(|| "reader-page".into())
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&reader_scroll)
@@ -4013,151 +4835,33 @@ impl Workspace {
                 crate::design::scroll::WINDOW_R,
             ))
             .font_family(theme::UI_FONT)
-            .text_color(ink(Token::Ink));
-        if compact {
-            // one column: provider cards (two by two), then the controls (design: `.set`)
-            let mut grid = div().flex().flex_col().gap(px(8.));
-            let mut it = rows.into_iter();
-            while let Some(a) = it.next() {
-                grid = grid.child(
-                    div().flex().gap(px(8.)).child(a).child(
-                        it.next()
-                            .unwrap_or_else(|| div().flex_1().into_any_element()),
-                    ),
-                );
-            }
-            let gap = |d: Div| d.mt(px(22.));
-            return page
-                .px(px(20.))
-                .pt(px(3.))
-                .pb(px(24.))
-                .child(heading)
-                .child(
-                    gap(div())
-                        .child(label("Connect").mb(px(9.)))
-                        .child(crate::design::focus::Roving::new("reader-connect", grid)),
-                )
-                .child(gap(div()).child(key))
-                .child(gap(div()).child(model))
-                .children(
-                    (!advanced).then_some(
-                        div()
-                            .when(p != Provider::NotConnected, |d| d.mt(px(22.)))
-                            .child(privacy_line)
-                            .into_any_element(),
-                    ),
-                )
-                .child(gap(div()).child(when))
-                .child(gap(div()).child(daily_line))
-                .child(gap(div()).child(advanced_row))
-                .children(caps)
-                .children(looks.map(|l| gap(div()).child(l).into_any_element()))
-                .children(search.map(|s| gap(div()).child(s).into_any_element()))
-                .children(privacy)
-                .into_any_element();
-        }
-        let (side, gutter, px_, top) = if medium {
-            (292., 36., 36., 20.)
-        } else if td() {
-            (300., 44., 36., 18.)
-        } else {
-            (300., 48., 40., 26.)
-        };
-        let left = div()
-            .w(px(side))
-            .flex_none()
-            .child(label("Connect").mb(px(8.)))
-            .child(crate::design::focus::Roving::new(
-                "reader-connect",
-                div().flex().flex_col().gap(px(2.)).children(rows),
-            ))
-            .child(match privacy {
-                Some(block) => block,
-                None => privacy_line,
-            });
-        let right = div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(22.))
-            .pt(px(if td() { 6. } else { 0. }))
-            .child(key)
-            .child(model)
-            .child(when)
-            .child(daily_line)
-            .child(advanced_row)
-            .children(caps)
-            .children(looks)
-            .children(search);
-        page.px(px(px_))
-            .pt(px(top))
+            .text_color(ink(Token::Ink))
+            .px(px(if compact { 20. } else { 32. }))
+            .pt(px(if compact {
+                3.
+            } else if t {
+                18.
+            } else {
+                26.
+            }))
             .pb(px(24.))
-            .child(heading)
             .child(
                 div()
-                    .flex()
-                    .child(left)
-                    .child(div().w(px(gutter)).flex_none())
-                    .child(right),
-            )
-            .into_any_element()
-    }
-
-    /// The one privacy line Tier 1 keeps (ux-simplify slice 10): held or
-    /// not, and what goes where. The full block is the Advanced tier's.
-    fn privacy_line(
-        &self,
-        prefs: &ReaderPrefs,
-        secrets: &Secrets,
-        held: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        // What leaves follows the provider in use, never one only looked at.
-        let p = effective_provider(prefs);
-        let keyed = has_key(secrets, p)
-            || builtin::present(p)
-            || p.is_dev_proxy()
-            || (p == Provider::ChatGpt
-                && cx
-                    .try_global::<ReaderUi>()
-                    .is_some_and(|ui| ui.account.is_some()));
-        if p.is_remote() {
-            if held {
-                div()
+                    .debug_selector(|| "reader-column".into())
+                    .max_w(px(620.))
+                    .mx(px(0.))
                     .flex()
                     .flex_col()
-                    .gap(px(4.))
-                    .child("Delu is held. Confirm where your draft goes.")
-                    .child(
-                        div()
-                            .id("privacy-review")
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight(650.))
-                            .text_color(ink(Token::Ink))
-                            .cursor_pointer()
-                            .child("Review")
-                            .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
-                    )
-                    .into_any_element()
-            } else if keyed {
-                div()
-                    .child("Delu sends the paragraphs it reads, and up to five short passages (800 characters each) from earlier notes when it looks for contradictions.")
-                    .into_any_element()
-            } else {
-                div()
-                    .child("Nothing leaves this device. Add a key to use a model.")
-                    .into_any_element()
-            }
-        } else if p == Provider::NotConnected {
-            div()
-                .child("Nothing leaves this device.")
-                .into_any_element()
-        } else {
-            // Local (the only kind left): said once, in the detail ("Your writing
-            // stays on this computer"), never repeated under the row.
-            div().into_any_element()
-        }
+                    .child(heading)
+                    .child(div().mt(px(22.)).child(sentence))
+                    .child(div().mt(px(10.)).child(status))
+                    .child(div().mt(px(22.)).child(crate::design::focus::Roving::new(
+                        "reader-connect",
+                        div().flex().flex_col().gap(px(2.)).children(rows),
+                    )))
+                    .child(div().mt(px(26.)).child(check)),
+            )
+            .into_any_element()
     }
 
     /// "What leaves this device": four short rows, no card (design §4.4). The host is named, and a
@@ -4166,26 +4870,71 @@ impl Workspace {
         &self,
         prefs: &ReaderPrefs,
         secrets: &Secrets,
-        held: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = effective_provider(prefs);
-        let host = p.host();
-        let first = self.privacy_line(prefs, secrets, held, cx);
-        let goes: Option<String> = if p.is_remote() && !host.is_empty() {
-            Some(format!("It goes to {} ({}).", p.disclosure_name(), host))
-        } else if p.is_local() {
-            Some(format!(
-                "It goes to {} on this machine.",
-                p.local_address_in(prefs)
-            ))
-        } else {
-            None
-        };
-        let key_line = p
-            .is_remote()
-            .then(|| p.key_line_for(secrets.is_session_only()));
-        let mut block = div()
+        // Every line follows the provider in use, never one only looked at.
+        // Verified against the send paths: a critique run sends the whole
+        // note plus up to five earlier passages (cloud only); Argue back
+        // sends the note's title and body with the author's reply; Graph
+        // checks send passages from the two notes compared.
+        let in_use = in_use_provider(cx, prefs);
+        let mut lines: Vec<String> = Vec::new();
+        match in_use {
+            None => lines.push("Nothing is sent.".to_owned()),
+            Some(u) if u.is_local() => {
+                if u.saved_custom_refused(prefs) {
+                    lines.push("Nothing is sent. That address was refused.".to_owned());
+                } else {
+                    match u.kind_in(prefs) {
+                        Some(delu_ai::ProviderKind::Ollama) => {
+                            lines.push("Nothing. Ollama runs on this computer.".to_owned())
+                        }
+                        Some(delu_ai::ProviderKind::LmStudio) => {
+                            lines.push("Nothing. LM Studio runs on this computer.".to_owned())
+                        }
+                        Some(delu_ai::ProviderKind::OpenAiCompatible { .. }) => {
+                            lines.push(format!(
+                                "The paragraphs Delu checks go to your own server at {}.",
+                                u.local_address_in(prefs)
+                            ))
+                        }
+                        _ => lines.push("Nothing leaves this device.".to_owned()),
+                    }
+                }
+            }
+            Some(u) => {
+                let short = match u {
+                    Provider::ChatGpt => "OpenAI",
+                    _ if u.is_dev_proxy() => u.proxy_for().map_or_else(|| u.name(), |q| q.name()),
+                    _ => u.name(),
+                };
+                lines.push(                format!(
+                    "The note you are writing, and up to five short passages from earlier notes, go to {} ({}).",
+                    u.disclosure_name(),
+                    u.send_host()
+                ));
+                lines.push(format!(
+                    "When you Argue back, your reply and Delu's note go to {short} too. Graph checks send passages from the two notes being compared."
+                ));
+                lines.push(if u.caps().auth == Auth::SignIn {
+                    format!("Your sign-in token goes only to {short}.")
+                } else if u.is_dev_proxy() {
+                    u.key_line_for(secrets.is_session_only())
+                } else {
+                    format!("Your key goes only to {short}.")
+                });
+                lines.push(
+                    "Your own comments, highlights, search index and graph stay on this device."
+                        .to_owned(),
+                );
+            }
+        }
+        let block = div()
+            .track_focus(&leaves_focus_handle(window, cx))
+            .id("reader-privacy-block")
+            .debug_selector(|| "reader-privacy-block".into())
             .mt(px(18.))
             .pt(px(14.))
             .border_t_1()
@@ -4204,11 +4953,29 @@ impl Workspace {
                     .text_color(ink(Token::Ink3))
                     .child("What leaves this device"),
             )
-            .child(first)
-            .children(goes)
-            .children(key_line)
-            .children(provider_privacy_full_for(p, secrets.is_session_only()))
-            .child("Delu never sends your own notes, highlights, the search index or the graph.")
+            .children(lines.into_iter().map(|l| {
+                div()
+                    .debug_selector({
+                        let t = l.clone();
+                        move || t
+                    })
+                    .child(l)
+                    .into_any_element()
+            }))
+            .children(
+                in_use
+                    .filter(|u| u.is_remote())
+                    .and_then(|u| provider_privacy_full_for(u, secrets.is_session_only()))
+                    .map(|l| {
+                        div()
+                            .debug_selector({
+                                let t = l.clone();
+                                move || t
+                            })
+                            .child(l)
+                            .into_any_element()
+                    }),
+            )
             .child(
                 div()
                     .flex()
@@ -4216,42 +4983,46 @@ impl Workspace {
                     .flex_wrap()
                     .gap(px(10.))
                     .child(
-                        div()
-                            .id("privacy-guide")
-                            .debug_selector(|| "privacy-guide".into())
-                            .text_size(px(12.5))
-                            .font_weight(FontWeight(650.))
-                            .text_color(ink(Token::Ink))
-                            .cursor_pointer()
-                            .child("Network and privacy")
-                            .on_click(
-                                cx.listener(|w, _, window, cx| w.open_network_guide(window, cx)),
-                            ),
+                        crate::design::focus::control(
+                            div()
+                                .id("privacy-guide")
+                                .debug_selector(|| "privacy-guide".into())
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight(650.))
+                                .text_color(ink(Token::Ink))
+                                .cursor_pointer()
+                                .child("Network and privacy"),
+                            4.,
+                            false,
+                            false,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(|w, _, window, cx| w.open_network_guide(window, cx))),
                     )
                     .children((p.is_remote() && prefs.is_confirmed()).then(|| {
-                        div()
-                            .id("privacy-forget")
-                            .text_size(px(12.5))
-                            .text_color(ink(Token::Ink3))
-                            .cursor_pointer()
-                            .child("Forget consent")
-                            .on_click(cx.listener(move |w, _, _, cx| {
-                                w.set_pref(|prefs| prefs.reader.forget(), cx)
-                            }))
+                        crate::design::focus::control(
+                            div()
+                                .id("privacy-forget")
+                                .text_size(px(12.5))
+                                .text_color(ink(Token::Ink3))
+                                .cursor_pointer()
+                                .child("Take back permission"),
+                            4.,
+                            false,
+                            false,
+                            true,
+                            window,
+                            cx,
+                        )
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            w.set_pref(|prefs| prefs.reader.forget(), cx);
+                            // Forgetting consent ends any Undo offer.
+                            w.end_switch_offer(cx);
+                        }))
                     })),
             );
-        if p.is_remote() && held {
-            block = block.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.))
-                    .text_color(ink(Token::Ink3))
-                    .child(glyph("lock", 14., ink(Token::Ink3)))
-                    .child("No draft leaves this device until you choose."),
-            );
-        }
         block.into_any_element()
     }
 
@@ -4271,8 +5042,14 @@ impl Workspace {
     pub(crate) fn clear_reader_typed_key(cx: &mut App) {
         if let Some(ui) = cx.try_global::<ReaderUi>() {
             let field = ui.field.clone();
+            // set_text forgets the field's undo history too: a cleared
+            // key cannot come back by undo.
             field.update(cx, |f, cx| f.set_text("", cx));
-            cx.global_mut::<ReaderUi>().editing = false;
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.editing = false;
+            ui.key_provider = None;
+            ui.key_error = None;
+            ui.store_failed = false;
         }
     }
 
@@ -4283,232 +5060,487 @@ impl Workspace {
         secrets: &Secrets,
         signed_in: bool,
         flow: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let on = q == viewed_provider(cx, prefs);
-        let keyed = has_key(secrets, q) || builtin::present(q);
         let check = if cx.has_global::<ReaderUi>() {
-            cx.global::<ReaderUi>().key_checks.get(&q)
+            cx.global::<ReaderUi>().key_checks.get(&q).cloned()
         } else {
             None
         };
+        let in_use_p = in_use_provider(cx, prefs);
+        let in_use = in_use_p == Some(q);
+        let nothing_in_use = in_use_p.is_none();
+        let viewed = q == viewed_provider(cx, prefs);
+        let keyed = has_key(secrets, q) || builtin::present(q);
         let (probe, found) = if cx.has_global::<ReaderUi>() && q == Provider::OnThisComputer {
             let ui = cx.global::<ReaderUi>();
             (ui.local_probe, ui.local_found.clone())
         } else {
             (LocalProbe::Idle, None)
         };
-        let (sub, state_text) = provider_tile_copy(
+        let (shown_id, missing) = shown_model(cx, prefs, q);
+        let (sub, right) = provider_tile_copy(
             q,
             prefs,
             probe,
             found.as_ref(),
             keyed,
             signed_in,
-            on,
-            prefs.model(),
-            check,
+            in_use,
+            nothing_in_use,
+            &shown_id,
+            missing,
+            check.as_ref(),
         );
-        // In Getting started a row shows a state only when there is one: the
-        // empty states (No key yet, Not checked, Sign in) stay silent, the
-        // subtitle already says as much (spec §5.5).
-        let state_text = if flow && matches!(state_text, "No key yet" | "Not checked" | "Sign in") {
-            ""
+        // An open row says a failed check once, in the field by the key: the
+        // line under the name belongs to the closed row (owner review, 16 Dec).
+        let sub = if viewed && keyed && matches!(check, Some(KeyCheck::Refused)) {
+            "Saved key".to_owned()
         } else {
-            state_text
+            sub
         };
-        let state: AnyElement = div().child(state_text).into_any_element();
+        // In Getting started the tile click already opens the detail, so
+        // the row carries only Use / In use there.
+        let right = match (flow, right) {
+            (
+                true,
+                RowRight::SignIn
+                | RowRight::AddKey
+                | RowRight::LookAgain
+                | RowRight::Looking
+                | RowRight::Replace
+                | RowRight::TryAgain,
+            ) => RowRight::None,
+            // An open row carries no right button of its own: looking at
+            // the row shows its detail, whose actions are the only ones.
+            (
+                _,
+                RowRight::Use
+                | RowRight::SignIn
+                | RowRight::AddKey
+                | RowRight::LookAgain
+                | RowRight::Replace
+                | RowRight::TryAgain,
+            ) if viewed => RowRight::None,
+            (_, r) => r,
+        };
+        // A refused key is a problem, not a neutral status: ink, not the
+        // grey status colour, with the worried sign beside the word
+        // (DESIGN §3.4: no warning palette; ink, rules and words).
+        let refused_sub = matches!(check, Some(KeyCheck::Refused)) && keyed && !viewed;
         let t = td();
-        let tile_mode = delu_mobile::metrics::current() == Layout::Compact;
-        let on_pick = cx.listener(move |w, _, _, cx| {
-            // A typed-but-unsaved key belongs to the row it was typed for:
-            // switching rows discards it with the editing face, never leaving
-            // it visible (or saveable) under another provider.
-            let field = cx.global::<ReaderUi>().field.clone();
-            field.update(cx, |f, cx| f.set_text("", cx));
-            let prefs_now = crate::settings::prefs().reader;
-            let ready = crate::delu_settings::provider_ready(cx, q)
-                || (q == Provider::OnThisComputer
-                    && ((cx.global::<ReaderUi>().local_found.is_some()
-                        && cx
-                            .global::<ReaderUi>()
-                            .local_found
-                            .as_ref()
-                            .is_some_and(|f| !f.models.is_empty()))
-                        || Provider::custom_address_in_use(&prefs_now)));
+        let radius = if t { 10. } else { 6. };
+        let sname = sentence_provider_name(q, prefs, found.as_ref());
+        let shown_label = q.label_for(&shown_id);
+        // Looking at a row only opens (or closes) its detail under the row;
+        // it never changes what is in use. A typed-but-unsaved key belongs
+        // to the row it was typed for: leaving that row discards it.
+        let on_look = cx.listener(move |w, _, _, cx| {
+            let was_open = cx.global::<ReaderUi>().viewed == Some(q);
+            // Leaving the detail (to another row or closed) empties the
+            // field: an unsaved key never rides along or reappears.
+            {
+                let field = cx.global::<ReaderUi>().field.clone();
+                field.update(cx, |f, cx| f.set_text("", cx));
+            }
             {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.model_open = false;
                 ui.editing = false;
                 ui.key_provider = None;
                 ui.store_failed = false;
+                ui.key_error = None;
                 ui.removing = false;
-                // Looking at a row never changes what Delu uses: only a
-                // connected provider becomes active on this click.
-                ui.viewed = Some(q);
+                ui.viewed = if was_open { None } else { Some(q) };
             }
-            if q == Provider::OnThisComputer {
-                // Choosing (or re-choosing) the local row asks again, once:
-                // a server found earlier may have stopped since. The old
-                // state stays on the tile until the answer lands; a search
-                // already running is not duplicated (the probe's own guard).
+            if q == Provider::OnThisComputer && !was_open {
                 w.reader_probe_local_now(cx);
             }
-            if ready {
-                w.set_pref(|p| p.reader.pick_provider(q), cx);
-                if q.is_remote() {
-                    crate::delu_consent::key_saved(w, cx, q);
-                }
-            }
-            // Picking a row makes no call: the field shows the last check
-            // result stored for this provider (in `ReaderUi::key_checks`,
-            // which carries no secret), or that none has run yet. Checks run
-            // on save, sign-in return, Try again and the wrong-service switch.
+            cx.notify();
         });
-        if tile_mode {
-            // the phone's two-column cards (design: `.provgrid .pt`)
-            return crate::design::focus::focusable(
-                div()
-                    .id(SharedString::from(format!("reader-provider-{q:?}")))
-                    .debug_selector(move || q.name().to_owned())
-                    .flex_1()
-                    .min_w_0()
-                    .min_h(px(56.))
-                    .px(px(10.))
+        let right_el: AnyElement = match right {
+            RowRight::InUse => div()
+                .id(SharedString::from(format!("reader-in-use-{q:?}")))
+                .debug_selector(move || format!("reader-in-use-{q:?}"))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(5.))
+                .text_size(px(if t { 13. } else { 12.5 }))
+                .font_weight(FontWeight(650.))
+                .text_color(ink(Token::Ink))
+                .child(glyph("check", 14., ink(Token::Ink)))
+                .child("In use")
+                .into_any_element(),
+            RowRight::Use
+            | RowRight::SignIn
+            | RowRight::AddKey
+            | RowRight::LookAgain
+            | RowRight::Replace
+            | RowRight::TryAgain => {
+                let (label, aria, kind) = match right {
+                    RowRight::Use => ("Use", format!("Use {sname} with {shown_label}"), 0),
+                    RowRight::SignIn => ("Sign in", format!("Sign in to {sname}"), 1),
+                    RowRight::AddKey => ("Add key", format!("Add key for {sname}"), 1),
+                    RowRight::Replace => ("Replace key", format!("Replace {sname} key"), 1),
+                    RowRight::TryAgain => ("Try again", format!("Try {sname} key again"), 4),
+                    _ => ("Look again", format!("Look again for {sname}"), 2),
+                };
+                let face = div()
+                    .id(SharedString::from(format!("reader-right-{q:?}")))
+                    .debug_selector(move || format!("reader-right-{q:?}"))
+                    .flex_none()
+                    .h(px(if t { 48. } else { 30. }))
+                    .px(px(12.))
                     .flex()
                     .items_center()
-                    .gap(px(10.))
-                    .rounded(px(10.))
+                    .rounded(px(radius))
                     .border_1()
                     .border_color(ink(Token::Rule2))
                     .bg(ink(Token::Raised))
+                    .text_color(ink(Token::Ink))
+                    .font_weight(FontWeight(600.))
+                    .text_size(px(if t { 15. } else { 12.5 }))
+                    .whitespace_nowrap()
                     .cursor_pointer()
-                    .when(on, |d| d.border_2().border_color(ink(Token::Ink)))
-                    .child(
-                        div()
-                            .flex_none()
-                            .size(px(30.))
-                            .rounded(px(8.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .font_weight(FontWeight(750.))
-                            .text_size(px(14.))
-                            .bg(if on {
-                                ink(Token::Ink)
-                            } else {
-                                ink(Token::Paper3)
-                            })
-                            .text_color(if on {
-                                ink(Token::Paper)
-                            } else {
-                                ink(Token::Ink2)
-                            })
-                            .child(q.tile()),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight(650.))
-                                    .text_size(px(14.5))
-                                    .line_height(px(19.))
-                                    .child(q.name()),
-                            )
-                            .child(
-                                // No nowrap: a long subtitle (the dev-proxy
-                                // row's "Real API through scripts/dev-proxy")
-                                // wraps instead of clipping at the tile edge.
-                                div()
-                                    .text_size(px(12.))
-                                    .line_height(px(16.))
-                                    .text_color(ink(Token::Ink3))
-                                    .child(div().child(sub.clone())),
-                            ),
-                    ),
-                10.,
-            )
-            .picked(on)
-            .report_bounds()
-            .on_click(on_pick)
-            .into_any_element();
-        }
-        crate::design::focus::focusable(
+                    .hover(|s| s.bg(ink(Token::Paper3)))
+                    .child(label);
+                let face = match kind {
+                    0 => face.on_click(cx.listener(move |w, _, _, cx| {
+                        cx.stop_propagation();
+                        w.reader_activate(q, cx);
+                    })),
+                    4 => face.on_click(cx.listener(move |w, _, _, cx| {
+                        cx.stop_propagation();
+                        w.reader_start_key_check(q, cx);
+                    })),
+                    2 => face.on_click(cx.listener(move |w, _, _, cx| {
+                        cx.stop_propagation();
+                        w.reader_probe_local_now(cx);
+                    })),
+                    _ => face.on_click(cx.listener(move |_w, _, window, cx| {
+                        cx.stop_propagation();
+                        // Open this row's detail (and, for a key row, its
+                        // field) without touching what is in use.
+                        let field = {
+                            let ui = cx.global_mut::<ReaderUi>();
+                            ui.viewed = Some(q);
+                            ui.model_open = false;
+                            ui.removing = false;
+                            if q.caps().auth == Auth::ApiKey {
+                                ui.editing = true;
+                                ui.key_provider = Some(q);
+                            }
+                            ui.field.clone()
+                        };
+                        if q.caps().auth == Auth::ApiKey {
+                            window.focus(&field.focus_handle(cx), cx);
+                        }
+                        cx.notify();
+                    })),
+                };
+                crate::design::focus::control(face, radius, true, false, true, window, cx)
+                    .aria_label(aria)
+                    .into_any_element()
+            }
+            RowRight::Looking => div()
+                .flex_none()
+                .text_size(px(if t { 13. } else { 12.5 }))
+                .text_color(ink(Token::Ink3))
+                .child("Looking\u{2026}")
+                .into_any_element(),
+            RowRight::None => div().into_any_element(),
+        };
+        let tile_mode = flow && delu_mobile::metrics::current() == Layout::Compact;
+        let head: AnyElement = if tile_mode {
+            // the phone's two-column cards in Getting started (design: `.provgrid .pt`)
+            // The right-side button is a sibling of the row head, never a
+            // child: a nested control's keys would bubble into the row's
+            // roving handler and hijack its arrows.
             div()
-                .id(SharedString::from(format!("reader-provider-{q:?}")))
-                .debug_selector(move || q.name().to_owned())
-                .px(px(10.))
-                .py(px(8.))
                 .flex()
                 .items_center()
                 .gap(px(10.))
-                .rounded(px(if t { 10. } else { 6. }))
-                .cursor_pointer()
-                // In Getting started the unchosen rows carry the phone's
-                // border too, so they read as rows, not loose text.
+                .min_h(px(56.))
+                .px(px(10.))
+                .rounded(px(10.))
+                .border_1()
+                .border_color(ink(Token::Rule2))
+                .bg(ink(Token::Raised))
+                .when(viewed, |d| d.border_2().border_color(ink(Token::Ink)))
+                .child(
+                    crate::design::focus::focusable(
+                        div()
+                            .id(SharedString::from(format!("reader-provider-{q:?}")))
+                            .debug_selector(move || q.name().to_owned())
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .cursor_pointer()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(30.))
+                                    .rounded(px(8.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .font_weight(FontWeight(750.))
+                                    .text_size(px(14.))
+                                    .bg(if in_use {
+                                        ink(Token::Ink)
+                                    } else {
+                                        ink(Token::Paper3)
+                                    })
+                                    .text_color(if in_use {
+                                        ink(Token::Paper)
+                                    } else {
+                                        ink(Token::Ink2)
+                                    })
+                                    .child(q.tile()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight(650.))
+                                            .text_size(px(14.5))
+                                            .line_height(px(19.))
+                                            .child(q.name()),
+                                    )
+                                    .child(if refused_sub {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
+                                            .child(
+                                                div()
+                                                    .debug_selector({
+                                                        let t = sub.clone();
+                                                        move || t
+                                                    })
+                                                    .font_weight(FontWeight(600.))
+                                                    .text_size(px(12.))
+                                                    .line_height(px(16.))
+                                                    .text_color(ink(Token::Ink))
+                                                    .child(div().child(sub.clone())),
+                                            )
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .debug_selector({
+                                                let t = sub.clone();
+                                                move || t
+                                            })
+                                            .text_size(px(12.))
+                                            .line_height(px(16.))
+                                            .text_color(ink(Token::Ink3))
+                                            .child(div().child(sub.clone()))
+                                            .into_any_element()
+                                    }),
+                            ),
+                        10.,
+                    )
+                    .picked(viewed)
+                    .report_bounds()
+                    .on_click(on_look),
+                )
+                .child(right_el)
+                .into_any_element()
+        } else {
+            // As in the tile branch: the right-side button is a sibling
+            // of the row head, never a child of the roving member.
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .px(px(10.))
+                .py(px(8.))
+                .rounded(px(radius))
+                // The tint belongs to the row in use, open or closed: an
+                // opened row only looks at its content, it is not chosen.
+                .when(in_use, |d| d.bg(ink(Token::Paper3)))
                 .when(flow, |d| {
                     d.border_1()
                         .border_color(ink(Token::Rule2))
                         .bg(ink(Token::Raised))
                 })
-                .when(on && !flow, |d| d.bg(ink(Token::Paper3)))
-                .when(on && flow, |d| d.border_2().border_color(ink(Token::Ink)))
+                .when(viewed && flow, |d| {
+                    d.border_2().border_color(ink(Token::Ink))
+                })
                 .child(
-                    div()
-                        .flex_none()
-                        .size(px(28.))
-                        .rounded(px(6.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .font_weight(FontWeight(750.))
-                        .text_size(px(13.))
-                        .bg(if on {
-                            ink(Token::Ink)
-                        } else {
-                            ink(Token::Paper3)
-                        })
-                        .text_color(if on {
-                            ink(Token::Paper)
-                        } else {
-                            ink(Token::Ink2)
-                        })
-                        .child(q.tile()),
+                    crate::design::focus::focusable(
+                        div()
+                            .id(SharedString::from(format!("reader-provider-{q:?}")))
+                            .debug_selector(move || q.name().to_owned())
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .cursor_pointer()
+                            .child(glyph(
+                                if viewed {
+                                    "chevron-down"
+                                } else {
+                                    "chevron-right"
+                                },
+                                16.,
+                                ink(Token::Ink3),
+                            ))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(28.))
+                                    .rounded(px(6.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .font_weight(FontWeight(750.))
+                                    .text_size(px(13.))
+                                    // The tile keeps its own surface in the
+                                    // open row (whose fill is Paper3 too).
+                                    .bg(if in_use {
+                                        ink(Token::Ink)
+                                    } else {
+                                        ink(Token::Paper3)
+                                    })
+                                    .text_color(if in_use {
+                                        ink(Token::Paper)
+                                    } else {
+                                        ink(Token::Ink2)
+                                    })
+                                    .child(q.tile()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .font_weight(FontWeight(650.))
+                                            .text_size(px(if t { 14.5 } else { 13.5 }))
+                                            .line_height(px(if t { 19. } else { 18.9 }))
+                                            .child(q.name()),
+                                    )
+                                    .child(if refused_sub {
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
+                                            .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
+                                            .child(
+                                                div()
+                                                    .debug_selector({
+                                                        let t = sub.clone();
+                                                        move || t
+                                                    })
+                                                    .font_weight(FontWeight(600.))
+                                                    .text_size(px(if t { 12.5 } else { 12. }))
+                                                    .line_height(px(16.8))
+                                                    .text_color(ink(Token::Ink))
+                                                    .child(sub),
+                                            )
+                                            .into_any_element()
+                                    } else {
+                                        div()
+                                            .debug_selector({
+                                                let t = sub.clone();
+                                                move || t
+                                            })
+                                            .text_size(px(if t { 12.5 } else { 12. }))
+                                            .line_height(px(16.8))
+                                            .text_color(ink(Token::Ink3))
+                                            .child(sub)
+                                            .into_any_element()
+                                    }),
+                            ),
+                        radius,
+                    )
+                    .picked(viewed)
+                    .report_bounds()
+                    .on_click(on_look),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .font_weight(FontWeight(650.))
-                                .text_size(px(if t { 14.5 } else { 13.5 }))
-                                .line_height(px(if t { 19. } else { 18.9 }))
-                                .child(q.name()),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(if t { 12.5 } else { 12. }))
-                                .line_height(px(16.8))
-                                .text_color(ink(Token::Ink3))
-                                .child(sub),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .text_size(px(if t { 12.5 } else { 12. }))
-                        .text_color(ink(Token::Ink3))
-                        .child(state),
-                ),
-            if t { 10. } else { 6. },
-        )
-        .picked(on)
-        .report_bounds()
-        .on_click(on_pick)
-        .into_any_element()
+                .child(right_el)
+                .into_any_element()
+        };
+        if flow || !viewed || q == Provider::NotConnected {
+            return head;
+        }
+        // Settings: the looked-at row's detail opens under the row.
+        let (editing, store_failed, removing, field, looks_like, model_open) = {
+            let ui = cx.global::<ReaderUi>();
+            (
+                ui.editing,
+                ui.store_failed,
+                ui.removing,
+                ui.field.clone(),
+                ui.wrong_service.get(&q).copied(),
+                ui.model_open,
+            )
+        };
+        let detail = div()
+            .id(SharedString::from(format!("reader-detail-{q:?}")))
+            .debug_selector(move || format!("reader-detail-{q:?}"))
+            .px(px(10.))
+            .pt(px(2.))
+            .pb(px(14.))
+            .child(
+                div()
+                    .pl(px(38.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(14.))
+                    .child(self.key_field(
+                        q,
+                        prefs,
+                        secrets,
+                        editing,
+                        check,
+                        looks_like,
+                        store_failed,
+                        removing,
+                        &field,
+                        window,
+                        cx,
+                        false,
+                        false,
+                    ))
+                    // No model control before there is a key (or sign-in,
+                    // or a found server): connecting loads the remembered
+                    // pick, it does not need choosing first.
+                    .children(
+                        if keyed
+                            || signed_in
+                            // The row in use says its model like the others.
+                            || in_use
+                            || found.as_ref().is_some_and(|f| !f.models.is_empty())
+                        {
+                            vec![self.model_field_for(q, prefs, model_open, window, cx, false)]
+                        } else {
+                            Vec::new()
+                        },
+                    ),
+            )
+            .into_any_element();
+        // Row and detail are one surface: filled only for the row in use
+        // (DESIGN: --paper-3 when selected), the detail inset like the
+        // mockup's 48px from the edge. A row only being looked at has no
+        // fill: its open chevron and indented content are the edge.
+        div()
+            .rounded(px(radius))
+            .when(in_use, |d| d.bg(ink(Token::Paper3)))
+            .flex()
+            .flex_col()
+            .child(head)
+            .child(detail)
+            .into_any_element()
     }
 
     /// Getting started's Add AI list (spec §5.4): the same listed rows and
@@ -4609,7 +5641,7 @@ impl Workspace {
                 } else {
                     0.
                 }))
-                .child(self.provider_row(q, &prefs, &secrets, signed_in, true, cx));
+                .child(self.provider_row(q, &prefs, &secrets, signed_in, true, window, cx));
             let tile = if live && q == picked && picked != Provider::NotConnected {
                 let cell = tile_cell.clone();
                 tile.child(
@@ -4722,6 +5754,7 @@ impl Workspace {
             window,
             cx,
             true,
+            true,
         ))
     }
 
@@ -4740,6 +5773,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
         bare: bool,
+        show_title: bool,
     ) -> AnyElement {
         let caps = p.caps();
         let alpha_builtin = opencode_builtin_form(p, builtin::present(p)) && !has_key(secrets, p);
@@ -4761,19 +5795,13 @@ impl Workspace {
         // row). A fact about the key, never a mood: Works only after the
         // provider answered, or a sign-in returned.
         let session_only = secrets.is_session_only();
-        let (line, good, retry): (Option<String>, bool, bool) = if store_failed {
-            (
-                Some(
-                    if session_only {
-                        "The change was not saved. Nothing was kept; try again."
-                    } else {
-                        "The keychain did not take the change. Nothing was saved; try again."
-                    }
-                    .into(),
-                ),
-                false,
-                false,
-            )
+        let key_error = cx.global::<ReaderUi>().key_error.clone();
+        let (line, good, retry): (Option<String>, bool, bool) = if let Some(e) = key_error {
+            (Some(e), false, false)
+        } else if store_failed {
+            // One plain sentence for the one button below: the save did
+            // not land (nothing about keeping is claimed beyond that).
+            (Some("This key was not saved.".into()), false, true)
         } else {
             match &check {
                 Some(KeyCheck::Checking) => (
@@ -4781,49 +5809,34 @@ impl Workspace {
                     false,
                     false,
                 ),
-                Some(KeyCheck::Works(id)) => {
-                    let text = if id.is_empty() {
-                        "Works".to_owned()
-                    } else {
-                        format!("Works · {}", Provider::model_label(id))
-                    };
-                    (Some(text), true, false)
-                }
+                // A Works answer shows nothing here: the sentence and the
+                // row say Connected · <model> already.
+                Some(KeyCheck::Works(_)) => (None, false, false),
+                // A refused key gets Replace in the detail, never Try
+                // again (that is only for a check that could not reach).
                 Some(KeyCheck::Refused) => (
-                    Some("That key was refused. Paste a new key, or try again.".into()),
+                    Some(format!("{} refused this key.", p.name())),
                     false,
-                    true,
+                    false,
                 ),
                 Some(KeyCheck::Unconfirmed) => (
-                    Some("Saved, but Delupad could not confirm this key. Try again.".into()),
+                    Some("Saved, but Delupad could not confirm this key.".into()),
                     false,
                     true,
                 ),
-                Some(KeyCheck::NoNetwork) => (
-                    Some(
-                        "No internet. The key is saved; try again when you are back online.".into(),
-                    ),
-                    false,
-                    true,
-                ),
-                Some(KeyCheck::TimedOut) => {
-                    (Some("Checking timed out. Try again.".into()), false, true)
+                Some(KeyCheck::NoNetwork) => {
+                    (Some("No internet. The key is saved.".into()), false, true)
                 }
-                Some(KeyCheck::Unavailable) => (
-                    Some("The service is busy right now. Try again.".into()),
-                    false,
-                    true,
-                ),
+                Some(KeyCheck::TimedOut) => (Some("Checking timed out.".into()), false, true),
+                Some(KeyCheck::Unavailable) => {
+                    (Some("The service is busy right now.".into()), false, true)
+                }
                 Some(KeyCheck::Unchecked) => (
                     Some("Saved. Couldn't check it from the browser.".into()),
                     false,
                     true,
                 ),
-                Some(KeyCheck::Failed) => (
-                    Some("Could not check this key. Try again.".into()),
-                    false,
-                    true,
-                ),
+                Some(KeyCheck::Failed) => (Some("Could not check this key.".into()), false, true),
                 None if p.is_local() => (
                     Some("Your writing stays on this computer.".into()),
                     true,
@@ -4837,32 +5850,13 @@ impl Workspace {
                     false,
                     false,
                 ),
-                None if keyed => (
-                    Some(if session_only {
-                        if bare {
-                            "Saved for this session.".into()
-                        } else {
-                            "Saved for this session. Not checked yet.".into()
-                        }
-                    } else if bare {
-                        "Saved in your keychain.".into()
-                    } else {
-                        "Saved in your keychain. Not checked yet.".into()
-                    }),
-                    false,
-                    false,
-                ),
-                None => (
-                    Some(if bare {
-                        "No key yet.".into()
-                    } else {
-                        "No key yet. Paste one to check it.".into()
-                    }),
-                    false,
-                    false,
-                ),
+                // No check yet, key saved or not: the face and the fact
+                // line below say it; no status line repeats them.
+                None if keyed => (None, false, false),
+                None => (None, false, false),
             }
         };
+        let retry_field = field.clone();
         let status =
             line.map(|l| {
                 div()
@@ -4884,6 +5878,13 @@ impl Workspace {
                             ink(Token::Ink),
                         )))
                     })
+                    .when(matches!(check, Some(KeyCheck::Refused)), |d| {
+                        d.child(div().flex_none().mt(px(2.)).child(glyph(
+                            "delu-mark-error",
+                            14.,
+                            ink(Token::Ink),
+                        )))
+                    })
                     .child(
                         div().flex_1().min_w_0().child(
                             div()
@@ -4896,7 +5897,26 @@ impl Workspace {
                     )
                     .when(retry, |d| {
                         d.child(button("reader-check-retry", "Try again", 34.).on_click(
-                            cx.listener(move |w, _, _, cx| w.reader_start_key_check(p, cx)),
+                            cx.listener(move |w, _, _, cx| {
+                                if store_failed {
+                                    // The store refused the save itself: try
+                                    // again from the field's text. An empty
+                                    // field means the failure was a remove
+                                    // (a successful save clears the field),
+                                    // so retry removes (review L2).
+                                    let t = retry_field.read(cx).text.clone();
+                                    if t.trim().is_empty() {
+                                        let secrets = cx.global::<ReaderUi>().secrets.clone();
+                                        if has_key(&secrets, p) {
+                                            w.reader_remove_key(p, cx);
+                                            return;
+                                        }
+                                    }
+                                    w.reader_save_key(p, &t, cx);
+                                } else {
+                                    w.reader_start_key_check(p, cx);
+                                }
+                            }),
                         ))
                     })
             });
@@ -4931,7 +5951,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(label(title))
+                .children(show_title.then(|| label(title)))
                 .child(
                     div()
                         .p(px(10.))
@@ -4954,7 +5974,7 @@ impl Workspace {
         // "On this computer" has its own detail: the probe's answer, the custom
         // address and its optional key. It never shows the key face or a Test button.
         if p == Provider::OnThisComputer {
-            return self.local_server_field(prefs, bare, window, cx);
+            return self.local_server_field(prefs, bare, show_title, window, cx);
         }
         if caps.auth == Auth::SignIn {
             let (account, waiting, failed) = {
@@ -4970,8 +5990,8 @@ impl Workspace {
             let show_card = account.is_some() && !free && !confirmed && !legacy;
             let text: &'static str = match (&account, waiting) {
                 (Some(_), _) => "Sign out",
-                (None, true) => "Waiting for the browser\u{2026}",
-                (None, false) => "Continue with ChatGPT",
+                (None, true) => "Waiting for your browser\u{2026}",
+                (None, false) => "Sign in and use",
             };
             let mut action = button("reader-signin", text, 34.);
             if desktop && !waiting {
@@ -5052,7 +6072,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(label(title))
+                .children(show_title.then(|| label(title)))
                 .when_some(account.clone(), |d, who| {
                     d.child(
                         div()
@@ -5116,7 +6136,7 @@ impl Workspace {
                                             Some(s) => div().child(s),
                                             None => div()
                                                 .text_color(ink(Token::Ink3))
-                                                .child("Paste your OpenAI API key"),
+                                                .child("Paste your OpenAI key"),
                                         })
                                         .on_click(cx.listener(|_w, _, window, cx| {
                                             // Clicking into the field only
@@ -5138,19 +6158,23 @@ impl Workspace {
                                         if has_key(secrets, Provider::OpenAi) {
                                             "Replace"
                                         } else {
-                                            "Paste"
+                                            "Connect and use"
                                         },
                                         34.,
                                     )
                                     .on_click(
                                         cx.listener(|w, _, _, cx| {
-                                            if let Some(t) =
-                                                cx.read_from_clipboard().and_then(|i| i.text())
-                                            {
-                                                let t = t.trim().to_owned();
-                                                if !t.is_empty() {
+                                            match clipboard_key(cx) {
+                                                Err(why) => {
+                                                    cx.global_mut::<ReaderUi>().key_error =
+                                                        Some(why.to_owned());
+                                                    cx.notify();
+                                                }
+                                                Ok(t) => {
                                                     let secrets =
                                                         cx.global::<ReaderUi>().secrets.clone();
+                                                    let deliberate =
+                                                        !has_key(&secrets, Provider::OpenAi);
                                                     if put_key(&secrets, Provider::OpenAi, &t)
                                                         .is_err()
                                                     {
@@ -5159,21 +6183,15 @@ impl Workspace {
                                                         cx.notify();
                                                         return;
                                                     }
-                                                    // A saved key becomes
-                                                    // active only when nothing
-                                                    // connected is in use.
-                                                    if nothing_connected_in_use(
-                                                        cx,
-                                                        &crate::settings::prefs().reader,
-                                                    ) {
-                                                        w.set_pref(
-                                                            |p| {
-                                                                p.reader.pick_provider(
-                                                                    Provider::OpenAi,
-                                                                )
-                                                            },
-                                                            cx,
-                                                        );
+                                                    // A direct key write ends any Undo offer.
+                                                    w.end_switch_offer(cx);
+                                                    // Pending until the check
+                                                    // accepts it (nothing in
+                                                    // use applies then too).
+                                                    if deliberate {
+                                                        cx.global_mut::<ReaderUi>()
+                                                            .pending_activate
+                                                            .insert(Provider::OpenAi);
                                                     }
                                                     w.set_pref(
                                                         |prefs| {
@@ -5257,23 +6275,6 @@ impl Workspace {
                         d.child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(e))
                     }
                 })
-                .child(div().text_size(px(12.5)).text_color(ink(Token::Ink3)).child(if desktop {
-                    if secrets.is_session_only() {
-                        "Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens are kept for this session only."
-                    } else {
-                        "Uses your ChatGPT plan. Go, Plus, Pro and Business plans can share usage. Tokens stay in this device's keychain."
-                    }
-                } else {
-                    "Uses your ChatGPT plan. Desktop and Android only; the web build cannot sign in."
-                }))
-                .children((!bare).then(|| provider_privacy_note_for(p, secrets.is_session_only())).flatten().map(|note| {
-                    div()
-                        .text_size(px(12.5))
-                        .line_height(px(18.))
-                        .text_color(ink(Token::Ink3))
-                        .child(note)
-                        .into_any_element()
-                }))
                 .into_any_element();
         }
         if caps.auth == Auth::None {
@@ -5286,7 +6287,7 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(label(title))
+                .children(show_title.then(|| label(title)))
                 .child(
                     div()
                         .text_size(px(12.5))
@@ -5299,17 +6300,30 @@ impl Workspace {
         // A built-in key (a personal build) is not shown, not editable and cannot be revealed.
         let from_builtin = !p.is_local() && !has_key(secrets, p) && builtin::present(p);
         if removing && !from_builtin {
+            let removing_in_use = in_use_provider(cx, prefs) == Some(p);
+            let remove_text = if removing_in_use {
+                format!(
+                    "Remove your {} key? Delu stops until you choose another provider.",
+                    p.name()
+                )
+            } else {
+                format!("Remove your {} key?", p.name())
+            };
             return div()
                 .flex()
                 .flex_col()
                 .gap(px(8.))
-                .child(label(title))
+                .children(show_title.then(|| label(title)))
                 .child(
                     div()
+                        .debug_selector({
+                            let t = remove_text.clone();
+                            move || t
+                        })
                         .text_size(px(12.5))
                         .line_height(px(18.))
                         .text_color(ink(Token::Ink2))
-                        .child("Remove this key? Delu stops until you add another."),
+                        .child(remove_text),
                 )
                 .child(
                     div()
@@ -5317,33 +6331,9 @@ impl Workspace {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            button("reader-remove-yes", "Remove", 34.).on_click(cx.listener(
-                                move |w, _, _, cx| {
-                                    let secrets = cx.global::<ReaderUi>().secrets.clone();
-                                    if put_key(&secrets, p, "").is_err() {
-                                        let ui = cx.global_mut::<ReaderUi>();
-                                        ui.removing = false;
-                                        ui.store_failed = true;
-                                        cx.notify();
-                                        return;
-                                    }
-                                    w.set_pref(
-                                        |prefs| {
-                                            prefs.reader.forget();
-                                            prefs.reader.set_key_hint(p, None);
-                                        },
-                                        cx,
-                                    );
-                                    let ui = cx.global_mut::<ReaderUi>();
-                                    ui.removing = false;
-                                    ui.store_failed = false;
-                                    ui.key_checks.remove(&p);
-                                    ui.check_gens.remove(&p);
-                                    ui.wrong_service.remove(&p);
-                                    w.reader_apply_prefs(cx);
-                                    cx.notify();
-                                },
-                            )),
+                            button("reader-remove-yes", "Remove", 34.).on_click(
+                                cx.listener(move |w, _, _, cx| w.reader_remove_key(p, cx)),
+                            ),
                         )
                         .child(
                             button("reader-remove-no", "Cancel", 34.).on_click(cx.listener(
@@ -5365,26 +6355,38 @@ impl Workspace {
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(div().text_color(ink(Token::Ink3)).child(builtin::label(p)))
         } else if editing {
-            // the ring shows where the caret is (the field draws only its text)
+            // The caret's place is shown with the app's ring, outside the
+            // field's own clipped edge (the field draws only its text).
             let ring = field.read(cx).is_focused(window);
-            input_face("reader-key")
-                .when(ring, |d| d.border_color(ink(Token::Focus)))
-                .child(glyph("delu-key", 16., ink(Token::Ink3)))
-                .child(div().flex_1().min_w_0().child(field.clone()))
+            div()
+                .id("reader-key-wrap")
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    input_face("reader-key")
+                        .when(ring, |d| d.border_color(ink(Token::Focus)))
+                        .child(glyph("delu-key", 16., ink(Token::Ink3)))
+                        .child(div().flex_1().min_w_0().child(field.clone())),
+                )
+                .when(ring, |d| {
+                    d.child(crate::design::focus::ring(if td() { 10. } else { 6. }))
+                })
         } else {
             let shown = shown_key_text(keyed, prefs.key_hint(p));
+            // With a saved key the hint face shrinks to its text so
+            // Replace and Remove sit on the same line (the mockup). At
+            // touch width the face takes its own line instead (below).
+            let keyed_face = shown.is_some();
             input_face("reader-key")
+                .when(keyed_face && !td(), |d| d.flex_none())
                 .cursor_text()
                 .child(glyph("delu-key", 16., ink(Token::Ink3)))
                 .child(match shown {
                     Some(s) => div().child(s),
-                    None => div().text_color(ink(Token::Ink3)).child(
-                        if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
-                            "Paste your oc_sk_ key"
-                        } else {
-                            "Paste your key"
-                        },
-                    ),
+                    None => div()
+                        .text_color(ink(Token::Ink3))
+                        .child(format!("Paste your {} key", p.name())),
                 })
                 .on_click(cx.listener(move |_, _, window, cx| {
                     let f = {
@@ -5397,118 +6399,111 @@ impl Workspace {
                     cx.notify();
                 }))
         };
-        let mut row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .child(face);
-        if !p.is_local() && !alpha_builtin {
-            // A saved key has exactly two controls (spec section 4.2):
-            // Replace (paste a new key) and Remove. Paste names the action
-            // only before any key is saved.
+        let mut actions: Vec<AnyElement> = Vec::new();
+        // While a save stands failed, the status line's Try again is the
+        // one save button; Connect and use would only say the same, twice.
+        if !p.is_local() && !alpha_builtin && !store_failed {
+            // Before any key is saved the button is "Connect and use";
+            // with one saved it is Replace (paste a new key). While the
+            // field is being edited the button submits what was typed,
+            // exactly as Enter does.
             let paste_label = if has_key(secrets, p) {
                 "Replace"
             } else {
-                "Paste"
+                "Connect and use"
             };
-            row = row.child(
-                button("reader-paste", paste_label, 34.).on_click(cx.listener(
-                    move |w, _, _, cx| {
-                        if let Some(t) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                            let t = t.trim().to_owned();
-                            if !t.is_empty() {
-                                let secrets = cx.global::<ReaderUi>().secrets.clone();
-                                if put_key(&secrets, p, &t).is_err() {
-                                    cx.global_mut::<ReaderUi>().store_failed = true;
-                                    cx.notify();
-                                    return;
-                                }
-                                clear_opencode_unavailable(w, cx);
-                                w.set_pref(
-                                    |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&t))),
-                                    cx,
-                                );
-                                // A saved key becomes active only when
-                                // nothing connected is in use; otherwise the
-                                // provider in use stays (the saved row reads
-                                // Connected).
-                                if nothing_connected_in_use(cx, &crate::settings::prefs().reader) {
-                                    w.set_pref(|prefs| prefs.reader.pick_provider(p), cx);
-                                }
-                                crate::delu_consent::key_saved(w, cx, p);
-                                w.reader_apply_prefs(cx);
-                                {
-                                    // The typed text dies with the save: the
-                                    // clipboard key was saved, not this one,
-                                    // and neither may linger in view state.
-                                    let field = cx.global::<ReaderUi>().field.clone();
-                                    field.update(cx, |f, cx| f.set_text("", cx));
-                                    let ui = cx.global_mut::<ReaderUi>();
-                                    ui.editing = false;
-                                    ui.store_failed = false;
-                                }
-                                // The shared check verifies the pasted key at once.
-                                w.reader_start_key_check(p, cx);
+            actions.push(
+                button("reader-paste", paste_label, 34.)
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        // While editing, the button submits what was typed,
+                        // exactly as Enter does. Otherwise it pastes the
+                        // clipboard (and any typed draft dies with that
+                        // save, the field cleared behind the hint face).
+                        let typed = {
+                            let ui = cx.global::<ReaderUi>();
+                            ui.editing
+                                .then(|| ui.field.read(cx).text.trim().to_owned())
+                                .filter(|t| !t.is_empty())
+                        };
+                        if let Some(t) = typed {
+                            w.reader_save_key(p, &t, cx);
+                            return;
+                        }
+                        // The clipboard goes through the same cleaning as
+                        // a paste into the field (review L5), and says so
+                        // plainly when it holds no key.
+                        match clipboard_key(cx) {
+                            Ok(t) => w.reader_save_key(p, &t, cx),
+                            Err(why) => {
+                                cx.global_mut::<ReaderUi>().key_error = Some(why.to_owned());
                                 cx.notify();
                             }
                         }
-                    },
-                )),
+                    }))
+                    .into_any_element(),
             );
         }
         // Local rows make no check call of their own here: the probe (On this
         // computer, above) is the real answer, never a button that guesses.
         if keyed && !p.is_local() && !from_builtin {
-            row = row.child(button("reader-remove", "Remove", 34.).on_click(cx.listener(
-                |_, _, _, cx| {
-                    cx.global_mut::<ReaderUi>().removing = true;
-                    cx.notify();
-                },
-            )));
+            actions.push(
+                button("reader-remove", "Remove", 34.)
+                    .on_click(cx.listener(|_, _, _, cx| {
+                        cx.global_mut::<ReaderUi>().removing = true;
+                        cx.notify();
+                    }))
+                    .into_any_element(),
+            );
         }
-        let steer = match p {
-            Provider::OpenCode if !alpha_builtin => {
-                Some("Use a personal Console API key with Models access.")
-            }
-            Provider::OpenCodeGo if !alpha_builtin => {
-                Some("Paste the oc_sk_ key from the account that has Go.")
-            }
-            _ => None,
-        }
-        .map(|text| {
+        // At touch width the key field takes its own line and the actions
+        // sit beside each other under it: a wrapping row stranded Remove
+        // alone on its line, which reads as a second, lonelier choice.
+        let row: AnyElement = if td() {
             div()
-                .text_size(px(12.5))
-                .line_height(px(18.))
-                .text_color(ink(Token::Ink3))
-                .child(text)
+                .flex()
+                .flex_col()
+                .gap(px(8.))
+                .child(div().flex().items_center().child(face))
+                .children(
+                    (!actions.is_empty())
+                        .then(|| div().flex().items_center().gap(px(8.)).children(actions)),
+                )
                 .into_any_element()
-        });
-        // Bare (Getting started) carries no help paragraph: the flow's copy budget
-        // is the field, Paste and the status line (review Lower).
-        let help: Option<String> = if bare {
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(face)
+                .children(actions)
+                .into_any_element()
+        };
+        // The one fact line before a key exists: where the key stays and
+        // where paragraphs go. Nothing else says it before a key is
+        // pasted; the full facts live in "What leaves this device".
+        // Bare (Getting started) carries no fact line, and a failed save
+        // shows none either: the status sentence above is the one truth
+        // for what happened.
+        let help: Option<String> = if bare
+            || alpha_builtin
+            || store_failed
+            || p.caps().auth != Auth::ApiKey
+            || has_key(secrets, p)
+        {
             None
         } else {
-            match p {
-                Provider::OpenCode => Some(format!(
-                    "Delupad reads the models your key can use. {}",
-                    opencode_privacy_note(secrets.is_session_only())
-                )),
-                Provider::OpenCodeGo => Some(format!(
-                    "Delupad reads the models your Go plan includes. {}",
-                    opencode_go_privacy_note(secrets.is_session_only())
-                )),
-                Provider::OpenAi => Some(format!(
-                    "{} {OPENAI_PRIVACY_NOTE}",
-                    p.key_line_for(secrets.is_session_only())
-                )),
-                _ => provider_privacy_note_for(p, secrets.is_session_only()).map(str::to_owned),
-            }
+            let kept = if session_only {
+                "Key kept until you quit"
+            } else {
+                "Key stays in the keychain"
+            };
+            Some(format!("{kept} \u{b7} paragraphs go to {}", p.send_host()))
         };
         let unavailable_card = (p == Provider::OpenCode)
             .then(|| opencode_unavailable_model(cx))
             .flatten()
-            .filter(|m| m == prefs.model())
+            .filter(|m| m == &shown_model(cx, prefs, p).0)
             .map(|m| {
                 let (card_title, body, action) =
                     delu_ai::opencode_not_available_copy(Provider::model_label(&m));
@@ -5537,8 +6532,10 @@ impl Workspace {
                             |w, _, _, cx| {
                                 w.set_pref(
                                     |prefs| {
-                                        prefs.reader.model =
-                                            delu_ai::OPENCODE_PAID_FALLBACK_MODEL.to_owned();
+                                        prefs.reader.set_model_for(
+                                            Provider::OpenCode,
+                                            delu_ai::OPENCODE_PAID_FALLBACK_MODEL,
+                                        );
                                         prefs.reader.opencode_not_available = None;
                                     },
                                     cx,
@@ -5553,8 +6550,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(label(title))
-            .children(steer)
+            .children(show_title.then(|| label(title)))
             .child(row)
             .children(unavailable_card)
             .children(status)
@@ -5594,6 +6590,236 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Whether an accepted check for `p` should switch what is in use to
+    /// it: a deliberate "Connect and use" recorded the pending switch at
+    /// save time, and with nothing connected in use an accepted key comes
+    /// into use by itself. Consumes the pending mark either way.
+    fn reader_take_pending_activation(&mut self, p: Provider, cx: &mut Context<Self>) -> bool {
+        let pending = cx.global_mut::<ReaderUi>().pending_activate.remove(&p);
+        pending || nothing_connected_in_use(cx, &crate::settings::prefs().reader)
+    }
+
+    /// Switches what Delu uses to `p` (the row's Use, or a key the check
+    /// accepted): the sentence changes, a toast says "Delu now uses
+    /// <provider> with <model>." with Undo, and focus goes to the sentence
+    /// on the next Settings render. Looking at a row never calls this.
+    pub(crate) fn reader_activate(&mut self, p: Provider, cx: &mut Context<Self>) {
+        let prefs_now = crate::settings::prefs().reader;
+        if prefs_now.provider == p {
+            return;
+        }
+        let prev = prefs_now.provider;
+        let found = local_found_for(cx, p);
+        let name = sentence_provider_name(p, &prefs_now, found.as_ref());
+        let (shown_id, _) = shown_model(cx, &prefs_now, p);
+        let model_label = p.label_for(&shown_id);
+        let title: SharedString = if model_label.is_empty() {
+            format!("Delu now uses {name}.").into()
+        } else {
+            format!("Delu now uses {name} with {model_label}.").into()
+        };
+        // Snapshot exactly what the switch changes, before it changes
+        // it; a newer switch takes the old offer (and its toast) away.
+        let generation = {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.switch_gen += 1;
+            let generation = ui.switch_gen;
+            let old_title = ui
+                .switch_undo
+                .replace(SwitchUndo {
+                    generation,
+                    prev_provider: prev,
+                    prev_model: prefs_now.model.clone(),
+                    prev_picks: prefs_now.model_picks.clone(),
+                    prev_consent_once: prefs_now.consent_once,
+                    prev_consent_declined: prefs_now.consent_declined,
+                    prev_consent_version: prefs_now.consent_version,
+                    prev_pending: ui.pending_activate.clone(),
+                    toast_title: title.clone(),
+                })
+                .map(|o| o.toast_title);
+            ui.focus_sentence = true;
+            ui.pending_activate.remove(&p);
+            if let Some(old) = old_title {
+                crate::design::toast::dismiss_where(self.window, |_, t| t == &*old, cx);
+            }
+            generation
+        };
+        self.set_pref(|prefs| prefs.reader.pick_provider(p), cx);
+        if p.is_remote() {
+            crate::delu_consent::key_saved(self, cx, p);
+        }
+        let ws = cx.entity().downgrade();
+        let toast = crate::design::Toast::new(crate::design::ToastTone::Success, title).action(
+            "Undo",
+            move |_window, cx| {
+                let _ = ws.update(cx, |w, cx| w.reader_undo_switch(generation, cx));
+            },
+        );
+        self.show_toast_with(toast, cx);
+    }
+
+    /// Ends the switch Undo offer at once: snapshot dropped, its toast
+    /// dismissed where it stands. Called by every key removal,
+    /// replacement, sign-out and consent change, for any provider
+    /// (review round 2): the offer was made against that state and
+    /// must not outlive it. A cleared yes is never restored by
+    /// anything but the person saying yes again.
+    pub(crate) fn end_switch_offer(&mut self, cx: &mut Context<Self>) {
+        // Consent can be answered before the settings page ever ensured
+        // ReaderUi (the Getting started flow): no global, no offer.
+        if !cx.has_global::<ReaderUi>() {
+            return;
+        }
+        let title = cx
+            .global_mut::<ReaderUi>()
+            .switch_undo
+            .take()
+            .map(|s| s.toast_title);
+        if let Some(t) = title {
+            crate::design::toast::dismiss_where(self.window, |_, title| title == &*t, cx);
+        }
+    }
+
+    /// Undo a switch (the toast's action): restores exactly what the
+    /// switch changed (provider, model picks, consent answers, pending
+    /// marks), generation-checked so a newer switch replaces the offer.
+    /// Never opens the consent sheet: the restored provider was in use
+    /// before, under whatever answer stood then.
+    pub(crate) fn reader_undo_switch(&mut self, generation: u64, cx: &mut Context<Self>) {
+        let snap = {
+            let ui = cx.global_mut::<ReaderUi>();
+            match &ui.switch_undo {
+                Some(s) if s.generation == generation => ui.switch_undo.take(),
+                _ => None,
+            }
+        };
+        let Some(snap) = snap else { return };
+        // Second guard (review round 2): the way back must still be
+        // there at the press: the provider it returns to still has its
+        // key or sign-in, and consent stands exactly as the snapshot
+        // recorded it. Otherwise nothing happens and nothing is
+        // switched on; a cleared yes is never restored here.
+        {
+            let prefs_now = crate::settings::prefs().reader;
+            let secrets = cx.global::<ReaderUi>().secrets.clone();
+            let still_has = match snap.prev_provider {
+                // Nothing in use needs no key: Undo back to it always works
+                // (the key that was just connected stays saved).
+                Provider::NotConnected => true,
+                Provider::ChatGpt => cx.global::<ReaderUi>().account.is_some(),
+                p if p.is_local() => true,
+                p => has_key(&secrets, p),
+            };
+            let consent_same = prefs_now.consent_once == snap.prev_consent_once
+                && prefs_now.consent_declined == snap.prev_consent_declined
+                && prefs_now.consent_version == snap.prev_consent_version;
+            if !still_has || !consent_same {
+                return;
+            }
+        }
+        self.set_pref(
+            |prefs| {
+                prefs.reader.provider = snap.prev_provider;
+                prefs.reader.model = snap.prev_model.clone();
+                prefs.reader.model_picks = snap.prev_picks.clone();
+                prefs.reader.consent_once = snap.prev_consent_once;
+                prefs.reader.consent_declined = snap.prev_consent_declined;
+                prefs.reader.consent_version = snap.prev_consent_version;
+            },
+            cx,
+        );
+        cx.global_mut::<ReaderUi>().pending_activate = snap.prev_pending.clone();
+        cx.notify();
+    }
+
+    /// Removes `p`'s key: the secret, its hint, consent, check state and
+    /// pending mark go; removing the key in use leaves nothing in use.
+    /// A store failure keeps the key and stands the detail back up with
+    /// `store_failed`, whose retry button removes again (review L2).
+    /// The switch toast dies with its key (review H3).
+    pub(crate) fn reader_remove_key(&mut self, p: Provider, cx: &mut Context<Self>) {
+        let secrets = cx.global::<ReaderUi>().secrets.clone();
+        if put_key(&secrets, p, "").is_err() {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.removing = false;
+            ui.store_failed = true;
+            cx.notify();
+            return;
+        }
+        self.set_pref(
+            |prefs| {
+                prefs.reader.forget();
+                prefs.reader.set_key_hint(p, None);
+                // Removing the key in use leaves nothing in use; Delu never
+                // picks another by itself.
+                if prefs.reader.provider == p {
+                    prefs.reader.pick_provider(Provider::NotConnected);
+                }
+            },
+            cx,
+        );
+        {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.removing = false;
+            ui.store_failed = false;
+            ui.pending_activate.remove(&p);
+            ui.key_checks.remove(&p);
+            // Never reset the generation (review H1).
+            *ui.check_gens.entry(p).or_insert(0) += 1;
+            ui.wrong_service.remove(&p);
+        }
+        // Any key removal, for any provider, ends the Undo offer.
+        self.end_switch_offer(cx);
+        self.reader_apply_prefs(cx);
+        cx.notify();
+    }
+
+    /// Saves a typed or pasted key for `p` (the provider its field was
+    /// opened for): hint, pending activation when this is a first connect
+    /// for `p`, consent trigger, and the shared check. The field clears
+    /// and closes on success; a store failure keeps it open with its text.
+    /// An empty text is never saved as a key (review L2).
+    pub(crate) fn reader_save_key(&mut self, p: Provider, text: &str, cx: &mut Context<Self>) {
+        if text.trim().is_empty() {
+            return;
+        }
+        let secrets = cx.global::<ReaderUi>().secrets.clone();
+        let deliberate = !has_key(&secrets, p);
+        if put_key(&secrets, p, text).is_err() {
+            cx.global_mut::<ReaderUi>().store_failed = true;
+            cx.notify();
+            return;
+        }
+        // Any key replacement ends the Undo offer (review round 2).
+        self.end_switch_offer(cx);
+        clear_opencode_unavailable(self, cx);
+        self.set_pref(
+            |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(text))),
+            cx,
+        );
+        // A first connect is "Connect and use": pending until the check
+        // accepts the key. A replace never switches by itself (the
+        // nothing-in-use rule still applies when the check accepts).
+        if deliberate {
+            cx.global_mut::<ReaderUi>().pending_activate.insert(p);
+        }
+        crate::delu_consent::key_saved(self, cx, p);
+        self.reader_apply_prefs(cx);
+        {
+            let field = cx.global::<ReaderUi>().field.clone();
+            field.update(cx, |f, cx| f.set_text("", cx));
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.editing = false;
+            ui.key_provider = None;
+            ui.store_failed = false;
+            ui.key_error = None;
+            ui.removing = false;
+        }
+        self.reader_start_key_check(p, cx);
+        cx.notify();
+    }
+
     /// Runs the one shared key check for `provider`: the lightest authenticated
     /// call it offers (its model list; for ChatGPT the validated sign-in result,
     /// no call at all). Triggered when a key is saved, a sign-in returns, Try
@@ -5608,14 +6834,23 @@ impl Workspace {
         }
         if provider == Provider::ChatGpt {
             let account = cx.global::<ReaderUi>().account.clone();
-            let ui = cx.global_mut::<ReaderUi>();
-            match account {
-                Some(who) => {
-                    ui.key_checks.insert(provider, KeyCheck::Works(who));
+            let signed_in = account.is_some();
+            {
+                let ui = cx.global_mut::<ReaderUi>();
+                match account {
+                    Some(who) => {
+                        ui.key_checks.insert(provider, KeyCheck::Works(who));
+                    }
+                    None => {
+                        ui.key_checks.remove(&provider);
+                        ui.pending_activate.remove(&provider);
+                    }
                 }
-                None => {
-                    ui.key_checks.remove(&provider);
-                }
+            }
+            // A returned sign-in is its check: accepted, it comes into use
+            // (deliberate "Sign in and use", or nothing connected in use).
+            if signed_in && self.reader_take_pending_activation(provider, cx) {
+                self.reader_activate(provider, cx);
             }
             cx.notify();
             return;
@@ -5632,7 +6867,7 @@ impl Workspace {
         let Some(key) = resolve_key(&secrets, provider) else {
             let ui = cx.global_mut::<ReaderUi>();
             ui.key_checks.remove(&provider);
-            ui.check_gens.remove(&provider);
+            *ui.check_gens.entry(provider).or_insert(0) += 1;
             cx.notify();
             return;
         };
@@ -5650,54 +6885,84 @@ impl Workspace {
         // still inside its `SecretValue`, so no plain copy of the secret is
         // held across the await. The secret itself moves into `Auth` only.
         let suspected = wrong_service_for(provider, key.expose());
+        // The answer counts only for this very key (review H1): captured
+        // alongside the generation, compared again when it lands.
+        let asked_key = key.clone();
         auth.api_key = Some(key);
         let config =
             delu_ai::ProviderConfig::new(kind, provider.models().first().copied().unwrap_or(""));
         let http = key_check_http();
         cx.spawn(async move |this, cx| {
             let result = delu_llm::check_key(&*http, &config, &auth).await;
-            let _ = this.update(cx, |_, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                // A newer save owns this provider now; drop the stale answer.
-                if ui.check_gens.get(&provider) != Some(&generation) {
-                    return;
-                }
-                match &result {
-                    Ok(ids) => {
-                        ui.live_models.insert(provider, ids.clone());
-                        ui.key_checks.insert(
-                            provider,
-                            KeyCheck::Works(ids.first().cloned().unwrap_or_default()),
-                        );
+            let _ = this.update(cx, |w, cx| {
+                let accepted = {
+                    let secrets_now = cx.global::<ReaderUi>().secrets.clone();
+                    let ui = cx.global_mut::<ReaderUi>();
+                    // A newer save owns this provider now; drop the stale answer.
+                    if ui.check_gens.get(&provider) != Some(&generation) {
+                        return;
                     }
-                    Err(e) => {
-                        // A refusal and an unconfirmed (empty-list) answer both
-                        // leave open that the key belongs elsewhere.
-                        let may_be_other_service = matches!(
-                            e,
-                            delu_llm::KeyCheckError::Refused | delu_llm::KeyCheckError::Unconfirmed
-                        );
-                        // On the web a transport failure is opaque: offline it
-                        // is honestly "no internet"; online it stays unchecked
-                        // (it may be a refusal the browser would not show).
-                        let check = KeyCheck::from(e);
-                        let check = if check == KeyCheck::Unchecked && !browser_online() {
-                            KeyCheck::NoNetwork
-                        } else {
-                            check
-                        };
-                        ui.key_checks.insert(provider, check);
-                        if may_be_other_service {
-                            match suspected {
-                                Some(other) => {
-                                    ui.wrong_service.insert(provider, other);
-                                }
-                                None => {
-                                    ui.wrong_service.remove(&provider);
+                    // And an answer counts only for the very key it was
+                    // asked with: the secret on file must still be it.
+                    if resolve_key(&secrets_now, provider)
+                        .as_ref()
+                        .map(|k| k.expose())
+                        != Some(asked_key.expose())
+                    {
+                        return;
+                    }
+                    match &result {
+                        Ok(ids) => {
+                            ui.live_models.insert(provider, ids.clone());
+                            ui.key_checks.insert(
+                                provider,
+                                KeyCheck::Works(ids.first().cloned().unwrap_or_default()),
+                            );
+                            true
+                        }
+                        Err(e) => {
+                            // A refusal and an unconfirmed (empty-list) answer both
+                            // leave open that the key belongs elsewhere.
+                            let may_be_other_service = matches!(
+                                e,
+                                delu_llm::KeyCheckError::Refused
+                                    | delu_llm::KeyCheckError::Unconfirmed
+                            );
+                            // On the web a transport failure is opaque: offline it
+                            // is honestly "no internet"; online it stays unchecked
+                            // (it may be a refusal the browser would not show).
+                            let check = KeyCheck::from(e);
+                            let check = if check == KeyCheck::Unchecked && !browser_online() {
+                                KeyCheck::NoNetwork
+                            } else {
+                                check
+                            };
+                            ui.key_checks.insert(provider, check);
+                            if may_be_other_service {
+                                match suspected {
+                                    Some(other) => {
+                                        ui.wrong_service.insert(provider, other);
+                                    }
+                                    None => {
+                                        ui.wrong_service.remove(&provider);
+                                    }
                                 }
                             }
+                            false
                         }
                     }
+                };
+                // Accepted (Works) only: a deliberate connect, or a save
+                // while nothing connected was in use, comes into use now.
+                // Any other answer (refused, failed, offline) clears the
+                // pending switch: it must not fire on a later retry's
+                // Works without a fresh deliberate press (review L3).
+                if accepted && w.reader_take_pending_activation(provider, cx) {
+                    w.reader_activate(provider, cx);
+                } else if !accepted {
+                    cx.global_mut::<ReaderUi>()
+                        .pending_activate
+                        .remove(&provider);
                 }
                 cx.notify();
             });
@@ -5867,15 +7132,13 @@ impl Workspace {
                     // The shown default model is saved only into an empty
                     // pick, under the same guard as the kind save (the
                     // active row, or this activation): a saved pick is
-                    // never overwritten by a probe. Activation picks the
-                    // provider first (which clears the model on a switch),
-                    // so a saved pick is restored after it, in this save.
-                    let model =
-                        probe_model_save(&prefs_now.model, &ids, kind.is_some() || activate)
-                            .or_else(|| {
-                                (activate && !prefs_now.model.is_empty())
-                                    .then(|| prefs_now.model.clone())
-                            });
+                    // never overwritten by a probe. The pick compared here
+                    // is this computer's own remembered model, never the
+                    // single current model of whatever provider is in use.
+                    let saved_local = prefs_now
+                        .remembered_model(Provider::OnThisComputer)
+                        .to_owned();
+                    let model = probe_model_save(&saved_local, &ids, kind.is_some() || activate);
                     (kind, model, activate)
                 }
                 None => {
@@ -5889,19 +7152,19 @@ impl Workspace {
             let (kind, model, activate) = save;
             self.set_pref(
                 |p| {
-                    if activate {
-                        p.reader.pick_provider(Provider::OnThisComputer);
-                    }
                     if let Some(k) = kind {
                         p.reader.local_kind = k;
                         p.reader.local_address.clear();
                     }
                     if let Some(m) = model {
-                        p.reader.model = m;
+                        p.reader.set_model_for(Provider::OnThisComputer, &m);
                     }
                 },
                 cx,
             );
+            if activate {
+                self.reader_activate(Provider::OnThisComputer, cx);
+            }
         }
         // A press that waited on this look resumes here, once.
         self.reader_after_models_looked(cx);
@@ -6002,12 +7265,13 @@ impl Workspace {
                     }
                 };
                 if let (Some(ids), Ok(found)) = (save, &result) {
-                    let model = (!ids.is_empty()
-                        && !ids
-                            .iter()
-                            .any(|id| id == &crate::settings::prefs().reader.model))
-                    .then(|| ids.first().cloned())
-                    .flatten();
+                    let saved_local = crate::settings::prefs()
+                        .reader
+                        .remembered_model(Provider::OnThisComputer)
+                        .to_owned();
+                    let model = (!ids.is_empty() && !ids.iter().any(|id| id == &saved_local))
+                        .then(|| ids.first().cloned())
+                        .flatten();
                     // Stored as the literal it resolved to, never the typed
                     // name: nothing downstream re-resolves a literal. A typed
                     // well-known address simply becomes that app (its own
@@ -6023,7 +7287,7 @@ impl Workspace {
                             p.reader.local_address =
                                 if known.is_some() { String::new() } else { addr };
                             if let Some(m) = model {
-                                p.reader.model = m;
+                                p.reader.set_model_for(Provider::OnThisComputer, &m);
                             }
                         },
                         cx,
@@ -6042,6 +7306,7 @@ impl Workspace {
         &self,
         prefs: &ReaderPrefs,
         bare: bool,
+        show_title: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -6072,7 +7337,14 @@ impl Workspace {
             let models = found.as_ref().map_or(0, |f| f.models.len());
             if found.is_some() && models > 1 {
                 let open = cx.global::<ReaderUi>().model_open;
-                return self.model_field(prefs, open, window, cx);
+                return self.model_field_for(
+                    viewed_provider(cx, prefs),
+                    prefs,
+                    open,
+                    window,
+                    cx,
+                    false,
+                );
             }
             if found.is_some() && models == 1 {
                 return div().into_any_element();
@@ -6099,7 +7371,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(label("On this computer"));
+            .children(show_title.then(|| label("On this computer")));
         let (line, good) = local_status_line(found.as_ref(), probe, prefs, refused_custom);
         col = col.child(
             div()
@@ -6129,7 +7401,7 @@ impl Workspace {
                 .text_size(small)
                 .line_height(px(if t { 19. } else { 18. }))
                 .text_color(ink(Token::Ink2))
-                .child("Your writing stays on this computer."),
+                .child("Stays on this computer"),
         );
         // Try again belongs to the states with nothing to show: still looking is
         // excluded above, and a server with models needs no nudge (opening the model
@@ -6239,11 +7511,11 @@ impl Workspace {
                     34.,
                 )
                 .on_click(cx.listener(|w, _, _, cx| {
-                    if let Some(text) = cx.read_from_clipboard().and_then(|i| i.text()) {
-                        let text = text.trim().to_owned();
-                        if !text.is_empty() {
+                    match clipboard_key(cx) {
+                        Ok(text) => {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
+                                w.end_switch_offer(cx);
                                 w.set_pref(
                                     |p| {
                                         p.reader.set_key_hint(
@@ -6255,6 +7527,9 @@ impl Workspace {
                                 );
                                 w.reader_apply_prefs(cx);
                             }
+                        }
+                        Err(why) => {
+                            cx.global_mut::<ReaderUi>().local_error = Some(why.to_owned());
                         }
                     }
                     cx.notify();
@@ -6275,7 +7550,9 @@ impl Workspace {
                         button("reader-local-key-remove", "Remove key", 34.).on_click(cx.listener(
                             |w, _, _, cx| {
                                 let secrets = cx.global::<ReaderUi>().secrets.clone();
-                                let _ = put_key(&secrets, Provider::OnThisComputer, "");
+                                if put_key(&secrets, Provider::OnThisComputer, "").is_ok() {
+                                    w.end_switch_offer(cx);
+                                }
                                 w.set_pref(
                                     |p| p.reader.set_key_hint(Provider::OnThisComputer, None),
                                     cx,
@@ -6449,21 +7726,86 @@ impl Workspace {
         cx.notify();
     }
 
-    fn model_field(
+    /// One model id split for the menu's order: its family (the word
+    /// tokens: `claude-sonnet-5-5` is family `claude-sonnet`, version
+    /// `[5, 5]`; `gpt-6.1-terra` is `gpt-terra`, `[6, 1]`), its version
+    /// tokens, and a trailing date token (`-20251001`) kept apart as the
+    /// tiebreak. No model names live here: the split reads only the shape
+    /// provider ids already have.
+    fn model_family_version(id: &str) -> (String, Vec<u64>, u64) {
+        let tokens: Vec<&str> = id
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .collect();
+        let mut family: Vec<&str> = Vec::new();
+        let mut version: Vec<u64> = Vec::new();
+        let mut date = 0u64;
+        for (i, t) in tokens.iter().enumerate() {
+            if t.bytes().all(|b| b.is_ascii_digit()) {
+                if t.len() == 8 && i + 1 == tokens.len() {
+                    date = t.parse().unwrap_or(0);
+                } else {
+                    version.push(t.parse().unwrap_or(0));
+                }
+            } else {
+                family.push(t);
+            }
+        }
+        (family.join("-"), version, date)
+    }
+
+    /// The model menu's order: the provider's curated (recommended)
+    /// models first, in their listed order; then the rest by family
+    /// (a-z), newest version first inside each family (a trailing date
+    /// breaks the tie). A provider's own list order is never trusted
+    /// past the recommended group. Local lists keep the server's order:
+    /// their ids are the server's own names, not a catalogue's.
+    fn menu_model_order(provider: Provider, list: &[String]) -> Vec<String> {
+        if provider.is_local() || provider == Provider::OpenCode {
+            return list.to_vec();
+        }
+        let recommended: Vec<String> = provider
+            .models()
+            .iter()
+            .filter_map(|m| list.iter().find(|id| *id == m).cloned())
+            .collect();
+        let rec: std::collections::HashSet<&str> = recommended.iter().map(String::as_str).collect();
+        let mut rest: Vec<&String> = list
+            .iter()
+            .filter(|id| !rec.contains(id.as_str()))
+            .collect();
+        rest.sort_by(|a, b| {
+            let (fa, va, da) = Self::model_family_version(a);
+            let (fb, vb, db) = Self::model_family_version(b);
+            fa.cmp(&fb)
+                .then_with(|| vb.cmp(&va))
+                .then_with(|| db.cmp(&da))
+                .then_with(|| a.cmp(b))
+        });
+        recommended
+            .into_iter()
+            .chain(rest.into_iter().cloned())
+            .collect()
+    }
+
+    fn model_field_for(
         &self,
+        provider: Provider,
         prefs: &ReaderPrefs,
         open: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
+        inline: bool,
     ) -> AnyElement {
         use crate::design::{MenuItem, Popover};
-        let provider = viewed_provider(cx, prefs);
         // No provider, no model to pick: the field (and its "No models yet" face) stays hidden.
         if provider == Provider::NotConnected {
             return div().hidden().into_any_element();
         }
         // Nothing found to pick from yet: the field and its notes stay hidden until
         // a server with models answers. A saved choice stays saved meanwhile.
+        // Inline (the sentence), the remembered pick still shows as plain
+        // text: the sentence names the model even while its server is down.
         if provider == Provider::OnThisComputer
             && !cx
                 .global::<ReaderUi>()
@@ -6471,6 +7813,29 @@ impl Workspace {
                 .as_ref()
                 .is_some_and(|f| !f.models.is_empty())
         {
+            if inline {
+                let (id, miss) = shown_model(cx, prefs, provider);
+                let label = provider.label_for(&id);
+                let text = if label.is_empty() {
+                    String::new()
+                } else if miss {
+                    format!("{label} \u{b7} not found")
+                } else {
+                    label
+                };
+                return div()
+                    .id("reader-model-static")
+                    .debug_selector(|| "reader-model-static".into())
+                    .child(
+                        div()
+                            .debug_selector({
+                                let t = text.clone();
+                                move || t
+                            })
+                            .child(text),
+                    )
+                    .into_any_element();
+            }
             return div().hidden().into_any_element();
         }
         let secrets = cx.global::<ReaderUi>().secrets.clone();
@@ -6497,23 +7862,61 @@ impl Workspace {
         });
         let alpha = opencode_builtin_form(provider, builtin::present(provider))
             && !has_key(&secrets, provider);
-        // A provider listing one model gets a static line, no menu (spec §2); only
-        // OpenCode (and the hidden multi-model providers) keep a picker.
+        // The choice list first: whether a menu exists at all follows how
+        // many choices there really are (the bundled list, the live list
+        // and a saved pick together), never the bundled list alone.
+        let saved_pick = prefs.remembered_model(provider).to_owned();
+        let live = live_models_for(cx, provider);
+        let list: Vec<String> = provider.effective_models(live.as_deref(), &saved_pick);
+        // Exactly one choice gets a plain static line, no menu and no
+        // input-shaped box (spec §2), named from the one source
+        // (`shown_model`, which is also what the run sends). The choice
+        // count is the bundled models, the live list and a saved pick
+        // together (review B2): more than one (OpenAI included, once its
+        // live list or a saved legacy pick widens it) gets the same menu
+        // as Anthropic. Catalogue extras ride in the menu but do not by
+        // themselves turn a one-model provider into a menu.
+        let choice_count = {
+            let mut ids: std::collections::HashSet<&str> =
+                provider.models().iter().copied().collect();
+            if let Some(ids_live) = live.as_ref() {
+                ids.extend(ids_live.iter().map(String::as_str));
+            }
+            if !saved_pick.is_empty() {
+                ids.insert(saved_pick.as_str());
+            }
+            ids.len()
+        };
         let static_line: Option<String> = if alpha {
             Some(ALPHA_MODEL_LINE.to_owned())
         } else if provider == Provider::OpenCode {
             None
-        } else if provider.models().len() == 1 {
-            let id = provider.models().first().copied().unwrap_or("");
-            let label = Provider::model_label(id);
-            Some(chatgpt_model_line(provider, plan_signed_in, free, label))
+        } else if choice_count == 1 {
+            let (shown_id, _) = shown_model(cx, prefs, provider);
+            let label = provider.label_for(&shown_id);
+            Some(chatgpt_model_line(provider, plan_signed_in, free, &label))
         } else {
             None
         };
         if let Some(line) = static_line {
-            // The picker face in a row, as the mockup draws it: a flex row gives the
-            // face its full height (34, or 48 on touch); in a column its flex_1 basis
-            // would collapse it to the text height (review B3).
+            if inline {
+                // The sentence's one-model face is plain text, no box.
+                return div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .id("reader-model-static")
+                            .debug_selector(|| "reader-model-static".into())
+                            .child(line),
+                    )
+                    .children(manage_usage)
+                    .into_any_element();
+            }
+            // The detail's one-model face is plain text under its caption,
+            // not a box that looks like an input (there is nothing to type
+            // at or press: exactly one choice).
             return div()
                 .flex()
                 .flex_col()
@@ -6526,7 +7929,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .gap(px(8.))
-                        .child(input_face("reader-model").child(line))
+                        .child(div().flex_1().min_w_0().child(label(line)))
                         .children(manage_usage),
                 )
                 .children(local_kinds_note(provider))
@@ -6545,23 +7948,19 @@ impl Workspace {
         let list: Vec<String> = if provider == Provider::OpenCode {
             rows.iter().map(|r| r.id.clone()).collect()
         } else {
-            provider.effective_models(live_models_for(cx, provider).as_deref(), &prefs.model)
+            list
         };
-        let current = if provider == Provider::OpenCode && prefs.model.is_empty() {
-            delu_ai::OPENCODE_DEFAULT_MODEL.to_owned()
-        } else {
-            prefs.model_in(&list).to_owned()
-        };
-        // A saved local pick the server no longer lists stays the pick,
-        // shown as not found (and named so in the menu).
-        let saved_missing = provider == Provider::OnThisComputer
-            && missing_saved_model(&prefs.model, live_models_for(cx, provider).as_deref())
-                .is_some();
-        let current = if saved_missing {
-            prefs.model.clone()
-        } else {
-            current
-        };
+        // A saved pick the provider no longer lists stays the pick, shown
+        // as not found (and named so in the menu); it is never replaced.
+        let saved_missing = pick_missing(provider, &saved_pick, live.as_deref());
+        let current =
+            if saved_missing || (!saved_pick.is_empty() && list.iter().any(|m| m == &saved_pick)) {
+                saved_pick.clone()
+            } else if provider == Provider::OpenCode && saved_pick.is_empty() {
+                delu_ai::OPENCODE_DEFAULT_MODEL.to_owned()
+            } else {
+                list.first().cloned().unwrap_or_default()
+            };
         // A menu shown for a provider only being looked at never changes
         // what is active or its model.
         let menu_live = provider == effective_provider(prefs);
@@ -6572,7 +7971,7 @@ impl Workspace {
             {
                 "Reading your key\u{2019}s models\u{2026}".to_owned()
             } else if saved_missing {
-                format!("{} \u{b7} not found", Provider::model_label(&current))
+                format!("{} \u{b7} not found", provider.label_for(&current))
             } else if current.is_empty() {
                 "No models yet".to_owned()
             } else {
@@ -6580,7 +7979,7 @@ impl Workspace {
                     provider,
                     plan_signed_in,
                     free,
-                    Provider::model_label(&current),
+                    &provider.label_for(&current),
                 )
             };
         // A long list filters as you type (the row under the field takes
@@ -6591,36 +7990,153 @@ impl Workspace {
             let ui = cx.global_mut::<ReaderUi>();
             ui.model_filter_focus.get_or_insert(fresh);
         }
-        let face = input_face("reader-model")
-            .relative()
-            .when(!list.is_empty(), |d| d.cursor_pointer())
-            .child(div().flex_1().min_w_0().child(face_text))
-            .child(glyph("chevron-down", 16., ink(Token::Ink3)))
-            .child(
-                canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
-                    .absolute()
-                    .inset_0(),
-            )
-            .on_click(cx.listener(move |w, _, window, cx| {
-                w.toggle_model_menu(provider, menu_long, window, cx);
-            }));
+        let face = if inline {
+            // The sentence's model menu: a compact bordered face, not a
+            // full-width field (the provider beside it is plain text).
+            // The model control is the shared select trigger (the same
+            // control as Last used in General), in the sentence and in
+            // the detail alike.
+            div()
+                .id("reader-model")
+                .debug_selector(|| "reader-model".into())
+                .relative()
+                .flex_none()
+                // A phone gives the model menu a full touch target; the
+                // field inside keeps its painted size.
+                .when(td(), |d| d.min_h(px(44.)).flex().items_center())
+                .when(!list.is_empty(), |d| d.cursor_pointer())
+                .child(
+                    div().debug_selector(|| "reader-model-face".into()).child(
+                        div()
+                            .debug_selector({
+                                let t = face_text.clone();
+                                move || t
+                            })
+                            .child(
+                                crate::design::Field::select_value(
+                                    "reader-model-value",
+                                    face_text.clone(),
+                                )
+                                .sized(if td() {
+                                    crate::design::FieldSize::Touch
+                                } else {
+                                    crate::design::FieldSize::Sm
+                                })
+                                .open(open),
+                            ),
+                    ),
+                )
+                .child(
+                    canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.toggle_model_menu(provider, menu_long, window, cx);
+                }))
+        } else {
+            div()
+                .id("reader-model")
+                .debug_selector(|| "reader-model".into())
+                .relative()
+                .flex_none()
+                // A phone gives the model menu a full touch target; the
+                // field inside keeps its painted size.
+                .when(td(), |d| d.min_h(px(44.)).flex().items_center())
+                .when(!list.is_empty(), |d| d.cursor_pointer())
+                .child(
+                    div().debug_selector(|| "reader-model-face".into()).child(
+                        div()
+                            .debug_selector({
+                                let t = face_text.clone();
+                                move || t
+                            })
+                            .child(
+                                crate::design::Field::select_value(
+                                    "reader-model-value",
+                                    face_text.clone(),
+                                )
+                                .sized(if td() {
+                                    crate::design::FieldSize::Touch
+                                } else {
+                                    crate::design::FieldSize::Sm
+                                })
+                                .open(open),
+                            ),
+                    ),
+                )
+                .child(
+                    canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
+                        .absolute()
+                        .inset_0(),
+                )
+                .on_click(cx.listener(move |w, _, window, cx| {
+                    w.toggle_model_menu(provider, menu_long, window, cx);
+                }))
+        };
         let menu = bounds.get().filter(|_| open && !list.is_empty()).map(|at| {
             let close = |_: &mut Self, cx: &mut Context<Self>| {
                 cx.global_mut::<ReaderUi>().model_open = false;
                 cx.notify();
             };
             let face_at = bounds.clone();
-            let mut menu = Popover::new("reader-model-menu")
-                .menu()
-                .w(px(at.size.width.into()))
-                // the field toggles the menu itself
-                .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
-                .keyboard(crate::docmenu::on_ws(cx, close));
             let filter = cx.global::<ReaderUi>().model_filter.clone();
             let filter_low = filter.to_ascii_lowercase();
             let matches_filter = |text: &str| {
                 filter_low.is_empty() || text.to_ascii_lowercase().contains(&filter_low)
             };
+            // A typed id that no entry names becomes the menu's last entry
+            // (computed before the loops consume the list).
+            let typed_entry = menu_long
+                && !filter.is_empty()
+                && if provider == Provider::OpenCode {
+                    !rows.iter().any(|r| r.id == filter)
+                } else {
+                    !list.iter().any(|m| m == &filter)
+                };
+            // The menu's order (menu_model_order) and its width: the
+            // longest name shown, plus the tick's room, capped by the
+            // window; past the cap a name wraps instead of ellipsizing.
+            let shown: Vec<String> = Self::menu_model_order(provider, &list)
+                .into_iter()
+                .filter(|m| {
+                    !menu_long || matches_filter(&format!("{} {}", provider.label_for(m), m))
+                })
+                .collect();
+            let geo = crate::design::geo();
+            let measure = |s: &str, size: f32| {
+                crate::delu_shell::bar_text_w(window, s, size, FontWeight(400.))
+            };
+            let mut widest = 0f32;
+            for m in &shown {
+                widest = widest.max(measure(&provider.label_for(m), geo.text));
+            }
+            if saved_missing {
+                widest = widest.max(measure(
+                    &format!("{} \u{b7} not found", provider.label_for(&current)),
+                    geo.text,
+                ));
+            }
+            if provider == Provider::OpenCode {
+                for r in &rows {
+                    if !menu_long || matches_filter(&format!("{} {}", r.name, r.id)) {
+                        widest = widest.max(measure(&r.name, geo.text));
+                    }
+                }
+            }
+            if typed_entry {
+                widest = widest.max(measure(&format!("Use \"{filter}\""), geo.text));
+            }
+            // Row padding either side, the gap, and the tick's 16pt slot.
+            let row_extras = geo.menu_pad * 2. + geo.menu_row_px * 2. + geo.menu_gap + 16.;
+            let avail =
+                (f32::from(window.viewport_size().width) - 2. * crate::design::menu::EDGE).max(0.);
+            let wrap_labels = widest + row_extras > avail;
+            let mut menu = Popover::new("reader-model-menu")
+                .menu()
+                // the field toggles the menu itself
+                .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
+                .keyboard(crate::docmenu::on_ws(cx, close));
             if menu_long {
                 let fh = {
                     let fresh = cx.focus_handle();
@@ -6681,11 +8197,9 @@ impl Workspace {
                         "reader-model-{}",
                         current.clone()
                     )))
-                    .label(format!(
-                        "{} \u{b7} not found",
-                        Provider::model_label(&current)
-                    ))
+                    .label(format!("{} \u{b7} not found", provider.label_for(&current)))
                     .checked(true)
+                    .wrap(wrap_labels)
                     .disabled(true),
                 );
             }
@@ -6709,10 +8223,12 @@ impl Workspace {
                             format!("{desc} \u{b7} Not available with this key")
                         };
                     }
+                    widest = widest.max(measure(&desc, geo.text_xs));
                     let mut item =
                         MenuItem::new(SharedString::from(format!("reader-model-{}", row.id)))
                             .label(row.name.clone())
                             .checked(row.id == current)
+                            .wrap(wrap_labels)
                             .description(desc);
                     if row.go_only || !menu_live {
                         // Go-plan chat models may serve decision calls only under a
@@ -6726,7 +8242,7 @@ impl Workspace {
                             let fallback = id == delu_ai::OPENCODE_PAID_FALLBACK_MODEL;
                             w.set_pref(
                                 |p| {
-                                    p.reader.model = id.clone();
+                                    p.reader.set_model_for(provider, &id);
                                     if fallback {
                                         p.reader.opencode_not_available = None;
                                     }
@@ -6739,11 +8255,20 @@ impl Workspace {
                 }
             } else {
                 let infos = local_infos_for(cx, provider);
-                for m in list {
-                    if menu_long && !matches_filter(&format!("{} {}", Provider::model_label(&m), m))
-                    {
-                        continue;
+                let mut separated = false;
+                for m in &shown {
+                    // A hairline after the recommended group, when the
+                    // shown rows include both groups.
+                    if !separated && !provider.models().contains(&m.as_str()) {
+                        separated = true;
+                        if shown
+                            .iter()
+                            .any(|x| provider.models().contains(&x.as_str()))
+                        {
+                            menu = menu.child(crate::design::MenuSeparator::new());
+                        }
                     }
+                    let m = m.clone();
                     let note = provider.model_note(&m).map(str::to_owned).or_else(|| {
                         infos
                             .as_ref()
@@ -6752,22 +8277,45 @@ impl Workspace {
                             .map(model_size_label)
                     });
                     let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
-                        .label(Provider::model_label(&m).to_owned())
-                        .checked(m == current);
+                        .label(provider.label_for(&m))
+                        .checked(m == current)
+                        .wrap(wrap_labels);
                     if menu_live {
                         item = item.on_click(cx.listener(move |w, _, _, cx| {
                             cx.global_mut::<ReaderUi>().model_open = false;
-                            w.set_pref(|p| p.reader.model = m.clone(), cx);
+                            w.set_pref(|p| p.reader.set_model_for(provider, &m), cx);
                         }));
                     } else {
                         item = item.disabled(true);
                     }
                     if let Some(n) = &note {
+                        widest = widest.max(measure(n, geo.text_xs));
                         item = item.description(n.clone());
                     }
                     menu = menu.child(item);
                 }
             }
+            // A typed id that no entry names is the menu's last entry.
+            if typed_entry {
+                let id = filter.clone();
+                let mut item = MenuItem::new(SharedString::from(format!("reader-model-{filter}")))
+                    // It stands for "use this name": say so, never a bare row.
+                    .label(format!("Use \"{filter}\""))
+                    .wrap(wrap_labels);
+                if menu_live {
+                    item = item.on_click(cx.listener(move |w, _, _, cx| {
+                        cx.global_mut::<ReaderUi>().model_open = false;
+                        w.set_pref(|p| p.reader.set_model_for(provider, &id), cx);
+                    }));
+                } else {
+                    item = item.disabled(true);
+                }
+                menu = menu.child(item);
+            }
+            // The width fits the longest name (and any description line),
+            // capped by the window; the face's own width plays no part.
+            let width = (widest + row_extras).min(avail);
+            menu = menu.w(px(width));
             let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
             deferred(
                 anchored()
@@ -6778,6 +8326,16 @@ impl Workspace {
             )
             .with_priority(2)
         });
+        if inline {
+            return div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .child(face)
+                .children(manage_usage)
+                .children(menu)
+                .into_any_element();
+        }
         div()
             .flex()
             .flex_col()
@@ -6807,58 +8365,7 @@ impl Workspace {
     ) -> AnyElement {
         let t = td();
         let p = effective_provider(prefs);
-        let hint: AnyElement = if held {
-            div()
-                .id("cadence-held")
-                .debug_selector(|| "cadence-held".into())
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap(px(4.))
-                .text_size(px(12.))
-                .line_height(px(16.8))
-                .text_color(ink(Token::Ink3))
-                .child("Delu is held. Confirm where your draft goes.")
-                .child(
-                    div()
-                        .id("cadence-review")
-                        .debug_selector(|| "cadence-review".into())
-                        .font_weight(FontWeight(650.))
-                        .text_color(ink(Token::Ink))
-                        .cursor_pointer()
-                        .child("Review")
-                        .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
-                )
-                .into_any_element()
-        } else if p == Provider::NotConnected {
-            div().into_any_element()
-        } else if !p.is_remote() {
-            // The one privacy line lives in the local detail; not said again here.
-            div().into_any_element()
-        } else if !keyed {
-            div()
-                .text_size(px(12.))
-                .line_height(px(16.8))
-                .text_color(ink(Token::Ink3))
-                .child("No key yet \u{b7} nothing sent")
-                .into_any_element()
-        } else {
-            let host = p.host();
-            div()
-                .text_size(px(12.))
-                .line_height(px(16.8))
-                .text_color(ink(Token::Ink3))
-                .child(match prefs.cadence {
-                    Cadence::Paragraph => format!(
-                        "Sends the paragraph, and earlier passages for contradictions, to {host}."
-                    ),
-                    Cadence::FiveMinutes => {
-                        format!("Sends the paragraphs since the last read to {host}.")
-                    }
-                    Cadence::OnAsk => "Sends only when you press Check me.".to_owned(),
-                })
-                .into_any_element()
-        };
+        let _ = (p, keyed);
         // Phone widths stack the segments full-width: the spec labels ("After each
         // paragraph" and friends) do not fit three across at 360, and shortening
         // them per width would make the control say different words on a phone.
@@ -6866,7 +8373,9 @@ impl Workspace {
             delu_mobile::metrics::current(),
             Layout::Compact | Layout::Overlay
         );
-        let seg = div()
+        // One tab stop for the three choices, arrows inside (a segmented
+        // control, as on the consent sheet): each segment is a roving member.
+        let segs = div()
             .flex()
             .when(stacked, |d| d.flex_col())
             .gap(px(if t { 3. } else { 2. }))
@@ -6879,78 +8388,83 @@ impl Workspace {
                 // While held the segment keeps the saved choice, locked: the
                 // hold stops sends, it does not rewrite the saved cadence.
                 let on = prefs.cadence == c;
-                div()
-                    .id(SharedString::from(format!("reader-cadence-{c:?}")))
-                    .debug_selector(move || {
-                        match c {
-                            Cadence::Paragraph => "reader-cadence-paragraph",
-                            Cadence::FiveMinutes => "reader-cadence-five",
-                            Cadence::OnAsk => "reader-cadence-ask",
-                        }
-                        .to_owned()
-                    })
-                    .when(stacked, |d| d.w_full())
-                    .when(!stacked, |d| d.flex_1())
-                    .h(px(if t { 42. } else { 30. }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(6.))
-                    .rounded(px(if t { 8. } else { 4. }))
-                    .text_size(px(if t { 13.5 } else { 12.5 }))
-                    .whitespace_nowrap()
-                    .cursor_pointer()
-                    .text_color(if on {
-                        ink(Token::Ink)
-                    } else {
-                        ink(Token::Ink2)
-                    })
-                    .font_weight(if on {
-                        FontWeight(650.)
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .when(on, |d| {
-                        d.bg(ink(Token::Raised)).shadow(vec![BoxShadow {
-                            color: hsla(0., 0., 0., 0.07),
-                            offset: point(px(0.), px(1.)),
-                            blur_radius: px(2.),
-                            spread_radius: px(0.),
-                            inset: false,
-                        }])
-                    })
-                    .child(c.label())
-                    .when(held && on, |d| {
-                        d.child(
-                            div()
-                                .id("cadence-lock")
-                                .debug_selector(|| "cadence-lock".into())
-                                .child(glyph("lock", 12., ink(Token::Ink3))),
-                        )
-                    })
-                    .when(
-                        c == Cadence::OnAsk
-                            && delu_mobile::env(cx).input.shortcut_hints()
-                            && delu_mobile::touch_density()
-                            && delu_mobile::metrics::current().docked(),
-                        |d| d.child(kbd(crate::shortcuts::keys("\u{2318}\u{21b5}"))),
-                    )
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        if held {
-                            // the sheet owns the cadence while held; the segment is its trigger
-                            crate::delu_consent::review(cx);
+                crate::design::focus::focusable(
+                    div()
+                        .id(SharedString::from(format!("reader-cadence-{c:?}")))
+                        .debug_selector(move || {
+                            match c {
+                                Cadence::Paragraph => "reader-cadence-paragraph",
+                                Cadence::FiveMinutes => "reader-cadence-five",
+                                Cadence::OnAsk => "reader-cadence-ask",
+                            }
+                            .to_owned()
+                        })
+                        .when(stacked, |d| d.w_full())
+                        .when(!stacked, |d| d.flex_1())
+                        .h(px(if t { 44. } else { 30. }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(6.))
+                        .rounded(px(if t { 8. } else { 4. }))
+                        .text_size(px(if t { 13.5 } else { 12.5 }))
+                        .whitespace_nowrap()
+                        .cursor_pointer()
+                        .text_color(if on {
+                            ink(Token::Ink)
                         } else {
-                            w.set_pref(|p| p.reader.cadence = c, cx);
-                        }
-                    }))
+                            ink(Token::Ink2)
+                        })
+                        .font_weight(if on {
+                            FontWeight(650.)
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .when(on, |d| {
+                            d.bg(ink(Token::Raised)).shadow(vec![BoxShadow {
+                                color: hsla(0., 0., 0., 0.07),
+                                offset: point(px(0.), px(1.)),
+                                blur_radius: px(2.),
+                                spread_radius: px(0.),
+                                inset: false,
+                            }])
+                        })
+                        .child(c.label())
+                        .when(held && on, |d| {
+                            d.child(
+                                div()
+                                    .id("cadence-lock")
+                                    .debug_selector(|| "cadence-lock".into())
+                                    .child(glyph("lock", 12., ink(Token::Ink3))),
+                            )
+                        })
+                        .when(
+                            c == Cadence::OnAsk
+                                && delu_mobile::env(cx).input.shortcut_hints()
+                                && delu_mobile::touch_density()
+                                && delu_mobile::metrics::current().docked(),
+                            |d| d.child(kbd(crate::shortcuts::keys("\u{2318}\u{21b5}"))),
+                        ),
+                    if t { 8. } else { 4. },
+                )
+                .picked(on)
+                .report_bounds()
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    if held {
+                        // the sheet owns the cadence while held; the segment is its trigger
+                        crate::delu_consent::review(cx);
+                    } else {
+                        w.set_pref(|p| p.reader.cadence = c, cx);
+                    }
+                }))
             }));
+        let seg = crate::design::focus::Roving::new("reader-cadence", segs);
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
-            .child(label("When it reads"))
+            .child(label("When Delu checks"))
             .child(seg)
-            .child(hint)
             .child(
                 div()
                     .flex()
@@ -6958,7 +8472,7 @@ impl Workspace {
                     .gap(px(10.))
                     .min_h(px(if t { 48. } else { 30. }))
                     .text_size(px(if t { 15. } else { 13. }))
-                    .child("Also check on manual saves")
+                    .child("Also check when I save")
                     .child(
                         switch("reader-on-save", prefs.on_save_check)
                             .debug_selector(|| "reader-on-save".into())
@@ -6974,7 +8488,12 @@ impl Workspace {
     /// The caps and battery rows (ux-simplify slice 10): split out of
     /// `when_it_reads`, behind the Advanced disclosure with the kinds, the
     /// daily-cap stepper and the full privacy block. Every row is verbatim.
-    fn reader_caps(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+    fn reader_caps(
+        &self,
+        prefs: &ReaderPrefs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = td();
         let opt = |first: bool| {
             div()
@@ -6987,23 +8506,9 @@ impl Workspace {
                     d.border_t_1().border_color(ink(Token::Rule))
                 })
         };
-        // a title with its grey words: beside it on the desktop, under it on touch
-        let titled = |title: &'static str, sub: &'static str| {
-            div()
-                .flex()
-                .when(t, |d| d.flex_col())
-                .when(!t, |d| d.items_baseline())
-                .child(title)
-                .child(
-                    div()
-                        .when(!t, |d| d.ml(px(8.)))
-                        .text_size(px(if t { 12.5 } else { 12. }))
-                        .text_color(ink(Token::Ink3))
-                        .child(sub),
-                )
-        };
         let stepper = div()
             .ml_auto()
+            .flex_none()
             .flex()
             .items_center()
             .border_1()
@@ -7014,19 +8519,27 @@ impl Workspace {
             .font_weight(FontWeight::MEDIUM)
             .text_size(px(if t { 14. } else { 12.5 }))
             .child(
-                div()
-                    .id("reader-less")
-                    .debug_selector(|| "reader-less".into())
-                    .w(px(if t { 44. } else { 28. }))
-                    .h(px(if t { 40. } else { 26. }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(ink(Token::Ink2))
-                    .when(t, |d| d.text_size(px(18.)))
-                    .cursor_pointer()
-                    .child("\u{2212}")
-                    .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(-1), cx))),
+                crate::design::focus::control(
+                    div()
+                        .id("reader-less")
+                        .debug_selector(|| "reader-less".into())
+                        .w(px(if t { 44. } else { 28. }))
+                        .h(px(if t { 44. } else { 26. }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(ink(Token::Ink2))
+                        .when(t, |d| d.text_size(px(18.)))
+                        .cursor_pointer()
+                        .child("\u{2212}"),
+                    if t { 10. } else { 6. },
+                    false,
+                    false,
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(-1), cx))),
             )
             .child(
                 div()
@@ -7035,40 +8548,55 @@ impl Workspace {
                     .child(prefs.max_notes.to_string()),
             )
             .child(
-                div()
-                    .id("reader-more")
-                    .debug_selector(|| "reader-more".into())
-                    .w(px(if t { 44. } else { 28. }))
-                    .h(px(if t { 40. } else { 26. }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(ink(Token::Ink2))
-                    .when(t, |d| d.text_size(px(18.)))
-                    .cursor_pointer()
-                    .child("+")
-                    .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
+                crate::design::focus::control(
+                    div()
+                        .id("reader-more")
+                        .debug_selector(|| "reader-more".into())
+                        .w(px(if t { 44. } else { 28. }))
+                        .h(px(if t { 44. } else { 26. }))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(ink(Token::Ink2))
+                        .when(t, |d| d.text_size(px(18.)))
+                        .cursor_pointer()
+                        .child("+"),
+                    if t { 10. } else { 6. },
+                    false,
+                    false,
+                    true,
+                    window,
+                    cx,
+                )
+                .on_click(cx.listener(|w, _, _, cx| w.set_pref(|p| p.reader.step_max(1), cx))),
             );
         div()
             .flex()
             .flex_col()
             .gap(px(8.))
             .child(
-                opt(true).child("Never mid-sentence").child(
-                    div()
-                        .ml_auto()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .text_size(px(12.5))
-                        .text_color(ink(Token::Ink3))
-                        .child(glyph("lock", 14., ink(Token::Ink3)))
-                        .child("always on"),
-                ),
+                opt(true)
+                    .child(div().flex_1().min_w_0().child("Never mid-sentence"))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
+                            .text_size(px(12.5))
+                            .text_color(ink(Token::Ink3))
+                            .child(glyph("lock", 14., ink(Token::Ink3)))
+                            .child("always on"),
+                    ),
             )
             .child(
                 opt(false)
-                    .child("On battery, Delu reads only when I ask")
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child("On battery, check only when I ask"),
+                    )
                     .child(
                         switch("reader-battery", prefs.battery_on_ask)
                             .debug_selector(|| "reader-battery".into())
@@ -7083,11 +8611,30 @@ impl Workspace {
             )
             .child(
                 opt(false)
-                    .child(titled("At most", "notes per read, one per paragraph"))
+                    .debug_selector(|| "reader-max-notes-row".into())
+                    // The line is a sentence and wraps at phone width: the
+                    // padding of a one-line row (the row's own height less
+                    // the line, halved) keeps it off the hairline above it,
+                    // and the row grows by the second line.
+                    .child(
+                        div()
+                            .debug_selector(|| "reader-max-notes-line".into())
+                            .flex_1()
+                            .min_w_0()
+                            .py(px(if t { 13.5 } else { 6. }))
+                            .child(
+                                div()
+                                    .debug_selector(|| "reader-max-notes-text".into())
+                                    .child(format!(
+                                        "At most {} comments per check, one per paragraph",
+                                        prefs.max_notes
+                                    )),
+                            ),
+                    )
                     .child(stepper),
             )
             // No dollar limit for a model on this computer: there is no price to cap.
-            .children((!prefs.provider.is_local()).then(|| self.daily_limit(prefs, cx)))
+            .children((!prefs.provider.is_local()).then(|| self.daily_limit(prefs, window, cx)))
             .into_any_element()
     }
 
@@ -7095,11 +8642,19 @@ impl Workspace {
     /// Manage usage link beside it when ChatGPT is chosen (spec §4.1). The stepper is
     /// `daily_limit`, behind More.
     fn daily_line(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
-        let usage = self
-            .reader
-            .spend
-            .borrow()
-            .summary(crate::delu_reader::clock::now_ms());
+        let now = crate::delu_reader::clock::now_ms();
+        let spend = self.reader.spend.borrow();
+        let usage = spend.summary(now);
+        // The day line follows the provider in use: nothing in use has
+        // sent nothing, and a reached limit replaces the count.
+        let text = match in_use_provider(cx, prefs) {
+            None => "Nothing sent today".to_owned(),
+            Some(p) if !p.is_local() && spend.spent(now).0 >= spend.cap().0 => {
+                "Limit reached \u{b7} Check me still works".to_owned()
+            }
+            _ => usage,
+        };
+        drop(spend);
         div()
             .id("reader-usage-line")
             .debug_selector(|| "reader-usage-line".into())
@@ -7110,7 +8665,7 @@ impl Workspace {
             .text_size(px(12.))
             .line_height(px(17.))
             .text_color(ink(Token::Ink3))
-            .child(usage)
+            .child(text)
             .children(
                 (prefs.provider == Provider::ChatGpt
                     && cx
@@ -7133,10 +8688,10 @@ impl Workspace {
 
     /// The one Advanced disclosure row (ux-simplify slice 10): toggles
     /// `ReaderUi.advanced_open`, session-only, closed by default.
-    fn advanced_row(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn advanced_row(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let open = reader_advanced_open(cx);
         let t = td();
-        div()
+        let row = div()
             .id("reader-advanced")
             .debug_selector(|| "reader-advanced".into())
             .h(px(if t { 44. } else { 30. }))
@@ -7159,7 +8714,8 @@ impl Workspace {
                     .font_weight(FontWeight(650.))
                     .text_color(ink(Token::Ink))
                     .child("More"),
-            )
+            );
+        crate::design::focus::control(row, 6., false, false, true, window, cx)
             .on_click(cx.listener(|_, _, _, cx| {
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.advanced_open = !ui.advanced_open;
@@ -7171,7 +8727,12 @@ impl Workspace {
     /// The daily spend limit and what has been used: the stepper half, behind
     /// the Advanced disclosure in `reader_caps` (ux-simplify slice 10). Tier 1
     /// keeps only the text line (`daily_line`).
-    pub(crate) fn daily_limit(&self, prefs: &ReaderPrefs, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn daily_limit(
+        &self,
+        prefs: &ReaderPrefs,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = td();
         let note = (!crate::delu_reader::env::battery_known())
             .then_some("Battery status is not available here, so it counts as plugged in.");
@@ -7186,20 +8747,7 @@ impl Workspace {
                     .gap(px(10.))
                     .min_h(px(if t { 48. } else { 30. }))
                     .text_size(px(if t { 15. } else { 13. }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child("Daily limit")
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(ink(Token::Ink3))
-                                    .child("Automatic reads stop here. Check me never does"),
-                            ),
-                    )
+                    .child(div().flex_1().min_w_0().child("Daily limit"))
                     .child(
                         div()
                             .ml_auto()
@@ -7213,19 +8761,39 @@ impl Workspace {
                             .font_family(theme::MONO_FONT)
                             .font_weight(FontWeight::MEDIUM)
                             .text_size(px(12.5))
-                            .child(step_button("reader-cap-less", "\u{2212}").on_click(
-                                cx.listener(|w, _, _, cx| {
-                                    w.set_pref(|p| p.reader.step_daily_cap(-1), cx)
-                                }),
-                            ))
+                            .child(
+                                crate::design::focus::control(
+                                    step_button("reader-cap-less", "\u{2212}"),
+                                    if t { 10. } else { 6. },
+                                    false,
+                                    false,
+                                    true,
+                                    window,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(-1), cx),
+                                )),
+                            )
                             .child(div().min_w(px(52.)).text_center().child(format!(
                                 "${}.{:02}",
                                 prefs.daily_cap_cents / 100,
                                 prefs.daily_cap_cents % 100
                             )))
-                            .child(step_button("reader-cap-more", "+").on_click(cx.listener(
-                                |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(1), cx),
-                            ))),
+                            .child(
+                                crate::design::focus::control(
+                                    step_button("reader-cap-more", "+"),
+                                    if t { 10. } else { 6. },
+                                    false,
+                                    false,
+                                    true,
+                                    window,
+                                    cx,
+                                )
+                                .on_click(cx.listener(
+                                    |w, _, _, cx| w.set_pref(|p| p.reader.step_daily_cap(1), cx),
+                                )),
+                            ),
                     ),
             )
             // No usage line here: Tier 1's daily line is the one copy
@@ -7287,12 +8855,8 @@ impl Workspace {
             let sub: Option<String> = contra.then(|| {
                 if !prefs.kinds[i] {
                     "Off \u{b7} no passages from earlier notes are sent".to_owned()
-                } else if p == Provider::NotConnected {
+                } else if held || p == Provider::NotConnected {
                     String::new()
-                } else if !crate::delu_sync::capability::contradiction_copy().is_empty() {
-                    crate::delu_sync::capability::contradiction_copy().to_owned()
-                } else if held {
-                    "Automatic reads are held. No draft leaves this device until you choose.".to_owned()
                 } else if !keyed {
                     "No key yet \u{b7} nothing sent".to_owned()
                 } else {
@@ -8189,6 +9753,7 @@ mod tests {
 
     #[test]
     fn capabilities_name_what_a_browser_cannot_do() {
+        // Local AI is part of the connect choices (off in this build).
         set_local_ai_on_for_test(true);
         assert_eq!(Provider::ChatGpt.caps().auth, Auth::SignIn);
         assert_eq!(Provider::ChatGpt.caps().runs, Where::DesktopAndAndroid);
@@ -8277,12 +9842,13 @@ mod tests {
         );
     }
 
-    /// A key saved for a row that is not in use still reads as connected
-    /// on that row: the Saved state and the model subtitle.
+    /// A key saved for a row that is not in use reads Connected there:
+    /// with a Works answer its right side is Use, without one (unchecked)
+    /// it is Try again - never Use. Connected means ready, not in use.
     #[test]
-    fn tile_copy_saved_key_reads_saved_when_not_in_use() {
+    fn tile_copy_connected_reads_connected_and_use_when_not_in_use() {
         let prefs = ReaderPrefs::default();
-        let (sub, state) = provider_tile_copy(
+        let (sub, right) = provider_tile_copy(
             Provider::OpenAi,
             &prefs,
             LocalProbe::Idle,
@@ -8290,12 +9856,41 @@ mod tests {
             true,
             false,
             false,
-            "",
+            false,
+            "gpt-6.1-terra",
+            false,
             None,
         );
-        assert_eq!(state, "Saved");
-        let first = Provider::OpenAi.models().first().copied().unwrap_or("");
-        assert_eq!(sub, Provider::model_label(first));
+        assert_eq!(right, RowRight::TryAgain);
+        assert_eq!(sub, "Connected \u{b7} GPT-6.1 Terra");
+        let (_, right) = provider_tile_copy(
+            Provider::OpenAi,
+            &prefs,
+            LocalProbe::Idle,
+            None,
+            true,
+            false,
+            false,
+            false,
+            "gpt-6.1-terra",
+            false,
+            Some(&KeyCheck::Works("gpt-6.1-terra".into())),
+        );
+        assert_eq!(right, RowRight::Use);
+        let (_, right) = provider_tile_copy(
+            Provider::OpenAi,
+            &prefs,
+            LocalProbe::Idle,
+            None,
+            true,
+            false,
+            true,
+            false,
+            "gpt-6.1-terra",
+            false,
+            None,
+        );
+        assert_eq!(right, RowRight::InUse);
     }
 
     /// A saved pick missing from the answered list refuses by name; an
@@ -8461,74 +10056,84 @@ mod tests {
     /// F08: no provider connected says so as a fact, and a ChatGPT sign-in never reads "No key yet".
     #[test]
     fn provider_tiles_say_no_network_as_a_fact_and_sign_in_never_key() {
-        let (sub, state) = provider_tile_copy(
+        let d = ReaderPrefs::default();
+        let (sub, right) = provider_tile_copy(
             Provider::NotConnected,
-            &ReaderPrefs::default(),
+            &d,
             LocalProbe::Idle,
             None,
             false,
             false,
+            false,
             true,
             "",
+            false,
             None,
         );
         assert_eq!(sub, "No provider connected");
-        assert_eq!(state, "");
-        let (sub, state) = provider_tile_copy(
+        assert_eq!(right, RowRight::None);
+        let (sub, right) = provider_tile_copy(
             Provider::ChatGpt,
-            &ReaderPrefs::default(),
+            &d,
             LocalProbe::Idle,
             None,
             false,
             false,
             false,
-            "gpt",
+            true,
+            "gpt-6.1-terra",
+            false,
             None,
         );
         assert_eq!(sub, "Sign in with your ChatGPT plan");
-        assert_eq!(state, "Sign in");
-        let (_, state) = provider_tile_copy(
+        assert_eq!(right, RowRight::SignIn);
+        let (_, right) = provider_tile_copy(
             Provider::ChatGpt,
-            &ReaderPrefs::default(),
+            &d,
             LocalProbe::Idle,
             None,
             false,
             true,
             true,
-            "gpt-x",
+            false,
+            "gpt-6.1-terra",
+            false,
             None,
         );
-        assert_eq!(
-            state, "",
-            "the check result shows in the field, not the row"
-        );
-        let (_, state) = provider_tile_copy(
+        assert_eq!(right, RowRight::InUse);
+        let (sub, right) = provider_tile_copy(
             Provider::Ollama,
-            &ReaderPrefs::default(),
+            &d,
             LocalProbe::Idle,
             None,
             false,
             false,
             false,
+            true,
             "",
+            false,
             None,
         );
-        assert_eq!(state, "On this computer");
-        let (sub, state) = provider_tile_copy(
+        assert_eq!(sub, "Ollama");
+        assert_eq!(right, RowRight::None);
+        let (sub, right) = provider_tile_copy(
             Provider::Anthropic,
-            &ReaderPrefs::default(),
+            &d,
             LocalProbe::Idle,
             None,
             false,
             false,
             false,
-            "c",
+            true,
+            "",
+            false,
             None,
         );
         assert_eq!(sub, "Your own API key");
-        assert_eq!(state, "No key yet");
-        // A failed check must not look connected: the model-name sub and the
-        // Saved state are earned only by a Works answer (or no check yet).
+        assert_eq!(right, RowRight::AddKey);
+        // A failed check must not look connected: the Connected sub and
+        // the Use button are earned only by a Works answer. A refused key
+        // gets Replace key, every other unaccepted one Try again.
         for failed in [
             KeyCheck::Refused,
             KeyCheck::Unconfirmed,
@@ -8539,51 +10144,61 @@ mod tests {
             KeyCheck::Failed,
             KeyCheck::Checking,
         ] {
-            let (sub, state) = provider_tile_copy(
+            let (sub, right) = provider_tile_copy(
                 Provider::Anthropic,
-                &ReaderPrefs::default(),
+                &d,
                 LocalProbe::Idle,
                 None,
                 true,
                 false,
-                true,
+                false,
+                false,
                 "claude-x",
+                false,
                 Some(&failed),
             );
             if failed == KeyCheck::Checking {
-                // Checking is neither confirmed nor failed: the saved shape stands.
-                assert_eq!(state, "Saved", "{failed:?}");
+                assert_eq!(right, RowRight::TryAgain, "{failed:?}");
                 continue;
             }
-            assert_eq!(sub, "Your own API key", "{failed:?}");
-            assert_eq!(state, "Not checked", "{failed:?}");
+            if failed == KeyCheck::Refused {
+                assert_eq!(sub, "Key refused", "{failed:?}");
+                assert_eq!(right, RowRight::Replace, "{failed:?}");
+            } else {
+                assert_eq!(sub, "Your own API key", "{failed:?}");
+                assert_eq!(right, RowRight::TryAgain, "{failed:?}");
+            }
         }
-        let (sub, state) = provider_tile_copy(
+        let (sub, right) = provider_tile_copy(
             Provider::Anthropic,
-            &ReaderPrefs::default(),
+            &d,
             LocalProbe::Idle,
             None,
             true,
             false,
-            true,
+            false,
+            false,
             "gpt-6.1-terra",
+            false,
             Some(&KeyCheck::Works("gpt-6.1-terra".into())),
         );
-        assert_eq!(sub, "GPT-6.1 Terra");
-        assert_eq!(state, "Saved");
-        let (sub, state) = provider_tile_copy(
+        assert_eq!(sub, "Connected \u{b7} GPT-6.1 Terra");
+        assert_eq!(right, RowRight::Use);
+        let (sub, right) = provider_tile_copy(
             Provider::OpenCodeGo,
-            &ReaderPrefs::default(),
+            &d,
             LocalProbe::Idle,
             None,
             true,
             false,
-            true,
+            false,
+            false,
             "hy4-flash",
+            false,
             Some(&KeyCheck::Refused),
         );
-        assert_eq!(sub, "Your Go plan");
-        assert_eq!(state, "Not checked");
+        assert_eq!(sub, "Key refused");
+        assert_eq!(right, RowRight::Replace);
     }
 
     /// Local AI off (0.2.0-beta.3): the local row leaves the list and a
@@ -8625,6 +10240,7 @@ mod tests {
     /// pass); dev rows stay dev-gated.
     #[test]
     fn shown_rows_are_the_connect_choices() {
+        // Local AI is part of the connect choices (off in this build).
         set_local_ai_on_for_test(true);
         let listed: Vec<Provider> = Provider::listed(false).collect();
         if cfg!(target_family = "wasm") {
@@ -8651,6 +10267,169 @@ mod tests {
             "hidden for now, code kept"
         );
         assert!(!Provider::listed(true).any(|p| p == Provider::NotConnected));
+    }
+
+    /// The model menu's order: recommended (curated) first in listed
+    /// order, then the rest by family a-z, newest first in each family.
+    #[test]
+    fn the_model_menu_orders_recommended_then_family_newest_first() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let sorted = Workspace::menu_model_order(
+            Provider::Anthropic,
+            &ids(&[
+                "claude-sonnet-4-6",
+                "claude-fable-5",
+                "claude-opus-4-6",
+                "claude-sonnet-5-5",
+                "claude-fable-5-2",
+                "claude-haiku-4-5-20251001",
+                "claude-haiku-4-5",
+                "claude-haiku-5-5",
+                "claude-opus-5-5",
+                "claude-fable-5-1",
+            ]),
+        );
+        assert_eq!(sorted[0], "claude-haiku-5-5", "recommended first");
+        assert_eq!(
+            sorted[1], "claude-sonnet-5-5",
+            "recommended in listed order"
+        );
+        let pos = |id: &str| sorted.iter().position(|m| m == id).unwrap();
+        assert!(
+            pos("claude-fable-5-2") < pos("claude-fable-5-1")
+                && pos("claude-fable-5-1") < pos("claude-fable-5"),
+            "fable newest first: {sorted:?}"
+        );
+        assert!(
+            pos("claude-fable-5") < pos("claude-haiku-4-5-20251001")
+                && pos("claude-haiku-4-5-20251001") < pos("claude-haiku-4-5"),
+            "haiku after fable, dated build first: {sorted:?}"
+        );
+        assert!(
+            pos("claude-haiku-4-5") < pos("claude-opus-5-5")
+                && pos("claude-opus-5-5") < pos("claude-opus-4-6"),
+            "opus after haiku, newest first: {sorted:?}"
+        );
+        assert!(pos("claude-opus-4-6") < pos("claude-sonnet-4-6"));
+        // A local server's list keeps the server's own order.
+        let local = ids(&["qwen3:4b", "llama3.1:8b"]);
+        assert_eq!(
+            Workspace::menu_model_order(Provider::OnThisComputer, &local),
+            local
+        );
+    }
+
+    /// Review B2, pure half: a legacy OpenAI pick widens the effective
+    /// list to two choices (so the menu exists), `choice_model` returns
+    /// exactly that pick (the one-source name `shown_model` displays),
+    /// and `pick_missing` flags it (the client build then sends nothing
+    /// under the gone model).
+    #[test]
+    fn a_legacy_pick_widens_the_list_and_is_the_sent_model() {
+        let live = ["gpt-6.1-terra".to_owned()];
+        let list = Provider::OpenAi.effective_models(Some(&live), "gpt-legacy-1");
+        assert!(
+            list.iter().any(|m| m == "gpt-6.1-terra") && list.len() > 1,
+            "bundled plus saved legacy: {list:?}"
+        );
+        assert_eq!(
+            choice_model(Provider::OpenAi, "gpt-legacy-1", &list, false),
+            "gpt-legacy-1",
+            "the shown name is the sent model"
+        );
+        assert!(
+            pick_missing(Provider::OpenAi, "gpt-legacy-1", Some(&live)),
+            "known gone: the build refuses it, nothing is sent"
+        );
+        // The row says so in plain words (fn-level: row subs carry no
+        // debug selector of their own).
+        let prefs = ReaderPrefs {
+            provider: Provider::OpenAi,
+            ..ReaderPrefs::default()
+        };
+        let (sub, right) = provider_tile_copy(
+            Provider::OpenAi,
+            &prefs,
+            LocalProbe::Idle,
+            None,
+            true,
+            false,
+            true,
+            false,
+            "gpt-legacy-1",
+            true,
+            Some(&KeyCheck::Works("gpt-6.1-terra".into())),
+        );
+        assert_eq!(sub, "Connected \u{b7} gpt-legacy-1 \u{b7} not found");
+        assert_eq!(right, RowRight::InUse);
+    }
+
+    /// Consent versions: confirming stamps the current sheet version, an
+    /// old yes (version 0) is stale for pairs but still consents reads,
+    /// declining never confirms, and forgetting returns to no answer. A
+    /// provider change keeps a current yes.
+    #[test]
+    fn consent_version_gates_pairs_not_reads() {
+        use delu_ports::SecretValue;
+        let choice = |provider: Provider| crate::delu_reader::provider::Choice {
+            provider,
+            model: String::new(),
+            key: Some(SecretValue::new("sk-test")),
+            chatgpt: false,
+            chatgpt_free: false,
+            builtin_key: false,
+            local_kind: None,
+        };
+        let mut p = ReaderPrefs {
+            provider: Provider::Anthropic,
+            ..ReaderPrefs::default()
+        };
+        assert_eq!(p.consent_version, 0, "a fresh prefs has answered nothing");
+        assert!(
+            !relations_consent_stale(&p, Some(&choice(Provider::Anthropic))),
+            "never answered: the ordinary hold is the gate, not staleness"
+        );
+        // An old yes (an older sheet that did not name the pairs).
+        p.consent_once = true;
+        assert!(
+            relations_consent_stale(&p, Some(&choice(Provider::Anthropic))),
+            "a version-0 yes owes the current sheet before pairs are sent"
+        );
+        assert!(
+            !consent_held(&p, Some(&choice(Provider::Anthropic))),
+            "ordinary reads stay consented on the old yes"
+        );
+        assert!(
+            !relations_consent_stale(&p, None),
+            "no ready provider: nothing would be sent, nothing is stale"
+        );
+        // Answering the current sheet stamps the version.
+        p.confirm();
+        assert_eq!(p.consent_version, CURRENT_CONSENT_VERSION);
+        assert!(!relations_consent_stale(
+            &p,
+            Some(&choice(Provider::Anthropic))
+        ));
+        // A provider change keeps the current yes.
+        p.provider = Provider::OpenAi;
+        assert!(
+            !relations_consent_stale(&p, Some(&choice(Provider::OpenAi))),
+            "the current yes covers every provider"
+        );
+        // Declined is not confirmed, at any version.
+        let mut declined = ReaderPrefs {
+            provider: Provider::Anthropic,
+            ..ReaderPrefs::default()
+        };
+        declined.decline();
+        assert!(!declined.is_confirmed());
+        assert!(!relations_consent_stale(
+            &declined,
+            Some(&choice(Provider::Anthropic))
+        ));
+        // Forgetting (key removed) returns to no answer at version 0.
+        p.forget();
+        assert!(!p.consent_once && p.consent_version == 0);
     }
 
     /// Spec §9.2/§5: a saved hidden provider keeps running and shows its extra row.
@@ -8756,9 +10535,10 @@ mod tests {
             CHATGPT_PRIVACY_NOTE.contains("data controls"),
             "the connected detail carries the §14 privacy consequence"
         );
-        assert_eq!(
-            provider_privacy_note_for(Provider::ChatGpt, false),
-            Some(CHATGPT_PRIVACY_NOTE)
+        assert!(
+            provider_privacy_full_for(Provider::ChatGpt, false)
+                .is_some_and(|t| t.contains(CHATGPT_PRIVACY_NOTE)),
+            "the ChatGPT facts ride in What leaves this device"
         );
     }
 
@@ -8973,7 +10753,9 @@ mod tests {
             false,
             false,
             false,
+            true,
             "",
+            false,
             None,
         );
         assert_eq!(sub, "Your own key, pay as you go");
@@ -8985,7 +10767,9 @@ mod tests {
             false,
             false,
             false,
+            true,
             "",
+            false,
             None,
         );
         assert_eq!(sub, "Your Go plan");
@@ -9298,16 +11082,13 @@ mod tests {
             unreadable_line(true),
             "Delu couldn't read this model's answer. Try a larger model."
         );
-        assert_eq!(
-            unreadable_line(false),
-            "Delu couldn't read the answer. Try again."
-        );
+        assert_eq!(unreadable_line(false), "Delu couldn't read the answer.");
         let resp = BridgeError::Reader(delu_reader::ReaderError::Response(
             delu_ai::ProcessError::InvalidJson("x".into()),
         ));
         assert_eq!(
             bridge_failure_line(&cloud, &resp),
-            "Delu couldn't read the answer. Try again."
+            "Delu couldn't read the answer."
         );
         let unreadable = delu_reader::PlainFailure {
             line: "the model's answer didn't come through".into(),
@@ -9320,7 +11101,7 @@ mod tests {
         );
         assert_eq!(
             local_panel_line(&cloud, &unreadable),
-            "Delu couldn't read the answer. Try again."
+            "Delu couldn't read the answer."
         );
         for (line, want) in [
             (
@@ -9370,10 +11151,7 @@ mod tests {
         let none = found(delu_llm::LocalServerKind::Ollama, vec![]);
         assert_eq!(
             local_status_line(Some(&none), LocalProbe::Idle, &prefs, false),
-            (
-                "Ollama has no models yet. Add one in Ollama, then try again.".into(),
-                false
-            )
+            ("Ollama has no models yet. Add one in Ollama.".into(), false)
         );
         assert_eq!(
             local_status_line(None, LocalProbe::Probing, &prefs, false),
@@ -9383,19 +11161,16 @@ mod tests {
         // Try again), never as a search that never ends.
         assert_eq!(
             local_status_line(None, LocalProbe::Idle, &prefs, false),
-            ("Open Ollama or LM Studio, then try again.".into(), false)
+            ("Open Ollama or LM Studio.".into(), false)
         );
         assert_eq!(
             local_status_line(None, LocalProbe::NotFound, &prefs, false),
-            ("Open Ollama or LM Studio, then try again.".into(), false)
+            ("Open Ollama or LM Studio.".into(), false)
         );
         prefs.local_kind = LocalKind::LmStudio;
         assert_eq!(
             local_status_line(None, LocalProbe::NotFound, &prefs, false),
-            (
-                "Open LM Studio and turn on its local server, then try again.".into(),
-                false
-            )
+            ("Open LM Studio and turn on its local server.".into(), false)
         );
         assert_eq!(
             local_status_line(Some(&three), LocalProbe::Idle, &prefs, true),

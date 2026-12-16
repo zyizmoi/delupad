@@ -141,6 +141,10 @@ pub(crate) struct GraphStatus {
 pub(crate) struct GraphModel {
     core: Option<GraphCore>,
     prefs: GraphPrefs,
+    /// The open library's earlier-comparison traces were read (review
+    /// H2): until then an unchosen relations choice holds its first
+    /// automatic comparison rather than guessing from the flag alone.
+    relations_traces_checked: bool,
     build_key: Option<(bool, bool, Vec<String>, usize)>,
     embedder: Option<(Arc<dyn Embedder>, String)>,
     annotations: (Vec<Annotation>, HashMap<String, NoteKey>),
@@ -270,6 +274,7 @@ impl GraphModel {
             gate: RelationGate::new(prefs.hourly_cap()),
             core: None,
             prefs,
+            relations_traces_checked: false,
             build_key: None,
             embedder: None,
             annotations: (Vec::new(), HashMap::new()),
@@ -320,6 +325,28 @@ impl GraphModel {
     }
 
     // ---- inputs
+
+    /// The open library's earlier-comparison traces, when the choice is
+    /// still unchosen and they were not read yet (review H2): `Some` is
+    /// what the disk says, `None` in the result is unreadable (hold).
+    pub(crate) fn relations_traces_if_needed(&self) -> Option<bool> {
+        if self.prefs.ai_relations_decided || self.relations_traces_checked {
+            return None;
+        }
+        self.core.as_ref().and_then(GraphCore::relations_traces)
+    }
+
+    /// The graph settings this model runs on (the section in Settings).
+    pub(crate) fn prefs(&self) -> &GraphPrefs {
+        &self.prefs
+    }
+
+    /// Marks the traces read and re-evaluates: an unchosen choice that
+    /// was held for the read may compare now (review H2).
+    pub(crate) fn mark_relations_traces_checked(&mut self, cx: &mut Context<Self>) {
+        self.relations_traces_checked = true;
+        self.evaluate_checks(cx);
+    }
 
     /// The folder of the open library.
     pub(crate) fn library(&self) -> Option<&Path> {
@@ -1044,14 +1071,25 @@ impl GraphModel {
 
     // ---- relation checks
 
-    /// Starts the next relation check if the person opted in, a note changed, every gate allows it
+    /// Whether relation checks owe the current consent sheet: the person
+    /// answered yes to an older sheet that did not name the pairs (see
+    /// `relations_consent_stale`). Ordinary reads are not held by this.
+    fn relations_consent_stale(&self, cx: &mut App) -> bool {
+        let prefs = crate::settings::prefs().reader;
+        let choice = crate::delu_settings::reader_choice(cx);
+        crate::delu_settings::relations_consent_stale(&prefs, Some(&choice))
+    }
+
+    /// Starts the next relation check if relations are on, a note changed, every gate allows it
     /// and there is something worth asking. Called after events; it never loops on a timer.
     pub(crate) fn evaluate_checks(&mut self, cx: &mut Context<Self>) {
         let held = checks::held_reason(
             self.sensed,
             self.battery_on_ask,
-            self.prefs.ai_relations,
-            self.llm.as_ref().is_some_and(|l| l.disclosure_held),
+            self.prefs
+                .ai_relations_may_run(self.relations_traces_checked),
+            self.llm.as_ref().is_some_and(|l| l.disclosure_held)
+                || self.relations_consent_stale(cx),
             self.llm.as_ref().and_then(|l| l.refusal.as_deref()),
         );
         if held != self.held {
@@ -1307,7 +1345,8 @@ impl GraphModel {
 
     /// Starts the first pass over the whole library, inside the same two caps.
     pub(crate) fn start_library_pass(&mut self, asked_by: EntityId, cx: &mut Context<Self>) {
-        if self.llm.as_ref().is_some_and(|l| l.disclosure_held) {
+        if self.llm.as_ref().is_some_and(|l| l.disclosure_held) || self.relations_consent_stale(cx)
+        {
             cx.emit(GraphEvent::Consent(asked_by));
             return;
         }

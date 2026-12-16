@@ -857,11 +857,11 @@ fn a_dated_margin_source_is_drawn_with_its_date(cx: &mut TestAppContext) {
     let files = [
         (
             "Essays/In defence of boring software".to_owned(),
-            format!("---\nid: 01QA48SELF\n---\n{note}"),
+            format!("---\ndelu-id: 01QA48SELF\n---\n{note}"),
         ),
         (
             "Essays/Why I quit tracking habits".to_owned(),
-            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
+            "---\ndelu-id: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n"
                 .to_owned(),
         ),
         (
@@ -2963,4 +2963,36 @@ fn busy_pause_copy_is_discarded_when_switching_notes_saves(cx: &mut TestAppConte
     );
     let saved = std::fs::read_to_string(&path_a).expect("read");
     assert!(saved.contains("CCC"), "{saved}");
+}
+
+/// A windowed long block scrolled to its end paints its last rows. Regression:
+/// the paint loops clamped the row index handed to GPUI to the built band's
+/// length, so on a scrolled long block the walk started hundreds of rows
+/// early and broke after one bandful, leaving the tail blank (Pixel,
+/// keyboard down at the end of a note).
+#[gpui::test]
+fn windowed_long_block_paints_its_last_rows(cx: &mut TestAppContext) {
+    let para = "The quick brown fox jumps over the lazy dog while the morning light spills across the valley. ".repeat(80);
+    let text = format!("# T\n\n{para}");
+    let (ws, cx) = open_with_text(cx, &text);
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_blocks(&ws, cx).into_iter().next().expect("body");
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_to(gpui::ListOffset {
+                item_ix: 1,
+                offset_in_item: px(1_000_000.),
+            });
+            cx.notify();
+        });
+    });
+    repaint_note(&ws, cx);
+    let glyphs = painted_glyphs_at(&ws, cx, block, (390., 844.));
+    let last_byte = para.trim_end().len();
+    let max_painted = glyphs.iter().map(|(i, _)| *i).max().unwrap_or(0);
+    assert!(
+        glyphs.iter().any(|(i, _)| *i + 1 >= last_byte),
+        "the last line's glyphs paint (max painted byte index {max_painted}, text {last_byte} bytes)"
+    );
 }

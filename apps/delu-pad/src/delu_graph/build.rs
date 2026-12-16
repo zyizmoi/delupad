@@ -398,7 +398,7 @@ impl BuildJob {
                     };
                     self.seen.push((
                         key.as_str().to_owned(),
-                        delu_md::frontmatter_get(&text, "id").filter(|i| !i.is_empty()),
+                        delu_md::identity_note_id(&text),
                         hash,
                     ));
                     self.data.add_note(
@@ -1323,6 +1323,33 @@ pub(crate) mod tests {
             .unwrap();
         }
         (dir, Arc::new(delu_embed::HashingEmbedder::new(64)))
+    }
+
+    /// A person's own `id:` lines (any shape) are not Delupad identity:
+    /// the same library with and without them builds the same graph.
+    #[test]
+    fn a_persons_own_id_lines_do_not_change_the_graph() {
+        let (dir_a, emb) = library(4);
+        let dir_b = temp("own-id");
+        for i in 0..4 {
+            let next = (i + 1) % 4;
+            std::fs::write(
+                dir_b.join(format!("N{i}.md")),
+                format!("---\nid: person-{i}-202401011200\n---\n# N{i}\n\nNote {i} is about parking permits and housing costs in town {}. See [[N{next}]] #t{}\n", i % 4, i % 3),
+            )
+            .unwrap();
+        }
+        let labels = |b: &Built| {
+            let d = b.engine.data();
+            let mut v: Vec<String> = d.nodes().iter().map(|n| n.label().to_owned()).collect();
+            v.sort();
+            v
+        };
+        let (ga, gb) = (built(&dir_a, &emb), built(&dir_b, &emb));
+        assert_eq!(labels(&ga), labels(&gb));
+        assert_eq!(shape(&ga.engine), shape(&gb.engine));
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
     }
 
     fn built(dir: &std::path::Path, emb: &Arc<dyn Embedder>) -> Built {
