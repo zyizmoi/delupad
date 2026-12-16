@@ -7020,7 +7020,21 @@ impl Store {
         if crate::vfs::read_to_string(&path)? != text {
             return Ok(false);
         }
+        // The time the file had before the splice, to put back after:
+        // the added/removed line alone must not make the note look
+        // edited (lists order by it). Captured at the read above.
+        let was_secs = link_meta
+            .as_ref()
+            .ok()
+            .and_then(|mm| mm.modified().ok())
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs());
         self.write_file(&path, new.as_bytes())?;
+        // Nobody else wrote in between (the text is still exactly what
+        // the splice wrote): put the file's time back.
+        if was_secs > 0 && crate::vfs::read_to_string(&path).is_ok_and(|t| t == new) {
+            let _ = crate::vfs::set_modified(&path, was_secs);
+        }
         self.gates.note_written(id, new.clone());
         if self.loaded.borrow().contains_key(id) {
             self.loaded.borrow_mut().insert(id.to_string(), new);

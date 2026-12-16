@@ -1072,14 +1072,16 @@ impl Bridge {
         }
     }
 
-    /// The id splices the real files still need, queued only by the
-    /// person's own annotation actions (their comment, reply, keep,
-    /// dismiss, re-attach or confirm in that note): `(path, Some(id))`
-    /// sets the frontmatter `delu-id:`. The app applies them through
-    /// the store; each is queued once. Repairs, syncs, checks and
-    /// starts never queue (Article 7) — ownership is decided in `.delu`
-    /// (log plus home record) and a duplicate's line stays in its file
-    /// until the person's own action there gives it its own line.
+    /// The id splices the real files still need, queued only when a
+    /// note gets its first comment — the person's own annotation
+    /// action (comment, reply, keep, dismiss, re-attach, confirm) or
+    /// Delu's first really-stored card: `(path, Some(id))` sets the
+    /// frontmatter `delu-id:`. The app applies them through the store;
+    /// each is queued once. Opening, a check that stores nothing,
+    /// syncs, repairs, settle and starts never queue (Article 7) —
+    /// ownership is decided in `.delu` (log, home record, evidence)
+    /// and a duplicate's line stays in its file until the person's own
+    /// action there gives it its own line.
     pub(crate) fn drain_id_writes(&mut self) -> Vec<(String, Option<String>)> {
         let writes = std::mem::take(&mut self.id_writes);
         self.flush_evidence();
@@ -1748,9 +1750,16 @@ impl Bridge {
             .unwrap_or(run_path);
         self.persist_pending(&landed);
         self.ensure_home(&landed);
-        // An automatic card mints/adopts the mirror id only (Article 7):
-        // the log and its home record are the identity until the
-        // person's own action in the note writes the line.
+        // A card that is really shown and stored may add the line too
+        // (the owner's rule: the line is written when a note gets its
+        // first comment, the person's or Delu's) — through the same
+        // queue and evidence gate as an own action, at most one write,
+        // and only when this finish actually stored a card. A check
+        // that finds nothing queues nothing.
+        if !out.created().is_empty() {
+            self.record_evidence(&landed);
+            self.queue_id_write(&landed);
+        }
         if let Some(id) = self
             .ws
             .note_by_id(&plan_id)
@@ -1778,6 +1787,8 @@ impl Bridge {
             .map(|n| n.path.as_str().to_owned())
         {
             self.ensure_home(&path);
+            self.record_evidence(&path);
+            self.queue_id_write(&path);
         }
         Ok(made.len())
     }
@@ -2444,22 +2455,16 @@ mod tests {
         assert!(!out.created().is_empty(), "the card lands somewhere");
         assert_eq!(b.annotations("Autos.md").len(), out.created().len());
         assert!(b.annotations("Cars.md").is_empty());
-        // The automatic finish queues no line (Article 7); the person's
-        // own action in the renamed note queues it for the new path.
-        assert!(b.drain_id_writes().is_empty(), "finish queued a splice");
-        b.annotate_user(
-            "Autos.md",
-            Kind::Highlight,
-            "Everyone hates parking",
-            "",
-            "",
-            "",
-        )
-        .unwrap();
+        // The first stored card queues the line — for the renamed path,
+        // never the old one.
         let writes = b.drain_id_writes();
         assert!(
             writes.iter().any(|(p, id)| p == "Autos.md" && id.is_some()),
             "{writes:?}"
+        );
+        assert!(
+            writes.iter().all(|(p, _)| p == "Autos.md"),
+            "nothing is queued for the old path: {writes:?}"
         );
     }
 
@@ -4565,22 +4570,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root_b);
     }
 
-    /// A minted id reaches the file only with the person's own action
-    /// in the note (Article 7): an automatic card mints it in the
-    /// mirror and `.delu` alone and queues nothing; the person's own
-    /// comment queues exactly that one line, once.
+    /// The line is written when a note gets its first comment, the
+    /// person's or Delu's (owner's rule): a stored automatic card
+    /// queues exactly that one line through the same queue; a second
+    /// card and the person's own comment after it queue nothing more.
     #[test]
-    fn a_minted_id_reaches_the_file_only_with_the_own_action() {
+    fn a_first_card_writes_the_line_once() {
         let mut b = bridge();
         let run = b.check_me("Cars.md").unwrap();
         let client = b.client();
         let result = drive(run.call(&*client)).unwrap();
         b.finish(run, result).unwrap();
-        assert!(
-            b.drain_id_writes().is_empty(),
-            "an automatic card queues no splice"
-        );
         let id = b.note_id_at("Cars.md").expect("a minted id");
+        let writes = b.drain_id_writes();
+        assert_eq!(
+            writes,
+            vec![("Cars.md".to_owned(), Some(id.clone()))],
+            "the first stored card queues exactly the one line: {writes:?}"
+        );
         assert_eq!(
             delu_md::frontmatter_get(
                 b.ws.text(&VaultPath::new("Cars.md").unwrap()).unwrap(),
@@ -4598,11 +4605,18 @@ mod tests {
             "",
         )
         .unwrap();
-        let writes = b.drain_id_writes();
-        assert_eq!(
-            writes,
-            vec![("Cars.md".to_owned(), Some(id.clone()))],
-            "the own action queues exactly the one line: {writes:?}"
+        assert!(
+            b.drain_id_writes().is_empty(),
+            "the person's comment after the first card queues nothing more"
+        );
+        // A second check with another stored card queues nothing either.
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.finish(run, result).unwrap();
+        assert!(
+            b.drain_id_writes().is_empty(),
+            "a second card adds no second write"
         );
         // Syncing again (the file now carries it) queues nothing more.
         b.sync_note("Cars.md", &delu_md::frontmatter_set(ESSAY, "delu-id", &id))
@@ -4715,11 +4729,13 @@ mod tests {
             let result = drive(run.call(&*client)).unwrap();
             b.finish(run, result).unwrap();
             assert_eq!(b.annotations("Cars.md").len(), 1, "the card landed");
-            assert!(
-                b.drain_id_writes().is_empty(),
-                "no splice queued by start, open, check or sync"
-            );
-            // Quit and restart.
+            // The first stored card queues exactly the one line; neither
+            // start, open nor sync queued anything.
+            let writes = b.drain_id_writes();
+            assert_eq!(writes.len(), 1, "{writes:?}");
+            assert_eq!(writes[0].0, "Cars.md");
+            assert!(writes[0].1.is_some());
+            // Quit and restart (the queued splice was never applied).
         }
         {
             let mut b = with_mock(
@@ -4738,14 +4754,15 @@ mod tests {
                 1,
                 "after the restart the card is found by its .delu identity"
             );
-            assert!(b.drain_id_writes().is_empty());
+            assert!(b.drain_id_writes().is_empty(), "opening queues nothing");
         }
         assert_eq!(
             snapshot(&dir),
             before,
-            "bytes and modification times unchanged (Article 7)"
+            "bytes and modification times unchanged until the splice (Article 7)"
         );
-        // The person's own comment: exactly the one line, nothing else.
+        // The person's own comment queues the same one line (the restart
+        // bridge above dropped the queued splice with the session).
         let mut b = with_mock(
             Bridge::open(
                 &[
@@ -4787,6 +4804,16 @@ mod tests {
             "exactly the one line added, the rest byte for byte"
         );
         assert_eq!(after.matches("delu-id:").count(), 1);
+        // The line alone does not make the note look edited: its
+        // modification time is the one from before the splice.
+        let mtime = std::fs::metadata(dir.join("Cars.md"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(mtime, 1_700_000_000, "the splice restored the file time");
         drop(b);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4987,6 +5014,126 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A check that stores no card (the note went away while it ran)
+    /// queues no line and changes no file.
+    #[test]
+    fn a_check_with_no_card_leaves_bytes_and_queue_untouched() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cars.md"), ESSAY).unwrap();
+        let stamp =
+            std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("Cars.md"))
+            .unwrap()
+            .set_modified(stamp)
+            .unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        b.remove_note("Cars.md").unwrap();
+        let out = b.finish(run, result).unwrap();
+        assert!(out.created().is_empty(), "nothing was stored");
+        assert!(b.drain_id_writes().is_empty(), "no line queued");
+        assert_eq!(std::fs::read_to_string(dir.join("Cars.md")).unwrap(), ESSAY);
+        let mtime = std::fs::metadata(dir.join("Cars.md"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(mtime, 1_700_000_000, "the file time is untouched");
+        drop(b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Typing while a check runs: the first stored card queues the line,
+    /// and the splice lands on the current file with the typed words
+    /// intact — never mid-keystroke disturbance, exactly one line.
+    /// After the splice, watcher syncs and editor undo of typing leave
+    /// the card and the single line alone.
+    #[test]
+    fn typing_during_a_check_keeps_the_words_and_adds_one_line() {
+        let dir = std::env::temp_dir().join(format!("delu-bridge-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("Cars.md"), ESSAY).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(dir.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let run = b.check_me("Cars.md").unwrap();
+        let client = b.client();
+        let result = drive(run.call(&*client)).unwrap();
+        // The person types (autosaved) while the check is out: a new
+        // paragraph at the end (the checked paragraphs stand).
+        let edited = format!("{ESSAY}\nAnd a brand-new typed paragraph.\n");
+        std::fs::write(dir.join("Cars.md"), &edited).unwrap();
+        b.sync_note_with_map("Cars.md", &edited, &[]).unwrap();
+        let before_splice_mtime = std::fs::metadata(dir.join("Cars.md"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        b.finish(run, result).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1, "the card landed");
+        let writes = b.drain_id_writes();
+        assert_eq!(writes.len(), 1, "{writes:?}");
+        let id = writes[0].1.clone().expect("the note id");
+        let mut store = delu_doc::store::Store::open_at(dir.clone()).unwrap();
+        let entry = store
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "Cars.md")
+            .expect("the entry");
+        assert!(store.set_note_id(&entry.id, Some(&id)).unwrap());
+        drop(store);
+        let after = std::fs::read_to_string(dir.join("Cars.md")).unwrap();
+        assert_eq!(
+            after,
+            delu_md::frontmatter_set(&edited, "delu-id", &id),
+            "typed words intact, exactly the one line added"
+        );
+        let mtime = std::fs::metadata(dir.join("Cars.md"))
+            .unwrap()
+            .modified()
+            .unwrap()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        assert_eq!(mtime, before_splice_mtime, "the splice restored the time");
+        // The watcher syncs the spliced file: nothing changes, nothing
+        // is queued, the card stays.
+        b.sync_note("Cars.md", &after).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1);
+        assert!(b.drain_id_writes().is_empty());
+        // Editor undo of the typing (the buffer again lacks the line):
+        // the mirror keeps exactly the one line and the card.
+        std::fs::write(dir.join("Cars.md"), ESSAY).unwrap();
+        b.sync_note_with_map("Cars.md", ESSAY, &[]).unwrap();
+        assert_eq!(b.annotations("Cars.md").len(), 1, "undo keeps the card");
+        let mirror = b.text_of("Cars.md").unwrap();
+        assert_eq!(mirror.matches("delu-id:").count(), 1);
+        assert!(b.drain_id_writes().is_empty());
+        drop(b);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A Finder rename before the person's first own action (automatic
     /// cards only, no line in the file, home naming the old path): the
     /// repair re-ties the cards by their quoted words at the new path —
@@ -5056,10 +5203,14 @@ mod tests {
             let client = b.client();
             let result = drive(run.call(&*client)).unwrap();
             b.finish(run, result).unwrap();
-            // An automatic card queues no file line (Article 7): the id
-            // is minted in the mirror and in `.delu` only.
-            assert!(b.drain_id_writes().is_empty(), "finish queued a splice");
+            // The first stored card queues the line (the owner's rule);
+            // the id is minted under it in the mirror and in `.delu`.
             let minted = b.note_id_at("Cars.md").expect("mirror id minted");
+            assert_eq!(
+                b.drain_id_writes(),
+                vec![("Cars.md".to_owned(), Some(minted.clone()))],
+                "the first card queues exactly the one line"
+            );
             let md =
                 b.ws.text(&VaultPath::new("Cars.md").unwrap())
                     .unwrap()
