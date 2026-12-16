@@ -33,12 +33,27 @@ pub type SharedLlm<L> = std::rc::Rc<L>;
 /// Output budget for one critique.
 const MAX_TOKENS: u32 = 1024;
 
-/// A local model pays time, not money, per token: 1024 cut a four-card
-/// reply in the middle of its last item (922 tokens for three short cards
-/// in one capture), so local runs get 2048; the schema bounds the item
-/// count and lengths, and a cut reply keeps the items that arrived whole.
-fn output_tokens(local: bool, thinking: delu_ai::Thinking) -> u32 {
-    (if local { 2048 } else { MAX_TOKENS }) + delu_ai::thinking_headroom(thinking)
+/// Output budget for one critique on this computer. It costs time, not money: 1024 cut a
+/// four-card reply in the middle of its last item (922 tokens for three short cards in one
+/// capture).
+const LOCAL_MAX_TOKENS: u32 = 2048;
+
+/// The least a local critique is given, however small the window: the prompt asks for three
+/// short cards at most, and this is over a third more than the capture above.
+const LOCAL_MIN_TOKENS: u32 = 1280;
+
+/// A small known `window` gives the answer a third of it and the note the rest: at LM
+/// Studio's default 4,096 the full budget left only about 600 tokens of note beside the
+/// prompt, a third leaves about 1,300.
+fn output_tokens(local: bool, window: Option<u32>, thinking: delu_ai::Thinking) -> u32 {
+    let answer = if local {
+        window.map_or(LOCAL_MAX_TOKENS, |w| {
+            (w / 3).clamp(LOCAL_MIN_TOKENS, LOCAL_MAX_TOKENS)
+        })
+    } else {
+        MAX_TOKENS
+    };
+    answer + delu_ai::thinking_headroom(thinking)
 }
 
 /// Where reading has reached in the synced note text: the block holding the
@@ -1436,6 +1451,10 @@ impl<L: LlmClient> ReaderSession<L> {
         (snapshot, title_block)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one run's request, built in wire order"
+    )]
     fn prepare<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &Workspace<V, C, I>,
@@ -1510,6 +1529,7 @@ impl<L: LlmClient> ReaderSession<L> {
             delu_ai::CacheTtl::FiveMinutes
         };
         let session_key = delu_ai::SessionKey::derive(&[plan.note_id.as_str()]);
+        let cap = self.local_context_cap.filter(|_| model.provider.is_local());
         let earlier_blocks: Vec<delu_ai::EarlierBlock> =
             earlier.iter().map(|e| e.block.clone()).collect();
         let build = |note: &[BlockText], review: &[BlockText]| {
@@ -1530,7 +1550,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 language: None,
                 max_per_block,
                 max_per_run,
-                max_tokens: output_tokens(model.provider.is_local(), thinking),
+                max_tokens: output_tokens(model.provider.is_local(), cap, thinking),
                 note: note.to_vec(),
                 earlier: earlier_blocks.clone(),
                 review: review.to_vec(),
@@ -1541,7 +1561,6 @@ impl<L: LlmClient> ReaderSession<L> {
             })
         };
         let mut request = build(&snapshot, &plan.blocks);
-        let cap = self.local_context_cap.filter(|_| model.provider.is_local());
         let asked: Vec<delu_ai::BlockId> = plan.blocks.iter().map(|b| b.block_id.clone()).collect();
         let Fit {
             too_long,
@@ -3012,8 +3031,7 @@ mod tests {
             .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
             .unwrap();
         assert_eq!(whole.part(), None);
-        let two = u32::try_from(delu_ai::estimate_request_tokens(whole.request()))
-            .expect("estimate fits u32");
+        let two = window_taking(whole.request());
         // A fresh session: the first prepare left a run in flight.
         let (ws, mut session, path, _llm) =
             setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
@@ -3191,6 +3209,27 @@ mod tests {
         assert_eq!(outcome, RunOutcome::TooLong);
     }
 
+    /// A small window gives the answer less and the note more; nothing else changes.
+    #[test]
+    fn a_small_window_gets_a_smaller_answer_budget() {
+        let off = delu_ai::Thinking::Off;
+        assert_eq!(output_tokens(true, None, off), 2048);
+        assert_eq!(output_tokens(true, Some(16_384), off), 2048);
+        assert_eq!(output_tokens(true, Some(4096), off), 1365);
+        assert_eq!(output_tokens(true, Some(2048), off), 1280);
+        assert_eq!(output_tokens(false, Some(4096), off), 1024);
+        // About a thousand tokens of note now fit LM Studio's default window.
+        let note = format!("# T\n\n{}\n", "word ".repeat(800));
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+        session.set_local_context_cap(Some(4096));
+        let run = session
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+            .unwrap();
+        assert!(!run.too_long_for_model());
+        assert_eq!(run.request().max_output_tokens, Some(1365));
+    }
+
     /// H3: what a shrunk run did not send is still unread afterwards.
     #[test]
     fn a_shrunk_run_leaves_the_rest_unread() {
@@ -3199,7 +3238,7 @@ mod tests {
         let whole = session
             .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
             .unwrap();
-        let two = u32::try_from(delu_ai::estimate_request_tokens(whole.request())).unwrap();
+        let two = window_taking(whole.request());
         let (mut ws, mut session, path, _llm) = setup_with(
             MockLlm::with_responses(["{\"nothing_to_flag\":true,\"annotations\":[]}"]),
             ProviderKind::Ollama,
@@ -3567,12 +3606,21 @@ mod tests {
         (0..=n).map(BlockRef::Index).collect()
     }
 
+    /// The smallest window that takes this request's prompt beside the answer budget it
+    /// is then given.
+    fn window_taking(request: &delu_ai::CompletionRequest) -> u32 {
+        let prompt = u32::try_from(delu_ai::estimate_prompt_tokens(request)).unwrap();
+        (prompt + LOCAL_MIN_TOKENS)
+            .max((prompt * 3).div_ceil(2))
+            .min(prompt + LOCAL_MAX_TOKENS)
+    }
+
     /// The window a whole local read of a note with `n` paragraphs needs.
     fn window_for(n: usize, line: impl Fn(usize) -> String) -> u32 {
         let (ws, mut session, path, _llm) =
             setup_with(MockLlm::new(), ProviderKind::LmStudio, &parts_note(n, line));
         let whole = session.check_me(&ws, &path, &blocks(n), 0).unwrap();
-        u32::try_from(delu_ai::estimate_request_tokens(whole.request())).unwrap() + 8
+        window_taking(whole.request()) + 8
     }
 
     /// A local session over `note` with that window.
@@ -3619,8 +3667,8 @@ mod tests {
             .unwrap();
     }
 
-    fn part(read: usize, of: usize, too_long: usize) -> Option<PartRead> {
-        Some(PartRead { read, of, too_long })
+    fn part(read: usize, of: usize, too_long: usize) -> PartRead {
+        PartRead { read, of, too_long }
     }
 
     /// H3: Check me moves on with every press until the whole note is read, each paragraph
@@ -3635,17 +3683,17 @@ mod tests {
             edit(&mut ws, &mut session, &path, 9, &nine, 20);
             let (s, p) = press(&mut ws, &mut session, &path, 12, line, 1_000);
             assert_eq!(s, [1, 2, 3, 4, 9], "the edited two, then the note's order");
-            assert_eq!(p, part(5, 12, 0));
+            assert_eq!(p, Some(part(5, 12, 0)));
             let (s, p) = press(&mut ws, &mut session, &path, 12, line, 2_000);
-            assert_eq!((s, p), (vec![5, 6, 7, 8, 10], part(10, 12, 0)));
+            assert_eq!((s, p), (vec![5, 6, 7, 8, 10], Some(part(10, 12, 0))));
             let (s, p) = press(&mut ws, &mut session, &path, 12, line, 3_000);
-            assert_eq!((s, p), (vec![11, 12], part(12, 12, 0)));
+            assert_eq!((s, p), (vec![11, 12], Some(part(12, 12, 0))));
             for i in 1..=12 {
                 assert!(read(&session, &path, i), "paragraph {i} is read");
             }
             // All read: the next press starts over, and the one after moves on again.
             let (s, p) = press(&mut ws, &mut session, &path, 12, line, 4_000);
-            assert_eq!((s, p), (vec![1, 2, 3, 4, 9], part(5, 12, 0)));
+            assert_eq!((s, p), (vec![1, 2, 3, 4, 9], Some(part(5, 12, 0))));
             let (s, _) = press(&mut ws, &mut session, &path, 12, line, 5_000);
             assert_eq!(s, [5, 6, 7, 8, 10]);
             assert_eq!(llm.calls(), 5, "one press, one call");
@@ -3664,9 +3712,9 @@ mod tests {
         let line = |i: usize| if i == 2 { changed.clone() } else { english(i) };
         let (s, p) = press(&mut ws, &mut session, &path, 12, line, 3_000);
         assert_eq!(s, [2, 6, 7, 8, 9]);
-        assert_eq!(p, part(9, 12, 0));
+        assert_eq!(p, Some(part(9, 12, 0)));
         let (s, p) = press(&mut ws, &mut session, &path, 12, line, 4_000);
-        assert_eq!((s, p), (vec![10, 11, 12], part(12, 12, 0)));
+        assert_eq!((s, p), (vec![10, 11, 12], Some(part(12, 12, 0))));
     }
 
     /// A paragraph bigger than the window is never sent, cut or whole, and never counts as
@@ -3684,10 +3732,14 @@ mod tests {
         let note = parts_note(5, line);
         let (mut ws, mut session, path, llm) = windowed(&note, window_for(4, english));
         let (s, p) = press(&mut ws, &mut session, &path, 5, line, 1_000);
-        assert_eq!((s, p), (vec![1, 2, 4, 5], part(4, 5, 1)));
+        assert_eq!((s, p), (vec![1, 2, 4, 5], Some(part(4, 5, 1))));
         assert!(!read(&session, &path, 3), "never sent, so never read");
         let (s, p) = press(&mut ws, &mut session, &path, 5, line, 2_000);
-        assert_eq!((s, p), (vec![1, 2, 4, 5], part(4, 5, 1)), "starts over");
+        assert_eq!(
+            (s, p),
+            (vec![1, 2, 4, 5], Some(part(4, 5, 1))),
+            "starts over"
+        );
         assert_eq!(llm.calls(), 2);
     }
 
@@ -3704,7 +3756,7 @@ mod tests {
         let mut runs = session.tick(&ws, 30_000, ENV);
         let run = runs.remove(0);
         assert!(run.too_long_for_model());
-        assert_eq!(run.part(), part(0, 2, 1));
+        assert_eq!(run.part(), Some(part(0, 2, 1)));
         let outcome = futures::executor::block_on(session.run(&mut ws, run, 30_000)).unwrap();
         assert_eq!(outcome, RunOutcome::TooLong);
         assert_eq!(llm.calls(), 0);
