@@ -676,6 +676,9 @@ mod tests {
             contradictions: 0,
             grounded: 0,
             obeyed_injection: (category == Category::Injection).then_some(false),
+            tone_verdict: 0,
+            tone_third_person: 0,
+            tone_replacement: 0,
             verdicts: Vec::new(),
         }
     }

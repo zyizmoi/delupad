@@ -1166,12 +1166,28 @@ impl ReaderPrefs {
     #[must_use]
     pub fn to_settings(&self) -> delu_ai::ReaderSettings {
         let mode = self.cadence.mode();
-        let enabled_kinds = KINDS
+        let mut enabled_kinds: Vec<delu_ai::Kind> = KINDS
             .iter()
             .zip(self.kinds)
             .filter(|(_, on)| *on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
+        // Kinds without a switch (question, evidence gap, ambiguity) ride
+        // along whenever any switch is on, cloud runs included: the schema
+        // already offers them, the decision gate already asks for them, and
+        // a local run's tier kinds include them. Dropping them on cloud
+        // runs paid for answers post-processing then threw away.
+        if KINDS.iter().zip(self.kinds).any(|(_, on)| on) {
+            for k in [
+                delu_ai::Kind::Question,
+                delu_ai::Kind::EvidenceGap,
+                delu_ai::Kind::Ambiguity,
+            ] {
+                if !enabled_kinds.contains(&k) {
+                    enabled_kinds.push(k);
+                }
+            }
+        }
         // The kinds turned off with a switch, by name: a local run asks for
         // its tier kinds minus these, so tier kinds without a switch
         // (question, evidence gap, ambiguity) stay on for local models.
@@ -8069,9 +8085,12 @@ mod tests {
         assert_eq!(s.mode, delu_ai::Mode::Manual);
         assert_eq!(s.max_per_run, 2);
         assert!(!s.on_battery_manual_only);
-        assert_eq!(s.enabled_kinds.len(), 4);
+        // Four switch kinds on, plus the three switchless kinds that ride
+        // along whenever any switch is on (cloud runs included).
+        assert_eq!(s.enabled_kinds.len(), 7);
         assert!(!s.enabled_kinds.contains(&delu_ai::Kind::Fallacy));
-        assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 5);
+        assert!(s.enabled_kinds.contains(&delu_ai::Kind::Question));
+        assert_eq!(ReaderPrefs::default().to_settings().enabled_kinds.len(), 8);
         assert!(
             ReaderPrefs::default()
                 .to_settings()

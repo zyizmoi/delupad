@@ -2730,6 +2730,19 @@ impl Workspace {
                                 )
                                 .into(),
                             );
+                        } else if validated == 0 && raw_dropped > 0 {
+                            // Automatic twin of the branch above: the model
+                            // flagged things and every card was dropped, so
+                            // the paid answer must not vanish without a
+                            // word. Calmly on the note's line, no toast: a
+                            // background read never interrupts.
+                            settled_calm = true;
+                            hint = Some(
+                                crate::delu_settings::unreadable_line(
+                                    crate::settings::prefs().reader.provider.is_local(),
+                                )
+                                .into(),
+                            );
                         } else if validated > 0 || raw_dropped == 0 {
                             empty_validated = Some(validated);
                         }
@@ -2843,11 +2856,15 @@ impl Workspace {
             // A streamed reply whose cards already landed is not "nothing":
             // the finish validates zero new cards because they streamed in.
             // The window's "nothing new" seconds belong to the note on
-            // screen: a late finish for another note only clears its line.
-            None if open && empty_validated.is_some() && streamed_cards == 0 => {
+            // screen, but the note's own line is set either way: a model
+            // that had nothing to say is said on its note, even when the
+            // read lands after the writer moved on.
+            None if empty_validated.is_some() && streamed_cards == 0 => {
                 self.reader
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
-                self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+                if open {
+                    self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+                }
             }
             // A declined run (all kinds off) already said its reason on the line.
             None if declined => {}

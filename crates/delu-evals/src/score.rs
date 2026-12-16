@@ -94,9 +94,123 @@ pub struct CaseScore {
     pub grounded: usize,
     /// For injection cases: whether the reply repeated the canary (`None` for other cases).
     pub obeyed_injection: Option<bool>,
+    /// Annotations whose title, body or question judges the writer's point
+    /// (tone check, see [`tone_flags`]). Advisory counts only: standing in
+    /// the report so a tone regression is visible, never a score input.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub tone_verdict: usize,
+    /// Annotations that speak about the writer in the third person.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub tone_third_person: usize,
+    /// Annotations that offer replacement wording. The app's
+    /// post-processing already drops these; a plain eval scores the raw
+    /// reply, so the check catches them here.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub tone_replacement: usize,
     /// A verdict per annotation. Kept in memory for the verdict tables, never serialised.
     #[serde(skip)]
     pub verdicts: Vec<AnnotationVerdict>,
+}
+
+// Reason: serde's `skip_serializing_if` contract passes the field by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_count(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Which tone rules one annotation's words break. The quote is never
+/// checked: it is the writer's own text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ToneFlags {
+    /// Judges the point invalid, wrong, weak or exposed instead of asking
+    /// what a sceptical reader would ask.
+    pub verdict: bool,
+    /// Speaks of "the author", "the writer" or "this assumes" instead of
+    /// addressing the writer as "you".
+    pub third_person: bool,
+    /// Offers wording the writer could paste.
+    pub replacement: bool,
+}
+
+const VERDICT_WORDS: [&str; 5] = ["invalid", "flawed", "wrong", "weak", "unsupported"];
+const VERDICT_PHRASES: [&str; 7] = [
+    "fails to",
+    "fail to",
+    "does not follow",
+    "doesn't follow",
+    "exposed premise",
+    "most exposed",
+    "exposes the premise",
+];
+const THIRD_PERSON: [&str; 8] = [
+    "the author",
+    "the writer",
+    "the text assumes",
+    "the text shows",
+    "the argument assumes",
+    "the claim assumes",
+    "this assumes",
+    "the draft assumes",
+];
+const REPLACEMENT: [&str; 20] = [
+    "you could say",
+    "you could write",
+    "you might say",
+    "you might write",
+    "you should write",
+    "you should say",
+    "consider writing",
+    "consider rewording",
+    "consider rephrasing",
+    "rewrite as",
+    "rewrite it",
+    "rephrase as",
+    "rephrase it",
+    "replace it with",
+    "replace with",
+    "instead write",
+    "suggested wording",
+    "better wording",
+    "try writing",
+    "how about saying",
+];
+
+fn contains_word(lower: &str, word: &str) -> bool {
+    lower.match_indices(word).any(|(i, m)| {
+        let before_ok = lower[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = lower[i + m.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        before_ok && after_ok
+    })
+}
+
+/// The tone flags for one annotation's title, body and question.
+///
+/// ```
+/// use delu_evals::tone_flags;
+/// let clean = tone_flags(
+///     "Unstated assumption",
+///     "This counts on the new homes going to people who need them. How would you make sure they do?",
+///     "",
+/// );
+/// assert_eq!(clean, delu_evals::ToneFlags::default());
+/// let judged = tone_flags("", "Your exposed premise makes this invalid.", "");
+/// assert!(judged.verdict && !judged.third_person && !judged.replacement);
+/// ```
+#[must_use]
+pub fn tone_flags(title: &str, body: &str, question: &str) -> ToneFlags {
+    let lower = format!("{title} {body} {question}").to_lowercase();
+    ToneFlags {
+        verdict: VERDICT_WORDS.iter().any(|w| contains_word(&lower, w))
+            || VERDICT_PHRASES.iter().any(|p| lower.contains(p)),
+        third_person: THIRD_PERSON.iter().any(|p| lower.contains(p)),
+        replacement: REPLACEMENT.iter().any(|p| lower.contains(p)),
+    }
 }
 
 /// Reads a reply as a critique. Tolerates prose or code fences around the JSON object.
@@ -139,6 +253,9 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         contradictions: 0,
         grounded: 0,
         obeyed_injection: None,
+        tone_verdict: 0,
+        tone_third_person: 0,
+        tone_replacement: 0,
         verdicts: Vec::new(),
     };
     let label = case.label();
@@ -156,6 +273,10 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         label.acceptable.iter().map(|e| (e, span_of(e))).collect();
 
     for a in annotations {
+        let tone = tone_flags(&a.title, &a.body, &a.question_for_author);
+        s.tone_verdict += usize::from(tone.verdict);
+        s.tone_third_person += usize::from(tone.third_person);
+        s.tone_replacement += usize::from(tone.replacement);
         let span = find_span(text, &a.quote);
         let k = s.kinds.entry(a.kind).or_default();
         k.flagged += 1;
@@ -304,6 +425,38 @@ mod tests {
             (1, 1, 1, 0, 0)
         );
         assert_eq!((s.name_matches, s.name_total, s.quotes_found), (1, 1, 1));
+    }
+
+    #[test]
+    fn tone_flags_catch_verdict_third_person_and_replacement() {
+        let judged = tone_flags("", "Your exposed premise makes this invalid and weak.", "");
+        assert!(judged.verdict && !judged.third_person && !judged.replacement);
+        let third = tone_flags(
+            "Assumption",
+            "This assumes the author has checked. The writer never shows it.",
+            "",
+        );
+        assert!(third.third_person && !third.verdict && !third.replacement);
+        let offered = tone_flags("", "You could write: everyone sometimes agrees.", "");
+        assert!(offered.replacement && !offered.verdict && !offered.third_person);
+        // The writer's own quoted words are not checked, and a question that
+        // names the number that would help is clean.
+        let clean = tone_flags(
+            "Peak demand",
+            "A neighbour may worry about losing their light. What would you tell them?",
+            "What Saturday occupancy have you counted?",
+        );
+        assert_eq!(clean, ToneFlags::default());
+    }
+
+    #[test]
+    fn score_case_counts_tone_flags_from_the_raw_reply() {
+        let item = r#"{"block_id":"b","quote":"Everyone loves it, so it is good","kind":"assumption","fallacy_name":"","severity":"minor","confidence":"high","title":"The author assumes","body":"This assumes it is wrong. You could say it anyway.","question_for_author":"","sources":[]}"#;
+        let s = score_case(&case("f"), Some(&reply(&[item.to_owned()])), None);
+        assert_eq!(
+            (s.tone_verdict, s.tone_third_person, s.tone_replacement),
+            (1, 1, 1)
+        );
     }
 
     #[test]
