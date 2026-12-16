@@ -864,7 +864,7 @@ impl EntityInputHandler for TextField {
         actual.replace(self.range16(&r));
         // The platform (and its suggestions cache) only ever reads dots.
         if self.masked {
-            return Some("*".repeat(self.text[r].chars().count()));
+            return Some("\u{2022}".repeat(self.text[r].chars().count()));
         }
         Some(self.text[r].to_string())
     }
@@ -1017,9 +1017,9 @@ impl Render for TextField {
         spec.metrics = self.metrics;
         spec.breaks = self.breaks.clone();
         spec.shift = self.shift;
-        // A masked field draws one dot per character and nothing else:
-        // indices stay in the real text's bytes, clamped to the dots'
-        // (ASCII keys map 1:1; anything wider clamps to the end).
+        // A masked field draws one dot per character and nothing else.
+        // Ranges are real-text bytes; the dots are 3 bytes each, so a byte
+        // offset maps through its char index (anything past the end clamps).
         let (display, sel_disp, caret_disp, marked_disp) = if self.masked {
             let display = "*".repeat(self.text.chars().count());
             let dlen = display.len();
@@ -1027,7 +1027,7 @@ impl Render for TextField {
             (
                 display,
                 clamp(self.sel.clone()),
-                self.cursor().min(dlen),
+                to_disp(self.cursor()),
                 self.marked8().map(clamp),
             )
         } else {

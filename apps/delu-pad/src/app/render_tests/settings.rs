@@ -2773,6 +2773,15 @@ fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
             .is_some(),
         "the failed-save line is drawn"
     );
+    assert!(
+        cx.debug_bounds("reader-paste").is_none(),
+        "one save button only: the status line's Try again, not Connect and use too"
+    );
+    assert!(
+        cx.debug_bounds("Key kept until you quit").is_none()
+            && cx.debug_bounds("Key stays in the keychain").is_none(),
+        "no keeping fact line contradicts the failed save"
+    );
     assert_eq!(
         ws.update(cx, |_, cx| Workspace::reader_typed_key_state(cx))
             .1,
