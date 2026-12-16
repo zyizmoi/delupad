@@ -297,6 +297,83 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// PO-FINDINGS 89: quitting half-way resumes where the tour left off, and
+/// once every screen was passed or skipped the tour never offers itself
+/// again on its own.
+#[gpui::test]
+fn quitting_half_way_resumes_and_a_passed_tour_never_reoffers(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.getting_started_seen = false;
+                p.getting_started_step = 0;
+                p.getting_started_passed = 0;
+            },
+            cx,
+        );
+        w.getting_started.auto_offered = false;
+    });
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-skip");
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        2,
+        "two screens on"
+    );
+    // Quit half-way by Back (no seen): the place and the passed screens stay.
+    ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(!seen(), "quitting half-way writes no seen");
+    let p = crate::settings::prefs();
+    assert_eq!(p.getting_started_step, 2, "the tour left off at screen 3");
+    assert_eq!(
+        p.getting_started_passed & 0b11,
+        0b11,
+        "screens 1 and 2 were passed or skipped"
+    );
+    ws.update(cx, |w, _| w.getting_started.auto_offered = false);
+    assert!(
+        ws.read_with(cx, |w, _| w.gs_auto_gate()),
+        "half passed: the gate still offers the rest another day"
+    );
+    // The auto-offer resumes there (not at screen 1).
+    ws.update(cx, |w, cx| {
+        w.getting_started.auto_offered = false;
+        let resume = usize::from(crate::settings::prefs().getting_started_step);
+        w.gs_open_at(resume, true, cx);
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        2,
+        "reopened where it was left"
+    );
+    // Pass the rest and finish: with every screen passed, the gate stays
+    // shut even if seen were cleared.
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 900.));
+    assert!(seen(), "Start writing finishes the tour");
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.getting_started_seen = false, cx);
+        w.getting_started.auto_offered = false;
+    });
+    assert!(
+        !ws.read_with(cx, |w, _| w.gs_auto_gate()),
+        "every screen passed: the tour never comes by itself again"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
 /// Beta.2 QA 1 (recheck): ending or advancing a flow that is already closed
 /// writes nothing. Back keeps the step where it was, so a late press after a
 /// Back close at the last screen (Enter/Right during the leave fade, a footer
