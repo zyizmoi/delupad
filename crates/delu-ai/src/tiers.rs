@@ -25,9 +25,10 @@
 
 //! When a request runs on the built-in key the owner allowed to be embedded in alpha builds (a
 //! personal build's baked key, or the dev proxy's keychain key) and the user has picked no
-//! model, the Heavy and Light tiers instead run `muse-ember-1.1-free` at `high` (owner decision,
-//! 13 Dec 2026); the Decision tier stays on Jev. A picked model always wins over the built-in
-//! key. [`ProviderKind::tier_model_for`] takes that fact as its `builtin_key` argument; this
+//! model, the Heavy and Light tiers instead run the free Go model named by
+//! [`GO_BUILTIN_KEY_MODEL`] at `high`; the Decision tier stays on Jev. A picked model always
+//! wins over the built-in key. [`ProviderKind::tier_model_for`] takes that fact as its
+//! `builtin_key` argument; this
 //! crate never reads a key itself.
 
 use serde::{Deserialize, Serialize};
@@ -46,11 +47,11 @@ pub const GO_LIGHT_MODEL: &str = GO_HEAVY_MODEL;
 /// [`wire_effort`], so old cassettes and a settings override keep working.
 pub const GO_HY4_MODEL: &str = "hy4-flash";
 /// The model the Heavy and Light tiers run on OpenCode Go when the request uses the built-in key
-/// and no model was picked (see [`ProviderKind::tier_model_for`]): Muse Ember 1.1, listed by
-/// `GET /v1/models` (checked 13 Dec 2026) as `muse-ember-1.1-free` (canonical
-/// `meta/muse-ember-1.1`), efforts minimal, low, medium, high, xhigh and max, currently free,
-/// and offered only over the Responses API.
-pub const GO_BUILTIN_KEY_MODEL: &str = "muse-ember-1.1-free";
+/// and no model was picked (see [`ProviderKind::tier_model_for`]): `subq-savant-1.4-free`,
+/// on Go's live model list (`GET /v1/models`, checked Dec 2026) at $0. (The previous
+/// built-in model, `muse-ember-1.1-free`, was withdrawn by the provider with HTTP 410
+/// and is no longer offered anywhere in the app.)
+pub const GO_BUILTIN_KEY_MODEL: &str = "subq-savant-1.4-free";
 
 /// How much model a job gets.
 ///
@@ -259,8 +260,8 @@ impl ProviderKind {
     /// let hy4 = k.tier_model_for(ModelTier::Light, "hy4-flash", false).unwrap();
     /// assert_eq!((hy4.model.as_str(), hy4.thinking), ("hy4-flash", Thinking::High));
     /// assert_eq!(k.tier_model_for(ModelTier::Light, "", false).unwrap().model, "deepseek-v4.1-flash");
-    /// let muse = k.tier_model_for(ModelTier::Light, "", true).unwrap();
-    /// assert_eq!((muse.model.as_str(), muse.thinking), ("muse-ember-1.1-free", Thinking::High));
+    /// let builtin = k.tier_model_for(ModelTier::Light, "", true).unwrap();
+    /// assert_eq!((builtin.model.as_str(), builtin.thinking), (delu_ai::GO_BUILTIN_KEY_MODEL, Thinking::High));
     /// let decision = k.tier_model_for(ModelTier::Decision, "glm-5.2", true).unwrap();
     /// assert_eq!(decision.model, "jev-1.14");
     /// ```
@@ -342,9 +343,9 @@ pub const ARGUE_BACK_TRUNCATED_CEILING: u32 = 12_288;
 
 /// The `reasoning_effort` value to send an OpenCode Go chat model for `thinking`, from the efforts
 /// its live model list advertises (`GET /v1/models`, `capabilities.reasoning.effort`, checked
-/// 4 Dec 2026 for deepseek and hy4, 13 Dec 2026 for muse): `deepseek-v4.1-flash` lists low, high,
-/// max; `hy4-flash` lists none, high; `muse-ember-1.1-free` lists minimal, low, medium, high,
-/// xhigh, max. An effort the model does not list moves to the nearest listed one at or below it,
+/// 4 Dec 2026 for deepseek and hy4): `deepseek-v4.1-flash` lists low, high,
+/// max; `hy4-flash` lists none, high; the built-in-key model takes the full
+/// minimal, low, medium, high, xhigh, max ladder. An effort the model does not list moves to the nearest listed one at or below it,
 /// or the top one for `XHigh`: `xhigh` on `deepseek-v4.1-flash` goes out as `max` (the endpoint
 /// also accepts a literal `xhigh`). `None` for `Thinking::Off`: send nothing.
 ///
@@ -354,8 +355,8 @@ pub const ARGUE_BACK_TRUNCATED_CEILING: u32 = 12_288;
 /// assert_eq!(wire_effort("deepseek-v4.1-flash", Thinking::Medium), Some("low"));
 /// assert_eq!(wire_effort("hy4-flash", Thinking::High), Some("high"));
 /// assert_eq!(wire_effort("hy4-flash", Thinking::Low), Some("none"));
-/// assert_eq!(wire_effort("muse-ember-1.1-free", Thinking::High), Some("high"));
-/// assert_eq!(wire_effort("muse-ember-1.1-free", Thinking::XHigh), Some("max"));
+/// assert_eq!(wire_effort("subq-savant-1.4-free", Thinking::High), Some("high"));
+/// assert_eq!(wire_effort("subq-savant-1.4-free", Thinking::XHigh), Some("max"));
 /// assert_eq!(wire_effort("other", Thinking::XHigh), Some("xhigh"));
 /// assert_eq!(wire_effort("hy4-flash", Thinking::Off), None);
 /// ```
@@ -434,11 +435,11 @@ mod tests {
             .tier_model_for(ModelTier::Light, "hy4-flash", false)
             .unwrap();
         assert_eq!(go.model, "deepseek-v4.1-flash");
-        // With no pick made, reads default to the free Ember model; decisions ride Jev.
+        // With no pick made, reads default to the free Console model; decisions ride Jev.
         let muse = k.tier_model_for(ModelTier::Heavy, "", true).unwrap();
         assert_eq!(
             (muse.model.as_str(), muse.thinking),
-            ("muse-ember-1.1-free", Thinking::High)
+            (crate::OPENCODE_DEFAULT_MODEL, Thinking::High)
         );
         let decision = k.tier_model_for(ModelTier::Decision, "", false).unwrap();
         assert_eq!(decision.model, crate::jev::DEFAULT_MODEL);
@@ -526,7 +527,7 @@ mod tests {
     }
 
     #[test]
-    fn the_builtin_key_without_a_pick_runs_muse_at_high_and_no_key_keeps_the_default() {
+    fn the_builtin_key_without_a_pick_runs_the_free_model_at_high_and_no_key_keeps_the_default() {
         let k = ProviderKind::OpenCodeGo;
         for tier in [ModelTier::Heavy, ModelTier::Light] {
             let muse = k.tier_model_for(tier, "", true).unwrap();

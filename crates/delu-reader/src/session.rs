@@ -849,6 +849,9 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         windows: &[ScopeWindow],
     ) -> Result<PendingRun, ReaderError> {
+        if let Some(refused) = self.gone_refusal() {
+            return Err(refused);
+        }
         self.open_note(ws, path)?;
         self.sync(ws, path, None, now)?;
         let doc = delu_md::parse(ws.text(path).unwrap_or_default());
@@ -974,6 +977,9 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Result<Option<PendingRun>, ReaderError> {
+        if self.gone_refusal().is_some() {
+            return Ok(None);
+        }
         self.open_note(ws, path)?;
         self.sync(ws, path, None, now)?;
         // The library hourly cap counts on-save reads too.
@@ -1009,6 +1015,9 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Vec<PendingRun> {
+        if self.gone_refusal().is_some() {
+            return Vec::new();
+        }
         // Local retrieval runs before the gate: a paragraph the decision model would skip still
         // asks for contradiction when an earlier note is strongly related (it cannot see them).
         // Once per text of a block; embeddings only, so no model call and no tokens.
@@ -1552,6 +1561,28 @@ impl<L: LlmClient> ReaderSession<L> {
                 }
                 st.engine.run_failed(run_id);
                 st.streaming = None;
+                // Failures with a named wait stop automatic calls in this
+                // engine (and, via settings, in rebuilt ones on reopen);
+                // a gone model is also remembered so no later session
+                // sends to it again.
+                if let ReaderError::Llm(l) = &e {
+                    use delu_ai::LlmError as LE;
+                    if matches!(
+                        l,
+                        LE::QuotaExceeded(_)
+                            | LE::PlanRefused(_)
+                            | LE::RateLimited { .. }
+                            | LE::Auth
+                            | LE::ModelGone { .. }
+                    ) {
+                        st.engine.stop_until(crate::error::stopped_until_ms(l, now));
+                    }
+                    if matches!(l, LE::ModelGone { .. })
+                        && !self.settings.gone_models.contains(&self.model)
+                    {
+                        self.settings.gone_models.push(self.model.clone());
+                    }
+                }
                 return Err(e);
             }
         };
@@ -2106,6 +2137,9 @@ impl<L: LlmClient> ReaderSession<L> {
         body: &str,
         now: u64,
     ) -> Result<PendingReply, ReaderError> {
+        if let Some(refused) = self.gone_refusal() {
+            return Err(refused);
+        }
         let (found, kind, fp, key) = self.find_ai(ws, path, id).await?;
         let user_reply = ws.reply(path, id, Author::User, body).await?;
         self.feedback

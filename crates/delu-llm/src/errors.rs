@@ -174,9 +174,32 @@ pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &
 /// [`map`] with the refused-model signal kept typed: an OpenCode refusal becomes
 /// [`LlmError::ModelRefused`] instead of the generic auth error a 403 maps to.
 pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str) -> LlmError {
+    // A 400 refusing the schema or the reasoning setting keeps its typed
+    // retryable meaning ([`map`]): its body names the model too, but the
+    // model exists. These checks mirror `map`'s, in the same order.
+    if let ProviderError::ProviderResponse(r) = e {
+        let status = r.status.map_or(0, |s| s.as_u16());
+        let body = r.body.to_lowercase();
+        if status == 400
+            && (body.contains("response_format")
+                || body.contains("json_schema")
+                || body.contains("reasoning_effort")
+                || (body.contains("reasoning")
+                    && (body.contains("not supported")
+                        || body.contains("unsupported")
+                        || body.contains("unknown"))))
+        {
+            return map(e);
+        }
+    }
     if model_refused(e, provider, model) {
         LlmError::ModelRefused {
             model: model.to_owned(),
+        }
+    } else if model_gone(e, provider, model) {
+        LlmError::ModelGone {
+            model: model.to_owned(),
+            provider: provider.display_name().to_owned(),
         }
     } else {
         map(e)
@@ -452,17 +475,32 @@ mod tests {
             ),
             LlmError::Auth
         );
-        // Other providers keep the generic mapping (the Go fall-back path is unchanged).
+        // On Go the same 403 naming the model as unavailable is the gone
+        // kind (below), not the generic auth error.
         assert_eq!(
             map_model(
                 &resp(403, "muse-ember-1.1-free not available", None),
                 &ProviderKind::OpenCodeGo,
                 m
             ),
-            LlmError::Auth
+            LlmError::ModelGone {
+                model: m.into(),
+                provider: "OpenCode Go".into()
+            }
         );
     }
 
+    /// A withdrawn model, typed from the status and body alone. Bodies quoted
+    /// from each provider's documentation (docs pages, Dec 2026):
+    /// OpenCode Zen/Go answers a retired model 410: "Model <id> has been
+    /// deprecated. Use <successor>…" (observed on the live Zen API).
+    /// OpenAI documents 404 with `error.code` `model_not_found`.
+    /// Anthropic documents 404 `not_found_error`, "The requested resource was
+    /// not found", the body naming the model; its Claude Code error list
+    /// carries "Model … is not a recognized model id".
+    /// Google documents 404 "model is not found for API version …".
+    /// OpenRouter answers 404 "No endpoints found for model …" (no primary
+    /// docs page quoted for the wording; status plus named model decides).
     #[test]
     fn transport_and_encode_errors_do_not_panic() {
         assert!(matches!(

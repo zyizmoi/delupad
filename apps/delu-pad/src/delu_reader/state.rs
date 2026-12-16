@@ -174,7 +174,9 @@ pub(crate) fn held_phrase(held: &str) -> Option<&'static str> {
 enum CoreKind {
     ReadOnly,
     Consent,
-    Stopped,
+    /// Stopped, carrying the plain reason so the bar can pick its word
+    /// ("model gone" for a withdrawn model, "stopped" otherwise).
+    Stopped(String),
     Reading(String),
     Failure(String),
     /// A plain line the last read left on this note (couldn't read / couldn't
@@ -854,6 +856,13 @@ impl DeluReader {
         }
     }
 
+    /// Drops every note's line with this exact text (the everything-off
+    /// line once a kind is back on, so the word follows the switches
+    /// instead of the last press).
+    pub(crate) fn clear_line_text(&mut self, text: &str) {
+        self.errors.retain(|_, v| v != text);
+    }
+
     /// Clears the note's line only when it is not saying a failure: a failed
     /// read stays visible through later edits until a new attempt starts or
     /// lands. Hints ("stopped", "read · nothing to ask") do clear; the
@@ -978,7 +987,13 @@ impl DeluReader {
             return CoreKind::Consent;
         }
         if self.stopped_active(now) {
-            return CoreKind::Stopped;
+            return CoreKind::Stopped(
+                self.stopped
+                    .as_ref()
+                    .expect("stopped is active")
+                    .line
+                    .clone(),
+            );
         }
         if let Some(run) = self.run() {
             return CoreKind::Reading(
@@ -1029,8 +1044,12 @@ impl DeluReader {
         match self.core_kind(now, waiting) {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
             CoreKind::Consent => return "held until you choose".into(),
-            CoreKind::Stopped => {
+            CoreKind::Stopped(line) => {
                 let s = self.stopped.as_ref().expect("stopped is active");
+                if line.contains("is no longer offered by") {
+                    // A gone model: no try-again promise, ever.
+                    return stopped_line(s, 0);
+                }
                 return format!(
                     "stopped \u{b7} {} \u{b7} try again {} \u{b7} Check me to try",
                     s.line,
@@ -1152,10 +1171,15 @@ impl DeluReader {
                 tip: "held until you choose".into(),
                 worried: self.troubled(),
             },
-            CoreKind::Stopped => {
+            CoreKind::Stopped(line) => {
                 let s = self.stopped.as_ref().expect("stopped is active");
+                let gone = line.contains("is no longer offered by");
                 BarStatus {
-                    word: "stopped".into(),
+                    word: if gone {
+                        "model gone".into()
+                    } else {
+                        "stopped".into()
+                    },
                     tip: stopped_line(s, super::env::tz_offset_at_ms(s.until_ms)),
                     worried: true,
                 }

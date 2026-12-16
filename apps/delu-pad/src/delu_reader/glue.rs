@@ -750,7 +750,7 @@ impl Workspace {
             return;
         };
         let notes = self.reader_siblings_in(&top, "");
-        let settings = crate::settings::prefs().reader.to_settings();
+        let settings = self.reader_bridge_settings(cx);
         match Bridge::open(&notes, Some(root), settings) {
             Ok(b) => {
                 self.reader.read_only = b.access().is_read_only();
@@ -857,7 +857,7 @@ impl Workspace {
             let rebuilt = match self.reader.take_parked(top.as_deref()) {
                 Some(mut b) => {
                     // Parked settings age: the folder may have been left for minutes.
-                    b.apply_settings(crate::settings::prefs().reader.to_settings());
+                    b.apply_settings(self.reader_bridge_settings(cx));
                     Ok(b)
                 }
                 None => {
@@ -866,7 +866,7 @@ impl Workspace {
                     // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
                     let root = top.as_deref().and_then(|t| self.store.top_path(t));
                     // What the Delu page saved: when it reads, notes per read, kinds, battery.
-                    let settings = crate::settings::prefs().reader.to_settings();
+                    let settings = self.reader_bridge_settings(cx);
                     Bridge::open(&notes, root, settings)
                 }
             };
@@ -910,6 +910,7 @@ impl Workspace {
         // again (same folder or after visiting another) never replays it.
         if self.reader.error() == Some("read \u{b7} nothing to ask") {
             self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+            self.reader_schedule_nothing_repaint(cx);
             if let Some(key) = self.reader.note_key().map(str::to_owned) {
                 self.reader.set_line_at(&key, None);
             }
@@ -921,11 +922,30 @@ impl Workspace {
         self.reader_resume_interrupted(cx);
     }
 
+    /// The settings a bridge receives now: prefs, with the persisted
+    /// failure stop zeroed when it no longer belongs to the current
+    /// choice (another model or key picked since it was remembered).
+    fn reader_bridge_settings(&self, cx: &mut Context<Self>) -> delu_ai::ReaderSettings {
+        let prefs = crate::settings::prefs().reader;
+        let mut settings = prefs.to_settings();
+        if prefs.stopped_stamp != self.reader_stamp_now(cx) {
+            settings.stopped_until_ms = 0;
+        }
+        settings
+    }
+
     /// The Delu page changed: the running session follows it (settings, cap, provider).
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = crate::settings::prefs().reader;
+        let settings = self.reader_bridge_settings(cx);
         if let Some(b) = &mut self.reader.bridge {
-            b.apply_settings(prefs.to_settings());
+            b.apply_settings(settings.clone());
+        }
+        // Any kind back on: the everything-off line goes at once, on every
+        // note it stands on, without waiting for the next mouse move.
+        if !settings.enabled_kinds.is_empty() {
+            self.reader.clear_line_text(delu_reader::NO_KINDS_LINE);
+            cx.notify();
         }
         self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
         self.reader_sync_client(cx);
@@ -2162,6 +2182,23 @@ impl Workspace {
                 cx.notify();
             }
         }
+        // Every press path repaints by itself: a line set here must be
+        // drawn now, not on the next mouse move.
+        cx.notify();
+    }
+
+    /// Repaints once when the "nothing to ask" seconds run out, so the
+    /// word leaves the bar by itself instead of on the next interaction.
+    fn reader_schedule_nothing_repaint(&mut self, cx: &mut Context<Self>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    super::state::NOTHING_MS + 75,
+                ))
+                .await;
+            let _ = this.update(cx, |_w, cx| cx.notify());
+        })
+        .detach();
     }
 
     /// After the app starts again in the same process (Android destroyed the Activity and kept
@@ -2689,12 +2726,27 @@ impl Workspace {
         // Only the picked model's limit stops Delu. A limit on the decision
         // gate alone never lands here (gate failures fail open in
         // `reader_decided`), so reads keep working through it.
+        // A gone model is remembered on this device: rebuilt sessions
+        // refuse it before sending, reopen after reopen, until another
+        // model is picked.
+        if let Err(delu_ai::LlmError::ModelGone { model, provider }) = &result {
+            let entry = format!("{provider}/{model}");
+            self.set_pref(
+                |p| {
+                    if !p.reader.gone_models.contains(&entry) {
+                        p.reader.gone_models.push(entry.clone());
+                    }
+                },
+                cx,
+            );
+        }
         let stopped_now = result.as_ref().err().and_then(|e| {
             let now = super::clock::now_ms();
             match e {
                 delu_ai::LlmError::QuotaExceeded(_)
                 | delu_ai::LlmError::PlanRefused(_)
-                | delu_ai::LlmError::RateLimited { .. } => {
+                | delu_ai::LlmError::RateLimited { .. }
+                | delu_ai::LlmError::ModelGone { .. } => {
                     let plain = delu_reader::plain_llm_failure(e, now, super::env::tz_offset_ms());
                     Some(super::state::Stopped::from_failure(
                         &plain,
@@ -2890,6 +2942,7 @@ impl Workspace {
                     .set_line_at(key, Some("read \u{b7} nothing to ask".into()));
                 if open {
                     self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+                    self.reader_schedule_nothing_repaint(cx);
                 }
             }
             // A declined run (all kinds off) already said its reason on the line.
