@@ -3138,6 +3138,273 @@ fn undo_restores_the_exact_prior_state_and_dies_with_its_key(cx: &mut TestAppCon
     );
 }
 
+/// Review round 2: while the Undo message is up, removing the previous
+/// provider's key (any provider) ends the offer at once, and the new
+/// provider stays in use.
+#[gpui::test]
+fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1280., 1200.));
+    ready_remote(&ws, cx);
+    super::mock_bridge(&ws, cx);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1280., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    draw(cx, &ws, (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 1200.));
+    assert_eq!(crate::settings::prefs().reader.provider, Provider::OpenAi);
+    assert!(
+        cx.update(|_, app| app
+            .global::<crate::delu_settings::ReaderUi>()
+            .switch_undo
+            .is_some()),
+        "the Undo offer is up"
+    );
+    // Remove the previous provider's key (not the one in use): open its
+    // row, then Remove, then yes. The first click after the switch's
+    // deferred sentence focus is swallowed in the harness: prime with
+    // the More row first (the pattern at the switch-back test above).
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
+    click_and_draw(cx, &ws, "Anthropic", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    assert!(
+        cx.update(|_, app| app
+            .global::<crate::delu_settings::ReaderUi>()
+            .switch_undo
+            .is_none()),
+        "removing any key ends the Undo offer at once"
+    );
+    // The dismissal animates out over a few frames.
+    draw(cx, &ws, (1280., 1200.));
+    draw(cx, &ws, (1280., 1200.));
+    assert!(
+        !cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo")),
+        "the toast's Undo is gone with the offer"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "the new provider stays in use"
+    );
+}
+
+/// Review round 2: same rule for ChatGPT signed out behind the offer.
+#[gpui::test]
+fn undo_offer_dies_when_chatgpt_signs_out(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1280., 1200.));
+    super::mock_bridge(&ws, cx);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-test-0000");
+        // A token on file makes ChatGPT count as signed in / in use.
+        crate::delu_settings::save_test_key(app, Provider::ChatGpt, "chatgpt-token-test");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::ChatGpt;
+                p.reader.consent_once = true;
+                p.reader.consent_version = 1;
+            },
+            cx,
+        );
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1280., 1200.));
+    // ReaderUi exists once the settings page has rendered.
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>().account =
+            Some("tester@example.com".into());
+    });
+    draw(cx, &ws, (1280., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+    });
+    draw(cx, &ws, (1280., 1200.));
+    // Switch ChatGPT -> Anthropic: look at its row then close it (set
+    // directly; tile clicks are covered by other tests), then Use.
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>().viewed = Some(Provider::Anthropic);
+    });
+    draw(cx, &ws, (1280., 1200.));
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>().viewed = None;
+    });
+    draw(cx, &ws, (1280., 1200.));
+    // Prime the harness's swallowed first click (see above), then Use.
+    click_and_draw(cx, &ws, "reader-advanced", (1280., 1200.));
+    click_and_draw(cx, &ws, "reader-right-Anthropic", (1280., 1200.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic
+    );
+    assert!(
+        cx.update(|_, app| app
+            .global::<crate::delu_settings::ReaderUi>()
+            .switch_undo
+            .is_some()),
+        "the Undo offer is up"
+    );
+    // Sign ChatGPT out behind the offer: look at its row (set directly).
+    cx.update(|_, app| {
+        app.global_mut::<crate::delu_settings::ReaderUi>().viewed = Some(Provider::ChatGpt);
+    });
+    draw(cx, &ws, (1280., 1200.));
+    click_and_draw(cx, &ws, "reader-signin", (1280., 1200.));
+    assert!(
+        cx.update(|_, app| app
+            .global::<crate::delu_settings::ReaderUi>()
+            .switch_undo
+            .is_none()),
+        "signing out ends the Undo offer at once"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "the new provider stays in use"
+    );
+}
+
+/// Review round 2: replacing the previous provider's key behind the
+/// offer ends it too.
+#[gpui::test]
+fn undo_offer_dies_when_the_previous_key_is_replaced(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1280., 1200.));
+    ready_remote(&ws, cx);
+    super::mock_bridge(&ws, cx);
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1280., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    draw(cx, &ws, (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 1200.));
+    assert_eq!(crate::settings::prefs().reader.provider, Provider::OpenAi);
+    assert!(
+        cx.update(|_, app| app
+            .global::<crate::delu_settings::ReaderUi>()
+            .switch_undo
+            .is_some()),
+        "the Undo offer is up"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader_save_key(Provider::Anthropic, "sk-ant-replacement-2222", cx)
+    });
+    draw(cx, &ws, (1280., 1200.));
+    assert!(
+        cx.update(|_, app| app
+            .global::<crate::delu_settings::ReaderUi>()
+            .switch_undo
+            .is_none()),
+        "replacing any key ends the Undo offer at once"
+    );
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OpenAi,
+        "the new provider stays in use"
+    );
+}
+
+/// Review round 2, second guard: forget() lands in the same moment as
+/// the Undo press (applied straight to prefs, past the mutation sites).
+/// The press must do nothing: consent stays cleared and nothing is sent.
+#[gpui::test]
+fn forget_then_undo_in_the_same_moment_sends_nothing(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1280., 1200.));
+    ready_remote(&ws, cx);
+    let mock = super::fake_bridge_http(&ws, cx).0;
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.consent_version = 1;
+            },
+            cx,
+        );
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1280., 1200.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::OpenAi,
+            KeyCheck::Works("gpt-6.1-terra".into()),
+        );
+    });
+    draw(cx, &ws, (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 1200.));
+    assert_eq!(crate::settings::prefs().reader.provider, Provider::OpenAi);
+    let calls_before = mock.calls();
+    // forget() lands, then the Undo action is pressed in the same frame.
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.forget(), cx));
+    let clicked = cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo"));
+    assert!(clicked, "the toast was still up when the press landed");
+    cx.run_until_parked();
+    draw(cx, &ws, (1280., 1200.));
+    let prefs = crate::settings::prefs().reader;
+    assert_eq!(
+        prefs.provider,
+        Provider::OpenAi,
+        "nothing was switched back"
+    );
+    assert!(
+        !prefs.consent_once && prefs.consent_version == 0,
+        "a cleared yes is never restored by Undo"
+    );
+    assert_eq!(mock.calls(), calls_before, "nothing was sent");
+}
+
 /// Review L2: an empty text is never saved as a key, and the retry button
 /// after a failed remove removes again (it does not save the empty field).
 #[gpui::test]
