@@ -2491,6 +2491,11 @@ pub struct PendingReply {
 }
 
 impl PendingReply {
+    /// The annotation being answered.
+    pub fn annotation_id(&self) -> &AnnotationId {
+        &self.id
+    }
+
     /// The request, ready to send.
     pub fn request(&self) -> &delu_ai::CompletionRequest {
         &self.request

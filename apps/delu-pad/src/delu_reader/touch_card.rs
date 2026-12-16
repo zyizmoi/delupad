@@ -10,9 +10,9 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::margin::MarginView;
-use super::state::Card;
+use super::state::{Card, CommentsTrouble};
 use crate::delu_theme::{self as delu, Token};
-use crate::design::icon;
+use crate::design::{Button, icon};
 use crate::theme;
 
 fn ink(t: Token) -> Hsla {
@@ -81,9 +81,78 @@ impl MarginView {
         let s = kinds::style(c.kind);
         let hue = s.hue();
         let mine = c.is_own();
+        // This note's save failed: its card carries the retry line, and
+        // nowhere else (no toast on top of it).
+        let failed = editing
+            && self.ws.upgrade().is_some_and(|ws| {
+                ws.read(cx)
+                    .reader
+                    .comment_failed
+                    .as_ref()
+                    .is_some_and(|(id, _, _)| id == &c.id)
+            });
+        // A card action that could not be saved: its line, in this card only.
+        let tap_done = crate::delu_mobile::metrics::current().phone()
+            && !(crate::delu_mobile::touch_density() && crate::delu_mobile::shortcut_hints());
+        let card_failed_line = self.ws.upgrade().and_then(|ws| {
+            let (failed_id, field_open) = ws.read(cx).reader.card_failed.clone()?;
+            if failed_id != c.id {
+                return None;
+            }
+            Some(if field_open {
+                if tap_done {
+                    "Not saved. Tap Done to try again.".to_string()
+                } else {
+                    format!(
+                        "Not saved. Press {} to try again.",
+                        crate::shortcuts::keys("\u{21b5}")
+                    )
+                }
+            } else {
+                "Not saved.".to_string()
+            })
+        });
+        let comments_trouble = self
+            .ws
+            .upgrade()
+            .map(|ws| ws.read(cx).reader.comments_trouble)
+            .unwrap_or(CommentsTrouble::None);
         let body_size = if sheet { 16.5 } else { 15.5 };
         let pad_l = if sheet { 0. } else { 30. };
         let mut col = div().flex().flex_col();
+        if let Some(sentence) = comments_trouble.sentence() {
+            let name = comments_trouble.name().unwrap_or("comments-open-failed");
+            col = col.child(
+                div()
+                    .ml(px(pad_l))
+                    .mb(px(8.))
+                    .id(name)
+                    .debug_selector(move || name.into())
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .text_color(ink(Token::Ink2))
+                            .child(sentence),
+                    )
+                    .child(
+                        Button::outline(format!("{name}-retry"))
+                            .when(cfg!(test), |b| {
+                                let name = name.to_owned();
+                                b.debug_selector(move || format!("{name}-retry"))
+                            })
+                            .label("Try again")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let _ = this
+                                    .ws
+                                    .update(cx, |w, cx| w.reader_retry_comments_open(window, cx));
+                            })),
+                    ),
+            );
+        }
         // head: the in-flow card has the kind row; the sheet's tabs are drawn by the caller
         if !sheet {
             let small = |t: Token| {
@@ -285,6 +354,32 @@ impl MarginView {
                         .text_color(ink(Token::Ink))
                         .child(note_field.clone()),
                 );
+                if failed {
+                    // The retry is the Done button here, unless the
+                    // reviewer came with a keyboard (a phone shape with a
+                    // physical key seen): words follow the input in hand.
+                    let tap_done = crate::delu_mobile::metrics::current().phone()
+                        && !(crate::delu_mobile::touch_density()
+                            && crate::delu_mobile::shortcut_hints());
+                    col = col.child(
+                        div()
+                            .ml(px(pad_l))
+                            .mt(px(4.))
+                            .font_family(theme::MONO_FONT)
+                            .text_size(px(11.5))
+                            .line_height(px(16.))
+                            .text_color(ink(Token::Ink3))
+                            .debug_selector(|| "note-save-failed".into())
+                            .child(if tap_done {
+                                "Not saved. Tap Done to try again.".to_string()
+                            } else {
+                                format!(
+                                    "Not saved. Press {} to try again.",
+                                    crate::shortcuts::keys("\u{21b5}")
+                                )
+                            }),
+                    );
+                }
             } else {
                 col = col.child(
                     div()
@@ -341,6 +436,19 @@ impl MarginView {
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
                     .child(meta),
+            );
+        }
+        if let Some(line) = card_failed_line {
+            col = col.child(
+                div()
+                    .ml(px(pad_l))
+                    .mt(px(4.))
+                    .font_family(theme::MONO_FONT)
+                    .text_size(px(11.5))
+                    .line_height(px(16.))
+                    .text_color(ink(Token::Ink3))
+                    .debug_selector(|| "card-save-failed".into())
+                    .child(line),
             );
         }
         // the Argue-back thread: the author in the prose face, the reader in sans
@@ -415,9 +523,19 @@ impl MarginView {
                         own_btn("own-done", "Done", true)
                             .flex_1()
                             .min_w_0()
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                let _ = this.ws.update(cx, |w, cx| w.reader_note_submit(cx));
+                                let saved = this
+                                    .ws
+                                    .update(cx, |w, cx| w.reader_note_submit(cx))
+                                    .unwrap_or(false);
+                                if !saved {
+                                    // The save failed: the keys stay with the words.
+                                    let _ = this.ws.update(cx, |w, cx| {
+                                        let f = w.reader.note_field.focus_handle(cx);
+                                        window.focus(&f, cx);
+                                    });
+                                }
                             })),
                     )
                     .child(
@@ -835,6 +953,47 @@ impl MarginView {
             .upgrade()
             .map(|ws| ws.read(cx).reader.selected.clone())
             .unwrap_or_default();
+        let (comments_trouble, card_failed_id) = self
+            .ws
+            .upgrade()
+            .map(|ws| {
+                let r = ws.read(cx);
+                (
+                    r.reader.comments_trouble,
+                    r.reader.card_failed.as_ref().map(|(id, _)| id.clone()),
+                )
+            })
+            .unwrap_or((CommentsTrouble::None, None));
+        let open_failed_el = comments_trouble.sentence().map(|sentence| {
+            let name = comments_trouble.name().unwrap_or("comments-open-failed");
+            div()
+                .id(name)
+                .debug_selector(move || name.into())
+                .mb(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .line_height(px(19.))
+                        .text_color(ink(Token::Ink2))
+                        .child(sentence),
+                )
+                .child(
+                    Button::outline(format!("{name}-retry"))
+                        .when(cfg!(test), |b| {
+                            let name = name.to_owned();
+                            b.debug_selector(move || format!("{name}-retry"))
+                        })
+                        .label("Try again")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            let _ = this
+                                .ws
+                                .update(cx, |w, cx| w.reader_retry_comments_open(window, cx));
+                        })),
+                )
+        });
         let inner = div()
             .relative()
             .w(px(vw))
@@ -864,6 +1023,7 @@ impl MarginView {
                     .mb(px(10.)),
             )
             .child(self.sheet_head(true, cx))
+            .children(open_failed_el)
             .when(!items.is_empty(), |d| {
                 d.child(
                     div()
@@ -882,7 +1042,15 @@ impl MarginView {
                         .min_h_0()
                         .overflow_y_scroll()
                         .child(super::margin::detached_group(
-                            items, open, selected, true, false, None, true, cx,
+                            items,
+                            open,
+                            selected,
+                            true,
+                            false,
+                            None,
+                            true,
+                            card_failed_id,
+                            cx,
                         )),
                 )
             });
@@ -948,6 +1116,13 @@ impl MarginView {
                 r.detached_hint_id.clone(),
                 r.detached_hint_until > super::clock::now_ms(),
             )
+        });
+        let card_failed_id = self.ws.upgrade().and_then(|ws| {
+            ws.read(cx)
+                .reader
+                .card_failed
+                .as_ref()
+                .map(|(id, _)| id.clone())
         });
         let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let measure = {
@@ -1147,6 +1322,7 @@ impl MarginView {
                                 hint_flashing,
                                 hint_id.clone(),
                                 true,
+                                card_failed_id.clone(),
                                 cx,
                             )))
                         }),

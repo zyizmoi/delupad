@@ -4498,6 +4498,19 @@ fn painted_excerpts(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<S
 /// Centres the camera on `rel` at `zoom` (a direct set, as the canvas's own zoom leaves it).
 fn zoom_graph_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str, zoom: f32) {
     use crate::delu_graph::ui::scene::Camera;
+    // A layout that just landed springs its notes into place on the wall clock, and the camera is
+    // aimed at where they end up. Aim once they are there: otherwise what sits under the zoom
+    // focus (and so which idea the card latches) depends on how busy the machine is.
+    let settling = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| w.gx.scene.as_ref().is_some_and(|s| s.settling()))
+    };
+    for _ in 0..1000 {
+        if !settling(cx) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!settling(cx), "the notes came to rest");
     ws.update(cx, |w, cx| {
         let scene = w.gx.scene.clone().expect("a scene");
         let ix = scene.by_path.get(rel).copied().expect("the note is drawn");

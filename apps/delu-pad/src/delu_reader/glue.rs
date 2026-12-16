@@ -15,7 +15,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, Detached, Hl, NOTHING_MS, UNDO_SECS};
+use super::state::{Card, CommentsTrouble, Detached, Hl, NOTHING_MS, UNDO_SECS};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -763,7 +763,7 @@ impl Workspace {
                 self.graph_push_annotations(cx);
                 self.reader_maybe_repair(cx, &[]);
             }
-            Err(e) => self.reader_trouble(self.reader_friendly(&e), cx),
+            Err(e) => self.reader_comments_failed(CommentsTrouble::NotOpened, e.friendly(), cx),
         }
     }
 
@@ -840,6 +840,11 @@ impl Workspace {
         if !self.reader_submit_editing(cx) {
             return;
         }
+        // The note being left gets one more try at what its last sync could
+        // not write (the sidecar and mirror only, never the note).
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.flush_pending_changes();
+        }
         self.reader_reset_note(cx);
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
@@ -889,18 +894,20 @@ impl Workspace {
                 Err(e) => {
                     self.reader.bridge = None;
                     self.reader.read_only = false;
-                    if let Some(key) = self.current.clone() {
-                        self.reader_trouble_at(&key, self.reader_friendly(&e), cx);
-                    }
+                    self.reader_comments_failed(CommentsTrouble::NotOpened, e.friendly(), cx);
                 }
             }
             self.reader.top = top;
             self.graph_push_annotations(cx);
         }
-        if let Some(b) = &mut self.reader.bridge
-            && let Err(e) = b.sync_note(&path, &md)
-        {
-            self.reader_trouble(self.reader_friendly(&e), cx);
+        if let Some(b) = &mut self.reader.bridge {
+            match b.sync_note(&path, &md) {
+                // The comments are on screen (the refresh after this loads
+                // them), so a failure here is a change not saved, not an
+                // open that failed.
+                Ok(_) => self.reader.comments_trouble = CommentsTrouble::None,
+                Err(e) => self.reader_comments_failed(CommentsTrouble::NotSaved, e.friendly(), cx),
+            }
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
@@ -1705,8 +1712,13 @@ impl Workspace {
                 window,
                 |w, _, ev: &crate::input::TextFieldEvent, window, cx| match ev {
                     crate::input::TextFieldEvent::Submit => {
-                        w.reader_note_submit(cx);
-                        w.reader_focus_editor(window, cx);
+                        // Only a saved note hands the keys back to the note:
+                        // a failed save keeps the field open, its words in
+                        // it and the keys in it (the card says so, and
+                        // Return there tries again).
+                        if w.reader_note_submit(cx) {
+                            w.reader_focus_editor(window, cx);
+                        }
                     }
                     crate::input::TextFieldEvent::Cancel => {
                         w.reader_note_cancel(cx);
@@ -1824,6 +1836,7 @@ impl Workspace {
             .map(|b| b.sync_note_with_map(&path, &md, &updates));
         match changed {
             Some(Ok(true)) => {
+                self.reader.comments_trouble = CommentsTrouble::None;
                 // A failure stays on the line through later edits; only a
                 // hint (or nothing) clears here.
                 if let Some(key) = self.reader.note_key().map(str::to_owned) {
@@ -1833,8 +1846,14 @@ impl Workspace {
                 self.reader_refresh(cx);
                 self.reader_evaluate(cx);
             }
-            Some(Err(e)) => self.reader_trouble(e.friendly(), cx),
+            Some(Err(e)) => {
+                self.reader_comments_failed(CommentsTrouble::NotSaved, e.friendly(), cx)
+            }
             Some(Ok(false)) => {
+                // The mirror already held this text and the bridge landed the
+                // work a past failure left pending (it errors if it could
+                // not), so the line can go.
+                self.reader.comments_trouble = CommentsTrouble::None;
                 // The mirror already held this text, but the sync's repair
                 // pass may have changed annotation states, and the panel
                 // classification follows the editor text at every refresh:
@@ -2873,6 +2892,84 @@ impl Workspace {
         self.reader_trouble_at(&key, why, cx);
     }
 
+    /// A failure of the local keeping, not of a read: the author's own words
+    /// could not be stored (their comment, reply, delete, re-attach), an
+    /// annotation action did not land, or the mirror could not sync. The
+    /// bar's "failed" word and worried face belong to a failed check, so
+    /// these only log; the card or field itself shows what did not happen
+    /// (the comment's card says so and Return there tries again).
+    fn reader_local_failure(&mut self, why: String, cx: &mut Context<Self>) {
+        crate::logging::write(&format!("Delu local keeping failed: {why}"));
+        // The card or field shows what did not happen, so the window must
+        // redraw to say it (the trouble line used to carry the notify,
+        // through the margin's own sync).
+        cx.notify();
+        self.reader_notify_margin(cx);
+    }
+
+    /// Opening this note's comments failed at `trouble`, or a change to the
+    /// ones on screen could not be saved: never silent, and never the
+    /// failed-read face either (nothing was read; no check failed). One
+    /// plain line stands where the comments are, with Try again; the log
+    /// keeps the detail.
+    fn reader_comments_failed(
+        &mut self,
+        trouble: CommentsTrouble,
+        why: String,
+        cx: &mut Context<Self>,
+    ) {
+        crate::logging::write(&format!("Delu comments failed: {why}"));
+        self.reader.comments_trouble = trouble;
+        cx.notify();
+        self.reader_notify_margin(cx);
+    }
+
+    /// Try again from that line: reopen the library if it never opened,
+    /// then the note (which re-syncs its comments). The line stays until
+    /// that really lands: it is cleared by the open or save that succeeds,
+    /// not by the attempt.
+    pub(crate) fn reader_retry_comments_open(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.reader.bridge.is_none() {
+            self.reader_open_library(cx);
+        }
+        self.reader_open(window, cx);
+    }
+
+    /// A card action (reply, Fair point, Dismiss, delete, re-attach) could
+    /// not be saved: its card says so — the same wording the comment
+    /// field's line uses — and nowhere else. `field_open` when the reply
+    /// field itself is the thing to retry from.
+    fn reader_card_failed(
+        &mut self,
+        id: &str,
+        field_open: bool,
+        why: String,
+        cx: &mut Context<Self>,
+    ) {
+        crate::logging::write(&format!("Delu saving a card action failed: {why}"));
+        self.reader.card_failed = Some((id.to_owned(), field_open));
+        cx.notify();
+        self.reader_notify_margin(cx);
+    }
+
+    /// That action landed after all: its card's line goes.
+    fn reader_card_saved(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self
+            .reader
+            .card_failed
+            .as_ref()
+            .is_some_and(|(failed, _)| failed == id)
+        {
+            self.reader.card_failed = None;
+            cx.notify();
+            self.reader_notify_margin(cx);
+        }
+    }
+
     /// The same, kept on the note the failure belongs to: it is there when that note is opened.
     /// The worried face and the phone's mark change only while that note is on screen.
     fn reader_trouble_at(&mut self, key: &str, why: String, cx: &mut Context<Self>) {
@@ -3449,8 +3546,17 @@ impl Workspace {
             action
         };
         if let Err(e) = b.act(&path, &ann, action) {
-            self.reader_trouble(self.reader_friendly(&e), cx);
+            self.reader_card_failed(id, false, e.friendly(), cx);
             return;
+        }
+        // The bridge borrow above is done; clear inline (the refresh below redraws).
+        if self
+            .reader
+            .card_failed
+            .as_ref()
+            .is_some_and(|(f, _)| f == id)
+        {
+            self.reader.card_failed = None;
         }
         crate::delu_face::play(
             match action {
@@ -3630,11 +3736,19 @@ impl Workspace {
         let pending = match b.start_reply(&path, &AnnotationId::new(id), body) {
             Ok(p) => p,
             Err(e) => {
-                self.reader_trouble(self.reader_friendly(&e), cx);
+                self.reader_card_failed(id, true, e.friendly(), cx);
                 self.reader_refresh(cx);
                 return false;
             }
         };
+        if self
+            .reader
+            .card_failed
+            .as_ref()
+            .is_some_and(|(f, _)| f == id)
+        {
+            self.reader.card_failed = None;
+        }
         // The words are in the note's log now; the session draft has done its job.
         self.reader.reply_drafts.remove(id);
         let client = b.client();
@@ -3735,6 +3849,7 @@ impl Workspace {
         // A late answer is counted above but never stored or shown: the person
         // stopped it, and its own words are the last thing in the thread.
         if !late {
+            let ann_id = pending.annotation_id().to_string();
             let reply = self
                 .reader
                 .bridge_for(top.as_deref())
@@ -3745,9 +3860,12 @@ impl Workspace {
                         self.reader_note_model_refused(&e, cx);
                         self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
                     }
-                    None => self.reader.set_line_at(key, None),
+                    None => {
+                        self.reader.set_line_at(key, None);
+                        self.reader_card_saved(&ann_id, cx);
+                    }
                 },
-                Some(Err(e)) => self.reader_trouble_at(key, self.reader_friendly(&e), cx),
+                Some(Err(e)) => self.reader_card_failed(&ann_id, false, e.friendly(), cx),
                 None => {}
             }
         }
@@ -4105,7 +4223,10 @@ impl Workspace {
             self.reader_select(None, window, cx);
         } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
             self.reader_select(Some(first), window, cx);
-        } else if self.reader.detached.is_empty() && self.consent_banner_up(cx, cx.entity_id()) {
+        } else if self.reader.detached.is_empty()
+            && self.reader.comments_trouble == CommentsTrouble::None
+            && self.consent_banner_up(cx, cx.entity_id())
+        {
             // nothing to show and the banner says why: open the review
             crate::delu_consent::review(cx);
         } else {
@@ -4978,13 +5099,49 @@ impl Workspace {
     }
 
     /// Enter in the note field: keep the words (an empty new note is dropped).
-    pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) {
+    /// True when they are saved (or nothing was being written): the caller
+    /// may hand the keys back to the note. False when the save failed: the
+    /// field, its words and the keys stay where they are.
+    pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) -> bool {
         if self.reader_switched(cx) {
+            return false;
+        }
+        let id = self.reader.editing.clone();
+        if !self.reader_submit_editing(cx) {
+            return false;
+        }
+        self.reader_refresh(cx);
+        self.reader_caret_after_saved_note(id.as_deref(), cx);
+        true
+    }
+
+    /// After a saved note of your own, a plain caret at the end of the
+    /// commented words, nothing selected: typing or Return right after a
+    /// comment must not replace the words it sits on.
+    fn reader_caret_after_saved_note(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.clone() else {
             return;
-        }
-        if self.reader_submit_editing(cx) {
-            self.reader_refresh(cx);
-        }
+        };
+        ed.update(cx, |e, cx| {
+            let at = id.and_then(|id| {
+                e.margin.by_block.iter().find_map(|(block, ms)| {
+                    ms.iter()
+                        .find(|m| m.ann == id)
+                        .map(|m| (*block, m.range.end))
+                })
+            });
+            let caret = match at {
+                Some((block, end)) => {
+                    crate::editor::core::Pos::new(crate::model::BlockId(block), end)
+                }
+                None => e.core.sel.head,
+            };
+            e.core.block_sel = None;
+            e.core.cell_sel = None;
+            e.core.clear_extras();
+            e.core.sel = crate::editor::core::Selection::caret(caret);
+            cx.notify();
+        });
     }
 
     /// Keeps the note field's words in their own note (an empty new note is
@@ -5017,7 +5174,7 @@ impl Workspace {
         let Some(b) = self.reader.bridge.as_mut() else {
             let why =
                 crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
-            self.reader_trouble(why.clone(), cx);
+            self.reader_local_failure(why.clone(), cx);
             self.reader.comment_failed = Some((id.clone(), why, fresh));
             return false;
         };
@@ -5042,12 +5199,12 @@ impl Workspace {
                 true
             }
             Err(e) => {
-                // The comment could not be saved: say so where a flush
-                // can act on it (its dialog), keep the field's words
-                // and the note open for another try, and still leave
-                // the reason on the note's line through `trouble`.
+                // The comment could not be saved: the card carries the
+                // line (and a flush its dialog), the field keeps its
+                // words and the keys for another try. No trouble line:
+                // no read failed, and the bar stays as it was.
                 let why = e.friendly();
-                self.reader_trouble(why.clone(), cx);
+                self.reader_local_failure(why.clone(), cx);
                 self.reader.comment_failed = Some((id.clone(), why, fresh));
                 self.reader.editing = Some(id);
                 self.reader.fresh = fresh;
@@ -5135,15 +5292,22 @@ impl Workspace {
             None => return,
         };
         match removed {
-            Err(e) => self.reader_trouble(self.reader_friendly(&e), cx),
-            Ok(()) if was_detached => {
+            Err(e) => self.reader_card_failed(id, false, e.friendly(), cx),
+            Ok(()) => {
                 // The entry the failure was about is gone: its line goes
                 // with it instead of staying "failed" in the header.
-                if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                if was_detached && let Some(key) = self.reader.note_key().map(str::to_owned) {
                     self.reader.clear_trouble_at(&key);
                 }
+                if self
+                    .reader
+                    .card_failed
+                    .as_ref()
+                    .is_some_and(|(f, _)| f == id)
+                {
+                    self.reader.card_failed = None;
+                }
             }
-            Ok(()) => {}
         }
         if self.reader.editing.as_deref() == Some(id) {
             self.reader.editing = None;
@@ -5283,7 +5447,14 @@ impl Workspace {
             &text[..r.start],
             &text[r.end..],
         ) {
-            self.reader_trouble(self.reader_friendly(&e), cx);
+            self.reader_card_failed(id, false, e.friendly(), cx);
+        } else if self
+            .reader
+            .card_failed
+            .as_ref()
+            .is_some_and(|(f, _)| f == id)
+        {
+            self.reader.card_failed = None;
         }
         self.reader_refresh(cx);
     }

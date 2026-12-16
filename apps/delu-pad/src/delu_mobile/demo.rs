@@ -145,7 +145,7 @@ fn gutter_stills(compact: bool) -> AnyElement {
     let w = super::gutter::width_for(compact);
     div().flex().w_full().h(px(340.)).rounded(px(14.)).border_1().border_color(delu::color(Token::Rule)).bg(delu::color(Token::Paper)).p(px(0.))
         .child(div().flex_1().p(px(16.)).font_family(crate::theme::PROSE_FONT).text_size(px(17.5)).line_height(px(27.)).child("Almost every new building in an American city arrives with a legal quota of parking spaces attached. The numbers look like engineering. They are closer to folklore, copied from one city's code into the next for seventy years."))
-        .child(glyph_gutter(&items, w, Rc::new(|_: &str, _: &mut Window, _: &mut App| {}))).into_any_element()
+        .child(glyph_gutter(&items, w, None, Rc::new(|_: &str, _: &mut Window, _: &mut App| {}))).into_any_element()
 }
 
 fn bottom_bar_stills() -> AnyElement {

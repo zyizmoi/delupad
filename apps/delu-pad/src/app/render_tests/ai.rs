@@ -7,12 +7,14 @@
     allow(unused_imports, reason = "WORDS serves only the voice filing tests")
 )]
 use super::{
-    SIZES, WORDS, a_card, consent_open, consent_pending, draw, fake_bridge_http, finger, long_note,
-    mock_bridge, note_markdown, open_files, open_with_note, open_with_text, ready_remote,
-    ready_remote_as, select_text, select_words, text_block,
+    PermGuard, SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw,
+    fake_bridge_http, finger, full_return_press, held_key_press, long_note, mock_bridge,
+    note_markdown, note_snapshot, open_files, open_with_note, open_with_text, ready_remote,
+    ready_remote_as, select_text, select_words, text_block, text_blocks,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
+use crate::delu_reader::state::CommentsTrouble;
 use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
@@ -3059,12 +3061,10 @@ fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
     jsonl_files(&root, &mut sidecars);
     assert!(!sidecars.is_empty(), "setup: the sidecar file exists");
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for f in &sidecars {
-            std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o444))
-                .expect("the sidecar goes read-only");
-        }
+    let mut guard = PermGuard::new();
+    #[cfg(unix)]
+    for f in &sidecars {
+        guard.freeze(f, 0o444);
     }
     // A flush that must not lose the comment (the quit/switch path): it is
     // blocked, on the comment's own dialog.
@@ -3112,13 +3112,936 @@ fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
             "its words went with it"
         );
     });
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        for f in &sidecars {
-            let _ = std::fs::set_permissions(f, std::fs::Permissions::from_mode(0o644));
+}
+
+/// Return in the note field saves the comment and nothing else: the text
+/// tail and the held repeat of the same press must not reach the note, and
+/// the note gets a plain caret at the end of the commented words.
+#[gpui::test]
+fn return_in_the_note_field_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.editing.is_some()),
+        "setup: the note field is open"
+    );
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).text.clone()),
+        "a kind word",
+        "setup: the words typed into the field"
+    );
+    let (plain0, gen0, bytes0) = note_snapshot(&ws, cx);
+    let (block, _) = text_block(&ws, cx);
+    let block_text = body_text(&ws, cx, block);
+    let block_end = block_text.find("parking quota").expect("the words") + "parking quota".len();
+    full_return_press(&ws, cx, (1440., 900.));
+    let editor_focused = cx.update(|window, cx| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note is open")
+                .read(cx)
+                .focus
+                .is_focused(window)
+        })
+    });
+    assert!(editor_focused, "the keys are back in the note");
+    ws.read_with(cx, |w, cx| {
+        assert!(
+            w.reader.editing.is_none(),
+            "the comment saved and its field closed"
+        );
+        let bodies: Vec<String> = w
+            .reader
+            .bridge
+            .as_ref()
+            .expect("the bridge")
+            .annotations(&a_path)
+            .iter()
+            .filter(|a| a.kind == delu_annot::Kind::Comment)
+            .map(|a| a.body.clone())
+            .collect();
+        assert_eq!(bodies, vec!["a kind word".to_owned()], "the comment saved");
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_eq!(
+            ed.core.sel.anchor, ed.core.sel.head,
+            "a plain caret, not the commented words still selected"
+        );
+        assert_eq!(
+            ed.core.sel.head.block, block,
+            "the caret is in the paragraph"
+        );
+        assert_eq!(
+            ed.core.sel.head.offset, block_end,
+            "the caret sits at the end of the commented words"
+        );
+    });
+    let (plain1, gen1, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(plain1, plain0, "the note text is unchanged by the press");
+    assert_eq!(gen1, gen0, "no edit step reached the note");
+    assert_eq!(bytes1, bytes0, "the note file is byte for byte the same");
+}
+
+/// A comment that cannot be saved: Return keeps the words, the field and
+/// the keys in the field; a second Return (the folder writable again)
+/// saves. Neither press touches the note.
+#[gpui::test]
+fn return_with_an_unsavable_comment_keeps_the_keys_and_retries(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("words that will not save");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let mut frozen = sidecar_frozen(&ws, cx);
+    let (plain0, gen0, bytes0) = note_snapshot(&ws, cx);
+    full_return_press(&ws, cx, (1440., 900.));
+    let field_focused = cx.update(|window, cx| {
+        ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).is_focused(window))
+    });
+    assert!(
+        field_focused,
+        "the keys stayed in the field, not back in the note"
+    );
+    ws.read_with(cx, |w, cx| {
+        assert!(
+            w.reader.editing.is_some(),
+            "the field stays open over the failed save"
+        );
+        assert!(
+            w.reader.comment_failed.is_some(),
+            "the failure is recorded for the card"
+        );
+        assert_eq!(
+            w.reader.note_field.read(cx).text,
+            "words that will not save",
+            "its words are still in the field"
+        );
+    });
+    let (plain1, gen1, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(plain1, plain0, "the failed press left the note text alone");
+    assert_eq!(gen1, gen0, "the failed press made no edit step");
+    assert_eq!(bytes1, bytes0, "the failed press left the file alone");
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.troubled()),
+        "no failed word or worried face: no read failed"
+    );
+    assert!(
+        cx.debug_bounds("note-save-failed").is_some(),
+        "the card carries the retry line"
+    );
+    // Writable again: Return tries again and saves, still without touching the note.
+    frozen.thaw();
+    full_return_press(&ws, cx, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        assert!(w.reader.editing.is_none(), "the retry saved and closed");
+        assert!(w.reader.comment_failed.is_none(), "the failure is cleared");
+        let bodies: Vec<String> = w
+            .reader
+            .bridge
+            .as_ref()
+            .expect("the bridge")
+            .annotations(&a_path)
+            .iter()
+            .filter(|a| a.kind == delu_annot::Kind::Comment)
+            .map(|a| a.body.clone())
+            .collect();
+        assert_eq!(
+            bodies,
+            vec!["words that will not save".to_owned()],
+            "the retry saved the words"
+        );
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        assert_eq!(
+            ed.core.sel.anchor, ed.core.sel.head,
+            "a plain caret after the retry"
+        );
+    });
+    assert!(
+        cx.debug_bounds("note-save-failed").is_none(),
+        "success says nothing: the line is gone"
+    );
+    let (plain2, gen2, bytes2) = note_snapshot(&ws, cx);
+    assert_eq!(plain2, plain0, "the retry left the note text alone");
+    assert_eq!(gen2, gen0, "the retry made no edit step");
+    assert_eq!(bytes2, bytes0, "the retry left the file alone");
+}
+
+/// A Return press as the platform delivers it (see `held_key_press`).
+fn enter_keystroke() -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers::default(),
+        key: "enter".into(),
+        key_char: Some("\n".into()),
+    }
+}
+
+fn first_text_block(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> delu_doc::model::BlockId {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        let mut found = None;
+        e.core.doc.for_each_block(|b| {
+            if found.is_none() && b.kind.has_text() && !b.text.text.is_empty() {
+                found = Some(b.id);
+            }
+        });
+        found.expect("a text block")
+    })
+}
+
+fn set_caret(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    offset: usize,
+) {
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        window.focus(&ed.read(cx).focus.clone(), cx);
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                crate::editor::core::Selection::caret(crate::editor::core::Pos::new(block, offset));
+            cx.notify();
+        });
+    });
+    cx.run_until_parked();
+    draw(cx, ws, (1440., 900.));
+}
+
+/// B1 probe: hold Return after the slash pick. The fresh press picks the
+/// item and closes the menu; the held repeats are that press's own, not
+/// the note's — exactly one edit step and no split paragraph. Held Down
+/// first proves the menu's own arrows keep stepping (repeatable).
+#[gpui::test]
+fn held_return_after_a_slash_pick_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "Alpha beta gamma.\n");
+    draw(cx, &ws, (1440., 900.));
+    let b = first_text_block(&ws, cx);
+    set_caret(&ws, cx, b, 0);
+    cx.simulate_input("/");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .slash
+            .is_some()),
+        "setup: the slash menu is open"
+    );
+    // Holding Down steps the menu (fresh + three repeats = four steps).
+    held_key_press(
+        &ws,
+        cx,
+        (1440., 900.),
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "down".into(),
+            key_char: None,
+        },
+        3,
+        true,
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .slash
+            .as_ref()
+            .map(|s| s.selected)
+    });
+    assert_eq!(selected, Some(4), "the held Down kept stepping the menu");
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, (1440., 900.), enter_keystroke(), 3, true);
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .slash
+            .is_none()),
+        "the pick closed the menu"
+    );
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert_eq!(
+        plain1.lines().count(),
+        plain0.lines().count(),
+        "no paragraph was split by a repeat: {plain1:?} vs {plain0:?}"
+    );
+    assert!(
+        gen1 <= gen0 + 2,
+        "held repeats added no edit step beyond the pick's own (gen {gen0} -> {gen1})"
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "no check started from the held Return"
+        )
+    });
+}
+
+/// B2 probe: ⌘Return in a field over a code block. The fresh press is the
+/// field's (nothing happens); the held repeats must never become the
+/// window's ⌘Return behind it (Check me) nor insert lines in the code.
+#[gpui::test]
+fn held_cmd_return_in_the_find_field_never_starts_check_me(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Code\n\n```rust\nfn main() {}\n```\n");
+    draw(cx, &ws, (1440., 900.));
+    ws.update_in(cx, |w, window, cx| w.find_in_doc(false, window, cx));
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("main");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (plain0, gen0, bytes0) = note_snapshot(&ws, cx);
+    held_key_press(
+        &ws,
+        cx,
+        (1440., 900.),
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers {
+                platform: true,
+                ..Default::default()
+            },
+            key: "enter".into(),
+            key_char: None,
+        },
+        3,
+        true,
+    );
+    let (plain1, gen1, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(plain1, plain0, "the held ⌘Return left the code alone");
+    assert_eq!(gen1, gen0, "the held ⌘Return made no edit step");
+    assert_eq!(bytes1, bytes0, "the file is byte for byte the same");
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "no Check me started from a press that began in a field"
+        )
+    });
+}
+
+/// M1 probe: a physical Return saves the comment but its key-up is lost
+/// (the window switch that usually eats it). The window losing
+/// activation forgets the press, so the soft keyboard's honest Return
+/// afterwards — a bare "\n" commit with no key press — splits the
+/// paragraph instead of being swallowed by the stale record.
+#[gpui::test]
+fn a_soft_return_after_a_lost_key_up_is_not_swallowed(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    // The saving Return, held, with its key-up lost.
+    held_key_press(&ws, cx, (1440., 900.), enter_keystroke(), 2, false);
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.editing.is_none(),
+            "setup: the comment saved and its field closed"
+        )
+    });
+    draw(cx, &ws, (1440., 900.));
+    // The window loses activation (the lost key-up's usual cause); the
+    // note then takes the keys again as a tap there would give them.
+    ws.update_in(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.deactivate_window();
+    cx.run_until_parked();
+    ws.update_in(cx, |_, window, _| window.activate_window());
+    cx.run_until_parked();
+    let cleared =
+        cx.update(|window, cx| crate::app::press_tail_blocked(cx, window, "enter", false));
+    assert!(!cleared, "losing activation forgot the lost press");
+    let (b, _) = text_block(&ws, cx);
+    let end = body_text(&ws, cx, b).len();
+    set_caret(&ws, cx, b, end.saturating_sub(5));
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    cx.simulate_input("\n");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert!(
+        gen1 > gen0,
+        "the soft Return took effect (no stale record swallowed it)"
+    );
+    assert_ne!(plain1, plain0, "the paragraph split: {plain1:?}");
+}
+/// The surfaces table, walked one surface per test (a gpui test has one
+/// window; reopening inside one test shows the first note): every surface
+/// that can take Return, one held physical press each (down, three
+/// repeats, up). A press belongs to the place it began: the note's text
+/// and file stay byte for byte the same, no edit step is added beyond the
+/// surface's own single application, and no check starts. (Slash has its
+/// probe above; reply, edit-own-note, rename, title and search-as-text
+/// have their own held-press tests beside these.)
+fn check_none(ws: &Entity<Workspace>, cx: &mut VisualTestContext, surface: &str) {
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "{surface}: no check started from the held press"
+        )
+    });
+}
+
+const SURFACE_TEXT: &str = "# Parking\n\nCities copy the same parking quota from each other.\n";
+const SURFACE_SIZE: (f32, f32) = (1440., 900.);
+
+#[gpui::test]
+fn held_return_in_the_mention_picker_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    let (block, _) = text_block(&ws, cx);
+    let end = body_text(&ws, cx, block).len();
+    set_caret(&ws, cx, block, end);
+    cx.simulate_input("@");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    assert!(
+        ws.read_with(cx, |w, cx| w
+            .editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .mention
+            .is_some()),
+        "setup: the mention picker is open"
+    );
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert_eq!(gen1, gen0 + 1, "mention: one pick, repeats added no step");
+    assert_eq!(
+        plain1.lines().count(),
+        plain0.lines().count(),
+        "mention: no split paragraph"
+    );
+    check_none(&ws, cx, "mention");
+}
+
+#[gpui::test]
+fn held_return_in_the_comment_field_never_reaches_the_note_from_any_surface(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    ws.read_with(cx, |w, _| {
+        assert!(
+            w.reader.editing.is_none(),
+            "comment: the save closed the field"
+        )
+    });
+    assert_eq!(note_snapshot(&ws, cx), snap0, "comment: note byte for byte");
+    check_none(&ws, cx, "comment field");
+}
+
+#[gpui::test]
+fn held_return_in_the_find_field_never_reaches_the_note_from_any_surface(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    ws.update_in(cx, |w, window, cx| w.find_in_doc(false, window, cx));
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("parking");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert_eq!(note_snapshot(&ws, cx), snap0, "find: note byte for byte");
+    check_none(&ws, cx, "find field");
+}
+
+#[gpui::test]
+fn held_return_in_the_link_popup_never_reaches_the_note_from_any_surface(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    let (block, _) = text_block(&ws, cx);
+    let words = body_text(&ws, cx, block);
+    let start = words.find("parking quota").expect("the words");
+    let range = start..start + "parking quota".len();
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.open_link_panel(block, range.clone(), false, window, cx)
+        });
+    });
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("https://example.com/quota");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert_eq!(gen1, gen0 + 1, "link: one application, repeats no step");
+    assert_eq!(plain1, plain0, "link: the words themselves unchanged");
+    check_none(&ws, cx, "link popup");
+}
+
+#[gpui::test]
+fn held_return_in_the_title_never_reaches_the_note_from_any_surface(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    set_caret(&ws, cx, delu_doc::editor::core::TITLE, 7);
+    let (plain0, _, bytes0) = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    let (plain1, _, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(plain1, plain0, "title: body text alone");
+    assert_eq!(bytes1, bytes0, "title: file byte for byte");
+    check_none(&ws, cx, "title");
+}
+
+#[gpui::test]
+fn held_return_in_the_command_panel_never_reaches_the_note_from_any_surface(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    ws.update_in(cx, |w, window, cx| w.open_search(window, cx));
+    draw(cx, &ws, SURFACE_SIZE);
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("Parking");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let path = ws.read_with(cx, |w, _| {
+        w.store
+            .file_path(w.current.as_ref().expect("a note is open"))
+            .expect("the note file")
+    });
+    let bytes0 = std::fs::read(&path).expect("the note file reads");
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert!(
+        ws.read_with(cx, |w, _| !w.search_open),
+        "palette: the fresh press picked and closed"
+    );
+    assert_eq!(
+        std::fs::read(&path).expect("the note file reads"),
+        bytes0,
+        "palette: the note file byte for byte"
+    );
+    check_none(&ws, cx, "palette");
+}
+
+#[gpui::test]
+fn held_return_on_the_consent_sheet_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    ready_remote(&ws, cx);
+    draw(cx, &ws, SURFACE_SIZE);
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, SURFACE_SIZE);
+    assert!(consent_open(&ws, cx), "setup: the consent sheet is open");
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert_eq!(note_snapshot(&ws, cx), snap0, "consent: note byte for byte");
+    assert!(
+        !consent_open(&ws, cx),
+        "consent: the fresh press took the sheet"
+    );
+}
+
+#[gpui::test]
+fn held_return_on_getting_started_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.getting_started_seen = false, cx);
+        w.gs_open_at(4, false, cx);
+    });
+    draw(cx, &ws, SURFACE_SIZE);
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert_eq!(
+        note_snapshot(&ws, cx),
+        snap0,
+        "getting started: note byte for byte"
+    );
+    assert!(
+        crate::settings::prefs().getting_started_seen,
+        "getting started: the fresh press finished the flow"
+    );
+    check_none(&ws, cx, "getting started");
+}
+
+#[gpui::test]
+fn held_return_on_the_save_failed_dialog_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    cx.simulate_input("unsavable words");
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    let mut frozen = sidecar_frozen(&ws, cx);
+    ws.update(cx, |w, cx| w.save_before(cx, |_, _, _| {}));
+    cx.run_until_parked();
+    draw(cx, &ws, SURFACE_SIZE);
+    assert!(
+        ws.read_with(cx, |w, _| matches!(
+            w.confirm,
+            Some(crate::app::Confirm::CommentSaveFailed)
+        )),
+        "setup: the save-failed dialog is up"
+    );
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert_eq!(note_snapshot(&ws, cx), snap0, "dialog: note byte for byte");
+    check_none(&ws, cx, "dialog");
+    frozen.thaw();
+}
+
+fn ctrl_key(key: &str) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            control: true,
+            ..gpui::Modifiers::none()
+        },
+        key: key.into(),
+        key_char: None,
+    }
+}
+
+fn alt_key(key: &str) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            alt: true,
+            ..gpui::Modifiers::none()
+        },
+        key: key.into(),
+        key_char: None,
+    }
+}
+
+fn cmd_key(key: &str) -> gpui::Keystroke {
+    gpui::Keystroke {
+        modifiers: gpui::Modifiers {
+            platform: true,
+            ..gpui::Modifiers::none()
+        },
+        key: key.into(),
+        key_char: None,
+    }
+}
+
+fn caret_at(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (delu_doc::model::BlockId, usize) {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        (e.core.sel.head.block, e.core.sel.head.offset)
+    })
+}
+
+/// Held Ctrl+B, F, P, N, H and D (the Emacs chords) keep moving and
+/// deleting: the place that applies a key claims the press being handled,
+/// whatever key it arrived under, so a held chord repeats like a held
+/// arrow. The plain arrows' claims were never in doubt; the chords were.
+#[gpui::test]
+fn held_emacs_chords_keep_moving_and_deleting(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "alpha beta gamma delta\n\nsecond paragraph here\n\nthird paragraph here\n",
+    );
+    draw(cx, &ws, SURFACE_SIZE);
+    let (block, _) = text_block(&ws, cx);
+    let press = |ws: &Entity<Workspace>,
+                 cx: &mut VisualTestContext,
+                 key: gpui::Keystroke,
+                 repeats: usize| {
+        set_caret(ws, cx, block, 9);
+        held_key_press(ws, cx, SURFACE_SIZE, key, repeats, true);
+        caret_at(ws, cx)
+    };
+    for (name, key, forward) in [("Ctrl+B", "b", false), ("Ctrl+F", "f", true)] {
+        let one = press(&ws, cx, ctrl_key(key), 0);
+        let held = press(&ws, cx, ctrl_key(key), 3);
+        if forward {
+            assert!(
+                held.1 > one.1,
+                "{name} held keeps moving right: one {one:?}, held {held:?}"
+            );
+        } else {
+            assert!(
+                held.1 < one.1,
+                "{name} held keeps moving left: one {one:?}, held {held:?}"
+            );
         }
     }
+    let one = press(&ws, cx, ctrl_key("n"), 0);
+    let held = press(&ws, cx, ctrl_key("n"), 3);
+    assert_ne!(
+        held.0, one.0,
+        "Ctrl+N held keeps moving down: one {one:?}, held {held:?}"
+    );
+    let last = text_blocks(&ws, cx).last().expect("paragraphs").0;
+    let press_up = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, repeats: usize| {
+        set_caret(ws, cx, last, 0);
+        held_key_press(ws, cx, SURFACE_SIZE, ctrl_key("p"), repeats, true);
+        caret_at(ws, cx)
+    };
+    let one = press_up(&ws, cx, 0);
+    let held = press_up(&ws, cx, 3);
+    assert_ne!(
+        held.0, one.0,
+        "Ctrl+P held keeps moving up: one {one:?}, held {held:?}"
+    );
+    let len = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        body_text(ws, cx, block).chars().count()
+    };
+    let len0 = len(&ws, cx);
+    set_caret(&ws, cx, block, 9);
+    held_key_press(&ws, cx, SURFACE_SIZE, ctrl_key("h"), 0, true);
+    let one = len(&ws, cx);
+    set_caret(&ws, cx, block, 9);
+    held_key_press(&ws, cx, SURFACE_SIZE, ctrl_key("h"), 3, true);
+    let held = len(&ws, cx);
+    assert_eq!(len0 - one, 1, "Ctrl+H once deletes one character");
+    assert_eq!(
+        one - held,
+        4,
+        "Ctrl+H held keeps deleting ({one} -> {held})"
+    );
+    set_caret(&ws, cx, block, 9);
+    held_key_press(&ws, cx, SURFACE_SIZE, ctrl_key("d"), 0, true);
+    let one = len(&ws, cx);
+    set_caret(&ws, cx, block, 9);
+    held_key_press(&ws, cx, SURFACE_SIZE, ctrl_key("d"), 3, true);
+    let held = len(&ws, cx);
+    assert_eq!(
+        one - held,
+        4,
+        "Ctrl+D held keeps deleting forward ({one} -> {held})"
+    );
+}
+
+/// Held Option and Command arrows: word moves repeat, and the line-edge
+/// moves leave the note byte for byte as they were.
+#[gpui::test]
+fn held_option_and_command_arrows_keep_their_press(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "alpha beta gamma delta\n\nsecond paragraph here\n");
+    draw(cx, &ws, SURFACE_SIZE);
+    let (block, block_len) = text_block(&ws, cx);
+    let press = |ws: &Entity<Workspace>,
+                 cx: &mut VisualTestContext,
+                 key: gpui::Keystroke,
+                 start: usize,
+                 repeats: usize| {
+        set_caret(ws, cx, block, start);
+        held_key_press(ws, cx, SURFACE_SIZE, key, repeats, true);
+        caret_at(ws, cx)
+    };
+    let one = press(&ws, cx, alt_key("left"), 16, 0);
+    let held = press(&ws, cx, alt_key("left"), 16, 2);
+    assert!(
+        held.1 < one.1,
+        "Option+Left held keeps moving by words: one {one:?}, held {held:?}"
+    );
+    let one = press(&ws, cx, alt_key("right"), 0, 0);
+    let held = press(&ws, cx, alt_key("right"), 0, 2);
+    assert!(
+        held.1 > one.1,
+        "Option+Right held keeps moving by words: one {one:?}, held {held:?}"
+    );
+    let snap0 = note_snapshot(&ws, cx);
+    set_caret(&ws, cx, block, 16);
+    held_key_press(&ws, cx, SURFACE_SIZE, cmd_key("left"), 3, true);
+    assert_eq!(
+        caret_at(&ws, cx),
+        (block, 0),
+        "⌘← held ends at the line start"
+    );
+    held_key_press(&ws, cx, SURFACE_SIZE, cmd_key("right"), 3, true);
+    assert_eq!(
+        caret_at(&ws, cx),
+        (block, block_len),
+        "⌘→ held ends at the line end"
+    );
+    assert_eq!(
+        note_snapshot(&ws, cx),
+        snap0,
+        "the Command arrows left the note byte for byte"
+    );
+}
+
+#[gpui::test]
+fn held_keys_in_the_add_menu_never_reach_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
+    draw(cx, &ws, SURFACE_SIZE);
+    let block = first_text_block(&ws, cx);
+    set_caret(&ws, cx, block, 0);
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.menu = Some(crate::editor::view::Menu::Add { block, selected: 0 });
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, SURFACE_SIZE);
+    assert!(
+        ws.read_with(cx, |w, cx| matches!(
+            w.editor.as_ref().expect("the note").read(cx).menu,
+            Some(crate::editor::view::Menu::Add { .. })
+        )),
+        "setup: the add menu is open"
+    );
+    let snap0 = note_snapshot(&ws, cx);
+    held_key_press(
+        &ws,
+        cx,
+        SURFACE_SIZE,
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "down".into(),
+            key_char: None,
+        },
+        3,
+        true,
+    );
+    let selected = ws.read_with(cx, |w, cx| {
+        match w.editor.as_ref().expect("the note").read(cx).menu {
+            Some(crate::editor::view::Menu::Add { selected, .. }) => Some(selected),
+            _ => None,
+        }
+    });
+    assert_eq!(selected, Some(4), "menu: held Down kept stepping the menu");
+    assert_eq!(
+        note_snapshot(&ws, cx),
+        snap0,
+        "menu: held Down stepped the menu only"
+    );
+    held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
+    assert!(
+        ws.read_with(cx, |w, cx| !matches!(
+            w.editor.as_ref().expect("the note").read(cx).menu,
+            Some(crate::editor::view::Menu::Add { .. })
+        )),
+        "menu: the fresh press picked and closed it"
+    );
+    let (plain1, gen1, _) = note_snapshot(&ws, cx);
+    assert!(
+        plain1.lines().count() <= snap0.0.lines().count() + 1,
+        "menu: the pick added at most its one block, repeats added none: {plain1:?}"
+    );
+    assert!(
+        gen1 <= snap0.1 + 2,
+        "menu: at most the pick's own edit steps, repeats added none"
+    );
+    check_none(&ws, cx, "menu");
+}
+
+/// Return in the reply field sends the reply once; that press's tail and
+/// held repeat must not reach the note (or send twice).
+#[gpui::test]
+fn return_in_the_reply_field_never_reaches_the_note(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        include_str!(
+            "../../../../../platforms/web/delu-library/Essays/Stop making cities build parking.md"
+        ),
+    );
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    for _ in 0..80 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.cards.is_empty() && !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let card_id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| !c.is_own())
+            .map(|c| c.id.clone())
+            .expect("a Delu card to reply to")
+    });
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| w.reader_begin_reply(&card_id, window, cx));
+    });
+    draw(cx, &ws, (1360., 900.));
+    cx.simulate_input("half an answer");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.reader.reply_field.read(cx).text.clone()),
+        "half an answer",
+        "setup: the words typed into the reply field"
+    );
+    let (plain0, gen0, _) = note_snapshot(&ws, cx);
+    full_return_press(&ws, cx, (1360., 900.));
+    for _ in 0..40 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        if ws.read_with(cx, |w, _| !w.reader.reading()) {
+            break;
+        }
+    }
+    cx.run_until_parked();
+    let (plain1, gen1, bytes1) = note_snapshot(&ws, cx);
+    assert_eq!(
+        plain1, plain0,
+        "the reply's Return left the note text alone"
+    );
+    assert_eq!(gen1, gen0, "the reply's Return made no edit step");
+    // (File bytes are not compared: sending the reply writes the note's
+    // delu-id frontmatter line, the person's own action. The text is the
+    // byte-for-byte witness here, with the generation.)
+    let _ = bytes1;
+    assert!(
+        ws.read_with(cx, |w, _| !w.reader.reply_drafts.contains_key(&card_id)),
+        "the reply sent (its draft is gone)"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.reader.reply_field.read(cx).text.clone()),
+        "",
+        "the field cleared on send, with no tail left in it"
+    );
 }
 
 /// After Cancel on the comment's dialog the comment still waits (its
@@ -3141,7 +4064,7 @@ fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppCont
             .note_field
             .update(cx, |f, cx| f.set_text("words that will not save", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     // A flush that must not lose the comment: its own dialog, then Cancel.
     ws.update(cx, |w, cx| {
         w.save_before(cx, |_, _, _| {});
@@ -3217,7 +4140,7 @@ fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppCont
             "and its words are still in the field"
         );
     });
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
 }
 
 /// A half-typed reply is never sent by itself, but it is kept: switch
@@ -7519,12 +8442,9 @@ fn the_detached_buttons_are_44_tall_at_phone_width_without_touch(cx: &mut TestAp
 
 /// Makes the open note's comment sidecar unwritable (a full disk or a
 /// read-only folder, transiently), as the navigation tests freeze a note
-/// folder. Returns what to thaw.
-fn sidecar_frozen(
-    ws: &Entity<Workspace>,
-    cx: &mut VisualTestContext,
-) -> (std::path::PathBuf, Vec<std::path::PathBuf>) {
-    use std::os::unix::fs::PermissionsExt;
+/// folder. The returned guard remembers the permissions and puts them back
+/// on drop or `thaw` (a panic ends the test, not the freeze).
+fn sidecar_frozen(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> PermGuard {
     let ann_dir = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("a note is open");
         let note = w.store.file_path(&id).expect("the note's path");
@@ -7533,26 +8453,14 @@ fn sidecar_frozen(
             .join(".delu")
             .join("annotations")
     });
-    let mut files = Vec::new();
+    let mut guard = PermGuard::new();
     if ann_dir.is_dir() {
         for e in std::fs::read_dir(&ann_dir).expect("the sidecar dir lists") {
-            let p = e.expect("a sidecar entry").path();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o444))
-                .expect("the sidecar file freezes");
-            files.push(p);
+            guard.freeze(&e.expect("a sidecar entry").path(), 0o444);
         }
-        std::fs::set_permissions(&ann_dir, std::fs::Permissions::from_mode(0o555))
-            .expect("the sidecar dir freezes");
+        guard.freeze(&ann_dir, 0o555);
     }
-    (ann_dir, files)
-}
-
-fn sidecar_thawed(dir: &std::path::Path, files: &[std::path::PathBuf]) {
-    use std::os::unix::fs::PermissionsExt;
-    for p in files {
-        let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o644));
-    }
-    let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755));
+    guard
 }
 
 /// A half-typed own comment whose sidecar write fails (disk full, folder
@@ -7581,7 +8489,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
             .note_field
             .update(cx, |f, cx| f.set_text("half typed words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.simulate_keystrokes("cmd-q");
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
@@ -7620,7 +8528,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
     // (No simulate_close here: asking the platform check would re-decide
     // the press and replace the retry action stored for the dialog.)
     // The disk frees up; Try again really tries again.
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.resolve_comment_failed(true, window, cx));
     });
@@ -7663,7 +8571,7 @@ fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
             .note_field
             .update(cx, |f, cx| f.set_text("half typed words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.simulate_keystrokes("cmd-q");
     cx.run_until_parked();
     assert!(
@@ -7677,7 +8585,7 @@ fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| w.resolve_comment_failed(false, window, cx));
     });
     cx.run_until_parked();
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     assert!(
         ws.read_with(cx, |w, _| w.reader.editing.is_none()),
         "the given-up words left with the author's say-so"
@@ -7704,10 +8612,10 @@ fn a_failed_comment_save_at_cmd_w_keeps_the_window_and_the_words(cx: &mut TestAp
             .note_field
             .update(cx, |f, cx| f.set_text("half typed words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.simulate_keystrokes("cmd-w");
     cx.run_until_parked();
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     assert_eq!(cx.windows().len(), windows_before, "the window stayed open");
     let field = ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).text.to_string());
     assert_eq!(field, "half typed words", "the words are still there");
@@ -7736,11 +8644,11 @@ fn a_failed_comment_save_at_cmd_n_stays_on_the_note(cx: &mut TestAppContext) {
             .note_field
             .update(cx, |f, cx| f.set_text("half typed words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.simulate_keystrokes("cmd-n");
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     assert_eq!(
         ws.read_with(cx, |w, _| w.current.clone()),
         here,
@@ -7784,13 +8692,13 @@ fn cmd_shift_k_with_a_failed_save_keeps_the_edit_being_written(cx: &mut TestAppC
             .note_field
             .update(cx, |f, cx| f.set_text("half typed edit", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.reader_edit_note(&other, window, cx));
     });
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    sidecar_thawed(&dir, &files);
+    frozen.thaw();
     let (editing, field, body) = ws.read_with(cx, |w, cx| {
         (
             w.reader.editing.clone(),
@@ -7831,10 +8739,27 @@ fn a_reply_that_cannot_write_stays_in_its_field(cx: &mut TestAppContext) {
             .reply_field
             .update(cx, |f, cx| f.set_text("argue words", cx));
     });
-    let (dir, files) = sidecar_frozen(&ws, cx);
+    let mut frozen = sidecar_frozen(&ws, cx);
     ws.update(cx, |w, cx| w.reader_submit_reply(cx));
     cx.run_until_parked();
-    sidecar_thawed(&dir, &files);
+    draw(cx, &ws, (1440., 900.));
+    let (card_failed, trouble) = ws.read_with(cx, |w, _| {
+        (
+            w.reader.card_failed.clone(),
+            w.reader.error().map(str::to_owned),
+        )
+    });
+    assert_eq!(
+        card_failed,
+        Some((id.clone(), true)),
+        "the card carries the failure, with the field's retry hint"
+    );
+    assert_eq!(trouble, None, "and the Delu bar says nothing about it");
+    assert!(
+        cx.debug_bounds("card-save-failed").is_some(),
+        "the line is drawn in the card"
+    );
+    frozen.thaw();
     let (replying, field, thread) = ws.read_with(cx, |w, cx| {
         (
             w.reader.replying.clone(),
@@ -7853,6 +8778,452 @@ fn a_reply_that_cannot_write_stays_in_its_field(cx: &mut TestAppContext) {
     );
     assert_eq!(field, "argue words", "its words are still in the field");
     assert_eq!(thread, Some(0), "and nothing was stored against it");
+}
+
+/// Fair point that cannot be stored: the card says "Not saved." (no retry
+/// hint — the button is the retry), the bar says nothing, and once the
+/// folder writes again the same press lands and the line goes.
+#[gpui::test]
+fn a_card_action_that_cannot_write_says_not_saved_in_its_card(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    let id = super::a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(id.clone()), window, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    let mut frozen = sidecar_frozen(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.reader_act(&id, crate::delu_reader::bridge::Action::Accept, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (card_failed, trouble) = ws.read_with(cx, |w, _| {
+        (
+            w.reader.card_failed.clone(),
+            w.reader.error().map(str::to_owned),
+        )
+    });
+    assert_eq!(
+        card_failed,
+        Some((id.clone(), false)),
+        "the card carries the failure"
+    );
+    assert_eq!(trouble, None, "and the Delu bar says nothing about it");
+    assert!(
+        cx.debug_bounds("card-save-failed").is_some(),
+        "the line is drawn in the card"
+    );
+    frozen.thaw();
+    ws.update(cx, |w, cx| {
+        w.reader_act(&id, crate::delu_reader::bridge::Action::Accept, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.card_failed.clone()),
+        None,
+        "the landed action clears the line"
+    );
+    assert!(
+        cx.debug_bounds("card-save-failed").is_none(),
+        "success says nothing"
+    );
+}
+
+/// The comments are on screen but cannot take a change (their sync cannot
+/// land: the sidecar is frozen and the commented words changed, so the
+/// re-anchor write fails): one plain line where the comments are, saying
+/// the changes are not saved, with Try again — not a toast, not the
+/// failed-read face, and never "could not be opened" while cards show.
+/// Try again recovers once the sidecar writes again.
+#[gpui::test]
+fn unsaved_comment_changes_say_so_in_the_margin(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("comments-save-failed").is_none(),
+        "setup: no line while the sidecar opens"
+    );
+    // A saved comment, then its sidecar frozen and the commented words
+    // edited: the sync's re-anchor cannot land, so the comments cannot
+    // be opened for this note until it can.
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    full_return_press(&ws, cx, (1440., 900.));
+    let mut guard = sidecar_frozen(&ws, cx);
+    let (block, _) = text_block(&ws, cx);
+    let words = body_text(&ws, cx, block);
+    let at = words.find("parking quota").expect("the words") + "parking quota".len();
+    set_caret(&ws, cx, block, at);
+    cx.simulate_input("s");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    let (failed, trouble) = ws.read_with(cx, |w, _| {
+        (
+            w.reader.comments_trouble,
+            w.reader.error().map(str::to_owned),
+        )
+    });
+    assert_eq!(
+        failed,
+        CommentsTrouble::NotSaved,
+        "the save failure is recorded"
+    );
+    assert_eq!(trouble, None, "the Delu bar says nothing about it");
+    let line = cx
+        .debug_bounds("comments-save-failed")
+        .expect("one plain line stands where the comments are");
+    assert!(
+        line.origin.y > px(0.),
+        "the line keeps the first card's top space, not the header's"
+    );
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_none(),
+        "and it does not say the comments could not be opened"
+    );
+    guard.thaw();
+    let retry = cx
+        .debug_bounds("comments-save-failed-retry")
+        .expect("Try again is drawn");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comments_trouble),
+        CommentsTrouble::None,
+        "Try again landed the changes"
+    );
+    assert!(
+        cx.debug_bounds("comments-save-failed").is_none(),
+        "and the line went"
+    );
+}
+
+/// The same on a phone: the notes pill opens the comments sheet onto the
+/// one plain line (there are no cards to open it on).
+#[gpui::test]
+fn comments_that_cannot_open_say_so_on_a_phone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    full_return_press(&ws, cx, (390., 844.));
+    let mut guard = sidecar_frozen(&ws, cx);
+    let (block, _) = text_block(&ws, cx);
+    let words = body_text(&ws, cx, block);
+    let at = words.find("parking quota").expect("the words") + "parking quota".len();
+    set_caret(&ws, cx, block, at);
+    cx.simulate_input("s");
+    pump_sync(cx);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comments_trouble),
+        CommentsTrouble::NotSaved,
+        "setup: the save failure is recorded"
+    );
+    ws.update_in(cx, |w, window, cx| w.reader_toggle_notes(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("comments-save-failed").is_some(),
+        "the sheet's one line says the changes are not saved"
+    );
+    guard.thaw();
+}
+
+/// Folded to the gutter (900 px: no sheet and no column line), the comments'
+/// failure shows on the marker above the glyphs, in the worried Delu mark the
+/// app's other failed states use; the line itself stays in the sheet.
+#[gpui::test]
+fn a_failed_comment_save_shows_on_the_gutter_marker(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (900., 900.));
+    assert!(
+        cx.debug_bounds("comments-trouble").is_none(),
+        "no marker while the comments are well"
+    );
+    ws.update(cx, |w, cx| {
+        w.reader.comments_trouble = CommentsTrouble::NotSaved;
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+    draw(cx, &ws, (900., 900.));
+    assert!(
+        cx.debug_bounds("comments-trouble").is_some(),
+        "the marker carries the failed save"
+    );
+    assert!(
+        cx.debug_bounds("comments-save-failed").is_none(),
+        "the line itself is not drawn in the gutter"
+    );
+}
+
+/// A stored comment's card on `block`, as the reader's sync leaves it (the
+/// gutter's placement needs exact tiles, not the model's guess at anchors).
+fn a_comment_card_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str, block: u64) {
+    use delu_annot::{Anchor, Annotation, Author, Kind};
+    let a = Annotation::new(
+        id,
+        "gutter-note",
+        Kind::Comment,
+        Author::User,
+        Anchor {
+            exact: "words".into(),
+            prefix: String::new(),
+            suffix: String::new(),
+            start: 0,
+            end: 5,
+            block_hash: None,
+        },
+        0,
+    );
+    let mut c = crate::delu_reader::state::Card::from_annotation(&a, &|_| None);
+    c.block = Some(block);
+    ws.update(cx, |w, cx| {
+        w.reader.cards.push(c);
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+}
+
+/// Drops every comment and its trouble line.
+fn clear_comments(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        w.reader.cards.clear();
+        w.reader.comments_trouble = CommentsTrouble::None;
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+}
+
+/// The comments' failure, as a failed open or save records it.
+fn comment_trouble(ws: &Entity<Workspace>, cx: &mut VisualTestContext, trouble: CommentsTrouble) {
+    ws.update(cx, |w, cx| {
+        w.reader.comments_trouble = trouble;
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+}
+
+/// The painted top of a block's row, in window coordinates.
+fn block_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext, block: u64) -> f32 {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        f32::from(
+            e.block_bounds
+                .borrow()
+                .get(&crate::model::BlockId(block))
+                .copied()
+                .expect("the block was laid out")
+                .top(),
+        )
+    })
+}
+
+/// Each comment's tile top against its block's top, for the tiles drawn.
+fn tile_offsets(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    comments: &[(String, u64)],
+) -> Vec<(String, Option<f32>)> {
+    comments
+        .iter()
+        .map(|(id, block)| {
+            let name = format!("glyph-tile-{id}");
+            let tile = cx
+                .update(|window, _| window.debug_bounds(&name))
+                .map(|b| f32::from(b.top()));
+            (id.clone(), tile.map(|t| t - block_top(ws, cx, *block)))
+        })
+        .collect()
+}
+
+/// The scroll that brings the first line's tile to `at` px from the pane's top.
+fn scroll_first_line_to(ws: &Entity<Workspace>, cx: &mut VisualTestContext, first: u64, at: f32) {
+    let delta = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let top = e
+            .block_bounds
+            .borrow()
+            .get(&crate::model::BlockId(first))
+            .map(|b| f32::from(b.top()))
+            .expect("the first line is laid out");
+        top - at - f32::from(e.page.scroll_top_px())
+    });
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(px(delta));
+            cx.notify();
+        });
+    });
+}
+
+/// Back to the page's top.
+fn scroll_to_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+    });
+}
+
+/// The comments' failure marker is chrome over the glyph gutter, never a row of it: a
+/// tile keeps its paragraph's top at 700, 900 and 1020, at the page's top and scrolled
+/// (even when it lies under the marker), with one comment, five close together or one
+/// on the first line. Only the stacking rule may move a tile, and it is tested below.
+#[gpui::test]
+fn the_gutter_marker_takes_no_room_from_the_tiles(cx: &mut TestAppContext) {
+    // long enough that any paragraph can be scrolled to the top
+    let mut text = String::from("# Parking\n");
+    for i in 0..30 {
+        text.push_str(&format!("\nParagraph {i} about parking quotas and rent.\n"));
+    }
+    let (ws, cx) = open_with_text(cx, &text);
+    let blocks: Vec<u64> = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .filter(|u| u.text)
+            .map(|u| u.id.0)
+            .collect()
+    });
+    // block 3 is the third paragraph: the one a scroll brings to the top
+    let cases: [(&str, usize, &[&str]); 3] = [
+        ("one comment", 3, &["one"]),
+        (
+            "five comments",
+            3,
+            &["five-0", "five-1", "five-2", "five-3", "five-4"],
+        ),
+        ("first line", 1, &["first"]),
+    ];
+    for &(w, h) in &[(700., 900.), (900., 900.), (1020., 900.)] {
+        for (name, block_ix, ids) in cases {
+            for scrolled in [false, true] {
+                clear_comments(&ws, cx);
+                draw(cx, &ws, (w, h));
+                if scrolled {
+                    // the first line's tile lies under the marker: top + 26 > marker top
+                    scroll_first_line_to(&ws, cx, blocks[block_ix], 44.);
+                } else {
+                    scroll_to_top(&ws, cx);
+                }
+                draw(cx, &ws, (w, h));
+                let comments: Vec<(String, u64)> = ids
+                    .iter()
+                    .map(|id| (id.to_string(), blocks[block_ix]))
+                    .collect();
+                for (id, block) in &comments {
+                    a_comment_card_on(&ws, cx, id, *block);
+                }
+                draw(cx, &ws, (w, h));
+                let plain = tile_offsets(&ws, cx, &comments);
+                assert!(
+                    plain.iter().any(|(_, o)| o.is_some()),
+                    "{w} {name}: the tiles are drawn"
+                );
+                comment_trouble(&ws, cx, CommentsTrouble::NotSaved);
+                draw(cx, &ws, (w, h));
+                let marker = cx
+                    .debug_bounds("comments-trouble")
+                    .unwrap_or_else(|| panic!("{w} {name}: the marker is drawn"));
+                let trouble = tile_offsets(&ws, cx, &comments);
+                assert_eq!(
+                    plain, trouble,
+                    "{w} {name} scrolled={scrolled}: the marker moved a tile"
+                );
+                if scrolled {
+                    let first = cx
+                        .update(|window, _| window.debug_bounds(&format!("glyph-tile-{}", ids[0])))
+                        .unwrap_or_else(|| panic!("{w} {name}: the first tile is drawn"));
+                    assert!(
+                        first.top() < marker.bottom() && first.bottom() > marker.top(),
+                        "{w} {name}: the first tile lies under the marker: {first:?} {marker:?}"
+                    );
+                }
+                comment_trouble(&ws, cx, CommentsTrouble::None);
+            }
+        }
+    }
+}
+
+/// The other failure: nothing could be loaded (the bridge would not open).
+/// The line says the comments could not be opened, never that a change was
+/// not saved, and Try again clears it once the open succeeds.
+#[gpui::test]
+fn comments_that_cannot_open_say_so_in_the_margin(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    // The state the Bridge::open sites record: nothing was loaded.
+    ws.update(cx, |w, cx| {
+        w.reader.comments_trouble = CommentsTrouble::NotOpened;
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_some(),
+        "the line says the comments could not be opened"
+    );
+    assert!(
+        cx.debug_bounds("comments-save-failed").is_none(),
+        "and it does not say a change was not saved"
+    );
+    let retry = cx
+        .debug_bounds("comments-open-failed-retry")
+        .expect("Try again is drawn");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comments_trouble),
+        CommentsTrouble::None,
+        "the successful open cleared the line"
+    );
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_none(),
+        "and the line went"
+    );
 }
 
 /// The author's highlight with their comment on the same words, both
