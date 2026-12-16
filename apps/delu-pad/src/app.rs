@@ -480,15 +480,17 @@ pub fn quit(cx: &mut App) {
     // it, this press proceeds at once. Nothing is waited on twice.
     {
         let store = cx.global::<SharedStore>().clone();
-        let past = cx
-            .try_global::<QuitDeadline>()
-            .is_some_and(|d| d.0.is_some_and(|until| Instant::now() >= until));
+        let past = cx.try_global::<QuitDeadline>().is_some_and(|d| {
+            d.0.is_some_and(|until| cx.background_executor().now() >= until)
+        });
         if store.file_task_busy() && !past {
             if cx
                 .try_global::<QuitDeadline>()
                 .is_none_or(|d| d.0.is_none())
             {
-                cx.set_global(QuitDeadline(Some(Instant::now() + QUIT_WAIT)));
+                cx.set_global(QuitDeadline(Some(
+                    cx.background_executor().now() + QUIT_WAIT,
+                )));
             }
             let waiter = store.file_task_waiter();
             cx.spawn(async move |cx| {
@@ -2858,7 +2860,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.button_new_allowed(click_count) {
+        if self.button_new_allowed(click_count, cx) {
             self.new_doc(window, cx);
         }
     }
@@ -2866,11 +2868,19 @@ impl Workspace {
     /// The guard itself, shared by every button form (including the empty
     /// folder's centred primary, which creates its own way): true when this
     /// press may make its note, recording the press when it may.
-    pub(crate) fn button_new_allowed(&mut self, click_count: usize) -> bool {
+    pub(crate) fn button_new_allowed(
+        &mut self,
+        click_count: usize,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if click_count > 1 {
             return false;
         }
-        let now = Instant::now();
+        // The executor's clock, not the wall clock: in the app both are the
+        // same monotonic time, and in tests the simulated clock decides,
+        // so two simulated clicks cannot fall outside the window just
+        // because the machine was loaded (gate flake, round 4).
+        let now = cx.background_executor().now();
         // The double-tap window: GPUI's own constant on Linux is 400 ms, and the
         // desktop systems' double-click intervals sit in the same span.
         if let Some(t) = self.last_new_note_press
