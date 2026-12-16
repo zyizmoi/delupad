@@ -8166,6 +8166,208 @@ fn a_failed_comment_save_shows_on_the_gutter_marker(cx: &mut TestAppContext) {
     );
 }
 
+/// A stored comment's card on `block`, as the reader's sync leaves it (the
+/// gutter's placement needs exact tiles, not the model's guess at anchors).
+fn a_comment_card_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, id: &str, block: u64) {
+    use delu_annot::{Anchor, Annotation, Author, Kind};
+    let a = Annotation::new(
+        id,
+        "gutter-note",
+        Kind::Comment,
+        Author::User,
+        Anchor {
+            exact: "words".into(),
+            prefix: String::new(),
+            suffix: String::new(),
+            start: 0,
+            end: 5,
+            block_hash: None,
+        },
+        0,
+    );
+    let mut c = crate::delu_reader::state::Card::from_annotation(&a, &|_| None);
+    c.block = Some(block);
+    ws.update(cx, |w, cx| {
+        w.reader.cards.push(c);
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+}
+
+/// Drops every comment and its trouble line.
+fn clear_comments(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        w.reader.cards.clear();
+        w.reader.comments_trouble = CommentsTrouble::None;
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+}
+
+/// The comments' failure, as a failed open or save records it.
+fn comment_trouble(ws: &Entity<Workspace>, cx: &mut VisualTestContext, trouble: CommentsTrouble) {
+    ws.update(cx, |w, cx| {
+        w.reader.comments_trouble = trouble;
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+}
+
+/// The painted top of a block's row, in window coordinates.
+fn block_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext, block: u64) -> f32 {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        f32::from(
+            e.block_bounds
+                .borrow()
+                .get(&crate::model::BlockId(block))
+                .copied()
+                .expect("the block was laid out")
+                .top(),
+        )
+    })
+}
+
+/// Each comment's tile top against its block's top, for the tiles drawn.
+fn tile_offsets(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    comments: &[(String, u64)],
+) -> Vec<(String, Option<f32>)> {
+    comments
+        .iter()
+        .map(|(id, block)| {
+            let name = format!("glyph-tile-{id}");
+            let tile = cx
+                .update(|window, _| window.debug_bounds(&name))
+                .map(|b| f32::from(b.top()));
+            (id.clone(), tile.map(|t| t - block_top(ws, cx, *block)))
+        })
+        .collect()
+}
+
+/// The scroll that brings the first line's tile to `at` px from the pane's top.
+fn scroll_first_line_to(ws: &Entity<Workspace>, cx: &mut VisualTestContext, first: u64, at: f32) {
+    let delta = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let top = e
+            .block_bounds
+            .borrow()
+            .get(&crate::model::BlockId(first))
+            .map(|b| f32::from(b.top()))
+            .expect("the first line is laid out");
+        top - at - f32::from(e.page.scroll_top_px())
+    });
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_by(px(delta));
+            cx.notify();
+        });
+    });
+}
+
+/// Back to the page's top.
+fn scroll_to_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.page.scroll_to(gpui::ListOffset {
+                item_ix: 0,
+                offset_in_item: px(0.),
+            });
+            cx.notify();
+        });
+    });
+}
+
+/// The comments' failure marker is chrome over the glyph gutter, never a row of it: a
+/// tile keeps its paragraph's top at 700, 900 and 1020, at the page's top and scrolled
+/// (even when it lies under the marker), with one comment, five close together or one
+/// on the first line. Only the stacking rule may move a tile, and it is tested below.
+#[gpui::test]
+fn the_gutter_marker_takes_no_room_from_the_tiles(cx: &mut TestAppContext) {
+    // long enough that any paragraph can be scrolled to the top
+    let mut text = String::from("# Parking\n");
+    for i in 0..30 {
+        text.push_str(&format!("\nParagraph {i} about parking quotas and rent.\n"));
+    }
+    let (ws, cx) = open_with_text(cx, &text);
+    let blocks: Vec<u64> = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        e.core
+            .units()
+            .into_iter()
+            .filter(|u| u.text)
+            .map(|u| u.id.0)
+            .collect()
+    });
+    // block 3 is the third paragraph: the one a scroll brings to the top
+    let cases: [(&str, usize, &[&str]); 3] = [
+        ("one comment", 3, &["one"]),
+        (
+            "five comments",
+            3,
+            &["five-0", "five-1", "five-2", "five-3", "five-4"],
+        ),
+        ("first line", 1, &["first"]),
+    ];
+    for &(w, h) in &[(700., 900.), (900., 900.), (1020., 900.)] {
+        for (name, block_ix, ids) in cases {
+            for scrolled in [false, true] {
+                clear_comments(&ws, cx);
+                draw(cx, &ws, (w, h));
+                if scrolled {
+                    // the first line's tile lies under the marker: top + 26 > marker top
+                    scroll_first_line_to(&ws, cx, blocks[block_ix], 44.);
+                } else {
+                    scroll_to_top(&ws, cx);
+                }
+                draw(cx, &ws, (w, h));
+                let comments: Vec<(String, u64)> = ids
+                    .iter()
+                    .map(|id| (id.to_string(), blocks[block_ix]))
+                    .collect();
+                for (id, block) in &comments {
+                    a_comment_card_on(&ws, cx, id, *block);
+                }
+                draw(cx, &ws, (w, h));
+                let plain = tile_offsets(&ws, cx, &comments);
+                assert!(
+                    plain.iter().any(|(_, o)| o.is_some()),
+                    "{w} {name}: the tiles are drawn"
+                );
+                comment_trouble(&ws, cx, CommentsTrouble::NotSaved);
+                draw(cx, &ws, (w, h));
+                let marker = cx
+                    .debug_bounds("comments-trouble")
+                    .unwrap_or_else(|| panic!("{w} {name}: the marker is drawn"));
+                let trouble = tile_offsets(&ws, cx, &comments);
+                assert_eq!(
+                    plain, trouble,
+                    "{w} {name} scrolled={scrolled}: the marker moved a tile"
+                );
+                if scrolled {
+                    let first = cx
+                        .update(|window, _| window.debug_bounds(&format!("glyph-tile-{}", ids[0])))
+                        .unwrap_or_else(|| panic!("{w} {name}: the first tile is drawn"));
+                    assert!(
+                        first.top() < marker.bottom() && first.bottom() > marker.top(),
+                        "{w} {name}: the first tile lies under the marker: {first:?} {marker:?}"
+                    );
+                }
+                comment_trouble(&ws, cx, CommentsTrouble::None);
+            }
+        }
+    }
+}
+
 /// The other failure: nothing could be loaded (the bridge would not open).
 /// The line says the comments could not be opened, never that a change was
 /// not saved, and Try again clears it once the open succeeds.
