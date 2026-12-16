@@ -5,7 +5,8 @@ scope, agree-row scope, When default). Design only, no app code.
 Building starts after beta.3 and a separate OK. Not part of beta.3.
 Mockup: [`design/mockup-ai-connections.html`](../../../design/mockup-ai-connections.html),
 PNGs in `target/mock/ai3-*.png`, every frame rendered and viewed.
-One extra in §5.1 still needs the owner's approval.
+Saying it yourself (§5.1) is wanted by the owner, 16 Dec; its design is
+waiting for the owner's choice.
 
 Owner, 15 Dec 2026: "combine connections, graphs, and delu ai together?
 there are so many similar sounding options and also some of the graph
@@ -283,28 +284,89 @@ landing, words only:
   ("Reading notes for meaning · n of N") because it is not the
   provider reading. No surface invents verbs.
 
-### 5.1 Extra, pending owner approval: say Agrees / Disagrees yourself
+### 5.1 Say it yourself: Agrees or Disagrees
 
-Today a person can only write `supports:` or `pulls_against:` by hand
-in a note's properties. Smallest good version, no AI, saved in the
-same properties (`manual` PNG):
+Status: wanted by the owner (16 Dec 2026), **direction A below is
+waiting for the owner's choice**. Buttons in the Connections list only;
+the line under the text after an `@` pick is dropped. Built after
+beta.3 with the rest of this spec (slice 6).
+Mockup: [`design/mockup-agree-yourself.html`](../../../design/mockup-agree-yourself.html)
+(clickable, directions A and B, every state). B, a small menu on every
+card with the reminder always last in the list, is kept there for
+comparison; it costs two presses and hides the choice behind a word
+that looks like a label.
 
-- On a Connections card for a linked or similar note: two buttons
-  beside Open, **Agrees** and **Disagrees**. Pressing one writes
-  `supports: [[Note]]` or `pulls_against: [[Note]]` to the open note's
-  properties (direction: open note → card note, as Confirm writes),
-  the card shows the plain confirmed state with Undo, and the graph
-  gains the same line a Confirmed suggestion would.
-- After picking a note with `@` in the editor: one small line under
-  the editor, once per insert: "You linked to Walking is great ·
-  [Agrees with this note] [Disagrees with this note]". Picking
-  nothing (or dismissing) keeps the plain link. Never asked twice for
-  the same insert, never shown for `[[` typed links already carrying
-  a heading anchor.
+Today a person can only write `supports:` or `pulls_against:` by hand.
+This adds no AI, no key, no consent and no cost.
 
-No consent, no provider, no model. Undo removes the key line exactly
-as Confirm's undo does. This is an extra: it ships only if the owner
-approves it, as the last slice (§10), and nothing else depends on it.
+**The choice.** One card at a time shows it: the card under the pointer,
+with keyboard focus, or last tapped; the first card when the list opens.
+Its last line changes from the relation ("Similar", "You link to it",
+with the Graph's line as sample) to a sentence: "This note
+[Agrees | Disagrees] with it", and Open at the right. Both lines have
+the same height, so no card moves. "This note" is the open note, "it"
+the note on the card. The other cards only say how they are related.
+
+| Step | What happens |
+|---|---|
+| Press Agrees | `supports:` gets `[[Card note]]` in the open note; the Graph line becomes the confirmed one (§11 of DESIGN.md, arrow towards the card note) |
+| Press Disagrees | `pulls_against:` gets it; double plum line with "≠"; the Tensions count rises |
+| Press the other word | One edit: the link leaves one key and enters the other |
+| Press the chosen word again | The link leaves the key; back to Similar or Link |
+| Undo (8 s, ⌘Z) | The last step only, through the Confirm toast: "Added `supports` to this note's properties · Undo" |
+| Not choosing | Nothing is written |
+
+- At rest a marked card reads "→ This note agrees with it" or
+  "This note disagrees with it" (plum, double line). A card whose own
+  note says it about this one reads "It agrees with this note" or
+  "It disagrees with this note"; its choice still writes only to the
+  open note. Suggested cards use the same sentences, so the direction is
+  never left to a label. The group, filter and bar word stays Tensions (§2).
+- A marked card keeps its place until the list is next opened; then
+  disagreeing notes stand under Tensions. Filter counts change at once.
+- Motion: the new line is drawn in 240 ms, the old one fades in 120 ms,
+  the "≠" tile lands with `--spring-pop`. Off and reduced motion: at once.
+- Keyboard: ↑ ↓ between cards, Tab to the choice, ← → between the words,
+  Enter or Space presses. Focus stays on the word after pressing.
+- Phone: a tap on a card shows the choice, targets are 48 high. The
+  last line is 48 plus padding on every card, so a tap moves nothing.
+  "with it" is dropped only below a 358 wide list.
+- A note that cannot be changed shows both words disabled. A failed
+  write changes nothing and says so, with Try again.
+
+**Whose word.** Solid is the person's, dashed with Suggested (grey
+line in the Graph) is Delu's and waits. Confirm makes it the person's,
+so it then looks the same. Confirm, Not related and Open stay as they
+are; after Not related the card is an ordinary one with the choice.
+
+**The person's word stands.** Marking a pair withdraws an open
+suggestion for it, and `checks.rs::candidates` skips the pair from then
+on, as it skips related and decided pairs today. Taking the mark back
+does not make Delu ask about that pair again. A contradiction found
+while reading does not add a second record for a marked pair (§3).
+
+**The reminder.** One line at the foot of the list, above the status:
+
+| State | Line | Button |
+|---|---|---|
+| No AI, from 0.3.0 | Delu can spot these for you, with your own API key or a local model. | Set up |
+| No AI, builds without local models | Delu can spot these for you, with your own API key. | Set up |
+| AI connected, comparing off | Delu can spot these for you. Comparing notes is switched off. | Show switch |
+| Comparing on | none | |
+
+- It comes when a person has marked their second pair: the first may be
+  a try, the second shows they want this, and the saving is plain then.
+  Changing one's mind about the same pair does not count. Ignored, it
+  goes when the list closes and comes back once, at the tenth pair.
+- The cross puts it away for good, in every state. It stays away if AI
+  is later disconnected. It is never on a card and never covers one.
+- The button opens Settings › Delu AI, at the provider list or at the
+  "Point out notes that agree or disagree" row. Nothing is sent and
+  nothing is switched on by pressing it; consent is §6, unchanged.
+- "Comparing off" means the row or the More compare switch is off (§4.1);
+  the button leads to whichever is off.
+- Stored: `agree_hint` { pairs marked (stops at 10), put away }. It is a
+  count, no note names.
 
 ## 6. Consent: one sheet, two scopes (kept finding)
 
@@ -436,9 +498,13 @@ pictures checked against §4/§5 frames.
 5. **Shared filters.** One filter pref object for panel list and
    Graph; status lines name hidden types in both. Tests: persistence
    across views; strip text tests.
-6. **Extra (only if owner approves §5.1).** Manual Agrees/Disagrees
-   on cards and after `@`, writing the same frontmatter keys. Tests:
-   write/undo round-trip; plain link unchanged when dismissed.
+6. **Say it yourself (§5.1; design waiting for the owner's choice).**
+   Agrees/Disagrees on linked and similar cards, writing the same
+   frontmatter keys, and the reminder line. Tests: write, switch, clear
+   and undo round-trips; plain link unchanged when nothing is chosen; a
+   marked pair is never a candidate again; the reminder at the second
+   and tenth pair only, never after the cross, never with comparing on;
+   the button sends nothing.
 
 ### 10.2 Full move table: old setting, new place, saved value
 
@@ -546,9 +612,11 @@ Nothing animates at rest; hover 90 ms only.
 - **When default** stays After each paragraph; no setting changes by
   the move; nobody sends more than before (§4.1, §7).
 
-Still open, one question: approve the §5.1 extra (manual Agrees /
-Disagrees on cards and after `@`, no AI, same properties), slice 6,
-or drop it?
+Decided 16 Dec: manual Agrees / Disagrees only on the cards in the
+list, not after `@`, with a reminder that Delu can do it with an API
+key or a local model (§5.1, slice 6).
+
+Still open, one question: direction A (recommended) or B for §5.1?
 
 ## 13. Acceptance criteria
 
