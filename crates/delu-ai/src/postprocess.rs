@@ -17,6 +17,8 @@ use crate::text::{
 };
 
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
+/// The most raw text a local reply may hold while its thinking is cut out of it.
+const MAX_LOCAL_RAW_BYTES: usize = 4 * 1024 * 1024;
 const MAX_ITEMS: usize = 50;
 const MAX_QUOTE_CHARS: usize = 200;
 const MAX_SOURCES: usize = 3;
@@ -148,48 +150,79 @@ pub fn extract_json(raw: &str) -> Result<Value, ProcessError> {
     }
 }
 
-/// Cuts thinking spans a local model left inside its reply text, before
-/// any JSON is read out of it. Three shapes templates emit: a closed
-/// `<think>…</think>` span (braces inside it must not confuse the
-/// extraction), an unclosed `<think>` (everything after it is still
-/// thinking), and a lone `</think>` with no opening tag (the preamble
-/// before it is thinking). Only spans that start before the JSON does
-/// are cut: a `"<think>"` quoted inside a JSON string, and a reply that
-/// is pure JSON to begin with, are left untouched.
+/// Cuts thinking a local model left inside its reply text, before anything is read out
+/// of it. The shapes templates emit: a closed `<think>…</think>` span, an unclosed
+/// `<think>` (everything after it is still thinking), and a lone `</think>` (the template
+/// opened the span itself, so everything before the tag is thinking, drafts of an answer
+/// included). A reply that is JSON from end to end is left untouched, and so is a tag
+/// quoted inside a JSON string.
 #[must_use]
 pub fn strip_think_spans(raw: &str) -> String {
     let mut text = raw.to_owned();
-    if text.trim_start().starts_with(['{', '[']) {
+    if serde_json::from_str::<Value>(text.trim()).is_ok() {
         return text;
     }
     for _ in 0..16 {
-        let json_start = text.find(['{', '[']).unwrap_or(text.len());
-        match text.find("<think") {
-            Some(open) => {
-                if open > json_start {
-                    break;
-                }
-                let Some(gt) = text[open..].find('>') else {
-                    break;
-                };
-                let after_open = open + gt + 1;
-                if let Some(rel) = text[after_open..].find("</think>") {
-                    let end = after_open + rel + "</think>".len();
-                    text.drain(open..end);
-                } else {
-                    text.truncate(open);
-                    break;
-                }
+        let open = find_think_tag(&text, "<think");
+        let close = find_think_tag(&text, THINK_CLOSE);
+        match (open, close) {
+            (Some(o), Some(c)) if o < c => {
+                text.drain(o..c + THINK_CLOSE.len());
             }
-            None => match text.find("</think>") {
-                Some(close) if close <= json_start => {
-                    text.drain(..close + "</think>".len());
+            (_, Some(c)) => {
+                text.drain(..c + THINK_CLOSE.len());
+            }
+            (Some(o), None) => {
+                // A whole answer already stands before the tag: leave the tail alone.
+                if serde_json::from_str::<Value>(text.get(..o).unwrap_or_default().trim()).is_err()
+                {
+                    text.truncate(o);
                 }
-                _ => break,
-            },
+                break;
+            }
+            (None, None) => break,
         }
     }
     text
+}
+
+const THINK_CLOSE: &str = "</think>";
+
+/// Where `tag` first stands outside a JSON string. Quotes count only inside braces or
+/// brackets, so an apostrophe or a quotation in prose hides nothing. A closing tag with
+/// the start of JSON right after it counts even when a half-written draft left a string
+/// open.
+fn find_think_tag(text: &str, tag: &str) -> Option<usize> {
+    let (mut depth, mut in_string, mut escaped) = (0usize, false, false);
+    for (i, b) in text.bytes().enumerate() {
+        if b == b'<' && text.get(i..).is_some_and(|rest| rest.starts_with(tag)) {
+            let answer_follows = tag == THINK_CLOSE
+                && text.get(i + tag.len()..).is_some_and(|after| {
+                    let after = after.trim_start();
+                    after.starts_with(['{', '[']) || after.starts_with("```")
+                });
+            if !in_string || answer_follows {
+                return Some(i);
+            }
+        }
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+        } else {
+            match b {
+                b'"' if depth > 0 => in_string = true,
+                b'{' | b'[' => depth += 1,
+                b'}' | b']' => depth = depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// [`extract_json`] for a local model's reply: thinking spans left in
@@ -929,21 +962,22 @@ pub fn try_process_response_counted(
     feedback: &Feedback,
     now_ms: u64,
 ) -> (Result<Vec<ValidatedAnnotation>, ProcessError>, DropCounts) {
+    // A local model's thinking is cut before reading (F5), and before the size check: a
+    // long think in front of a small answer must not drop the answer. The raw reply has
+    // its own bound for memory. Cloud replies read exactly as they did.
+    let stripped;
+    let response_json = if plan.local_limit && response_json.len() <= MAX_LOCAL_RAW_BYTES {
+        stripped = strip_think_spans(response_json);
+        &stripped
+    } else {
+        response_json
+    };
     if response_json.len() > MAX_RESPONSE_BYTES {
         return (
             Err(ProcessError::TooLarge(response_json.len())),
             vec![(DropReason::Unreadable.as_str(), 1)],
         );
     }
-    // A local model's thinking text is cut before reading (F5); cloud
-    // replies read exactly as they did.
-    let stripped;
-    let response_json = if plan.local_limit {
-        stripped = strip_think_spans(response_json);
-        &stripped
-    } else {
-        response_json
-    };
     // A reply cut off at the output limit loses the whole answer to the
     // JSON extractor; the items that arrived whole before the cut are
     // salvaged instead, and only an answer with none whole is unreadable.
@@ -1831,6 +1865,48 @@ mod tests {
 
         let multi = "<think>one {x}</think>mid<think>two</think>{\"a\":1}";
         assert_eq!(strip_think_spans(multi), "mid{\"a\":1}");
+
+        // A brace in the prose before the tag does not protect the thought.
+        let braced = "Use {braces}. <think>draft {\"a\":0}</think>{\"a\":1}";
+        assert_eq!(strip_think_spans(braced), "Use {braces}. {\"a\":1}");
+        // A draft before a lone closing tag is thinking too, open string or not.
+        let drafted = "trying {\"a\":0} then </think>{\"a\":1}";
+        assert_eq!(strip_think_spans(drafted), "{\"a\":1}");
+        let open_string = "{\"quote\":\"never closed </think>{\"a\":1}";
+        assert_eq!(strip_think_spans(open_string), "{\"a\":1}");
+        let starts_with_draft = "{\"a\":0}\n</think>\n{\"a\":1}";
+        assert_eq!(strip_think_spans(starts_with_draft).trim(), "{\"a\":1}");
+    }
+
+    /// A local model's thinking is cut before the reply's size is judged, and a draft
+    /// card inside the thought never comes out; a cloud reply reads as it always did.
+    #[test]
+    fn a_local_reply_is_judged_without_its_thinking() {
+        let note = [
+            BlockText::new("b1", TEXT),
+            BlockText::new("b2", "Second block here."),
+        ];
+        let card = |quote: &str| {
+            format!(
+                r#"{{"annotations":[{{"block_id":"b1","quote":"{quote}","kind":"assumption","severity":"major","confidence":"high","title":"A title","body":"A body.","question_for_author":"","sources":[]}}]}}"#
+            )
+        };
+        let think = "x ".repeat(MAX_RESPONSE_BYTES);
+        let reply = format!(
+            "<think>{think}{}</think>{}",
+            card("It will obviously work"),
+            card("Everyone always agrees")
+        );
+        let mut p = plan();
+        p.local_limit = true;
+        let read = |p: &RunPlan| {
+            try_process_response_counted(p, &reply, &note, &[], &Feedback::default(), 0).0
+        };
+        let kept = read(&p).expect("read");
+        assert_eq!(kept.len(), 1, "{kept:?}");
+        assert_eq!(kept[0].quote, "Everyone always agrees");
+        p.local_limit = false;
+        assert!(matches!(read(&p), Err(ProcessError::TooLarge(_))));
     }
 
     /// Legitimate local text survives the rubbish cut intact (braces in

@@ -2617,6 +2617,9 @@ impl Workspace {
                 // (`StreamEvent::Model`) relabels what follows with the model running.
                 let mut card_run = run.clone();
                 let handle = async {
+                    // A local model may think inside its reply, and nothing says so until a
+                    // closing tag does: none of its cards are read before the whole reply.
+                    let local = card_run.request().model.provider.is_local();
                     let mut cards = CardStream::new();
                     let (mut thought, mut wrote) = (false, false);
                     let mut spent = Duration::ZERO;
@@ -2646,7 +2649,7 @@ impl Workspace {
                                         w.reader_phase(&phase_key, false, true, cx)
                                     });
                                 }
-                                for card in cards.push(&t) {
+                                for card in cards.push(if local { "" } else { &t }) {
                                     let _ = this.update(cx, |w, cx| {
                                         w.reader_card(&card_key, &card_run, &card, cx)
                                     });
