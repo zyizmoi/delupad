@@ -2785,7 +2785,7 @@ fn flow_keys_never_change_the_note_behind(cx: &mut TestAppContext) {
 /// A delay past the request's timeout answers as a timeout at once, the way
 /// the real transport gives up.
 #[derive(Clone)]
-struct FakeLocal {
+pub(crate) struct FakeLocal {
     state: std::sync::Arc<std::sync::Mutex<FakeLocalState>>,
 }
 
@@ -2824,7 +2824,7 @@ impl Future for GatedReply {
 }
 
 impl FakeLocal {
-    fn new(up: bool, gated: bool, delay_ms: u64) -> Self {
+    pub(crate) fn new(up: bool, gated: bool, delay_ms: u64) -> Self {
         Self {
             state: std::sync::Arc::new(std::sync::Mutex::new(FakeLocalState {
                 up,
@@ -2842,17 +2842,17 @@ impl FakeLocal {
         self.state.lock().expect("fake lock").up = up;
     }
 
-    fn with_models(self, models: usize) -> Self {
+    pub(crate) fn with_models(self, models: usize) -> Self {
         self.state.lock().expect("fake lock").models = models;
         self
     }
 
-    fn close_gate(&self) {
+    pub(crate) fn close_gate(&self) {
         self.state.lock().expect("fake lock").gate_open = false;
     }
 
     /// The slow answer lands: wake the waiting probe send.
-    fn open_gate(&self) {
+    pub(crate) fn open_gate(&self) {
         let waker = {
             let mut st = self.state.lock().expect("fake lock");
             st.gate_open = true;
@@ -2863,7 +2863,7 @@ impl FakeLocal {
         }
     }
 
-    fn hits(&self) -> usize {
+    pub(crate) fn hits(&self) -> usize {
         self.state.lock().expect("fake lock").hits
     }
 }
@@ -2920,7 +2920,7 @@ impl delu_ports::HttpClient for FakeLocal {
     }
 }
 
-fn set_fake_local(cx: &mut VisualTestContext, fake: &FakeLocal) {
+pub(crate) fn set_fake_local(cx: &mut VisualTestContext, fake: &FakeLocal) {
     let http: crate::delu_egress::HttpArc = std::sync::Arc::new(fake.clone());
     cx.update(|_, app| {
         crate::delu_settings::set_local_http_for_test(app, Some(http));

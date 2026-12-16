@@ -242,6 +242,42 @@ fn validate_sources(item: &Value, ctx: &Ctx<'_>) -> Vec<Source> {
     out
 }
 
+/// Says where an unplaceable quote was found, without its text: the block
+/// id the model gave, where the quote stands in the note (title, a heading,
+/// another block, or nowhere), and the quote's length. Local runs only:
+/// what a small model reaches for is what the local prompt must not offer.
+fn log_unplaced(ctx: &Ctx<'_>, given_id: &str, quote: &str) {
+    if !ctx.plan.local_limit {
+        return;
+    }
+    let home = ctx
+        .note_blocks
+        .iter()
+        .enumerate()
+        .find_map(|(i, b)| {
+            let hit = find_quote(&b.text, quote).is_some()
+                || crate::text::find_quote_insensitive(&b.text, quote).is_some()
+                || crate::text::find_quote_fuzzy(&b.text, quote).is_some();
+            hit.then_some(if i == 0 {
+                "title"
+            } else if b.heading {
+                "heading"
+            } else {
+                "other_block"
+            })
+        })
+        .unwrap_or("nowhere");
+    let given: String = given_id
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        .take(64)
+        .collect();
+    log::warn!(
+        "delu-drops unplaced: block_id_given={given} quote_found={home} quote_len={}",
+        quote.chars().count()
+    );
+}
+
 /// Where a quote sits among the reviewed blocks: the named block's match if
 /// it has one, else the unique match anywhere in the reviewed text (the
 /// model named the wrong paragraph, or spelled the id differently).
@@ -273,6 +309,7 @@ fn locate_in_reviewed<'a>(
             named.and_then(|pb| ctx.note_blocks.iter().find(|b| b.block_id == pb.block_id))
         && crate::text::quote_occurrences(&nb.text, quote) > 1
     {
+        log_unplaced(ctx, id, quote);
         return Err(DropReason::ShortRepeat);
     }
     // Local models only: case-blind, then the nearest passage inside the
@@ -309,6 +346,7 @@ fn locate_in_reviewed<'a>(
                 return Ok(only);
             }
         }
+        log_unplaced(ctx, id, quote);
         return Err(if named.is_none() {
             DropReason::ParagraphNotFound
         } else {
@@ -316,6 +354,7 @@ fn locate_in_reviewed<'a>(
         });
     };
     if hits.next().is_some() {
+        log_unplaced(ctx, id, quote);
         return Err(DropReason::ParagraphNotFound);
     }
     Ok(first)

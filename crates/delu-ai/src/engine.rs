@@ -447,6 +447,7 @@ impl ReaderEngine {
                 (!known(&id, h)).then(|| BlockText {
                     block_id: id,
                     text: st.text.clone(),
+                    heading: false,
                 })
             })
             .collect()
@@ -1121,6 +1122,7 @@ impl ReaderEngine {
                 self.blocks.get(id).map(|st| BlockText {
                     block_id: id.clone(),
                     text: st.text.clone(),
+                    heading: false,
                 })
             })
             .collect();
