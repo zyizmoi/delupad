@@ -2,17 +2,22 @@
 // "Will it keep up?" — four soft thoughts and one heavy page (owner, 16 Dec 2026).
 //
 // The picture is drawn at its final geometry, once per composition: four cloud silhouettes
-// with their own trail bubbles and text, and the sheet at rest with its dog ear and four
-// real Newsreader lines. Under motion the sheet and the printed lines are hidden by CSS and
-// the timeline in motion.ts brings them in; the flying words, the clip split at the page's
-// top edge and the measured routes are built there, after document.fonts is ready. With no
-// script, or with reduced motion, the finished page alone is shown (aria-hidden throughout).
+// (points the script can wobble, trail circles placed outside the outline, the lobes the
+// cloud breaks into) and the sheet at rest with its dog ear and four real Newsreader lines.
+// Under motion the sheet and the printed lines are hidden by CSS and speed.ts brings them in;
+// the flying words are built there, from the cloud text, after document.fonts is ready. With
+// no script, or with reduced motion, the finished page alone is shown (aria-hidden throughout).
 //
 // Geometry: the sheet grows upward one line per caught thought, from lowTop to finalTop in
 // four equal steps, so every line lands on the same writing line at the bottom of the page
-// and is then carried up by the page. The words fly in over the blank right-hand side of the
-// sheet (the corridor), never across a line that has already landed; the clip path swaps
-// them from night ink to paper ink exactly at the page's top edge.
+// and is then carried up by the page. The words dive down the blank column along the sheet's
+// right-hand edge (right of the longest line and of every thought's own words) and turn onto
+// the writing line across that edge; the clip paths swap them between night ink (above the
+// page's top edge, or beside it) and paper ink (on the paper) exactly at its edges.
+//
+// The dog ear is the mirror image of the cut-off corner along the crease: its long side is
+// the cut, both ends sit on the paper's edge, its point is inside the page; the same shape
+// as the Delupad mark's turned corner (design/logo): fold 64 of 200, corner radius 28 %.
 const THOUGHTS: { page: string; lines: [string, string] }[] = [
   { page: "homes on old car parks", lines: ["homes on old", "car parks"] },
   { page: "close to a bus stop", lines: ["close to a", "bus stop"] },
@@ -25,87 +30,76 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 
 interface CloudSpec {
   cx: number; cy: number; w: number; h: number; fs: number; seed: number; n: number;
-  factor?: number; push: number; rot: number;
-  /** Desired bottom of the silhouette (stroke excluded). */
+  /** Desired bottom of the silhouette at the start (stroke excluded). */
   bottom: number;
-  /** Trail bubbles, relative to the silhouette's centre: [dx, dy, r]. */
-  trail: [number, number, number][];
+  /** How far the page's arrival and the chain throw it up, and the end of its life (s). */
+  throwH: number;
+  /** Trail: direction (degrees, 0 = right, 90 = down) and the circle radii. */
+  ta: number; tr: number[];
 }
 interface Layout {
   id: string; vbW: number; vbH: number; pageFs: number; step: number; homeOff: number;
-  finalTop: number; lowTop: number; hiddenTop: number; homeX: number;
+  finalTop: number; lowTop: number; hiddenTop: number; homeX: number; ymin: number;
   sheetX: number; sheetRight: number; sheetBottom: number; fold: number; padR: number;
   clouds: CloudSpec[];
 }
 
-interface CloudGeo {
-  d: string; left: number; right: number; top: number; bottom: number; cx: number; cy: number;
-  lobes: { cx: number; cy: number; r: number }[];
-}
-
 // A cloud is one continuous outline: points round an ellipse, each pair joined by a circular
-// arc that bulges outward. The fill and the stroke are the same path, so there is never a
-// seam or a second edge inside the silhouette. The path is sampled to find its true bounds,
-// then shifted so its bottom meets the requested line exactly (the sheet touches, never
-// overlaps). The lobes are the same points, inset, used only when the cloud bursts.
-function cloudGeo(spec: CloudSpec): CloudGeo {
+// arc that bulges outward (radius 0.58 of the chord). The script rebuilds this same path from
+// the points every frame to make it wobble. The path is sampled to find its true bounds, then
+// shifted so its bottom meets the requested line exactly.
+function cloudGeo(spec: CloudSpec) {
   const { cx, cy, w, h, n, seed } = spec;
-  const factor = spec.factor ?? 0.58;
-  const pts: [number, number][] = [];
+  const factor = 0.58;
+  const raw: [number, number][] = [];
   for (let k = 0; k < n; k++) {
     const a = ((k + (rnd(seed + k) - 0.5) * 0.46) / n) * Math.PI * 2 - Math.PI / 2;
     const r = 0.86 + rnd(seed + 100 + k) * 0.16;
-    pts.push([cx + Math.cos(a) * w * 0.5 * r, cy + Math.sin(a) * h * 0.5 * r]);
+    raw.push([cx + Math.cos(a) * w * 0.5 * r, cy + Math.sin(a) * h * 0.5 * r]);
   }
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-  const note = (x: number, y: number) => {
-    if (x < minX) minX = x; if (x > maxX) maxX = x;
-    if (y < minY) minY = y; if (y > maxY) maxY = y;
-  };
-  pts.forEach(([x, y]) => note(x, y));
-  type Arc = { p: [number, number]; q: [number, number]; r: number; c: [number, number]; a0: number; da: number };
-  const arcs: Arc[] = [];
-  for (let i = 0; i < n; i++) {
-    const p = pts[i]!;
-    const q = pts[(i + 1) % n]!;
-    const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
-    if (!d) continue;
-    const mx = (p[0] + q[0]) / 2;
-    const my = (p[1] + q[1]) / 2;
-    let nx = -(q[1] - p[1]) / d;
-    let ny = (q[0] - p[0]) / d;
-    if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }
-    const r = Math.max(factor, 0.5) * d;
-    const inset = Math.sqrt(Math.max(r * r - (d / 2) * (d / 2), 0));
-    const c: [number, number] = [mx - nx * inset, my - ny * inset];
-    const a0 = Math.atan2(p[1] - c[1], p[0] - c[0]);
-    let da = Math.atan2(q[1] - c[1], q[0] - c[0]) - a0;
-    while (da <= -Math.PI) da += Math.PI * 2;
-    while (da > Math.PI) da -= Math.PI * 2;
-    arcs.push({ p, q, r, c, a0, da });
-    for (let s = 1; s < 12; s++) {
-      const a = a0 + (da * s) / 12;
-      note(c[0] + Math.cos(a) * r, c[1] + Math.sin(a) * r);
+  const sampled = (pts: [number, number][]) => {
+    const out: [number, number][] = [...pts];
+    for (let i = 0; i < n; i++) {
+      const p = pts[i]!; const q = pts[(i + 1) % n]!;
+      const d = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const mx = (p[0] + q[0]) / 2; const my = (p[1] + q[1]) / 2;
+      let nx = -(q[1] - p[1]) / d; let ny = (q[0] - p[0]) / d;
+      if (nx * (mx - cx) + ny * (my - cy) < 0) { nx = -nx; ny = -ny; }
+      const r = factor * d;
+      const inset = Math.sqrt(Math.max(r * r - (d / 2) * (d / 2), 0));
+      const c: [number, number] = [mx - nx * inset, my - ny * inset];
+      const a0 = Math.atan2(p[1] - c[1], p[0] - c[0]);
+      let da = Math.atan2(q[1] - c[1], q[0] - c[0]) - a0;
+      while (da <= -Math.PI) da += Math.PI * 2;
+      while (da > Math.PI) da -= Math.PI * 2;
+      for (let s = 1; s < 16; s++) out.push([c[0] + Math.cos(a0 + (da * s) / 16) * r, c[1] + Math.sin(a0 + (da * s) / 16) * r]);
     }
-  }
-  const dy = spec.bottom - maxY;
-  const shift = ([x, y]: [number, number]): [number, number] => [x, y + dy];
-  const sp = pts.map(shift);
-  let d = `M${r1(sp[0]![0])} ${r1(sp[0]![1])}`;
+    return out;
+  };
+  const maxY0 = Math.max(...sampled(raw).map((p) => p[1]));
+  const dy = spec.bottom - maxY0;
+  const pts = raw.map(([x, y]): [number, number] => [x, y + dy]);
+  const all = sampled(pts);
+  const left = Math.min(...all.map((p) => p[0])); const right = Math.max(...all.map((p) => p[0]));
+  const top = Math.min(...all.map((p) => p[1])); const bottom = Math.max(...all.map((p) => p[1]));
+  const bcx = (left + right) / 2; const bcy = (top + bottom) / 2;
+  let d = `M${r1(pts[0]![0])} ${r1(pts[0]![1])}`;
+  const shards: { cx: number; cy: number; r: number }[] = [];
   for (let i = 0; i < n; i++) {
-    const q = sp[(i + 1) % n]!;
-    const arc = arcs[i]!;
-    d += `A${r1(arc.r)} ${r1(arc.r)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
+    const p = pts[i]!; const q = pts[(i + 1) % n]!;
+    const dist = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const r = factor * dist;
+    d += `A${r1(r)} ${r1(r)} 0 0 1 ${r1(q[0])} ${r1(q[1])}`;
+    // The lobe: the full circle this arc belongs to. Its radius is uneven from lobe to lobe, and
+    // the cloud, when its thought has left, breaks into exactly these.
+    const mx = (p[0] + q[0]) / 2; const my = (p[1] + q[1]) / 2;
+    let nx = -(q[1] - p[1]) / dist; let ny = (q[0] - p[0]) / dist;
+    if (nx * (mx - bcx) + ny * (my - bcy) < 0) { nx = -nx; ny = -ny; }
+    const inset = Math.sqrt(Math.max(r * r - (dist / 2) * (dist / 2), 0));
+    shards.push({ cx: r1(mx - nx * inset), cy: r1(my - ny * inset), r: r1(r) });
   }
   d += "Z";
-  const bcx = (minX + maxX) / 2;
-  const bcy = (minY + maxY) / 2 + dy;
-  const lobes = sp.map(([x, y]) => ({
-    cx: r1(bcx + (x - bcx) * 0.72),
-    cy: r1(bcy + (y - bcy) * 0.72),
-    r: r1(Math.min(maxX - minX, maxY - minY) * 0.12),
-  }));
-  return { d, left: minX, right: maxX, top: minY + dy, bottom: maxY + dy, cx: bcx, cy: bcy, lobes };
+  return { d, pts, left, right, top, bottom, cx: bcx, cy: bcy, shards, all };
 }
 
 function cloudMarkup(spec: CloudSpec, ti: number): string {
@@ -115,43 +109,50 @@ function cloudMarkup(spec: CloudSpec, ti: number): string {
   const base0 = geo.cy - lh / 2 + fs * 0.35;
   const base1 = geo.cy + lh / 2 + fs * 0.35;
   const lines = THOUGHTS[ti]!.lines;
-  const text = `<g class="cloud-text">`
-    + lines.map((line, li) => `<text class="cloud-line" x="${r1(geo.cx)}" y="${r1(li === 0 ? base0 : base1)}" style="font-size:${fs}px">${line}</text>`).join("")
-    + `</g>`;
-  const trail = spec.trail.map(([dx, dy, r]) =>
-    `<circle class="trail-bubble" cx="${r1(geo.cx + dx)}" cy="${r1(geo.cy + dy)}" r="${r}" />`).join("");
-  const lobes = geo.lobes.map((p) =>
-    `<circle class="lobe" cx="${p.cx}" cy="${p.cy}" r="${p.r}" data-ox="${r1((p.cx - geo.cx) * 0.9)}" data-oy="${r1((p.cy - geo.cy) * 0.9)}" />`).join("");
-  return `<g class="thought-cloud" data-thought="${ti}" data-push="${spec.push}" data-rot="${spec.rot}" data-fs="${fs}" data-cx="${r1(geo.cx)}" data-cy="${r1(geo.cy)}" data-bottom="${r1(geo.bottom)}">`
-    + `<g class="cloud-pos"><g class="cloud-hit"><g class="cloud-body">`
-    + `<path class="cloud-shape" d="${geo.d}" />`
-    + `<g class="trail">${trail}</g>`
-    + text
-    + `<g class="lobes">${lobes}</g>`
-    + `</g></g></g></g>`;
+  // Template text only: the script measures each word here and flies a copy of it.
+  const text = lines.map((line, li) => `<text class="cloud-line" x="${r1(geo.cx)}" y="${r1(li === 0 ? base0 : base1)}" style="font-size:${fs}px">${line}</text>`).join("");
+  // Trail circles: a chain of small thoughts that leaves the outline along one direction,
+  // every circle clear of it (an eight unit gap from the farthest outline point that way).
+  const ang = (spec.ta * Math.PI) / 180;
+  const ux = Math.cos(ang); const uy = Math.sin(ang);
+  const support = Math.max(...geo.all.map(([x, y]) => (x - geo.cx) * ux + (y - geo.cy) * uy));
+  let reach = support + 9;
+  const trail = spec.tr.map((r, i) => {
+    reach += r + (i ? 5 : 0);
+    const c = `<circle class="trail-bubble" cx="${r1(geo.cx + ux * reach)}" cy="${r1(geo.cy + uy * reach)}" r="${r}" />`;
+    reach += r;
+    return c;
+  }).join("");
+  const shards = geo.shards.map((s) => `<circle class="shard" cx="${s.cx}" cy="${s.cy}" r="${s.r}" />`).join("");
+  const pts = geo.pts.map(([x, y]) => `${r1(x)},${r1(y)}`).join(" ");
+  return `<g class="thought-cloud" data-thought="${ti}" data-fs="${fs}" data-cx="${r1(geo.cx)}" data-cy="${r1(geo.cy)}" data-hw="${r1((geo.right - geo.left) / 2)}" data-hh="${r1((geo.bottom - geo.top) / 2)}" data-top="${r1(geo.top)}" data-bottom="${r1(geo.bottom)}" data-throw="${spec.throwH}" data-pts="${pts}">`
+    + `<g class="cloud-pos"><path class="cloud-shape" d="${geo.d}" />`
+    + `<g class="trail">${trail}</g><g class="shards">${shards}</g>${text}</g></g>`;
 }
 
 function svgInner(L: Layout): string {
   const { sheetX: sx, sheetRight: sr, sheetBottom: sb, fold, padR, finalTop: st } = L;
   const sheet = `M${sx + padR} ${st}H${sr - fold}L${sr} ${st + fold}V${sb}H${sx + padR}A${padR} ${padR} 0 0 1 ${sx} ${sb - padR}V${st + padR}A${padR} ${padR} 0 0 1 ${sx + padR} ${st}Z`;
-  const ear = `M${sr - fold} ${st}L${sr} ${st + fold}H${r1(sr - fold * 0.72)}A${r1(fold * 0.28)} ${r1(fold * 0.28)} 0 0 1 ${sr - fold} ${r1(st + fold * 0.72)}Z`;
+  // The ear: the cut corner mirrored along the crease (the cut). A (on the top edge) and B (on
+  // the right edge) are the ends of the cut; the point, mirrored, is inside the page and
+  // softened like the mark's corner. The script flaps it with a matrix about the crease, so
+  // A and B never move.
+  const rr = r1(fold * 0.28);
+  const ear = `M${sr - fold} ${st}L${sr} ${st + fold}H${r1(sr - fold + rr)}A${rr} ${rr} 0 0 1 ${sr - fold} ${r1(st + fold - rr)}Z`;
   // The lines are drawn where they rest, so no script and reduced motion show the finished
-  // page. Under motion they start at the one writing line (land, below) and ride the page up
-  // one step per caught thought, which is a transform of exactly (4 - i) steps.
+  // page. Under motion they start at the one writing line and ride the page up.
   const baselines = THOUGHTS.map((_, i) => r1(st + L.homeOff + i * L.step));
   const homeLines = THOUGHTS.map((t, i) =>
     `<text class="home-line" x="${L.homeX}" y="${baselines[i]}" style="font-size:${L.pageFs}px">${t.page}</text>`).join("");
   // The caret's no-script x comes from the last line's measured width in em (10.1007 em at
-  // 48 px Newsreader): only a fallback, motion.ts places it exactly after fonts load.
+  // 48 px Newsreader): only a fallback, speed.ts places it exactly after fonts load.
   const caretX = r1(L.homeX + 10.1007 * L.pageFs + 16);
   const caretY = baselines[3]!;
   const clouds = L.clouds.map((spec, ti) => cloudMarkup(spec, ti)).join("");
   const clipLight = `speed-light-${L.id}`;
   const clipDark = `speed-dark-${L.id}`;
-  // Both clips cross the page's top edge: light words live above it, dark words inside the
-  // paper (also bounded by the sheet's straight sides, so nothing dark shows on the night).
   return `<defs>`
-    + `<clipPath id="${clipLight}" clipPathUnits="userSpaceOnUse"><rect class="clip-light" x="-500" y="${r1(st - 4400)}" width="1800" height="4400" /></clipPath>`
+    + `<clipPath id="${clipLight}" clipPathUnits="userSpaceOnUse"><rect class="clip-light" x="-500" y="${r1(st - 4400)}" width="1800" height="4400" /><rect x="${L.sheetRight}" y="-4400" width="900" height="9000" /></clipPath>`
     + `<clipPath id="${clipDark}" clipPathUnits="userSpaceOnUse"><rect class="clip-dark" x="${L.sheetX}" y="${st}" width="${L.sheetRight - L.sheetX}" height="4400" /></clipPath>`
     + `</defs>`
     + clouds
@@ -162,43 +163,39 @@ function svgInner(L: Layout): string {
     + `<g class="fly-dark" clip-path="url(#${clipDark})"></g>`;
 }
 
+// Wide: the section is about 825 units tall around this 600 x 520 drawing (it reaches 185
+// units above and 120 below), so the four thoughts start spread from near the top edge to
+// near the bottom edge, and the page's low start (lowTop) is where the lowest one ends up.
 const wide: Layout = {
-  id: "wide", vbW: 600, vbH: 520, pageFs: 44, step: 96.8, homeOff: 104,
-  finalTop: 80, lowTop: 80 + 4 * 96.8, hiddenTop: 760, homeX: 42,
+  id: "wide", vbW: 600, vbH: 520, pageFs: 44, step: 96.8, homeOff: 104, ymin: -170,
+  finalTop: 80, lowTop: 80 + 4 * 96.8, hiddenTop: 790, homeX: 42,
   sheetX: -20, sheetRight: 600, sheetBottom: 900, fold: 52, padR: 18,
   clouds: [
-    { cx: 455, cy: 400, w: 340, h: 150, fs: 38, seed: 11, n: 7, push: 95, rot: -4, bottom: 80 + 4 * 96.8 - 4,
-      trail: [[-192, 10, 14], [-218, 28, 9], [-236, 43, 6]] },
-    { cx: 140, cy: 280, w: 310, h: 145, fs: 38, seed: 23, n: 9, push: 88, rot: 6, bottom: 355,
-      trail: [[-166, 18, 13], [-191, 36, 8]] },
-    { cx: 450, cy: 155, w: 330, h: 140, fs: 37, seed: 37, n: 10, push: 82, rot: -7, bottom: 235,
-      trail: [[-150, -65, 10], [-172, -80, 6]] },
-    { cx: 130, cy: 35, w: 300, h: 135, fs: 38, seed: 53, n: 8, push: 76, rot: 4, bottom: 105,
-      trail: [[-154, 16, 12], [-178, 34, 8]] },
+    { cx: 440, cy: 500, w: 322, h: 160, fs: 38, seed: 11, n: 7, bottom: 598, throwH: 157, ta: 142, tr: [13, 8, 5] },
+    { cx: 130, cy: 330, w: 292, h: 156, fs: 38, seed: 23, n: 9, bottom: 420, throwH: 45, ta: 128, tr: [12, 8] },
+    { cx: 436, cy: 150, w: 322, h: 152, fs: 37, seed: 37, n: 10, bottom: 235, throwH: 28, ta: 140, tr: [11, 7] },
+    { cx: 122, cy: -50, w: 284, h: 148, fs: 38, seed: 53, n: 8, bottom: 30, throwH: 14, ta: 125, tr: [12, 8] },
   ],
 };
+// Phone: the drawing sits below the text, so nothing may rise above y = 0 (ymin).
 const phone: Layout = {
-  id: "phone", vbW: 520, vbH: 640, pageFs: 34, step: 108.8, homeOff: 92,
-  finalTop: 52.8, lowTop: 52.8 + 4 * 108.8, hiddenTop: 800, homeX: 36,
+  id: "phone", vbW: 520, vbH: 640, pageFs: 34, step: 108.8, homeOff: 92, ymin: 4,
+  finalTop: 52.8, lowTop: 52.8 + 4 * 108.8, hiddenTop: 820, homeX: 36,
   sheetX: 0, sheetRight: 520, sheetBottom: 1000, fold: 46, padR: 16,
   clouds: [
-    { cx: 355, cy: 435, w: 270, h: 125, fs: 34, seed: 5, n: 7, push: 70, rot: -4, bottom: 52.8 + 4 * 108.8 - 4,
-      trail: [[-152, 8, 12], [-175, 24, 8]] },
-    { cx: 125, cy: 310, w: 250, h: 120, fs: 34, seed: 13, n: 9, push: 66, rot: 6, bottom: 300,
-      trail: [[-106, 15, 10], [-124, 30, 6]] },
-    { cx: 370, cy: 185, w: 255, h: 115, fs: 33, seed: 29, n: 10, push: 62, rot: -7, bottom: 185,
-      trail: [[-116, -45, 9], [-136, -60, 5]] },
-    { cx: 115, cy: 60, w: 230, h: 110, fs: 33, seed: 43, n: 8, push: 58, rot: 4, bottom: 60,
-      trail: [[-88, 15, 9], [-104, 29, 5]] },
+    { cx: 366, cy: 540, w: 250, h: 124, fs: 33, seed: 5, n: 7, bottom: 602, throwH: 116, ta: 128, tr: [11, 7] },
+    { cx: 118, cy: 384, w: 236, h: 122, fs: 33, seed: 13, n: 9, bottom: 444, throwH: 30, ta: 52, tr: [10, 6] },
+    { cx: 370, cy: 222, w: 246, h: 118, fs: 32, seed: 29, n: 10, bottom: 282, throwH: 16, ta: 128, tr: [9, 6] },
+    { cx: 112, cy: 78, w: 222, h: 112, fs: 32, seed: 43, n: 8, bottom: 138, throwH: 6, ta: 52, tr: [9, 6] },
   ],
 };
 ---
 
 <div class="speed-slot" data-speed-slot aria-hidden="true">
   <svg class="cloud-svg cloud-svg--wide" viewBox="0 0 600 520" preserveAspectRatio="xMidYMid meet" focusable="false"
-    data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-land={wide.lowTop + wide.homeOff} data-hidden={wide.hiddenTop} data-step={wide.step} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-vbw={wide.vbW}
+    data-page-top={wide.finalTop} data-page-low={wide.lowTop} data-land={wide.lowTop + wide.homeOff} data-hidden={wide.hiddenTop} data-step={wide.step} data-home-x={wide.homeX} data-page-fs={wide.pageFs} data-sheet-right={wide.sheetRight} data-fold={wide.fold} data-ymin={wide.ymin} data-vbw={wide.vbW}
     set:html={svgInner(wide)}></svg>
   <svg class="cloud-svg cloud-svg--phone" viewBox="0 0 520 640" preserveAspectRatio="xMidYMid meet" focusable="false"
-    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-land={phone.lowTop + phone.homeOff} data-hidden={phone.hiddenTop} data-step={phone.step} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-vbw={phone.vbW}
+    data-page-top={phone.finalTop} data-page-low={phone.lowTop} data-land={phone.lowTop + phone.homeOff} data-hidden={phone.hiddenTop} data-step={phone.step} data-home-x={phone.homeX} data-page-fs={phone.pageFs} data-sheet-right={phone.sheetRight} data-fold={phone.fold} data-ymin={phone.ymin} data-vbw={phone.vbW}
     set:html={svgInner(phone)}></svg>
 </div>
