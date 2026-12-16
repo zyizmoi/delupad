@@ -1195,12 +1195,21 @@ impl SharedStore {
         }
     }
     /// Reserves `did` for the note at `rel` in `top` (minted in memory by
-    /// the bridge, not yet in the file): a move records it.
+    /// the bridge, not yet in the file): a move records it. The path is
+    /// resolved through the index to the entry, and keyed by that entry,
+    /// so renames in the top need no rekeying.
     pub fn reserve_note_id(&self, top: &str, rel: &str, did: &str) {
         self.follow();
         let mut sh = self.0.borrow_mut();
         if let Some(s) = sh.tops.store(top) {
-            s.reserve_note_id(rel, did);
+            let entry = s
+                .list()
+                .into_iter()
+                .find(|e| e.meta.rel == rel && e.meta.folder.is_none())
+                .map(|e| e.id);
+            if let Some(entry) = entry {
+                s.reserve_note_id(&entry, did);
+            }
         }
     }
 
@@ -1217,13 +1226,15 @@ impl SharedStore {
 
     /// Unions every open top's leftover logs into where their notes live
     /// now (move-record chains), clearing a source log only after its
-    /// events are verified in the target.
+    /// events are verified in the target. In slices: at most a few ids
+    /// per top per call, so a backlog of hundreds of moves never stalls
+    /// the window, typing or the panel — later repair passes continue.
     pub fn settle_move_records(&self) {
         self.follow();
         let mut sh = self.0.borrow_mut();
         for r in sh.tops.folders.iter_mut() {
             if let Some(s) = r.store.as_mut() {
-                s.settle_move_records();
+                s.settle_move_records_limited(8);
             }
         }
     }

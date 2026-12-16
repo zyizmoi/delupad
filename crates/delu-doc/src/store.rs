@@ -525,13 +525,14 @@ pub struct Store {
     /// `not_utf8` sorted by path, [`Self::not_utf8`]'s slice; built again only when it changed.
     not_utf8_list: Vec<crate::not_utf8::NotUtf8File>,
     /// Note ids reserved in memory (by an open check or comment) for notes
-    /// whose files carry no `delu-id:` yet, by path in this top: a move
-    /// records the reservation so settle can follow the note by id.
+    /// whose files carry no `delu-id:` yet, by ENTRY id (the document's id
+    /// in the index): a rename in this top keeps the reservation, and a
+    /// move records it so settle can follow the note by id.
     pub(crate) reserved_ids: HashMap<String, String>,
-    /// Per note id, the (end top, length) of the old log last settled from
-    /// this top (derived data, may be lost): an unchanged source log whose
-    /// note still ends in the same top costs no read of the target.
-    pub(crate) settled_lens: HashMap<String, (PathBuf, u64)>,
+    /// Per note id, the (end top, source length, source mtime) last settled
+    /// from this top (derived data, may be lost): an unchanged source log
+    /// whose note still ends in the same top costs no read of the target.
+    pub(crate) settled_lens: HashMap<String, (PathBuf, u64, u64)>,
     /// `not_utf8_list` no longer matches `not_utf8`.
     not_utf8_due: bool,
     /// `.xml` files looked inside (`shown::ours`) this session, by path:
@@ -2889,10 +2890,10 @@ impl Store {
         }
         if recover {
             // A move to another top-level folder that a crash cut short:
-            // resolve it from its journal before anything lists the tops,
-            // then settle any logs their notes left behind.
+            // resolve it from its journal before anything lists the tops.
+            // Settling left-behind logs is NOT done here: it runs in slices
+            // from the repair sweep, so opening never waits on a backlog.
             store.recover_move_journal();
-            store.settle_move_records();
         }
         Ok(store)
     }
