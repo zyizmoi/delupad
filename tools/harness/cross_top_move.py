@@ -1,6 +1,6 @@
 """A page or folder moved into another top-level folder (crates/delu-doc/src/across.rs).
 
-Build with --release --features devtools, then run this file. Two top-level
+Build with --features devtools, then run this file. Two top-level
 folders, One and Two (`DELU_FOLDERS`); every write is held back
 (`FDL_TREE_WRITE_DELAY`) so each case also sees the rows before the files move:
 
@@ -28,6 +28,8 @@ import sys
 import tempfile
 
 here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parent))
+from app_launch import app_env, resolve_binary
 work = Path(tempfile.mkdtemp(prefix="delu-cross-top-move-"))
 PREFS = json.dumps({"appearance": "light", "english": True, "language": "en", "seen_version": "9.9.9", "auto_update": False, "quick_hotkey": False})
 PNG = bytes.fromhex("89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082")
@@ -63,10 +65,11 @@ def run(name, script, locked=None, tops=("One", "Two")):
     folders = out / "folders.json"
     folders.write_text(json.dumps({"v": 1, "folders": [{"key": f"k-{t.lower()}", "path": str(lib / t), "added": i + 1} for i, t in enumerate(tops)]}))
     (out / "s.txt").write_text("resize 1300 850\nwait 300\nmove 700 500\nwait 1200\n" + script + "\nquit\n")
-    binary = os.environ.get("FDL_BIN") or str(here.parent.parent / "target" / "release" / "delu-pad")
+    binary = resolve_binary()
     env = {"HOME": os.path.expanduser("~"), "DELU_HOME": str(lib), "DELU_FOLDERS": str(folders), "FDL_SCRIPT": str(out / "s.txt"), "FDL_SHOTS": str(out),
            "PATH": "/usr/bin:/bin", "FDL_NOBLINK": "1", "FDL_TREE_WRITE_DELAY": "1500"}
     if "TMPDIR" in os.environ: env["TMPDIR"] = os.environ["TMPDIR"]
+    env = app_env(env)
     if locked: os.chmod(lib / locked, 0o555)
     try:
         code = subprocess.run(binary, env=env, cwd=out, stdout=open(out / "log", "w"), stderr=subprocess.STDOUT, timeout=180).returncode

@@ -48,6 +48,10 @@ pub(crate) struct Choice {
     /// The request runs on the key the build provides (dev keychain, a personal build's baked key,
     /// or the dev proxy's keychain key), not one the author saved in the app.
     pub(crate) builtin_key: bool,
+    /// "On this computer": the backend its saved kind resolves to (Ollama, LM Studio, or
+    /// the custom loopback server), set by the settings page from the preferences.
+    /// `None` for every other provider.
+    pub(crate) local_kind: Option<delu_ai::ProviderKind>,
 }
 
 impl fmt::Debug for Choice {
@@ -59,6 +63,7 @@ impl fmt::Debug for Choice {
             .field("chatgpt", &self.chatgpt)
             .field("chatgpt_free", &self.chatgpt_free)
             .field("builtin_key", &self.builtin_key)
+            .field("local_kind", &self.local_kind)
             .finish()
     }
 }
@@ -95,6 +100,12 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         }
         // The alpha built-in form is the Go row's (its key is a Go key), so no
         // remapping: each OpenCode row runs its own kind, user's key or built-in.
+        // "On this computer" runs on the kind the settings resolved from its saved
+        // server (found Ollama/LM Studio, or the custom loopback address).
+        Provider::OnThisComputer => c.local_kind.clone().ok_or_else(|| {
+            "No server on this computer is set up. Open Settings \u{203a} Delu AI to find one."
+                .to_owned()
+        })?,
         p => p
             .kind()
             .ok_or_else(|| "this provider is not available".to_owned())?,
@@ -102,6 +113,12 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
     let caps = kind.capabilities();
     if cfg!(target_family = "wasm") && !kind.available_on_web() {
         return Err(format!("{} cannot run in the browser", c.provider.name()));
+    }
+    // A server on this computer is desktop-only, whatever the saved preferences say.
+    if c.provider == Provider::OnThisComputer
+        && (cfg!(target_family = "wasm") || cfg!(target_os = "android"))
+    {
+        return Err("On this computer runs on the desktop app".to_owned());
     }
     let auth = match (caps.auth, c.key.as_ref().filter(|k| !k.expose().is_empty())) {
         (delu_ai::AuthMethod::ApiKey, Some(k)) => ProviderAuth {
@@ -127,6 +144,13 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         (delu_ai::AuthMethod::ChatGptOAuth, _) => ProviderAuth::default(),
         _ => ProviderAuth::default(),
     };
+    // A custom server on this computer may take an optional key; send it when one is saved.
+    let mut auth = auth;
+    if matches!(kind, delu_ai::ProviderKind::OpenAiCompatible { .. })
+        && let Some(k) = c.key.as_ref().filter(|k| !k.expose().is_empty())
+    {
+        auth.api_key = Some(k.clone());
+    }
     Ok(Some(Target { kind, auth }))
 }
 
@@ -150,6 +174,11 @@ mod tests {
             chatgpt: false,
             chatgpt_free: false,
             builtin_key: false,
+            local_kind: match provider {
+                Provider::Ollama => Some(ProviderKind::Ollama),
+                Provider::LmStudio => Some(ProviderKind::LmStudio),
+                _ => None,
+            },
         }
     }
 

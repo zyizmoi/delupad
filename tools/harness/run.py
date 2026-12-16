@@ -3,12 +3,14 @@
 usage: python3 tools/harness/run.py <script.txt> [lib_dir] [work_dir]
   lib_dir  default: tools/harness/lib_clean  (copied fresh every run, never mutated)
   work_dir default: /tmp/fdl-run             (shots/*.png and `log` land here)
-  FDL_BIN  default: target/release/delu-pad of this checkout
+  FDL_BIN  default: target/debug/delu-pad of this checkout
   FDL_LIB_NAME  default: lib (the copy's folder name, shown as its top-level folder's name)
 Bench numbers: grep -a bench <work_dir>/log
 """
 import os, shutil, subprocess, sys
 here = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(here))
+from app_launch import app_env, resolve_binary
 repo = os.path.dirname(os.path.dirname(here))
 lib_src = os.path.abspath(sys.argv[2]) if len(sys.argv) > 2 else os.path.join(here, 'lib_clean')
 work = os.path.abspath(sys.argv[3]) if len(sys.argv) > 3 else '/tmp/fdl-run'
@@ -40,10 +42,13 @@ os.makedirs(work, exist_ok=True)
 script = os.path.join(work, 's.txt')
 open(script, 'w').write(open(sys.argv[1]).read() + '\nquit\n')
 shutil.rmtree(lib, ignore_errors=True); shutil.copytree(lib_src, lib)
-binary = os.environ.get('FDL_BIN') or os.path.join(repo, 'target', 'release', 'delu-pad')
+# Through the shared launcher (tools/app_launch.py): debug by default, the
+# in-memory-secrets switch forced on the child, pre-switch builds refused, a
+# release binary only with DELU_ALLOW_RELEASE_BINARY=1 (the perf drivers).
+binary = str(resolve_binary())
 # Release builds leave the script driver out and would just sit there.
 if b'devtools: cannot read' not in open(binary, 'rb').read():
-    sys.exit(f'{binary} has no script driver: build it with `cargo build --release --features devtools`')
+    sys.exit(f'{binary} has no script driver: build it with `cargo build --features devtools`')
 env = {'HOME': os.path.expanduser('~'), 'DELU_HOME': lib, 'FDL_SCRIPT': script,
        'FDL_SHOTS': work, 'PATH': '/opt/homebrew/bin:/usr/bin:/bin'}
 for k in ('FDL_TRACE', 'FDL_FRAMES', 'FDL_NOPARK', 'FDL_WINDOW_CAPTURE', 'FDL_NOBLINK', 'FDL_ANIMATE', 'FDL_RECORD_FPS', 'FDL_RECORD_START', 'TMPDIR', 'DELU_UPDATE_URL', 'DELU_FONT_URL', 'DELU_FONT_DIR', 'DELU_TRIAL_FONTS', 'DELU_FOLDERS', 'DELU_COMPONENTS', 'FDL_TREE_WRITE_DELAY', 'FDL_BASELINE', 'FDL_SUBMIT', 'DELU_PRESENT_SPLIT'):
@@ -53,6 +58,7 @@ for k in ('FDL_TRACE', 'FDL_FRAMES', 'FDL_NOPARK', 'FDL_WINDOW_CAPTURE', 'FDL_NO
 import signal
 def _exit(signum, _frame): sys.exit(128 + signum)
 for s in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT): signal.signal(s, _exit)
+env = app_env(env)
 proc = subprocess.Popen(binary, env=env, cwd=work, stdout=open(os.path.join(work, 'log'), 'w'), stderr=subprocess.STDOUT)
 # FDL_PIDFILE: the app's pid in a file, for a profiler (`sample $(cat pid) 10`) attached to this run.
 # Removed on the way out with the process it named; nothing else is ever written there.

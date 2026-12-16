@@ -1,0 +1,23 @@
+```json
+{
+  "annotations": [
+    {
+      "block_id": "b4",
+      "note": "What factors determine whether a tree can ‘grow’ on every street?",
+      "quote": "A city should plant a tree on every street where one can grow"
+    }
+  ],
+  "fallacy_name": "",
+  "steelman": "",
+  "contradiction": [],
+  "question": [],
+  "assumption": [],
+  "evidence_gap": [],
+  "ambiguity": [],
+  "confidence": {
+    "high": 0,
+    "medium": 0,
+    "low": 1
+  }
+}
+```
