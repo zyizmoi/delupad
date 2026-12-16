@@ -3276,6 +3276,181 @@ mod tests {
         essential for every growing city, and nobody has ever shown that they cause any harm \
         to housing supply, so the debate is settled.";
 
+    /// A session with one paragraph owed a read, so the next tick can plan it:
+    /// these tests press nothing and only watch whether the automatic read goes.
+    fn owed_setup(llm: MockLlm, provider: ProviderKind) -> (Ws, Session, VaultPath, Arc<MockLlm>) {
+        let text = format!("# T\n\n{ONE_PARA_BODY}\n");
+        let (ws, mut session, path, llm) = setup_with(llm, provider, &text);
+        session
+            .restore_pending(&ws, &path, &[delu_ai::content_hash(ONE_PARA_BODY)], &[], 0)
+            .unwrap();
+        (ws, session, path, llm)
+    }
+
+    /// A quota stop belongs to the key it was raised under: another key ends it
+    /// in the open session, without anyone lowering a switch.
+    #[test]
+    fn a_key_stop_ends_when_the_key_changes() {
+        let quota = delu_ai::LlmError::QuotaExceeded("quota".into());
+        let (mut ws, mut session, _path, llm) = owed_setup(
+            MockLlm::with_results([
+                Err(quota),
+                Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.into()),
+            ]),
+            ProviderKind::Anthropic,
+        );
+        session.set_key_stamp("k1".into());
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            assert!(
+                session.tick(&ws, 200_000, ENV).is_empty(),
+                "the same key stays stopped"
+            );
+            session.set_key_stamp("k2".into());
+            let run = session
+                .tick(&ws, 200_000, ENV)
+                .pop()
+                .expect("a new key ends the stop by itself");
+            assert!(session.run(&mut ws, run, 201_000).await.is_ok());
+        });
+        assert_eq!(llm.calls(), 2);
+    }
+
+    /// The stop is about the model and provider too: changing either lets the
+    /// next automatic read out, and going back brings it back while it is true.
+    #[test]
+    fn a_stop_ends_when_the_model_or_provider_changes_and_returns_while_true() {
+        let quota = delu_ai::LlmError::QuotaExceeded("quota".into());
+        let (mut ws, mut session, _path, llm) = owed_setup(
+            MockLlm::with_results([Err(quota.clone()), Err(quota.clone()), Err(quota)]),
+            ProviderKind::Anthropic,
+        );
+        session.set_key_stamp("k1".into());
+        let pick = |session: &mut Session, provider, model: &str| {
+            session.set_llm(
+                llm.clone(),
+                ModelRef {
+                    provider,
+                    model: model.into(),
+                },
+            );
+        };
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            // Another model: the old stop no longer matches.
+            pick(&mut session, ProviderKind::Anthropic, "other");
+            let run = session
+                .tick(&ws, 200_000, ENV)
+                .pop()
+                .expect("another model ends the stop");
+            assert!(session.run(&mut ws, run, 201_000).await.is_err());
+            // Back: the first stop is still true.
+            pick(&mut session, ProviderKind::Anthropic, "mock");
+            assert!(
+                session.tick(&ws, 400_000, ENV).is_empty(),
+                "going back brings back what is still true"
+            );
+            // Another provider: nothing of the old stop applies.
+            pick(&mut session, ProviderKind::OpenAi, "mock");
+            let run = session
+                .tick(&ws, 600_000, ENV)
+                .pop()
+                .expect("another provider ends the stop");
+            assert!(session.run(&mut ws, run, 601_000).await.is_err());
+            pick(&mut session, ProviderKind::Anthropic, "mock");
+            assert!(
+                session.tick(&ws, 800_000, ENV).is_empty(),
+                "back on the provider, the stop is still true"
+            );
+        });
+    }
+
+    /// A gone model is not tried again by picking another model, and going
+    /// back to it finds it still gone: no end time, no switch to lower.
+    #[test]
+    fn a_gone_model_comes_back_after_picking_another_and_going_back() {
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "mock".into(),
+            provider: "Anthropic".into(),
+        };
+        let (mut ws, mut session, path, llm) = owed_setup(
+            MockLlm::with_results([
+                Err(gone),
+                Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.into()),
+            ]),
+            ProviderKind::Anthropic,
+        );
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            session.set_llm(
+                llm.clone(),
+                ModelRef {
+                    provider: ProviderKind::Anthropic,
+                    model: "other".into(),
+                },
+            );
+            let run = session
+                .tick(&ws, 200_000, ENV)
+                .pop()
+                .expect("another model reads");
+            assert!(session.run(&mut ws, run, 201_000).await.is_ok());
+            session.set_llm(
+                llm.clone(),
+                ModelRef {
+                    provider: ProviderKind::Anthropic,
+                    model: "mock".into(),
+                },
+            );
+            // A read is owed again, and the press refuses: still gone.
+            session
+                .restore_pending(&ws, &path, &[delu_ai::content_hash(ONE_PARA_BODY)], &[], 0)
+                .unwrap();
+            assert!(
+                session.tick(&ws, 400_000, ENV).is_empty(),
+                "back on the gone model: no automatic read"
+            );
+            assert!(matches!(
+                session.check_me(&ws, &path, &[BlockRef::Index(1)], 401_000),
+                Err(ReaderError::Llm(delu_ai::LlmError::ModelGone { .. }))
+            ));
+        });
+        assert_eq!(llm.calls(), 2, "nothing more sent to the gone model");
+    }
+
+    /// A clock set back cannot stretch a stop past its own length: the record
+    /// is repaired to one length from the new now, then ends.
+    #[test]
+    fn a_clock_set_back_does_not_stretch_a_stop() {
+        let now0 = 1_800_000_000_000u64;
+        let quota = delu_ai::LlmError::QuotaExceeded("quota".into());
+        let (mut ws, mut session, _path, _llm) = owed_setup(
+            MockLlm::with_results([Err(quota), Ok(String::new())]),
+            ProviderKind::Anthropic,
+        );
+        // The stop alone decides: no cooldown in the way of the later check.
+        session.set_settings(delu_ai::ReaderSettings {
+            cooldown_ms: 0,
+            ..delu_ai::ReaderSettings::default()
+        });
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, now0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, now0 + 1_000).await.is_err());
+        });
+        let back = now0 - 365 * 24 * 3_600_000;
+        assert!(
+            session.tick(&ws, back, ENV).is_empty(),
+            "right after the setback the stop still holds"
+        );
+        assert_eq!(
+            session.tick(&ws, back + 3_600_001, ENV).len(),
+            1,
+            "one length later it is over, not a year later"
+        );
+    }
+
     /// An unreadable local answer (broken JSON) is not read-and-empty: the
     /// blocks stay unchecked for one automatic retry, then settle until
     /// their text changes; a manual press always reads again.

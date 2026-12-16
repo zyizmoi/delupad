@@ -750,7 +750,7 @@ impl Workspace {
             return;
         };
         let notes = self.reader_siblings_in(&top, "");
-        let settings = self.reader_bridge_settings(cx);
+        let settings = self.reader_bridge_settings();
         match Bridge::open(&notes, Some(root), settings) {
             Ok(b) => {
                 self.reader.read_only = b.access().is_read_only();
@@ -857,7 +857,7 @@ impl Workspace {
             let rebuilt = match self.reader.take_parked(top.as_deref()) {
                 Some(mut b) => {
                     // Parked settings age: the folder may have been left for minutes.
-                    b.apply_settings(self.reader_bridge_settings(cx));
+                    b.apply_settings(self.reader_bridge_settings());
                     Ok(b)
                 }
                 None => {
@@ -866,7 +866,7 @@ impl Workspace {
                     // On the web this is the in-memory library, whose changes the web storage layer saves (web/storage.rs).
                     let root = top.as_deref().and_then(|t| self.store.top_path(t));
                     // What the Delu page saved: when it reads, notes per read, kinds, battery.
-                    let settings = self.reader_bridge_settings(cx);
+                    let settings = self.reader_bridge_settings();
                     Bridge::open(&notes, root, settings)
                 }
             };
@@ -922,30 +922,18 @@ impl Workspace {
         self.reader_resume_interrupted(cx);
     }
 
-    /// The settings a bridge receives now: prefs, with the persisted
-    /// failure stop zeroed when it no longer belongs to the current
-    /// choice (another model or key picked since it was remembered).
-    fn reader_bridge_settings(&self, cx: &mut Context<Self>) -> delu_ai::ReaderSettings {
-        let prefs = crate::settings::prefs().reader;
-        let mut settings = prefs.to_settings();
-        if prefs.stopped_stamp != self.reader_stamp_now(cx) {
-            settings.stopped_until_ms = 0;
-        }
-        settings
+    /// The settings a bridge receives now: what the Delu page saved. The
+    /// stops in it are matched where a call would go out, never lowered here.
+    fn reader_bridge_settings(&self) -> delu_ai::ReaderSettings {
+        crate::settings::prefs().reader.to_settings()
     }
 
     /// The Delu page changed: the running session follows it (settings, cap, provider).
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = crate::settings::prefs().reader;
-        let settings = self.reader_bridge_settings(cx);
+        let settings = self.reader_bridge_settings();
         if let Some(b) = &mut self.reader.bridge {
-            b.apply_settings(settings.clone());
-        }
-        // Any kind back on: the everything-off line goes at once, on every
-        // note it stands on, without waiting for the next mouse move.
-        if !settings.enabled_kinds.is_empty() {
-            self.reader.clear_line_text(delu_reader::NO_KINDS_LINE);
-            cx.notify();
+            b.apply_settings(settings);
         }
         self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
         self.reader_sync_client(cx);
@@ -970,70 +958,59 @@ impl Workspace {
         }
     }
 
-    /// Clears the stopped state here and in the device-local preferences.
-    fn reader_clear_stopped(&mut self, cx: &mut Context<Self>) {
-        self.reader.stopped = None;
-        self.reader.stopped_open = false;
-        self.set_pref(
-            |p| {
-                p.reader.stopped_line = None;
-                p.reader.stopped_action = None;
-                p.reader.stopped_until_ms = None;
-                p.reader.stopped_reset_ms = None;
-                p.reader.stopped_stamp.clear();
+    /// What the next automatic call would use, for matching stops (the
+    /// effective model and the credential fingerprint, never the key).
+    pub(crate) fn reader_stop_subject(&mut self, cx: &mut Context<Self>) -> delu_ai::StopSubject {
+        self.reader.bridge.as_ref().map_or_else(
+            || {
+                let choice = crate::delu_settings::reader_choice(cx);
+                delu_ai::StopSubject {
+                    provider: choice.provider.kind(),
+                    model: choice.model.clone(),
+                    key: credential_stamp(cx, &choice),
+                }
             },
-            cx,
-        );
+            super::bridge::Bridge::stop_subject,
+        )
     }
 
-    /// Remembers the stopped state on this device (never in the synced
-    /// library), under the current choice fingerprint.
-    pub(crate) fn reader_persist_stopped(&mut self, cx: &mut Context<Self>) {
-        let Some(s) = self.reader.stopped.clone() else {
-            return;
-        };
-        let stamp = self.reader_stamp_now(cx);
-        self.set_pref(
-            |p| {
-                p.reader.stopped_line = Some(s.line.clone());
-                p.reader.stopped_action = Some(match s.action {
-                    delu_reader::FailureAction::ChangeModel => "change-model".to_owned(),
-                    delu_reader::FailureAction::TryAgain => "try-again".to_owned(),
-                    _ => "try-again".to_owned(),
-                });
-                p.reader.stopped_until_ms = Some(s.until_ms);
-                p.reader.stopped_reset_ms = s.reset_ms;
-                p.reader.stopped_stamp = stamp;
-            },
-            cx,
-        );
-    }
-
-    /// Restores a remembered stop that still belongs to this choice (a
-    /// model or key change clears it instead, in `reader_sync_client`).
-    pub(crate) fn reader_restore_stopped(&mut self, stamp: &str, cx: &mut Context<Self>) {
-        if self.reader.stopped.is_some() {
-            return;
-        }
-        let prefs = crate::settings::prefs().reader;
-        let Some(line) = prefs.stopped_line.clone() else {
-            return;
-        };
+    /// Shows the stop that still holds for the current choice, or none: the
+    /// stop list is the only record, so a model, key or provider change is
+    /// matched against it and nothing has to be cleared or lowered.
+    pub(crate) fn reader_refresh_stopped(&mut self, cx: &mut Context<Self>) {
         let now = super::clock::now_ms();
-        if prefs.stopped_stamp == stamp && prefs.stopped_until_ms.is_some_and(|t| t > now) {
-            self.reader.stopped = Some(super::state::Stopped {
-                line,
-                action: if prefs.stopped_action.as_deref() == Some("try-again") {
-                    delu_reader::FailureAction::TryAgain
-                } else {
-                    delu_reader::FailureAction::ChangeModel
-                },
-                until_ms: prefs.stopped_until_ms.unwrap_or(now),
-                reset_ms: prefs.stopped_reset_ms,
-            });
-        } else {
-            self.reader_clear_stopped(cx);
+        let stop = self
+            .reader
+            .bridge
+            .as_ref()
+            .and_then(|b| b.active_stop(now))
+            .cloned();
+        let shown = stop.as_ref().and_then(|s| {
+            super::state::Stopped::from_stop(s, now, super::env::tz_offset_at_ms(now))
+        });
+        if self.reader.stopped != shown {
+            self.reader.stopped = shown;
+            cx.notify();
         }
+        // The popover belongs to any word with a sentence (the off line, a
+        // failure), not only a stop: close it only when there is nothing
+        // left to say.
+        if self.reader.bar_status(cx, cx.entity_id()).tip.is_empty() {
+            self.reader.stopped_open = false;
+        }
+    }
+
+    /// Copies the session's stops into the device-local preferences: the one
+    /// record that survives a restart, pruned and capped so it stays small.
+    fn reader_persist_stops(&mut self, top: Option<&str>, cx: &mut Context<Self>) {
+        let Some(stops) = self.reader.bridge_for(top).map(|b| b.stops()) else {
+            return;
+        };
+        let kept = delu_ai::retained_stops(&stops, super::clock::now_ms());
+        if crate::settings::prefs().reader.stops == kept {
+            return;
+        }
+        self.set_pref(|p| p.reader.stops = kept, cx);
     }
 
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
@@ -1056,8 +1033,10 @@ impl Workspace {
         let stamp = pending_stamp(&choice, &prefs, held);
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_pending_stamp(stamp.clone());
+            // What a stop is matched against follows the choice: a changed
+            // key or sign-in ends the stops raised under the old one.
+            b.set_key_stamp(credential_stamp(cx, &choice));
         }
-        self.reader_restore_stopped(&stamp, cx);
         // The local context cap can arrive after the client was built (the probe's
         // answer), so it follows the choice even when the client itself does not change.
         if let Some(b) = self.reader.bridge.as_mut() {
@@ -1120,8 +1099,9 @@ impl Workspace {
             }
         }
         if switched {
-            // The old provider's used-up plan says nothing about this one.
-            self.reader_clear_stopped(cx);
+            // The choice changed: what still holds is worked out from the
+            // stops, so another provider's used-up plan says nothing here.
+            self.reader_refresh_stopped(cx);
         }
         // A remembered gate refusal for this same choice silences the gate
         // again (a toggle away and back does not re-ask).
@@ -1184,14 +1164,8 @@ impl Workspace {
         let now = super::clock::now_ms();
         // A stopped plan whose reset time passed may be tried again: the
         // next automatic run is that try, and a fresh refusal stops it anew.
-        if self
-            .reader
-            .stopped
-            .as_ref()
-            .is_some_and(|s| s.until_ms <= now)
-        {
-            self.reader_clear_stopped(cx);
-        }
+        // The shown stop follows the stop list, never its own copy.
+        self.reader_refresh_stopped(cx);
         let sensed = self.reader_sense();
         let prefs = crate::settings::prefs().reader;
         // Cheap: Secrets caches every keychain read (delu_settings::Cached).
@@ -1277,9 +1251,11 @@ impl Workspace {
                 .and_then(|b| b.next_wake(super::clock::now_ms()))
         };
         // Stopped with a reset time: the wake waits for the later of the
-        // pending read's due time and the reset, never a busy recheck.
+        // pending read's due time and the reset, never a busy recheck. A gone
+        // model has no end, so nothing wakes for it until the choice changes.
         let next = match (held, next, self.reader.stopped.as_ref().map(|s| s.until_ms)) {
-            ("stopped", n, Some(u)) => Some(n.map_or(u, |t| t.max(u))),
+            ("stopped", _, Some(None)) => None,
+            ("stopped", n, Some(Some(u))) => Some(n.map_or(u, |t| t.max(u))),
             _ => next,
         };
         // The bar's waiting and nothing-to-ask words read this cache: the
@@ -2141,8 +2117,9 @@ impl Workspace {
                 self.reader_start(run, cx)
             }
             // Every kind off: the press sends nothing (the engine refuses,
-            // cloud and local alike) and the note's plain line says so, with
-            // the way to the list in its popover. Never a failure header.
+            // cloud and local alike). The off word is computed from the
+            // settings, and its sentence opens at once: never a failure
+            // header, and never a tap that does nothing.
             Some(Err(e))
                 if matches!(
                     &e,
@@ -2152,8 +2129,7 @@ impl Workspace {
                     )
                 ) =>
             {
-                self.reader
-                    .set_line_at(&key, Some(delu_reader::NO_KINDS_LINE.into()));
+                self.reader.stopped_open = true;
                 cx.notify();
             }
             // A gone model: the press sends nothing, and the window shows
@@ -2167,16 +2143,10 @@ impl Workspace {
                     ))
                 ) =>
             {
-                if let super::bridge::BridgeError::Reader(delu_reader::ReaderError::Llm(le)) = &e {
-                    let now = super::clock::now_ms();
-                    let plain = delu_reader::plain_llm_failure(le, now, super::env::tz_offset_ms());
-                    self.reader.stopped = Some(super::state::Stopped::from_failure(
-                        &plain,
-                        delu_reader::stopped_until_ms(le, now),
-                    ));
-                    self.reader.stopped_open = true;
-                    self.reader_persist_stopped(cx);
-                }
+                // The stop is already in the session and the preferences:
+                // show what still holds for this choice, and open it.
+                self.reader_refresh_stopped(cx);
+                self.reader.stopped_open = true;
                 cx.notify();
             }
             // "not now" is said plainly; anything else is a failure, and Delu looks worried.
@@ -2744,44 +2714,9 @@ impl Workspace {
             self.reader_note_model_refused(e, cx);
         }
         let failed_call = result.as_ref().err().map(delu_reader::friendly_llm);
-        // A used-up plan stops automatic calls until a manual try works or
-        // the provider's reset time passes; Check me itself is never blocked.
-        // Only the picked model's limit stops Delu. A limit on the decision
-        // gate alone never lands here (gate failures fail open in
-        // `reader_decided`), so reads keep working through it.
-        // A gone model is remembered on this device: rebuilt sessions
-        // refuse it before sending, reopen after reopen, until another
-        // model is picked.
-        if let Err(delu_ai::LlmError::ModelGone { model, provider }) = &result {
-            let entry = format!("{provider}/{model}");
-            self.set_pref(
-                |p| {
-                    if !p.reader.gone_models.contains(&entry) {
-                        p.reader.gone_models.push(entry.clone());
-                    }
-                },
-                cx,
-            );
-        }
-        let stopped_now = result.as_ref().err().and_then(|e| {
-            let now = super::clock::now_ms();
-            match e {
-                delu_ai::LlmError::QuotaExceeded(_)
-                | delu_ai::LlmError::PlanRefused(_)
-                | delu_ai::LlmError::RateLimited { .. }
-                | delu_ai::LlmError::ModelGone { .. } => {
-                    let plain = delu_reader::plain_llm_failure(e, now, super::env::tz_offset_ms());
-                    Some(super::state::Stopped::from_failure(
-                        &plain,
-                        delu_reader::stopped_until_ms(e, now),
-                    ))
-                }
-                _ => None,
-            }
-        });
-        if result.is_ok() {
-            self.reader_clear_stopped(cx);
-        }
+        // A used-up plan, a refused key or a gone model leaves a stop in the
+        // session (matched against what a call would use, never a switch);
+        // it is saved below and the bar reads it back.
         let mut trouble = None;
         let mut declined = false;
         let mut hint: Option<String> = None;
@@ -2918,8 +2853,7 @@ impl Workspace {
                             super::bridge::BridgeError::Reader(delu_reader::ReaderError::NoKinds)
                         ) {
                             declined = true;
-                            self.reader
-                                .set_line_at(key, Some(delu_reader::NO_KINDS_LINE.into()));
+                            self.reader.stopped_open = true;
                         } else {
                             trouble = Some(self.reader_friendly(&e));
                         }
@@ -2941,10 +2875,8 @@ impl Workspace {
         {
             trouble = Some(why.to_owned());
         }
-        if let Some(s) = stopped_now {
-            self.reader.stopped = Some(s);
-            self.reader_persist_stopped(cx);
-        }
+        self.reader_persist_stops(run_top.as_deref(), cx);
+        self.reader_refresh_stopped(cx);
         // The line is the run's own note's: a failure waits for that note on return, and a note
         // that is not on screen never shows this run as its own. A read that
         // landed nothing says so on the line (until the next edit), instead
@@ -3636,6 +3568,23 @@ impl Workspace {
         self.reader_sync_marks(cx);
         self.reader_notify_margin(cx);
         cx.notify();
+    }
+
+    /// Shows the everything-off sentence where it can be seen: at the top of
+    /// the comments sheet on a phone that has comments, else the sentence
+    /// popover beside the bar.
+    pub(crate) fn reader_show_off(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.layout_seen == crate::delu_mobile::Layout::Compact && self.reader.live().count() > 0
+        {
+            // The sheet already carries the sentence at its top; only open
+            // it when it is not up (a tap never closes what it was asked for).
+            if self.reader.selected.is_none() && !self.reader.detached_sheet {
+                self.reader_toggle_notes(window, cx);
+            }
+        } else {
+            self.reader.stopped_open = true;
+            cx.notify();
+        }
     }
 
     /// The margin column toggle for narrow windows.
@@ -4850,6 +4799,27 @@ fn pending_stamp(
         u8::from(held),
         u8::from(choice.builtin_key),
     )
+}
+
+/// A non-reversible fingerprint of the credential a choice runs on (never
+/// the key): the saved key's hash, the signed-in account's hash, the
+/// built-in key's marker, or nothing when there is no credential. Stops are
+/// matched against it, so another key or sign-in ends them by itself.
+fn credential_stamp(cx: &mut gpui::App, choice: &super::provider::Choice) -> String {
+    if let Some(k) = &choice.key {
+        return stamp_hash(k.expose());
+    }
+    if choice.chatgpt {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(account) = super::chatgpt::account(&crate::delu_settings::secrets(cx)) {
+            return stamp_hash(&account);
+        }
+        return "chatgpt".to_owned();
+    }
+    if choice.builtin_key {
+        return stamp_hash("builtin");
+    }
+    String::new()
 }
 
 fn stamp_hash(s: &str) -> String {

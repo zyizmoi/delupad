@@ -104,11 +104,10 @@ impl Progress {
     }
 }
 
-/// A used-up plan (or a provider that asked Delu to slow down): automatic
-/// reads stop until a manual try works again or the try-again time passes.
-/// The line and the helping action come from the one shared failure mapping
-/// (`delu_reader::plain_llm_failure`); `until_ms` is when automatic calls
-/// may resume (the provider's named reset, or the one-hour fallback).
+/// A stop that still holds for this choice: automatic reads wait until its
+/// time passes or another model, key or provider is picked. The line and
+/// the helping action are read from the stop's reason; `until_ms` is when
+/// automatic calls may resume (`None`: only another pick ends it).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stopped {
     /// The plain failure line, lower case ("plan limit used up until 22 Dec").
@@ -116,21 +115,60 @@ pub(crate) struct Stopped {
     /// The button that helps beside it.
     pub(crate) action: delu_reader::FailureAction,
     /// When automatic calls may resume, ms on the app clock.
-    pub(crate) until_ms: u64,
+    pub(crate) until_ms: Option<u64>,
     /// The provider-named future reset, when it gave one (its date is
     /// already in `line` for quota failures).
     pub(crate) reset_ms: Option<u64>,
 }
 
 impl Stopped {
-    /// Builds the stopped state from a failed call's plain failure.
-    pub(crate) fn from_failure(plain: &delu_reader::PlainFailure, until_ms: u64) -> Self {
-        Stopped {
-            line: plain.line.clone(),
-            action: plain.action,
-            until_ms,
-            reset_ms: plain.reset_ms,
-        }
+    /// The bar's form of a stop, or `None` for a reason this build does not
+    /// know (an older or newer settings file: ignored, never guessed at).
+    pub(crate) fn from_stop(stop: &delu_ai::Stop, now: u64, tz_offset_ms: i64) -> Option<Self> {
+        use delu_ai::StopReason as R;
+        let end = stop.end_from(now);
+        let (line, action, reset_ms) = match stop.reason {
+            R::Quota | R::Plan => (
+                match end {
+                    Some(at) => {
+                        format!(
+                            "plan limit used up until {}",
+                            delu_reader::day_month(at, tz_offset_ms)
+                        )
+                    }
+                    None => "plan limit used up".to_owned(),
+                },
+                delu_reader::FailureAction::ChangeModel,
+                end,
+            ),
+            R::RateLimit => (
+                "the model asked Delu to slow down".to_owned(),
+                delu_reader::FailureAction::TryAgain,
+                end,
+            ),
+            R::Auth => (
+                "couldn't sign in to the model".to_owned(),
+                delu_reader::FailureAction::ChangeModel,
+                None,
+            ),
+            R::ModelGone => (
+                format!(
+                    "{} is no longer offered by {}.",
+                    stop.model,
+                    stop.provider.display_name()
+                ),
+                delu_reader::FailureAction::ChangeModel,
+                None,
+            ),
+            // Unknown, and any reason a newer build adds: ignored.
+            _ => return None,
+        };
+        Some(Self {
+            line,
+            action,
+            until_ms: end,
+            reset_ms,
+        })
     }
 }
 
@@ -191,8 +229,7 @@ enum CoreKind {
 /// The sticky plain lines: a read's own verdict, kept on the note until the
 /// next read (edits and bridge rebuilds do not clear them).
 fn is_sticky_line(text: &str) -> bool {
-    text == delu_reader::NO_KINDS_LINE
-        || text == "Delu found nothing it could point to"
+    text == "Delu found nothing it could point to"
         || text == crate::delu_settings::unreadable_line(true)
         || text == crate::delu_settings::unreadable_line(false)
 }
@@ -856,13 +893,6 @@ impl DeluReader {
         }
     }
 
-    /// Drops every note's line with this exact text (the everything-off
-    /// line once a kind is back on, so the word follows the switches
-    /// instead of the last press).
-    pub(crate) fn clear_line_text(&mut self, text: &str) {
-        self.errors.retain(|_, v| v != text);
-    }
-
     /// Clears the note's line only when it is not saying a failure: a failed
     /// read stays visible through later edits until a new attempt starts or
     /// lands. Hints ("stopped", "read · nothing to ask") do clear; the
@@ -883,7 +913,7 @@ impl DeluReader {
     /// (no reset time given, or it has not passed yet).
     pub(crate) fn stopped_active(&self, now_ms: u64) -> bool {
         match &self.stopped {
-            Some(s) => s.until_ms > now_ms,
+            Some(s) => s.until_ms.is_none_or(|u| u > now_ms),
             None => false,
         }
     }
@@ -1008,6 +1038,11 @@ impl DeluReader {
         if waiting {
             return CoreKind::Reading("reading\u{2026}".into());
         }
+        // Every kind switched off: computed from the settings, never stored
+        // per note, so the word comes and goes the moment a switch moves.
+        if !crate::settings::prefs().reader.any_kind_on() {
+            return CoreKind::Line(delu_reader::NO_KINDS_LINE.to_owned());
+        }
         // A failure stays until a new attempt. A plain line (stopped, a hint)
         // is no failure however it reads: only a trouble line counts here.
         if self.troubled()
@@ -1053,7 +1088,7 @@ impl DeluReader {
                 return format!(
                     "stopped \u{b7} {} \u{b7} try again {} \u{b7} Check me to try",
                     s.line,
-                    in_about(now, s.until_ms)
+                    in_about(now, s.until_ms.unwrap_or(now))
                 );
             }
             CoreKind::Reading(msg) => return msg,
@@ -1158,7 +1193,26 @@ impl DeluReader {
     pub(crate) fn bar_status(&self, cx: &gpui::App, window: gpui::EntityId) -> BarStatus {
         let now = super::clock::now_ms();
         let waiting = self.press_waiting(cx, window);
-        match self.core_kind(now, waiting) {
+        Self::bar_of(
+            self.core_kind(now, waiting),
+            self.stopped.as_ref(),
+            now,
+            self.wake_at,
+            self.troubled(),
+        )
+    }
+
+    /// One bar status per core kind: the short word, its sentence and the
+    /// worried face. A word never stands without its sentence (the popover
+    /// and the phone pill open it), walked by `every_bar_word_opens_a_sentence`.
+    fn bar_of(
+        kind: CoreKind,
+        stopped: Option<&Stopped>,
+        now: u64,
+        wake: Option<u64>,
+        worried: bool,
+    ) -> BarStatus {
+        match kind {
             CoreKind::ReadOnly => BarStatus {
                 word: String::new(),
                 tip: delu_annot::UPDATE_NOTICE.into(),
@@ -1169,10 +1223,10 @@ impl DeluReader {
             CoreKind::Consent => BarStatus {
                 word: String::new(),
                 tip: "held until you choose".into(),
-                worried: self.troubled(),
+                worried,
             },
             CoreKind::Stopped(line) => {
-                let s = self.stopped.as_ref().expect("stopped is active");
+                let s = stopped.expect("stopped is active");
                 let gone = line.contains("is no longer offered by");
                 BarStatus {
                     word: if gone {
@@ -1180,7 +1234,7 @@ impl DeluReader {
                     } else {
                         "stopped".into()
                     },
-                    tip: stopped_line(s, super::env::tz_offset_at_ms(s.until_ms)),
+                    tip: stopped_line(s, super::env::tz_offset_at_ms(s.until_ms.unwrap_or(now))),
                     worried: true,
                 }
             }
@@ -1200,7 +1254,7 @@ impl DeluReader {
                 worried: false,
             },
             CoreKind::Waiting => {
-                let t = self.wake_at.unwrap_or(now);
+                let t = wake.unwrap_or(now);
                 BarStatus {
                     word: "waiting".into(),
                     tip: if t > now {
@@ -1219,7 +1273,7 @@ impl DeluReader {
             CoreKind::Idle => BarStatus {
                 word: String::new(),
                 tip: String::new(),
-                worried: self.troubled(),
+                worried,
             },
         }
     }
@@ -1274,7 +1328,7 @@ mod tests {
         let s = Stopped {
             line: "plan limit reached".into(),
             action: delu_reader::FailureAction::ChangeModel,
-            until_ms: 1_797_897_600_000,
+            until_ms: Some(1_797_897_600_000),
             reset_ms: Some(1_797_897_600_000),
         };
         assert_eq!(
@@ -1289,12 +1343,46 @@ mod tests {
         let bare = Stopped {
             line: "plan limit reached".into(),
             action: delu_reader::FailureAction::ChangeModel,
-            until_ms: 0,
+            until_ms: Some(0),
             reset_ms: None,
         };
         assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
         assert_eq!(held_phrase("on battery"), Some("paused on battery"));
         assert_eq!(held_phrase("stopped"), None);
+    }
+
+    /// Every word the bar can say carries its sentence: the popover and the
+    /// phone pill open it, so a new word must bring one. This walks them all.
+    #[test]
+    fn every_bar_word_opens_a_sentence() {
+        let stopped = Stopped {
+            line: "plan limit used up".into(),
+            action: delu_reader::FailureAction::ChangeModel,
+            until_ms: Some(1_797_897_600_000),
+            reset_ms: None,
+        };
+        let kinds = [
+            CoreKind::ReadOnly,
+            CoreKind::Consent,
+            CoreKind::Stopped("plan limit used up".into()),
+            CoreKind::Reading("reading\u{2026}".into()),
+            CoreKind::Failure("Something went wrong.".into()),
+            CoreKind::Line(delu_reader::NO_KINDS_LINE.into()),
+            CoreKind::Line("Delu couldn't read the answer. Try again.".into()),
+            CoreKind::Line("Delu found nothing it could point to".into()),
+            CoreKind::Waiting,
+            CoreKind::Nothing,
+            CoreKind::Idle,
+        ];
+        for kind in kinds {
+            let what = format!("{kind:?}");
+            let bare = DeluReader::bar_of(kind, Some(&stopped), 0, Some(60_000), false);
+            assert!(
+                bare.word.is_empty() || !bare.tip.is_empty(),
+                "the word {:?} ({what}) has no sentence to open",
+                bare.word
+            );
+        }
     }
 
     #[test]

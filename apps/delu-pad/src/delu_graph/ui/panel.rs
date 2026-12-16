@@ -3117,7 +3117,9 @@ impl Workspace {
             (
                 crate::delu_reader::state::stopped_line(
                     s,
-                    crate::delu_reader::env::tz_offset_at_ms(s.until_ms),
+                    crate::delu_reader::env::tz_offset_at_ms(
+                        s.until_ms.unwrap_or_else(crate::delu_reader::clock::now_ms),
+                    ),
                 ),
                 false,
                 None,

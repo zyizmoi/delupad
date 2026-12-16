@@ -1019,25 +1019,12 @@ pub struct ReaderPrefs {
     /// Runs that day, saved with the spend so the budget line counts them after a restart
     /// (UI audit F13: spend survived a restart, the run count did not).
     pub spent_runs: u32,
-    /// A used-up plan's stop, remembered on this device (never in the synced
-    /// library) so the bar still says stopped after a restart: the plain
-    /// line, the helping action, when automatic calls may resume, the
-    /// provider-named reset, and the choice fingerprint it belongs to
-    /// (a model or key change clears it).
+    /// Stops raised by failed calls, remembered on this device (never in the
+    /// synced library) so a restart keeps what is still true: each names the
+    /// provider, model, a fingerprint of the key or sign-in (never the key),
+    /// the reason and the end. A reason this build does not know is ignored.
     #[serde(default)]
-    pub stopped_line: Option<String>,
-    #[serde(default)]
-    pub stopped_action: Option<String>,
-    #[serde(default)]
-    pub stopped_until_ms: Option<u64>,
-    #[serde(default)]
-    pub stopped_reset_ms: Option<u64>,
-    #[serde(default)]
-    pub stopped_stamp: String,
-    /// Models the provider no longer offers, as "<provider display name>/<model id>":
-    /// nothing is sent to one of these again until another model is picked.
-    /// A saved pick of a gone model stays the pick (never moved by itself).
-    pub gone_models: Vec<String>,
+    pub stops: Vec<delu_ai::Stop>,
     /// The decision gate's remembered limit refusal (until when, and the
     /// fingerprint it belongs to), device-local like the stop above.
     #[serde(default)]
@@ -1071,12 +1058,7 @@ impl Default for ReaderPrefs {
             spent_day: 0,
             spent_micro: 0,
             spent_runs: 0,
-            stopped_line: None,
-            stopped_action: None,
-            stopped_until_ms: None,
-            stopped_reset_ms: None,
-            stopped_stamp: String::new(),
-            gone_models: Vec::new(),
+            stops: Vec::new(),
             gate_refused_until_ms: None,
             gate_refused_stamp: String::new(),
         }
@@ -1096,6 +1078,13 @@ fn account_hash(account: &str) -> String {
     format!("{h:016x}")
 }
 impl ReaderPrefs {
+    /// Whether any kind's switch is on: with none, nothing may be sent, and
+    /// the bar says so from this fact alone (never from a stored line).
+    #[must_use]
+    pub fn any_kind_on(&self) -> bool {
+        self.kinds.iter().any(|on| *on)
+    }
+
     /// Turns `kind` off for good (the Fewer like this answer, A09-14): saved with the
     /// preferences, so the Delu page, every bridge and the next launch agree. Returns whether it
     /// was on.
@@ -1201,25 +1190,8 @@ impl ReaderPrefs {
             .filter(|(_, on)| !*on)
             .filter_map(|((k, _), _)| crate::delu_reader::bridge::delu_kind(*k))
             .collect();
-        // The persisted failure stop and the gone-model set ride along:
-        // stamp gating happens where the settings are applied (the stamp
-        // needs the current choice). Gone models keep their identity
-        // ("<catalogue-key>/<model id>"), so a rebuilt session refuses
-        // the same model again without sending.
-        let gone_models = self
-            .gone_models
-            .iter()
-            .filter_map(|entry| {
-                let (key, model) = entry.split_once('/')?;
-                let provider = delu_ai::ProviderKind::from_catalogue_key(key)
-                    .or_else(|| delu_ai::ProviderKind::from_display_name(key))?;
-                Some(delu_ai::ModelRef {
-                    provider,
-                    model: model.to_owned(),
-                })
-            })
-            .filter(|m| !m.model.is_empty())
-            .collect();
+        // The stored stops ride along: matching happens where a call would go
+        // out, against the provider, model and key fingerprint in use.
         delu_ai::ReaderSettings {
             mode,
             max_per_run: usize::from(self.max_notes),
@@ -1227,8 +1199,7 @@ impl ReaderPrefs {
             enabled_kinds,
             disabled_kinds,
             on_save: self.on_save_check,
-            stopped_until_ms: self.stopped_until_ms.unwrap_or(0),
-            gone_models,
+            stops: self.stops.clone(),
             ..delu_ai::ReaderSettings::default()
         }
     }
