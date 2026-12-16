@@ -14,6 +14,7 @@ use super::{
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
+use crate::delu_reader::state::CommentsTrouble;
 use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext, px};
 
@@ -8016,20 +8017,21 @@ fn a_card_action_that_cannot_write_says_not_saved_in_its_card(cx: &mut TestAppCo
     );
 }
 
-/// The comments cannot be opened for this note (their sync cannot land:
-/// the sidecar is frozen and the commented words changed, so the
-/// re-anchor write fails): one plain line where the comments would be,
-/// with Try again — not a toast, not the failed-read face — and Try
-/// again recovers once the sidecar writes again.
+/// The comments are on screen but cannot take a change (their sync cannot
+/// land: the sidecar is frozen and the commented words changed, so the
+/// re-anchor write fails): one plain line where the comments are, saying
+/// the changes are not saved, with Try again — not a toast, not the
+/// failed-read face, and never "could not be opened" while cards show.
+/// Try again recovers once the sidecar writes again.
 #[gpui::test]
-fn comments_that_cannot_open_say_so_in_the_margin(cx: &mut TestAppContext) {
+fn unsaved_comment_changes_say_so_in_the_margin(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other.\n",
     );
     draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("comments-open-failed").is_none(),
+        cx.debug_bounds("comments-save-failed").is_none(),
         "setup: no line while the sidecar opens"
     );
     // A saved comment, then its sidecar frozen and the commented words
@@ -8053,29 +8055,41 @@ fn comments_that_cannot_open_say_so_in_the_margin(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     let (failed, trouble) = ws.read_with(cx, |w, _| {
         (
-            w.reader.comments_open_failed,
+            w.reader.comments_trouble,
             w.reader.error().map(str::to_owned),
         )
     });
-    assert!(failed, "the open failure is recorded");
+    assert_eq!(
+        failed,
+        CommentsTrouble::NotSaved,
+        "the save failure is recorded"
+    );
     assert_eq!(trouble, None, "the Delu bar says nothing about it");
+    let line = cx
+        .debug_bounds("comments-save-failed")
+        .expect("one plain line stands where the comments are");
     assert!(
-        cx.debug_bounds("comments-open-failed").is_some(),
-        "one plain line stands where the comments would be"
+        line.origin.y > px(0.),
+        "the line keeps the first card's top space, not the header's"
+    );
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_none(),
+        "and it does not say the comments could not be opened"
     );
     guard.thaw();
     let retry = cx
-        .debug_bounds("comments-open-failed-retry")
+        .debug_bounds("comments-save-failed-retry")
         .expect("Try again is drawn");
     cx.simulate_click(retry.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
-    assert!(
-        !ws.read_with(cx, |w, _| w.reader.comments_open_failed),
-        "Try again reopened the comments"
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comments_trouble),
+        CommentsTrouble::None,
+        "Try again landed the changes"
     );
     assert!(
-        cx.debug_bounds("comments-open-failed").is_none(),
+        cx.debug_bounds("comments-save-failed").is_none(),
         "and the line went"
     );
 }
@@ -8105,19 +8119,65 @@ fn comments_that_cannot_open_say_so_on_a_phone(cx: &mut TestAppContext) {
     cx.simulate_input("s");
     pump_sync(cx);
     draw(cx, &ws, (390., 844.));
-    assert!(
-        ws.read_with(cx, |w, _| w.reader.comments_open_failed),
-        "setup: the open failure is recorded"
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comments_trouble),
+        CommentsTrouble::NotSaved,
+        "setup: the save failure is recorded"
     );
     ws.update_in(cx, |w, window, cx| w.reader_toggle_notes(window, cx));
     cx.run_until_parked();
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("comments-open-failed").is_some(),
-        "the sheet's one line says the comments could not be opened"
+        cx.debug_bounds("comments-save-failed").is_some(),
+        "the sheet's one line says the changes are not saved"
     );
     guard.thaw();
 }
+
+/// The other failure: nothing could be loaded (the bridge would not open).
+/// The line says the comments could not be opened, never that a change was
+/// not saved, and Try again clears it once the open succeeds.
+#[gpui::test]
+fn comments_that_cannot_open_say_so_in_the_margin(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    // The state the Bridge::open sites record: nothing was loaded.
+    ws.update(cx, |w, cx| {
+        w.reader.comments_trouble = CommentsTrouble::NotOpened;
+        if let Some(m) = w.reader.margin.clone() {
+            m.update(cx, |_, cx| cx.notify());
+        }
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_some(),
+        "the line says the comments could not be opened"
+    );
+    assert!(
+        cx.debug_bounds("comments-save-failed").is_none(),
+        "and it does not say a change was not saved"
+    );
+    let retry = cx
+        .debug_bounds("comments-open-failed-retry")
+        .expect("Try again is drawn");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comments_trouble),
+        CommentsTrouble::None,
+        "the successful open cleared the line"
+    );
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_none(),
+        "and the line went"
+    );
+}
+
 /// The author's highlight with their comment on the same words, both
 /// lost: one Detached entry, the comment under the quote, acting on both.
 #[gpui::test]
