@@ -634,14 +634,15 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
         .and_then(Confidence::parse)
         .unwrap_or(Confidence::Medium);
 
-    // Local models only: a body that is itself one question saying the
-    // same as the question line (same content words, ignoring case, small
-    // words and marks) shows the question line only. In doubt, keep both.
+    // Local models only: a body that is itself one question asking the
+    // same as the question line shows the question line only (at least
+    // 70% of the shorter one's content words in the other, and neither
+    // side carrying a negation, number or name the other lacks). In
+    // doubt, keep both.
     if ctx.plan.local_limit
-        && !question.is_empty()
         && is_single_question(&body)
-        && crate::text::content_word_list(&body) == crate::text::content_word_list(&question)
-        && crate::text::content_word_list(&body).len() >= 2
+        && is_question_line(&question)
+        && crate::text::same_question(&body, &question)
     {
         body.clear();
     }
@@ -1790,10 +1791,10 @@ mod tests {
         p.local_limit = true;
         p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
         // Same words, differing only in case, small words and marks.
-        let mut a = ann("b1", "Everyone always", "question", "minor", "high");
-        a["body"] = json!("What evidence shows the benefits outweigh the risks?");
-        a["question_for_author"] = json!("what evidence shows benefits outweigh risks");
-        let out = run(&p, vec![a], &Feedback::default());
+        let mut exact = ann("b1", "Everyone always", "question", "minor", "high");
+        exact["body"] = json!("What evidence shows the benefits outweigh the risks?");
+        exact["question_for_author"] = json!("what evidence shows benefits outweigh risks");
+        let out = run(&p, vec![exact], &Feedback::default());
         assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(
             out[0].body, "",
@@ -1805,11 +1806,33 @@ mod tests {
             "what evidence shows benefits outweigh risks"
         );
 
-        // A different question in the body is kept beside the line.
-        let mut b = ann("b1", "Everyone always", "question", "minor", "high");
-        b["body"] = json!("What specific evidence shows the benefits outweigh the risks?");
-        b["question_for_author"] = json!("What evidence shows benefits outweigh risks?");
-        let out = run(&p, vec![b], &Feedback::default());
+        // The real local pair: one extra word ("specific") still asks the
+        // same (shorter side wholly inside the other), so one shows.
+        let mut real_pair = ann("b1", "Everyone always", "question", "minor", "high");
+        real_pair["body"] = json!("What specific evidence shows the benefits outweigh the risks?");
+        real_pair["question_for_author"] = json!("What evidence shows benefits outweigh risks?");
+        let out = run(&p, vec![real_pair], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].body, "", "near-pair body dropped: {}", out[0].body);
+        assert_eq!(
+            out[0].question_for_author,
+            "What evidence shows benefits outweigh risks?"
+        );
+
+        // Author against you: still the same ask (6 of 7 shorter words in
+        // the other, both negated alike), so one shows.
+        let mut b2 = ann("b1", "Everyone always", "question", "minor", "high");
+        b2["body"] = json!("How does the author ensure tools aren't left unused?");
+        b2["question_for_author"] = json!("How would you ensure tools aren't left unused?");
+        let out = run(&p, vec![b2], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].body, "", "author/you pair dropped: {}", out[0].body);
+
+        // A clearly different question is kept beside the line.
+        let mut different = ann("b1", "Everyone always", "question", "minor", "high");
+        different["body"] = json!("What specific evidence shows the benefits outweigh the risks?");
+        different["question_for_author"] = json!("Why does the cafe rent matter to the street?");
+        let out = run(&p, vec![different], &Feedback::default());
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(
             out[0].body.contains("specific evidence"),
@@ -1817,10 +1840,46 @@ mod tests {
             out[0].body
         );
 
-        let mut c = ann("b1", "Everyone always", "question", "minor", "high");
-        c["body"] = json!("The claim is broad. What specific evidence shows it?");
-        c["question_for_author"] = json!("What evidence shows it?");
-        let out = run(&p, vec![c], &Feedback::default());
+        // can against can't: a negation one side lacks keeps both.
+        let mut e = ann("b1", "Everyone always", "question", "minor", "high");
+        e["body"] = json!("Can this claim stand without more evidence?");
+        e["question_for_author"] = json!("Can't this claim stand without more evidence?");
+        let out = run(&p, vec![e], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.contains("Can this claim"),
+            "can/can't both kept: {}",
+            out[0].body
+        );
+
+        // 2 years against 10 years: a number one side lacks keeps both.
+        let mut f = ann("b1", "Everyone always", "question", "minor", "high");
+        f["body"] = json!("Can the rent carry the cafe in 2 years?");
+        f["question_for_author"] = json!("Can the rent carry the cafe in 10 years?");
+        let out = run(&p, vec![f], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.contains("2 years"),
+            "2/10 years both kept: {}",
+            out[0].body
+        );
+
+        // A name one side lacks keeps both.
+        let mut g = ann("b1", "Everyone always", "question", "minor", "high");
+        g["body"] = json!("What does Paris gain from the rent?");
+        g["question_for_author"] = json!("What does the rent gain?");
+        let out = run(&p, vec![g], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.contains("Paris"),
+            "a name one side lacks keeps both: {}",
+            out[0].body
+        );
+
+        let mut prose = ann("b1", "Everyone always", "question", "minor", "high");
+        prose["body"] = json!("The claim is broad. What specific evidence shows it?");
+        prose["question_for_author"] = json!("What evidence shows it?");
+        let out = run(&p, vec![prose], &Feedback::default());
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(
             out[0].body.contains("The claim is broad."),

@@ -230,6 +230,85 @@ pub(crate) fn content_word_list(s: &str) -> Vec<String> {
     content_words(&word_tokens(s))
 }
 
+/// Whether two texts ask the same thing closely enough that showing both
+/// says it twice (the local pair rule; callers check both are single
+/// questions): at least 70% of the shorter one's content words appear in
+/// the other, and neither side carries a negation, a number or a name the
+/// other lacks. In doubt, false: keep both.
+pub(crate) fn same_question(a: &str, b: &str) -> bool {
+    let wa = content_word_list(a);
+    let wb = content_word_list(b);
+    if wa.len() < 2 || wb.len() < 2 {
+        return false;
+    }
+    let (short, other) = if wa.len() <= wb.len() {
+        (&wa, &wb)
+    } else {
+        (&wb, &wa)
+    };
+    let hits = short.iter().filter(|w| other.contains(w)).count();
+    hits * 10 >= short.len() * 7
+        && negation_set(a) == negation_set(b)
+        && number_set(a) == number_set(b)
+        && name_set(a) == name_set(b)
+}
+
+const NEGATIONS: [&str; 10] = [
+    "cannot", "never", "neither", "no", "nobody", "none", "nor", "not", "nothing", "nowhere",
+];
+
+/// A text's negation markers: standalone negative words, plus `nt` for an
+/// `n't` contraction (word tokens split "can't" into "can" and "t").
+fn negation_set(s: &str) -> Vec<String> {
+    let mut out: Vec<String> = word_tokens(s)
+        .iter()
+        .map(|(w, _, _)| w.clone())
+        .filter(|w| NEGATIONS.contains(&w.as_str()))
+        .collect();
+    let lower = s.to_lowercase();
+    if (lower.contains("n't") || lower.contains("n\u{2019}t")) && !out.iter().any(|w| w == "nt") {
+        out.push("nt".to_owned());
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A text's number tokens (any token carrying a digit), sorted and deduped.
+fn number_set(s: &str) -> Vec<String> {
+    let mut out: Vec<String> = word_tokens(s)
+        .iter()
+        .map(|(w, _, _)| w.clone())
+        .filter(|w| w.chars().any(|c| c.is_ascii_digit()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// A text's names: capitalised words that are not the first word of a
+/// sentence (so "What" opening a question is no name, "Paris" inside one
+/// is), lowercased, sorted and deduped.
+fn name_set(s: &str) -> Vec<String> {
+    let tokens = word_tokens(s);
+    let mut out: Vec<String> = Vec::new();
+    let mut prev_end = 0usize;
+    for (i, (w, a, b)) in tokens.iter().enumerate() {
+        let sentence_first = i == 0
+            || s[prev_end..*a]
+                .chars()
+                .any(|c| matches!(c, '.' | '?' | '!' | '\u{3002}' | '\u{ff01}' | '\u{ff1f}'));
+        let capitalised = s[*a..*b].chars().next().is_some_and(char::is_uppercase);
+        if capitalised && !sentence_first {
+            out.push(w.clone());
+        }
+        prev_end = *b;
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 fn content_words(tokens: &[(String, usize, usize)]) -> Vec<String> {
     tokens
         .iter()
