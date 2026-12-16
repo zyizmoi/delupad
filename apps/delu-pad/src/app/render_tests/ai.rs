@@ -705,10 +705,237 @@ fn a_missing_saved_model_press_rechecks_the_server_once(cx: &mut TestAppContext)
     );
 }
 
-/// R on a detached comment with no selection: the line says to select the
-/// new words; the header does not say failed.
+/// The missing-model rig with the gate shut: the saved pick is
+/// fake-model-1, the fake server lists fake-model-0 only, and one probe
+/// has answered so already. Returns the window, context, fake and note key.
+#[cfg(not(target_family = "wasm"))]
+fn missing_model_gated_setup(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    crate::app::render_tests::getting_started::FakeLocal,
+) {
+    missing_model_gated_setup_files(
+        cx,
+        &[(
+            "Parking".to_owned(),
+            "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n".to_owned(),
+        )],
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn missing_model_gated_setup_files<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    crate::app::render_tests::getting_started::FakeLocal,
+) {
+    use crate::app::render_tests::getting_started::{FakeLocal, set_fake_local};
+
+    let (ws, cx) = open_files(cx, files);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "fake-model-1:latest".to_owned();
+            },
+            cx,
+        );
+    });
+    let fake = FakeLocal::new(true, true, 0);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    set_fake_local(cx, &fake);
+    fake.open_gate();
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+    fake.close_gate();
+    (ws, cx, fake)
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn press_recheck_state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (bool, bool, String) {
+    let pending = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .as_ref()
+            .map(|p| (p.started_ms, p.provider))
+    });
+    let (word, waiting) = ws.read_with(cx, |w, _| {
+        (w.reader.bar_status().word.clone(), w.reader.press_waiting)
+    });
+    (
+        pending.is_some(),
+        waiting,
+        format!(
+            "word={word} started={:?} provider={:?}",
+            pending.map(|(s, _)| s),
+            pending.map(|(_, p)| p)
+        ),
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn pump_ms(cx: &mut VisualTestContext, steps: usize) {
+    for _ in 0..steps {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+}
+
+/// A waiting press whose look is replaced by another look is dropped (not
+/// left Some forever) and the next press asks anew; a press waiting past
+/// the probe's time limit starts anew at the next press.
 #[gpui::test]
-fn r_on_detached_without_selection_says_select_not_failed(cx: &mut TestAppContext) {
+fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
+    let (ws, cx, _fake) = missing_model_gated_setup(cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, waiting, why) = press_recheck_state(&ws, cx);
+    assert!(pending && waiting, "the press waits on its look: {why}");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.bar_status().word.clone()),
+        "reading",
+        "the header shows the busy word while waiting: {why}"
+    );
+
+    // Another look replaces the waiting press's look (a fresh probe answer
+    // is seeded, then a new probe begins): the press is dropped.
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.to_owned(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "fake-model-0:latest".to_owned(),
+                    size_bytes: None,
+                    context_length: None,
+                }],
+            }),
+        );
+    });
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    let (pending, waiting, why) = press_recheck_state(&ws, cx);
+    assert!(
+        !pending && !waiting,
+        "the replaced look dropped the waiting press: {why}"
+    );
+
+    // And the next press waits anew (it is not stuck behind the old one).
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, waiting, why) = press_recheck_state(&ws, cx);
+    assert!(pending && waiting, "a fresh press waits anew: {why}");
+
+    // Backdated past the probe's time limit, the next press starts anew:
+    // a new probe generation answers it.
+    let gen_before = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .local_probe_gen
+    });
+    cx.update(|_, app| {
+        if let Some(p) = app
+            .global_mut::<crate::delu_settings::ReaderUi>()
+            .press_recheck
+            .as_mut()
+        {
+            p.started_ms = p.started_ms.saturating_sub(60_000);
+        }
+    });
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let gen_after = cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .local_probe_gen
+    });
+    assert!(
+        gen_after > gen_before,
+        "the expired press started a new look ({gen_before} -> {gen_after})"
+    );
+}
+
+/// The provider changed while the look was out: the waiting press is
+/// dropped and nothing is checked for the new provider by it.
+#[gpui::test]
+fn a_provider_change_drops_the_waiting_press(cx: &mut TestAppContext) {
+    let (ws, cx, fake) = missing_model_gated_setup(cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, _, why) = press_recheck_state(&ws, cx);
+    assert!(pending, "the press waits: {why}");
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::Anthropic,
+            cx,
+        );
+    });
+    fake.open_gate();
+    pump_ms(cx, 10);
+    let (pending, waiting, why) = press_recheck_state(&ws, cx);
+    assert!(
+        !pending && !waiting,
+        "the provider change dropped the waiting press: {why}"
+    );
+    let runs = ws.read_with(cx, |w, _| w.reader.runs.len());
+    assert_eq!(runs, 0, "nothing was checked by the dropped press");
+}
+
+/// Another note is open when the look lands: the waiting press checks
+/// nothing there.
+#[gpui::test]
+fn a_note_change_drops_the_waiting_press(cx: &mut TestAppContext) {
+    let long = "Everyone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.";
+    let (ws, cx, fake) = missing_model_gated_setup_files(
+        cx,
+        &[
+            ("Parking".to_owned(), format!("# Parking\n\n{long}\n")),
+            ("Other".to_owned(), format!("# Other\n\n{long}\n")),
+        ],
+    );
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_ms(cx, 5);
+    let (pending, _, why) = press_recheck_state(&ws, cx);
+    assert!(pending, "the press waits: {why}");
+    let second = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| Some(&e.id) != w.current.as_ref())
+            .map(|e| e.id.clone())
+            .expect("the second note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&second, window, cx));
+    pump_ms(cx, 3);
+    fake.open_gate();
+    pump_ms(cx, 10);
+    let (pending, waiting, why) = press_recheck_state(&ws, cx);
+    assert!(
+        !pending && !waiting,
+        "the note change dropped the waiting press: {why}"
+    );
+    let runs = ws.read_with(cx, |w, _| w.reader.runs.len());
+    assert_eq!(runs, 0, "nothing was checked anywhere by the dropped press");
+}
+
+/// R on a detached comment with no selection: the panel sentence flashes;
+/// the header does not say failed, and no undrawn line is set.
+#[gpui::test]
+fn r_on_detached_without_selection_flashes_the_panel_sentence(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
         cx,
         include_str!(
@@ -776,21 +1003,23 @@ fn r_on_detached_without_selection_says_select_not_failed(cx: &mut TestAppContex
     });
     cx.simulate_keystrokes("r");
     draw(cx, &ws, (1360., 900.));
-    let (line, failed_word) = ws.read_with(cx, |w, _| {
+    let (flashing, line, failed_word) = ws.read_with(cx, |w, _| {
         let key = w.reader.note_key().expect("a note").to_owned();
         (
-            w.reader
-                .errors
-                .get(&key)
-                .cloned()
-                .map(|l| format!("{l} || failures={:?}", w.reader.failures.get(&key).cloned())),
+            w.reader.detached_hint_until > crate::delu_reader::clock::now_ms(),
+            w.reader.errors.get(&key).cloned(),
             w.reader.bar_status().word.clone(),
         )
     });
     assert!(
-        line.as_deref()
+        flashing,
+        "the panel sentence flashes after R with no selection ({prep})"
+    );
+    assert!(
+        !line
+            .as_deref()
             .is_some_and(|l| l.contains("Select the new words")),
-        "the line says to select first: {line:?} ({prep})"
+        "the never-drawn line is gone: {line:?}"
     );
     assert_ne!(
         failed_word, "failed",

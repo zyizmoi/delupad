@@ -23,6 +23,7 @@ use crate::design::{Button, ButtonSize, color, icon};
 use crate::editor::view::Editor;
 use crate::model::BlockId;
 use crate::theme;
+use crate::ui::TipExt as _;
 
 /// Vertical space kept between two notes.
 const GAP: f32 = 19.;
@@ -139,6 +140,9 @@ impl Render for MarginView {
         // leaving focus mode: the notes fade back over `--dur-medium` (design/motion.md, "Focus mode")
         let epoch = ws.read(cx).chrome_epoch;
         let now = super::clock::now_ms() as i64;
+        let has_selection = ws.read(cx).reader_has_selection(cx);
+        let flashing = r.detached_hint_until > now.max(0) as u64;
+        let compact = crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
         let ed = self.editor.read(cx);
         let oy = ed.content_origin.get().y;
         let (ml, content) = ed.margin.column.get();
@@ -698,7 +702,16 @@ impl Render for MarginView {
             .size_full()
         };
         let detached_el = (!detached.is_empty()).then(|| {
-            detached_section(&detached, detached_open, selected.clone(), (base, foot), cx)
+            detached_section(
+                &detached,
+                detached_open,
+                selected.clone(),
+                has_selection,
+                flashing,
+                compact,
+                (base, foot),
+                cx,
+            )
         });
         col.child(watch)
             .children(prompt)
@@ -1626,10 +1639,18 @@ fn detached_top(tops: &[f32], wants: &[Want]) -> f32 {
 /// found again after an edit. Each can be deleted or re-attached to the text now selected.
 /// Picking one selects it as a card is picked (the margin takes the keys,
 /// R re-attaches and D deletes from the keyboard, as on the other cards).
+/// The detached panel's own instruction. The Re-attach button carries it as
+/// its tooltip while nothing is selected, and R (or the button) with no
+/// selection flashes the sentence in the panel's ink.
+const DETACHED_SELECT_WORDS: &str = "Select new words in the note to re-attach, or delete them.";
+
 fn detached_section(
     items: &[super::state::Detached],
     open: bool,
     selected: Option<String>,
+    has_selection: bool,
+    flashing: bool,
+    compact: bool,
     (base, top): (f32, f32),
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
@@ -1640,7 +1661,15 @@ fn detached_section(
         .w(px(margin_w()))
         // a press here must not reach the editor underneath: it would move the caret and lose the selection to re-attach to
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(detached_group(items, open, selected, cx))
+        .child(detached_group(
+            items,
+            open,
+            selected,
+            has_selection,
+            flashing,
+            compact,
+            cx,
+        ))
         .into_any_element()
 }
 
@@ -1650,6 +1679,9 @@ pub(super) fn detached_group(
     items: &[super::state::Detached],
     open: bool,
     selected: Option<String>,
+    has_selection: bool,
+    flashing: bool,
+    compact: bool,
     cx: &mut Context<MarginView>,
 ) -> AnyElement {
     let head = div()
@@ -1690,7 +1722,20 @@ pub(super) fn detached_group(
         .gap(px(6.))
         .child(head);
     if open {
-        sec = sec.child(div().text_size(px(12.)).line_height(px(16.)).text_color(ink(Token::Ink3)).child("Their text is gone. Select new words in the note to re-attach, or delete them."));
+        sec = sec.child(
+            div()
+                .id("detached-select-words")
+                .role(Role::Label)
+                .aria_label(if flashing {
+                    DETACHED_SELECT_WORDS
+                } else {
+                    ""
+                })
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(ink(if flashing { Token::Ink } else { Token::Ink3 }))
+                .child("Their text is gone. Select new words in the note to re-attach, or delete them."),
+        );
         for d in items {
             let (r, x) = (d.all_ids(), d.all_ids());
             let s = d.id.clone();
@@ -1765,6 +1810,9 @@ pub(super) fn detached_group(
                         .child(super::own::snippet(&super::own::plain(&d.body), 90)),
                 );
             }
+            // No selection (off phones, where the tap arms instead): the
+            // button is dim, and its tooltip says the panel's sentence.
+            let dim = !compact && !has_selection;
             sec = sec.child(
                 item.child(
                     div()
@@ -1772,24 +1820,33 @@ pub(super) fn detached_group(
                         .gap(px(3.))
                         .pt(px(3.))
                         .child(
-                            Button::outline(SharedString::from(format!("reattach-{}", d.id)))
-                                .sized(if crate::delu_mobile::touch_density() {
-                                    ButtonSize::Touch
-                                } else {
-                                    ButtonSize::Xs
-                                })
-                                .when(cfg!(test), |b| {
-                                    b.debug_selector(|| "detached-reattach".into())
-                                })
-                                .label("Re-attach to selection")
-                                .when(picked, |b| b.kbd("R"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    let ids = r.clone();
-                                    let _ = this.ws.update(cx, |w, cx| {
-                                        w.reader_reattach_all(&ids, window, cx)
-                                    });
-                                })),
+                            div()
+                                .id(SharedString::from(format!("reattach-tip-{}", d.id)))
+                                .when(dim, |d| d.tip(DETACHED_SELECT_WORDS, None))
+                                .child(
+                                    Button::outline(SharedString::from(format!(
+                                        "reattach-{}",
+                                        d.id
+                                    )))
+                                    .sized(if crate::delu_mobile::touch_density() {
+                                        ButtonSize::Touch
+                                    } else {
+                                        ButtonSize::Xs
+                                    })
+                                    .when(cfg!(test), |b| {
+                                        b.debug_selector(|| "detached-reattach".into())
+                                    })
+                                    .label("Re-attach to selection")
+                                    .when(picked, |b| b.kbd("R"))
+                                    .when(dim, |b| b.disabled(true))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        let ids = r.clone();
+                                        let _ = this.ws.update(cx, |w, cx| {
+                                            w.reader_reattach_all(&ids, window, cx)
+                                        });
+                                    })),
+                                ),
                         )
                         .child(
                             Button::outline(SharedString::from(format!("drop-{}", d.id)))

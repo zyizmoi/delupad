@@ -2483,6 +2483,18 @@ pub(crate) enum LocalProbe {
     NotFound,
 }
 
+/// A press waiting on one fresh look at the local server: which probe
+/// generation answers it, when it started, and the note and provider it
+/// was pressed for (a look landing for another note or provider checks
+/// nothing).
+pub(crate) struct PressRecheck {
+    pub(crate) kind: crate::delu_reader::CheckKind,
+    pub(crate) probe_gen: u64,
+    pub(crate) started_ms: u64,
+    pub(crate) note_key: String,
+    pub(crate) provider: Provider,
+}
+
 /// The settings page's state that is not saved: the key store, the key field, the open menu.
 pub(crate) struct ReaderUi {
     /// The provider row being looked at (its detail is shown); `None` looks
@@ -2491,8 +2503,10 @@ pub(crate) struct ReaderUi {
     pub(crate) viewed: Option<Provider>,
     /// A Check me press waiting on one fresh look at the local server (the
     /// saved model missing from the last answered list): the press resumes
-    /// itself when that look lands, once, with no polling.
-    pub(crate) press_recheck: Option<crate::delu_reader::CheckKind>,
+    /// itself when that look lands, once, with no polling. Cleared by every
+    /// end or replacement of a look and by provider or note changes, and
+    /// re-asked when older than the probe's time limit.
+    pub(crate) press_recheck: Option<PressRecheck>,
     /// The provider the key field was opened for: save, hint, check, error
     /// and consent all use it, whatever row is looked at or comes into use
     /// while the field is open.
@@ -2514,7 +2528,7 @@ pub(crate) struct ReaderUi {
     /// picked), then one short look at the well-known ports. No polling, no launch probe.
     local_probe: LocalProbe,
     /// Bumped per probe start; a slower earlier answer never overwrites a newer probe.
-    local_probe_gen: u64,
+    pub(crate) local_probe_gen: u64,
     /// What the last probe found, for the row and the detail (session-only; the saved
     /// kind and address live in the preferences once picked or typed).
     local_found: Option<delu_llm::DiscoveredLocalServer>,
@@ -5635,6 +5649,17 @@ impl Workspace {
         let ui = cx.global_mut::<ReaderUi>();
         ui.local_probe = LocalProbe::Probing;
         ui.local_probe_gen += 1;
+        // A look begun for any other reason replaces the one a waiting
+        // press asked for: that press is dropped, never left waiting on a
+        // look that will not land for it.
+        if ui
+            .press_recheck
+            .as_ref()
+            .is_some_and(|p| p.probe_gen != ui.local_probe_gen)
+        {
+            ui.press_recheck = None;
+            self.reader.press_waiting = false;
+        }
         ui.local_error = None;
         // Any begin spends this opening's one look, so the due check in
         // begin_local_probe_if_due does not start a second one behind it.
@@ -5676,6 +5701,18 @@ impl Workspace {
         .detach();
     }
 
+    /// Begins a fresh look even while one is out (an expired waiting press
+    /// starts anew): the older look's answer lands stale and changes
+    /// nothing.
+    pub(crate) fn reader_probe_local_again(&mut self, cx: &mut Context<Self>) {
+        if !cx.has_global::<ReaderUi>() {
+            return;
+        }
+        let generation = self.begin_local_probe(cx);
+        self.spawn_local_probe(generation, cx);
+        cx.notify();
+    }
+
     /// Begins and spawns discovery in one step (button, picker, and Getting
     /// started paths: the flow's AI screen calls this when it enters).
     pub(crate) fn reader_probe_local_now(&mut self, cx: &mut Context<Self>) {
@@ -5704,6 +5741,16 @@ impl Workspace {
         let save: (Option<LocalKind>, Option<String>, bool) = {
             let ui = cx.global_mut::<ReaderUi>();
             if ui.local_probe_gen != generation {
+                // Stale look: it ends here. A press waiting on this very
+                // look is dropped with it, never left Some.
+                if ui
+                    .press_recheck
+                    .as_ref()
+                    .is_some_and(|p| p.probe_gen == generation)
+                {
+                    ui.press_recheck = None;
+                    self.reader.press_waiting = false;
+                }
                 return;
             }
             match &found {
