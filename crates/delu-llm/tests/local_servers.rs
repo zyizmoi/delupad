@@ -404,11 +404,6 @@ async fn lmstudio_profile_supplements_context_from_rest_list() {
         Some(32768),
         "loaded window from the v1 REST list"
     );
-    assert_eq!(
-        chat_model.max_context_length,
-        Some(131_072),
-        "the maximum stays display-only, apart from the window"
-    );
 
     let kind = ProviderKind::LmStudio;
     let c = client(kind.clone(), Some(fake.root.clone()), "qwen2.5-7b-instruct");
@@ -458,13 +453,14 @@ async fn llama_profile_streams_reasoning_separately_from_text() {
 
     let found = probe(&fake.root, LocalServerKind::Custom, 2_000)
         .await
-        .expect("llama profile found as custom");
-    assert_eq!(found.kind, LocalServerKind::Custom);
+        .expect("llama profile found");
+    // A typed address is named by what answers there, and keeps that address.
+    assert_eq!(found.kind, LocalServerKind::LlamaCpp);
+    assert_eq!(found.root, fake.root);
     assert_eq!(found.models[0].id, "m.gguf");
     assert_eq!(
-        found.models[0].chat,
-        Some(true),
-        "output modality text chats (quoted architecture)"
+        found.models[0].chat, None,
+        "text output alone proves nothing: a reranker has it too"
     );
 
     let kind = ProviderKind::OpenAiCompatible {
@@ -1100,7 +1096,6 @@ async fn address_shapes_all_probe_the_same_server() {
             .unwrap_or_else(|e| panic!("{root} probes: {e}"));
         assert_eq!(found.models[0].id, "m", "{root}");
         assert_eq!(found.models[0].context_length, Some(8192), "{root}");
-        assert_eq!(found.models[0].max_context_length, Some(16384), "{root}");
     }
     fake.stop();
 }
@@ -1271,7 +1266,7 @@ async fn llama_profile_reports_context_length_from_props() {
 
 /// F2: the server says what each model is (LM Studio REST `type`, here
 /// the v1 list's `llm`/`embedding`); known non-chat models are marked
-/// and `chat_model_ids` never offers them, while the full probe answer
+/// and `retain_chat_models` never offers them, while the full probe answer
 /// still lists everything the server holds.
 #[tokio::test]
 async fn lmstudio_profile_offers_only_chat_models() {
@@ -1296,8 +1291,11 @@ async fn lmstudio_profile_offers_only_chat_models() {
     assert_eq!(found.models.len(), 2, "the probe still lists everything");
     assert_eq!(found.models[0].chat, Some(true));
     assert_eq!(found.models[1].chat, Some(false));
+    let mut offered = found.models;
+    delu_llm::retain_chat_models(&mut offered);
+    let ids: Vec<&str> = offered.iter().map(|m| m.id.as_str()).collect();
     assert_eq!(
-        delu_llm::chat_model_ids(&found.models),
+        ids,
         ["chat-7b"],
         "embedding model is not offered as a chat choice"
     );
@@ -1456,6 +1454,122 @@ async fn custom_address_to_ollama_still_sizes_the_context() {
         chats[0]
     );
     fake.stop();
+}
+
+/// A server that only lists its models, with the card shape given.
+async fn listing(card: &'static str) -> Fake {
+    start(move |req: &Seen| {
+        if req.first_line.starts_with("GET /v1/models") {
+            Resp::Json(
+                200,
+                "application/json",
+                format!(r#"{{"object":"list","data":[{card}]}}"#),
+            )
+        } else {
+            Resp::Json(404, "application/json", "{}".to_owned())
+        }
+    })
+    .await
+}
+
+/// H1: the others the branch knows are found the way Ollama and LM Studio are, several
+/// at once, each named by what its own list says (quoted shapes), at the address that
+/// answered.
+#[tokio::test]
+async fn every_known_server_is_found_and_named_when_several_run() {
+    let cases = [
+        (
+            listing(r#"{"id":"v","object":"model","created":1,"owned_by":"vllm","max_model_len":4096}"#)
+                .await,
+            LocalServerKind::Vllm,
+        ),
+        (
+            listing(r#"{"id":"k","object":"model","created":1,"owned_by":"koboldcpp","root":"koboldcpp"}"#)
+                .await,
+            LocalServerKind::KoboldCpp,
+        ),
+        (
+            listing(r#"{"id":"g","object":"model","created":0,"owned_by":"humanity"}"#).await,
+            LocalServerKind::Gpt4All,
+        ),
+        // text-generation-webui signs "user"; LocalAI signs nothing. Neither names itself.
+        (
+            listing(r#"{"id":"t","object":"model","created":0,"owned_by":"user"}"#).await,
+            LocalServerKind::Custom,
+        ),
+        (
+            listing(r#"{"id":"l","object":"model"}"#).await,
+            LocalServerKind::Custom,
+        ),
+    ];
+    // What may hold a busy port and is not a model server: a bare reply, and a
+    // refusal (macOS answers port 5000 itself with 403).
+    let bare = start(|_: &Seen| {
+        Resp::Json(
+            200,
+            "application/json",
+            r#"{"data":[{"id":"x"}]}"#.to_owned(),
+        )
+    })
+    .await;
+    let refusing = start(|_: &Seen| Resp::Json(403, "text/plain", String::new())).await;
+
+    let mut roots: Vec<(String, LocalServerKind)> = cases
+        .iter()
+        .map(|(fake, kind)| (fake.root.clone(), *kind))
+        .collect();
+    roots.push((bare.root.clone(), LocalServerKind::Custom));
+    roots.push((refusing.root.clone(), LocalServerKind::Custom));
+    let found = delu_llm::discover_local_servers(&FetchHttp::no_proxy(), &roots, 5_000).await;
+    let got: Vec<(&str, LocalServerKind)> =
+        found.iter().map(|f| (f.root.as_str(), f.kind)).collect();
+    let want: Vec<(&str, LocalServerKind)> = cases
+        .iter()
+        .map(|(fake, kind)| (fake.root.as_str(), *kind))
+        .collect();
+    assert_eq!(got, want);
+    assert_eq!(found[0].models[0].context_length, Some(4096), "vLLM's card");
+    for (fake, _) in cases {
+        fake.stop();
+    }
+    bare.stop();
+    refusing.stop();
+}
+
+/// H8: one limit for the whole look, however many models a server lists and however
+/// slowly it answers about each, and beside a server that never answers at all.
+#[tokio::test]
+async fn the_look_has_one_deadline_for_everything() {
+    let names: Vec<String> = (0..40).map(|i| format!(r#"{{"name":"m{i}"}}"#)).collect();
+    let tags = format!(r#"{{"models":[{}]}}"#, names.join(","));
+    let slow = start(move |req: &Seen| {
+        if req.first_line.starts_with("GET /api/tags") {
+            Resp::Json(200, "application/json", tags.clone())
+        } else {
+            Resp::Hold
+        }
+    })
+    .await;
+    let silent = start(|_: &Seen| Resp::Hold).await;
+    let roots = vec![
+        (slow.root.clone(), LocalServerKind::Ollama),
+        (silent.root.clone(), LocalServerKind::LmStudio),
+    ];
+    let http = FetchHttp::no_proxy();
+    let found = tokio::time::timeout(
+        Duration::from_millis(2_500),
+        delu_llm::discover_local_servers(&http, &roots, 800),
+    )
+    .await
+    .expect("one deadline, not one per request");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].models.len(), 40);
+    assert!(
+        found[0].models.iter().all(|m| m.chat.is_none()),
+        "unanswered stays unknown"
+    );
+    slow.stop();
+    silent.stop();
 }
 
 /// F3: discovery returns every server that answers, at injected roots

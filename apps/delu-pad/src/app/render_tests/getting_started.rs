@@ -24,7 +24,7 @@ fn seen() -> bool {
     crate::settings::prefs().getting_started_seen
 }
 
-fn click(cx: &mut VisualTestContext, selector: &'static str) {
+pub(crate) fn click(cx: &mut VisualTestContext, selector: &'static str) {
     // A control can join the page between draws (the local row when a
     // test switches local AI on): resize-repaint until it is there.
     for _ in 0..8 {
@@ -2914,6 +2914,8 @@ struct FakeLocalState {
     delay_ms: u64,
     models: usize,
     hits: usize,
+    /// Every request to any port.
+    requests: usize,
     waker: Option<std::task::Waker>,
 }
 
@@ -2951,6 +2953,7 @@ impl FakeLocal {
                 delay_ms,
                 models: 1,
                 hits: 0,
+                requests: 0,
                 waker: None,
             })),
         }
@@ -2984,6 +2987,10 @@ impl FakeLocal {
     pub(crate) fn hits(&self) -> usize {
         self.state.lock().expect("fake lock").hits
     }
+
+    fn requests(&self) -> usize {
+        self.state.lock().expect("fake lock").requests
+    }
 }
 
 impl delu_ports::HttpClient for FakeLocal {
@@ -2991,8 +2998,16 @@ impl delu_ports::HttpClient for FakeLocal {
         &self,
         request: delu_ports::HttpRequest,
     ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        self.state.lock().expect("fake lock").requests += 1;
+        // It is Ollama: nothing listens on any other port.
+        if !request.url.contains(":11434/") {
+            return Box::pin(std::future::ready(Err(delu_ports::PortError::Io(
+                "connection refused".into(),
+            ))));
+        }
         let mut st = self.state.lock().expect("fake lock");
-        st.hits += 1;
+        // One per look: a look starts with the model list.
+        st.hits += usize::from(request.url.ends_with("/api/tags"));
         let (reply, gated) = if !st.up {
             (
                 Err(delu_ports::PortError::Io("connection refused".into())),
@@ -3076,6 +3091,11 @@ fn local_ai_off_hides_rows_sends_nothing_and_keeps_the_saved_choice(cx: &mut Tes
             cx,
         );
     });
+    // As main writes it: none of the local servers work adds a key to the file.
+    let saved_file =
+        || serde_json::to_string(&crate::settings::prefs().reader).expect("serializes");
+    let before = saved_file();
+    assert!(!before.contains("local_app"), "{before}");
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx);
     });
@@ -3096,7 +3116,11 @@ fn local_ai_off_hides_rows_sends_nothing_and_keeps_the_saved_choice(cx: &mut Tes
         cx.debug_bounds("On this computer").is_none(),
         "no local row in Settings while off"
     );
-    assert_eq!(fake.hits(), 0, "no probe to a local port at Settings open");
+    assert_eq!(
+        fake.requests(),
+        0,
+        "no probe to a local port at Settings open"
+    );
 
     ws.update(cx, |w, cx| w.reader_check_me(cx));
     for _ in 0..10 {
@@ -3104,7 +3128,11 @@ fn local_ai_off_hides_rows_sends_nothing_and_keeps_the_saved_choice(cx: &mut Tes
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(100));
     }
-    assert_eq!(fake.hits(), 0, "no request to a local port from Check me");
+    assert_eq!(
+        fake.requests(),
+        0,
+        "no request to a local port from Check me"
+    );
     let (in_use, kept, effective) = ws.read_with(cx, |w, _| {
         let prefs = crate::settings::prefs().reader;
         (
@@ -3136,7 +3164,12 @@ fn local_ai_off_hides_rows_sends_nothing_and_keeps_the_saved_choice(cx: &mut Tes
         cx.debug_bounds("On this computer").is_none(),
         "no local row on Meet Delu while off"
     );
-    assert_eq!(fake.hits(), 0, "the tour sent nothing local either");
+    assert_eq!(fake.requests(), 0, "the tour sent nothing local either");
+    assert_eq!(
+        saved_file(),
+        before,
+        "the saved choice is written as it was read"
+    );
 }
 
 /// The same saved local choice works again once local AI is switched on:
@@ -3921,7 +3954,6 @@ fn step5_found_local_row_comes_first(cx: &mut TestAppContext) {
                     id: "fake-model:latest".into(),
                     size_bytes: None,
                     context_length: None,
-                    max_context_length: None,
                     chat: None,
                 }],
             }),
