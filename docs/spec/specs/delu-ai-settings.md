@@ -592,12 +592,19 @@ and silently cuts what does not fit, so Delupad sets the window per
 request (`options.num_ctx`, sized from the prompt estimate, at most
 16,384, with `keep_alive` 5m; docs.ollama.com/api/chat). For every
 local server with a known cap (Ollama's ceiling, or a context length
-the server reported), a request over the cap first shrinks the way
-the engine already can (no earlier passages for a local model, then
-one paragraph under review) and is only then not sent, with the
-plain line "This note is too long for this model. Try a larger model,
-or a shorter note." Nothing is ever trimmed silently. With no known
-cap, the run goes ahead. A reply that cannot be read (broken JSON,
+the server reported), a request over the cap is read in parts (no
+earlier passages for a local model, and as many paragraphs under
+review as fit: unread or changed ones first, the newest edit first,
+then the note's order, sent in the note's order). The rest stays
+unread, and the line says how far the note is read: "Read 3 of 12
+paragraphs. Check again for the rest." (no "Check again" for an
+automatic read, which goes on by itself under the same gap and hourly
+cap). Once all of it is read, a further Check me starts over. A
+paragraph too big for the window even alone is never sent or cut:
+"One paragraph is too long for this model. Try a larger model, or
+shorten it." A note where nothing fits says "This note is too long for
+this model. Try a larger model, or a shorter note." Nothing is ever
+trimmed silently. With no known cap, the run goes ahead. A reply that cannot be read (broken JSON,
 a reply cut off at the cap) is not read-and-empty: nothing is
 stored, the blocks stay unchecked for one automatic retry and
 settle only after the second unreadable answer (a manual press

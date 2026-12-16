@@ -3008,11 +3008,20 @@ impl Workspace {
         let mut calm_retry: Option<String> = None;
         let mut empty_validated: Option<usize> = None;
         let finish_did = run.plan().note_id.clone();
-        // How many paragraphs were planned when the model's window took only the first.
-        let shrunk_from = run.shrunk_from();
+        // How far the note is read when the model's window took only part of it, and
+        // whether what was left out is a paragraph too big to send.
+        let part = run.part();
+        let one_too_long = run.too_long_for_model() && part.is_some_and(|p| p.too_long == 1);
+        let mut was_read = false;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
-                match b.finish(run, result) {
+                let finished = b.finish(run, result);
+                was_read = matches!(
+                    finished,
+                    Ok(delu_reader::RunOutcome::Empty { .. }
+                        | delu_reader::RunOutcome::Created { .. })
+                );
+                match finished {
                     Ok(delu_reader::RunOutcome::Empty {
                         validated,
                         unlocated,
@@ -3063,10 +3072,12 @@ impl Workspace {
                     // answered unusably stays silent, like any empty read.
                     Ok(delu_reader::RunOutcome::TooLong) => {
                         settled_calm = true;
-                        hint = Some(
+                        hint = Some(if one_too_long {
+                            crate::delu_settings::PARAGRAPH_TOO_LONG.into()
+                        } else {
                             "This note is too long for this model. Try a larger model, or a shorter note."
-                                .into(),
-                        );
+                                .into()
+                        });
                     }
                     Ok(delu_reader::RunOutcome::NothingUsable { unlocated, drops }) => {
                         if unlocated > 0 || !drops.is_empty() {
@@ -3144,13 +3155,13 @@ impl Workspace {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
         // A read that took only part of the note says which part, instead of looking whole.
-        if let Some(planned) = shrunk_from
-            && live
+        if let Some(part) = part
+            && was_read
             && trouble.is_none()
             && failed_call.is_none()
             && hint.is_none()
         {
-            hint = Some(crate::delu_settings::read_part_line(planned));
+            hint = crate::delu_settings::read_part_line(part, manual);
         }
         self.reader_refresh_settled(finish_did.as_str(), &run_top);
         if trouble.is_none()

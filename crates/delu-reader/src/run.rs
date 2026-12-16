@@ -12,6 +12,18 @@ use delu_ports::VaultPath;
 
 use crate::retrieve::Earlier;
 
+/// How much of a note has been read when a local model's window takes it in parts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PartRead {
+    /// Paragraphs read once this run lands.
+    pub read: usize,
+    /// Paragraphs there are: those asked about by a Check me, the note's for an
+    /// automatic read.
+    pub of: usize,
+    /// Of the unread ones, how many do not fit the window even alone.
+    pub too_long: usize,
+}
+
 /// A run that has been planned and has its request built, but has not been sent.
 ///
 /// Holds no borrow of the session, so the editor can keep going while the model answers:
@@ -30,17 +42,17 @@ pub struct PendingRun {
     /// reviewed block a margin note may quote from. Empty on a whole-note run (any quote
     /// in a reviewed block may show). Filtered in `finish`, after post-processing.
     pub(crate) allowed: Vec<(delu_ai::BlockId, std::ops::Range<usize>)>,
-    /// The request does not fit the local model's known context, even after shrinking
-    /// (no earlier passages, one paragraph under review). It is never sent: `call` and
+    /// No paragraph under review fits the local model's known context, even alone
+    /// (no earlier passages). It is never sent: `call` and
     /// `call_stream` refuse it without touching the client, and `finish` settles the
-    /// run as [`RunOutcome::TooLong`] so the paragraph is not asked about again until
+    /// run as [`RunOutcome::TooLong`], so it is not asked about again on its own until
     /// its text changes.
     pub(crate) too_long: bool,
-    /// The reviewed blocks left out to fit the local model's known window: the run
-    /// was shrunk to its first one. Empty when nothing was left out. They stay unread.
+    /// The reviewed blocks left out to fit the local model's known window. Empty when
+    /// nothing was left out. They stay unread.
     pub(crate) unsent: Vec<BlockText>,
-    /// How many paragraphs the note has when the model was sent only one of them.
-    pub(crate) part_of: Option<usize>,
+    /// How far the note is read when the model's window took only part of it.
+    pub(crate) part: Option<PartRead>,
     /// Every kind a local model may raise is turned off: never sent, and
     /// `finish` fails it as [`ReaderError::NoKinds`](crate::ReaderError::NoKinds)
     /// so the person is told instead of a silent nothing.
@@ -74,10 +86,10 @@ impl PendingRun {
         self.too_long
     }
 
-    /// How many paragraphs the note has when the known local window took only one
-    /// of them (`None` when the whole note was sent).
-    pub fn shrunk_from(&self) -> Option<usize> {
-        self.part_of
+    /// How far the note is read once this run lands, when the known local window could
+    /// not take everything asked (`None` when it all went).
+    pub fn part(&self) -> Option<PartRead> {
+        self.part
     }
 
     /// Sends the request to `llm`.

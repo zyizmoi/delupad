@@ -2747,11 +2747,29 @@ pub(crate) fn unreadable_line(local: bool) -> &'static str {
     }
 }
 
-/// What is said when a note did not fit the local model's window whole and only its first
-/// paragraph was read.
-pub(crate) fn read_part_line(planned: usize) -> String {
-    format!("Read 1 of {planned} paragraphs. This model can't take the rest at once.")
+/// What is said when a note did not fit the local model's window whole: how far it is read
+/// now, and what is left. An automatic read goes on by itself, so it asks for nothing.
+pub(crate) fn read_part_line(part: delu_reader::PartRead, manual: bool) -> Option<String> {
+    let delu_reader::PartRead { read, of, too_long } = part;
+    let said = format!("Read {read} of {of} paragraphs.");
+    if read + too_long < of {
+        Some(if manual {
+            format!("{said} Check again for the rest.")
+        } else {
+            said
+        })
+    } else {
+        match too_long {
+            0 => None,
+            1 => Some(format!("{said} One is too long for this model.")),
+            n => Some(format!("{said} {n} are too long for this model.")),
+        }
+    }
 }
+
+/// What is said when a paragraph of a longer note does not fit the local model at all.
+pub(crate) const PARAGRAPH_TOO_LONG: &str =
+    "One paragraph is too long for this model. Try a larger model, or shorten it.";
 
 /// The line for a failed reader call (typed error in hand): a local model that
 /// stopped answering (or took too long) gets the shared local line; every other

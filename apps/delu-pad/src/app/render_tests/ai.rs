@@ -700,8 +700,12 @@ fn a_shrunk_local_read_says_what_was_read(cx: &mut TestAppContext) {
     assert!(calls >= 1, "the press sent its request (calls {calls})");
     assert_eq!(
         note_line(&ws, cx).as_deref(),
-        Some("Read 1 of 2 paragraphs. This model can't take the rest at once.")
+        Some("Read 1 of 2 paragraphs. Check again for the rest.")
     );
+    // The next press reads the other one: the note is read, so there is no rest to ask for.
+    let again = check_me_and_wait(&ws, cx, &mock);
+    assert!(again > calls, "the second press sent its own request");
+    assert_eq!(note_line(&ws, cx).as_deref(), Some("read · nothing to ask"));
 }
 
 /// Puts a counting mock behind a local Ollama client, after the prefs sync, so the
