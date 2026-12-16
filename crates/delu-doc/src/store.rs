@@ -3996,13 +3996,14 @@ impl Store {
     }
 
     /// `serialize_doc`, and the library files a 本机文件 needs copied beside
-    /// it: (source, path relative to its folder).
+    /// it: (source, path relative to its folder). The third element refuses
+    /// the save (audit F2): writing would rewrite blocks nobody touched.
     fn serialize_with_copies(
         &self,
         id: &str,
         doc: &Document,
         disk: Option<&str>,
-    ) -> (String, Vec<(PathBuf, String)>) {
+    ) -> (String, Vec<(PathBuf, String)>, Option<String>) {
         self.serialize_as(id, doc, disk, self.is_markdown(id))
     }
 
@@ -4015,16 +4016,16 @@ impl Store {
         doc: &Document,
         disk: Option<&str>,
         markdown: bool,
-    ) -> (String, Vec<(PathBuf, String)>) {
+    ) -> (String, Vec<(PathBuf, String)>, Option<String>) {
         if !markdown {
             let portable = self.portable_sources(id, doc);
             let doc = portable.as_ref().unwrap_or(doc);
             if !self.flat && !doc.doc_links().is_empty() {
                 let mut doc = doc.clone();
                 self.links_to_paths(&self.doc_dir(id), &mut doc);
-                return (docxml::serialize(&doc), vec![]);
+                return (docxml::serialize(&doc), vec![], None);
             }
-            return (docxml::serialize(doc), vec![]);
+            return (docxml::serialize(doc), vec![], None);
         }
         let layout = delu_md::locate(disk.unwrap_or(""));
         let front = crate::markdown::front_matter_without_bom(&layout);
@@ -4091,7 +4092,11 @@ impl Store {
             },
             &layout,
         );
-        (format!("{}{}", layout.bom(), out.text), out.files)
+        (
+            format!("{}{}", layout.bom(), out.text),
+            out.files,
+            out.refusal,
+        )
     }
 
     /// Take the library's write lock and adopt what other copies wrote since
@@ -6573,7 +6578,12 @@ impl Store {
         disk: Option<String>,
         overwrite: bool,
     ) -> Result<Meta> {
-        let (xml, copies) = self.serialize_with_copies(id, doc, disk.as_deref());
+        let (xml, copies, refusal) = self.serialize_with_copies(id, doc, disk.as_deref());
+        // Audit F2: never write a form that rewrites untouched blocks. The
+        // editor keeps the words; the file stays as it was.
+        if let Some(why) = refusal {
+            anyhow::bail!(why);
+        }
         if !overwrite && let Some(previous) = self.loaded.borrow().get(id) {
             let disk = disk.as_deref().ok_or_else(|| {
                 anyhow::anyhow!(
