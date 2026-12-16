@@ -6603,8 +6603,13 @@ impl Store {
                 return Err(ChangedOnDisk::new(message).into());
             }
         }
-        // A Markdown file whose content did not change is left alone: its
-        // formatting is the user's.
+        // A file whose content did not change is left alone — no write, no
+        // new modification time. For Markdown that is the user's formatting
+        // to keep: byte-identical, or the same title keys and a reparse that
+        // serializes to the same text. For our own DocxXML the serializer is
+        // deterministic, so byte-identical is the whole test (audit F4). An
+        // edited DocxXML note is still written whole — our format may be —
+        // and the tests pin that it reads back equal.
         // (The `title:` key is Delu's to keep up to date, so a text that differs in it is a change
         // even when the page reads back as itself.)
         let same = self.is_markdown(id)
@@ -6616,8 +6621,8 @@ impl Store {
                             == delu_md::frontmatter_key(&xml, crate::markdown::DELU_TITLE)
                         && self
                             .parse_doc(id, d)
-                            .is_ok_and(|was| self.serialize_doc(id, &was, Some(d)) == xml))
-            });
+                            .is_ok_and(|was| self.serialize_doc(id, &was, Some(d)) == xml)
+                }));
         if !same {
             // Images and attachments first, so the file never links to a missing one
             // (beside a 本机文件, or in an Obsidian vault's attachment folder).

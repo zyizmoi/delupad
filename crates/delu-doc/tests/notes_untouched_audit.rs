@@ -9,6 +9,7 @@
 //! Samples that fail carry the finding number in their `#[ignore]` reason.
 
 use delu_doc::editor::core::{Core, Pos, Selection};
+use delu_doc::model::{Block, RichText};
 use delu_doc::store::Store;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -323,7 +324,7 @@ fn outside_change_is_never_overwritten_by_an_editor_save() {
     assert_eq!(after, outside, "the outside bytes must stay");
 }
 
-/// F2 probe: a failed atomic write (no permission to create the temp file)
+/// Damage probe: a failed atomic write (no permission to create the temp file)
 /// leaves the original byte-identical, mtime included.
 #[test]
 fn failed_atomic_write_leaves_original_intact() {
@@ -351,7 +352,7 @@ fn failed_atomic_write_leaves_original_intact() {
     assert!(r.is_err(), "write into a read-only folder must fail");
 }
 
-/// F3 probe: Delu's own `.xml` documents. An unedited save must leave the
+/// F4 probe: Delu's own `.xml` documents. An unedited save must leave the
 /// bytes (deterministic serializer) — mtime is asserted separately below.
 #[test]
 fn xml_note_unedited_save_keeps_bytes() {
@@ -370,11 +371,9 @@ fn xml_note_unedited_save_keeps_bytes() {
     assert_eq!(before, after, "unedited .xml save changed bytes");
 }
 
-/// Finding F4 probe: an unedited `.xml` save rewrites the file (the `same`
-/// skip in `write_doc_against` is Markdown-only), so the modification time
-/// moves although no byte changes.
+/// F4: an unedited `.xml` save writes nothing — bytes and modification
+/// time stay (the `same` skip in `write_doc_against` covers DocxXML too).
 #[test]
-#[ignore = "Finding F4"]
 fn xml_note_unedited_save_keeps_mtime() {
     let dir = std::env::temp_dir().join(format!("fdl-audit-xmlmtime-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -392,4 +391,30 @@ fn xml_note_unedited_save_keeps_mtime() {
         was, now,
         "unedited .xml save rewrote the file (mtime moved)"
     );
+}
+
+/// F4 decision: our own DocxXML format may be written whole on an edit, but
+/// what was saved must read back equal — same title, same blocks.
+#[test]
+fn xml_edit_reads_back_equal() {
+    let dir = std::env::temp_dir().join(format!("fdl-audit-xmledit-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("mkdir");
+    let mut s = Store::open_at(dir.clone()).expect("open");
+    let (id, mut doc) = s.create().expect("create");
+    doc.title = RichText::plain("My Xml Note");
+    doc.blocks = vec![
+        Block::text("First para with **bold**."),
+        Block::text("Second para, plain."),
+    ];
+    let want_title = doc.title.text.clone();
+    let want_texts: Vec<String> = doc.blocks.iter().map(|b| b.text.text.clone()).collect();
+    s.save(&id, &doc).expect("save edit");
+    let back = s.load(&id).expect("load back");
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(back.title.text, want_title);
+    let got_texts: Vec<String> = back.blocks.iter().map(|b| b.text.text.clone()).collect();
+    assert_eq!(got_texts, want_texts);
+    assert_eq!(back.blocks.len(), 2);
 }
