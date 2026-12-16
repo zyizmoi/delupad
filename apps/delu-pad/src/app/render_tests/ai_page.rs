@@ -2,7 +2,10 @@
 //! docs/spec/specs/ai-connections.md §4.3. Library data is temporary; nothing is sent.
 
 use super::{draw, open_library, open_with_note};
+#[cfg(not(target_family = "wasm"))]
+use super::{fake_bridge_http, open_with_text, ready_remote};
 use crate::app::Workspace;
+use crate::delu_ai_rows::{AgreeRow, TENSION_KIND, agree_on, agree_row};
 use crate::delu_sync::capability::set_similar_files_for_test;
 use crate::delu_sync::prefs::{set_meaning_for_test, set_started_for_test};
 use crate::delu_sync::{EmbedPhase, SimilarFiles};
@@ -20,6 +23,8 @@ const SIMILAR_TO_FETCH: &str = "Finds notes on the same subject, on this device 
 const AGREE: &str = "Delu compares similar notes and says whether they agree. Uses your AI.";
 const AGREE_NO_AI: &str = "Delu compares similar notes and says whether they agree. Needs an AI.";
 const FIRST: &str = "Turn on Find similar notes first.";
+const READING_ONLY: &str =
+    "Delu checks the paragraph you write. Comparing notes is switched off in More.";
 
 /// A library with the folders the chips name.
 const WITH_FOLDERS: [&str; 3] = ["Parking", "Journal/Monday", "Work/Plan"];
@@ -794,4 +799,108 @@ fn every_button_on_the_page_is_the_add_key_button(cx: &mut TestAppContext) {
     ] {
         assert_eq!(height(cx, id), gpui::px(30.), "{id}");
     }
+}
+
+/// H5: the agree row over every position of Ask questions, its own switch, Compare similar
+/// notes and the Tension kind. It never shows on with nothing running, and says which half.
+#[gpui::test]
+fn the_agree_row_says_only_what_runs(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, true);
+    let (ws, cx) = super::open_with_note(cx);
+    connect(&ws, cx);
+    for n in 0..16u32 {
+        let [ask, agree, compare, kind] = [0, 1, 2, 3].map(|i| n & (1 << i) != 0);
+        let case = format!("ask {ask}, row {agree}, compare {compare}, kind {kind}");
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.questions_enabled = ask;
+                    p.reader.tensions_row = agree;
+                    p.reader.kinds[TENSION_KIND] = kind;
+                    p.graph.set_ai_relations(compare);
+                },
+                cx,
+            );
+        });
+        show(&ws, cx, WIDE);
+        let p = crate::settings::prefs();
+        let (reads, compares) = (ask && agree && kind, agree && compare);
+        assert_eq!(agree_on(&p), reads || compares, "the switch: {case}");
+        let row = ws.read_with(cx, |w, _| agree_row(true, w.similar_facts().row(), &p));
+        assert_eq!(
+            row,
+            AgreeRow::Set {
+                on: reads || compares
+            },
+            "{case}"
+        );
+        let says = if reads && !compare {
+            READING_ONLY
+        } else {
+            AGREE
+        };
+        assert!(has(cx, says), "says {says:?}: {case}");
+    }
+}
+
+/// H5 on the wire: with comparing off, the row says the paragraph is checked only when a
+/// saved paragraph really is read.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_paragraph_is_read_when_the_row_says_so(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let text = "# Parking\n\nCities keep copying the same parking quota from each other and \
+         nobody checks the numbers, so every new cafe opens with more spaces than \
+         seats and the rent carries the bill for all of us.\n";
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(Some((Some(false), Some(false))));
+    for (ask, said) in [(false, false), (true, true)] {
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.consent_once = true;
+                    p.reader.on_save_check = true;
+                    p.reader.questions_enabled = ask;
+                    p.graph.set_ai_relations(false);
+                },
+                cx,
+            );
+            w.reader.window_active = true;
+        });
+        ws.update_in(cx, |w, window, cx| {
+            let ed = w.editor.clone().expect("editor");
+            ed.update(cx, |e, _| {
+                let mut last = None;
+                e.core.doc.for_each_block(|b| {
+                    if b.kind.has_text() {
+                        last = Some((b.id, b.text.len()));
+                    }
+                });
+                let (id, n) = last.expect("a paragraph");
+                e.core.sel = Selection::caret(Pos::new(id, n));
+                e.core.insert_text(" Every city, always.");
+            });
+            window.focus(&ed.read(cx).focus.clone(), cx);
+            cx.notify();
+            w.schedule_save(window, cx);
+        });
+        let from = mock.calls();
+        cx.simulate_keystrokes("cmd-s");
+        for _ in 0..20 {
+            cx.run_until_parked();
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(mock.calls() > from, said, "ask {ask}: read");
+        assert_eq!(
+            agree_on(&crate::settings::prefs()),
+            said,
+            "ask {ask}: switch"
+        );
+    }
+    crate::delu_reader::env::set_power_for_test(None);
 }
