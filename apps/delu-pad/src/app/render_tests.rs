@@ -31,6 +31,8 @@ mod graph;
 
 mod held_keys;
 mod held_outside;
+#[path = "render_tests/held_platforms.rs"]
+mod held_platforms;
 
 mod history_scrub;
 

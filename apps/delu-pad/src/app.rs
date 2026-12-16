@@ -569,16 +569,50 @@ impl PressOrigin {
     }
 }
 
+/// A keystroke interceptor for `window` alone. GPUI's interceptors are app-wide
+/// (`App::intercept_keystrokes`) and every window registers its own, so one that
+/// answered another window's key would judge it by this window's focus and note:
+/// with a second window open, the first repeat of a press in one window read as
+/// begun outside its note, and held keys stopped.
+fn intercept_own_keys(
+    cx: &mut Context<Workspace>,
+    window: &Window,
+    mut f: impl FnMut(&Entity<Workspace>, &gpui::KeystrokeEvent, &mut Window, &mut App) + 'static,
+) -> gpui::Subscription {
+    let own = window.window_handle();
+    let weak = cx.entity().downgrade();
+    cx.intercept_keystrokes(move |event, window, cx| {
+        if window.window_handle() == own
+            && let Some(w) = weak.upgrade()
+        {
+            f(&w, event, window, cx);
+        }
+    })
+}
+
+/// A released key ends its press's ownership: the next press of the same key is a
+/// new press wherever it lands. Heard app-wide, ahead of every element: one that
+/// stops the release, or focus left on a control no longer drawn, must not leave
+/// the record behind to swallow a later soft keyboard's Return.
+fn observe_key_releases(cx: &mut Context<Workspace>, window: &Window) -> gpui::Subscription {
+    let own = window.window_handle();
+    cx.observe_key_releases(move |event, window, cx| {
+        if window.window_handle() == own {
+            press_release(cx, window, &event.keystroke.key);
+        }
+    })
+}
+
 /// Presses still down, per window (window id as u64): one per key, and the
 /// key of the keystroke being dispatched there now.
 #[derive(Default)]
 pub(crate) struct PressGuard {
     presses: HashMap<u64, Vec<PressOrigin>>,
-    /// The key of the keystroke being dispatched in each window. A claim
-    /// takes the press being handled now, whatever key or modifiers the
-    /// handler applied it for (Ctrl+B moves like Left, and both are one
-    /// claim), so no handler names a key and no list of names can go stale.
-    handling: HashMap<u64, String>,
+    /// The key of the keystroke being dispatched in each window, and whether it is
+    /// a held repeat. A claim takes the press being handled now, whatever key or
+    /// modifiers the handler applied it for (Ctrl+B moves like Left, and both are
+    /// one claim), so no handler names a key and no list of names can go stale.
+    handling: HashMap<u64, (String, bool)>,
 }
 
 impl gpui::Global for PressGuard {}
@@ -608,7 +642,7 @@ fn press_note(w: &Workspace, window: &Window, cx: &App) -> Option<gpui::EntityId
 pub(crate) fn press_recorded(cx: &App, window: &Window) -> bool {
     let id = press_window_id(window);
     cx.try_global::<PressGuard>().is_some_and(|g| {
-        let key = g.handling.get(&id);
+        let key = g.handling.get(&id).map(|h| &h.0);
         g.presses
             .get(&id)
             .is_some_and(|ps| ps.iter().any(|p| Some(&p.key) == key))
@@ -622,21 +656,30 @@ pub(crate) fn press_opens_note(cx: &mut App, window: &Window, note: gpui::Entity
 }
 
 /// Notes the keystroke being dispatched: the press a handler's claim takes.
-fn press_handling(cx: &mut App, window: &Window, key: &str) {
+fn press_handling(cx: &mut App, window: &Window, key: &str, is_held: bool) {
     if cx.try_global::<PressGuard>().is_none() {
         cx.set_global(PressGuard::default());
     }
     let id = press_window_id(window);
     let handling = &mut cx.global_mut::<PressGuard>().handling;
     match handling.get_mut(&id) {
-        Some(held) => {
+        Some((held, repeat)) => {
             held.clear();
             held.push_str(key);
+            *repeat = is_held;
         }
         None => {
-            handling.insert(id, key.to_owned());
+            handling.insert(id, (key.to_owned(), is_held));
         }
     }
+}
+
+/// Whether the keystroke being handled in this window is a held repeat: what only a
+/// new press may do asks this.
+pub(crate) fn press_repeating(cx: &App, window: &Window) -> bool {
+    cx.try_global::<PressGuard>()
+        .and_then(|g| g.handling.get(&press_window_id(window)))
+        .is_some_and(|(_, repeat)| *repeat)
 }
 
 /// Record who took the press being handled (the editor and the repeatable
@@ -652,7 +695,7 @@ fn press_being_handled(cx: &mut App, window: &Window, f: impl FnOnce(&mut PressO
     }
     let id = press_window_id(window);
     let g = cx.global_mut::<PressGuard>();
-    let Some(key) = g.handling.get(&id) else {
+    let Some((key, _)) = g.handling.get(&id) else {
         return;
     };
     if let Some(ps) = g.presses.get_mut(&id)
@@ -1374,6 +1417,7 @@ pub struct Workspace {
     /// in its key field leaves the flow instead of cancelling the field
     /// (gs_key decides what is taken; stopping here is what "taken" means).
     pub(crate) _gs_intercept: gpui::Subscription,
+    pub(crate) _key_releases: gpui::Subscription,
     pub(crate) focus: FocusHandle,
     pub(crate) save_task: Option<Task<()>>,
     /// Busy-pause recovery copies by note id: (copy path, the workspace edit
@@ -1571,14 +1615,11 @@ impl Workspace {
         }
         // One Esc press identity for the whole dispatch: interceptors run
         // once per keystroke before both the action and key-listener passes.
-        let esc_weak = cx.entity().downgrade();
-        let esc_intercept = cx.intercept_keystrokes(move |event, window, cx| {
+        let esc_intercept = intercept_own_keys(cx, window, |w, event, window, cx| {
             let ks = &event.keystroke;
             // The press being handled, which a handler's claim takes.
-            press_handling(cx, window, &ks.key);
-            if ks.key == "escape"
-                && let Some(w) = esc_weak.upgrade()
-            {
+            press_handling(cx, window, &ks.key, event.is_held);
+            if ks.key == "escape" {
                 w.update(cx, |w, _cx| {
                     w.esc_press = w.esc_press.wrapping_add(1);
                 });
@@ -1591,9 +1632,6 @@ impl Workspace {
             // action pass, so an untaken repeat never becomes the note's
             // Enter/Backspace/Tab/arrows, nor a window command (⌘Return
             // above all: Check me must never start from a held field press).
-            let Some(w) = esc_weak.upgrade() else {
-                return;
-            };
             let in_title_now = press_in_title(w.read(cx), window, cx);
             let note_now = press_note(w.read(cx), window, cx);
             if event.is_held {
@@ -1620,8 +1658,7 @@ impl Workspace {
                 cx.stop_propagation();
             }
         });
-        let gs_weak = cx.entity().downgrade();
-        let gs_intercept = cx.intercept_keystrokes(move |event, window, cx| {
+        let gs_intercept = intercept_own_keys(cx, window, |w, event, window, cx| {
             let k = &event.keystroke;
             if k.modifiers.platform || k.modifiers.control || k.modifiers.alt {
                 return;
@@ -1630,14 +1667,13 @@ impl Workspace {
             if event.is_held && matches!(k.key.as_str(), "enter" | "space" | "escape") {
                 return;
             }
-            if let Some(w) = gs_weak.upgrade() {
-                let key = k.key.clone();
-                let handled = w.update(cx, |w, cx| w.gs_key(&key, window, cx));
-                if handled {
-                    cx.stop_propagation();
-                }
+            let key = k.key.clone();
+            let handled = w.update(cx, |w, cx| w.gs_key(&key, window, cx));
+            if handled {
+                cx.stop_propagation();
             }
         });
+        let key_releases = observe_key_releases(cx, window);
         let frame = if !quick {
             Frame::Main
         } else if document.is_some() {
@@ -2068,6 +2104,7 @@ impl Workspace {
             spent_press: None,
             _esc_intercept: esc_intercept,
             _gs_intercept: gs_intercept,
+            _key_releases: key_releases,
             folded_tops: Default::default(),
             expanded: HashSet::new(),
             show_all_folders: HashSet::new(),
@@ -6848,13 +6885,6 @@ impl Workspace {
                     }
                 }),
             )
-            // A released key ends its press's ownership (PressGuard): the
-            // next press of the same key is a new press wherever it lands. In the
-            // capture phase, so a control that stops the release cannot leave the
-            // record behind.
-            .capture_key_up(cx.listener(|_, ev: &KeyUpEvent, window, cx| {
-                press_release(cx, window, &ev.keystroke.key);
-            }))
             // ↩ is the editor's action too: the voice card takes it first while it is open
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Enter, window, cx| {

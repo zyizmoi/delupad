@@ -182,28 +182,55 @@ struct ScrollAxisState {
     scroll_value: Option<f32>,
 }
 
-/// Keycodes currently down, for reporting held repeats (delu: 0175
-/// x11-held-flag). Not tested on a live X11 server (no X11 machine in
-/// CI): X11's own pairing of auto-repeat release+press events happens in
-/// the poll loop; this covers only the held-flag translation of the
-/// press/release stream that reaches dispatch.
+/// Which keys are down and which are repeating, from the X server's own key events
+/// (delu: 0175 x11-held-flag, 0178). Read ahead of any input method: what an XIM
+/// server sends back may lack releases, so it cannot say what is down.
 #[derive(Default)]
 pub(crate) struct HeldKeys {
-    down: std::collections::HashSet<u8>,
+    /// One bit per keycode.
+    down: [u64; 4],
+    /// Keys whose latest press found them already down. A release keeps it: an
+    /// input method hands the press back after the server has moved on.
+    repeating: [u64; 4],
 }
 
 impl HeldKeys {
-    /// A press of `keycode`: true when it was already down (a held repeat).
-    fn press(&mut self, keycode: u8) -> bool {
-        !self.down.insert(keycode)
+    /// A key event as the server sent it.
+    fn observe(&mut self, event: &Event) {
+        match event {
+            Event::KeyPress(event) => self.press(event.detail),
+            Event::KeyRelease(event) => self.release(event.detail),
+            _ => {}
+        }
+    }
+
+    fn bit(keycode: u8) -> (usize, u64) {
+        (usize::from(keycode >> 6), 1 << (keycode & 63))
+    }
+
+    fn press(&mut self, keycode: u8) {
+        let (word, bit) = Self::bit(keycode);
+        if self.down[word] & bit == 0 {
+            self.repeating[word] &= !bit;
+        } else {
+            self.repeating[word] |= bit;
+        }
+        self.down[word] |= bit;
     }
 
     fn release(&mut self, keycode: u8) {
-        self.down.remove(&keycode);
+        let (word, bit) = Self::bit(keycode);
+        self.down[word] &= !bit;
+    }
+
+    /// Whether the latest press of `keycode` was a held repeat.
+    fn is_repeat(&self, keycode: u8) -> bool {
+        let (word, bit) = Self::bit(keycode);
+        self.repeating[word] & bit != 0
     }
 
     fn clear(&mut self) {
-        self.down.clear();
+        *self = Self::default();
     }
 }
 
@@ -488,6 +515,24 @@ impl X11Connection {
                 .xkb_use_extension(XKB_X11_MIN_MAJOR_XKB_VERSION, XKB_X11_MIN_MINOR_XKB_VERSION),
         )?;
         anyhow::ensure!(xkb.supported, "X server does not support XKB");
+
+        // delu: 0178. Detectable auto-repeat (XkbSetDetectableAutoRepeat): a held key
+        // sends presses only, and a release means the key came up. Without it every
+        // repeat is a release and press pair, told apart by the poll loop's 20 ms
+        // rule, which misses a pair split across two reads. A server that refuses
+        // leaves that rule in charge.
+        get_reply(
+            || "Failed to set detectable auto-repeat",
+            xcb_connection.xkb_per_client_flags(
+                xkb::ID::USE_CORE_KBD.into(),
+                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
+                xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
+                xkb::BoolCtrl::default(),
+                xkb::BoolCtrl::default(),
+                xkb::BoolCtrl::default(),
+            ),
+        )
+        .log_err();
 
         let events = xkb::EventType::STATE_NOTIFY
             | xkb::EventType::MAP_NOTIFY
@@ -812,6 +857,9 @@ impl X11Client {
 
             for event in events.into_iter() {
                 let mut state = self.0.borrow_mut();
+                // delu: 0178. These are the server's own events; an input method's
+                // forwarded copies reach `handle_event` without passing here.
+                state.held_keys.observe(&event);
                 if !state.has_xim() {
                     drop(state);
                     self.handle_event(event);
@@ -1215,12 +1263,9 @@ impl X11Client {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
 
-                // delu: 0175 x11-held-flag. A press for a keycode already
-                // down is an auto-repeat (its paired release was filtered
-                // in the poll loop); a genuine re-press within that same
-                // 20 ms pairing window is indistinguishable and counts
-                // as a repeat too.
-                let is_held = state.held_keys.press(event.detail);
+                // delu: 0175 x11-held-flag. A press the server sent for a keycode
+                // already down is an auto-repeat.
+                let is_held = state.held_keys.is_repeat(event.detail);
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
                 state.pre_key_char_down.take();
@@ -1284,7 +1329,6 @@ impl X11Client {
             Event::KeyRelease(event) => {
                 let window = self.get_window(event.event)?;
                 let mut state = self.0.borrow_mut();
-                state.held_keys.release(event.detail);
 
                 let modifiers = modifiers_from_state(event.state);
                 state.modifiers = modifiers;
@@ -3111,14 +3155,19 @@ mod tests {
     #[test]
     fn held_keys_mark_only_repeats() {
         let mut held = HeldKeys::default();
-        assert!(!held.press(36), "the fresh press of Enter");
-        assert!(held.press(36), "its auto-repeat (paired release filtered)");
-        assert!(held.press(36), "and again");
-        assert!(!held.press(50), "Shift's own fresh press");
+        held.press(36);
+        assert!(!held.is_repeat(36), "the fresh press of Enter");
+        held.press(36);
+        assert!(held.is_repeat(36), "its auto-repeat");
         held.release(36);
-        assert!(!held.press(36), "a press after the real release is fresh");
+        assert!(held.is_repeat(36), "a repeat an input method hands back late");
+        held.press(36);
+        assert!(!held.is_repeat(36), "a press after the release is fresh");
+        held.press(200);
+        assert!(!held.is_repeat(200), "a high keycode of its own");
         held.clear();
-        assert!(!held.press(50), "clear forgets Shift too: its next press is fresh");
+        held.press(200);
+        assert!(!held.is_repeat(200), "clear forgets the key");
     }
 
     fn test_keymap(layouts: &str) -> xkbc::Keymap {
