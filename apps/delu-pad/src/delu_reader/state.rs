@@ -569,6 +569,12 @@ pub(crate) struct DeluReader {
     /// phone (the sheet let go so the words can be selected; the selection
     /// bar's Attach here then carries them). Empty when nothing is armed.
     pub(crate) reattach_pending: Vec<String>,
+    /// A Check me press is waiting on one fresh look at the local server:
+    /// the bar shows its busy word meanwhile, so the press is seen.
+    pub(crate) press_waiting: bool,
+    /// Until when (ms) the detached panel's select-words sentence flashes
+    /// its ink after R (or its button) with nothing selected.
+    pub(crate) detached_hint_until: u64,
     /// Width the margin takes beside the text this frame (0 when hidden); shared with the editor.
     pub(crate) reserve: Rc<Cell<f32>>,
     /// The margin is drawn beside the text this frame (also true in focus mode, which reserves nothing:
@@ -662,6 +668,8 @@ impl DeluReader {
             detached_sheet: false,
             notes_pill_focus: cx.focus_handle(),
             reattach_pending: Vec::new(),
+            press_waiting: false,
+            detached_hint_until: 0,
             editing: None,
             fresh: false,
             comment_failed: None,
@@ -937,9 +945,11 @@ impl DeluReader {
         if self.replying_here() {
             return CoreKind::Reading("reading\u{2026}".into());
         }
-        // A failure stays until a new attempt. A plain line (stopped, a hint,
-        // "select the new words first") is no failure however it reads: only
-        // a trouble line counts here.
+        if self.press_waiting {
+            return CoreKind::Reading("reading\u{2026}".into());
+        }
+        // A failure stays until a new attempt. A plain line (stopped, a hint)
+        // is no failure however it reads: only a trouble line counts here.
         if self.troubled()
             && let Some(e) = self.note_key().and_then(|k| self.failures.get(k))
         {
