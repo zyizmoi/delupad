@@ -345,12 +345,17 @@ switch (§5.4).
   the flow halfway in an older build resumes or restarts at the
   first shown screen on reopen — no stored mid-flow step survives,
   so nobody can land on a wrong screen.
-- **Existing installs** get the flow once on first launch of the new
-  build. The owner confirmed 13 Dec 2026 that no one saw the joyride
-  (it never reached users), so there is no population to skip: the
-  mark-and-skip migration first drafted here is dropped, and a
-  stored `joyride_seen` changes nothing — its field is deleted with
-  the tour, so the stored value is simply unread (§10 item 4, test 2).
+- **Existing installs** do not get the flow again (owner, combined6
+  try): a preferences file from before the tour existed (a stamped
+  `seen_version`, no `getting_started_seen` key) is stamped seen on
+  load, so updating never re-offers the first run; a current file
+  carrying the key keeps its value (false included: quit mid-tour
+  re-offers next launch). The mark lives in the per-device app
+  preferences, not the library: the same library opened under
+  fresh app data offers the flow once, until it is finished or
+  skipped there. `joyride_seen` still changes nothing — its field
+  is deleted with the tour, so the stored value is simply unread
+  (§10 item 4, test 2).
 
 ### 5.3 Phone and desktop
 
@@ -545,7 +550,14 @@ needs no key, and neither does a model running on this computer.
   screen is open is found by that same Try again; Try again and
   the model choice are tab stops after the tile (Enter and
   Space work them, and focus returns to the tile when Try again
-  drops out while a search runs). A found local server's row
+  drops out while a search runs). Opening the page again and
+  re-choosing the row ask once more (one short request, no
+  polling; the old state stays on the tile until the answer —
+  a server found earlier may have stopped since). While the
+  bare detail is empty (searching, or one model found) its
+  guidance height stays reserved under the tile, so settling
+  never moves the rows above: a later model choice only grows
+  below the tile. A found local server's row
   comes first in the tour list — decided once when the page
   opens, so a search ending later (or Try again finding it)
   changes only the row's state, never the order under the
@@ -818,6 +830,13 @@ tour; the consent and selection-bar suites must stay green untouched.
     its natural place after the tiles and the model choice after
     it, Space and Enter work them, and focus returns to the tile
     when the button drops out while searching.
+    `step5_reopening_and_rechoosing_reask_the_local_search` —
+    reopening the page and re-choosing the row each ask once
+    more (the old found state stays visible while asking), and
+    a stopped server settles not found.
+    `step5_try_again_growth_does_not_move_rows` — the guidance
+    swapping for the model choice below the tile moves neither
+    the rows above nor the scroll position.
 26. `first_run_local_probe_finds_fake_ollama`,
     `first_run_local_probe_found_many_shows_model_choice`,
     `first_run_local_probe_down_ends_not_found`,
@@ -854,6 +873,10 @@ tour; the consent and selection-bar suites must stay green untouched.
     scroll, where keyboard focus reaches them the same way. The
     head's hairline shows only while content is scrolled under
     it, the footer's only while more is below the fold.
+29. `pre_tour_preferences_stamp_the_tour_seen` (settings tests) —
+    a pre-tour preferences file (stamped `seen_version`, no tour
+    key) loads seen and is stamped back once; a current file
+    carrying the key keeps its value.
 
 Scoped checks per slice: `cargo clippy -p delu-pad --all-targets --
 -D warnings`, `cargo test -p delu-pad getting_started`, plus the

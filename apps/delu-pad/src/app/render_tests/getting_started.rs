@@ -2844,6 +2844,10 @@ impl FakeLocal {
         self
     }
 
+    fn close_gate(&self) {
+        self.state.lock().expect("fake lock").gate_open = false;
+    }
+
     /// The slow answer lands: wake the waiting probe send.
     fn open_gate(&self) {
         let waker = {
@@ -3729,6 +3733,124 @@ fn step5_found_row_stays_put_until_next_opening(cx: &mut TestAppContext) {
         f32::from(local.top()) <= f32::from(chat.top()) + 1.
             && f32::from(local.left()) < f32::from(chat.left()),
         "next opening: found row first: local {local:?} chatgpt {chat:?}"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// A server found earlier may have stopped since: reopening the page asks
+/// again once (no polling), re-choosing the row asks again, and the old
+/// state stays on the tile until the answer lands.
+#[gpui::test]
+fn step5_reopening_and_rechoosing_reask_the_local_search(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(true, true, 700);
+    fake.open_gate();
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    set_fake_local(cx, &fake);
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 1));
+    let hits = fake.hits();
+    // Reopen with the next answer gated: the re-ask is in flight and the
+    // stale found state (one model) is still what the tile shows.
+    fake.close_gate();
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        probe_snapshot(cx),
+        (LocalProbe::Probing, 1),
+        "reopening asked again; old found state stays until the answer"
+    );
+    fake.open_gate();
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 1));
+    assert!(fake.hits() > hits, "the reopening search ran");
+    // The server stops. Reopening asks again and settles not found; this
+    // opening's order was still decided from the stale state (row first).
+    let hits = fake.hits();
+    fake.set_up(false);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(probe_snapshot(cx).0, LocalProbe::NotFound);
+    assert!(fake.hits() > hits, "the reopening search ran again");
+    let local = cx.debug_bounds("On this computer").expect("the local tile");
+    let chat = cx.debug_bounds("ChatGPT").expect("the ChatGPT tile");
+    assert!(
+        f32::from(local.top()) < f32::from(chat.top()),
+        "order froze at the opening (stale found): local {local:?} chatgpt {chat:?}"
+    );
+    // Re-choosing the row asks again too.
+    let hits = fake.hits();
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    assert!(fake.hits() > hits, "re-choosing the row asked again");
+    assert_eq!(probe_snapshot(cx).0, LocalProbe::NotFound);
+    crate::design::motion::set_test_level(None);
+}
+
+/// Try again finding the server swaps the guidance for the model choice
+/// below the tile: only the part below grows — rows above, the tile, and
+/// the scroll position stay where they were.
+#[gpui::test]
+fn step5_try_again_growth_does_not_move_rows(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let fake = FakeLocal::new(false, false, 0).with_models(4);
+    reset_connect_pick(&ws, cx);
+    open_flow(&ws, cx, 4);
+    draw(cx, &ws, (900., 700.));
+    set_fake_local(cx, &fake);
+    // Pick by keyboard (the tile sits below the fold at this size).
+    focus_primary(cx);
+    tab_n(cx, 4);
+    for _ in 0..5 {
+        cx.simulate_keystrokes("right");
+        cx.run_until_parked();
+        draw(cx, &ws, (900., 700.));
+    }
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    key_up(cx, "enter");
+    cx.run_until_parked();
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    assert_eq!(probe_snapshot(cx).0, LocalProbe::NotFound);
+    let chat0 = cx.debug_bounds("ChatGPT").expect("the ChatGPT tile");
+    let local0 = cx.debug_bounds("On this computer").expect("the local tile");
+    let off0 = crate::design::scroll::handle("gs-scroll").offset();
+    fake.set_up(true);
+    click(cx, "reader-local-retry");
+    draw(cx, &ws, (900., 700.));
+    draw(cx, &ws, (900., 700.));
+    assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 4));
+    assert!(
+        cx.debug_bounds("reader-model").is_some(),
+        "the model choice appears below the tile"
+    );
+    let chat1 = cx.debug_bounds("ChatGPT").expect("the ChatGPT tile");
+    let local1 = cx.debug_bounds("On this computer").expect("the local tile");
+    assert!(
+        (f32::from(chat1.top()) - f32::from(chat0.top())).abs() <= 1.
+            && (f32::from(chat1.left()) - f32::from(chat0.left())).abs() <= 1.,
+        "rows above did not move: {chat0:?} -> {chat1:?}"
+    );
+    assert!(
+        (f32::from(local1.top()) - f32::from(local0.top())).abs() <= 1.
+            && (f32::from(local1.left()) - f32::from(local0.left())).abs() <= 1.,
+        "the clicked tile did not move: {local0:?} -> {local1:?}"
+    );
+    let off1 = crate::design::scroll::handle("gs-scroll").offset();
+    assert!(
+        (f32::from(off1.y) - f32::from(off0.y)).abs() <= 0.5,
+        "scroll position stayed: {off0:?} -> {off1:?}"
     );
     crate::design::motion::set_test_level(None);
 }

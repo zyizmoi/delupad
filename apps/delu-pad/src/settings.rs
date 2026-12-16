@@ -749,6 +749,20 @@ pub(crate) fn read_json_or_set_aside<T: serde::de::DeserializeOwned>(p: &Path) -
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
     let mut p = read_json_or_set_aside::<Preferences>(&path()).unwrap_or_default();
+    // A preferences file from before the tour existed (a stamped seen_version
+    // but no getting_started_seen key) counts as seen, so an update never
+    // re-offers the first run. A current file always carries the key (false
+    // included: quit mid-tour re-offers), and a fresh install has no file.
+    let tour_stamped = !p.getting_started_seen
+        && !p.seen_version.is_empty()
+        && delu_doc::vfs::read(path())
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .and_then(|v| v.as_object().cloned())
+            .is_some_and(|o| !o.contains_key("getting_started_seen"));
+    if tour_stamped {
+        p.getting_started_seen = true;
+    }
     if let Some(root) = look_dir() {
         let look = crate::store::Store::look_at(&root);
         let d = Preferences::default();
@@ -770,7 +784,11 @@ pub fn load() {
     // A file from before the schemas gets its written-out defaults moved, and is stamped at once.
     // This runs before the page-only web state below (the dev proxy pick belongs to this page,
     // not to the saved file). A failed write re-runs next launch, which is harmless.
-    if (migrate_prefs(&mut p) || consent_migrated || opencode_migrated || local_migrated)
+    if (migrate_prefs(&mut p)
+        || consent_migrated
+        || opencode_migrated
+        || local_migrated
+        || tour_stamped)
         && let Err(e) = write_prefs(&p)
     {
         log::warn!("settings: migrating preferences: {e:#}");
@@ -6562,6 +6580,46 @@ mod preference_tests {
             std::fs::read(&file).expect("the current file"),
             current,
             "a current file is not rewritten"
+        );
+    }
+
+    /// A beta.2-era preferences file (seen_version stamped, no tour key yet)
+    /// counts as tour-seen on update, stamped back once; a current file
+    /// carrying the key keeps its value untouched.
+    #[gpui::test]
+    fn pre_tour_preferences_stamp_the_tour_seen(cx: &mut gpui::TestAppContext) {
+        crate::test_state::fresh(cx);
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        std::fs::write(
+            &file,
+            r#"{"seen_version":"0.2.0-beta.2","hide_outline":true}"#,
+        )
+        .expect("writes the old fixture");
+        crate::settings::load();
+        assert!(
+            crate::settings::prefs().getting_started_seen,
+            "an updating user is not re-offered the first run"
+        );
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).expect("the stamped file")).expect("json");
+        assert_eq!(
+            saved["getting_started_seen"].as_bool(),
+            Some(true),
+            "stamped back to the file"
+        );
+
+        let current =
+            br#"{"prefs_schema":1,"seen_version":"0.2.0-beta.2","getting_started_seen":false}"#;
+        std::fs::write(&file, current).expect("writes the current fixture");
+        crate::settings::load();
+        assert!(
+            !crate::settings::prefs().getting_started_seen,
+            "an explicit false stays false"
+        );
+        assert_eq!(
+            std::fs::read(&file).expect("the current file"),
+            current,
+            "a current file is not rewritten for the tour"
         );
     }
 

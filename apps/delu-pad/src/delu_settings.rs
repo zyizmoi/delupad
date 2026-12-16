@@ -4134,6 +4134,13 @@ impl Workspace {
             ui.store_failed = false;
             ui.removing = false;
             w.set_pref(|p| p.reader.pick_provider(q), cx);
+            if q == Provider::OnThisComputer {
+                // Choosing (or re-choosing) the local row asks again, once:
+                // a server found earlier may have stopped since. The old
+                // state stays on the tile until the answer lands; a search
+                // already running is not duplicated (the probe's own guard).
+                w.reader_probe_local_now(cx);
+            }
             if q.is_remote() && crate::delu_settings::provider_ready(cx, q) {
                 crate::delu_consent::key_saved(w, cx);
             }
@@ -4327,6 +4334,11 @@ impl Workspace {
             self.getting_started
                 .local_first
                 .set((self.getting_started.seq, f));
+            // A fresh opening asks again (once, no polling): spend the
+            // re-look flag here so begin_local_probe_if_due below re-probes
+            // a settled state when the local row is the chosen one. The old
+            // state stays on the tile until the answer lands.
+            cx.global_mut::<ReaderUi>().local_rechecked = false;
             f
         };
         if first
@@ -4355,6 +4367,19 @@ impl Workspace {
             tile_cell.set(None);
             detail_cell.set(None);
         }
+        // While the bare local detail is empty (searching, or one model
+        // found), reserve the not-found guidance's height under the tile
+        // (10 + line + 8 + button + 6, the guidance's own composition): the
+        // rows below then never jump when the detail drops out mid-search
+        // or settles empty, and a later model choice only grows below.
+        let local_detail_empty = {
+            let ui = cx.global::<ReaderUi>();
+            picked == Provider::OnThisComputer
+                && ((ui.local_found.is_some()
+                    && ui.local_found.as_ref().map_or(0, |f| f.models.len()) == 1)
+                    || (ui.local_found.is_none() && ui.local_probe == LocalProbe::Probing))
+        };
+        let reserve_h = if td() { 91. } else { 77. };
         let mut out: Vec<AnyElement> = Vec::new();
         for q in order {
             // Two columns on wider cards, one on a phone (the 230 px minimum
@@ -4363,6 +4388,11 @@ impl Workspace {
                 .flex_1()
                 .min_w(px(230.))
                 .relative()
+                .pb(px(if local_detail_empty && q == picked {
+                    reserve_h
+                } else {
+                    0.
+                }))
                 .child(self.provider_row(q, &prefs, &secrets, signed_in, true, cx));
             let tile = if live && q == picked && picked != Provider::NotConnected {
                 let cell = tile_cell.clone();
@@ -5443,6 +5473,9 @@ impl Workspace {
         ui.local_probe = LocalProbe::Probing;
         ui.local_probe_gen += 1;
         ui.local_error = None;
+        // Any begin spends this opening's one look, so the due check in
+        // begin_local_probe_if_due does not start a second one behind it.
+        ui.local_rechecked = true;
         ui.local_probe_gen
     }
 
