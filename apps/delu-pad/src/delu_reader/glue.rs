@@ -905,9 +905,14 @@ impl Workspace {
         self.reader_sync_client(cx);
         self.reader_refresh(cx);
         // A read that landed nothing while this note was away starts its
-        // few calm seconds now, as it does when it lands on the open note.
+        // few calm seconds now, as it does when it lands on the open note —
+        // once: the stored line is consumed here, so opening this note
+        // again (same folder or after visiting another) never replays it.
         if self.reader.error() == Some("read \u{b7} nothing to ask") {
             self.reader.nothing_until = super::clock::now_ms() + NOTHING_MS;
+            if let Some(key) = self.reader.note_key().map(str::to_owned) {
+                self.reader.set_line_at(&key, None);
+            }
         }
         self.reader_jump(cx);
         self.reader_evaluate(cx);
