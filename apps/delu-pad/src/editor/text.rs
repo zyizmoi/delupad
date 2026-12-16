@@ -3441,7 +3441,10 @@ impl Element for RichTextElement {
             for (hi, first, count, tops_at) in layout.painted_lines() {
                 let line = &layout.lines[hi].1;
                 let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
-                let first = first.min(tops.len());
+                // `first` is the row's index in the whole line: GPUI starts its
+                // walk at that wrap boundary. Clamping it to the built band's
+                // length (tops here) started the walk hundreds of rows early
+                // on a windowed long block, breaking out after one bandful.
                 let at = tops_at.min(tops.len());
                 let count = count.min(tops.len() - at);
                 let _ = if windowed {
@@ -3687,7 +3690,8 @@ impl Element for RichTextElement {
         for (hi, first, count, tops_at) in layout.painted_lines() {
             let (start, line) = &layout.lines[hi];
             let tops = layout.tops.get(hi).map_or(&[][..], |t| t.as_slice());
-            let first = first.min(tops.len());
+            // `first` is the row's index in the whole line (see the background
+            // loop above): never clamp it to the built band's length.
             let at = tops_at.min(tops.len());
             let count = count.min(tops.len() - at);
             let rows = &tops[at..at + count];
