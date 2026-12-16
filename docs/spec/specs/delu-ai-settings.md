@@ -76,7 +76,7 @@ Meet Delu shares these rows, words and rules in its own layout.
 | Intro | Delu asks questions about your writing. It never writes for you. |
 | Sentence | Delu uses **Anthropic** with [Claude Sonnet 5.5]. Local: **Ollama**, **LM Studio**, or **your own server** for another address. Nothing in use: heading "Delu isn't connected yet" |
 | Line under the sentence, cloud fine | Only the link "What leaves this device" |
-| Line, local fine | Stays on this computer |
+| Line, local fine | It sends the paragraphs it checks to Ollama, on this computer. |
 | Line, key refused | Anthropic refused your key · [Replace key] |
 | Line, server not running | Ollama isn't running · [Look again] |
 | Line, model missing | No line; the model menu reads "qwen3:4b · not found", the mark is worried · [Look again] |
@@ -100,7 +100,7 @@ Meet Delu shares these rows, words and rules in its own layout.
 | More: daily limit | Daily limit + stepper, no line under it |
 | More: comments | At most 3 comments per check, one per paragraph |
 | What leaves this device (cloud) | The note you are writing, and up to five short passages from earlier notes, go to Anthropic (api.anthropic.com). When you Argue back, your reply and Delu's note go too. Graph checks send passages from the two notes being compared. Your key goes only to Anthropic. <per-provider facts: who bills, training, log retention> Your own comments, highlights, search index and graph stay on this device. |
-| What leaves this device (local) | Nothing. Ollama runs on this computer. |
+| What leaves this device (local) | The paragraphs Delu checks go to Ollama, on this computer. |
 
 Verified against the code (16 Dec 2026): a critique run sends the
 whole note, not only the paragraphs under review
@@ -548,6 +548,13 @@ OpenAI-compatible `GET /v1/models`; LM Studio `GET /v1/models`
 model loads with. An answered-but-empty list is a found server with
 no models installed, said plainly. Delupad never downloads a model
 of its own suggestion.
+
+**Which one Delupad picks by itself** (17 Dec 2026). Only an app it
+recognised by the app's own answer: Ollama (its native list), LM Studio
+(its REST list) or llama.cpp (its own signs). Anything else on a port
+is listed and waits for the person's choice, since a local proxy may
+send the text on. "On this computer" says where the server is; the app
+never says that nothing leaves it.
 
 **Picking.** The picker shows only what the server listed, with the
 size when the server reports it. No built-in model names stand in
