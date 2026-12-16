@@ -5650,7 +5650,8 @@ impl Workspace {
                 // A Works answer shows nothing here: the sentence and the
                 // row say Connected · <model> already.
                 Some(KeyCheck::Works(_)) => (None, false, false),
-                    (Some(format!("{} refused this key.", p.name())), false, true)
+                // A refused key gets Replace in the detail, never Try
+                // again (that is only for a check that could not reach).
                 Some(KeyCheck::Refused) => (
                     Some(format!("{} refused this key.", p.name())),
                     false,
