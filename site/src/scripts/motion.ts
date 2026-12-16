@@ -221,10 +221,14 @@ if (motionOn) {
         const afterDrop = dropNotes(tl, svg, 0);
         const afterLinks = drawLinks(tl, svg, afterDrop);
         pullTensions(tl, svg, afterLinks);
+        let played = false;
         ScrollTrigger.create({
           trigger: svg, start: "top 80%", once: true,
-          onEnter: () => tl.play(0),
+          onEnter: () => { played = true; tl.play(0); },
         });
+        // Off screen either way, a started arrival stops: the finished drawing is what is left.
+        const settle = () => { if (played) tl.progress(1); };
+        ScrollTrigger.create({ trigger: graphFig.closest("section"), start: "top bottom", end: "bottom top", onLeave: settle, onLeaveBack: settle });
         // Jumped past it (an anchor): the finished drawing, at once.
         if (graphFig.getBoundingClientRect().bottom < 0) tl.progress(1);
       }

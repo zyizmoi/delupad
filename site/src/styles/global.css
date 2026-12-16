@@ -370,10 +370,14 @@ html:not(.js) .modes { display: none; }
 .modes__btn[aria-pressed="true"] { background: var(--color-night-ink); color: var(--color-night); }
 .modes__btn:focus-visible { outline: 2px solid var(--color-pear); outline-offset: 2px; }
 .modes__btn[data-mode-btn="tensions"][aria-pressed="true"] { background: var(--color-contra-tint); color: var(--color-contra-ink); }
-/* Wide windows: heading and switch in a column on the left, the drawing on the right.
-   Narrower ones stack them, so the drawing keeps the width its labels need. */
-@media (min-width: 80em) {
-  .graph__grid { grid-template-columns: 18rem minmax(0, 1fr); align-items: center; gap: 0 var(--space-l); width: min(100% - 2 * var(--gutter), 88rem); }
+/* From 60 rem the heading has the top of the section to itself on the left, in two lines, with
+   the sentence and the switch beside it; the drawing sits under both at the full column. */
+@media (min-width: 60em) {
+  .graph__side { grid-template-columns: auto minmax(0, 1fr); gap: var(--space-s) var(--space-l-2xl); align-content: end; align-items: end; }
+  .graph__side .head { display: contents; }
+  .graph__side .head__title { grid-row: span 2; }
+  .graph__side .head__body { align-self: end; }
+  .gx__svg--wide { max-width: 68.5rem; margin-inline: auto; }
 }
 
 /* ---------- The small app (try it without AI) ---------- */
