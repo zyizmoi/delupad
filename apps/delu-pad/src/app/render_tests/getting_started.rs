@@ -3939,10 +3939,16 @@ fn step5_local_found_with_model_becomes_active(cx: &mut TestAppContext) {
     crate::settings::load();
     let p = crate::settings::prefs().reader;
     assert_eq!(
-        p.provider,
-        Provider::OnThisComputer,
-        "still active after restart"
+        crate::settings::prefs().reader.provider,
+        Provider::Anthropic,
+        "looking at the found row did not switch away from Anthropic"
     );
-    assert_eq!(p.model, "fake-model-0:latest", "shown model after restart");
+    click(cx, "On this computer");
+    draw(cx, &ws, (1440., 1400.));
+    assert_eq!(
+        crate::settings::prefs().reader.provider,
+        Provider::OnThisComputer,
+        "clicking the found row is the deliberate choice that switches"
+    );
     crate::design::motion::set_test_level(None);
 }
