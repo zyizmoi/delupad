@@ -6274,8 +6274,8 @@ fn the_bar_counts_your_own_comments_with_delus(cx: &mut TestAppContext) {
         "opening your own comment keeps the one count"
     );
     assert_eq!(
-        crate::delu_mobile::bottom_bar::pill_text(total, "waiting", 0),
-        format!("{total} comments \u{b7} waiting")
+        crate::delu_mobile::bottom_bar::pill_text(total, "will read", 0),
+        format!("{total} comments \u{b7} will read")
     );
 }
 
