@@ -18,7 +18,7 @@ use crate::error::ReaderError;
 use crate::locate::locate_quote;
 use crate::reply::{accept_reply, build_reply_request};
 use crate::retrieve::{Earlier, KeywordIndex, MAX_EARLIER};
-use crate::run::{PendingRun, RunOutcome, from_kind, to_kind, to_new_annotation};
+use crate::run::{PartRead, PendingRun, RunOutcome, from_kind, to_kind, to_new_annotation};
 use crate::semantic::{QuoteMemory, SemanticIndex};
 
 /// The pointer a [`ReaderSession`] shares its model client through. `Arc` natively, where a run
@@ -141,39 +141,102 @@ fn merge_drop_counts(
 /// How a request came to fit a local model's window.
 #[derive(Default)]
 struct Fit {
-    /// It does not fit even with one paragraph, so it is not sent.
+    /// No paragraph under review fits, so nothing is sent.
     too_long: bool,
     /// The reviewed blocks left out.
     unsent: Vec<BlockText>,
-    /// How many paragraphs the note has when only one of them is sent.
-    part_of: Option<usize>,
+    /// Unread paragraphs of `unsent` that do not fit even alone.
+    oversize: Vec<delu_ai::BlockId>,
+    /// Every paragraph that fits had been read, so this one starts over: the read marks
+    /// to drop, so the next presses move through the note again.
+    reread: Vec<delu_ai::BlockId>,
 }
 
-/// Over the window, the request is rebuilt around the first reviewed paragraph alone,
-/// with the headings for sense. `cap` is `None` for a cloud model or an unknown window.
+/// Over the window, the request is rebuilt around as many paragraphs under review as fit,
+/// with the headings for sense: unread or changed ones first, the newest edit first, then
+/// the note's order. They are sent in the note's order and the rest stays unread. `cap`
+/// is `None` for a cloud model or an unknown window; `state` says whether a block was
+/// read and when it was last edited.
 fn fit_window(
     cap: Option<u32>,
     snapshot: &[BlockText],
     review: &mut Vec<BlockText>,
     request: &mut delu_ai::CompletionRequest,
+    state: impl Fn(&delu_ai::BlockId) -> (bool, u64),
     build: impl Fn(&[BlockText], &[BlockText]) -> delu_ai::CompletionRequest,
 ) -> Fit {
     let mut fit = Fit::default();
     let Some(cap) = cap.map(|c| usize::try_from(c).unwrap_or(usize::MAX)) else {
         return fit;
     };
-    if delu_ai::estimate_request_tokens(request) > cap && !review.is_empty() {
-        fit.unsent = review.split_off(1);
-        let part: Vec<BlockText> = snapshot
-            .iter()
-            .filter(|b| b.heading || review.iter().any(|r| r.block_id == b.block_id))
-            .cloned()
-            .collect();
-        *request = build(&part, review);
-        let paragraphs = snapshot.iter().filter(|b| !b.heading).count();
-        fit.part_of = (paragraphs > 1).then_some(paragraphs);
+    if delu_ai::estimate_request_tokens(request) <= cap {
+        return fit;
     }
-    fit.too_long = delu_ai::estimate_request_tokens(request) > cap;
+    if review.is_empty() {
+        fit.too_long = true;
+        return fit;
+    }
+    let part = |chosen: &[BlockText]| -> Vec<BlockText> {
+        snapshot
+            .iter()
+            .filter(|b| b.heading || chosen.iter().any(|c| c.block_id == b.block_id))
+            .cloned()
+            .collect()
+    };
+    let size =
+        |chosen: &[BlockText]| delu_ai::estimate_request_tokens(&build(&part(chosen), chosen));
+    let base = size(&[]);
+    let heading = |id: &delu_ai::BlockId| snapshot.iter().any(|b| b.heading && &b.block_id == id);
+    let position = |id: &delu_ai::BlockId| snapshot.iter().position(|b| &b.block_id == id);
+    // Headings go along as context anyway; they are reviewed only when nothing else is.
+    let prose = review.iter().any(|b| !heading(&b.block_id));
+    // Each paragraph's own cost, and whether it was read.
+    let mut fitting: Vec<(&BlockText, usize, bool, u64)> = Vec::new();
+    for b in review.iter().filter(|b| !prose || !heading(&b.block_id)) {
+        let cost = size(std::slice::from_ref(b)).saturating_sub(base);
+        let (read, edited) = state(&b.block_id);
+        if base + cost <= cap {
+            fitting.push((b, cost, read, edited));
+        } else if !read {
+            fit.oversize.push(b.block_id.clone());
+        }
+    }
+    if fitting.iter().all(|&(_, _, read, _)| read) {
+        fit.reread = fitting.iter().map(|f| f.0.block_id.clone()).collect();
+    } else {
+        fitting.retain(|&(_, _, read, _)| !read);
+    }
+    fitting.sort_by_key(|&(b, _, _, edited)| (std::cmp::Reverse(edited), position(&b.block_id)));
+    let mut total = base;
+    let mut chosen: Vec<BlockText> = fitting
+        .iter()
+        .take_while(|&&(_, cost, _, _)| {
+            total += cost;
+            total <= cap
+        })
+        .map(|f| f.0.clone())
+        .collect();
+    // The costs are each rounded down on their own: build the whole request and check it.
+    loop {
+        let mut in_order = chosen.clone();
+        in_order.sort_by_key(|b| position(&b.block_id));
+        *request = build(&part(&in_order), &in_order);
+        if delu_ai::estimate_request_tokens(request) <= cap || chosen.len() <= 1 {
+            break;
+        }
+        chosen.pop();
+    }
+    chosen.sort_by_key(|b| position(&b.block_id));
+    fit.too_long = chosen.is_empty() || delu_ai::estimate_request_tokens(request) > cap;
+    if fit.too_long {
+        chosen.clear();
+    }
+    fit.unsent = review
+        .iter()
+        .filter(|b| !chosen.iter().any(|c| c.block_id == b.block_id))
+        .cloned()
+        .collect();
+    *review = chosen;
     fit
 }
 
@@ -579,8 +642,8 @@ impl<L: LlmClient> ReaderSession<L> {
 
     /// Sets the known context cap (tokens) of the local model, or `None` when the server
     /// does not report one. With a cap, `prepare` first shrinks an over-long local request
-    /// (no earlier passages, one paragraph under review) and only then declines to send
-    /// it; without one, local runs go ahead. Cloud runs never consult it.
+    /// (no earlier passages, as many paragraphs under review as fit) and only declines to
+    /// send it when none fits; without one, local runs go ahead. Cloud runs never consult it.
     pub fn set_local_context_cap(&mut self, cap: Option<u32>) {
         self.local_context_cap = cap;
     }
@@ -980,7 +1043,7 @@ impl<L: LlmClient> ReaderSession<L> {
             if let Some(b) = doc.block(i).filter(|b| reviewable(b)) {
                 // Registration only: a manual run sets the baseline on
                 // completion, so a failed Check me leaves nothing dirty.
-                st.engine.track_block(id, &b.text, now);
+                st.engine.track_block(id, &b.text);
                 ids.push(id.clone());
                 windows_by_id.push((
                     id.clone(),
@@ -1434,9 +1497,9 @@ impl<L: LlmClient> ReaderSession<L> {
                 plan.blocks.retain(|b| &b.block_id != title);
             }
         }
-        // The build, twice at most: a local request over the model's known context is
-        // first shrunk to one paragraph under review (earlier passages are already gone
-        // for a local model), and only when even that does not fit is it not sent.
+        // A local request over the model's known context is shrunk to as many paragraphs
+        // under review as fit (earlier passages are already gone for a local model), and
+        // only when none fits is it not sent.
         let kinds = plan.kinds.clone();
         let max_per_block = plan.max_per_block;
         let max_per_run = plan.max_per_run;
@@ -1479,11 +1542,25 @@ impl<L: LlmClient> ReaderSession<L> {
         };
         let mut request = build(&snapshot, &plan.blocks);
         let cap = self.local_context_cap.filter(|_| model.provider.is_local());
+        let asked: Vec<delu_ai::BlockId> = plan.blocks.iter().map(|b| b.block_id.clone()).collect();
         let Fit {
             too_long,
             unsent,
-            part_of,
-        } = fit_window(cap, &snapshot, &mut plan.blocks, &mut request, build);
+            oversize,
+            reread,
+        } = fit_window(
+            cap,
+            &snapshot,
+            &mut plan.blocks,
+            &mut request,
+            |id| {
+                st.map_or((false, 0), |st| {
+                    (st.engine.is_read(id), st.engine.last_edit_ms(id))
+                })
+            },
+            build,
+        );
+        let part = self.settle_left_out(ws, path, &plan, &asked, &unsent, &oversize, &reread);
         // A manual Check me whose reply truncates at the tier cap retries once
         // with the cap raised toward the task ceiling (both attempts counted);
         // an automatic run never raises (Article 3 budget decision, tiers).
@@ -1500,9 +1577,54 @@ impl<L: LlmClient> ReaderSession<L> {
             allowed: Vec::new(),
             too_long,
             unsent,
-            part_of,
+            part,
             no_kinds,
         }
+    }
+
+    /// Records what a shrunk run left out, and says how much of the note that leaves read
+    /// once this run lands: of the paragraphs asked about for a manual run, of the whole
+    /// note's for an automatic one.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parts of one fit, read against one plan"
+    )]
+    fn settle_left_out<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        plan: &delu_ai::RunPlan,
+        asked: &[delu_ai::BlockId],
+        unsent: &[BlockText],
+        oversize: &[delu_ai::BlockId],
+        reread: &[delu_ai::BlockId],
+    ) -> Option<PartRead> {
+        if unsent.is_empty() {
+            return None;
+        }
+        let st = self.notes.get_mut(path)?;
+        st.engine.forget_read(reread);
+        st.engine.set_aside(plan.run_id, oversize);
+        let doc = delu_md::parse(ws.text(path).unwrap_or_default());
+        let paragraphs: Vec<delu_ai::BlockId> = doc
+            .blocks()
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| reviewable(b) && b.text.chars().any(char::is_alphanumeric))
+            .filter_map(|(i, _)| st.tracker.id_at(i).cloned())
+            .filter(|id| !plan.manual || asked.contains(id))
+            .collect();
+        let sent = |id: &delu_ai::BlockId| plan.blocks.iter().any(|b| &b.block_id == id);
+        let read = paragraphs
+            .iter()
+            .filter(|id| sent(id) || st.engine.is_read(id))
+            .count();
+        let too_long = paragraphs.iter().filter(|id| oversize.contains(id)).count();
+        (paragraphs.len() > 1).then_some(PartRead {
+            read,
+            of: paragraphs.len(),
+            too_long,
+        })
     }
 
     /// Sends a run to the model and applies the reply. Nothing else can touch the session
@@ -2858,7 +2980,10 @@ mod tests {
                 .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
                 .unwrap();
             assert!(run.too_long_for_model(), "planned but declined to send");
-            assert_eq!(run.plan().blocks.len(), 1, "shrunk to one paragraph first");
+            assert!(
+                run.plan().blocks.is_empty(),
+                "no paragraph fits, so none goes"
+            );
             let outcome = session.run(&mut ws, run, 1_000).await.unwrap();
             assert_eq!(outcome, RunOutcome::TooLong);
         });
@@ -2886,7 +3011,7 @@ mod tests {
         let whole = session
             .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
             .unwrap();
-        assert_eq!(whole.shrunk_from(), None);
+        assert_eq!(whole.part(), None);
         let two = u32::try_from(delu_ai::estimate_request_tokens(whole.request()))
             .expect("estimate fits u32");
         // A fresh session: the first prepare left a run in flight.
@@ -2896,7 +3021,14 @@ mod tests {
         let shrunk = session
             .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
             .unwrap();
-        assert_eq!(shrunk.shrunk_from(), Some(2));
+        assert_eq!(
+            shrunk.part(),
+            Some(PartRead {
+                read: 1,
+                of: 2,
+                too_long: 0
+            })
+        );
         assert_eq!(shrunk.plan().blocks.len(), 1);
         let sent: String = shrunk
             .request()
@@ -3138,9 +3270,9 @@ mod tests {
             let (title_id, para_id) = (ids[0].clone(), ids[1].clone());
             let plan = {
                 let st = session.notes.get_mut(&path).expect("open");
-                st.engine.track_block(&title_id, "# T", 0);
+                st.engine.track_block(&title_id, "# T");
                 st.engine
-                    .track_block(&para_id, "Everyone always agrees with this.", 0);
+                    .track_block(&para_id, "Everyone always agrees with this.");
                 st.engine
                     .manual_request(&[title_id.clone(), para_id.clone()], 0)
                     .unwrap()
@@ -3410,5 +3542,201 @@ mod tests {
                 "a cloud broken reply still fails: {err:?}"
             );
         });
+    }
+
+    /// A title and `n` paragraphs of one size, each naming its number.
+    fn parts_note(n: usize, line: impl Fn(usize) -> String) -> String {
+        let paragraphs: Vec<String> = (1..=n).map(line).collect();
+        format!("# T\n\n{}\n", paragraphs.join("\n\n"))
+    }
+
+    fn english(i: usize) -> String {
+        format!(
+            "Paragraph {i:02} says that parking mandates raise the price of every new home, \
+             that nobody has shown otherwise, and that the matter is therefore settled for good."
+        )
+    }
+
+    fn chinese(i: usize) -> String {
+        format!(
+            "第{i:02}段。停车位配建标准抬高了每一套新房的价格，没有人证明过相反的结论，所以这件事已经有了定论。"
+        )
+    }
+
+    fn blocks(n: usize) -> Vec<BlockRef> {
+        (0..=n).map(BlockRef::Index).collect()
+    }
+
+    /// The window a whole local read of a note with `n` paragraphs needs.
+    fn window_for(n: usize, line: impl Fn(usize) -> String) -> u32 {
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &parts_note(n, line));
+        let whole = session.check_me(&ws, &path, &blocks(n), 0).unwrap();
+        u32::try_from(delu_ai::estimate_request_tokens(whole.request())).unwrap() + 8
+    }
+
+    /// A local session over `note` with that window.
+    fn windowed(note: &str, window: u32) -> (Ws, Session, VaultPath, Arc<MockLlm>) {
+        let (ws, mut session, path, llm) = setup_with(MockLlm::new(), ProviderKind::LmStudio, note);
+        session.set_local_context_cap(Some(window));
+        (ws, session, path, llm)
+    }
+
+    /// The paragraph numbers a run sends, as the request carries them, in order.
+    fn sent(run: &PendingRun, n: usize, line: impl Fn(usize) -> String) -> Vec<usize> {
+        let text: String = run
+            .request()
+            .messages
+            .iter()
+            .flat_map(|m| m.content.iter().map(|p| p.text.as_str()))
+            .collect();
+        let mut at: Vec<(usize, usize)> = (1..=n)
+            .filter_map(|i| text.find(&line(i)).map(|at| (at, i)))
+            .collect();
+        at.sort_unstable();
+        at.into_iter().map(|(_, i)| i).collect()
+    }
+
+    fn press(
+        ws: &mut Ws,
+        session: &mut Session,
+        path: &VaultPath,
+        n: usize,
+        line: impl Fn(usize) -> String,
+        now: u64,
+    ) -> (Vec<usize>, Option<PartRead>) {
+        let run = session.check_me(ws, path, &blocks(n), now).unwrap();
+        let out = (sent(&run, n, line), run.part());
+        assert!(!run.too_long_for_model(), "what is chosen fits");
+        futures::executor::block_on(session.run(ws, run, now)).unwrap();
+        out
+    }
+
+    fn edit(ws: &mut Ws, session: &mut Session, path: &VaultPath, i: usize, text: &str, now: u64) {
+        futures::executor::block_on(ws.apply_block_edit(path, i, text)).unwrap();
+        session
+            .block_edited(ws, path, &BlockRef::Index(i), now)
+            .unwrap();
+    }
+
+    fn part(read: usize, of: usize, too_long: usize) -> Option<PartRead> {
+        Some(PartRead { read, of, too_long })
+    }
+
+    /// H3: Check me moves on with every press until the whole note is read, each paragraph
+    /// once, the newest edit first; a further press starts over.
+    #[test]
+    fn check_me_reads_a_long_note_in_parts_newest_first() {
+        for line in [english as fn(usize) -> String, chinese] {
+            let note = parts_note(12, line);
+            let (mut ws, mut session, path, llm) = windowed(&note, window_for(5, line));
+            let (three, nine) = (line(3), line(9));
+            edit(&mut ws, &mut session, &path, 3, &three, 10);
+            edit(&mut ws, &mut session, &path, 9, &nine, 20);
+            let (s, p) = press(&mut ws, &mut session, &path, 12, line, 1_000);
+            assert_eq!(s, [1, 2, 3, 4, 9], "the edited two, then the note's order");
+            assert_eq!(p, part(5, 12, 0));
+            let (s, p) = press(&mut ws, &mut session, &path, 12, line, 2_000);
+            assert_eq!((s, p), (vec![5, 6, 7, 8, 10], part(10, 12, 0)));
+            let (s, p) = press(&mut ws, &mut session, &path, 12, line, 3_000);
+            assert_eq!((s, p), (vec![11, 12], part(12, 12, 0)));
+            for i in 1..=12 {
+                assert!(read(&session, &path, i), "paragraph {i} is read");
+            }
+            // All read: the next press starts over, and the one after moves on again.
+            let (s, p) = press(&mut ws, &mut session, &path, 12, line, 4_000);
+            assert_eq!((s, p), (vec![1, 2, 3, 4, 9], part(5, 12, 0)));
+            let (s, _) = press(&mut ws, &mut session, &path, 12, line, 5_000);
+            assert_eq!(s, [5, 6, 7, 8, 10]);
+            assert_eq!(llm.calls(), 5, "one press, one call");
+        }
+    }
+
+    /// H3: a paragraph changed between two presses comes first in the next one.
+    #[test]
+    fn typing_between_presses_puts_the_changed_paragraph_first() {
+        let note = parts_note(12, english);
+        let (mut ws, mut session, path, _llm) = windowed(&note, window_for(5, english));
+        let (s, _) = press(&mut ws, &mut session, &path, 12, english, 1_000);
+        assert_eq!(s, [1, 2, 3, 4, 5]);
+        let changed = english(2).replace("for good", "forever");
+        edit(&mut ws, &mut session, &path, 2, &changed, 2_000);
+        let line = |i: usize| if i == 2 { changed.clone() } else { english(i) };
+        let (s, p) = press(&mut ws, &mut session, &path, 12, line, 3_000);
+        assert_eq!(s, [2, 6, 7, 8, 9]);
+        assert_eq!(p, part(9, 12, 0));
+        let (s, p) = press(&mut ws, &mut session, &path, 12, line, 4_000);
+        assert_eq!((s, p), (vec![10, 11, 12], part(12, 12, 0)));
+    }
+
+    /// A paragraph bigger than the window is never sent, cut or whole, and never counts as
+    /// read; the others are read round and round as before.
+    #[test]
+    fn a_paragraph_bigger_than_the_window_is_left_out_and_said() {
+        let huge = "Nobody ever rides the bus by choice and every route runs empty. ".repeat(200);
+        let line = |i: usize| {
+            if i == 3 {
+                huge.trim().to_owned()
+            } else {
+                english(i)
+            }
+        };
+        let note = parts_note(5, line);
+        let (mut ws, mut session, path, llm) = windowed(&note, window_for(4, english));
+        let (s, p) = press(&mut ws, &mut session, &path, 5, line, 1_000);
+        assert_eq!((s, p), (vec![1, 2, 4, 5], part(4, 5, 1)));
+        assert!(!read(&session, &path, 3), "never sent, so never read");
+        let (s, p) = press(&mut ws, &mut session, &path, 5, line, 2_000);
+        assert_eq!((s, p), (vec![1, 2, 4, 5], part(4, 5, 1)), "starts over");
+        assert_eq!(llm.calls(), 2);
+    }
+
+    /// An automatic read of one huge paragraph sends nothing, leaves it unread and does not
+    /// come back to it until it changes.
+    #[test]
+    fn an_automatic_read_of_a_huge_paragraph_is_planned_once() {
+        let huge = "Nobody ever rides the bus by choice and every route runs empty. ".repeat(200);
+        let note = format!("# T\n\n{}\n\n{}\n", english(1), english(2));
+        let (mut ws, mut session, path, llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+        session.set_local_context_cap(Some(3_000));
+        edit(&mut ws, &mut session, &path, 2, huge.trim(), 0);
+        let mut runs = session.tick(&ws, 30_000, ENV);
+        let run = runs.remove(0);
+        assert!(run.too_long_for_model());
+        assert_eq!(run.part(), part(0, 2, 1));
+        let outcome = futures::executor::block_on(session.run(&mut ws, run, 30_000)).unwrap();
+        assert_eq!(outcome, RunOutcome::TooLong);
+        assert_eq!(llm.calls(), 0);
+        assert!(!read(&session, &path, 2));
+        assert!(session.tick(&ws, 300_000, ENV).is_empty());
+        assert_eq!(session.next_wake(300_000), None);
+    }
+
+    /// Automatic reads take the newest edit first and go on by themselves, one per gap.
+    #[test]
+    fn automatic_reads_take_the_parts_under_the_same_gap() {
+        let note = parts_note(3, english);
+        let (mut ws, mut session, path, llm) = windowed(&note, window_for(1, english));
+        for (i, at) in [(1, 10), (2, 20), (3, 30)] {
+            let text = english(i).replace("for good", "forever");
+            edit(&mut ws, &mut session, &path, i, &text, at);
+        }
+        let line = |i: usize| english(i).replace("for good", "forever");
+        let mut now = 60_000;
+        for (want, read) in [(3, 1), (2, 2), (1, 3)] {
+            let run = session.tick(&ws, now, ENV).remove(0);
+            assert_eq!(sent(&run, 3, line), [want]);
+            assert_eq!(run.part().map_or(3, |p| p.read), read);
+            futures::executor::block_on(session.run(&mut ws, run, now)).unwrap();
+            assert!(
+                session.tick(&ws, now + 89_999, ENV).is_empty(),
+                "the gap holds"
+            );
+            now += 90_000;
+        }
+        assert!(session.tick(&ws, now + 90_000, ENV).is_empty());
+        assert_eq!(llm.calls(), 3);
+        assert_eq!(session.library_run_starts(now).len(), 3);
     }
 }
