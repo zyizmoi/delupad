@@ -26,8 +26,15 @@ pub struct GraphPrefs {
     pub per_note: u8,
     /// Lay the graph out on battery (off: only when the person presses Tidy, capped at 3 s).
     pub layout_on_battery: bool,
-    /// "Find relations with your model": Delu proposes relations between notes. Off until opted in.
+    /// "Find relations with your model": Delu proposes relations between notes. Stored
+    /// beside [`Self::ai_relations_decided`]: see [`Self::ai_relations_on`].
     pub ai_relations: bool,
+    /// The person chose the relations switch at least once. Builds before
+    /// this marker wrote `ai_relations: false` on every save whether or not
+    /// anyone chose, so a stored `false` with no marker cannot be told from
+    /// never chosen; the marker (absent in old files) is what separates a
+    /// real choice from that automatic `false`.
+    pub ai_relations_decided: bool,
     /// Relation checks per hour, 1 to 12. Their own cap; the dollars count toward the one daily cap.
     pub checks_per_hour: u8,
     /// The first-open card of the Graph was dismissed; it is not shown again.
@@ -52,6 +59,7 @@ impl Default for GraphPrefs {
             per_note: 5,
             layout_on_battery: false,
             ai_relations: false,
+            ai_relations_decided: false,
             checks_per_hour: delu_graph::DEFAULT_HOURLY_CAP as u8,
             onboarded: false,
             idea_nodes: true,
@@ -61,6 +69,22 @@ impl Default for GraphPrefs {
 }
 
 impl GraphPrefs {
+    /// Whether relation checks are on. A chosen off stays off; never
+    /// chosen is on: with a provider connected and the consent sheet
+    /// answered yes, every AI feature is on (owner, 16 Dec 2026). Files
+    /// from before the decided marker carry no marker and a stored
+    /// `false` written without asking, so they read as never chosen.
+    #[must_use]
+    pub fn ai_relations_on(&self) -> bool {
+        !self.ai_relations_decided || self.ai_relations
+    }
+
+    /// Records the person's choice on the relations switch.
+    pub fn set_ai_relations(&mut self, on: bool) {
+        self.ai_relations = on;
+        self.ai_relations_decided = true;
+    }
+
     /// Similar notes per note, within its range.
     #[must_use]
     pub fn per_note(&self) -> usize {
@@ -132,11 +156,15 @@ mod tests {
         assert_eq!(p.ignore_folders, ["Journal"]);
         assert_eq!((p.per_note(), p.hourly_cap()), (5, 6));
         assert!(
-            !p.layout_on_battery && !p.ai_relations,
-            "costly things are off until asked for"
+            p.ai_relations_on(),
+            "relations are on by default (never chosen)"
         );
     }
 
+    /// The relations switch is tri-state in effect: never chosen is on, a
+    /// chosen off stays off (and survives a save), a chosen on stays on.
+    /// A file from before the decided marker (no key, or the automatic
+    /// `false` old builds wrote on every save) reads as never chosen.
     #[test]
     fn steps_stay_in_range_and_old_files_load() {
         let mut p = GraphPrefs::default();

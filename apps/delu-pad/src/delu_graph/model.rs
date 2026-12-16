@@ -1044,14 +1044,24 @@ impl GraphModel {
 
     // ---- relation checks
 
-    /// Starts the next relation check if the person opted in, a note changed, every gate allows it
+    /// Whether relation checks owe the current consent sheet: the person
+    /// answered yes to an older sheet that did not name the pairs (see
+    /// `relations_consent_stale`). Ordinary reads are not held by this.
+    fn relations_consent_stale(&self, cx: &mut App) -> bool {
+        let prefs = crate::settings::prefs().reader;
+        let choice = crate::delu_settings::reader_choice(cx);
+        crate::delu_settings::relations_consent_stale(&prefs, Some(&choice))
+    }
+
+    /// Starts the next relation check if relations are on, a note changed, every gate allows it
     /// and there is something worth asking. Called after events; it never loops on a timer.
     pub(crate) fn evaluate_checks(&mut self, cx: &mut Context<Self>) {
         let held = checks::held_reason(
             self.sensed,
             self.battery_on_ask,
-            self.prefs.ai_relations,
-            self.llm.as_ref().is_some_and(|l| l.disclosure_held),
+            self.prefs.ai_relations_on(),
+            self.llm.as_ref().is_some_and(|l| l.disclosure_held)
+                || self.relations_consent_stale(cx),
             self.llm.as_ref().and_then(|l| l.refusal.as_deref()),
         );
         if held != self.held {
