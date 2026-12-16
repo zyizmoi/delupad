@@ -1556,7 +1556,10 @@ impl Workspace {
         // Cheap: Secrets caches every keychain read (delu_settings::Cached).
         self.reader_sync_client(cx);
         use super::state::Hold;
-        let held = if !sensed.focused {
+        // No AI first: nothing else holds a reader that has none, and every surface says so.
+        let held = if self.reader.refusal.is_some() {
+            Hold::NoProvider
+        } else if !sensed.focused {
             Hold::Window
         } else if sensed.low_power == Some(true) {
             Hold::LowPower
@@ -1568,8 +1571,6 @@ impl Workspace {
             Hold::Stopped
         } else if self.reader.consent_held {
             Hold::Consent
-        } else if self.reader.refusal.is_some() {
-            Hold::NoProvider
         } else {
             Hold::None
         };
@@ -2339,14 +2340,12 @@ impl Workspace {
                     let _ = ws.update(cx, |w, cx| w.open_reader_settings(wants_key, window, cx));
                 },
             );
-        // A saved model the server no longer lists failed nothing and sent
-        // nothing: the toast says it, the header stays neutral.
-        if self.reader_missing_model(cx, why) {
-            if let Some(key) = self.reader.note_key().map(str::to_owned) {
-                self.reader.set_line_at(&key, Some(why.to_owned()));
-            }
-        } else {
-            self.reader_trouble(why.to_owned(), cx);
+        // Nothing was sent, so no read failed: the toast says it. A saved model the server no
+        // longer lists is also named on the note's line.
+        if self.reader_missing_model(cx, why)
+            && let Some(key) = self.reader.note_key().map(str::to_owned)
+        {
+            self.reader.set_line_at(&key, Some(why.to_owned()));
         }
         self.show_toast_with(toast, cx);
         cx.notify();

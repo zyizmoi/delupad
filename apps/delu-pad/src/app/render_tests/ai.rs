@@ -30,6 +30,9 @@ fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
             ws.update(cx, |w, cx| {
                 w.sidebar_open = false;
                 w.reader_sync_client(cx);
+                // an AI is connected: with none, the bar has no words
+                w.reader.refusal = None;
+                w.reader.held = crate::delu_reader::state::Hold::None;
                 let key = w.reader.note_key().expect("a note").to_owned();
                 let now = crate::delu_reader::clock::now_ms();
                 w.reader.runs.remove(&key);
@@ -816,8 +819,13 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
 fn a_retried_read_never_says_failed(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, THREE_PARAS);
     draw(cx, &ws, (1360., 900.));
+    // a retry is owed where an AI is connected and a paragraph still waits for its read
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    connect(&ws, cx, std::sync::Arc::new(delu_ai::MockLlm::new()));
+    type_a_paragraph(&ws, cx);
     ws.update(cx, |w, _| {
         let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.held = crate::delu_reader::state::Hold::None;
         w.reader
             .set_trouble_at(&key, "Delu couldn't reach the model.".into());
         w.reader.wake_at = Some(crate::delu_reader::clock::now_ms() + 60_000);
@@ -1479,6 +1487,9 @@ fn narrow_reading_shots(cx: &mut TestAppContext) {
             ws.update(cx, |w, cx| {
                 w.sidebar_open = false;
                 w.reader_sync_client(cx);
+                // an AI is connected: with none, the bar has no words
+                w.reader.refusal = None;
+                w.reader.held = crate::delu_reader::state::Hold::None;
                 let key = w.reader.note_key().expect("a note").to_owned();
                 w.reader.runs.insert(
                     key,
@@ -6717,6 +6728,11 @@ fn phone_return_from_the_ime_runs_the_shared_enter_command(cx: &mut TestAppConte
     );
     draw(cx, &ws, (390., 844.));
     // The title: Return moves into the body, as the desktop key does, and keeps the title's text.
+    // The first block holds text, so nothing is added.
+    let before = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note is open").read(cx);
+        e.core.doc.clone()
+    });
     ws.update_in(cx, |w, window, cx| {
         let ed = w.editor.clone().expect("the note is open");
         let focus = ed.read(cx).focus.clone();
@@ -6735,11 +6751,13 @@ fn phone_return_from_the_ime_runs_the_shared_enter_command(cx: &mut TestAppConte
             e.core.sel.head.block, TITLE,
             "Return in the title moves into the body"
         );
-        assert!(
-            matches!(e.core.kind_of(e.core.sel.head.block), Some(BlockKind::Text)),
-            "the body block under the caret is a paragraph"
+        assert_eq!(
+            e.core.sel.head.block,
+            e.core.units()[1].id,
+            "the first block"
         );
-        assert_eq!(e.core.sel.head.offset, 0, "the caret starts the paragraph");
+        assert!(e.core.doc == before, "the note is unchanged");
+        assert_eq!(e.core.sel.head.offset, 0, "the caret starts the block");
     });
     // A paragraph: Return makes the next paragraph and inserts no newline character.
     let body = ws.read_with(cx, |w, cx| {
@@ -10329,6 +10347,197 @@ fn the_held_words_are_whole_or_gone(cx: &mut TestAppContext) {
             );
             let check = cx.debug_bounds("reader-check").expect("Check me");
             assert!(check.right() <= px(width), "{width}: nothing pushed off");
+        }
+    }
+}
+
+/// Types a sentence into the open note and waits for the reader to take it in, so the note has
+/// a paragraph an automatic read still has to take.
+#[cfg(not(target_family = "wasm"))]
+fn type_a_paragraph(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.simulate_input(" Nobody ever disagrees, so the quota is right for every street in town.");
+    pump_clock(cx, 30);
+    ws.update(cx, |w, cx| {
+        let path = w.reader.path.clone().expect("a note is open");
+        let bridge = w.reader.bridge.as_ref().expect("the note has a bridge");
+        assert!(bridge.owes_read(&path), "the typed words wait for a read");
+        cx.notify();
+    });
+}
+
+/// No AI connected, Check me refused: the bar showed "reading" for good, because the refusal
+/// was noted as a failed read and the planned wake turned it into a retry owed. A refusal sends
+/// nothing: its toast says it and the bar shows the face alone, on battery too. Once an AI is
+/// connected the planned read runs as usual.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_refused_press_with_no_ai_never_says_reading(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Hold;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same quota.\n");
+    ws.update(cx, |w, cx| {
+        w.reader.window_active = true;
+        w.reader.choice = None;
+        w.reader_sync_client(cx);
+    });
+    draw(cx, &ws, (1280., 900.));
+    type_a_paragraph(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_clock(cx, 20);
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles
+            .iter()
+            .any(|t| t == "Connect AI in Settings › Delu AI"),
+        "the toast says it: {titles:?}"
+    );
+    let shown = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let bar = w.reader.bar_status(cx, ws.entity_id());
+            (
+                bar.word,
+                bar.worried,
+                w.reader.status_text(cx, ws.entity_id()),
+                w.reader.held,
+                w.reader.troubled(),
+            )
+        })
+    };
+    let (word, worried, line, held, troubled) = shown(&ws, cx);
+    assert_eq!(
+        (word.as_str(), worried, troubled),
+        ("", false, false),
+        "{line}"
+    );
+    assert_eq!(line, "Connect an AI and Delu can read this note.");
+    assert_eq!(held, Hold::NoProvider);
+    // the Connections footer names the same hold, whatever else would hold the reader
+    crate::delu_reader::env::set_power_for_test(Some((Some(true), Some(true))));
+    ws.update(cx, |w, cx| w.reader_evaluate(cx));
+    let (word, _, _, held, _) = shown(&ws, cx);
+    crate::delu_reader::env::set_power_for_test(None);
+    assert_eq!((word.as_str(), held), ("", Hold::NoProvider));
+
+    // connected: a read is planned and runs when it is due, with no press
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::new());
+    connect(&ws, cx, mock.clone());
+    type_a_paragraph(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_evaluate(cx));
+    let (word, _, line, ..) = shown(&ws, cx);
+    assert_eq!(word, "will read", "{line}");
+    crate::delu_reader::clock::hold_now_ms(crate::delu_reader::clock::now_ms() + 120_000);
+    ws.update(cx, |w, cx| w.reader_evaluate(cx));
+    pump_clock(cx, 30);
+    crate::delu_reader::clock::release_now_ms();
+    assert!(mock.calls() > 0, "the planned read ran");
+}
+
+/// A counting mock stands for the AI the person just connected.
+#[cfg(not(target_family = "wasm"))]
+fn connect(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    mock: std::sync::Arc<delu_ai::MockLlm>,
+) {
+    let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> = mock;
+    let client = crate::delu_egress::Egress::with_fake_llm_http(
+        shared,
+        delu_ports::ReplayHttp::new(),
+        false,
+    );
+    let built = crate::delu_egress::Built {
+        hold: client.test_hold(),
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "claude-haiku-5-5".into(),
+        },
+        test_double: false,
+        refusal: None,
+        builtin_key: false,
+    };
+    ws.update(cx, |w, cx| {
+        let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
+        bridge.set_client(&built);
+        w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(built.hold.clone());
+        w.reader.consent_held = false;
+    });
+}
+
+/// Every hold, with and without a failed read before and a wake planned: the word on the bar
+/// (and on the phone's pill, which draws the same one). "reading" only while the failed read's
+/// retry can run.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_bar_says_reading_only_while_a_retry_can_run(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::{Hold, Stopped};
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same quota.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (1280., 900.));
+    connect(&ws, cx, std::sync::Arc::new(delu_ai::MockLlm::new()));
+    let word = |ws: &Entity<Workspace>,
+                cx: &mut VisualTestContext,
+                hold: Hold,
+                failed: bool,
+                wake: bool| {
+        ws.update(cx, |w, cx| {
+            let key = w.reader.note_key().expect("a note is open").to_owned();
+            w.reader.held = hold;
+            w.reader.consent_held = hold == Hold::Consent;
+            w.reader.refusal = (hold == Hold::NoProvider).then(|| "Connect AI".into());
+            w.reader.stopped = (hold == Hold::Stopped).then(|| Stopped {
+                line: "plan limit reached".into(),
+                action: delu_reader::FailureAction::ChangeModel,
+                until_ms: u64::MAX,
+                reset_ms: None,
+                provider: String::new(),
+                model: String::new(),
+            });
+            w.reader.clear_trouble_at(&key);
+            if failed {
+                w.reader
+                    .set_trouble_at(&key, "Delu couldn't reach the model.".into());
+            }
+            w.reader.wake_at = wake.then(|| crate::delu_reader::clock::now_ms() + 60_000);
+            w.reader.bar_status(cx, ws.entity_id()).word
+        })
+    };
+    // another note's paragraph can own the wake: this one owes nothing, so it stays failed
+    assert_eq!(word(&ws, cx, Hold::None, true, true), "failed");
+    ws.update(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note is open").to_owned();
+        w.reader.clear_trouble_at(&key);
+        w.reader.held = Hold::None;
+    });
+    type_a_paragraph(&ws, cx);
+    for hold in [
+        Hold::None,
+        Hold::Window,
+        Hold::LowPower,
+        Hold::Battery,
+        Hold::DailyLimit,
+        Hold::Stopped,
+        Hold::Consent,
+        Hold::NoProvider,
+    ] {
+        for failed in [false, true] {
+            for wake in [false, true] {
+                let expected = match hold {
+                    Hold::Consent | Hold::NoProvider => "",
+                    Hold::Stopped => "stopped",
+                    Hold::None if failed && wake => "reading",
+                    _ if failed => "failed",
+                    _ if wake => "will read",
+                    _ => "",
+                };
+                assert_eq!(
+                    word(&ws, cx, hold, failed, wake),
+                    expected,
+                    "{hold:?}, failed before: {failed}, wake planned: {wake}"
+                );
+            }
         }
     }
 }

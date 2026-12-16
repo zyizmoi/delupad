@@ -2155,6 +2155,12 @@ impl Bridge {
         runs
     }
 
+    /// Whether `path` has a paragraph that an automatic read still has to take: after a failed
+    /// read, the one that will be tried again.
+    pub(crate) fn owes_read(&self, path: &str) -> bool {
+        VaultPath::new(path).is_ok_and(|vp| !self.session.pending_reads(&vp, now_ms()).0.is_empty())
+    }
+
     /// When an automatic run could next start (see `ReaderEngine::next_wake`).
     pub(crate) fn next_wake(&self, now: u64) -> Option<u64> {
         self.session.next_wake(now)
