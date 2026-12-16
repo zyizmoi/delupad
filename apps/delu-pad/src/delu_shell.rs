@@ -2601,9 +2601,51 @@ impl Workspace {
             .then(|| self.reader.live().count())
             .filter(|n| *n > 0);
         // The stopped line's popover: the reason in one plain line (the shared
-        // words) and the button that helps, hung from the status cluster.
-        let stopped_pop: Option<AnyElement> = if bare.word == "stopped" && self.reader.stopped_open
-        {
+        // words) and the button that helps, hung from the status cluster. The
+        // everything-off line rides the same popover, with its way to Settings.
+        let stopped_pop: Option<AnyElement> = if bare.word == "off" && self.reader.stopped_open {
+            self.reader.status_bounds.borrow().as_ref().map(|bounds| {
+                let b = *bounds;
+                let close = |w: &mut Self, cx: &mut Context<Self>| {
+                    w.reader.stopped_open = false;
+                    cx.notify();
+                };
+                let pop = crate::design::menu::Popover::new("reader-off")
+                    .debug_selector("reader-off")
+                    .padded()
+                    .w(px(320.))
+                    .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
+                    .keyboard(crate::docmenu::on_ws(cx, close))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .line_height(px(19.))
+                            .text_color(ink)
+                            .child(bare.tip.clone()),
+                    )
+                    .child(
+                        div().flex().justify_end().child(
+                            crate::design::Button::primary("reader-off-settings")
+                                .label("Open Settings")
+                                .on_click(cx.listener(move |w, _, window, cx| {
+                                    w.reader.stopped_open = false;
+                                    w.dismiss_soft_keyboard(window, cx);
+                                    w.open_reader_settings(false, window, cx);
+                                })),
+                        ),
+                    );
+                let (pos, corner) = crate::design::hang(b, crate::design::Align::End, None);
+                deferred(
+                    anchored()
+                        .anchor(corner)
+                        .position(pos)
+                        .snap_to_window_with_margin(px(8.))
+                        .child(pop),
+                )
+                .with_priority(2)
+                .into_any_element()
+            })
+        } else if bare.word == "stopped" && self.reader.stopped_open {
             self.reader.stopped.as_ref().and_then(|s| {
                 let b = (*self.reader.status_bounds.borrow())?;
                 let close = |w: &mut Self, cx: &mut Context<Self>| {

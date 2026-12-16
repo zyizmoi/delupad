@@ -1037,6 +1037,36 @@ impl DeluReader {
             }
             CoreKind::Reading(msg) => return msg,
             CoreKind::Failure(e) => return e,
+            CoreKind::Line(line) => {
+                // The plain line stands beside the counts, as a failure or
+                // the nothing-new words do.
+                let n = self.live().count();
+                let pts = self.open_points();
+                let plural =
+                    |n: usize, w: &str| format!("{n} {w}{}", if n == 1 { "" } else { "s" });
+                if n == 0 {
+                    let mut s = line;
+                    if let Some(suffix) = self.cadence_suffix() {
+                        s.push_str(" \u{b7} ");
+                        s.push_str(suffix);
+                    }
+                    if let Some(held) = self.held_suffix() {
+                        s.push_str(" \u{b7} ");
+                        s.push_str(held);
+                    }
+                    return s;
+                }
+                let mut parts = Vec::new();
+                if let Some(p) = self.read_to {
+                    parts.push(format!("read to \u{b6}{p}"));
+                }
+                parts.push(plural(n, "comment"));
+                if pts > 0 {
+                    parts.push(plural(pts, "open point"));
+                }
+                parts.push(line);
+                return parts.join(" \u{b7} ");
+            }
             CoreKind::Waiting | CoreKind::Nothing | CoreKind::Idle => {}
         }
         // Waiting: a finished paragraph is owed a read at `wake_at` (the

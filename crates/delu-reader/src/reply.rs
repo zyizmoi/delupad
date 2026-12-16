@@ -146,6 +146,18 @@ mod tests {
     }
 
     #[test]
+    fn an_overlong_reply_ends_at_the_last_whole_sentence() {
+        let first = format!(
+            "{} twenty.",
+            "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen"
+        );
+        let rest = "word ".repeat(45);
+        let out = accept_reply(&format!(r#"{{"reply":"{first} {rest}"}}"#));
+        assert_eq!(out, first, "cut at the sentence end, not mid-sentence");
+        assert_eq!(out.split_whitespace().count(), 20);
+    }
+
+    #[test]
     fn replies_are_stripped_and_capped() {
         let long = "word ".repeat(100);
         let out = accept_reply(&format!(r#"{{"reply":"<b>{long}</b>"}}"#));
