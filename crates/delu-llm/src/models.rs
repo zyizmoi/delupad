@@ -107,7 +107,7 @@ pub async fn list_models(
     let response = http
         .send(request)
         .await
-        .map_err(|e| LlmError::Network(e.to_string()))?;
+        .map_err(|e| LlmError::Network(crate::errors::network_message(e.to_string())))?;
     // Some organizations block browser requests even with the browser-access
     // header (see `anthropic_org_blocks_browsers`): the key may be valid, so
     // the check reports unchecked, never a refusal.
@@ -370,7 +370,7 @@ pub async fn list_opencode_go_models(
     let response = http
         .send(request)
         .await
-        .map_err(|e| LlmError::Network(e.to_string()))?;
+        .map_err(|e| LlmError::Network(crate::errors::network_message(e.to_string())))?;
     if response.status >= 500 {
         return Err(LlmError::Unavailable {
             status: response.status,
@@ -509,7 +509,7 @@ async fn send_json(http: &dyn HttpClient, request: HttpRequest) -> Result<Value,
     let response = http
         .send(request)
         .await
-        .map_err(|e| LlmError::Network(e.to_string()))?;
+        .map_err(|e| LlmError::Network(crate::errors::network_message(e.to_string())))?;
     if response.status >= 500 {
         return Err(LlmError::Unavailable {
             status: response.status,
