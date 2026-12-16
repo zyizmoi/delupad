@@ -10,8 +10,8 @@
 )]
 
 use delu_ai::{
-    CacheTtl, CompletionRequest, CompletionResponse, LlmError, Message, ModelRef, Part,
-    ProviderKind, Role, SessionKey, Thinking,
+    CacheTtl, CompletionRequest, CompletionResponse, GO_BUILTIN_KEY_MODEL, LlmError, Message,
+    ModelRef, Part, ProviderKind, Role, SessionKey, Thinking,
 };
 use delu_llm::Auth;
 use serde_json::{Value, json};
@@ -446,14 +446,14 @@ pub fn scenarios() -> Vec<Scenario> {
             }),
     );
     // The built-in-key model is offered only over Responses: path and effort pin that wire.
-    let mut s = sc("opencode_go_muse", P::OpenCodeGo, "muse-ember-1.1-free");
+    let mut s = sc("opencode_go_muse", P::OpenCodeGo, GO_BUILTIN_KEY_MODEL);
     s.session = true;
     s.thinking = Thinking::High;
     v.push(
         s.check("ok", ok)
             .check("POST .../responses", |o| path_ends(o, "/responses"))
-            .check("model is muse-ember-1.1-free", |o| {
-                body(o)["model"] == "muse-ember-1.1-free"
+            .check("model is the built-in-key model", |o| {
+                body(o)["model"] == GO_BUILTIN_KEY_MODEL
             })
             .check("reasoning.effort high", |o| {
                 body(o)["reasoning"]["effort"] == "high"
@@ -469,7 +469,7 @@ pub fn scenarios() -> Vec<Scenario> {
     let mut s = sc(
         "opencode_go_muse_fallback",
         P::OpenCodeGo,
-        "muse-ember-1.1-free",
+        GO_BUILTIN_KEY_MODEL,
     );
     s.session = true;
     s.thinking = Thinking::High;

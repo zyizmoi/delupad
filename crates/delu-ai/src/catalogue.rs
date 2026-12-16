@@ -76,6 +76,63 @@ impl ProviderKind {
             Self::OpenAiCompatible { .. } => "openai-compatible",
         }
     }
+
+    /// The provider's name for people ("OpenCode Go", "Anthropic", ...), for
+    /// sentences that name the provider.
+    #[must_use]
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            Self::Anthropic => "Anthropic",
+            Self::OpenAi => "OpenAI",
+            Self::OpenAiChatGpt => "ChatGPT",
+            Self::Google => "Google",
+            Self::OpenRouter => "OpenRouter",
+            Self::OpenCode => "OpenCode",
+            Self::OpenCodeGo => "OpenCode Go",
+            Self::VercelAiGateway => "Vercel AI Gateway",
+            Self::Ollama => "Ollama",
+            Self::LmStudio => "LM Studio",
+            Self::OpenAiCompatible { .. } => "the provider",
+        }
+    }
+
+    /// The fixed kind whose [`ProviderKind::display_name`] is `name`, when
+    /// one is (the compatible kind has no fixed name).
+    #[must_use]
+    pub fn from_display_name(name: &str) -> Option<Self> {
+        [
+            Self::Anthropic,
+            Self::OpenAi,
+            Self::OpenAiChatGpt,
+            Self::Google,
+            Self::OpenRouter,
+            Self::OpenCode,
+            Self::OpenCodeGo,
+            Self::VercelAiGateway,
+            Self::Ollama,
+            Self::LmStudio,
+        ]
+        .into_iter()
+        .find(|k| k.display_name() == name)
+    }
+
+    /// The kind a [`ProviderKind::catalogue_key`] names, when it is one of
+    /// the fixed keys (the compatible kind has no fixed key).
+    #[must_use]
+    pub fn from_catalogue_key(key: &str) -> Option<Self> {
+        Some(match key {
+            "anthropic" => Self::Anthropic,
+            "openai" => Self::OpenAi,
+            "google" => Self::Google,
+            "openrouter" => Self::OpenRouter,
+            "opencode" => Self::OpenCode,
+            "opencode-go" => Self::OpenCodeGo,
+            "vercel-ai-gateway" => Self::VercelAiGateway,
+            "ollama" => Self::Ollama,
+            "lmstudio" => Self::LmStudio,
+            _ => return None,
+        })
+    }
 }
 
 static CATALOGUE: LazyLock<Vec<(String, Vec<CatalogueModel>)>> = LazyLock::new(|| {

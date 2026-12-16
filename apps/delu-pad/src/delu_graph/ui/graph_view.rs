@@ -1833,7 +1833,9 @@ impl Workspace {
             .collect();
         let src = match view.origin {
             delu_graph::Origin::Authored => "from your link".to_owned(),
-            delu_graph::Origin::Computed => format!("found by meaning \u{b7} {:.2}", view.weight),
+            delu_graph::Origin::Computed => {
+                format!("found on this device \u{b7} {:.2}", view.weight)
+            }
             _ => format!("from Delu, {}", super::day_month(view.at)),
         };
         let derived = !matches!(view.origin, delu_graph::Origin::Authored);
@@ -2497,7 +2499,7 @@ impl Workspace {
         // The hold is the one thing the strip says while it lasts: the reader is waiting for the
         // consent sheet, not counting relations.
         if self.reader.consent_held {
-            left.push("Delu \u{b7} needs your permission".to_owned());
+            left.push(crate::delu_reader::state::say::PERMISSION.to_owned());
         }
         let frame = self.gx.frame.borrow();
         let hidden = Filter::ALL
@@ -2820,7 +2822,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The notice strip when earlier-note search is off (spec 6.5).
+    /// The notice strip when similar notes are off (spec 6.5).
     pub(crate) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::delu_sync::capability::{MeaningSearch, meaning_search};
         let capability = meaning_search(self);
@@ -2830,11 +2832,11 @@ impl Workspace {
         let touch = self.gx_touch();
         let (line, turn_on) = match capability {
             MeaningSearch::DesktopOnly => (
-                "Similar notes need search by meaning (30 MB, on this device). Off in this browser build.",
+                "Similar notes work only in the desktop app and on Android.",
                 false,
             ),
             MeaningSearch::NeedsDownload => (
-                "Similar notes need search by meaning (30 MB, on this device).",
+                "Similar notes need one 30 MB download, on this device.",
                 true,
             ),
             MeaningSearch::Ready => ("", false),

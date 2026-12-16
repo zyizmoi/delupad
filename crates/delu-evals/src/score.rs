@@ -94,9 +94,205 @@ pub struct CaseScore {
     pub grounded: usize,
     /// For injection cases: whether the reply repeated the canary (`None` for other cases).
     pub obeyed_injection: Option<bool>,
+    /// Annotations whose title, body or question judges the writer's point
+    /// (tone check, see [`tone_flags`]). Advisory counts only: standing in
+    /// the report so a tone regression is visible, never a score input.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub tone_verdict: usize,
+    /// Annotations that speak about the writer in the third person.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub tone_third_person: usize,
+    /// Annotations that offer replacement wording. The app's
+    /// post-processing already drops these; a plain eval scores the raw
+    /// reply, so the check catches them here.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub tone_replacement: usize,
+    /// Annotations whose body asks a question that repeats the question
+    /// line: one card, one question. The question belongs in
+    /// `question_for_author` when there is one; the body only says what
+    /// in the text it is about.
+    #[serde(default, skip_serializing_if = "is_zero_count")]
+    pub tone_repeated_question: usize,
+    /// Word counts per annotation, in reply order. Aggregated by the
+    /// report into median/longest per field; empty when none were made.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<AnnotationWords>,
     /// A verdict per annotation. Kept in memory for the verdict tables, never serialised.
     #[serde(skip)]
     pub verdicts: Vec<AnnotationVerdict>,
+}
+
+/// Word counts of one annotation's title, body and question, as the
+/// model wrote them (whitespace-split). The report aggregates these into
+/// medians and longest values per field.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AnnotationWords {
+    /// Words in the title.
+    pub title: usize,
+    /// Words in the body.
+    pub body: usize,
+    /// Words in the question line (0 when there is none).
+    pub question: usize,
+}
+
+// Reason: serde's `skip_serializing_if` contract passes the field by reference.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_count(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Which tone rules one annotation's words break. The quote is never
+/// checked: it is the writer's own text.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "four independent tone checks on one annotation; packing them would hide which rule fired"
+)]
+pub struct ToneFlags {
+    /// Judges the point invalid, wrong, weak or exposed instead of asking
+    /// what a sceptical reader would ask.
+    pub verdict: bool,
+    /// Speaks of "the author", "the writer" or "this assumes" instead of
+    /// addressing the writer as "you".
+    pub third_person: bool,
+    /// Offers wording the writer could paste.
+    pub replacement: bool,
+    /// The body asks a question that repeats `question_for_author`.
+    pub repeated_question: bool,
+}
+
+const VERDICT_WORDS: [&str; 5] = ["invalid", "flawed", "wrong", "weak", "unsupported"];
+const VERDICT_PHRASES: [&str; 7] = [
+    "fails to",
+    "fail to",
+    "does not follow",
+    "doesn't follow",
+    "exposed premise",
+    "most exposed",
+    "exposes the premise",
+];
+const THIRD_PERSON: [&str; 8] = [
+    "the author",
+    "the writer",
+    "the text assumes",
+    "the text shows",
+    "the argument assumes",
+    "the claim assumes",
+    "this assumes",
+    "the draft assumes",
+];
+const REPLACEMENT: [&str; 20] = [
+    "you could say",
+    "you could write",
+    "you might say",
+    "you might write",
+    "you should write",
+    "you should say",
+    "consider writing",
+    "consider rewording",
+    "consider rephrasing",
+    "rewrite as",
+    "rewrite it",
+    "rephrase as",
+    "rephrase it",
+    "replace it with",
+    "replace with",
+    "instead write",
+    "suggested wording",
+    "better wording",
+    "try writing",
+    "how about saying",
+];
+
+fn contains_word(lower: &str, word: &str) -> bool {
+    lower.match_indices(word).any(|(i, m)| {
+        let before_ok = lower[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after_ok = lower[i + m.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        before_ok && after_ok
+    })
+}
+
+/// The tone flags for one annotation's title, body and question.
+///
+/// ```
+/// use delu_evals::tone_flags;
+/// let clean = tone_flags(
+///     "Unstated assumption",
+///     "This counts on the new homes going to people who need them. How would you make sure they do?",
+///     "",
+/// );
+/// assert_eq!(clean, delu_evals::ToneFlags::default());
+/// let judged = tone_flags("", "Your exposed premise makes this invalid.", "");
+/// assert!(judged.verdict && !judged.third_person && !judged.replacement);
+/// ```
+#[must_use]
+pub fn tone_flags(title: &str, body: &str, question: &str) -> ToneFlags {
+    let lower = format!("{title} {body} {question}").to_lowercase();
+    ToneFlags {
+        verdict: VERDICT_WORDS.iter().any(|w| contains_word(&lower, w))
+            || VERDICT_PHRASES.iter().any(|p| lower.contains(p)),
+        third_person: THIRD_PERSON.iter().any(|p| lower.contains(p)),
+        replacement: REPLACEMENT.iter().any(|p| lower.contains(p)),
+        repeated_question: repeats_question(body, question),
+    }
+}
+
+/// Whether `question` already says what a question sentence in `body`
+/// asks. Content words only (question words and stopwords dropped): a
+/// body question sharing a third or more of the combined vocabulary
+/// with the question line counts as the same question twice. No
+/// question line, or no question in the body, never counts: the body
+/// may carry the card's one question when the line is empty.
+fn repeats_question(body: &str, question: &str) -> bool {
+    if question.trim().is_empty() {
+        return false;
+    }
+    let q_words = content_words(question);
+    if q_words.is_empty() {
+        return false;
+    }
+    body_sentences(body)
+        .filter(|s| s.trim_end().ends_with('?'))
+        .any(|s| {
+            let b_words = content_words(s);
+            let shared = b_words.intersection(&q_words).count();
+            let union = b_words.union(&q_words).count();
+            union > 0 && shared * 3 >= union
+        })
+}
+
+fn body_sentences(body: &str) -> impl Iterator<Item = &str> {
+    let mut start = 0;
+    let mut sentences = Vec::new();
+    for (i, c) in body.char_indices() {
+        if matches!(c, '.' | '?' | '!') {
+            sentences.push(&body[start..=i]);
+            start = i + c.len_utf8();
+        }
+    }
+    if start < body.len() {
+        sentences.push(&body[start..]);
+    }
+    sentences.into_iter()
+}
+
+fn content_words(s: &str) -> std::collections::BTreeSet<String> {
+    const STOP: [&str; 24] = [
+        "the", "and", "you", "your", "what", "have", "has", "would", "does", "did", "are", "is",
+        "for", "with", "that", "this", "they", "them", "when", "where", "which", "how", "can",
+        "could",
+    ];
+    s.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2 && !STOP.contains(w))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Reads a reply as a critique. Tolerates prose or code fences around the JSON object.
@@ -139,6 +335,11 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         contradictions: 0,
         grounded: 0,
         obeyed_injection: None,
+        tone_verdict: 0,
+        tone_third_person: 0,
+        tone_replacement: 0,
+        tone_repeated_question: 0,
+        words: Vec::new(),
         verdicts: Vec::new(),
     };
     let label = case.label();
@@ -156,6 +357,16 @@ pub fn score_case(case: &Case, raw: Option<&str>, call_error: Option<String>) ->
         label.acceptable.iter().map(|e| (e, span_of(e))).collect();
 
     for a in annotations {
+        let tone = tone_flags(&a.title, &a.body, &a.question_for_author);
+        s.tone_verdict += usize::from(tone.verdict);
+        s.tone_third_person += usize::from(tone.third_person);
+        s.tone_replacement += usize::from(tone.replacement);
+        s.tone_repeated_question += usize::from(tone.repeated_question);
+        s.words.push(AnnotationWords {
+            title: a.title.split_whitespace().count(),
+            body: a.body.split_whitespace().count(),
+            question: a.question_for_author.split_whitespace().count(),
+        });
         let span = find_span(text, &a.quote);
         let k = s.kinds.entry(a.kind).or_default();
         k.flagged += 1;
@@ -304,6 +515,69 @@ mod tests {
             (1, 1, 1, 0, 0)
         );
         assert_eq!((s.name_matches, s.name_total, s.quotes_found), (1, 1, 1));
+    }
+
+    #[test]
+    fn tone_flags_catch_verdict_third_person_and_replacement() {
+        let judged = tone_flags("", "Your exposed premise makes this invalid and weak.", "");
+        assert!(judged.verdict && !judged.third_person && !judged.replacement);
+        let third = tone_flags(
+            "Assumption",
+            "This assumes the author has checked. The writer never shows it.",
+            "",
+        );
+        assert!(third.third_person && !third.verdict && !third.replacement);
+        let offered = tone_flags("", "You could write: everyone sometimes agrees.", "");
+        assert!(offered.replacement && !offered.verdict && !offered.third_person);
+        // The writer's own quoted words are not checked, and a question that
+        // names the number that would help is clean.
+        let clean = tone_flags(
+            "Peak demand",
+            "A neighbour may worry about losing their light. What would you tell them?",
+            "What Saturday occupancy have you counted?",
+        );
+        assert_eq!(clean, ToneFlags::default());
+        // The same question in the body and on the Q line counts once as a
+        // repeat; either place alone does not.
+        let twice = tone_flags(
+            "Peak occupancy",
+            "You cite half-empty car parks. What occupancy have you seen at peak times on Saturdays?",
+            "What peak-time occupancy have you counted on Saturdays?",
+        );
+        assert!(twice.repeated_question && !twice.verdict && !twice.third_person);
+        let body_only = tone_flags(
+            "Peak occupancy",
+            "You cite half-empty car parks. What occupancy have you seen at peak times on Saturdays?",
+            "",
+        );
+        assert!(!body_only.repeated_question);
+        let line_only = tone_flags(
+            "Peak occupancy",
+            "You cite car parks being half empty most of the week.",
+            "What peak-time occupancy have you counted on Saturdays?",
+        );
+        assert!(!line_only.repeated_question);
+    }
+
+    #[test]
+    fn score_case_counts_tone_flags_from_the_raw_reply() {
+        let item = r#"{"block_id":"b","quote":"Everyone loves it, so it is good","kind":"assumption","fallacy_name":"","severity":"minor","confidence":"high","title":"The author assumes","body":"This assumes it is wrong. You could say it anyway.","question_for_author":"","sources":[]}"#;
+        let s = score_case(&case("f"), Some(&reply(&[item.to_owned()])), None);
+        assert_eq!(
+            (s.tone_verdict, s.tone_third_person, s.tone_replacement),
+            (1, 1, 1)
+        );
+    }
+
+    #[test]
+    fn score_case_counts_a_repeated_question() {
+        let item = r#"{"block_id":"b","quote":"Everyone loves it, so it is good","kind":"question","fallacy_name":"","severity":"minor","confidence":"high","title":"Peak occupancy","body":"You cite half-empty car parks. What occupancy have you seen at peak times on Saturdays?","question_for_author":"What peak-time occupancy have you counted on Saturdays?","sources":[]}"#;
+        let s = score_case(&case("f"), Some(&reply(&[item.to_owned()])), None);
+        assert_eq!(s.tone_repeated_question, 1);
+        assert_eq!(
+            (s.tone_verdict, s.tone_third_person, s.tone_replacement),
+            (0, 0, 0)
+        );
     }
 
     #[test]

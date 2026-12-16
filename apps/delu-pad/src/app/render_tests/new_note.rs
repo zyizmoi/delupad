@@ -42,7 +42,9 @@ fn open_empty_folder(
 #[gpui::test]
 fn top_bar_keeps_search_new_note_and_check_me_from_600_to_1600(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, _| w.reader.held = "no provider ready");
+    ws.update(cx, |w, _| {
+        w.reader.held = crate::delu_reader::state::Hold::NoProvider
+    });
     let check = |cx: &mut gpui::VisualTestContext, w: f32, open: bool| {
         let mut right: Vec<(String, f32, f32)> = Vec::new();
         for s in [
@@ -776,7 +778,7 @@ fn palette_search_icon_is_tab_reachable(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| {
         w.sidebar_open = false;
         w.sidebar_auto_hidden = false;
-        w.reader.held = "no provider ready";
+        w.reader.held = crate::delu_reader::state::Hold::NoProvider;
         cx.notify();
     });
     draw(cx, &ws, (640., 800.));
@@ -1208,7 +1210,11 @@ fn the_top_bar_only_grows_with_the_window(cx: &mut TestAppContext) {
             w.reader_sync_client(cx);
             let key = w.reader.note_key().expect("a note").to_owned();
             let now = crate::delu_reader::clock::now_ms();
-            w.reader.held = if state == 2 { "no provider ready" } else { "" };
+            w.reader.held = if state == 2 {
+                crate::delu_reader::state::Hold::NoProvider
+            } else {
+                crate::delu_reader::state::Hold::None
+            };
             w.reader.wake_at = (state == 1).then(|| now.saturating_add(60_000));
             w.reader.runs.remove(&key);
             w.reader.failures.remove(&key);

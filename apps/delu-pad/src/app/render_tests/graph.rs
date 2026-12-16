@@ -3586,6 +3586,37 @@ fn the_footer_says_checking_before_an_old_error_and_pending_first(cx: &mut TestA
     );
 }
 
+/// Three AI states in the footer: with no AI nothing is "off" and nothing offers to turn
+/// it on; with an AI and the row switched off, Turn on stands beside the words.
+#[gpui::test]
+fn the_footer_offers_turn_on_only_with_an_ai(cx: &mut TestAppContext) {
+    let (ws, cx) = open_panel_fixture(cx);
+    let set = |cx: &mut VisualTestContext, ai: bool| {
+        ws.update(cx, |w, cx| {
+            w.set_pref(
+                |p| {
+                    p.reader.provider = if ai {
+                        crate::delu_settings::Provider::OnThisComputer
+                    } else {
+                        crate::delu_settings::Provider::NotConnected
+                    };
+                    p.reader.tensions_row = false;
+                },
+                cx,
+            );
+            w.gx.note_connections = true;
+            cx.notify();
+        });
+        for _ in 0..24 {
+            draw(cx, &ws, (1440., 900.));
+            cx.run_until_parked();
+        }
+        cx.debug_bounds("gx-foot-turn-on").is_some()
+    };
+    assert!(set(cx, true), "an AI and the row off: Turn on");
+    assert!(!set(cx, false), "no AI: no Turn on");
+}
+
 /// Review Low: another note's panel starts at the top, not mid-list.
 #[gpui::test]
 fn another_note_starts_its_panel_at_the_top(cx: &mut TestAppContext) {
@@ -4442,6 +4473,19 @@ fn painted_excerpts(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<S
 /// Centres the camera on `rel` at `zoom` (a direct set, as the canvas's own zoom leaves it).
 fn zoom_graph_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str, zoom: f32) {
     use crate::delu_graph::ui::scene::Camera;
+    // A layout that just landed springs its notes into place on the wall clock, and the camera is
+    // aimed at where they end up. Aim once they are there: otherwise what sits under the zoom
+    // focus (and so which idea the card latches) depends on how busy the machine is.
+    let settling = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| w.gx.scene.as_ref().is_some_and(|s| s.settling()))
+    };
+    for _ in 0..1000 {
+        if !settling(cx) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!settling(cx), "the notes came to rest");
     ws.update(cx, |w, cx| {
         let scene = w.gx.scene.clone().expect("a scene");
         let ix = scene.by_path.get(rel).copied().expect("the note is drawn");

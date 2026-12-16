@@ -18,10 +18,6 @@ use crate::delu_mobile::{self, Layout};
 use crate::delu_settings::{Cadence, Provider, ReaderPrefs};
 use crate::delu_theme::{self as delu, Token};
 
-/// The one sentence for the hold, wherever Delu says it lacks permission; the bar's short
-/// form is "needs your permission".
-pub(crate) const PERMISSION_LINE: &str = "Delu needs your permission before it sends anything.";
-
 fn c(t: Token) -> Hsla {
     delu::color(t)
 }
@@ -180,8 +176,7 @@ pub(crate) fn hide_banner(cx: &mut App, id: EntityId) {
     }
 }
 
-/// Whether the banner was closed, for the tests.
-#[cfg(test)]
+/// Whether this window's banner was closed by its ×.
 pub(crate) fn banner_hidden(cx: &App, id: EntityId) -> bool {
     cx.try_global::<ConsentUi>()
         .and_then(|u| sheet(u, id))
@@ -1082,6 +1077,29 @@ fn fact(phone: bool, label: &'static str, value: impl IntoElement) -> Div {
 
 /// The banner above the note: one strip, Doc view only, while the hold remains.
 impl Workspace {
+    /// Whether the banner is on screen in this window. While it is, it is the
+    /// one place the permission sentence is said.
+    pub(crate) fn consent_banner_up(&self, cx: &App, id: EntityId) -> bool {
+        self.view == crate::app::View::Doc
+            && !self.reader.read_only
+            && !self.focus_mode.on()
+            && self.reader.consent_held
+            && !banner_hidden(cx, id)
+    }
+
+    /// The sentence and helping button the bar's popover and the phone's
+    /// comments sheet draw: the reader's, unless the banner already says it.
+    pub(crate) fn bar_sentence(
+        &self,
+        cx: &App,
+        window: EntityId,
+    ) -> Option<(String, Option<crate::delu_reader::state::SentenceAction>)> {
+        if self.consent_banner_up(cx, window) {
+            return None;
+        }
+        self.reader.sentence(cx, window)
+    }
+
     pub(crate) fn consent_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         // The banner's × is per window even before a sheet exists.
         ensure(cx);
@@ -1093,19 +1111,11 @@ impl Workspace {
             let workspace = cx.entity().downgrade();
             sheet_mut(cx.global_mut::<ConsentUi>(), id, workspace);
         }
-        if self.view != crate::app::View::Doc
-            || self.reader.read_only
-            || self.focus_mode.on()
-            || !self.reader.consent_held
-            || cx
-                .try_global::<ConsentUi>()
-                .and_then(|u| sheet(u, id))
-                .is_some_and(|s| s.banner_hidden)
-        {
+        if !self.consent_banner_up(cx, id) {
             return None;
         }
         let phone = delu_mobile::metrics::current() == Layout::Compact;
-        let text = "Automatic reads are held. No draft leaves this device until you choose.";
+        let text = crate::delu_reader::state::say::PERMISSION;
         Some(
             div()
                 .id("consent-banner")
@@ -1124,9 +1134,13 @@ impl Workspace {
                 .line_height(px(17.5))
                 .text_color(c(Token::Ink2))
                 .child(div().flex_1().min_w_0().child(text))
-                .child(
+                .child(crate::design::focus::focusable(
                     div()
                         .id("consent-banner-review")
+                        .debug_selector(|| "consent-banner-review".into())
+                        .role(Role::Button)
+                        .aria_label("Review")
+                        .relative()
                         .flex_none()
                         .h(px(if phone { 32. } else { 24. }))
                         .px(px(8.))
@@ -1142,7 +1156,8 @@ impl Workspace {
                         .cursor_pointer()
                         .child("Review")
                         .on_click(cx.listener(|_, _, _, cx| crate::delu_consent::review(cx))),
-                )
+                    6.,
+                ))
                 .child(
                     div()
                         .id("consent-banner-hide")
@@ -1173,9 +1188,9 @@ impl Workspace {
 /// The sheet's "What is sent" row: every kind of send that consent opens, not only the reads
 /// (A09-06; Article 6.5). Voice sends have their own row ([`voice_line`]).
 fn what_is_sent() -> String {
-    "The paragraphs Delu reads, with the note\u{2019}s title. For contradictions: up to five \
-     passages from earlier notes, 800 characters each. Check relations in the Graph: passages \
-     from pairs of your notes."
+    "The paragraphs Delu reads, with the note\u{2019}s title. To spot where notes agree or \
+     disagree: up to five passages from earlier notes, 800 characters each, and passages from \
+     pairs of similar notes."
         .to_owned()
 }
 
@@ -1207,7 +1222,7 @@ mod what_is_sent_tests {
         let s = what_is_sent();
         assert!(s.contains("paragraphs Delu reads"), "{s}");
         assert!(s.contains("title"), "{s}");
-        assert!(s.contains("Check relations"), "{s}");
+        assert!(s.contains("pairs of similar notes"), "{s}");
         assert!(voice_line(false, true).contains("transcript"));
         assert!(voice_line(true, false).contains("eight note titles"));
         assert!(voice_line(false, false).is_empty());

@@ -8968,6 +8968,75 @@ mod tests {
         let _ = crate::vfs::remove_dir_all(&docs2);
     }
 
+    /// Permissions remembered and put back on drop, panic included. Declare
+    /// it before freezing anything, so a failed assert cannot leave a test
+    /// library read-only behind: `Lib`'s removal then fails silently and
+    /// the folder stays in the shared temp dir.
+    struct PermGuard {
+        saved: Vec<(std::path::PathBuf, std::fs::Permissions)>,
+    }
+
+    impl PermGuard {
+        fn new() -> Self {
+            Self { saved: Vec::new() }
+        }
+
+        /// Remember `path`'s permissions, then set `mode` (unix).
+        #[cfg(unix)]
+        fn freeze(&mut self, path: &std::path::Path, mode: u32) {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(path) {
+                self.saved.push((path.to_path_buf(), meta.permissions()));
+            }
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+                .expect("the freeze lands");
+        }
+
+        /// Put everything back now (a mid-test thaw); drop then has nothing left.
+        fn thaw(&mut self) {
+            for (path, perms) in self.saved.drain(..).rev() {
+                let _ = std::fs::set_permissions(&path, perms);
+            }
+        }
+    }
+
+    impl Drop for PermGuard {
+        fn drop(&mut self) {
+            self.thaw();
+        }
+    }
+
+    /// Owner-writable again, recursively, so a tree can be removed.
+    /// Never follows a link: a symlinked entry is left alone entirely
+    /// (its target may be outside the test tree; `remove_dir_all` takes
+    /// the link itself without following).
+    fn make_removable(dir: &std::path::Path) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let Ok(meta) = std::fs::symlink_metadata(dir) else {
+                return;
+            };
+            if meta.file_type().is_symlink() {
+                return;
+            }
+            let add = if meta.is_dir() { 0o700 } else { 0o200 };
+            let _ = std::fs::set_permissions(
+                dir,
+                std::fs::Permissions::from_mode(meta.permissions().mode() | add),
+            );
+            if meta.is_dir()
+                && let Ok(entries) = std::fs::read_dir(dir)
+            {
+                for entry in entries.flatten() {
+                    make_removable(&entry.path());
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = dir;
+    }
+
     /// A library in a fresh temporary folder, removed on drop.
     struct Lib(PathBuf);
 
@@ -9028,6 +9097,7 @@ mod tests {
 
     impl Drop for Lib {
         fn drop(&mut self) {
+            make_removable(&self.0);
             let _ = crate::vfs::remove_dir_all(&self.0);
             let _ =
                 crate::vfs::remove_file(super::parsed_cache_path(&self.0, &library_key(&self.0)));
@@ -9719,7 +9789,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_index_write_does_not_block_the_next_save() {
-        use std::os::unix::fs::PermissionsExt as _;
         let lib = Lib::new("index-write-fails");
         let mut s = lib.open();
         let id = s.create_from(&doc("Page")).unwrap();
@@ -9731,10 +9800,11 @@ mod tests {
             .to_path_buf();
         // A save in the same second as the create changes nothing in the index: one second later it does.
         std::thread::sleep(std::time::Duration::from_millis(1100));
-        std::fs::set_permissions(&shards, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let mut guard = PermGuard::new();
+        guard.freeze(&shards, 0o555);
         d.blocks.push(crate::model::Block::text("first edit"));
         let first = s.save(&id, &d);
-        std::fs::set_permissions(&shards, std::fs::Permissions::from_mode(0o755)).unwrap();
+        guard.thaw();
         assert!(first.is_err(), "the index write fails: {first:?}");
         d.blocks.push(crate::model::Block::text("second edit"));
         s.save(&id, &d).expect("the next save goes through");
@@ -9772,7 +9842,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn replace_text_failed_write_leaves_the_old_file() {
-        use std::os::unix::fs::PermissionsExt as _;
         let lib = Lib::new("replace-text-failed-write");
         let mut s = lib.open();
         let d = crate::markdown::parse_file("Body.\n", "Note", None);
@@ -9781,9 +9850,10 @@ mod tests {
         let before = crate::vfs::read_to_string(&file).unwrap();
         // The note's folder stops accepting the temporary file the atomic
         // write renames over it.
-        std::fs::set_permissions(&lib.0, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let mut guard = PermGuard::new();
+        guard.freeze(&lib.0, 0o555);
         let written = s.replace_text(&id, "Picked.\n", &before);
-        std::fs::set_permissions(&lib.0, std::fs::Permissions::from_mode(0o755)).unwrap();
+        guard.thaw();
         assert!(written.is_err(), "the write itself fails: {written:?}");
         assert_eq!(crate::vfs::read_to_string(&file).unwrap(), before);
     }
@@ -10531,7 +10601,6 @@ mod tests {
     /// never touched (ours is beside it, removal takes only ours).
     #[test]
     fn set_note_id_leaves_symlinks_readonly_and_duplicate_keys_alone() {
-        use std::os::unix::fs::PermissionsExt;
         // Block-scalar author id.
         let folded = "---\nid: >\n  folded author value\n---\nBody\n";
         let (lib, mut s) = lib_with("note-id-block", &[("Note.md", folded)]);
@@ -10565,13 +10634,14 @@ mod tests {
         let id = id_of(&mut s, "Note.md");
         let (file, _) = only_md(&lib);
         let path = lib.0.join(&file);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o444)).unwrap();
+        let mut guard = PermGuard::new();
+        guard.freeze(&path, 0o444);
         assert!(
             !s.set_note_id(&id, Some("01ARZ3NDEKTSV4RRFFQ69G5FAV"))
                 .unwrap()
         );
         assert_eq!(only_md(&lib).1, "Body\n");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        guard.thaw();
 
         // Symlink: target untouched, link intact.
         let (lib, mut s) = lib_with("note-id-link", &[("Note.md", "Body\n")]);
@@ -13390,12 +13460,12 @@ mod tests {
         // A folder that could not be read: the scan is not whole.
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
             crate::vfs::remove_file(a.path(&y)).unwrap();
             let dir = lib.0.join("夹");
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let mut guard = PermGuard::new();
+            guard.freeze(&dir, 0o000);
             a.list();
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+            guard.thaw();
             assert!(!gone_of(&lib, "aaaa", &y));
             // Read whole again: gone.
             a.list();
@@ -14450,10 +14520,9 @@ mod tests {
         );
         let shard = lib.dev_file(&device().id, &a);
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o000)).unwrap();
-        }
+        let mut guard = PermGuard::new();
+        #[cfg(unix)]
+        guard.freeze(&shard, 0o000);
         let trash = w.list_trash();
         assert!(
             trash.iter().any(|t| t.id == a),
@@ -14461,10 +14530,7 @@ mod tests {
             w.take_warnings()
         );
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&shard, std::fs::Permissions::from_mode(0o644)).unwrap();
-        }
+        guard.thaw();
     }
 
     /// Names that are names like any other on macOS (`:` is a Finder `/`) stay listed, from
@@ -16104,7 +16170,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_failed_rename_changes_nothing() {
-        use std::os::unix::fs::PermissionsExt;
         let lib = Lib::new("rename-fails");
         let mut s = lib.open();
         let outer = s.create_folder("外", None).unwrap();
@@ -16112,12 +16177,13 @@ mod tests {
         let a = s.create_from_in(&doc("甲"), Some(&inner)).unwrap();
         s.list();
         let dir = lib.0.join("外");
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let mut guard = PermGuard::new();
+        guard.freeze(&dir, 0o555);
         let mut w = s.tree_writer();
         let journal = w.track_file_changes();
         let r = w.rename(&inner, "新名");
         let listed = w.list();
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        guard.thaw();
         assert!(r.is_err());
         assert!(journal.take().is_empty());
         assert!(lib.0.join("外/内/甲.xml").is_file() && !lib.0.join("外/新名").exists());

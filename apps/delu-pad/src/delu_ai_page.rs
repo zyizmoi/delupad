@@ -21,9 +21,8 @@ pub(crate) const SIMILAR_TITLE: &str = "Find similar notes";
 const AGREE_TITLE: &str = "Spot where notes agree or disagree";
 const SIMILAR_DOES: &str = "Finds notes on the same subject, on this device without AI.";
 const AGREE_DOES: &str = "Delu compares similar notes and says whether they agree.";
-/// The row on while comparing is off under More: what still runs, and where the rest is.
-const READING_ONLY: &str =
-    "Delu checks the paragraph you write. Comparing notes is switched off in More.";
+/// The row on while comparing is off under More: what still runs, before where the rest is.
+const READS_STILL: &str = "Delu checks the paragraph you write.";
 const NEEDS_SIMILAR: &str = "Turn on Find similar notes first.";
 const NEEDS_AGREE: &str = "Turn on Spot where notes agree or disagree first.";
 const NEEDS_AI: &str = "Needs an AI.";
@@ -573,9 +572,13 @@ impl Workspace {
                 set_up("reader-agree-setup", shape, cx),
             ),
             AgreeRow::NeedsSimilar { on } => (NEEDS_SIMILAR.to_owned(), switch(on, true, cx)),
-            AgreeRow::Set { on } if reading_only => {
-                (READING_ONLY.to_owned(), switch(on, false, cx))
-            }
+            AgreeRow::Set { on } if reading_only => (
+                format!(
+                    "{READS_STILL} {}.",
+                    crate::delu_reader::state::say::COMPARE_OFF
+                ),
+                switch(on, false, cx),
+            ),
             AgreeRow::Set { on } => (format!("{AGREE_DOES} Uses your AI."), switch(on, false, cx)),
         };
         do_row(
@@ -794,8 +797,8 @@ impl Workspace {
                     .line_height(px(17.))
                     .text_color(color(Token::Ink3))
                     .child(
-                        "Notes in these folders get no similar topic or same question matches. \
-                         They still show in the Graph by their links.",
+                        "Delu finds no similar notes in these folders. Links still show in the \
+                         Graph.",
                     ),
             )
             .into_any_element()
