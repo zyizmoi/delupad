@@ -1026,8 +1026,8 @@ fn open_links_sweep_note(
     cx.run_until_parked();
 }
 
-/// From 700 up, Links is whole (glyph, word, count) or the glyph alone —
-/// never gone, never cut off, never a lone count (QA50, QA56; this replaced
+/// From 700 up, Links is whole (glyph and word, the dot as before) or the
+/// glyph alone — never gone, never cut off (QA50, QA56; this replaced
 /// the older "whole or not at all" contract, under which the button simply
 /// vanished at 820 and a person could not open the links there). Swept over
 /// every width 700..=1440, a short and a long title, 0/9/120 links, with
@@ -1070,11 +1070,9 @@ fn links_is_whole_or_the_glyph_never_gone_from_700_up(cx: &mut TestAppContext) {
                             "Links whole at {width} ({rel}, failed={failed}): {chip:?}"
                         );
                         assert!((f32::from(chip.size.height) - 26.).abs() <= 1., "{chip:?}");
-                        let want_count = expected_all.is_some_and(|all| all > 0);
-                        assert_eq!(
-                            count.is_some(),
-                            want_count,
-                            "count shown iff links exist at {width} ({rel}, failed={failed})"
+                        assert!(
+                            count.is_none(),
+                            "no count is drawn, only the dot (slice D) at {width} ({rel}, failed={failed})"
                         );
                     } else {
                         assert!(
