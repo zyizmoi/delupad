@@ -2465,7 +2465,7 @@ impl<L: LlmClient> ReaderSession<L> {
             Ok(r) => {
                 // A local model's thinking is never the answer (nor a comment).
                 let text = if request.model.provider.is_local() {
-                    accept_reply(&delu_ai::strip_think_spans(&r.text))
+                    accept_reply(&delu_ai::strip_reply_thinking(&r.text))
                 } else {
                     accept_reply(&r.text)
                 };
