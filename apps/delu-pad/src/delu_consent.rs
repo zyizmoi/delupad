@@ -18,6 +18,10 @@ use crate::delu_mobile::{self, Layout};
 use crate::delu_settings::{Cadence, Provider, ReaderPrefs};
 use crate::delu_theme::{self as delu, Token};
 
+/// The one sentence for the hold, wherever Delu says it lacks permission; the bar's short
+/// form is "needs your permission".
+pub(crate) const PERMISSION_LINE: &str = "Delu needs your permission before it sends anything.";
+
 fn c(t: Token) -> Hsla {
     delu::color(t)
 }
@@ -828,12 +832,44 @@ impl Workspace {
             .child(heading)
             .child(well)
             .child(facts);
+        // Item 35: on a phone the body scrolls under the pinned footer;
+        // a chevron chip on the footer's top edge (and the sticky
+        // scrollbar thumb) say there is more below, so "Your key" and
+        // the cadence rows are never a silent cliff.
+        let scroll = crate::design::scroll::handle("consent-body");
+        let more_below =
+            phone && f32::from(scroll.offset().y) > -f32::from(scroll.max_offset().y).max(0.) + 0.5;
         let footer = div()
+            .relative()
             .flex()
             .flex_col()
             .px(px(if phone { 18. } else { pad }))
             .pt(px(6.))
             .pb(px(if phone { 10. } else { pad }))
+            .when(more_below, |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "consent-more-below".into())
+                        .absolute()
+                        .top(px(-11.))
+                        .left(px(0.))
+                        .right(px(0.))
+                        .flex()
+                        .justify_center()
+                        .child(
+                            div()
+                                .size(px(22.))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(c(Token::Rule2))
+                                .bg(c(Token::Raised))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(crate::design::icon("chevron-down", 12., c(Token::Ink2))),
+                        ),
+                )
+            })
             .child(buttons)
             .child(footnote);
         if phone {
@@ -846,10 +882,18 @@ impl Workspace {
                 .child(
                     div()
                         .id("consent-body")
+                        .debug_selector(|| "consent-body".into())
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .child(content),
+                        .track_scroll(&scroll)
+                        .child(content)
+                        .child(crate::design::scroll::bar_corners_sticky(
+                            "consent-body",
+                            &scroll,
+                            0.,
+                            0.,
+                        )),
                 )
                 .child(footer.pb(px(safe + 10.)))
         } else {

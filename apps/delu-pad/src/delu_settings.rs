@@ -4587,9 +4587,7 @@ impl Workspace {
                 .items_center()
                 .flex_wrap()
                 .gap(px(10.))
-                .child(row_text(
-                    "Delu needs your permission before it sends anything.",
-                ))
+                .child(row_text(crate::delu_consent::PERMISSION_LINE))
                 .child(
                     crate::design::Button::outline("reader-status-review")
                         .label("Review")

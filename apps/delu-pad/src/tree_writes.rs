@@ -104,25 +104,28 @@ struct Crossed {
     warnings: Vec<String>,
 }
 
+/// The whole error chain in plain words (PO-FINDINGS 101: no OS error
+/// numbers, and what to do next, in the toast itself).
+fn plain_chain(e: &anyhow::Error) -> String {
+    let full = e
+        .chain()
+        .map(|cause| cause.to_string())
+        .collect::<Vec<_>>()
+        .join(": ");
+    crate::settings::plain_file_error(&full)
+}
+
 fn move_failed(e: &anyhow::Error) -> String {
-    crate::localized_format!(
-        "移动失败：{}",
-        "Moving the note failed: {}",
-        crate::settings::diagnostic(&e.to_string())
-    )
+    crate::localized_format!("移动失败：{}", "Moving the note failed: {}", plain_chain(e))
 }
 fn rename_failed(e: &anyhow::Error) -> String {
-    crate::localized_format!(
-        "重命名失败：{}",
-        "Renaming failed: {}",
-        crate::settings::diagnostic(&e.to_string())
-    )
+    crate::localized_format!("重命名失败：{}", "Renaming failed: {}", plain_chain(e))
 }
 fn name_not_followed(e: &anyhow::Error) -> String {
     crate::localized_format!(
         "按标题重命名文件失败：{}",
         "Renaming the file after its title failed: {}",
-        crate::settings::diagnostic(&e.to_string())
+        plain_chain(e)
     )
 }
 

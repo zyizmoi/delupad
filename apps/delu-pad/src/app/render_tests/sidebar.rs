@@ -438,6 +438,10 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
             }
         })
     };
+    // The glide is the crumb row's: the folder's own width is a plan decision
+    // that may fold as the room changes, so the title's left edge alone is not
+    // the moving part.
+    let row = |s: &Snapshot| s.crumb.map_or(s.title.left(), |c| c.left());
     let in_step = |s: &Snapshot, what: &str| {
         // Web QA 63: the moving leading cluster must never print over the reader status.
         assert!(
@@ -479,11 +483,7 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
         frames[0].text, closed_rest.text,
         "the first frame has not moved the page"
     );
-    assert_eq!(
-        frames[0].title.left(),
-        closed_rest.title.left(),
-        "nor the title"
-    );
+    assert_eq!(row(&frames[0]), row(&closed_rest), "nor the crumb row");
     assert_eq!(
         frames[0].path.left(),
         closed_rest.path.left(),
@@ -500,8 +500,8 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
             now.text
         );
         assert!(
-            now.title.left() >= frames.last().expect("a frame").title.left() - px(0.01),
-            "the title went back at {ms} ms: {:?}",
+            row(&now) >= row(frames.last().expect("a frame")) - px(0.01),
+            "the crumb row went back at {ms} ms: {:?}",
             now.title
         );
         assert!(
@@ -517,7 +517,6 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
     let landed = frames.last().expect("the last frame");
     for (name, at, rest) in [
         ("the text column", landed.text, open_rest.text),
-        ("the title", landed.title, open_rest.title),
         ("the status path", landed.path, open_rest.path),
     ] {
         assert!(
@@ -525,6 +524,12 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
             "{name} landed a jump away: {at:?} vs {rest:?}"
         );
     }
+    assert!(
+        (row(landed) - row(&open_rest)).abs() <= px(1.),
+        "the crumb row landed a jump away: {:?} vs {:?}",
+        row(landed),
+        row(&open_rest)
+    );
     assert!(
         open_rest.text.left() > closed_rest.text.left() + px(100.),
         "the room moved the page right: {:?} -> {:?}",
@@ -550,8 +555,8 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
             now.text
         );
         assert!(
-            now.title.left() <= frames.last().expect("a frame").title.left() + px(0.01),
-            "the title went back at {ms} ms: {:?}",
+            row(&now) <= row(frames.last().expect("a frame")) + px(0.01),
+            "the crumb row went back at {ms} ms: {:?}",
             now.title
         );
         assert!(
@@ -567,7 +572,6 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
     let landed = frames.last().expect("the last frame");
     for (name, at, rest) in [
         ("the text column", landed.text, closed_again.text),
-        ("the title", landed.title, closed_again.title),
         ("the status path", landed.path, closed_again.path),
     ] {
         assert!(
@@ -575,6 +579,12 @@ fn the_sidebar_move_keeps_every_element_in_step(cx: &mut TestAppContext) {
             "{name} landed a jump away: {at:?} vs {rest:?}"
         );
     }
+    assert!(
+        (row(landed) - row(&closed_again)).abs() <= px(1.),
+        "the crumb row landed a jump away: {:?} vs {:?}",
+        row(landed),
+        row(&closed_again)
+    );
     assert!(
         (closed_again.text.left() - closed_rest.text.left()).abs() <= px(0.5),
         "closed is closed: {:?} vs {:?}",
@@ -605,6 +615,9 @@ fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut Test
         w.sidebar_user = false;
     });
     draw(cx, &ws, (1440., 900.));
+    // The glide is the crumb row's: the folder's own width is a plan decision
+    // that may fold as the room changes, so the title's left edge is not the
+    // moving part alone.
     let one = |cx: &mut VisualTestContext| {
         cx.update(|window, cx| {
             ws.update(cx, |_, cx| cx.notify());
@@ -612,36 +625,40 @@ fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut Test
         });
         let toggle = cx.update(|window, _| window.debug_bounds("sidebar-toggle"));
         let title = cx.update(|window, _| window.debug_bounds("top-bar-title"));
-        (toggle.expect("the toggle"), title.expect("the title"))
+        let row = cx
+            .debug_bounds("top-bar-crumb")
+            .map(|b| b.left())
+            .unwrap_or_else(|| title.expect("the title").left());
+        (toggle.expect("the toggle"), row, title.expect("the title"))
     };
-    let (closed_toggle, closed_title) = one(cx);
-    // Opening: the toggle stays at its one box; the title glides right, and the landing is no step.
+    let (closed_toggle, closed_row, closed_title) = one(cx);
+    // Opening: the toggle stays at its one box; the crumb row glides right, and the landing is no step.
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    let (a_toggle, a_title) = one(cx);
+    let (a_toggle, a_row, _) = one(cx);
     assert_eq!(
-        a_title, closed_title,
+        a_row, closed_row,
         "the bar has not moved on the first frame"
     );
     assert_eq!(a_toggle, closed_toggle, "nor has the toggle");
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(75)));
-    let (mid_toggle, mid_title) = one(cx);
+    let (mid_toggle, mid_row, mid_title) = one(cx);
     assert_eq!(
         mid_title.size, closed_title.size,
         "the title does not re-wrap"
     );
     assert!(
-        mid_title.left() > closed_title.left() + px(20.),
-        "the title glides with the room: {closed_title:?} -> {mid_title:?}"
+        mid_row > closed_row + px(20.),
+        "the bar glides with the room: {closed_row:?} -> {mid_row:?}"
     );
     assert_eq!(mid_toggle, closed_toggle, "the toggle stands still");
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(299)));
-    let (_, almost) = one(cx);
+    let (_, almost_row, _) = one(cx);
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(320)));
-    let (open_toggle, open_title) = one(cx);
+    let (open_toggle, open_row, _) = one(cx);
     assert!(
-        (almost.left() - open_title.left()).abs() <= px(1.),
-        "the title lands where it already was: {almost:?} -> {open_title:?}"
+        (almost_row - open_row).abs() <= px(1.),
+        "the bar lands where it already was: {almost_row:?} -> {open_row:?}"
     );
     assert!(
         (open_toggle.left() - closed_toggle.left()).abs() <= px(1.),
@@ -651,31 +668,30 @@ fn the_bar_glides_with_the_pane_and_hands_the_toggle_over_in_place(cx: &mut Test
     // Closing: the same, the other way.
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     ws.update_in(cx, |w, window, cx| w.toggle_sidebar_key(window, cx));
-    let (_, c_first) = one(cx);
+    let (_, c_first_row, _) = one(cx);
     assert_eq!(
-        c_first.left(),
-        open_title.left(),
+        c_first_row, open_row,
         "the bar has not moved on the first frame"
     );
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(299)));
-    let (c_toggle, almost) = one(cx);
+    let (c_toggle, almost_row, _) = one(cx);
     assert!(
         (c_toggle.left() - closed_toggle.left()).abs() <= px(1.),
         "the toggle stands still through the close: {closed_toggle:?} -> {c_toggle:?}"
     );
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(320)));
-    let (back_toggle, back_title) = one(cx);
+    let (back_toggle, back_row, _) = one(cx);
     assert!(
-        (almost.left() - back_title.left()).abs() <= px(1.),
-        "the title lands where it already was: {almost:?} -> {back_title:?}"
+        (almost_row - back_row).abs() <= px(1.),
+        "the bar lands where it already was: {almost_row:?} -> {back_row:?}"
     );
     assert!(
         (back_toggle.left() - closed_toggle.left()).abs() <= px(1.),
         "the toggle keeps its box: {closed_toggle:?} -> {back_toggle:?}"
     );
     assert!(
-        (back_title.left() - closed_title.left()).abs() <= px(1.),
-        "closed is where it started: {closed_title:?} -> {back_title:?}"
+        (back_row - closed_row).abs() <= px(1.),
+        "closed is where it started: {closed_row:?} -> {back_row:?}"
     );
     crate::design::motion::freeze(None);
 }
