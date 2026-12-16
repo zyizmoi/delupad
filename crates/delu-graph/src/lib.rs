@@ -46,6 +46,7 @@ mod areas;
 mod build;
 mod cache;
 mod confirm;
+mod connections;
 mod engine;
 mod error;
 mod excerpt;
@@ -76,6 +77,13 @@ pub use areas::{Area, AreaConfig, Areas, detect_areas};
 pub use build::{BuildConfig, BuildInput, Built, build_graph, build_graph_reusing};
 pub use cache::{CACHE_FORMAT, GraphCache, Manifest};
 pub use confirm::{ConfirmRequest, Confirmed, confirm_relation, link_text, take_back_relation};
+pub use connections::{
+    AiFact, Candidate, Card, CardSource, CardWord, ChangeHere, FilesFact, Find, FindAnswer,
+    FindConfidence, LastLineFacts, LinePair, LinkKind, LogPick, NoteChange, NoteOp, NothingWhy,
+    Offer, Pick, PickEffect, SavedFind, SimilarFact, Sitting, Undo, cards, check_candidates,
+    last_line, pick_effect, saved_finds,
+};
+pub use delu_md::RelationKey;
 pub use engine::{
     AreaView, Capabilities, CypherResult, CypherValue, Direction, EdgeView, Endpoint, GraphEngine,
     GraphStats, HistoryEntry, HistoryQuery, Hop, IdeaCheck, NeighbourQuery, NoteView, Path,
