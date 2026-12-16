@@ -2451,6 +2451,28 @@ impl Workspace {
         } else {
             0.
         };
+        // Tight room: the arrows fold before the title is cut or the Links
+        // glyph is pushed out (neither may leave at 700 and up): their width
+        // goes back to the left side's room either way. Judged on the window
+        // width, not the pane's, so the sidebar's slide cannot flip it
+        // mid-animation and jump the title.
+        if arrows_on
+            && left
+                + right_base
+                + title_w
+                + BAR_GAP
+                + BAR_EDGE
+                + if has_links && window.viewport_size().width >= px(700.) {
+                    39.
+                } else {
+                    0.
+                }
+                > f32::from(window.viewport_size().width)
+        {
+            arrows_on = false;
+            left -= crate::shell::chrome::leading_w(show_toggle, true)
+                - crate::shell::chrome::leading_w(show_toggle, false);
+        }
         let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
         let mut extras = if reader && !compact && voice_on {
             Extras {
@@ -2538,7 +2560,11 @@ impl Workspace {
         // The Links button measured: padding, the graph glyph, the gaps, the word,
         // and the count beside it when there is one.
         let links_w = if has_links {
-            bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.
+            let mut w = bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.;
+            if links_count > 0 {
+                w += 6. + bar_text_w(window, &links_count.to_string(), 12.5, FontWeight(600.));
+            }
+            w
         } else {
             0.
         };
@@ -2761,7 +2787,24 @@ impl Workspace {
                             .border_color(c(Token::Rule3)),
                     )
                 })
-                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)))
+                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)));
+            // The same focus ring in both forms (the glyph alone is a full
+            // button: tab stop, ring, 28 px target, tooltip and name).
+            crate::design::focus::control(
+                el,
+                if touch {
+                    bh / 2.
+                } else if icon_only {
+                    14.
+                } else {
+                    13.
+                },
+                false,
+                false,
+                false,
+                window,
+                cx,
+            )
         });
         div()
             .id("top-bar")
