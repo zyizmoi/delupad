@@ -2785,6 +2785,15 @@ impl Workspace {
                                 .into(),
                             );
                         } else if unlocated > 0 && (drops.is_empty() || drops_all_placement(&drops))
+                        {
+                            // Automatic twin of the manual branch: validated
+                            // cards the checks could not place anywhere are a
+                            // paid answer that landed nothing, so the note's
+                            // line says so calmly instead of clearing. A
+                            // local answer that could not be read at all
+                            // (unlocated == 0) keeps the silent retry-once
+                            // settle above.
+                            hint = Some("Delu found nothing it could point to".into());
                         }
                     }
                     Ok(delu_reader::RunOutcome::Created { cards, drops }) => {
