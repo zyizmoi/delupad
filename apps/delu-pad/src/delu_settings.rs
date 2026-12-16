@@ -5165,7 +5165,21 @@ impl Workspace {
                                     )
                                     .child(if refused_sub {
                                         div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
                                             .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight(600.))
+                                                    .text_size(px(12.))
+                                                    .line_height(px(16.))
+                                                    .text_color(ink(Token::Ink))
+                                                    .child(div().child(sub.clone())),
+                                            )
+                                            .into_any_element()
+                                    } else {
+                                        div()
                                             .text_size(px(12.))
                                             .line_height(px(16.))
                                             .text_color(ink(Token::Ink3))
@@ -5258,7 +5272,21 @@ impl Workspace {
                                     )
                                     .child(if refused_sub {
                                         div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.))
                                             .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight(600.))
+                                                    .text_size(px(if t { 12.5 } else { 12. }))
+                                                    .line_height(px(16.8))
+                                                    .text_color(ink(Token::Ink))
+                                                    .child(sub),
+                                            )
+                                            .into_any_element()
+                                    } else {
+                                        div()
                                             .text_size(px(if t { 12.5 } else { 12. }))
                                             .line_height(px(16.8))
                                             .text_color(ink(Token::Ink3))
@@ -7735,8 +7763,21 @@ impl Workspace {
                     menu = menu.child(item);
                 }
             }
+            // A typed id that no entry names is the menu's last entry.
+            if typed_entry {
+                let id = filter.clone();
                 let mut item = MenuItem::new(SharedString::from(format!("reader-model-{filter}")))
                     .label(filter.clone());
+                if menu_live {
+                    item = item.on_click(cx.listener(move |w, _, _, cx| {
+                        cx.global_mut::<ReaderUi>().model_open = false;
+                        w.set_pref(|p| p.reader.set_model_for(provider, &id), cx);
+                    }));
+                } else {
+                    item = item.disabled(true);
+                }
+                menu = menu.child(item);
+            }
             let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
             deferred(
                 anchored()
