@@ -2634,7 +2634,8 @@ mod tests {
                 .unwrap();
             f.write_all(stale.as_bytes()).unwrap();
         }
-        let _sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        sa.settle_move_records();
         let landed = std::fs::read_to_string(
             root_b
                 .join(".delu/annotations")
@@ -2682,7 +2683,13 @@ mod tests {
         let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
         let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
         for (rel, did) in b.take_reservations() {
-            sa.reserve_note_id(&rel, &did);
+            let entry = sa
+                .list()
+                .into_iter()
+                .find(|e| e.meta.rel == rel)
+                .unwrap()
+                .id;
+            sa.reserve_note_id(&entry, &did);
         }
         let entry = sa
             .list()
@@ -2723,7 +2730,8 @@ mod tests {
             "and settle carried it into the new top: {b_log}"
         );
         // The settle at A's next open clears A's log (verified in B).
-        let _sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        sa.settle_move_records();
         assert!(
             !root_a
                 .join(".delu/annotations")
@@ -2762,7 +2770,13 @@ mod tests {
         let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
         let mut sc = delu_doc::store::Store::open_at(root_c.clone()).unwrap();
         for (rel, did) in &reservations {
-            sa.reserve_note_id(rel, did);
+            let entry = sa
+                .list()
+                .into_iter()
+                .find(|e| &e.meta.rel == rel)
+                .unwrap()
+                .id;
+            sa.reserve_note_id(&entry, did);
         }
         let entry = sa
             .list()
@@ -2988,7 +3002,13 @@ mod tests {
         let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
         let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
         for (rel, did) in &reservations {
-            sa.reserve_note_id(rel, did);
+            let entry = sa
+                .list()
+                .into_iter()
+                .find(|e| &e.meta.rel == rel)
+                .unwrap()
+                .id;
+            sa.reserve_note_id(&entry, did);
         }
         let entry = sa
             .list()
@@ -3091,6 +3111,323 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&root_a);
         let _ = std::fs::remove_dir_all(&root_b);
+    }
+
+    /// Blocking 1 (round 6): check starts (id reserved), the note is
+    /// renamed in the same top by typing its title, then moved; the
+    /// finish's cards still arrive in the new top. The reservation is
+    /// keyed by entry, so the rename needs no rekeying.
+    #[test]
+    fn a_renamed_note_with_a_running_check_settles_after_the_move() {
+        let root_a = std::env::temp_dir().join(format!("delu-rn-a-{}", uuid::Uuid::new_v4()));
+        let root_b = std::env::temp_dir().join(format!("delu-rn-b-{}", uuid::Uuid::new_v4()));
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(root_a.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let run = b.check_me("Cars.md").unwrap();
+        let reservations = b.take_reservations();
+        let result = {
+            let client = b.client();
+            drive(run.call(&*client)).unwrap()
+        };
+        std::fs::create_dir_all(&root_a).unwrap();
+        std::fs::write(root_a.join("Cars.md"), ESSAY).unwrap();
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
+        for (rel, did) in &reservations {
+            // Glue resolves the path to its entry here.
+            let entry = sa
+                .list()
+                .into_iter()
+                .find(|e| &e.meta.rel == rel)
+                .unwrap()
+                .id;
+            sa.reserve_note_id(&entry, did);
+        }
+        let entry = sa
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "Cars.md")
+            .unwrap()
+            .id;
+        // Title typed during the check: the store renames the file, the
+        // bridge follows. The reservation (by entry) is untouched.
+        sa.rename(&entry, "My New Title").unwrap();
+        b.rename("Cars.md", "My New Title.md").unwrap();
+        sa.move_across(&mut sb, &entry, None, delu_doc::store::Place::Before(None))
+            .unwrap();
+        drop((sa, sb));
+        b.finish(run, result).unwrap();
+        let did = b.note_id_at("My New Title.md").unwrap();
+        let b_log = std::fs::read_to_string(
+            root_b
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap_or_default();
+        assert!(
+            delu_annot::parse_jsonl(&b_log)
+                .events
+                .iter()
+                .any(|e| matches!(e, delu_annot::Event::Created { .. })),
+            "the finished cards settled into B: {b_log}"
+        );
+        let _ = std::fs::remove_dir_all(&root_a);
+        let _ = std::fs::remove_dir_all(&root_b);
+    }
+
+    /// Rename, move, undo, then finish: the note is home again and the
+    /// cards land in A's own log.
+    #[test]
+    fn rename_move_undo_then_finish_lands_home() {
+        let root_a = std::env::temp_dir().join(format!("delu-ru-a-{}", uuid::Uuid::new_v4()));
+        let root_b = std::env::temp_dir().join(format!("delu-ru-b-{}", uuid::Uuid::new_v4()));
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), ESSAY.into())],
+                Some(root_a.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let run = b.check_me("Cars.md").unwrap();
+        let reservations = b.take_reservations();
+        let result = {
+            let client = b.client();
+            drive(run.call(&*client)).unwrap()
+        };
+        std::fs::create_dir_all(&root_a).unwrap();
+        std::fs::write(root_a.join("Cars.md"), ESSAY).unwrap();
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
+        for (rel, did) in &reservations {
+            let entry = sa
+                .list()
+                .into_iter()
+                .find(|e| &e.meta.rel == rel)
+                .unwrap()
+                .id;
+            sa.reserve_note_id(&entry, did);
+        }
+        let entry = sa
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "Cars.md")
+            .unwrap()
+            .id;
+        sa.rename(&entry, "Cars Two").unwrap();
+        b.rename("Cars.md", "Cars Two.md").unwrap();
+        sa.move_across(&mut sb, &entry, None, delu_doc::store::Place::Before(None))
+            .unwrap();
+        sb.move_across(&mut sa, &entry, None, delu_doc::store::Place::Before(None))
+            .unwrap();
+        drop((sa, sb));
+        b.finish(run, result).unwrap();
+        let did = b.note_id_at("Cars Two.md").unwrap();
+        let a_log = std::fs::read_to_string(
+            root_a
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap();
+        assert!(
+            delu_annot::parse_jsonl(&a_log)
+                .events
+                .iter()
+                .any(|e| matches!(e, delu_annot::Event::Created { .. })),
+            "the cards are home in A: {a_log}"
+        );
+        let b_log = std::fs::read_to_string(
+            root_b
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap_or_default();
+        assert_eq!(
+            delu_annot::parse_jsonl(&b_log)
+                .events
+                .iter()
+                .filter(|e| matches!(e, delu_annot::Event::Created { .. }))
+                .count(),
+            0,
+            "nothing was left in B"
+        );
+        let _ = std::fs::remove_dir_all(&root_a);
+        let _ = std::fs::remove_dir_all(&root_b);
+    }
+
+    /// Two notes swap names during a check on one of them: the check's
+    /// cards follow its note (by entry reservation), the other note's
+    /// log is untouched.
+    #[test]
+    fn two_notes_swapping_names_keep_their_own_comments() {
+        let root_a = std::env::temp_dir().join(format!("delu-sw-a-{}", uuid::Uuid::new_v4()));
+        let root_b = std::env::temp_dir().join(format!("delu-sw-b-{}", uuid::Uuid::new_v4()));
+        let other_id = "01M9XPQR080009Q59WX2PSCK77";
+        let other_text = delu_md::frontmatter_set(ESSAY, "delu-id", other_id);
+        std::fs::create_dir_all(&root_a).unwrap();
+        std::fs::write(root_a.join("Cars.md"), ESSAY).unwrap();
+        std::fs::write(root_a.join("Boats.md"), &other_text).unwrap();
+        let mut b = with_mock(
+            Bridge::open(
+                &[
+                    ("Cars.md".into(), ESSAY.into()),
+                    ("Boats.md".into(), other_text.clone()),
+                ],
+                Some(root_a.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        b.annotate_user(
+            "Boats.md",
+            Kind::Comment,
+            "Everyone hates parking",
+            "",
+            "",
+            "boats own words",
+        )
+        .unwrap();
+        let run = b.check_me("Cars.md").unwrap();
+        let reservations = b.take_reservations();
+        let result = {
+            let client = b.client();
+            drive(run.call(&*client)).unwrap()
+        };
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sb = delu_doc::store::Store::open_at(root_b.clone()).unwrap();
+        for (rel, did) in &reservations {
+            let entry = sa
+                .list()
+                .into_iter()
+                .find(|e| &e.meta.rel == rel)
+                .unwrap()
+                .id;
+            sa.reserve_note_id(&entry, did);
+        }
+        let by_rel = |s: &mut delu_doc::store::Store, rel: &str| {
+            s.list().into_iter().find(|e| e.meta.rel == rel).unwrap().id
+        };
+        let (x, y) = (by_rel(&mut sa, "Cars.md"), by_rel(&mut sa, "Boats.md"));
+        // The swap: Cars -> Temp, Boats -> Cars, Temp -> Boats.
+        sa.rename(&x, "Temp").unwrap();
+        b.rename("Cars.md", "Temp.md").unwrap();
+        sa.rename(&y, "Cars").unwrap();
+        b.rename("Boats.md", "Cars.md").unwrap();
+        sa.rename(&x, "Boats").unwrap();
+        b.rename("Temp.md", "Boats.md").unwrap();
+        // The checked note (now Boats.md) moves to B; finish lands there.
+        sa.move_across(&mut sb, &x, None, delu_doc::store::Place::Before(None))
+            .unwrap();
+        drop((sa, sb));
+        b.finish(run, result).unwrap();
+        let did_x = b.note_id_at("Boats.md").unwrap();
+        assert_ne!(did_x, other_id);
+        let b_log = std::fs::read_to_string(
+            root_b
+                .join(".delu/annotations")
+                .join(format!("{did_x}.jsonl")),
+        )
+        .unwrap_or_default();
+        assert!(
+            delu_annot::parse_jsonl(&b_log)
+                .events
+                .iter()
+                .any(|e| matches!(e, delu_annot::Event::Created { .. })),
+            "the checked note's cards followed it to B: {b_log}"
+        );
+        let a_other = std::fs::read_to_string(
+            root_a
+                .join(".delu/annotations")
+                .join(format!("{other_id}.jsonl")),
+        )
+        .unwrap();
+        assert!(
+            a_other.contains("boats own words"),
+            "the other note's log is its own"
+        );
+        assert_eq!(
+            delu_annot::parse_jsonl(&a_other).events.len(),
+            1,
+            "only its own comment crossed into its log: {a_other}"
+        );
+        let _ = std::fs::remove_dir_all(&root_a);
+        let _ = std::fs::remove_dir_all(&root_b);
+    }
+
+    /// Disk full at the append: the error reaches the caller (glue turns
+    /// it into the comment-could-not-be-saved dialog), the comment stays
+    /// shown from memory, and the next append after space frees retries
+    /// the whole text — both events reach disk.
+    #[test]
+    fn a_failed_append_is_returned_and_retried_whole() {
+        let root_a = std::env::temp_dir().join(format!("delu-df-a-{}", uuid::Uuid::new_v4()));
+        let did = "01M9XPQR080009Q59WX2PSCK49";
+        std::fs::create_dir_all(root_a.join(".delu/annotations")).unwrap();
+        std::fs::create_dir_all(
+            root_a
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap();
+        let held = delu_md::frontmatter_set(ESSAY, "delu-id", did);
+        let mut b = with_mock(
+            Bridge::open(
+                &[("Cars.md".into(), held)],
+                Some(root_a.clone()),
+                ReaderSettings::default(),
+            )
+            .unwrap(),
+        );
+        let r = b.annotate_user(
+            "Cars.md",
+            Kind::Comment,
+            "Everyone hates parking",
+            "",
+            "",
+            "first words",
+        );
+        assert!(r.is_err(), "the failed append is returned, never swallowed");
+        assert_eq!(
+            b.annotations("Cars.md").len(),
+            1,
+            "the comment still shows from memory"
+        );
+        std::fs::remove_dir_all(
+            root_a
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap();
+        b.annotate_user(
+            "Cars.md",
+            Kind::Comment,
+            "Everyone hates parking",
+            "",
+            "",
+            "second words",
+        )
+        .unwrap();
+        let log = std::fs::read_to_string(
+            root_a
+                .join(".delu/annotations")
+                .join(format!("{did}.jsonl")),
+        )
+        .unwrap();
+        assert!(
+            log.contains("first words"),
+            "the retried first event landed: {log}"
+        );
+        assert!(
+            log.contains("second words"),
+            "and the second with it: {log}"
+        );
+        let _ = std::fs::remove_dir_all(&root_a);
     }
 
     /// A beta.2-shaped library: the log is named by the old path hash, the
@@ -3760,7 +4097,8 @@ mod tests {
             "the move never deletes: the old log stays until a later open clears it"
         );
         drop((sa, sb));
-        let _sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        let mut sa = delu_doc::store::Store::open_at(root_a.clone()).unwrap();
+        sa.settle_move_records();
         assert!(
             !root_a
                 .join(".delu/annotations")

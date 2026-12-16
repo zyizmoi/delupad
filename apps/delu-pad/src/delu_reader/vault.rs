@@ -45,8 +45,8 @@ pub(crate) fn support() -> Support {
 #[derive(Debug, Default)]
 pub(crate) struct RecordFollow {
     dirty: std::collections::HashSet<String>,
-    settled: std::collections::HashMap<String, (PathBuf, u64)>,
-    records: Option<(u64, Vec<delu_doc::store::MoveRecord>)>,
+    settled: std::collections::HashMap<String, (PathBuf, u64, u64)>,
+    records: Option<(u64, u64, Vec<delu_doc::store::MoveRecord>)>,
 }
 
 /// A [`MemoryVault`] whose `.delu/` files are also kept in `root/.delu/` when `root` is set.
@@ -79,6 +79,20 @@ fn sidecar_id(path: &str) -> Option<String> {
         }
     }
     None
+}
+
+/// (length, mtime nanos) of a file, `(0, 0)` when unreadable.
+fn file_stamp(p: &std::path::Path) -> (u64, u64) {
+    match delu_doc::vfs::metadata(p) {
+        Ok(m) => (
+            m.len(),
+            m.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos() as u64),
+        ),
+        Err(_) => (0, 0),
+    }
 }
 
 /// Settles `src_text` into the log at `dst`: appends only the lines the
@@ -246,18 +260,19 @@ impl SidecarVault {
             .unwrap_or(false)
     }
 
-    /// This top's move records, re-read only when the file changed size.
+    /// This top's move records, re-read only when the file's (length,
+    /// mtime) stamp changed (an equal-length replacement is not missed).
     fn cached_records(&self, root: &std::path::Path) -> Vec<delu_doc::store::MoveRecord> {
-        let file = root.join(".delu/move-records.jsonl");
-        let len = delu_doc::vfs::metadata(&file).map(|m| m.len()).unwrap_or(0);
+        let stamp = file_stamp(&root.join(".delu/move-records.jsonl"));
         if let Ok(mut g) = self.follow.lock() {
-            if let Some((cached_len, records)) = &g.records
-                && *cached_len == len
+            if let Some((clen, cmt, records)) = &g.records
+                && *clen == stamp.0
+                && *cmt == stamp.1
             {
                 return records.clone();
             }
             let records = delu_doc::store::read_move_records(root);
-            g.records = Some((len, records.clone()));
+            g.records = Some((stamp.0, stamp.1, records.clone()));
             return records;
         }
         delu_doc::store::read_move_records(root)
@@ -288,13 +303,14 @@ impl SidecarVault {
             return;
         }
         let src_log = root.join(path.as_str());
-        let Ok(src_len) = delu_doc::vfs::metadata(&src_log).map(|m| m.len()) else {
+        let stamp = file_stamp(&src_log);
+        if stamp.0 == 0 && !src_log.fs_exists() {
             return;
-        };
+        }
         if self
             .follow
             .lock()
-            .map(|g| g.settled.get(&did) == Some(&(end.clone(), src_len)))
+            .map(|g| g.settled.get(&did) == Some(&(end.clone(), stamp.0, stamp.1)))
             .unwrap_or(false)
         {
             return;
@@ -306,7 +322,7 @@ impl SidecarVault {
         if settle_file(&dst_log, &text).is_ok()
             && let Ok(mut g) = self.follow.lock()
         {
-            g.settled.insert(did, (end, src_len));
+            g.settled.insert(did, (end, stamp.0, stamp.1));
         }
     }
 
@@ -389,6 +405,7 @@ impl SidecarVault {
         }
         {
             use std::io::Write as _;
+            let pre_len = file_stamp(&disk).0;
             let mut f = delu_doc::vfs::OpenOptions::new()
                 .create(true)
                 .append(true)
@@ -396,7 +413,12 @@ impl SidecarVault {
                 .map_err(io)?;
             // one write call for the whole batch of lines, so another
             // window's append cannot land between two of them
-            f.write_all(bytes).map_err(io)?;
+            if let Err(e) = f.write_all(bytes) {
+                // A torn last line must not survive: put the file back
+                // where it was (the event stays in memory for a retry).
+                let _ = f.set_len(pre_len);
+                return Err(io(e));
+            }
         }
         delu_doc::vfs::read(&disk).map(Some).map_err(io)
     }

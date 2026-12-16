@@ -277,6 +277,21 @@ struct JournalFile {
     meta: Meta,
 }
 
+/// (length, mtime nanos) of a file, `(0, 0)` when unreadable: the stamp a
+/// settled source log is remembered by.
+fn file_stamp(p: &Path) -> (u64, u64) {
+    match crate::vfs::metadata(p) {
+        Ok(m) => (
+            m.len(),
+            m.modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_nanos() as u64),
+        ),
+        Err(_) => (0, 0),
+    }
+}
+
 fn journal_path(top: &Path) -> PathBuf {
     top.join(".delu").join("move-journal.json")
 }
@@ -368,20 +383,6 @@ fn settle_union(dst: &Path, src_text: &str) -> Result<bool> {
             missing.push_str(line);
             missing.push('\n');
         }
-    }
-    if src_text.contains("EV000000000000000000000005") {
-        eprintln!(
-            "U5 dst={} miss={} have={}",
-            dst.parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .parent()
-                .unwrap()
-                .display(),
-            missing.contains("EV000000000000000000000005"),
-            dst_text.contains("EV000000000000000000000005")
-        );
     }
     if missing.is_empty() {
         return Ok(false);
@@ -711,23 +712,25 @@ impl Store {
         }
         // Every record has an id (file or reservation); a note with
         // neither needs no record.
-        let records: Vec<MoveRecord> = journal
-            .files
-            .iter()
-            .filter_map(|f| {
-                let did = (self.index[&f.id].folder.is_none())
-                    .then(|| self.delu_id_of(&f.id))
-                    .flatten()?;
-                Some(MoveRecord {
-                    token: token.clone(),
-                    did,
-                    path: f.src_rel.clone(),
-                    dst_path: f.dst_rel.clone(),
-                    target: dst_top.clone(),
-                    at: rec_at,
-                })
-            })
-            .collect();
+        let mut records: Vec<MoveRecord> = vec![];
+        let mut transfers: Vec<(String, String)> = vec![];
+        for f in &journal.files {
+            if self.index[&f.id].folder.is_some() {
+                continue;
+            }
+            let Some(did) = self.delu_id_of(&f.id) else {
+                continue;
+            };
+            transfers.push((f.id.clone(), did.clone()));
+            records.push(MoveRecord {
+                token: token.clone(),
+                did,
+                path: f.src_rel.clone(),
+                dst_path: f.dst_rel.clone(),
+                target: dst_top.clone(),
+                at: rec_at,
+            });
+        }
         if !records.is_empty()
             && let Err(e) = append_move_records(&src_top, &records)
         {
@@ -1059,10 +1062,12 @@ impl Store {
         // The source logs stay where they are (a settle unions them into the
         // target; clearing happens at a later open, never here).
         remove_journal(&src_top);
-        // Reservations travel with their notes: the target store records
-        // each moved note's id at its new path, file line or not.
-        for r in &records {
-            to.reserved_ids.insert(r.dst_path.clone(), r.did.clone());
+        // Reservations travel with their notes (keyed by entry, which the
+        // move preserves): the target store records each moved note's id,
+        // file line or not, and the source store lets its copy go.
+        for (entry_id, did) in &transfers {
+            to.reserved_ids.insert(entry_id.clone(), did.clone());
+            self.reserved_ids.remove(entry_id);
         }
         for p in &plans {
             let src_log = sidecar_path(&src_top, "annotations", &p.did, ".jsonl");
@@ -1106,20 +1111,19 @@ impl Store {
         Ok(())
     }
 
-    /// Reserves `did` for the note at `rel` in this top (an id minted in
+    /// Reserves `did` for the entry `entry_id` in this top (an id minted in
     /// memory by an open check or comment, not yet in the file): a move
-    /// records it, so settle follows the note by id from the start.
-    pub fn reserve_note_id(&mut self, rel: &str, did: &str) {
-        self.reserved_ids.insert(rel.to_string(), did.to_string());
+    /// records it, so settle follows the note by id from the start. Keyed
+    /// by entry, so renames in this top need no rekeying.
+    pub fn reserve_note_id(&mut self, entry_id: &str, did: &str) {
+        self.reserved_ids
+            .insert(entry_id.to_string(), did.to_string());
     }
 
     /// The note's `delu-id:` frontmatter value: from the parsed cache, else one read
     /// of its file (a move touches few notes, and identity must not be guessed).
     fn delu_id_of(&self, id: &str) -> Option<String> {
-        let reserved = self
-            .index
-            .get(id)
-            .and_then(|m| self.reserved_ids.get(&m.rel).cloned());
+        let reserved = self.reserved_ids.get(id).cloned();
         match self.cached_note_id(id) {
             Some(v) => v.or(reserved),
             None => crate::vfs::read_to_string(self.path(id))
@@ -1314,11 +1318,28 @@ impl Store {
     /// removed (with its records). Any failure leaves the log where it
     /// was. A set-aside log from an interrupted clearing is picked up
     /// like a source log. Settle reads first and writes only what the
-    /// target lacks, and remembers per id the source length last settled,
-    /// so an unchanged source log costs no read of the target. Runs at
-    /// open and from the repair sweep.
+    /// target lacks, and remembers per id the (end top, source length,
+    /// source mtime) last settled, so an unchanged source log costs no
+    /// read of the target. NOT run at open: the repair sweep calls the
+    /// limited form in small slices, so a backlog of hundreds of moves
+    /// never waits on the window.
     pub fn settle_move_records(&mut self) {
-        self.settle_asides();
+        self.settle_inner(usize::MAX);
+    }
+
+    /// Settles at most `limit` ids (asides included) needing work;
+    /// already-settled ids are skipped by their stamp and cost a stat
+    /// each. Repeating calls walk the whole backlog in slices.
+    pub fn settle_move_records_limited(&mut self, limit: usize) {
+        self.settle_inner(limit);
+    }
+
+    fn settle_inner(&mut self, limit: usize) {
+        let mut budget = limit;
+        self.settle_asides(&mut budget);
+        if budget == 0 {
+            return;
+        }
         let records = read_move_records(&self.top_dir);
         let mut dids: Vec<String> = vec![];
         for r in &records {
@@ -1333,10 +1354,12 @@ impl Store {
             }
             let src_log = sidecar_path(&self.top_dir, "annotations", &did, ".jsonl");
             let dst_log = sidecar_path(&end, "annotations", &did, ".jsonl");
-            let src_len = crate::vfs::metadata(&src_log)
-                .map(|m| m.len())
-                .unwrap_or_default();
-            if self.settled_lens.get(&did) != Some(&(end.clone(), src_len)) {
+            let stamp = file_stamp(&src_log);
+            if self.settled_lens.get(&did) != Some(&(end.clone(), stamp.0, stamp.1)) {
+                if budget == 0 {
+                    return;
+                }
+                budget -= 1;
                 let Ok(old) = crate::vfs::read_to_string(&src_log) else {
                     continue;
                 };
@@ -1347,7 +1370,7 @@ impl Store {
                     continue;
                 }
                 self.settled_lens
-                    .insert(did.clone(), (end.clone(), src_len));
+                    .insert(did.clone(), (end.clone(), stamp.0, stamp.1));
             }
             // Clearing: no carrier left here (unknown identity counts as
             // one), the trash empty (a trashed carrier may come back).
@@ -1396,12 +1419,15 @@ impl Store {
     /// logs: unioned into the record chain's end and, when verified there
     /// (and no carrier remains here), removed with the id's records; a
     /// carrier here keeps its log, so the aside unions back into it too.
-    fn settle_asides(&mut self) {
+    fn settle_asides(&mut self, budget: &mut usize) {
         let dir = self.top_dir.join(".delu/annotations");
         let Ok(entries) = crate::vfs::read_dir(&dir) else {
             return;
         };
         for e in entries.flatten() {
+            if *budget == 0 {
+                return;
+            }
             let name = e.file_name().to_string_lossy().into_owned();
             let Some(did) = name.split(".jsonl.move-aside-").next() else {
                 continue;
@@ -1417,6 +1443,7 @@ impl Store {
             let Ok(aside_text) = crate::vfs::read_to_string(&aside) else {
                 continue;
             };
+            *budget -= 1;
             let dst_log = sidecar_path(&end, "annotations", did, ".jsonl");
             let no_carrier = !self.has_carrier(did, &[]) && self.trash.is_empty();
             let done = settle_union(&dst_log, &aside_text).is_ok()
@@ -1999,8 +2026,9 @@ mod tests {
         // settles and clears it.
         assert!(log_path(&la).fs_exists(), "source log stays after the move");
         drop((a, b));
-        let _a = la.open();
-        assert!(!log_path(&la).fs_exists(), "cleared at the next open");
+        let mut a = la.open();
+        a.settle_move_records();
+        assert!(!log_path(&la).fs_exists(), "cleared at the next settle");
     }
 
     /// A folder move carries each annotated page inside it.
@@ -2027,8 +2055,9 @@ mod tests {
         );
         assert!(log_path(&la).fs_exists(), "the source log stays");
         drop((a, b));
-        let _a = la.open();
-        assert!(!log_path(&la).fs_exists(), "and clears at the next open");
+        let mut a = la.open();
+        a.settle_move_records();
+        assert!(!log_path(&la).fs_exists(), "and clears at the next settle");
     }
 
     /// The id already lives in the new top on another note: that note and its log
@@ -2124,8 +2153,9 @@ mod tests {
         );
         assert!(log_path(&lb).fs_exists(), "the way-back log stays");
         drop((a, b));
-        let _b = lb.open();
-        assert!(!log_path(&lb).fs_exists(), "and clears at B's next open");
+        let mut b = lb.open();
+        b.settle_move_records();
+        assert!(!log_path(&lb).fs_exists(), "and clears at B's next settle");
     }
 
     /// A note moved between tops while the app was closed (Finder), or before the
@@ -2260,6 +2290,7 @@ mod tests {
         drop((a, b));
         for _ in 0..2 {
             let (mut a, mut b) = (la.open(), lb.open());
+            a.settle_move_records();
             assert!(entry(&mut a, "甲.md").is_none());
             assert!(!entry_at(&mut b, "甲.md").is_empty());
             assert!(
@@ -2408,7 +2439,8 @@ mod tests {
         }
         // Reopen: recovery keeps both (arrival never happened), the settle
         // unions every event into the record's end top.
-        let _a = la.open();
+        let mut a = la.open();
+        a.settle_move_records();
         let landed = crate::vfs::read_to_string(log_path(&lb)).unwrap();
         for i in 0..339 {
             assert!(
@@ -2428,7 +2460,8 @@ mod tests {
         a.move_across(&mut b, &p, None, Place::Before(None))
             .unwrap();
         drop((a, b));
-        let _a = la.open();
+        let mut a = la.open();
+        a.settle_move_records();
         assert!(
             !log_path(&la).fs_exists(),
             "cleared once B holds everything"
@@ -2529,15 +2562,18 @@ mod tests {
         let saved = crate::vfs::read_to_string(log_path(&lb)).unwrap();
         crate::vfs::remove_file(log_path(&lb)).unwrap();
         crate::vfs::create_dir_all(log_path(&lb)).unwrap();
-        let _a = la.open();
+        let mut a = la.open();
+        a.settle_move_records();
         assert!(
             log_path(&la).fs_exists(),
             "source log survives a failed settle"
         );
         assert!(log_path(&lb).is_dir(), "blocker untouched");
+        drop(a);
         crate::vfs::remove_dir_all(log_path(&lb)).unwrap();
         crate::vfs::write(log_path(&lb), saved.as_bytes()).unwrap();
-        let _a = la.open();
+        let mut a = la.open();
+        a.settle_move_records();
         assert!(!log_path(&la).fs_exists(), "settled once writable");
         assert!(
             crate::vfs::read_to_string(log_path(&lb))
@@ -2564,7 +2600,7 @@ mod tests {
         const DID2: &str = "01M9XPQR080009Q59WX2PSCK77";
         struct Note {
             did: String,
-            rel: &'static str,
+            rel: String,
             written: Vec<String>,
             contents: Vec<String>,
             /// Its file carries the `delu-id:` line (else its id is only reserved).
@@ -2573,14 +2609,14 @@ mod tests {
         let mut notes = vec![
             Note {
                 did: CARRY_ID.to_string(),
-                rel: "甲.md",
+                rel: "甲.md".to_string(),
                 written: vec![],
                 contents: vec!["hello world line".to_string()],
                 lined: true,
             },
             Note {
                 did: DID2.to_string(),
-                rel: "乙.md",
+                rel: "乙.md".to_string(),
                 written: vec![],
                 contents: vec!["second note text".to_string()],
                 lined: false,
@@ -2594,8 +2630,8 @@ mod tests {
         for step in 0..240u64 {
             let ni = (rnd() % notes.len() as u64) as usize;
             let did = notes[ni].did.clone();
-            let rel = notes[ni].rel;
-            let op = rnd() % 11;
+            let rel = notes[ni].rel.clone();
+            let op = rnd() % 12;
             match op {
                 0..=4 => {
                     // Append through a writer standing in a top that lists
@@ -2621,9 +2657,15 @@ mod tests {
                         cand = vec![0];
                     }
                     let wt = cand[(rnd() as usize) % cand.len()];
-                    if !notes[ni].lined {
+                    if !notes[ni].lined
+                        && let Some(entry) = stores[wt]
+                            .list()
+                            .into_iter()
+                            .find(|e| e.meta.rel == rel)
+                            .map(|e| e.id)
+                    {
                         // Opening a comment reserves the (still unfiled) id.
-                        stores[wt].reserve_note_id(rel, &did);
+                        stores[wt].reserve_note_id(&entry, &did);
                     }
                     ev_seq += 1;
                     let ev = format!("EV{ev_seq:024}");
@@ -2681,8 +2723,14 @@ mod tests {
                     if stores[dst].list().iter().any(|e| e.meta.rel == rel) {
                         continue;
                     }
+                    let entry = stores[from]
+                        .list()
+                        .into_iter()
+                        .find(|e| e.meta.rel == rel)
+                        .unwrap()
+                        .id;
                     if !notes[ni].lined {
-                        stores[from].reserve_note_id(rel, &did);
+                        stores[from].reserve_note_id(&entry, &did);
                     }
                     let entry = stores[from]
                         .list()
@@ -2720,7 +2768,7 @@ mod tests {
                     let Some(ei) = libs.iter().position(|l| l.0 == end) else {
                         continue;
                     };
-                    let path = libs[ei].0.join(rel);
+                    let path = libs[ei].0.join(&rel);
                     if !path.fs_exists() {
                         continue;
                     }
@@ -2750,6 +2798,33 @@ mod tests {
                         s.settle_move_records();
                     }
                 }
+                10 => {
+                    // Rename in its top (by title): the entry — and its
+                    // reservation, keyed by entry — keeps its identity.
+                    let listing: Vec<usize> = (0..3)
+                        .filter(|&ti| {
+                            stores[ti]
+                                .list()
+                                .iter()
+                                .any(|e| e.meta.rel == rel && e.meta.folder.is_none())
+                        })
+                        .collect();
+                    if listing.is_empty() {
+                        continue;
+                    }
+                    let ti = listing[(rnd() as usize) % listing.len()];
+                    let entry = stores[ti]
+                        .list()
+                        .into_iter()
+                        .find(|e| e.meta.rel == rel)
+                        .unwrap()
+                        .id;
+                    let title = format!("题{step}");
+                    stores[ti].rename(&entry, &title).unwrap();
+                    if let Some(e) = stores[ti].list().into_iter().find(|e| e.id == entry) {
+                        notes[ni].rel = e.meta.rel.clone();
+                    }
+                }
                 _ => {
                     // A new note at a path another note moved away from (or
                     // any free path): its own id, its own log, nothing to do
@@ -2758,8 +2833,11 @@ mod tests {
                     // no copies left): a new note there cannot overwrite a
                     // both-stay copy of the old note anywhere.
                     let globally_free = (0..3).all(|ti| {
-                        !stores[ti].list().iter().any(|e| e.meta.rel == rel)
-                            && !libs[ti].0.join(rel).fs_exists()
+                        !stores[ti]
+                            .list()
+                            .iter()
+                            .any(|e| e.meta.rel.as_str() == rel.as_str())
+                            && !libs[ti].0.join(&rel).fs_exists()
                     });
                     if !globally_free {
                         continue;
@@ -2768,7 +2846,7 @@ mod tests {
                     ev_seq += 1;
                     let ndid = format!("NEW{ev_seq:023}");
                     let text = format!("---\ndelu-id: {ndid}\n---\n# New\n\nfresh note text\n");
-                    crate::vfs::write(libs[ti].0.join(rel), text.as_bytes()).unwrap();
+                    crate::vfs::write(libs[ti].0.join(&rel), text.as_bytes()).unwrap();
                     stores[ti] = libs[ti].open();
                     notes.push(Note {
                         did: ndid,
@@ -2813,7 +2891,7 @@ mod tests {
                     .zip(&listed)
                     .filter(|(_, rels)| {
                         rels.iter().any(|(r, d)| {
-                            r == note.rel
+                            *r == note.rel
                                 && (d.as_deref() == Some(note.did.as_str()) || d.is_none())
                         })
                     })
@@ -2894,7 +2972,8 @@ mod tests {
             la.0.join(".delu/annotations")
                 .join(format!("{CARRY_ID}.jsonl.move-aside-tok9"));
         crate::vfs::rename(log_path(&la), &aside).unwrap();
-        let _a = la.open();
+        let mut a = la.open();
+        a.settle_move_records();
         assert!(
             crate::vfs::read_to_string(log_path(&lb))
                 .unwrap()
@@ -2951,13 +3030,145 @@ mod tests {
         let t0 = std::time::Instant::now();
         let mut a = la.open();
         let first_open = t0.elapsed();
+        assert!(
+            la.0.join(format!(".delu/annotations/{}.jsonl", did(0)))
+                .fs_exists(),
+            "open does not settle: the log is still here"
+        );
         let t1 = std::time::Instant::now();
         a.settle_move_records();
-        let second_settle = t1.elapsed();
-        eprintln!("NUMBERS first_open={first_open:?} second_settle={second_settle:?}");
+        let first_settle = t1.elapsed();
+        let t2 = std::time::Instant::now();
+        a.settle_move_records();
+        let second_settle = t2.elapsed();
+        eprintln!(
+            "NUMBERS first_open={first_open:?} first_settle={first_settle:?} second_settle={second_settle:?}"
+        );
         assert!(
             second_settle < std::time::Duration::from_millis(50),
             "second settle (length memory) under 50 ms: {second_settle:?}"
         );
+    }
+
+    /// A folder renamed around a reserved note, then the note moved: the
+    /// reservation (by entry) survives the folder rename, the move records
+    /// it, and a later event settles into the new top.
+    #[test]
+    fn a_folder_rename_around_a_reserved_note_keeps_its_record() {
+        let (la, lb) = (Lib::new("fr-a"), Lib::new("fr-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "夹/甲.md", "# 甲\n\nhello world line\n");
+        let folder = entry_at(&mut a, "夹");
+        let note = entry_at(&mut a, "夹/甲.md");
+        a.reserve_note_id(&note, CARRY_ID);
+        a.rename(&folder, "夹二").unwrap();
+        // A comment lands in A's log under the reserved id.
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        a.move_across(&mut b, &note, None, Place::Before(None))
+            .unwrap();
+        let records = crate::vfs::read_to_string(la.0.join(".delu/move-records.jsonl")).unwrap();
+        assert!(
+            records.contains(CARRY_ID),
+            "the move recorded the reserved id: {records}"
+        );
+        drop((a, b));
+        let _a = la.open();
+        assert!(
+            crate::vfs::read_to_string(log_path(&lb))
+                .unwrap()
+                .contains("01M9XPQR080009Q59WX2PSCK4A"),
+            "the event settled into B"
+        );
+    }
+
+    /// Opening a top does not settle (the window must not wait on a
+    /// backlog); the limited settle walks the backlog in slices.
+    #[test]
+    fn open_does_not_settle_and_limited_settle_progresses() {
+        let (la, lb) = (Lib::new("lim-a"), Lib::new("lim-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        let did_i = |i: u64| format!("01M9XPQR080009Q59WX2PSCK6{i:02}");
+        for i in 0..3u64 {
+            put_file(
+                &la,
+                &format!("N{i}.md"),
+                &format!(
+                    "---\ndelu-id: {}\n---\n# N{i}\n\nhello world line\n",
+                    did_i(i)
+                ),
+            );
+            put_file(
+                &la,
+                &format!(".delu/annotations/{}.jsonl", did_i(i)),
+                &format!(
+                    "{}\n",
+                    carry_line_for(&did_i(i), &format!("EV{i:024}"), "hello world line")
+                ),
+            );
+        }
+        for i in 0..3u64 {
+            let p = entry_at(&mut a, &format!("N{i}.md"));
+            a.move_across(&mut b, &p, None, Place::Before(None))
+                .unwrap();
+        }
+        drop((a, b));
+        // A later event exists only in each A log (a writer still in A).
+        for i in 0..3u64 {
+            use std::io::Write as _;
+            let mut f = std::fs::OpenOptions::new()
+                .append(true)
+                .open(
+                    la.0.join(".delu/annotations")
+                        .join(format!("{}.jsonl", did_i(i))),
+                )
+                .unwrap();
+            writeln!(
+                f,
+                "{}",
+                carry_line_for(&did_i(i), &format!("LATE{i:022}"), "hello world line")
+            )
+            .unwrap();
+        }
+        let has_late = |i: u64| {
+            crate::vfs::read_to_string(
+                lb.0.join(".delu/annotations")
+                    .join(format!("{}.jsonl", did_i(i))),
+            )
+            .is_ok_and(|t| t.contains(&format!("LATE{i:022}")))
+        };
+        let mut a = la.open();
+        for i in 0..3u64 {
+            assert!(
+                la.0.join(".delu/annotations")
+                    .join(format!("{}.jsonl", did_i(i)))
+                    .fs_exists(),
+                "open left the log at {i}"
+            );
+            assert!(!has_late(i), "open settled nothing at {i}");
+        }
+        a.settle_move_records_limited(1);
+        assert_eq!(
+            (0..3u64).filter(|&i| has_late(i)).count(),
+            1,
+            "one slice settles one id"
+        );
+        a.settle_move_records();
+        for i in 0..3u64 {
+            assert!(has_late(i), "all settled at {i}");
+            assert!(
+                !la.0
+                    .join(".delu/annotations")
+                    .join(format!("{}.jsonl", did_i(i)))
+                    .fs_exists(),
+                "and cleared at {i}"
+            );
+        }
     }
 }
