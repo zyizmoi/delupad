@@ -1,7 +1,7 @@
 //! The reader's state in a window: the bridge, the margin cards and what is selected.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use web_time::Instant;
 
@@ -828,10 +828,15 @@ pub(crate) struct DeluReader {
     /// The note whose reply field is open.
     pub(crate) replying: Option<String>,
     pub(crate) reply_field: Entity<TextField>,
-    /// Half-typed replies kept by annotation id, for this session only: a
-    /// reply is never sent by itself, so leaving a note keeps the words
-    /// here and the field shows them again on return.
+    /// Half-typed replies by annotation id, saved beside their note's
+    /// comments (`Workspace::reader_keep_replies`): a reply is never sent by
+    /// itself, so the words wait here and show again in their card.
     pub(crate) reply_drafts: HashMap<String, String>,
+    /// Per note id, the drafts as this window last read or wrote them on
+    /// disk: what tells a change made here from one made in another window.
+    pub(crate) drafts_saved: HashMap<String, BTreeMap<String, String>>,
+    /// The pause in typing a reply that saves it; replaced at each keystroke.
+    pub(crate) drafts_due: Option<gpui::Task<()>>,
     /// Dismissed notes still shown as an undo strip, with their deadline.
     pub(crate) undo: Vec<(String, Instant)>,
     /// A kind dismissed twice: "fewer like this?" is on offer.
@@ -988,6 +993,8 @@ impl DeluReader {
             replying: None,
             reply_field: cx.new(|cx| TextField::new("Argue back", cx)),
             reply_drafts: HashMap::new(),
+            drafts_saved: HashMap::new(),
+            drafts_due: None,
             undo: Vec::new(),
             fewer: None,
             calm: false,
@@ -1319,6 +1326,23 @@ impl DeluReader {
                 <= crate::delu_settings::PRESS_RECHECK_LIMIT_MS
     }
 
+    /// No AI is connected, or the chosen one cannot be asked.
+    pub(crate) fn no_ai(&self) -> bool {
+        self.held == Hold::NoProvider || self.refusal.is_some()
+    }
+
+    /// A failed read is tried again by itself only while nothing holds the reader and this
+    /// note still has a paragraph waiting; the wake time alone is shared by every note.
+    fn retry_owed(&self) -> bool {
+        self.held == Hold::None
+            && self.wake_at.is_some()
+            && self
+                .path
+                .as_deref()
+                .zip(self.bridge.as_ref())
+                .is_some_and(|(path, b)| b.owes_read(path))
+    }
+
     fn core_kind(&self, now: u64, waiting: bool) -> CoreKind {
         if self.read_only {
             return CoreKind::ReadOnly;
@@ -1348,26 +1372,28 @@ impl DeluReader {
         if waiting {
             return CoreKind::Reading("reading\u{2026}".into());
         }
+        // With no AI there is nothing to wait for and nothing that can have failed: the face
+        // alone (DESIGN.md), with how to connect one behind it.
+        if self.no_ai() {
+            return CoreKind::Waiting;
+        }
         // Every kind switched off: computed from the settings, never stored
         // per note, so the word comes and goes the moment a switch moves.
         if !crate::settings::prefs().reader.any_kind_on() {
             return CoreKind::Line(delu_reader::NO_KINDS_LINE.to_owned());
         }
-        // A failure stays until a new attempt - but only once it is over:
-        // while the engine still owes a retry (`wake_at`), the read will be
-        // tried again by itself, so it is not failed yet (see below).
+        // A failure stays until a new attempt. While a retry is owed and can
+        // run, the read is still on its way: the word is reading, not failed.
         if self.troubled()
-            && self.wake_at.is_none()
             && let Some(e) = self.note_key().and_then(|k| self.failures.get(k))
         {
-            return CoreKind::Failure(e.to_owned());
+            return if self.retry_owed() {
+                CoreKind::Reading("reading\u{2026}".into())
+            } else {
+                CoreKind::Failure(e.to_owned())
+            };
         }
         if self.wake_at.is_some() {
-            // A retry owed after a failure: anything of the read is still on
-            // its way, so the word is reading, never failed.
-            if self.troubled() {
-                return CoreKind::Reading("reading\u{2026}".into());
-            }
             return CoreKind::Waiting;
         }
         // A plain line the last read left here (never a failure: those
@@ -1398,7 +1424,7 @@ impl DeluReader {
         // internal hold (PO follow-up 2). Once comments exist the count
         // line below carries the hold as a plain suffix instead.
         if matches!(kind, CoreKind::Waiting | CoreKind::Nothing | CoreKind::Idle)
-            && self.held == Hold::NoProvider
+            && self.no_ai()
             && self.comment_count() == 0
         {
             return say::CONNECT.into();
@@ -1534,7 +1560,7 @@ impl DeluReader {
             now,
             self.wake_at,
             self.troubled(),
-            self.held == Hold::NoProvider,
+            self.no_ai(),
         )
     }
 
@@ -1556,7 +1582,7 @@ impl DeluReader {
         let now = super::clock::now_ms();
         let waiting = self.press_waiting(cx, window);
         let kind = self.core_kind(now, waiting);
-        let no_ai = self.held == Hold::NoProvider;
+        let no_ai = self.no_ai();
         // No AI connected: the one sentence that helps, with its way there.
         if no_ai && matches!(kind, CoreKind::Waiting | CoreKind::Idle) {
             return Some((say::CONNECT.into(), Some(SentenceAction::SetUp)));
@@ -1695,7 +1721,7 @@ impl DeluReader {
         if self.consent_held {
             return (say::PERMISSION.into(), Some(StatusAction::ReviewConsent));
         }
-        if self.held == Hold::NoProvider {
+        if self.no_ai() {
             return (say::CONNECT.into(), Some(StatusAction::OpenAiSettings));
         }
         match kind {
@@ -1804,6 +1830,9 @@ impl DeluReader {
         let key = self.note_key().map(str::to_owned).unwrap_or_default();
         self.read_only = false;
         self.consent_held = false;
+        // An AI is connected: with none, the bar says nothing of any state.
+        self.refusal = None;
+        self.held = Hold::None;
         self.stopped = None;
         self.runs.clear();
         self.replies.clear();

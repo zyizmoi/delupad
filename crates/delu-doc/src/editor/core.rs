@@ -5506,8 +5506,51 @@ impl Core {
         self.block(id).map(|b| &b.kind)
     }
 
+    /// The note's first block is a paragraph with nothing in or under it.
+    fn starts_with_empty_paragraph(&self) -> bool {
+        self.doc.blocks.first().is_some_and(|b| {
+            matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
+        })
+    }
+
+    /// Where writing starts under the title: the first block's text, or the text inside it for
+    /// a quote or another container. None when the note starts with a picture, a table or a
+    /// divider, or has no block at all.
+    fn writing_under_title(&self) -> Option<BlockId> {
+        let first = self.doc.blocks.first()?;
+        if !first.kind.has_text() && !first.kind.is_container() {
+            return None;
+        }
+        self.units().get(1).map(|u| u.id)
+    }
+
     /// Enter.
     pub fn enter(&mut self) {
+        // Return at the end of the title with writing below only moves there: the note is not
+        // changed, so no undo step, nothing to save and nothing for a reader to look at.
+        let at = self.sel.head;
+        if at.block == TITLE
+            && self.sel.is_collapsed()
+            && self.block_sel.is_none()
+            && self
+                .doc
+                .title
+                .text
+                .get(at.offset..)
+                .is_none_or(|rest| rest.trim().is_empty())
+            && !self.starts_with_empty_paragraph()
+            && let Some(id) = self.writing_under_title()
+        {
+            self.break_coalescing();
+            self.sel = Selection::caret(Pos::new(id, 0));
+            return;
+        }
+        self.split_line(false);
+    }
+
+    /// Enter's edit. `opening`: a new line was asked for (Vim's `o`), so the end of the title
+    /// gets one even with writing below.
+    pub(super) fn split_line(&mut self, opening: bool) {
         self.checkpoint(EditKind::Other);
         self.break_coalescing();
         let p = self.delete_selection_inner();
@@ -5519,15 +5562,20 @@ impl Core {
             let head_spaces = trim_trailing_spaces(&mut self.doc.title);
             let head = self.doc.title.text.clone();
             let first = self.doc.blocks.first().map(|b| b.id);
-            let first_empty = self.doc.blocks.first().is_some_and(|b| {
-                matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
-            });
+            let first_empty = self.starts_with_empty_paragraph();
             let second = if tail.is_empty()
                 && first_empty
                 && let Some(first) = first
             {
                 self.sel = Selection::caret(Pos::new(first, 0));
                 first
+            } else if tail.is_empty()
+                && !opening
+                && let Some(id) = self.writing_under_title()
+            {
+                // a selection at the title's end went; there is nothing to move down
+                self.sel = Selection::caret(Pos::new(id, 0));
+                return;
             } else {
                 let tail_text = tail.text.clone();
                 let b = Block::new(BlockKind::Text, tail);
@@ -9404,6 +9452,58 @@ mod tests {
             "{}",
             xml(&c)
         );
+    }
+
+    #[test]
+    fn return_at_the_end_of_the_title_changes_nothing_when_writing_is_below() {
+        for body in [
+            "<p>Cities copy it.</p>",
+            "<h2>Head</h2>",
+            "<ul><li>item</li></ul>",
+            "<checkbox done=\"false\">task</checkbox>",
+            "<blockquote><p>said</p></blockquote>",
+            "<pre lang=\"plaintext\"><code>x = 1</code></pre>",
+        ] {
+            for title in ["Parking", "Parking  "] {
+                let mut c = doc(&format!("<title>Parking</title>{body}"));
+                c.doc.title.text = title.to_owned();
+                let (before, generation) = (c.doc.clone(), c.generation);
+                c.sel = Selection::caret(Pos::new(TITLE, "Parking".len()));
+                c.enter();
+                assert_eq!(
+                    c.sel,
+                    Selection::caret(Pos::new(c.units()[1].id, 0)),
+                    "{body}"
+                );
+                assert!(c.doc == before, "{body}: {}", xml(&c));
+                assert_eq!((c.generation, c.dirty), (generation, false), "{body}");
+                c.undo();
+                assert!(c.doc == before, "{body}: no step was left behind");
+            }
+        }
+    }
+
+    #[test]
+    fn return_in_the_title_still_makes_room_above_a_block_without_text() {
+        for body in [
+            "<img src=\"a.png\"/>",
+            "<hr/>",
+            "<table><tbody><tr><td><p>a</p></td></tr></tbody></table>",
+        ] {
+            let mut c = doc(&format!("<title>T</title>{body}"));
+            let before = c.doc.blocks.len();
+            c.sel = Selection::caret(Pos::new(TITLE, 1));
+            c.enter();
+            assert_eq!(c.doc.blocks.len(), before + 1, "{body}: {}", xml(&c));
+            assert_eq!(c.sel.head.block, c.doc.blocks[0].id, "{body}");
+        }
+        // inside the title the rest still moves down
+        let mut c = doc("<title>Parking lots</title><p>x</p>");
+        c.sel = Selection::caret(Pos::new(TITLE, "Parking".len()));
+        c.enter();
+        assert_eq!(c.doc.title.text, "Parking");
+        assert_eq!(c.doc.blocks[0].text.text, "lots");
+        assert_eq!(c.doc.blocks.len(), 2);
     }
 
     #[test]

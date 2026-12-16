@@ -456,7 +456,7 @@ Tension sits east. That keeps "for" and "against" facing each other across the n
 
 ### 12.5 Chrome
 
-- The Graph has two bars: the 44 px top bar (scope, find, the layout switch "Links · Meaning · Table", then "Proposed n" and "Tensions n" at the right) and a 36 px row of relation chips. Each chip carries a sample of its line, so the row is also the legend. Chips are 24 px high on desktop. An off chip is outlined and its sample fades; an unavailable chip (still indexing, empty library) is fainter still. In Tensions and in the Proposed queue a view row (Show, Sorted or Relation, move keys) takes the chip row's place.
+- The Graph has two bars: the 44 px top bar (scope, find, the layout switch "Links · Table", then "Proposed n" and "Tensions n" at the right) and a 36 px row of relation chips. Each chip carries a sample of its line, so the row is also the legend. Chips are 24 px high on desktop. An off chip is outlined and its sample fades; an unavailable chip (still indexing, empty library) is fainter still. In Tensions and in the Proposed queue a view row (Show, Sorted or Relation, move keys) takes the chip row's place.
 - The side panel is 340 px. It holds the note head, a compass about 250 px high and the grouped list. On tablet portrait it is a drawer over the flat scrim.
 - Tension cards reuse the margin card's wells: two passages in Newsreader, the plum "≠" between them, Delu's question in sans beneath.
 - Backs up and Expands on rows carry the same mono arrow as Links rows (← into this note, → out of it), so a row says which note backs up which.

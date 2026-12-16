@@ -496,6 +496,18 @@ fn copy_sidecar(src_top: &Path, dst_top: &Path, dir: &str, did: &str, ext: &str)
     Ok(true)
 }
 
+/// Half-typed replies go where their note goes. Unlike a log they are not a
+/// union: the source has the latest word, so a copy left behind by an earlier
+/// move never brings a sent reply back.
+fn move_drafts(src_top: &Path, dst_top: &Path, did: &str) -> Result<()> {
+    let to = sidecar_path(dst_top, "drafts", did, ".json");
+    if to.fs_exists() {
+        crate::vfs::remove_file(&to)?;
+    }
+    copy_sidecar(src_top, dst_top, "drafts", did, ".json")?;
+    Ok(())
+}
+
 impl Store {
     fn moving_dir(&self) -> PathBuf {
         self.internal().join("moving")
@@ -753,6 +765,7 @@ impl Store {
                 settle_union(&log, &p.old)?;
                 copy_sidecar(&src_top, &dst_top, "pending", &p.did, ".txt")?;
                 copy_sidecar(&src_top, &dst_top, "repairs/front-quotes", &p.did, "")?;
+                move_drafts(&src_top, &dst_top, &p.did)?;
             }
             Ok(())
         };
@@ -1864,6 +1877,7 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
             let _ = write_atomic(&backup, old.as_bytes());
             let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "pending", did, ".txt");
             let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "repairs/front-quotes", did, "");
+            let _ = copy_sidecar(&src.top_dir, &dst.top_dir, "drafts", did, ".json");
             carried.push((ti, did.to_string()));
         }
     }
@@ -2330,6 +2344,38 @@ mod tests {
         let mut a = la.open();
         a.settle_move_records();
         assert!(!log_path(&la).fs_exists(), "cleared at the next settle");
+    }
+
+    /// Half-typed replies go where their note goes, and the latest word wins:
+    /// a copy left behind by the first move never brings a sent reply back.
+    #[test]
+    fn move_across_takes_the_reply_drafts_and_never_brings_an_old_one_back() {
+        let (la, lb) = (Lib::new("carryd-a"), Lib::new("carryd-b"));
+        let (mut a, mut b) = (la.open(), lb.open());
+        put_file(&la, "甲.md", &note_with_id("# 甲", "hello world line"));
+        put_file(
+            &la,
+            &format!(".delu/annotations/{CARRY_ID}.jsonl"),
+            &format!(
+                "{}\n",
+                carry_line("01M9XPQR080009Q59WX2PSCK4A", "hello world line")
+            ),
+        );
+        let rel = format!(".delu/drafts/{CARRY_ID}.json");
+        put_file(&la, &rel, r#"{"c":"half typed"}"#);
+        let p = entry_at(&mut a, "甲.md");
+        a.move_across(&mut b, &p, None, Place::Before(None))
+            .unwrap();
+        assert_eq!(
+            crate::vfs::read_to_string(lb.0.join(&rel)).unwrap(),
+            r#"{"c":"half typed"}"#
+        );
+        // Sent over there, so its file is gone; then the note comes home.
+        crate::vfs::remove_file(lb.0.join(&rel)).unwrap();
+        let p = entry_at(&mut b, "甲.md");
+        b.move_across(&mut a, &p, None, Place::Before(None))
+            .unwrap();
+        assert!(!la.0.join(&rel).fs_exists(), "the sent reply stays sent");
     }
 
     /// A folder move carries each annotated page inside it.

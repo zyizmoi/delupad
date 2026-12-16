@@ -122,10 +122,10 @@ fn master_status(
     match phase {
         EmbedPhase::Ready => {
             if host.is_empty() {
-                "Ready. Search runs on this device.".to_owned()
+                "Ready. Search works on this device.".to_owned()
             } else {
                 format!(
-                    "Ready. Search runs on this device. Matched passages can go with a Delu read to {host}."
+                    "Ready. Search works on this device. Matched passages can go with a Delu read to {host}."
                 )
             }
         }
@@ -144,6 +144,16 @@ fn master_status(
             "The search model is not downloaded yet. Tap Download to start (30 MB, once)."
                 .to_owned()
         }
+    }
+}
+
+/// The page's state line: whether automatic relation checks go ahead, and if not, why.
+fn checks_status(held: &str) -> String {
+    match held {
+        "" => "Ready".to_owned(),
+        "off" => "Delu's automatic checks are off".to_owned(),
+        h if h == crate::delu_reader::state::say::PERMISSION => h.to_owned(),
+        h => format!("Paused: {h}"),
     }
 }
 
@@ -208,19 +218,10 @@ impl Workspace {
         } else {
             String::new()
         };
-        let held_text = if st.held.is_empty() {
-            "Ready".to_owned()
-        } else {
-            match st.held {
-                "off" => "Delu's automatic checks are off".to_owned(),
-                h if h == crate::delu_reader::state::say::PERMISSION => h.to_owned(),
-                h => format!("Held: {h}"),
-            }
-        };
         let state_head = if waiting_download {
             "Waiting for one download".to_owned()
         } else {
-            held_text
+            checks_status(st.held)
         };
         let state_line = format!(
             "{state_head} \u{b7} {}{areas} \u{b7} {} proposed{}",
@@ -539,7 +540,7 @@ impl Workspace {
                 vec![
                     if connected {
                         row("Suggest how notes relate", desc(if local {
-                            "First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do. Pair checks run on this computer too."
+                            "First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do. Delu compares the pairs on this computer too."
                         } else {
                             "First, notes must be about the same thing (above). Then Delu proposes how they relate: backs up, expands on, pulls against. You confirm; nothing is added until you do."
                         }),
@@ -557,7 +558,7 @@ impl Workspace {
                             counter("graph-checks", p.hourly_cap().to_string(), false, |x| x.graph.step_checks(-1), |x| x.graph.step_checks(1), cx)).into_any_element()
                     } else {
                         row_off("Pairs compared per hour", desc(if local {
-                            "Turn on above to set this. It runs on this computer, with no cost."
+                            "Turn on above to set this. Delu does this on this computer, at no cost."
                         } else {
                             "Turn on above to set this. The cost counts toward Delu's daily limit in Settings › Delu AI."
                         }),
@@ -614,8 +615,23 @@ impl Workspace {
 
 #[cfg(test)]
 mod tests {
-    use super::{folder_left_out_present, master_status};
+    use super::{checks_status, folder_left_out_present, master_status};
     use crate::delu_sync::EmbedPhase;
+
+    /// Plain words for someone new to the app: no "held", no "runs".
+    #[test]
+    fn the_status_lines_use_plain_words() {
+        assert_eq!(checks_status(""), "Ready");
+        assert_eq!(checks_status("on battery"), "Paused: on battery");
+        assert_eq!(
+            checks_status(crate::delu_reader::state::say::PERMISSION),
+            crate::delu_reader::state::say::PERMISSION
+        );
+        assert_eq!(
+            master_status(&EmbedPhase::Ready, true, "", None, false),
+            "Ready. Search works on this device."
+        );
+    }
 
     /// Items 15/38: the status line and the control row must tell the
     /// same story in every phase.

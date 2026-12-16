@@ -125,6 +125,7 @@ impl Render for MarginView {
         };
         let r = &ws.read(cx).reader;
         let (cards, selected, replying) = (r.cards.clone(), r.selected.clone(), r.replying.clone());
+        let drafts = r.reply_drafts.clone();
         let undo: Vec<(String, web_time::Instant)> = r.undo.clone();
         let (fewer, focus, field, heights) = (
             r.fewer,
@@ -507,6 +508,7 @@ impl Render for MarginView {
                         c,
                         open,
                         replying.as_deref() == Some(c.id.as_str()),
+                        drafts.get(&c.id).cloned(),
                         card_failed_text(&card_failed, &c.id),
                         field.clone(),
                         (seen_live, n_live),
@@ -584,6 +586,7 @@ impl Render for MarginView {
                             c,
                             true,
                             false,
+                            drafts.get(&c.id).cloned(),
                             None,
                             field.clone(),
                             (seen_live, n_live),
@@ -616,6 +619,7 @@ impl Render for MarginView {
                             c,
                             false,
                             false,
+                            drafts.get(&c.id).cloned(),
                             None,
                             field.clone(),
                             (seen_live, n_live),
@@ -1384,6 +1388,7 @@ fn card(
     c: &Card,
     open: bool,
     replying: bool,
+    draft: Option<String>,
     failed_line: Option<String>,
     field: Entity<crate::input::TextField>,
     pos: (usize, usize),
@@ -1433,6 +1438,33 @@ fn card(
             });
         }))
         .child(label_row(c, open, pos));
+    // A half-typed reply waits in its card, in the field's own box; a press opens the field on it.
+    let waiting = draft.filter(|_| !replying).map(|words| {
+        let id = c.id.clone();
+        div()
+            .id(SharedString::from(format!("draft-{}", c.id)))
+            .debug_selector(|| "reply-draft".into())
+            .w_full()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(color::input())
+            .bg(color::field())
+            .px(px(8.))
+            .py(px(4.))
+            .cursor_text()
+            .font_family(theme::PROSE_FONT)
+            .text_size(px(14.))
+            .line_height(px(20.))
+            .text_color(ink(Token::Ink2))
+            .child(words)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                let id = id.clone();
+                let _ = this
+                    .ws
+                    .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
+            }))
+    });
     if !open {
         // closed: marginalia, no box
         let mut col = div().flex().flex_col().gap(px(2.));
@@ -1454,6 +1486,7 @@ fn card(
                 },
             )));
         }
+        col = col.children(waiting.map(|d| div().pl(px(28.)).child(d)));
         return base
             .ml(px(INSET))
             .w(px(margin_w() - 2. * INSET))
@@ -1547,6 +1580,7 @@ fn card(
                 .child(field),
         );
     }
+    col = col.children(waiting);
     if let Some(line) = failed_line {
         col = col.child(
             div()
