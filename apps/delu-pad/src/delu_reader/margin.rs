@@ -1815,6 +1815,18 @@ pub(super) fn detached_group(
             // No selection (off phones, where the tap arms instead): the
             // button is dim, and its tooltip says the panel's sentence.
             let dim = !compact && !has_selection;
+            // Item 80: after R with nothing selected, the sentence stands
+            // in this entry itself, where the eye already is.
+            let item = item.when(flashing && hint_id.as_deref() == Some(d.id.as_str()), |i| {
+                i.child(
+                    div()
+                        .debug_selector(|| "detached-entry-hint".into())
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(ink(Token::Ink2))
+                        .child("Select new words in the note first"),
+                )
+            });
             sec = sec.child(
                 item.child(
                     div()

@@ -6213,6 +6213,52 @@ pub fn diagnostic(message: &str) -> String {
     localize(message).to_string()
 }
 
+/// A file failure in plain words (PO-FINDINGS 101): what happened and
+/// what to do, never an OS error number. The core's own sentences come
+/// through [`diagnostic`] first; the common OS failures (permission,
+/// missing, exists, a folder where a file was expected) become one
+/// plain sentence each, and anything else loses its "(os error N)".
+pub(crate) fn plain_file_error(message: &str) -> String {
+    let msg = diagnostic(message);
+    let lower = msg.to_ascii_lowercase();
+    if lower.contains("permission denied")
+        || lower.contains("read-only")
+        || lower.contains("readonly")
+    {
+        return "Delupad could not write there. Check that nothing else is using the folder and that you have permission to write in it, then try again.".to_owned();
+    }
+    if lower.contains("no such file") || lower.contains("no longer here") {
+        return "That note or folder is no longer there. It may have been moved or deleted. Open the list again, then try again.".to_owned();
+    }
+    if lower.contains("file exists") || lower.contains("already exists") {
+        return "A file with this name is already there. Pick another name, then try again."
+            .to_owned();
+    }
+    if lower.contains("is a directory") || lower.contains("not a directory") {
+        return "That is a folder, not a note file. Pick a note name, then try again.".to_owned();
+    }
+    strip_os_error(&msg)
+}
+
+/// Removes every " (os error N)" from a message, leaving the words.
+fn strip_os_error(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut rest = message;
+    while let Some(at) = rest.find(" (os error ") {
+        out.push_str(&rest[..at]);
+        rest = &rest[at + " (os error ".len()..];
+        match rest.find(')') {
+            Some(end) => rest = &rest[end + 1..],
+            None => break,
+        }
+        if let Some(stripped) = rest.strip_prefix(' ') {
+            rest = stripped;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod localization_tests {
     use super::{diagnostic, display_title, localize};
