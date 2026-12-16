@@ -439,42 +439,86 @@ readers get the foot as the menu's description.
 similar topic or Just linked and after Not related, Delu does not bring
 the pair back unless one of the two passages changes, as with today's Not related.
 
-### 5.2 The last line of the list: No AI, on, or off
+### 5.2 The last line of the list: one offer, six cases
 
-Three states, and no more:
+The line follows two plain facts and nothing else. There is never more
+than one.
 
-| State | Line after the last card |
-|---|---|
-| No AI | Delu can spot where notes agree or disagree, with your own API key or a local model. **Set up** × |
-| AI connected and on | none: the list ends with its last card, with no line and no empty space |
-| AI connected, switched off, however it got off | Delu can spot where notes agree or disagree. **Turn on** × |
+| | Similar topics on | Similar topics off, or never fetched |
+|---|---|---|
+| **No AI** | Delu can spot where notes agree or disagree, with your own API key or a local model. **Set up** × | Find notes on a similar topic, right on this device. No AI needed, 30 MB once. **Turn on** × |
+| **AI on** | none: the list ends with its last card, with no line and no empty space | Find notes on a similar topic, and where they agree or disagree. 30 MB once. **Turn on** × |
+| **AI switched off** | Delu can spot where notes agree or disagree. **Turn on** × | as AI on; the press switches both on, as the line says |
 
-In a build before 0.3.0, and on a device that cannot run a local model
-(phones), the first line ends at "with your own API key."
+- **Similar topics come first**, because agreeing and disagreeing is found
+  among them. They are free and need no AI, so nobody has to connect one to
+  learn about them.
+- **"30 MB once" only while the files are not on the device.** Switched off
+  with the files there: the line ends before it ("No AI needed." and
+  "... agree or disagree."), and the press works at once.
+- In a build before 0.3.0, and on a device that cannot run a local model
+  (phones), the Set up line ends at "with your own API key." The rest of the
+  table is the same on phones.
+- **An empty list** ("Nothing here yet.") has the same line under it, in each
+  of the six cases.
 
-The owner, 16 Dec: *"ALL AI features should be turned on by default if a
-provider is set up"* and *"if switched off and ai connected then yes there
-should be the panel to prompt to switch on"*. Everything starts on, so off
-always means that somebody switched it off, said Not now, or brought an old
-file that says off. Which of these it was makes no difference, here or
-anywhere else in the app.
+**What the two facts mean.**
 
-Off means: the agree row, its compare switch or Find notes on a similar
-topic is off. The line is there from the start, nothing has to be marked
-first. It scrolls with the list, so it never covers a card. A download that
-waits on mobile data is not a state of this line; it belongs to similar
-topics and has its own (§6.1).
+- *AI switched off*: an AI is connected, and the agree row or its compare
+  switch is off. The owner, 16 Dec: *"ALL AI features should be turned on by
+  default if a provider is set up"* and *"if switched off and ai connected
+  then yes there should be the panel to prompt to switch on"*. How it got off
+  makes no difference: switched off, Not now, or an old file that says off.
+- *Similar topics off*: their row is off, or the files are missing and
+  nobody has started the download. With no AI these two are the same to a
+  person, so they get one offer. With an AI and the yes given, the download
+  starts by itself (§6.1), so there off means switched off. A download that
+  runs or waits counts as on.
+- Neither fact ever changes the other, except by a press on the line that
+  names both.
 
-**Turn on works right there.** No trip to Settings. It switches on whatever
-of these is off: the agree row, its compare switch, Find notes on a similar
-topic. A Tension kind the person switched off in More stays off. If the one
-yes (§6) was never given, the sheet comes first. Switching off again is done
-in Settings (§4.1), with the other switches; then the line is back.
+The line is there from the start; nothing has to be marked first. It scrolls
+with the list, so it never covers a card. A download that waits for Wi-Fi by
+itself is no case of this table and has its own line (§6.1).
+
+**Turn on works right there**, without a trip to Settings, and does what its
+line says:
+
+- *No AI*: switches similar topics on. No sheet, because nothing is sent to
+  anyone: one file comes to the device. The line folds away, the foot says
+  Downloading 12 of 30 MB, then the cards and the dotted Graph lines fade in
+  where they belong (240 ms; reduced motion: at once).
+- *Similar topics on, AI switched off*: switches on the agree row and its
+  compare switch.
+- *Similar topics off, with an AI*: switches on similar topics, and the agree
+  row with its compare switch if they are off.
+- If the one yes (§6) was never given, the sheet comes first whenever an AI
+  is connected. Not now there changes nothing.
+- The size is in the line, so the press is the answer to it: the download
+  starts at once, also on mobile data.
+- A Tension kind the person switched off in More stays off. Switching off
+  again is done in Settings (§4.1); then the line that fits is there.
+
+**The next offer waits.** After similar topics were switched on with no AI,
+Set up does not follow in the same sitting. First the person sees what they
+got. The line comes when a note is opened after a list was shown with the
+files there, also if that list had no similar topic to show. Opening
+the same note again counts, and so does coming back from Settings. It is kept
+in memory only; a restart is a new sitting. While the download runs there is
+no line either, because there is nothing to press.
+
+**Never called a local model.** The 30 MB are "notes on a similar topic",
+"this device" and "30 MB", on every surface. "Local model" and "this
+computer" are for the model a person runs themselves (Ollama, LM Studio),
+which is an AI like any other in the list. The words to change are in §5.5.
+
+After the press, with an AI:
 
 1. Pressed, or Set up finished: the line folds away in 160 ms (reduced
    motion: at once). That Delu is at work shows only in the status at
    the foot of the panel: Reading, then Up to date.
-2. Finds from before are back at once (§4.1). Then one look at this
+2. A missing download comes first (§6.1). Finds from before are back at once
+   (§4.1). Then one look at this
    note's pairs that were not compared yet: one call, at most 5 pairs,
    inside the daily limit (§8). It also runs at Only when I ask: the press is the ask.
 3. What it finds shows where it belongs and counts at once (§5.1). The
@@ -490,20 +534,21 @@ in Settings (§4.1), with the other switches; then the line is back.
    button, as for every read (§5). Never in this line.
 
 **Focus and screen readers.** The pressed button is gone, so the focus
-goes to the last card, on its relation line. The same after × and
+goes to the last card, on its relation line; in an empty list to the chosen
+filter. The same after × and
 Download now. A card that changes while it has the focus keeps it. A held Enter presses once, never the next
 control that gets the focus. The status at the foot is the live region
 (`role="status"`): it is read when its word changes, not at every MB.
 
-**× hides the line for as long as the state lasts**, also after a restart
-and an update. Any change of state ends that: on and then off again, and the
-line is back. A × on Set up never hides Turn on. Not now on either sheet is
+**× hides the line for the present pair of facts**, also after a restart and
+an update, and nothing else steps forward in its place. A change in either
+fact ends that, and the line that fits is there. Not now on either sheet is
 no ×: the line stays, as Set up after the first sheet and as Turn on after
 the consent sheet.
 
-Stored: `agree_hint`, the state × was pressed in (no AI or off). It is
-cleared as soon as the state is another one, so always when it is on. No
-counters, no note names.
+Stored: `agree_hint`, the pair × was pressed in (one of the five with a
+line). It is cleared as soon as the pair is another one. Files there or
+missing is no part of the pair. No counters, no note names.
 
 ### 5.3 Set up, without leaving the note
 
@@ -515,7 +560,8 @@ replace a page with eight controls, and Delu's first work is on that note.
    path, no second list. Sign in, Add key or Choose opens in its row.
    Not now closes the sheet; nothing is stored and the line stays.
 2. **The one yes** (§6). Then the line is gone and Delu starts, as in §5.2.
-   Not now here leaves the AI connected and all off; the line says Turn on.
+   Not now here leaves the AI connected and switched off; similar topics stay as
+   they were, and the line says Turn on.
 
 The sheet holds only the first connection. Model choice, More providers
 and Change stay in Settings. A key that fails its check says so in its
@@ -618,14 +664,15 @@ link, one the person wrote stays before it.
 
 | | Links | The person's marks | Similar topic | What Delu finds |
 |---|---|---|---|---|
-| No AI | yes | yes | no | no |
+| No AI | yes | yes | no; the line offers them, no AI needed (§5.2) | no |
 | AI on, download not there yet | yes | yes | no | only tensions found while reading, from notes that share words (§3); earlier finds stay |
-| AI on, similar topics switched off | yes | yes | no | the same; finds of pair checks go, as whenever it is switched off (§4.1); the line offers Turn on (§5.2) |
+| AI on, similar topics switched off | yes | yes | no | the same; finds of pair checks go until it is on again; the line offers Turn on for both (§5.2) |
+| AI switched off, similar topics off | yes | yes | no | no; one line, and Turn on switches both on (§5.2) |
 
 Nothing stands in for the missing cards: no word comparison, no
 placeholder. With no link and no mark the list says "Nothing here yet."
-Marking works in every state. The page shows these states under Similar
-topics: both "Not yet" and "Off".
+Marking works in every state. The page shows these states with its two rows,
+Delu AI and Similar topics.
 
 **The browser.** It has the same model and does not compare words for this
 list. On the person's press it downloads the same 30 MB files into the
@@ -661,6 +708,26 @@ here" and "Linked here" `panel.rs` :1587 (both become Linked), "found by meaning
 (:217), the line table (:786) and the compass (:828, "Backs up") change in
 the same commit.
 
+**"Model" for the 30 MB.** From 0.3.0 people can choose a local model, so the
+app may not call the download a model too. The mock-ups have no such mix-up
+(Settings, Getting started and the sheets checked 16 Dec). The app never says
+"local model" for it, but says "the model" or "the search model" here (read on
+`main`, 16 Dec; lines may move):
+
+| Place | Today | After |
+|---|---|---|
+| `getting_started.rs` :3885 to :3891 | Checking / Loading the model on this device… | Getting ready… |
+| `delu_sync/ui.rs` :677 to :713, `delu_sync/stub.rs` :571 to :591 | Downloads a 30 MB model from huggingface.co once; Checking / Loading the model | 30 MB, once; Getting ready… (the row moves to §4) |
+| `delu_sync/embed.rs` :42, :51 | the model didn't load; Could not download the search model | Similar topics are not ready. / The download did not finish. · Try again |
+| `delu_graph/page.rs` :212 to :221 | Checking / Loading the model; The search model is not downloaded yet | gone with the page (§4) |
+| `delu_graph/ui/panel.rs` :3185, :4033 | search model not downloaded; This browser build does not download the search model | the line of §5.2; the second is untrue since the browser has it |
+| `delu_graph/ui/panel.rs` :4095 to :4191 | A 30 MB model downloads once; Downloading / Checking / Loading the search model; The search model isn't downloaded yet | the line of §5.2 and the foot: Downloading 12 of 30 MB, Getting ready |
+| `trash.rs` :1395 | the downloaded search model | the 30 MB download for similar topics |
+
+Where the download comes from (huggingface.co) is said once, in More › What
+leaves this device. The app's name for the person's own model, "On this
+computer", stays apart from "this device" in the same way.
+
 ## 6. Consent: one sheet, one yes
 
 Approved by the owner, 16 Dec: *"ALL AI features should be turned on by
@@ -669,7 +736,9 @@ default if a provider is set up"*. This replaces the two scopes of 15 Dec.
 **The rule.** An AI is connected **and** the person has said yes once: then
 everything Delu does with AI is on. Questions, all five kinds, notes that
 agree or disagree, and notes on a similar topic. Before the yes nothing
-leaves the device: no paragraph, no passage, no download. Constitution 6.3 ("Nothing
+leaves the device: no paragraph, no passage, and no download starts by itself.
+Similar topics need no AI and so no yes: their own press fetches the 30 MB and
+sends nothing (§5.2). Constitution 6.3 ("Nothing
 leaves the device unless the user turns it on") and 6.5 ("The user knows
 what an AI call sends") stay whole; the yes is the turning on. The key
 check sends the key and no note text, as today.
@@ -687,8 +756,10 @@ check sends the key and no note text, as today.
 - The skip line names the person's skipped folders ("Skips Journal and
   Work ..."; from three on, "Skips 4 folders ..."; none, no line). The
   amount is the set limit. A plan sign-in says "Counts toward your plan."
-- The download line is left out when the files are there. On mobile data:
-  "Downloads 30 MB once, when you are on Wi-Fi, to find ...".
+- The download line is left out when the files are there, and when similar
+  topics were switched off by the person: then they stay off. On mobile data:
+  "Downloads 30 MB once, when you are on Wi-Fi, to find ...", but not after
+  Turn on in a line that named the size: that press fetches at once.
 - Exact sizes stay in More › What leaves this device: up to five passages
   of 800 characters with a read, pairs of 600 characters, five pairs a
   call. Voice sends keep their own line on the sheet when they are on.
@@ -704,7 +775,8 @@ that is picked names the new provider. One exception: a yes given for a
 local model said "nothing is sent", so it does not cover a provider on the
 internet. The first such provider opens the sheet.
 
-**Not now** keeps everything off and the sheet does not open by itself
+**Not now** keeps everything off that needs the AI; similar topics stay as
+they were. The sheet does not open by itself
 again. Check me, Turn on in the list or a row's switch open it.
 
 **Off stays off.** What a person switched off is never switched on by an
@@ -722,7 +794,12 @@ pair checks keep their own 6 an hour (§8).
 
 Agreeing and disagreeing notes are found among notes on a similar topic,
 and finding those needs one download of about 30 MB. It is part of the same yes, with
-its size on the sheet. It is never a second question.
+its size on the sheet. It is never a second question. Without an AI, or after
+it was switched off, it starts with a press that names the size: the last line
+of the list (§5.2), the row in Settings or Getting started.
+
+The table is for the download that starts by itself. A press on Turn on or on
+the row fetches at once, on every connection.
 
 | Connection | After the yes | Status at the foot | Last line of the list |
 |---|---|---|---|
@@ -736,16 +813,16 @@ its size on the sheet. It is never a second question.
   and the person's marks (§5.5). Similar topics and comparing wait; they
   start by themselves, and the status then goes on as in §5.2. Only
   mobile data leaves something to decide, so only there does the download
-  have a line after the last card. It comes only while Delu is on, so there
-  are never two lines.
+  have a line after the last card. It comes only while both facts of §5.2 are
+  on, where that table has no line, so there are never two.
 - The row for similar topics in Settings shows the same states in its
   picture (`s-nodl`, `s-wifi`).
 - Limited connections: Android `ConnectivityManager.isActiveNetworkMetered`,
   macOS `NWPath.isExpensive` or `isConstrained`, Windows connection cost,
   web `navigator.connection` where it exists. The app has no such check
   yet; it is new work in slice 3.
-- With no AI connected nothing changes: the download waits for a tap on
-  its own row, in Settings or Getting started.
+- With no AI connected it waits for a press: Turn on in the list (§5.2), its
+  row in Settings, or the switch in Getting started.
 - The first index on battery or low power keeps today's rules
   (connections-settings §3). Switching that row off during the
   download stops it and frees what was fetched.
@@ -778,10 +855,9 @@ table is §10.2; the rules that decide it:
 
   The second row is the careful reading: it may have been a choice, so it
   is kept off. It is off, so the line is there. Turn on there needs no
-  second sheet: the old one named passages from pairs of notes. The 30 MB,
-  if missing, start with that press and show their size in the status at
-  the foot; on mobile data they wait (§6.1). From then on every switch is saved only when a person
-  presses it.
+  second sheet: the old one named passages from pairs of notes. If the 30 MB
+  are missing, the line names them and the press fetches them at once (§5.2).
+  From then on every switch is saved only when a person presses it.
 - Relations Delu had proposed and nobody answered: with the agree row on they
   count from the first start, from `.delu/`, without a call. With it off
   they are not shown (§4.1). Confirmed ones are in the notes and stay the
@@ -789,9 +865,14 @@ table is §10.2; the rules that decide it:
   device still shows the same events as proposed, with Confirm; both
   write the same key, so nothing is lost either way.
 - Row for similar topics on iff `meaning_search && (similar || same_question)`;
-  individual values preserved in More. Row on with the files missing
-  starts the download (§6.1). An old yes did not name the download, so after
-  an update it still waits for a press. Row off writes `meaning_search=false`.
+  individual values preserved in More. Row off writes `meaning_search=false`.
+  The default is on in new saves although nothing was fetched, so the row alone
+  cannot say what the person sees. New `similar_started`: set by a press on
+  Turn on or the row, by a yes whose sheet named the download, and when the
+  files are there. Row on, files missing and not set means never fetched: the
+  row and the line show it as off. An old yes did not name the download, so
+  after an update nothing is fetched; the line offers it. A saved
+  `meaning_search` false was a choice and stays off, also after a yes.
 - `ignore_folders` value kept; semantics widen per §4.2, with the
   one-time Journal notice (`skip_notice_seen`, new).
 - `consent_once` and `consent_declined`: values kept, one yes (§6). New
@@ -911,7 +992,7 @@ pictures checked against §4/§5 frames.
    frontmatter keys; the neutral lines and the foot of the menu (§5.5), with
    one card per note; Not related on a find; the new
    messages; the last line
-   for No AI and for off, and the mobile-data line of §6.1; the choose sheet. Needs slice 3 for Turn on and Set up.
+   in its six cases, and the mobile-data line of §6.1; the choose sheet. Needs slice 3 for Turn on and Set up.
    Tests: write, switch, clear and undo round-trips; plain link
    unchanged when nothing is picked; a marked pair is never a candidate
    again; picking the relation Delu found writes the key once and the foot
@@ -957,16 +1038,29 @@ pictures checked against §4/§5 frames.
      files kept they come back with no press and no download; with the files
      gone nothing is fetched before a press;
    - "Similar" alone, "by meaning" and "shared words" are on no surface.
-   The line (§5.2), one test per row of its table:
-   - No AI: Set up, at the first opening with nothing marked, after closing
-     the list and after a restart;
-   - on: no line and no space (the mobile-data line of §6.1 apart);
-   - off: the same line with Turn on for each way to get there: the agree
-     row, the compare switch, the similar-topic row, Not now on the consent
-     sheet, an old file with `ai_relations` false and the yes given;
-   - × hides it, also after a restart and an update; after Turn on and off
-     again it is back; × on Set up, then connecting and Not now: Turn on is
-     there;
+   The line (§5.2), one test per case of its table, each with cards, with an
+   empty list, on a phone and after a restart:
+   - No AI, similar topics off and never fetched: the same line, with the size
+     only while the files are missing; No AI, similar topics on: Set up;
+   - AI on and similar topics on: no line and no space (the mobile-data line
+     of §6.1 apart); AI on or off with similar topics off: the line that names
+     both; AI off with similar topics on: Turn on;
+   - AI off gives the same line for each way to get there: the agree row, the
+     compare switch, Not now on the consent sheet, an old file with
+     `ai_relations` false and the yes given;
+   - never two lines, also while the download runs, waits or fails;
+   - Turn on with no AI: no sheet, no provider call, one fetch at once, also on
+     mobile data; the AI stays unconnected; cards and dotted lines appear;
+   - Set up does not come in the same sitting; it comes at the next opening
+     after a list was shown with the files there, also with no similar topic in it;
+   - files there: no size in the line, no fetch, cards at once;
+   - Turn on with both off switches both on; with no yes yet the sheet comes
+     first, and Not now leaves both off;
+   - switching one fact in Settings never changes the other;
+   - × hides it, also after a restart and an update, and no other line takes
+     its place; a change in either fact brings the line that fits;
+   - a press that named the size never waits for Wi-Fi; the automatic download does;
+   - no surface calls the 30 MB a model or a local model (string guard);
    - the line never switches anything on by itself.
 
 ### 10.2 Full move table: old setting, new place, saved value
@@ -1005,7 +1099,8 @@ pictures checked against §4/§5 frames.
 | Footer fact (Graph page) | device sign + More privacy block | n/a |
 | (new) Questions row | — | `questions_enabled`, migration true |
 | (new) Agree row master | — | `tensions_row`, migration = Tension kind on |
-| (new) Last line of the list | Connections list (§5.2) | `agree_hint`: the state × was pressed in (no AI, off); missing = line shown; cleared when the state changes |
+| (new) Last line of the list | Connections list (§5.2) | `agree_hint`: the pair of facts × was pressed in; missing = line shown; cleared when the pair changes |
+| (new) Similar topics started | — | `similar_started` (§7) |
 | (new) Journal notice | in-app one-time line | `skip_notice_seen` |
 
 Old builds ignore the new fields; new builds default them as tabled.
@@ -1078,7 +1173,8 @@ error, success: n/a; work and failures stand in the footer.
 
 **Last line of the list (§5.2).** Default: hairline above, ink-2 text, one
 outlined button, ×. Hover, focus, active: as every
-button. Wraps, never cut. Pressed: it folds away in 160 ms and leaves no
+button. Wraps, never cut; "30 MB once" stays together. Under "Nothing here
+yet." it is the same. Pressed: it folds away in 160 ms and leaves no
 space. Disabled, loading, error, success: n/a; those show in the footer
 and on the card.
 
@@ -1130,17 +1226,25 @@ Approved by the owner, 16 Dec 2026:
   (direction A) are dropped; git keeps them.
 - **Turn on right in the line**: "why not just allow users to toggle it on
   right here" (§5.2).
-- **Three states, one kind of off** (§5.2): "whats the diff between
-  'comparing off' and 'off in settings'?" There is none. No AI: Set up. On:
-  no line. Off, however it got off: Turn on. × lasts as long as the state.
-  Replaces "switching off in Settings counts as ×" and "put away for good".
+- **Two facts, one line, one kind of off** (§5.2): "there should also be
+  options for if the user didnt enable the local model". Meant is the 30 MB
+  that find similar topics on the device. The line follows the AI (none, on,
+  off) and similar topics (on, off); similar topics come first. How something
+  got off makes no difference ("whats the diff between 'comparing off' and
+  'off in settings'?" None). × lasts as long as the pair of facts. Replaces
+  the three states of earlier that day, and "similar topics off counts as AI
+  switched off".
+- **One offer at a sitting** (§5.2): after similar topics are switched on
+  without an AI, Set up waits until a note is opened again.
+- **The 30 MB are never called a model** (§5.2, §5.5).
 - **The line is there only when there is something to do** (§5.2): not while
   Delu works, not for what it found. Results show on the card, in the
   count and in the Graph; switching off lives only in Settings (§4.1).
 - **Everything on by default** once a provider is set up and the person
   has said yes once (§6). Replaces "pair checks only after their own yes"
   and "two scopes" of 15 Dec. Off stays off.
-- **The 30 MB is part of that yes** (§6.1); mobile data waits for Wi-Fi.
+- **The 30 MB is part of that yes** (§6.1); there mobile data waits for Wi-Fi.
+  A press on a line that names the size fetches at once.
 - **The first connection can be made in the list** (§5.3).
 - **"Marked as agreeing" / "Marked as disagreeing"** with Undo.
 - When, manual saves and battery are timing; their defaults stay.
