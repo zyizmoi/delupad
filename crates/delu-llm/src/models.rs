@@ -414,6 +414,24 @@ pub struct LocalModelInfo {
     pub context_length: Option<u32>,
     /// The largest context the server reports for this model, when it reports one.
     pub max_context_length: Option<u32>,
+    /// Whether the server says this model can chat: `Some(true)` when it
+    /// reports a chat/completion ability (LM Studio `type: "llm"`, Ollama
+    /// `capabilities` with `"completion"`, llama.cpp output modality
+    /// `"text"`), `Some(false)` when it reports only another ability
+    /// (embedding, decision, audio-only), `None` when it says nothing.
+    /// Unknown stays offered; known non-chat is never offered as a choice.
+    pub chat: Option<bool>,
+}
+
+/// The ids a picker may offer from `models`: every model except known
+/// non-chat ones. Unknown stays offered (older servers say nothing).
+#[must_use]
+pub fn chat_model_ids(models: &[LocalModelInfo]) -> Vec<String> {
+    models
+        .iter()
+        .filter(|m| m.chat != Some(false))
+        .map(|m| m.id.clone())
+        .collect()
 }
 
 /// Which kind of server on this computer answered a probe.
@@ -496,6 +514,7 @@ fn tags_infos(value: &Value) -> Vec<LocalModelInfo> {
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
                 max_context_length: None,
+                chat: None,
             })
         })
         .collect()
@@ -504,9 +523,27 @@ fn tags_infos(value: &Value) -> Vec<LocalModelInfo> {
 /// An OpenAI-compatible list (`{"data": [{"id": ..}]}`), keeping the window in use
 /// the reply happens to carry (`context_length`, or a vLLM card's
 /// `max_model_len`) and any maximum beside it (`max_context_length`).
+/// A card whose `architecture.output_modalities` is present says whether
+/// it can chat: `"text"` among the outputs chats; anything else (audio- or
+/// decision-only) does not. Absent architecture says nothing (unknown).
 fn data_infos(value: &Value) -> Vec<LocalModelInfo> {
     let Some(items) = value.get("data").and_then(Value::as_array) else {
         return Vec::new();
+    };
+    let chat_of = |m: &Value| {
+        if let Some(mods) = m
+            .pointer("/architecture/output_modalities")
+            .and_then(Value::as_array)
+        {
+            return Some(mods.iter().any(|x| x.as_str() == Some("text")));
+        }
+        match m.get("type").and_then(Value::as_str) {
+            Some("llm" | "vlm") => Some(true),
+            Some("embedding" | "embeddings" | "decision" | "reranker" | "speech" | "image") => {
+                Some(false)
+            }
+            _ => None,
+        }
     };
     items
         .iter()
@@ -526,6 +563,7 @@ fn data_infos(value: &Value) -> Vec<LocalModelInfo> {
                     .get("max_context_length")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
+                chat: chat_of(m),
             })
         })
         .collect()
@@ -546,6 +584,11 @@ fn lm_v1_infos(value: &Value) -> Vec<LocalModelInfo> {
             .and_then(Value::as_u64)
             .and_then(|n| u32::try_from(n).ok())
     };
+    let chat_of = |m: &Value| match m.get("type").and_then(Value::as_str) {
+        Some("llm") => Some(true),
+        Some("embedding" | "decision") => Some(false),
+        _ => None,
+    };
     items
         .iter()
         .filter_map(|m| {
@@ -557,6 +600,7 @@ fn lm_v1_infos(value: &Value) -> Vec<LocalModelInfo> {
                     .get("max_context_length")
                     .and_then(Value::as_u64)
                     .and_then(|n| u32::try_from(n).ok()),
+                chat: chat_of(m),
             })
         })
         .collect()
@@ -653,10 +697,14 @@ pub async fn probe_local_server(
             if let Ok(v) = get_json(http, &format!("{bare}/api/tags"), None, timeout_ms).await
                 && v.get("models").is_some()
             {
-                return Ok(found(LocalServerKind::Ollama, tags_infos(&v)));
+                let mut models = tags_infos(&v);
+                enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await;
+                return Ok(found(LocalServerKind::Ollama, models));
             }
             let v = get_json(http, &format!("{bare}/v1/models"), None, timeout_ms).await?;
-            Ok(found(LocalServerKind::Ollama, data_infos(&v)))
+            let mut models = data_infos(&v);
+            enrich_ollama_caps(http, &bare, &mut models, None, timeout_ms).await;
+            Ok(found(LocalServerKind::Ollama, models))
         }
         LocalServerKind::LmStudio => {
             let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
@@ -682,6 +730,9 @@ pub async fn probe_local_server(
                         if m.size_bytes.is_none() {
                             m.size_bytes = extra.size_bytes;
                         }
+                        if m.chat.is_none() {
+                            m.chat = extra.chat;
+                        }
                     }
                 }
             }
@@ -697,6 +748,9 @@ pub async fn probe_local_server(
                         if m.size_bytes.is_none() {
                             m.size_bytes = extra.size_bytes;
                         }
+                        if m.chat.is_none() {
+                            m.chat = extra.chat;
+                        }
                     }
                 }
             }
@@ -706,7 +760,9 @@ pub async fn probe_local_server(
             if let Ok(v) = get_json(http, &format!("{bare}/api/tags"), api_key, timeout_ms).await
                 && v.get("models").is_some()
             {
-                return Ok(found(LocalServerKind::Custom, tags_infos(&v)));
+                let mut models = tags_infos(&v);
+                enrich_ollama_caps(http, &bare, &mut models, api_key, timeout_ms).await;
+                return Ok(found(LocalServerKind::Custom, models));
             }
             let v = get_json(http, &format!("{bare}/v1/models"), api_key, timeout_ms).await?;
             let mut models = data_infos(&v);
@@ -1206,12 +1262,14 @@ mod tests {
                     size_bytes: Some(4_661_222_400),
                     context_length: None,
                     max_context_length: None,
+                    chat: None,
                 },
                 LocalModelInfo {
                     id: "qwen2.5:7b".into(),
                     size_bytes: Some(4_683_074_250),
                     context_length: None,
                     max_context_length: None,
+                    chat: None,
                 },
             ]
         );

@@ -59,7 +59,7 @@ pub use fetch_http::FetchHttp;
 pub use http_port::NativeHttp;
 pub use models::{
     DiscoveredLocalServer, KeyCheckError, LMSTUDIO_ROOT, LocalModelInfo, LocalServerKind,
-    OLLAMA_ROOT, check_key, discover_local_server, list_local_models, list_models,
+    OLLAMA_ROOT, chat_model_ids, check_key, discover_local_server, list_local_models, list_models,
     list_opencode_go_models, probe_local_server,
 };
 
