@@ -70,6 +70,19 @@ pub enum Event {
         /// The new body.
         body: String,
     },
+    /// The note this log belongs to lives at `path` (relative to its top
+    /// folder, forward slashes). Recorded when the first annotation is
+    /// stored, on rename/move, and by repair adoption. Folding ignores
+    /// it; older builds skip the line as unreadable. The last one by
+    /// (`at`, `event_id`) is the home.
+    Home {
+        /// Unique event ID.
+        event_id: EventId,
+        /// Time, ms.
+        at: i64,
+        /// The note's path in its top folder.
+        path: String,
+    },
     /// The annotation was deleted (explicitly by the user only).
     Deleted {
         /// Unique event ID.
@@ -91,6 +104,7 @@ impl Event {
             | Event::StateChanged { event_id, .. }
             | Event::Reanchored { event_id, .. }
             | Event::Edited { event_id, .. }
+            | Event::Home { event_id, .. }
             | Event::Deleted { event_id, .. } => event_id,
         }
     }
@@ -104,6 +118,7 @@ impl Event {
             | Event::StateChanged { at, .. }
             | Event::Reanchored { at, .. }
             | Event::Edited { at, .. }
+            | Event::Home { at, .. }
             | Event::Deleted { at, .. } => *at,
         }
     }
@@ -173,6 +188,20 @@ pub fn parse_jsonl(text: &str) -> ParseResult {
     res
 }
 
+/// The recorded home path of a log: the last `Home` event by
+/// (`at`, `event_id`), or `None` when the log has none (older logs).
+#[must_use]
+pub fn home_path(events: &[Event]) -> Option<&str> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::Home { path, .. } => Some((e.at(), e.event_id(), path.as_str())),
+            _ => None,
+        })
+        .max_by(|a, b| (a.0, a.1).cmp(&(b.0, b.1)))
+        .map(|(_, _, p)| p)
+}
+
 /// Replays events into the current annotations.
 ///
 /// Events are de-duplicated by `event_id` and applied in (`at`, `event_id`) order, so the
@@ -196,7 +225,7 @@ pub fn fold(events: &[Event]) -> Vec<Annotation> {
     let mut deleted = BTreeSet::new();
     for e in &sorted {
         match e {
-            Event::Created { .. } => {}
+            Event::Created { .. } | Event::Home { .. } => {}
             Event::Replied { at, id, reply, .. } => {
                 if let Some(a) = map.get_mut(id)
                     && !a.replies.iter().any(|r| r.id == reply.id)

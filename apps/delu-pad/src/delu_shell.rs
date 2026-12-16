@@ -2310,10 +2310,14 @@ impl Workspace {
         let bh = if touch { 44. } else { 28. };
         let long_status = !touch || (!medium && !self.sidebar_open);
         let reading = self.reader.busy();
-        let status = self.reader.status_text();
+        let status = self.reader.status_text(cx, cx.entity_id());
         // the worried mark while the status says that something Delu tried went wrong
-        let bare = self.reader.bar_status();
+        let bare = self.reader.bar_status(cx, cx.entity_id());
         let delu_mark = crate::delu_face::mark(bare.worried);
+        // Pointing at the Delu mark says what is in use; nothing shows
+        // beside Check me at rest.
+        let header_sentence =
+            crate::delu_settings::in_use_sentence(cx, &crate::settings::prefs().reader);
         let status = if touch && !long_status {
             status
                 .split_once(" \u{b7} ")
@@ -2324,7 +2328,7 @@ impl Workspace {
         };
         // The hold is a state of the app, not a status line: the bar says it in the design's words
         // whatever the reader's status, and never folds it away (privacy-ux §3.3, QA 50 P2-1).
-        // "Delu · held until you choose" on the desktop bar, the lock and "held" on the tablet's.
+        // "Delu · needs your permission" on the desktop bar, the lock and "permission" on the tablet's.
         let held = self.reader.consent_held && reader;
         let held_short = matches!(
             env.layout,
@@ -2332,9 +2336,9 @@ impl Workspace {
         );
         let status = if held {
             if held_short {
-                "held".to_owned()
+                "permission".to_owned()
             } else {
-                "held until you choose".to_owned()
+                "needs your permission".to_owned()
             }
         } else {
             status
@@ -2363,18 +2367,22 @@ impl Workspace {
         let (toggle_dx, group_dx) = crate::shell::chrome::bar_move(true);
         // what room the bar has beside the title: the left side as it is laid out below, the
         // right-hand controls (More, Check me with its key cap, the mic) and the gap
-        let arrows_on = !self.focus_mode.on();
+        let mut arrows_on = !self.focus_mode.on();
         // the measured left side: the shared cluster (toggle, pair) and the gap before the title
-        let left = f32::from(crate::shell::chrome::lead())
+        let mut left = f32::from(crate::shell::chrome::lead())
             + crate::shell::chrome::leading_w(show_toggle, arrows_on)
             + f32::from(crate::shell::chrome::gap());
         // What the right side keeps in any case, and what goes as the room shortens, in the
         // design's order (design/navigation/desktop-medium.png): the mic's word, then Links,
         // then the folder and the status words; the title keeps its minimum. Phones keep all.
         let compact = env.layout == crate::delu_mobile::Layout::Compact;
-        // Links shows on every bar but the phone's (its own top bar carries the same button);
-        // a narrow bar drops it whole rather than shrinking it to a glyph or a count.
-        let has_links = self.gx_chip(cx).filter(|_| !compact).is_some();
+        // Links shows on every bar but the phone's (its own top bar carries the same button).
+        // At 700 and up it is whole (glyph, word, count) or the glyph alone, never gone
+        // and never cut off (QA50, QA56): the glyph is a fixed cost, the word and count
+        // are the upgrade the plan asks for.
+        let chip_counts = self.gx_chip(cx).filter(|_| !compact);
+        let has_links = chip_counts.is_some();
+        let links_count = chip_counts.map(|(all, _, _)| all).unwrap_or(0);
         let gap = if touch { 6. } else { 10. };
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
         // two-pane touch bar shows, 113 on the desktop (the frames' 112).
@@ -2447,6 +2455,28 @@ impl Workspace {
         } else {
             0.
         };
+        // Tight room: the arrows fold before the title is cut or the Links
+        // glyph is pushed out (neither may leave at 700 and up): their width
+        // goes back to the left side's room either way. Judged on the window
+        // width, not the pane's, so the sidebar's slide cannot flip it
+        // mid-animation and jump the title.
+        if arrows_on
+            && left
+                + right_base
+                + title_w
+                + BAR_GAP
+                + BAR_EDGE
+                + if has_links && window.viewport_size().width >= px(700.) {
+                    39.
+                } else {
+                    0.
+                }
+                > f32::from(window.viewport_size().width)
+        {
+            arrows_on = false;
+            left -= crate::shell::chrome::leading_w(show_toggle, true)
+                - crate::shell::chrome::leading_w(show_toggle, false);
+        }
         let room = pane_w - left - right_base - BAR_GAP - BAR_EDGE - title_w;
         let mut extras = if reader && !compact && voice_on {
             Extras {
@@ -2532,6 +2562,8 @@ impl Workspace {
             (room, words_extra)
         };
         // The Links button measured: padding, the graph glyph, the gap and the word.
+        // (No count is drawn: slice D decided a dot, no badge. The number
+        // lives only in the button's name and tooltip.)
         let links_w = if has_links {
             bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.
         } else {
@@ -2675,12 +2707,31 @@ impl Workspace {
         };
         let links_el = (has_links && (plan.links || plan.links_icon)).then(|| {
             let on = self.gx.note_connections;
-            div()
+            let icon_only = !plan.links;
+            // One name in both forms, the count included when there is one:
+            // the tooltip and the screen-reader label never change with
+            // the fold. No count is drawn (slice D: a dot, no badge).
+            let name: SharedString = match links_count {
+                0 => "Links".into(),
+                1 => "1 link".into(),
+                n => format!("{n} links").into(),
+            };
+            let el = div()
                 .id("tb-conn")
                 .debug_selector(|| "tb-conn".into())
+                .role(Role::Button)
+                .aria_label(name.clone())
+                .tip(&name, None)
                 .no_drag()
                 .relative()
-                .h(px(if touch { bh } else { 26. }))
+                .h(px(if icon_only {
+                    if touch { bh } else { 28. }
+                } else if touch {
+                    bh
+                } else {
+                    26.
+                }))
+                .when(icon_only, |d| d.min_w(px(28.)).min_h(px(28.)))
                 .pl(px(8.))
                 .pr(px(9.))
                 .flex()
@@ -2733,7 +2784,24 @@ impl Workspace {
                             .border_color(c(Token::Rule3)),
                     )
                 })
-                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)))
+                .on_click(cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)));
+            // The same focus ring in both forms (the glyph alone is a full
+            // button: tab stop, ring, 28 px target, tooltip and name).
+            crate::design::focus::control(
+                el,
+                if touch {
+                    bh / 2.
+                } else if icon_only {
+                    14.
+                } else {
+                    13.
+                },
+                false,
+                false,
+                false,
+                window,
+                cx,
+            )
         });
         div()
             .id("top-bar")
@@ -2823,7 +2891,17 @@ impl Workspace {
                         .text_size(px(if touch { 13.5 } else { 12.5 }))
                         .text_color(ink3)
                         .whitespace_nowrap()
-                        .child(glyph(delu_mark, ink2))
+                        .child(match &header_sentence {
+                            Some(s) => div()
+                                .id("reader-mark-tip")
+                                .debug_selector(|| "reader-mark-tip".into())
+                                .flex_none()
+                                .aria_label(SharedString::from(s.clone()))
+                                .tip(s.as_str(), None)
+                                .child(glyph(delu_mark, ink2))
+                                .into_any_element(),
+                            None => glyph(delu_mark, ink2).into_any_element(),
+                        })
                         .children(counter.filter(|_| !self.reader.consent_held).map(|n| {
                             div()
                                 .font_weight(FontWeight(600.))

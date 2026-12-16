@@ -1,0 +1,21 @@
+A test-support accessor for every painted debug selector's bounds, so a layout sweep can compare a whole page against its column instead of listing selectors one by one. Test-only: compiled under debug-selectors, never in an app build.
+
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 2e0c189014ce0d770027c2e8e8e8ea0d7c898a67..ccb76e7173d4e8ada3e0482c70d4c2a423f0f198 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -3753,6 +3753,14 @@ impl Window {
+         self.rendered_frame.debug_bounds.get(selector).copied()
+     }
+ 
++    /// delu: every debug selector painted in the last rendered frame with its bounds, in
++    /// paint order (a selector painted twice appears twice), so a test can sweep a whole
++    /// page without listing each selector (`debug-selectors` builds only).
++    #[cfg(feature = "debug-selectors")]
++    pub fn debug_bounds_all(&self) -> &[(String, Bounds<Pixels>)] {
++        &self.rendered_frame.debug_bounds_records
++    }
++
+     /// delu: the debug selectors under `position` in the last rendered frame's hit test, nearest
+     /// first, so a probe can say what a tap there would reach (`debug-selectors` builds only).
+     #[cfg(feature = "debug-selectors")]

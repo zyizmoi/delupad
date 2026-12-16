@@ -759,6 +759,7 @@ impl Workspace {
                 self.reader.top = Some(top);
                 self.sync_embed_attach();
                 self.graph_push_annotations(cx);
+                self.reader_maybe_repair(cx, &[]);
             }
             Err(e) => self.reader_trouble(self.reader_friendly(&e), cx),
         }
@@ -909,6 +910,277 @@ impl Workspace {
         // A note opened after an App was torn down may hold the manual check that App had in
         // flight: send it once, as the startup path on Android does.
         self.reader_resume_interrupted(cx);
+        self.reader_maybe_repair(cx, &[]);
+    }
+
+    /// Plans library repairs off the window thread, but only when the
+    /// index-held facts say one is needed: a log with cards no note owns,
+    /// or a delu-id two notes carry. Own saves never start a plan (the
+    /// store's written stamps say so without a read); an outside change
+    /// is checked by its changed files' delu-id against the index only.
+    /// No case: no read, no write, no marker.
+    pub(crate) fn reader_maybe_repair(&mut self, cx: &mut Context<Self>, changed: &[String]) {
+        if self.reader.repair_in_flight || self.reader.bridge.is_none() {
+            return;
+        }
+        let top = self.reader.top.clone();
+        // Interrupted moves resolve first (their journals), then the
+        // journal-less cases below.
+        self.store.recover_move_journals();
+        self.reader_spawn_settle(cx, true);
+        // A note moved between top-level folders while the app was closed left
+        // its log behind in the old top: bring each orphaned log to the one
+        // note here carrying its id (exactly one in all tops, or nothing).
+        let carried_here: Vec<String> = self
+            .store
+            .carry_orphaned_logs()
+            .into_iter()
+            .filter(|(k, _)| Some(k.as_str()) == top.as_deref())
+            .map(|(_, did)| did)
+            .collect();
+        // delu-id per top-folder note, from the parsed cache; an unparsed
+        // note (new or just changed) is read once, here.
+        let mut delu_ids: Vec<Option<delu_annot::NoteId>> = Vec::new();
+        let mut entry_of_path: std::collections::HashMap<String, String> =
+            std::collections::HashMap::new();
+        let mut paths_in_order: Vec<String> = Vec::new();
+        for e in &self.entries {
+            if Some(e.top.as_str()) != top.as_deref()
+                || !e.meta.markdown
+                || e.meta.local()
+                || !e.meta.kind.is_doc()
+            {
+                continue;
+            }
+            let rp = reader_path(e);
+            if rp.starts_with(".delu/") {
+                continue;
+            }
+            entry_of_path.insert(rp.clone(), e.id.clone());
+            paths_in_order.push(rp);
+            match self.store.cached_note_id(&e.id) {
+                Some(v) => delu_ids.push(v.map(delu_annot::NoteId::new)),
+                None => match self
+                    .store
+                    .file_path(&e.id)
+                    .and_then(|p| delu_doc::vfs::read_to_string(&p).ok())
+                {
+                    Some(text) => {
+                        delu_ids
+                            .push(delu_md::identity_note_id(&text).map(delu_annot::NoteId::new));
+                    }
+                    None => return, // cannot know: do nothing this round
+                },
+            }
+        }
+        // Outside changes: only the changed files, only their delu-id.
+        // Our own saves match the written stamp and are not even read.
+        let mut changed_texts: Vec<String> = Vec::new();
+        for path in changed {
+            let Some(entry) = entry_of_path.get(path) else {
+                continue;
+            };
+            if self.store.written_stamp_matches(entry) {
+                continue;
+            }
+            let Some(file) = self.store.file_path(entry) else {
+                continue;
+            };
+            let Ok(text) = delu_doc::vfs::read_to_string(&file) else {
+                continue;
+            };
+            let now = delu_md::identity_note_id(&text).map(delu_annot::NoteId::new);
+            changed_texts.push(text);
+            let Some(pos) = paths_in_order.iter().position(|x| x == path) else {
+                continue;
+            };
+            let was = delu_ids[pos].clone();
+            if was != now
+                && let Some(b) = self.reader.bridge.as_mut()
+            {
+                b.note_outside_identity_change(was.as_ref(), now.as_ref());
+            }
+            delu_ids[pos] = now;
+        }
+        // Notes that just received their log from another top take it in now, so
+        // their comments show without a reopen.
+        if !carried_here.is_empty()
+            && let Some(b) = self.reader.bridge.as_mut()
+        {
+            for (i, path) in paths_in_order.iter().enumerate() {
+                let Some(did) = &delu_ids[i] else { continue };
+                if !carried_here.iter().any(|c| c == did.as_str()) {
+                    continue;
+                }
+                let Some(entry) = entry_of_path.get(path) else {
+                    continue;
+                };
+                if let Some(file) = self.store.file_path(entry)
+                    && let Ok(text) = delu_doc::vfs::read_to_string(&file)
+                {
+                    let _ = b.sync_note(path, &text);
+                }
+            }
+        }
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
+        };
+        let logs = b.log_states();
+        // Lone carriers away from their recorded home (from the index
+        // already in hand): a rename then quit, or a rename outside the
+        // app, is recorded by the plan below.
+        let stale_homes: Vec<delu_annot::NoteId> = {
+            let mut counts: std::collections::HashMap<&delu_annot::NoteId, usize> =
+                std::collections::HashMap::new();
+            for id in delu_ids.iter().flatten() {
+                *counts.entry(id).or_default() += 1;
+            }
+            delu_ids
+                .iter()
+                .enumerate()
+                .filter_map(|(i, id)| {
+                    let id = id.as_ref()?;
+                    if counts.get(id) != Some(&1) {
+                        return None;
+                    }
+                    let home = b.home_of(id)?;
+                    (home.to_lowercase() != paths_in_order[i].to_lowercase()).then(|| id.clone())
+                })
+                .collect()
+        };
+        let mut problems = Bridge::repair_problems(
+            &logs,
+            &delu_ids,
+            &b.repair_remembered,
+            &b.repair_planned,
+            &stale_homes,
+        );
+        // An orphan log (remembered, or already planned this open) is
+        // looked at again when an outside or synced change brings new
+        // text: only the changed files' texts are checked for its
+        // quotes, never the library. A hit clears the remember/cap for
+        // that log and re-decides below.
+        if !changed_texts.is_empty() {
+            let owned: std::collections::HashSet<&delu_annot::NoteId> =
+                delu_ids.iter().flatten().collect();
+            let mut cleared = false;
+            for (stem, _, has_cards, _) in &logs {
+                if !has_cards || owned.contains(stem) {
+                    continue;
+                }
+                if !b.repair_remembered.contains_key(stem) && !b.repair_planned.contains(stem) {
+                    continue;
+                }
+                let quotes = b.orphan_quotes(stem);
+                if quotes
+                    .iter()
+                    .any(|q| changed_texts.iter().any(|t| t.contains(q.as_str())))
+                {
+                    b.note_outside_identity_change(Some(stem), None);
+                    cleared = true;
+                }
+            }
+            if cleared {
+                problems = Bridge::repair_problems(
+                    &logs,
+                    &delu_ids,
+                    &b.repair_remembered,
+                    &b.repair_planned,
+                    &stale_homes,
+                );
+            }
+        }
+        if problems.is_empty() {
+            return;
+        }
+        // Plan once for the whole top folder: every note read in full on
+        // the background executor; any read failure aborts the pass. The
+        // mirror text is the planning view when the bridge holds the
+        // note: identity there is decided in `.delu` (a duplicate loser
+        // has no line in the mirror though the file still carries the
+        // shared one), so plans converge without touching files.
+        let mut files: Vec<(delu_ports::VaultPath, std::path::PathBuf, Option<String>)> =
+            Vec::new();
+        for e in &self.entries {
+            if Some(e.top.as_str()) != top.as_deref()
+                || !e.meta.markdown
+                || e.meta.local()
+                || !e.meta.kind.is_doc()
+            {
+                continue;
+            }
+            let rp = reader_path(e);
+            if rp.starts_with(".delu/") {
+                continue;
+            }
+            if let Some(p) = self.store.file_path(&e.id)
+                && let Ok(vp) = delu_ports::VaultPath::new(&rp)
+            {
+                let mirror = b.text_of(&rp).map(str::to_owned);
+                files.push((vp, p, mirror));
+            }
+        }
+        let snapshots = b.log_snapshots();
+        self.reader.repair_in_flight = true;
+        let planned = cx.background_executor().spawn(async move {
+            let mut notes = Vec::with_capacity(files.len());
+            for (vp, path, mirror) in &files {
+                let modified = delu_doc::vfs::metadata(path)
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.duration_since(web_time::UNIX_EPOCH).ok())
+                    .map_or(u64::MAX, |d| d.as_secs());
+                let text = match mirror {
+                    Some(text) => text.clone(),
+                    None => match delu_doc::vfs::read_to_string(path) {
+                        Ok(text) => text,
+                        Err(_) => return None,
+                    },
+                };
+                notes.push(delu_core::NoteSnapshot {
+                    path: vp.clone(),
+                    text,
+                    modified,
+                });
+            }
+            let plan = delu_core::plan_repairs(&notes, &snapshots);
+            Some((problems, snapshots, plan))
+        });
+        cx.spawn(async move |this, cx| {
+            let outcome = planned.await;
+            let _ = this.update(cx, |this, cx| {
+                this.reader.repair_in_flight = false;
+                if let Some((problems, snapshots, plan)) = outcome {
+                    this.reader_apply_repair(&problems, &snapshots, &plan, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Applies a finished repair plan in the bridge: log events and
+    /// mirror splices only. No note file is touched (Article 7): the
+    /// `delu-id:` line follows with the person's next own action in
+    /// the note, through the store drain.
+    pub(crate) fn reader_apply_repair(
+        &mut self,
+        problems: &[delu_annot::NoteId],
+        snapshots: &[delu_core::LogSnapshot],
+        plan: &delu_core::RepairPlan,
+        cx: &mut Context<Self>,
+    ) {
+        let applied = match self.reader.bridge.as_mut() {
+            Some(b) => {
+                let n = b.apply_repair_plan(plan).unwrap_or(0);
+                b.remember_unsolved(problems, snapshots, plan);
+                n
+            }
+            None => 0,
+        };
+        if applied > 0 {
+            self.reader_drain_id_writes();
+            self.reader_refresh(cx);
+        }
     }
 
     /// The Delu page changed: the running session follows it (settings, cap, provider).
@@ -951,6 +1223,8 @@ impl Workspace {
                 p.reader.stopped_until_ms = None;
                 p.reader.stopped_reset_ms = None;
                 p.reader.stopped_stamp.clear();
+                p.reader.stopped_provider.clear();
+                p.reader.stopped_model.clear();
             },
             cx,
         );
@@ -974,6 +1248,8 @@ impl Workspace {
                 p.reader.stopped_until_ms = Some(s.until_ms);
                 p.reader.stopped_reset_ms = s.reset_ms;
                 p.reader.stopped_stamp = stamp;
+                p.reader.stopped_provider = s.provider.clone();
+                p.reader.stopped_model = s.model.clone();
             },
             cx,
         );
@@ -1000,6 +1276,8 @@ impl Workspace {
                 },
                 until_ms: prefs.stopped_until_ms.unwrap_or(now),
                 reset_ms: prefs.stopped_reset_ms,
+                provider: prefs.stopped_provider.clone(),
+                model: prefs.stopped_model.clone(),
             });
         } else {
             self.reader_clear_stopped(cx);
@@ -1061,14 +1339,14 @@ impl Workspace {
             bearer.as_ref(),
             crate::delu_egress::HoldFlag::new(),
         );
-        // A saved local pick the server no longer lists refuses by name
-        // (kept saved: when it comes back in the list it simply works).
-        if choice.provider.is_local()
-            && let Some(why) = crate::delu_settings::missing_saved_model(
-                &prefs.model,
-                crate::delu_settings::live_models_for(cx, choice.provider).as_deref(),
-            )
-        {
+        // A saved pick the provider no longer lists refuses by name,
+        // local or cloud (kept saved: when it comes back in the list it
+        // simply works; it is never silently replaced).
+        if let Some(why) = crate::delu_settings::missing_pick_line(
+            choice.provider,
+            &prefs.model,
+            crate::delu_settings::live_models_for(cx, choice.provider).as_deref(),
+        ) {
             built.refusal = Some(why);
         }
         built.hold.set(held);
@@ -1177,7 +1455,7 @@ impl Workspace {
         } else if self.reader.stopped_active(now) {
             "stopped"
         } else if self.reader.consent_held {
-            "held until you choose"
+            "needs your permission"
         } else if self.reader.refusal.is_some() {
             "no provider ready"
         } else {
@@ -1202,7 +1480,7 @@ impl Workspace {
                 .any(|r| matches!(r, delu_ai::GateReason::RemoteSkip)),
             _ => false,
         };
-        if held == "held until you choose"
+        if held == "needs your permission"
             && !crate::delu_consent::is_open(cx, cx.entity_id())
             && crate::delu_consent::auto_allowed(cx, cx.entity_id())
             && self
@@ -1886,10 +2164,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// The probe timeouts in use (discovery, a typed address, a model fetch),
-    /// longest first: a press waiting longer than this starts anew.
-    const PRESS_RECHECK_LIMIT_MS: u64 = 3_000;
-
     /// Whether `why` is the missing-saved-model refusal for the choice in
     /// use right now (its text names the saved pick the live list lacks).
     fn reader_missing_model(&self, cx: &mut Context<Self>, why: &str) -> bool {
@@ -1932,7 +2206,8 @@ impl Workspace {
             let ui = cx.global::<crate::delu_settings::ReaderUi>();
             if let Some(p) = &ui.press_recheck {
                 if p.note_key == key
-                    && now.saturating_sub(p.started_ms) <= Self::PRESS_RECHECK_LIMIT_MS
+                    && now.saturating_sub(p.started_ms)
+                        <= crate::delu_settings::PRESS_RECHECK_LIMIT_MS
                 {
                     return true;
                 }
@@ -1958,8 +2233,19 @@ impl Workspace {
             started_ms: now,
             note_key: key.to_owned(),
             provider: active,
+            window: cx.entity().downgrade(),
         });
-        self.reader.press_waiting = true;
+        // The busy word is derived from the press, so this window redraws
+        // when the press runs out of its limit even if no look ever lands.
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(
+                    crate::delu_settings::PRESS_RECHECK_LIMIT_MS,
+                ))
+                .await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
         true
     }
 
@@ -1977,7 +2263,16 @@ impl Workspace {
         else {
             return;
         };
-        self.reader.press_waiting = false;
+        // The look landed in another window: the press resumes in its own
+        // window, or drops there with it.
+        if pending.window.upgrade().map(|w| w.entity_id()) != Some(cx.entity_id()) {
+            if let Some(owner) = pending.window.upgrade() {
+                cx.global_mut::<crate::delu_settings::ReaderUi>()
+                    .press_recheck = Some(pending);
+                owner.update(cx, |w, cx| w.reader_after_models_looked(cx));
+            }
+            return;
+        }
         // The provider or the note changed while the look was out: this
         // press answers none of it. Dropped, never checked elsewhere.
         let prefs_now = crate::settings::prefs().reader;
@@ -2070,6 +2365,7 @@ impl Workspace {
             Some(w) => b.check_scoped(&path, w),
             None => b.check_me(&path),
         });
+        self.reader_drain_reservations();
         match run {
             Some(Ok(run)) => {
                 self.reader.set_line_at(&key, None);
@@ -2646,6 +2942,17 @@ impl Workspace {
         // Only the picked model's limit stops Delu. A limit on the decision
         // gate alone never lands here (gate failures fail open in
         // `reader_decided`), so reads keep working through it.
+        // The stopped message names who was in use when it stopped.
+        let (stopped_provider, stopped_model) = {
+            let prefs = crate::settings::prefs().reader;
+            match crate::delu_settings::in_use_provider(cx, &prefs) {
+                Some(p) => (
+                    crate::delu_settings::sentence_provider_name(p, &prefs, None),
+                    p.label_for(&crate::delu_settings::shown_model(cx, &prefs, p).0),
+                ),
+                None => (String::new(), String::new()),
+            }
+        };
         let stopped_now = result.as_ref().err().and_then(|e| {
             let now = super::clock::now_ms();
             match e {
@@ -2653,10 +2960,13 @@ impl Workspace {
                 | delu_ai::LlmError::PlanRefused(_)
                 | delu_ai::LlmError::RateLimited { .. } => {
                     let plain = delu_reader::plain_llm_failure(e, now, super::env::tz_offset_ms());
-                    Some(super::state::Stopped::from_failure(
+                    let mut s = super::state::Stopped::from_failure(
                         &plain,
                         delu_reader::stopped_until_ms(e, now),
-                    ))
+                    );
+                    s.provider.clone_from(&stopped_provider);
+                    s.model.clone_from(&stopped_model);
+                    Some(s)
                 }
                 _ => None,
             }
@@ -2670,6 +2980,7 @@ impl Workspace {
         let mut settled_calm = false;
         let mut calm_retry: Option<String> = None;
         let mut empty_validated: Option<usize> = None;
+        let finish_did = run.plan().note_id.clone();
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
                 match b.finish(run, result) {
@@ -2803,6 +3114,7 @@ impl Workspace {
         } else if live {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
         }
+        self.reader_refresh_settled(finish_did.as_str(), &run_top);
         if trouble.is_none()
             && !settled_calm
             && !declined
@@ -3589,8 +3901,150 @@ impl Workspace {
         ids.get(id).cloned()
     }
 
+    /// Splices the mirror's queued note ids into the real files (a minted
+    /// id, a migrated legacy log's id, a duplicate repair loser's removal):
+    /// the file's frontmatter is the durable identity, the mirror only
+    /// proposes. Best-effort and silent on the status line — a failure is
+    /// logged; the annotation log still holds the cards.
+    /// Feeds the bridge's in-memory note-id reservations to the store, so
+    /// a move records the id even before its line reaches the file.
+    pub(crate) fn reader_drain_reservations(&mut self) {
+        let Some(top) = self.reader.top.clone() else {
+            return;
+        };
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
+        };
+        for (path, did) in b.take_reservations() {
+            self.store.reserve_note_id(&top, &path, &did);
+        }
+    }
+
+    /// A finished check's appends landed in `from_top`'s log and settle
+    /// carried them to where the note lives now: take them into that
+    /// top's open bridge at once, so the panel shows the new cards
+    /// without a restart.
+    pub(crate) fn reader_refresh_settled(&mut self, did: &str, from_top: &Option<String>) {
+        let Some(from) = from_top.as_deref() else {
+            return;
+        };
+        let Some(from_dir) = self.store.top_path(from) else {
+            return;
+        };
+        let end = delu_doc::store::resolve_move_chain(&from_dir, did);
+        if end == from_dir {
+            return;
+        }
+        let Some(dest_key) = self.store.top_key_for_dir(&end) else {
+            return;
+        };
+        let Some(db) = self.reader.bridge_for(Some(&dest_key)) else {
+            return;
+        };
+        db.refresh_log(did);
+        if let Some(path) = db.path_of_id(did)
+            && let Ok(text) = delu_doc::vfs::read_to_string(end.join(&path))
+        {
+            let _ = db.sync_note(&path, &text);
+        }
+    }
+
+    /// Kicks the settle backlog onto the background executor: this thread
+    /// only decides (plans jobs — records, carriers, stamps, the shown
+    /// note first) and books results; reading, unioning and verifying
+    /// log files happens out there with no store borrowed. On completion
+    /// it re-plans and continues by itself until nothing is left, then
+    /// stops — no timer at rest. The repair sweep (watcher batches,
+    /// syncs, opens) is what kicks it.
+    pub(crate) fn reader_spawn_settle(&mut self, cx: &mut Context<Self>, fresh: bool) {
+        if self.reader.settling {
+            if fresh {
+                self.reader.settle_fresh_pending = true;
+            }
+            return;
+        }
+        // A fresh kick (a sweep: watcher batch, sync, open — or a write
+        // that just landed) clears the failed set; a job that failed in
+        // the last pass is then tried once more, warned once per pass.
+        // The chain's own re-kick passes `false` and keeps exclusions, so
+        // a persistently failing id stops the chain (plan empty) instead
+        // of spinning, and the rest of the backlog still gets its turn.
+        if fresh || std::mem::take(&mut self.reader.settle_fresh_pending) {
+            self.reader.settle_failed.clear();
+        }
+        let priority = self
+            .reader
+            .bridge
+            .as_ref()
+            .zip(self.reader.path.as_deref())
+            .and_then(|(b, p)| b.note_id_at(p));
+        let jobs = self
+            .store
+            .plan_settle(priority.as_deref(), &self.reader.settle_failed);
+        if jobs.is_empty() {
+            return;
+        }
+        self.reader.settling = true;
+        cx.spawn(async move |this, cx| {
+            let results: Vec<(delu_doc::store::SettleJob, bool)> = cx
+                .background_executor()
+                .spawn(async move {
+                    jobs.into_iter()
+                        .map(|job| {
+                            let ok = delu_doc::store::settle_job_file(&job).is_ok();
+                            (job, ok)
+                        })
+                        .collect()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.reader.settling = false;
+                for (job, ok) in &results {
+                    if !ok {
+                        this.reader.settle_failed.insert(job.did.clone());
+                    }
+                }
+                this.store.apply_settled(&results);
+                // The shown note's cards may have settled into this top.
+                if let Some(path) = this.reader.path.clone()
+                    && let Some(b) = this.reader.bridge.as_mut()
+                    && let Some(did) = b.note_id_at(&path)
+                {
+                    b.refresh_log(&did);
+                    if let Some(text) = b.text_of(&path).map(str::to_owned) {
+                        let _ = b.sync_note(&path, &text);
+                    }
+                }
+                this.reader_spawn_settle(cx, false);
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn reader_drain_id_writes(&mut self) {
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
+        };
+        for (path, id) in b.drain_id_writes() {
+            let Some(entry) = self
+                .entries
+                .iter()
+                .find(|e| reader_path(e) == path)
+                .map(|e| e.id.clone())
+            else {
+                continue;
+            };
+            if let Err(e) = self.store.with(Some(&entry), |s| {
+                s.set_note_id(&entry, id.as_deref()).map(|_| ())
+            }) {
+                crate::logging::write(&format!("Could not set the note id in {path}: {e:#}"));
+            }
+        }
+    }
+
     /// Rebuilds the cards from the stored annotations and puts the marks into the editor.
     pub(crate) fn reader_refresh(&mut self, cx: &mut Context<Self>) {
+        self.reader_drain_id_writes();
         self.mobile_check_sync(cx);
         // The panel belongs to `doc`. A refresh arriving for any other note
         // (a late result, the editor just swapped out) must not rebuild it
@@ -4163,6 +4617,7 @@ impl Workspace {
             self.reader.fresh = true;
             self.reader_begin_edit(id.as_str(), "", window, cx);
         }
+        self.reader_drain_reservations();
         why
     }
 
@@ -4599,7 +5054,7 @@ impl Workspace {
             reason = "web-only: called by the browser's __delu debug API"
         )
     )]
-    pub(crate) fn reader_debug_state(&self, cx: &gpui::App) -> serde_json::Value {
+    pub(crate) fn reader_debug_state(&self, cx: &mut Context<Self>) -> serde_json::Value {
         let painted = self
             .editor
             .as_ref()
@@ -4619,7 +5074,7 @@ impl Workspace {
         })).collect();
         serde_json::json!({
             "note": self.reader.path, "status": if self.reader.busy() { "reading" } else { "idle" },
-            "statusText": self.reader.status_text(), "reserve": self.reader.reserve.get(), "error": self.reader.error(), "notes": notes,
+            "statusText": self.reader.status_text(cx, cx.entity_id()), "reserve": self.reader.reserve.get(), "error": self.reader.error(), "notes": notes,
                         "undo": self.reader.undo.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(),
             "fewer": self.reader.fewer.map(|k| format!("{k:?}")), "marginOpen": self.reader.margin_open,
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),
@@ -4771,7 +5226,7 @@ fn wake_delay(
         // The sheet is the first send, so wake once when a read falls due in the future (the
         // sheet opens then); a read due now has already asked for the sheet, and an open or
         // dismissed sheet waits for the person's answer, which evaluates again.
-        ("held until you choose", Some(t)) => {
+        ("needs your permission", Some(t)) => {
             if !sheet_may_open || t <= now {
                 return None;
             }
@@ -5008,7 +5463,7 @@ pub(crate) enum CheckKind {
 mod wake_tests {
     use super::*;
 
-    const HOLD: &str = "held until you choose";
+    const HOLD: &str = "needs your permission";
 
     /// A09-01: under the consent hold a paragraph that is already due stays due (nothing ticks),
     /// so a floored timer re-armed every second for as long as the window was focused. Once the

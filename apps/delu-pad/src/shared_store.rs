@@ -835,7 +835,7 @@ impl SharedStore {
     pub fn forget_loaded(&self, id: &str) {
         self.on(id, |s| s.forget_loaded(id));
     }
-    pub fn recover_later(&self, doc: &Document) -> Result<()> {
+    pub fn recover_later(&self, doc: &Document) -> Result<PathBuf> {
         self.put(None, |s, _| s.recover_later(doc))
     }
     /// `recover_later` in `id`'s own top-level folder's store, so the recovery
@@ -845,8 +845,8 @@ impl SharedStore {
         dead_code,
         reason = "A05-06's caller in check_folders is B23's side, landing separately"
     )]
-    pub fn recover_later_for(&self, id: &str, doc: &Document) -> Result<()> {
-        self.on_res(id, |s| s.recover_later(doc))
+    pub fn recover_later_for(&self, id: &str, doc: &Document) -> Result<PathBuf> {
+        self.on_res(id, |s| s.recover_later_for(id, doc))
             .or_else(|_| self.recover_later(doc))
     }
     pub fn save(&mut self, id: &str, doc: &Document) -> Result<Meta> {
@@ -1182,6 +1182,109 @@ impl SharedStore {
         sh.tops.forget_owners();
         r
     }
+    /// Interrupted moves in every open top-level folder, finished or rolled
+    /// back from their journals (an unreachable target keeps its journal
+    /// for the next sweep).
+    pub fn recover_move_journals(&self) {
+        self.follow();
+        let mut sh = self.0.borrow_mut();
+        for r in sh.tops.folders.iter_mut() {
+            if let Some(s) = r.store.as_mut() {
+                s.recover_move_journal();
+            }
+        }
+    }
+    /// Reserves `did` for the note at `rel` in `top` (minted in memory by
+    /// the bridge, not yet in the file): a move records it. The path is
+    /// resolved through the index to the entry, and keyed by that entry,
+    /// so renames in the top need no rekeying.
+    pub fn reserve_note_id(&self, top: &str, rel: &str, did: &str) {
+        self.follow();
+        let mut sh = self.0.borrow_mut();
+        if let Some(s) = sh.tops.store(top) {
+            let entry = s
+                .list()
+                .into_iter()
+                .find(|e| e.meta.rel == rel && e.meta.folder.is_none())
+                .map(|e| e.id);
+            if let Some(entry) = entry {
+                s.reserve_note_id(&entry, did);
+            }
+        }
+    }
+
+    /// The top-level folder key whose directory is `dir`, if known.
+    pub fn top_key_for_dir(&self, dir: &std::path::Path) -> Option<String> {
+        self.follow();
+        let sh = self.0.borrow();
+        sh.tops
+            .folders
+            .iter()
+            .find(|r| r.path == dir)
+            .map(|r| r.key.clone())
+    }
+
+    /// Decides settle jobs for every open top (records, carriers, stamps
+    /// only — no log contents read): the window thread's whole share.
+    /// `priority` (the shown note's id) goes first in its top; `exclude`
+    /// (ids failed since the last fresh sweep) are left out entirely.
+    pub fn plan_settle(
+        &self,
+        priority: Option<&str>,
+        exclude: &std::collections::HashSet<String>,
+    ) -> Vec<delu_doc::store::SettleJob> {
+        self.follow();
+        let mut sh = self.0.borrow_mut();
+        let mut out = vec![];
+        for r in sh.tops.folders.iter_mut() {
+            if let Some(s) = r.store.as_mut() {
+                out.extend(s.plan_settle(priority, 64, exclude));
+            }
+        }
+        out
+    }
+
+    /// Books executed settle jobs back into their tops (stamps remembered,
+    /// cleared ids' records removed). Short borrow: no file work here.
+    pub fn apply_settled(&self, results: &[(delu_doc::store::SettleJob, bool)]) {
+        self.follow();
+        let mut sh = self.0.borrow_mut();
+        for r in sh.tops.folders.iter_mut() {
+            if let Some(s) = r.store.as_mut() {
+                for (job, ok) in results {
+                    if job.src.starts_with(s.top_dir()) {
+                        s.apply_settled(job, *ok);
+                    }
+                }
+            }
+        }
+    }
+    /// Orphaned annotation logs brought to the note carrying their id in another
+    /// top-level folder (a note moved between tops while the app was closed):
+    /// the (top-level folder key, note id) pairs that received a log. Global
+    /// rule: exactly one carrier in all known tops and no closed top, or
+    /// nothing moves.
+    pub fn carry_orphaned_logs(&self) -> Vec<(String, String)> {
+        self.follow();
+        let sh = self.0.borrow();
+        if sh.tops.folders.iter().any(|r| r.store.is_none()) {
+            return vec![];
+        }
+        let keys: Vec<String> = sh.tops.folders.iter().map(|r| r.key.clone()).collect();
+        let refs: Vec<_> = sh
+            .tops
+            .folders
+            .iter()
+            .filter_map(|r| r.store.as_ref())
+            .collect();
+        match delu_doc::store::carry_orphaned_logs(&refs) {
+            Ok(pairs) => pairs
+                .into_iter()
+                .map(|(i, did)| (keys[i].clone(), did))
+                .collect(),
+            Err(_) => vec![],
+        }
+    }
     /// Pages went from one top-level folder to another (taken over from writers): which holds what is looked up again.
     pub fn moved_across(&self) {
         self.0.borrow_mut().tops.forget_owners();
@@ -1288,6 +1391,19 @@ impl SharedStore {
     pub fn file_path(&self, id: &str) -> Option<PathBuf> {
         self.on(id, |s| s.file_path(id)).flatten()
     }
+    /// The note's delu-id as the parsed cache holds it: outer `None` when
+    /// not parsed yet (identity unknown without a read).
+    pub fn cached_note_id(&self, id: &str) -> Option<Option<String>> {
+        self.on(id, |s| s.cached_note_id(id)).flatten()
+    }
+
+    /// True when the note's file still has the stamp this store last
+    /// wrote for it: our own save, not an outside change.
+    pub fn written_stamp_matches(&self, id: &str) -> bool {
+        self.on(id, |s| s.written_stamp_matches(id))
+            .unwrap_or(false)
+    }
+
     pub fn front_matter_of(&self, id: &str) -> String {
         self.on(id, |s| s.front_matter_of(id)).unwrap_or_default()
     }

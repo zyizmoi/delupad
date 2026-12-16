@@ -1726,11 +1726,7 @@ pub(super) fn detached_group(
             div()
                 .id("detached-select-words")
                 .role(Role::Label)
-                .aria_label(if flashing {
-                    DETACHED_SELECT_WORDS
-                } else {
-                    ""
-                })
+                .aria_label(DETACHED_SELECT_WORDS)
                 .text_size(px(12.))
                 .line_height(px(16.))
                 .text_color(ink(if flashing { Token::Ink } else { Token::Ink3 }))

@@ -830,7 +830,7 @@ impl Store {
     /// `[[…]]` links are edited in the text itself, name by name (`retarget_text`); links to files, pictures
     /// and mentions are read as the file's document and written again (what a move has always done to them).
     fn relinked_text(
-        &self,
+        &mut self,
         job: &Rewrite,
         c: &Cand,
         text: &str,
@@ -886,7 +886,21 @@ impl Store {
                     })
                 });
             if relinked || resourced || mentioned {
-                out = self.serialize_doc(k, &doc, markdown.then_some(text));
+                // A refused serialization leaves this file alone entirely and
+                // says so in the warnings (review "later"); the move itself
+                // has already happened elsewhere.
+                let (text_out, refusal) =
+                    self.serialize_doc_checked(k, &doc, markdown.then_some(text));
+                match refusal {
+                    Some(why) => {
+                        self.warnings.push(format!(
+                            "Could not update the links in a note ({}): {why}",
+                            c.was
+                        ));
+                        return None;
+                    }
+                    None => out = text_out,
+                }
             }
         }
         // `[[…]]` links are edited in the text itself, name by name: not a byte of the rest changes.

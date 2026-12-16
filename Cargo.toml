@@ -111,6 +111,11 @@ zed-xim-ctext = { path = "vendor/xim-ctext" }
 # report the first changes and can leave the stream silent (notify-rs/notify#1120, merged as
 # ba202f05 after 9.0.0). vendor/notify carries that change; see vendor/notify/PATCHES.md.
 notify = { path = "vendor/notify" }
+# android-activity 0.6.1 carries a push generation through GameTextInput (delu: every
+# set_text_input_state push is numbered in gametextinput.cpp and every snapshot state knows
+# which push its buffer was built on, so GPUI's Android IME dispatch can tell a pre-push echo
+# from a genuine edit by order, not by text equality). vendor/android-activity/PATCHES.md.
+android-activity = { path = "vendor/android-activity" }
 
 # Dev profile, after Zed's Cargo.toml (zed-industries/zed, [profile.dev] and [profile.dev.package]): Zed keeps
 # incremental builds, 16 codegen units and limited debuginfo, and compiles the hot dependencies (taffy, resvg,

@@ -2649,15 +2649,15 @@ fn open_with_tensions_and_a_similar(
     let files = [
         (
             "Essays/In defence of boring software".to_owned(),
-            format!("---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"),
+            format!("---\ndelu-id: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"),
         ),
         (
             "Essays/Why I quit tracking habits".to_owned(),
-            "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
+            "---\ndelu-id: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned(),
         ),
         (
             "Essays/Heavy boots".to_owned(),
-            format!("---\nid: 01QA48SRC2\ncreated: 2026-09-20\n---\n# Heavy boots\n\nI sold the boots after a week.\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"),
+            format!("---\ndelu-id: 01QA48SRC2\ncreated: 2026-09-20\n---\n# Heavy boots\n\nI sold the boots after a week.\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"),
         ),
         (
             ".delu/annotations/01QA48SELF.jsonl".to_owned(),
@@ -2986,11 +2986,11 @@ fn open_panel_fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
     let shared =
         "We bought the same heavy boots and walked the same muddy lane every morning for years.";
     let self_text = format!(
-        "---\nid: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"
+        "---\ndelu-id: 01QA48SELF\n---\n# In defence of boring software\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"
     );
-    let why_text = "---\nid: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned();
+    let why_text = "---\ndelu-id: 01QA48SRC\ncreated: 2026-09-19\n---\n# Why I quit tracking habits\n\nI kept the tool for six weeks.\n".to_owned();
     let heavy_text = format!(
-        "---\nid: 01QA48SRC2\ncreated: 2026-09-20\n---\n# Heavy boots\n\nI sold the boots after a week.\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"
+        "---\ndelu-id: 01QA48SRC2\ncreated: 2026-09-20\n---\n# Heavy boots\n\nI sold the boots after a week.\n\nPick the dull tool and keep it for ten years. Keep the heavy boots for every walk. See [[Why I quit tracking habits]].\n\n{shared}\n"
     );
     let quote = |text: &str, exact: &str, note: &str| {
         let start = text.find(exact).expect("the quote stands in its note");
@@ -4069,11 +4069,11 @@ fn panel_text_stays_inside_its_card_at_every_width(cx: &mut TestAppContext) {
         "We bought the same heavy boots and walked the same muddy lane every morning for years.";
     let long_title = "Supercalifragilisticexpialidocious";
     let self_text = format!(
-        "---\nid: 01QA48SELF\n---\n# Bus manifesto\n\nThe bus is ours and nobody should have to wait in the rain for it, not in February, not with the shopping, not ever, and the timetable is a promise the city makes to the poorest streets first. See [[Walking is great]].\n\n- **Our** bus, our streets\n- every morning\n\n{shared}\n"
+        "---\ndelu-id: 01QA48SELF\n---\n# Bus manifesto\n\nThe bus is ours and nobody should have to wait in the rain for it, not in February, not with the shopping, not ever, and the timetable is a promise the city makes to the poorest streets first. See [[Walking is great]].\n\n- **Our** bus, our streets\n- every morning\n\n{shared}\n"
     );
-    let walk_text = "---\nid: 01QA48SRC\n---\n# Walking is great\n\nWalking beats any bus on a wet night. You see more, you never wait, and you arrive already awake with your face turned to the weather. Back to [[Bus manifesto]].\n\nI never wait for anything at a bus stop any more.\n".to_owned();
+    let walk_text = "---\ndelu-id: 01QA48SRC\n---\n# Walking is great\n\nWalking beats any bus on a wet night. You see more, you never wait, and you arrive already awake with your face turned to the weather. Back to [[Bus manifesto]].\n\nI never wait for anything at a bus stop any more.\n".to_owned();
     let long_text = format!(
-        "---\nid: 01QA48SRC2\n---\n# {long_title}\n\nA very long name for a short note about buses. See [[Bus manifesto]].\n\n> [!NOTE]\n> Mind the platform edge.\n\n{shared}\n"
+        "---\ndelu-id: 01QA48SRC2\n---\n# {long_title}\n\nA very long name for a short note about buses. See [[Bus manifesto]].\n\n> [!NOTE]\n> Mind the platform edge.\n\n{shared}\n"
     );
     let exact = "The bus is ours and nobody should have to wait in the rain for it, not in February, not with the shopping, not ever, and the timetable is a promise the city makes to the poorest streets first.";
     let start = self_text.find(exact).expect("the quote stands in its note");
@@ -5257,16 +5257,22 @@ fn excerpt_text_is_not_written_to_the_graph_folder(cx: &mut TestAppContext) {
     }
     let mut hits = Vec::new();
     let mut walked = 0usize;
-    walk(
-        &root.join(".delu/graph"),
-        "Quarrylights",
-        &mut hits,
-        &mut walked,
-    );
-    assert!(walked > 0, "the walk read files under .delu/graph");
+    // A fresh library with no relations or annotations has no
+    // `.delu/graph` yet (places are only tracked for involved notes,
+    // and this branch keys annotation-less notes id-less rather than
+    // by path): walk the whole `.delu` then — the excerpt must not be
+    // persisted anywhere in the library either way.
+    let graph_dir = root.join(".delu/graph");
+    let walk_root = if graph_dir.is_dir() {
+        graph_dir
+    } else {
+        root.join(".delu")
+    };
+    walk(&walk_root, "Quarrylights", &mut hits, &mut walked);
+    assert!(walked > 0, "the walk read files under .delu");
     assert!(
         hits.is_empty(),
-        "excerpt text on disk under .delu/graph: {hits:?}"
+        "excerpt text on disk under .delu: {hits:?}"
     );
 }
 /// Title travels slice 3: Open from the Graph seeds from the note's label on

@@ -32,6 +32,7 @@ impl Store {
             }
         }
         Self {
+            written_stamp: std::cell::RefCell::new(std::collections::HashMap::new()),
             file_changes: vec![],
             top_dir: self.top_dir.clone(),
             index: hash(&self.index, only),
@@ -50,6 +51,11 @@ impl Store {
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),
+            reserved_ids: self.reserved_ids.clone(),
+            settled_lens: self.settled_lens.clone(),
+            log_homes: self.log_homes.clone(),
+            log_quotes: self.log_quotes.clone(),
+            evidence: self.evidence.clone(),
             parsed: hash(&self.parsed, only),
             checked: if only.is_some() {
                 Default::default()
@@ -463,7 +469,18 @@ impl Store {
                     ));
                 }
             });
-            let out = self.serialize_doc(new, &doc, self.is_markdown(new).then_some(text.as_str()));
+            let (out, refusal) = self.serialize_doc_checked(
+                new,
+                &doc,
+                self.is_markdown(new).then_some(text.as_str()),
+            );
+            if let Some(why) = &refusal {
+                self.warnings.push(format!(
+                    "Could not update the links in a note ({}): {why}",
+                    m.rel
+                ));
+                continue;
+            }
             if out == text {
                 continue;
             }
