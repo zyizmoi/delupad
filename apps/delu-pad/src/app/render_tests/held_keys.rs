@@ -488,6 +488,11 @@ fn mode_of(action: &str, context: Option<&str>) -> Option<Mode> {
     })
 }
 
+/// The `ByPlace` actions that repeat where this walk tries them.
+fn repeats_by_place(action: &str, decision: Held) -> bool {
+    decision == Held::ByPlace && (action.starts_with("editor::") || action == "field::Paste")
+}
+
 /// Every action that repeats, pressed for real where it applies: the place that applies it has
 /// claimed the press (or its field keeps the keys), so the repeats go through.
 #[gpui::test]
@@ -517,9 +522,9 @@ fn held_repeating_keys_go_on(cx: &mut TestAppContext) {
         }
         draw(cx, &ws, SIZE);
         for (action, decision) in TABLE {
-            // Enter, Tab and Shift+Enter repeat when it is the note that takes them
-            let in_note = *decision == Held::ByPlace && action.starts_with("editor::");
-            if *decision != Held::Repeats && !in_note {
+            // where the handler decides, what is tried here repeats: the note's Enter, Tab and
+            // Shift+Enter, and a paste into an ordinary field
+            if *decision != Held::Repeats && !repeats_by_place(action, *decision) {
                 continue;
             }
             let Some(binding) = bindings.iter().find(|b| {
@@ -595,7 +600,7 @@ fn held_repeating_keys_go_on(cx: &mut TestAppContext) {
     // every repeating action was tried somewhere
     let repeating = TABLE
         .iter()
-        .filter(|(a, d)| *d == Held::Repeats || (*d == Held::ByPlace && a.starts_with("editor::")))
+        .filter(|(a, d)| *d == Held::Repeats || repeats_by_place(a, *d))
         .count();
     assert_eq!(tried, repeating, "each repeating action was pressed once");
 }
@@ -741,4 +746,342 @@ fn held_return_walks_one_getting_started_screen(cx: &mut TestAppContext) {
     let first = step(&ws, cx);
     hold(&ws, cx, "enter", 3);
     assert_eq!(step(&ws, cx), first + 1, "Return acts once");
+}
+
+/// What a key on a settings page could change.
+fn settings_state(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    let id = ws.entity_id();
+    let page = ws.read_with(cx, |w, _| {
+        format!(
+            "{:?} {:?} fonts={}",
+            w.view,
+            w.settings_page,
+            w.font_menu_open()
+        )
+    });
+    let rest = cx.update(|_, cx| {
+        let ui = cx.try_global::<crate::delu_settings::ReaderUi>().map(|u| {
+            format!(
+                "{:?} {} {} {:?} {:?}",
+                u.viewed, u.editing, u.removing, u.key_error, u.check_gens
+            )
+        });
+        format!(
+            "{ui:?} advanced={} model={} consent={} toasts={:?}",
+            crate::delu_settings::reader_advanced_open(cx),
+            crate::delu_settings::model_menu_open(cx),
+            crate::delu_consent::is_open(cx, id),
+            crate::design::toast::titles(cx),
+        )
+    });
+    let prefs = serde_json::to_string(&crate::settings::prefs()).expect("prefs serialize");
+    let meaning = crate::delu_sync::prefs::get().meaning_search;
+    format!("{page} {rest} meaning={meaning} {prefs}")
+}
+
+fn focused(cx: &mut VisualTestContext) -> Option<gpui::FocusHandle> {
+    cx.update(|window, cx| window.focused(cx))
+}
+
+fn focus_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, handle: &gpui::FocusHandle) {
+    cx.update(|window, cx| window.focus(handle, cx));
+    draw(cx, ws, SIZE);
+}
+
+fn click(ws: &Entity<Workspace>, cx: &mut VisualTestContext, selector: &'static str) {
+    let b = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    cx.simulate_click(b.center(), gpui::Modifiers::none());
+    draw(cx, ws, SIZE);
+}
+
+/// Every control on the page now open, by keyboard: what Enter or Space does, it does before the
+/// first repeat (or on release), and an arrow that steps to another control goes on stepping.
+/// Returns how many controls there were and how many of them step.
+fn walk_controls(
+    page: &str,
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    wrong: &mut Vec<String>,
+) -> (usize, usize) {
+    let stops = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| crate::design::focus::stops(None, window))
+    };
+    let (mut walked, mut stepping) = (0, 0);
+    let mut i = 0;
+    while let Some(stop) = stops(cx).get(i).cloned() {
+        i += 1;
+        walked += 1;
+        for name in ["enter", "space"] {
+            focus_on(ws, cx, &stop);
+            let keystroke = key(name);
+            down(cx, &keystroke, false);
+            draw(cx, ws, SIZE);
+            let pressed = settings_state(ws, cx);
+            for _ in 0..3 {
+                down(cx, &keystroke, true);
+            }
+            draw(cx, ws, SIZE);
+            if settings_state(ws, cx) != pressed {
+                wrong.push(format!("{page}: held {name} acts again on control {i}"));
+            }
+            // let go somewhere else, so the release clicks nothing and the page stays put
+            let root = ws.read_with(cx, |w, _| w.focus.clone());
+            focus_on(ws, cx, &root);
+            up(cx, &keystroke);
+        }
+        let arrow = key("down");
+        focus_on(ws, cx, &stop);
+        down(cx, &arrow, false);
+        up(cx, &arrow);
+        draw(cx, ws, SIZE);
+        let one = focused(cx);
+        if one.is_none() || one.as_ref() == Some(&stop) {
+            continue;
+        }
+        stepping += 1;
+        focus_on(ws, cx, &stop);
+        down(cx, &arrow, false);
+        draw(cx, ws, SIZE);
+        down(cx, &arrow, true);
+        up(cx, &arrow);
+        draw(cx, ws, SIZE);
+        if focused(cx) == one {
+            wrong.push(format!(
+                "{page}: held Down stops after one step from control {i}"
+            ));
+        }
+    }
+    (walked, stepping)
+}
+
+/// Delu AI with nothing connected, connected with Advanced open, and its key field open, then
+/// every other settings page: a control added to any of them is walked without being listed.
+#[gpui::test]
+fn held_keys_on_every_settings_control(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    use crate::settings::Page;
+    let (ws, cx) = open_with_text(cx, TEXT);
+    cx.update(|_, app| crate::delu_settings::use_test_secrets(app));
+    draw(cx, &ws, SIZE);
+    let open = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, page: Page| {
+        ws.update(cx, |w, cx| w.open_settings(page, cx));
+        draw(cx, ws, SIZE);
+        draw(cx, ws, SIZE);
+    };
+    let mut wrong = vec![];
+    open(&ws, cx, Page::Reader);
+    let (walked, stepping) = walk_controls("Delu AI, nothing connected", &ws, cx, &mut wrong);
+    assert!(
+        walked > 3 && stepping > 1,
+        "the page's controls: {walked} {stepping}"
+    );
+
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-test-000000000000");
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.provider = Provider::Anthropic, cx)
+    });
+    open(&ws, cx, Page::Reader);
+    click(&ws, cx, "reader-advanced");
+    let (walked, _) = walk_controls("Delu AI, connected", &ws, cx, &mut wrong);
+    assert!(walked > 6, "Advanced's controls too: {walked}");
+
+    open(&ws, cx, Page::Reader);
+    click(&ws, cx, "OpenAI");
+    click(&ws, cx, "reader-key");
+    walk_controls("Delu AI, key field", &ws, cx, &mut wrong);
+
+    let pages = crate::settings::NAV
+        .iter()
+        .flatten()
+        .copied()
+        .chain([Page::About])
+        .filter(|p| *p != Page::Reader);
+    for page in pages {
+        open(&ws, cx, page);
+        walk_controls(page.intro_en(), &ws, cx, &mut wrong);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The empty key field of a provider with no key, holding the keys.
+fn open_key_field(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.update(|_, app| crate::delu_settings::use_test_secrets(app));
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, ws, SIZE);
+    draw(cx, ws, SIZE);
+    click(ws, cx, "OpenAI");
+    click(ws, cx, "reader-key");
+}
+
+fn saves(cx: &mut VisualTestContext) -> u64 {
+    cx.update(|_, app| {
+        app.global::<crate::delu_settings::ReaderUi>()
+            .check_gens
+            .get(&crate::delu_settings::Provider::OpenAi)
+            .copied()
+            .unwrap_or(0)
+    })
+}
+
+#[gpui::test]
+fn held_paste_into_the_empty_key_field_saves_once(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, key_hint_for};
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, SIZE);
+    open_key_field(&ws, cx);
+    let paste = key("cmd-v");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sk-first-0000001111".into(),
+    ));
+    down(cx, &paste, false);
+    draw(cx, &ws, SIZE);
+    // what a second paste would save instead
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sk-second-000002222".into(),
+    ));
+    for _ in 0..3 {
+        down(cx, &paste, true);
+    }
+    up(cx, &paste);
+    draw(cx, &ws, SIZE);
+    assert_eq!(saves(cx), 1, "one press saves one key");
+    assert_eq!(
+        crate::settings::prefs().reader.key_hint(Provider::OpenAi),
+        Some(key_hint_for("sk-first-0000001111").as_str())
+    );
+}
+
+/// A refused paste leaves the field open with the keys, so nothing but the claim stops the
+/// repeats from pasting again.
+#[gpui::test]
+fn held_paste_refused_by_the_key_field_stays_refused(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, SIZE);
+    open_key_field(&ws, cx);
+    let paste = key("cmd-v");
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string("two words here".into()));
+    down(cx, &paste, false);
+    draw(cx, &ws, SIZE);
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+        "sk-second-000002222".into(),
+    ));
+    for _ in 0..3 {
+        down(cx, &paste, true);
+    }
+    up(cx, &paste);
+    draw(cx, &ws, SIZE);
+    assert_eq!(
+        saves(cx),
+        0,
+        "one press, refused once: nothing saved by its repeats"
+    );
+}
+
+#[gpui::test]
+fn held_return_in_the_key_field_saves_once(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, SIZE);
+    open_key_field(&ws, cx);
+    cx.simulate_input("sk-typed-0000003333");
+    cx.run_until_parked();
+    draw(cx, &ws, SIZE);
+    let consented = crate::settings::prefs().reader.consent_once;
+    hold(&ws, cx, "enter", 3);
+    assert_eq!(saves(cx), 1, "one press saves once");
+    assert_eq!(
+        crate::settings::prefs().reader.consent_once,
+        consented,
+        "and answers nothing that follows it"
+    );
+}
+
+#[gpui::test]
+fn held_keys_in_the_model_menu(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, SIZE);
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-test-000000000000");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = Provider::Anthropic;
+                p.reader.model.clear();
+            },
+            cx,
+        );
+        w.open_settings(crate::settings::Page::Reader, cx);
+    });
+    draw(cx, &ws, SIZE);
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(
+            app,
+            Provider::Anthropic,
+            KeyCheck::Works("claude-sonnet-5-5".into()),
+        );
+    });
+    draw(cx, &ws, SIZE);
+    let menu_open =
+        |cx: &mut VisualTestContext| cx.update(|_, app| crate::delu_settings::model_menu_open(app));
+    // frames with no resize, which would close the menu
+    let frames = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |_, cx| cx.notify());
+        for _ in 0..16 {
+            let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            if ran == 0 {
+                break;
+            }
+        }
+    };
+    let press = |ws: &Entity<Workspace>,
+                 cx: &mut VisualTestContext,
+                 source: &'static str,
+                 repeats: usize| {
+        let keystroke = key(source);
+        down(cx, &keystroke, false);
+        frames(ws, cx);
+        for _ in 0..repeats {
+            down(cx, &keystroke, true);
+            frames(ws, cx);
+        }
+        up(cx, &keystroke);
+        frames(ws, cx);
+    };
+    let after = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, repeats: usize| {
+        let face = cx.debug_bounds("reader-model").expect("the model field");
+        cx.simulate_click(face.center(), gpui::Modifiers::none());
+        frames(ws, cx);
+        frames(ws, cx);
+        assert!(menu_open(cx), "the menu is open");
+        press(ws, cx, "down", repeats);
+        focused(cx)
+    };
+    let one = after(&ws, cx, 0);
+    press(&ws, cx, "escape", 3);
+    assert!(!menu_open(cx), "Escape closed it");
+    // two repeats, so the row reached is not the model already picked
+    let two = after(&ws, cx, 2);
+    assert!(one != two, "held Down steps on through the models");
+    let before = crate::settings::prefs().reader.model;
+    press(&ws, cx, "enter", 3);
+    assert_ne!(
+        crate::settings::prefs().reader.model,
+        before,
+        "Return picked"
+    );
+    assert!(!menu_open(cx), "once: the menu stayed shut");
 }
