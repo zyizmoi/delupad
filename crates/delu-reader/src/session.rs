@@ -2284,6 +2284,11 @@ pub struct PendingReply {
 }
 
 impl PendingReply {
+    /// The annotation being answered.
+    pub fn annotation_id(&self) -> &AnnotationId {
+        &self.id
+    }
+
     /// The request, ready to send.
     pub fn request(&self) -> &delu_ai::CompletionRequest {
         &self.request
@@ -2547,7 +2552,7 @@ mod tests {
         let ws = futures::executor::block_on(Workspace::open(
             vault,
             FixedClock::new(0),
-            SeqUlidGen::new("id"),
+            SeqUlidGen::new(),
         ))
         .unwrap();
         let llm = Arc::new(llm);

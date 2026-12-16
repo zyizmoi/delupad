@@ -7753,6 +7753,23 @@ fn a_reply_that_cannot_write_stays_in_its_field(cx: &mut TestAppContext) {
     let mut frozen = sidecar_frozen(&ws, cx);
     ws.update(cx, |w, cx| w.reader_submit_reply(cx));
     cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (card_failed, trouble) = ws.read_with(cx, |w, _| {
+        (
+            w.reader.card_failed.clone(),
+            w.reader.error().map(str::to_owned),
+        )
+    });
+    assert_eq!(
+        card_failed,
+        Some((id.clone(), true)),
+        "the card carries the failure, with the field's retry hint"
+    );
+    assert_eq!(trouble, None, "and the Delu bar says nothing about it");
+    assert!(
+        cx.debug_bounds("card-save-failed").is_some(),
+        "the line is drawn in the card"
+    );
     frozen.thaw();
     let (replying, field, thread) = ws.read_with(cx, |w, cx| {
         (
@@ -7774,6 +7791,159 @@ fn a_reply_that_cannot_write_stays_in_its_field(cx: &mut TestAppContext) {
     assert_eq!(thread, Some(0), "and nothing was stored against it");
 }
 
+/// Fair point that cannot be stored: the card says "Not saved." (no retry
+/// hint — the button is the retry), the bar says nothing, and once the
+/// folder writes again the same press lands and the line goes.
+#[gpui::test]
+fn a_card_action_that_cannot_write_says_not_saved_in_its_card(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    let id = super::a_card(&ws, cx);
+    ws.update_in(cx, |w, window, cx| {
+        w.reader_select(Some(id.clone()), window, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    let mut frozen = sidecar_frozen(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.reader_act(&id, crate::delu_reader::bridge::Action::Accept, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    let (card_failed, trouble) = ws.read_with(cx, |w, _| {
+        (
+            w.reader.card_failed.clone(),
+            w.reader.error().map(str::to_owned),
+        )
+    });
+    assert_eq!(
+        card_failed,
+        Some((id.clone(), false)),
+        "the card carries the failure"
+    );
+    assert_eq!(trouble, None, "and the Delu bar says nothing about it");
+    assert!(
+        cx.debug_bounds("card-save-failed").is_some(),
+        "the line is drawn in the card"
+    );
+    frozen.thaw();
+    ws.update(cx, |w, cx| {
+        w.reader_act(&id, crate::delu_reader::bridge::Action::Accept, cx)
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.card_failed.clone()),
+        None,
+        "the landed action clears the line"
+    );
+    assert!(
+        cx.debug_bounds("card-save-failed").is_none(),
+        "success says nothing"
+    );
+}
+
+/// The comments cannot be opened for this note (their sync cannot land:
+/// the sidecar is frozen and the commented words changed, so the
+/// re-anchor write fails): one plain line where the comments would be,
+/// with Try again — not a toast, not the failed-read face — and Try
+/// again recovers once the sidecar writes again.
+#[gpui::test]
+fn comments_that_cannot_open_say_so_in_the_margin(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_none(),
+        "setup: no line while the sidecar opens"
+    );
+    // A saved comment, then its sidecar frozen and the commented words
+    // edited: the sync's re-anchor cannot land, so the comments cannot
+    // be opened for this note until it can.
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    full_return_press(&ws, cx, (1440., 900.));
+    let mut guard = sidecar_frozen(&ws, cx);
+    let (block, _) = text_block(&ws, cx);
+    let words = body_text(&ws, cx, block);
+    let at = words.find("parking quota").expect("the words") + "parking quota".len();
+    set_caret(&ws, cx, block, at);
+    cx.simulate_input("s");
+    pump_sync(cx);
+    draw(cx, &ws, (1440., 900.));
+    let (failed, trouble) = ws.read_with(cx, |w, _| {
+        (
+            w.reader.comments_open_failed,
+            w.reader.error().map(str::to_owned),
+        )
+    });
+    assert!(failed, "the open failure is recorded");
+    assert_eq!(trouble, None, "the Delu bar says nothing about it");
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_some(),
+        "one plain line stands where the comments would be"
+    );
+    guard.thaw();
+    let retry = cx
+        .debug_bounds("comments-open-failed-retry")
+        .expect("Try again is drawn");
+    cx.simulate_click(retry.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.reader.comments_open_failed),
+        "Try again reopened the comments"
+    );
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_none(),
+        "and the line went"
+    );
+}
+
+/// The same on a phone: the notes pill opens the comments sheet onto the
+/// one plain line (there are no cards to open it on).
+#[gpui::test]
+fn comments_that_cannot_open_say_so_on_a_phone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities copy the same parking quota from each other.\n",
+    );
+    draw(cx, &ws, (390., 844.));
+    select_words(&ws, cx, "parking quota");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    cx.simulate_input("a kind word");
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    full_return_press(&ws, cx, (390., 844.));
+    let mut guard = sidecar_frozen(&ws, cx);
+    let (block, _) = text_block(&ws, cx);
+    let words = body_text(&ws, cx, block);
+    let at = words.find("parking quota").expect("the words") + "parking quota".len();
+    set_caret(&ws, cx, block, at);
+    cx.simulate_input("s");
+    pump_sync(cx);
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.comments_open_failed),
+        "setup: the open failure is recorded"
+    );
+    ws.update_in(cx, |w, window, cx| w.reader_toggle_notes(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("comments-open-failed").is_some(),
+        "the sheet's one line says the comments could not be opened"
+    );
+    guard.thaw();
+}
 /// The author's highlight with their comment on the same words, both
 /// lost: one Detached entry, the comment under the quote, acting on both.
 #[gpui::test]

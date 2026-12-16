@@ -526,6 +526,16 @@ pub(crate) struct DeluReader {
     /// Try again can resubmit and Cancel leaves the half-written note
     /// open; only leaving without it clears them.
     pub(crate) comment_failed: Option<(String, String, bool)>,
+    /// Opening or syncing this note's comments failed (the bridge would
+    /// not open, a sync would not land): the margin shows one plain line
+    /// where the comments would be, with Try again — never the
+    /// failed-read face, never a toast per event.
+    pub(crate) comments_open_failed: bool,
+    /// The last card action on an annotation could not be saved (a reply,
+    /// Fair point, Dismiss, delete, re-attach): its annotation id, and
+    /// whether a field is open on it (then the card's line carries the
+    /// retry hint, as the comment field's does).
+    pub(crate) card_failed: Option<(String, bool)>,
     /// A settle pass is out on the background executor (planned here,
     /// executed there, booked here); one at a time.
     pub(crate) settling: bool,
@@ -681,6 +691,8 @@ impl DeluReader {
             editing: None,
             fresh: false,
             comment_failed: None,
+            comments_open_failed: false,
+            card_failed: None,
             settling: false,
             settle_failed: std::collections::HashSet::new(),
             settle_fresh_pending: false,
