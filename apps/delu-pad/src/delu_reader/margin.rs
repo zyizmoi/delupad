@@ -1639,6 +1639,11 @@ fn detached_top(tops: &[f32], wants: &[Want]) -> f32 {
 /// found again after an edit. Each can be deleted or re-attached to the text now selected.
 /// Picking one selects it as a card is picked (the margin takes the keys,
 /// R re-attaches and D deletes from the keyboard, as on the other cards).
+/// The detached panel's own instruction. The Re-attach button carries it as
+/// its tooltip while nothing is selected, and R (or the button) with no
+/// selection flashes the sentence in the panel's ink.
+const DETACHED_SELECT_WORDS: &str = "Select new words in the note to re-attach, or delete them.";
+
 fn detached_section(
     items: &[super::state::Detached],
     open: bool,

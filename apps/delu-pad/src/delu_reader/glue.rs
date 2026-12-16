@@ -1939,8 +1939,27 @@ impl Workspace {
                 expired = p.note_key == key;
             }
         }
-        ui.press_recheck = Some(kind);
-        self.reader_probe_local_now(cx);
+        // Ask first (beginning the look when none is out; a fresh one when
+        // the waiting press expired), then remember the generation that
+        // will answer this press.
+        if expired {
+            self.reader_probe_local_again(cx);
+        } else {
+            self.reader_probe_local_now(cx);
+        }
+        let active = crate::delu_settings::effective_provider(&prefs);
+        let probe_gen = cx
+            .global::<crate::delu_settings::ReaderUi>()
+            .local_probe_gen;
+        cx.global_mut::<crate::delu_settings::ReaderUi>()
+            .press_recheck = Some(crate::delu_settings::PressRecheck {
+            kind,
+            probe_gen,
+            started_ms: now,
+            note_key: key.to_owned(),
+            provider: active,
+        });
+        self.reader.press_waiting = true;
         true
     }
 
@@ -1951,7 +1970,7 @@ impl Workspace {
         if !cx.has_global::<crate::delu_settings::ReaderUi>() {
             return;
         }
-        let Some(kind) = cx
+        let Some(pending) = cx
             .global_mut::<crate::delu_settings::ReaderUi>()
             .press_recheck
             .take()
@@ -4461,6 +4480,29 @@ impl Workspace {
         for id in ids {
             self.reader_reattach(id, cx);
         }
+    }
+
+    /// Whether the note has a text selection right now (the detached
+    /// panel dims its Re-attach button while it has none, off phones).
+    pub(crate) fn reader_has_selection(&self, cx: &gpui::App) -> bool {
+        self.reader_selection(cx)
+            .iter()
+            .any(|(_, r, _)| !r.is_empty())
+    }
+
+    /// Flashes the detached panel's select-words sentence (ink colour for
+    /// one motion beat; reduced motion gets the colour only, which is all
+    /// this ever does) and redraws the margin when the beat ends.
+    fn flash_detached_hint(&mut self, cx: &mut Context<Self>) {
+        let beat = crate::design::motion::BEAT;
+        self.reader.detached_hint_until = super::clock::now_ms() + beat.as_millis() as u64;
+        self.reader_notify_margin(cx);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(beat).await;
+            let _ = this.update(cx, |w, cx| w.reader_notify_margin(cx));
+        })
+        .detach();
+        cx.notify();
     }
 
     /// "Re-attach": a detached annotation moves onto the text now selected in the note.
