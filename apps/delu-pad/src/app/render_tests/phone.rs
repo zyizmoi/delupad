@@ -4020,6 +4020,28 @@ fn phone_top_bar_controls_are_48_and_the_links_slot_never_moves(cx: &mut TestApp
             "{name} is a 48 px target: {b:?}"
         );
     }
+    // Two neighbours, one look (owner, 2026-12-16): the paint is the count pill's
+    // 36 px shape; the 48 px box is only the hit area.
+    let conn = cx
+        .debug_bounds("phone-conn-paint")
+        .expect("the Links paint");
+    let count = cx
+        .debug_bounds("phone-count-paint")
+        .expect("the count paint");
+    assert_eq!(
+        conn.size.height,
+        px(36.),
+        "the Links paint is the chip's height"
+    );
+    assert_eq!(count.size.height, px(36.), "the count paint is 36");
+    assert_eq!(
+        conn.size.height, count.size.height,
+        "the two neighbours are one height"
+    );
+    assert!(
+        conn.size.width > conn.size.height,
+        "the Links control is a pill, not a circle: {conn:?}"
+    );
     // Two has no links: the slot stays, enabled (its empty panel is useful), in place.
     ws.update_in(cx, |w, window, cx| w.open(&two, window, cx));
     draw(cx, &ws, (390., 844.));

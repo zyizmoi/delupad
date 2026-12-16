@@ -2333,6 +2333,9 @@ impl Workspace {
                         // shows for every open note. Inert (--ink-4, no fill, no press)
                         // only when no panel could render at all: no open note's path.
                         let links_live = chip.is_some() || self.gx.note_connections;
+                        // One look with the count pill beside it (owner, 2026-12-16): the
+                        // 48 px box is the hit area, and the paint is a 36 px paper pill,
+                        // never a filled circle touching the bar's edges.
                         div()
                             .id("phone-conn")
                             .debug_selector(|| "phone-conn".into())
@@ -2345,41 +2348,54 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .rounded_full()
-                            .when(links_live, |d| {
-                                d.bg(if self.gx.note_connections {
-                                    c(Token::Rule2)
-                                } else {
-                                    c(Token::Paper3)
-                                })
-                            })
                             .text_color(ink)
                             .when(links_live, |d| d.cursor_pointer())
                             .tip("Connections", None)
-                            .child(icon(
-                                "dl-graph",
-                                18.,
-                                if links_live { ink } else { c(Token::Ink4) },
-                            ))
-                            .when(self.gx_live_dot(), |d| {
-                                // Slice D: the silent signal — a 6 px ink dot, no badge.
-                                // Item 14: inset 10 px puts the dot (centre 13 px from
-                                // the circle's centre, radius 3) fully inside the
-                                // 24 px-radius button; 7 px put it outside the edge.
-                                d.child(
-                                    div()
-                                        .when(cfg!(test), |d| {
-                                            d.debug_selector(|| "phone-conn-live-dot".into())
+                            .child(
+                                div()
+                                    .relative()
+                                    .when(cfg!(test), |d| {
+                                        d.debug_selector(|| "phone-conn-paint".into())
+                                    })
+                                    .h(px(36.))
+                                    .flex_none()
+                                    .px(px(12.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded_full()
+                                    .when(links_live, |d| {
+                                        d.bg(if self.gx.note_connections {
+                                            c(Token::Rule2)
+                                        } else {
+                                            c(Token::Paper3)
                                         })
-                                        .absolute()
-                                        .top(px(10.))
-                                        .right(px(10.))
-                                        .w(px(6.))
-                                        .h(px(6.))
-                                        .rounded_full()
-                                        .bg(ink),
-                                )
-                            })
+                                    })
+                                    .child(icon(
+                                        "dl-graph",
+                                        18.,
+                                        if links_live { ink } else { c(Token::Ink4) },
+                                    ))
+                                    .when(self.gx_live_dot(), |d| {
+                                        // Slice D: the silent signal — a 6 px ink dot, no
+                                        // badge, fully inside the pill's rounded corner.
+                                        d.child(
+                                            div()
+                                                .when(cfg!(test), |d| {
+                                                    d.debug_selector(|| {
+                                                        "phone-conn-live-dot".into()
+                                                    })
+                                                })
+                                                .absolute()
+                                                .top(px(6.))
+                                                .right(px(6.))
+                                                .w(px(6.))
+                                                .h(px(6.))
+                                                .rounded_full()
+                                                .bg(ink),
+                                        )
+                                    }),
+                            )
                             .when(links_live, |d| {
                                 d.on_click(
                                     cx.listener(|w, _, window, cx| w.gx_toggle_panel(window, cx)),
@@ -2406,6 +2422,9 @@ impl Workspace {
                                 .cursor_pointer()
                                 .child(
                                     div()
+                                        .when(cfg!(test), |d| {
+                                            d.debug_selector(|| "phone-count-paint".into())
+                                        })
                                         .h(px(36.))
                                         .flex_none()
                                         .px(px(12.))
