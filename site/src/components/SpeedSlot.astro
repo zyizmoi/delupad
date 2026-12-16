@@ -4,15 +4,17 @@
 // column, loose and uneven, none touching another, each its own shape and size (six
 // points round an ellipse; a plain cloud; a small cloud trailing thought bubbles; a
 // ragged pointy cloud with a speech-bubble tail). Then the page comes in hot from below,
-// hits the lowest bubble and shoves the chain up; nearly at once the words shoot onto
-// the page (lower bubbles first, so the space is free as the page grows one line per
-// landing), the bubbles pop as their text leaves, and the page ends high, filling the
-// section, four lines spaced wide with the caret after the last. With reduced motion or
-// no JavaScript the picture is the finished page alone. Decorative throughout
-// (aria-hidden). Two compositions: wide (600x520) and phone (520x640), each drawn at its
-// final, risen geometry; the timeline brings the sheet in and rises it per catch. Paint
-// order: clouds and bubbles first (under everything), then the sheet, then the flying
-// letters, so nothing uncaught ever covers the page or its landed words.
+// hits the lowest bubble and shoves the chain up (each a moment after the one below,
+// with a squash); nearly at once the words shoot onto the page, word by word, straight
+// from their place in the bubble to their place on the line, light over black and dark
+// over the page (two clipped copies split at the page's top edge), and the page grows
+// one line taller on the same beat. It ends high, filling the section, four lines spaced
+// wide with the caret after the last. With reduced motion or no JavaScript the picture
+// is the finished page alone. Decorative throughout (aria-hidden). Two compositions:
+// wide (600x520) and phone (520x640), each drawn at its final, risen geometry; the
+// timeline brings the sheet in from below and grows it per landing. Paint order: clouds
+// and bubbles first (under everything), then the sheet, then the flying words, so
+// nothing uncaught ever covers the page or its landed words.
 
 const THOUGHTS: { page: string; cloud: [string, string] }[] = [
   { page: "homes on old car parks", cloud: ["homes on old", "car parks"] },
@@ -22,7 +24,7 @@ const THOUGHTS: { page: string; cloud: [string, string] }[] = [
 ];
 const rnd = (s: number) => { const x = Math.sin(s * 127.1) * 43758.5453; return x - Math.floor(x); };
 // Advance widths in em, measured from the loaded Newsreader face (canvas measureText at
-// 100px, 16 Dec 2026): the letters are positioned by these, in the static picture too.
+// 100px, 16 Dec 2026): the words are positioned by these, in the static picture too.
 const CHAR_W: Record<string, number> = {
   " ": 0.25, a: 0.444, b: 0.5, c: 0.444, d: 0.5, e: 0.444, f: 0.333, g: 0.5, h: 0.5,
   i: 0.278, k: 0.5, l: 0.278, m: 0.778, n: 0.5, o: 0.5, p: 0.5, r: 0.333, s: 0.389,
@@ -40,62 +42,41 @@ interface CloudSpec {
 interface Layout {
   id: string; vbW: number; vbH: number; pageFs: number; stepK: number; homeOff: number;
   sheetX: number; sheetTop: number; sheetRight: number; sheetBottom: number; fold: number; padR: number;
-  homeX: number; escapeX: number; escapeScale: number; corrX: number;
+  homeX: number; lowTop: number; hiddenTop: number;
   clouds: CloudSpec[];
 }
 
-interface Letter {
-  ch: string; bx: number; by: number; hx: number; hy: number;
-  dx: number; dy: number; rot: number; order: number;
+interface Word {
+  word: string; bx: number; by: number; hx: number; hy: number; order: number;
 }
 
-// One thought's letters: based in its cloud (two lines there), bound for its page line.
-function thoughtLetters(L: Layout, spec: CloudSpec, ti: number): Letter[] {
+// One thought's words: based in its cloud (two lines there), bound for their places on
+// the page line, in reading order.
+function thoughtWords(L: Layout, spec: CloudSpec, ti: number): Word[] {
   const lh = spec.fs * 1.2;
-  const out: Letter[] = [];
+  const out: Word[] = [];
   const page = THOUGHTS[ti]!.page;
   const homeBaseY = L.sheetTop + L.homeOff + ti * L.pageFs * L.stepK + L.pageFs * 0.35;
-  // Landing order: the cloud's second line first, then its first, left to right within a line.
-  const cloudLines = THOUGHTS[ti]!.cloud;
-  const seq: [number, number][] = [];
-  for (let ci = 0; ci < cloudLines[1]!.length; ci++) if (cloudLines[1]![ci] !== " ") seq.push([1, ci]);
-  for (let ci = 0; ci < cloudLines[0]!.length; ci++) if (cloudLines[0]![ci] !== " ") seq.push([0, ci]);
-  const orderOf = (li: number, ci: number) => seq.findIndex((s) => s[0] === li && s[1] === ci);
-  cloudLines.forEach((text, li) => {
-    const total = textW(text, spec.fs);
+  let order = 0;
+  THOUGHTS[ti]!.cloud.forEach((line, li) => {
+    const total = textW(line, spec.fs);
     let x = spec.cx - total / 2;
     const baseY = spec.cy + (li === 0 ? -lh / 2 : lh / 2) + spec.fs * 0.35;
-    [...text].forEach((ch, ci) => {
-      const w = charW(ch) * spec.fs;
-      if (ch !== " ") {
-        const n = text.length;
-        const a = li === 0
-          ? Math.max(0, Math.min(1, (ci - n * 0.72) / (n * 0.28)))
-          : Math.max(0, Math.min(1, (ci - n * 0.18) / (n * 0.82)));
-        out.push({
-          ch,
-          bx: r1(x + w / 2), by: r1(baseY),
-          hx: 0, hy: r1(homeBaseY),
-          dx: r1(Math.pow(a, 1.25) * L.escapeX),
-          dy: r1((li === 0 ? -a * 44 + Math.sin(ci * 2.3) * 10 * a : Math.sin(ci * 1.9) * 14 * a + a * 96) * L.escapeScale),
-          rot: r1((rnd(ti * 100 + li * 40 + ci) - 0.5) * 50 * a),
-          order: orderOf(li, ci),
-        });
-      }
-      x += w;
+    line.split(" ").forEach((word) => {
+      const w = textW(word, spec.fs);
+      out.push({ word, bx: r1(x + w / 2), by: r1(baseY), hx: 0, hy: r1(homeBaseY), order: order++ });
+      x += w + charW(" ") * spec.fs;
     });
   });
-  // Home x: cumulative advance along the page line, spaces counting; the k-th flying
-  // letter is the k-th non-space of the page line.
+  // Home centres: cumulative advance along the page line, word by word.
   let hx = L.homeX;
-  const centres: number[] = [];
-  [...page].forEach((ch) => {
-    const w = charW(ch) * L.pageFs;
-    if (ch !== " ") centres.push(hx + w / 2);
-    hx += w;
-  });
   let k = 0;
-  for (const t of out) { t.hx = r1(centres[k++] ?? L.homeX); }
+  page.split(" ").forEach((word) => {
+    const w = textW(word, L.pageFs);
+    if (out[k]) out[k]!.hx = r1(hx + w / 2);
+    k++;
+    hx += w + charW(" ") * L.pageFs;
+  });
   return out;
 }
 
@@ -162,6 +143,9 @@ function svgInner(L: Layout): string {
     `<text class="home-line" x="${L.homeX}" y="${r1(st + L.homeOff + i * step + L.pageFs * 0.35)}">${t.page}</text>`).join("");
   const caretX = r1(L.homeX + textW(THOUGHTS[3]!.page, L.pageFs) + 18);
   const caretY = r1(st + L.homeOff + 3 * step + L.pageFs * 0.35);
+  // Colour split at the page's top edge: every word is two copies, light and dark, and
+  // the timeline swaps them at the moment the word crosses the edge (computed from the
+  // flight and sheet paths), so a word is light over black and dark over the page.
   const cloudsLayer = L.clouds.map((spec, ti) => {
     const cloud = cloudGeo(spec);
     const puffEls = cloud.puffs.map((p) => `<circle class="cloud-puff" cx="${p.cx}" cy="${p.cy}" r="${p.r}" data-dx="${p.dx}" data-dy="${p.dy}" />`).join("");
@@ -173,9 +157,12 @@ function svgInner(L: Layout): string {
       + `</g>`;
   }).join("");
   const lettersLayer = L.clouds.map((spec, ti) => {
-    const fly = thoughtLetters(L, spec, ti).map((t) =>
-      `<text class="fly-letter" data-bx="${t.bx}" data-by="${t.by}" data-dx="${t.dx}" data-dy="${t.dy}" data-rot="${t.rot}" data-hdx="${r1(t.hx - t.bx)}" data-hdy="${r1(t.hy - t.by)}" data-order="${t.order}" x="${t.bx}" y="${t.by}">${t.ch}</text>`).join("");
-    return `<g class="thought-letters" data-thought="${ti}"><g class="letters" data-scale="${r1(L.pageFs / spec.fs)}" style="font-size:${spec.fs}px">${fly}</g></g>`;
+    const words = thoughtWords(L, spec, ti).map((t) => {
+      const attrs = `data-bx="${t.bx}" data-by="${t.by}" data-hdx="${r1(t.hx - t.bx)}" data-hdy="${r1(t.hy - t.by)}" data-order="${t.order}" x="${t.bx}" y="${t.by}"`;
+      return `<text class="fly-word fly-word--light" ${attrs}>${t.word}</text>`
+        + `<text class="fly-word fly-word--dark" opacity="0" ${attrs}>${t.word}</text>`;
+    }).join("");
+    return `<g class="thought-letters" data-thought="${ti}"><g class="letters" data-scale="${r1(L.pageFs / spec.fs)}" style="font-size:${spec.fs}px">${words}</g></g>`;
   }).join("");
   return cloudsLayer
     + `<g class="sheet"><path class="sheet-body" d="${sheet}" /><path class="sheet-ear" d="${ear}" /></g>`
@@ -187,28 +174,28 @@ function svgInner(L: Layout): string {
 const wide: Layout = {
   id: "wide", vbW: 600, vbH: 520, pageFs: 48, stepK: 2.2, homeOff: 84,
   sheetX: -20, sheetTop: 100, sheetRight: 600, sheetBottom: 715, fold: 54, padR: 20,
-  homeX: 42, escapeX: 90, escapeScale: 1, corrX: 560,
+  homeX: 42, lowTop: 466, hiddenTop: 760,
   clouds: [
-    { cx: 450, cy: 465, w: 290, h: 135, fs: 34, seed: 11, n: 6, push: 105, bubbles: [[338, 545, 13], [315, 562, 8]] },
-    { cx: 155, cy: 330, w: 260, h: 130, fs: 35, seed: 23, n: 9, push: 70, bubbles: [[45, 400, 13], [22, 418, 8]] },
-    { cx: 440, cy: 205, w: 280, h: 128, fs: 34, seed: 37, n: 10, push: 50, bubbles: [[330, 278, 14], [303, 296, 9], [280, 308, 6]] },
-    { cx: 150, cy: 95, w: 255, h: 120, fs: 35, seed: 53, n: 9, factor: 0.5, tail: true, push: 24, bubbles: [[52, 58, 12], [28, 40, 7]] },
+    { cx: 450, cy: 520, w: 375, h: 175, fs: 44, seed: 11, n: 6, push: 170, bubbles: [[338, 610, 16], [312, 630, 10]] },
+    { cx: 155, cy: 315, w: 335, h: 170, fs: 45, seed: 23, n: 9, push: 125, bubbles: [[45, 408, 15], [22, 428, 9]] },
+    { cx: 440, cy: 130, w: 365, h: 165, fs: 44, seed: 37, n: 10, push: 90, bubbles: [[318, 218, 16], [290, 238, 10], [266, 254, 7]] },
+    { cx: 150, cy: -48, w: 330, h: 155, fs: 44, seed: 53, n: 9, factor: 0.5, tail: true, push: 50, bubbles: [[52, -95, 14], [28, -115, 8]] },
   ],
 };
 const phone: Layout = {
   id: "phone", vbW: 520, vbH: 640, pageFs: 38, stepK: 2.55, homeOff: 78,
   sheetX: -15, sheetTop: 104, sheetRight: 545, sheetBottom: 800, fold: 48, padR: 22,
-  homeX: 40, escapeX: 70, escapeScale: 0.8, corrX: 500,
+  homeX: 40, lowTop: 300, hiddenTop: 681,
   clouds: [
-    { cx: 340, cy: 430, w: 240, h: 125, fs: 31, seed: 5, n: 6, push: 95, bubbles: [[228, 498, 12], [205, 514, 7.5]] },
-    { cx: 130, cy: 300, w: 215, h: 118, fs: 32, seed: 13, n: 9, push: 62, bubbles: [[24, 366, 12], [4, 382, 7.5]] },
-    { cx: 350, cy: 170, w: 235, h: 118, fs: 31, seed: 29, n: 10, push: 48, bubbles: [[238, 238, 12], [216, 254, 7.5]] },
-    { cx: 115, cy: 88, w: 200, h: 110, fs: 32, seed: 43, n: 9, factor: 0.5, tail: true, push: 20, bubbles: [[18, 62, 11], [2, 44, 7]] },
+    { cx: 340, cy: 475, w: 312, h: 160, fs: 40, seed: 5, n: 6, push: 150, bubbles: [[218, 558, 14], [194, 576, 9]] },
+    { cx: 130, cy: 320, w: 280, h: 150, fs: 41, seed: 13, n: 9, push: 115, bubbles: [[24, 402, 14], [4, 420, 9]] },
+    { cx: 382, cy: 195, w: 270, h: 145, fs: 40, seed: 29, n: 10, push: 80, bubbles: [[238, 272, 14], [214, 290, 9]] },
+    { cx: 88, cy: 88, w: 230, h: 135, fs: 41, seed: 43, n: 9, factor: 0.5, tail: true, push: 45, bubbles: [[20, 52, 12], [2, 32, 8]] },
   ],
 };
 ---
 
 <div class="speed-slot" data-speed-slot aria-hidden="true">
-  <svg class="cloud-svg cloud-svg--wide" data-step="105.6" data-corr="560" viewBox="0 0 600 520" preserveAspectRatio="xMidYMid meet" focusable="false" set:html={svgInner(wide)}></svg>
-  <svg class="cloud-svg cloud-svg--phone" data-step="96.9" data-corr="500" viewBox="0 0 520 640" preserveAspectRatio="xMidYMid meet" focusable="false" set:html={svgInner(phone)}></svg>
+  <svg class="cloud-svg cloud-svg--wide" data-rise="91.5" data-low="366" data-top="100" data-hidden="760" viewBox="0 0 600 520" preserveAspectRatio="xMidYMid meet" focusable="false" set:html={svgInner(wide)}></svg>
+  <svg class="cloud-svg cloud-svg--phone" data-rise="49" data-low="196" data-top="104" data-hidden="681" viewBox="0 0 520 640" preserveAspectRatio="xMidYMid meet" focusable="false" set:html={svgInner(phone)}></svg>
 </div>

@@ -576,9 +576,9 @@ html.motion .speed-slot .home-line { opacity: 0; }
 .speed-slot .cloud-fill { fill: var(--color-thought); }
 .speed-slot .cloud-puff { fill: var(--color-thought); stroke: var(--color-night-ink-2); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .speed-slot .cloud-line { fill: none; stroke: var(--color-night-ink-2); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
-.speed-slot .cloud-inner { fill: none; stroke: var(--color-night-ink-2); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
-.speed-slot .fly-letter { fill: var(--color-night-ink); text-anchor: middle; }
-.speed-slot .fly-letter.landed { fill: var(--color-ink); }
+.speed-slot .fly-word { text-anchor: middle; }
+.speed-slot .fly-word--light { fill: var(--color-night-ink); }
+.speed-slot .fly-word--dark { fill: var(--color-ink); }
 .speed-slot .home-line { fill: var(--color-ink); }
 .speed-slot .caret { fill: var(--color-ink); }
 

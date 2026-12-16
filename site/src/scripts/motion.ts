@@ -303,29 +303,55 @@ if (motionOn) {
         scrollTrigger: { trigger: "[data-pad-sleep]", start: "top 92%", once: true },
       });
 
-      // 6b. Will it keep up? Four thought clouds (SpeedSlot.astro), one timeline per
+      // 6b. Will it keep up? Four thought bubbles (SpeedSlot.astro), one timeline per
       // composition, started once when the section is well in view. No page at first:
-      // the four bubbles float calmly, spread over the whole height, for about a second.
-      // Then the page comes in hot from below the section edge (one tiny overshoot),
-      // hits the lowest bubble and shoves the chain up (each 0.04 s after the one below,
-      // with a short squash). Nearly at once the words shoot onto the page in line
-      // order: a 0.1 s wind-up, a fast dart down the clear right-hand corridor (clear of
-      // every landed line), then straight left onto the line (expo.out, letters 12 ms
-      // apart, darkening only as they land on the page); the cloud pops as its text
-      // leaves and the page grows one line on the same beat. Caret last. About 3.5 s
-      // from the entry to the last line. Reduced motion or no script: the finished page.
+      // the bubbles float calmly spread over the whole height for about a second. Then
+      // the page comes in hot from below the section edge (one tiny overshoot), hits
+      // the lowest bubble and shoves the chain up (each 0.04 s after the one below,
+      // with a short squash). Nearly at once the words shoot onto the page, word by
+      // word in reading order (each just after the one before, a little quicker each
+      // time): straight flight, fast start, hard stop, growing to page size on the
+      // way, light over black and dark over the page (two copies swapped as the word
+      // crosses the page's moving top edge). Each bubble pops as its words leave and the page
+      // grows one line on the same beat. Caret last. Entry to last word about 1.8 s.
+      // Reduced motion or no script: the finished page alone.
       const slot = document.querySelector<HTMLElement>("[data-speed-slot]");
       if (slot) {
-        const START = [1.8, 2.14, 2.45, 2.74];
-        const FLIGHT = [0.34, 0.32, 0.29, 0.26];
+        const START = [1.6, 1.92, 2.22, 2.5];
+        const FLIGHT = [0.25, 0.24, 0.22, 0.2];
         const timelines: { tl: gsap.core.Timeline; svg: SVGSVGElement }[] = [];
         all<SVGSVGElement>(".cloud-svg", slot).forEach((svg) => {
           const q = <T extends Element>(sel: string) => all<T>(sel, svg);
           const sheet = svg.querySelector(".sheet");
           const caret = svg.querySelector(".caret");
-          const step = Number(svg.dataset.step ?? 105.6);
-          const corrX = Number(svg.dataset.corr ?? 560);
-          gsap.set(sheet, { y: step * 4 + 190, autoAlpha: 0 });
+          const riseStep = Number(svg.dataset.rise ?? 91.5);
+          const lowOffset = Number(svg.dataset.low ?? 366);
+          const sheetTop = Number(svg.dataset.top ?? 100);
+          const hiddenTop = Number(svg.dataset.hidden ?? 760);
+          const hiddenOffset = hiddenTop - sheetTop;
+          gsap.set(sheet, { y: hiddenOffset, autoAlpha: 0 });
+          // The page's top edge over time (entry plus the four growth rises), so each
+          // word's light/dark swap can be timed where its flight crosses the edge.
+          const sheetTopAt = (t: number): number => {
+            if (t < 1.05) return hiddenTop;
+            if (t < 1.43) {
+              const s = (t - 1.05) / 0.38;
+              const u = s - 1;
+              return sheetTop + hiddenOffset + (lowOffset - hiddenOffset) * (1 + 2.35 * u * u * u + 1.35 * u * u);
+            }
+            let y = lowOffset;
+            for (let i = 0; i < 4; i++) {
+              const rt = START[i]! + 0.02;
+              const target = lowOffset - (i + 1) * riseStep;
+              if (t < rt) return sheetTop + y;
+              if (t < rt + 0.3) {
+                const s = (t - rt) / 0.3;
+                return sheetTop + y + (target - y) * (1 - Math.pow(1 - s, 3));
+              }
+              y = target;
+            }
+            return sheetTop + y;
+          };
           gsap.set(q(".home-line"), { opacity: 0 });
           gsap.set(caret, { opacity: 0 });
           const tl = gsap.timeline({ paused: true, defaults: { ease: "power1.out" } });
@@ -340,61 +366,65 @@ if (motionOn) {
               tl.fromTo(bEl, { opacity: 0, scale: 0.3, transformOrigin: "50% 50%" }, { opacity: 1, scale: 1, duration: 0.32, ease: "power3.out" }, arrive + 0.12 + bi * 0.12);
             });
           });
-          // The page comes in hot to its low start, then the shove runs up the chain.
+          // The page comes in hot to its low start.
           tl.set(sheet, { autoAlpha: 1 }, 1.05);
-          tl.to(sheet, { y: step * 4, duration: 0.38, ease: "back.out(1.3)" }, 1.05);
+          tl.to(sheet, { y: lowOffset, duration: 0.38, ease: "back.out(1.35)" }, 1.05);
+          // The shove runs up the chain from the lowest bubble.
           clouds.forEach((cloudG, k) => {
             const push = Number(cloudG.dataset.push ?? 0);
-            const hit = 1.13 + k * 0.04;
+            const hit = 1.15 + k * 0.04;
             const targets = [cloudG, letterGroups[k]];
-            tl.to(targets, { y: -push, duration: 0.42, ease: "power3.out" }, hit);
-            tl.to(targets, { scaleY: 0.84, transformOrigin: "50% 100%", duration: 0.07, ease: "power2.out" }, hit);
+            tl.to(targets, { y: -push, duration: 0.35, ease: "power3.out" }, hit);
+            tl.to(targets, { scaleY: 0.8, transformOrigin: "50% 100%", duration: 0.07, ease: "power2.out" }, hit);
             tl.to(targets, { scaleY: 1, duration: 0.18, ease: "power2.out" }, hit + 0.07);
           });
           clouds.forEach((cloudG, i) => {
             const lettersG = letterGroups[i];
-            const flies = all<SVGTextElement>(".fly-letter", lettersG!);
+            const flies = all<SVGTextElement>(".fly-word", lettersG!);
             const lettersInner = lettersG!.querySelector(".letters");
             const groupScale = Number(lettersInner?.getAttribute("data-scale") ?? 1);
             const push = Number(cloudG.dataset.push ?? 0);
             const start = START[i]!;
             const flight = FLIGHT[i]!;
-            const stageA = flight * 0.55;
-            const offsetBefore = (4 - i) * step;
+            const offsetAfter = lowOffset - (i + 1) * riseStep;
             const cloud = cloudG.querySelector(".cloud");
             const bubbles = cloudG.querySelector(".bubbles");
-            flies.forEach((f) => {
-              // Wind-up: a small pull back and lean, then the shoot.
-              tl.to(f, { x: -7, rotation: -4, duration: 0.1, ease: "sine.out" }, start - 0.1 + Number(f.dataset.order) * 0.012);
-              // Stage A: dart down the clear right-hand corridor to the line's own row.
-              tl.to(f, {
-                x: corrX - Number(f.dataset.bx), y: Number(f.dataset.hdy) + offsetBefore + push,
-                scaleX: 1.18, duration: stageA, ease: "expo.out",
-              }, start + Number(f.dataset.order) * 0.012);
-              // Stage B: straight left onto the line, stopping hard; fill darkens only
-              // once the letter is over the page.
-              const atB = start + stageA + Number(f.dataset.order) * 0.012;
-              tl.to(f, {
-                x: Number(f.dataset.hdx), scale: groupScale, scaleX: groupScale, rotation: 0,
-                duration: flight - stageA, ease: "expo.out",
-              }, atB);
-              tl.set(f, { attr: { class: "fly-letter landed" } }, atB);
-            });
+            for (let wi = 0; wi < flies.length; wi += 2) {
+              const light = flies[wi]!;
+              const dark = flies[wi + 1]!;
+              const w0 = start + Number(light.dataset.order) * 0.035;
+              const startY = Number(light.dataset.by) - push;
+              const targetY = Number(light.dataset.by) + Number(light.dataset.hdy) + offsetAfter;
+              let swapT = w0 + flight;
+              for (let t = w0; t <= w0 + flight; t += 0.004) {
+                const s = (t - w0) / flight;
+                const wy = startY + (targetY - startY) * (1 - Math.pow(2, -10 * s));
+                if (wy >= sheetTopAt(t)) { swapT = t; break; }
+              }
+              const flightTween = {
+                x: Number(light.dataset.hdx), y: Number(light.dataset.hdy) + offsetAfter + push,
+                scale: groupScale, transformOrigin: "50% 50%",
+                duration: flight, ease: "expo.out",
+              };
+              tl.to([light, dark], flightTween, w0);
+              tl.set(light, { opacity: 0 }, swapT);
+              tl.set(dark, { opacity: 1 }, swapT);
+            }
             if (lettersInner) landed.push(lettersInner);
-            // The cloud pops away quickly once its text has left; its lobes puff off.
+            // The bubble pops as its words leave; its lobes puff off with it.
             all<SVGCircleElement>(".cloud-puff", cloudG).forEach((pEl, pi) => {
               tl.to(pEl, { x: Number(pEl.dataset.dx ?? 0), y: Number(pEl.dataset.dy ?? 0), scale: 0.6, transformOrigin: "50% 50%", opacity: 0, duration: 0.3, ease: "sine.in" }, start + pi * 0.02);
             });
-            tl.to([cloud, bubbles], { opacity: 0, scale: 0.6, transformOrigin: "50% 50%", duration: 0.22, ease: "power2.in" }, start + 0.06);
-            // The page grows one line taller on the same beat, to absolute positions.
+            tl.to([cloud, bubbles], { opacity: 0, scale: 0.6, transformOrigin: "50% 50%", duration: 0.2, ease: "power2.in" }, start + 0.02);
+            // The page grows one line taller on the same beat; the clip edge follows.
             const risen = landed.slice();
             tl.to([sheet, ...risen], {
-              y: (idx: number) => (idx === 0 ? (3 - i) * step : -(i - idx + 2) * step),
+              y: (idx: number) => (idx === 0 ? lowOffset - (i + 1) * riseStep : -(i - (idx - 1)) * riseStep),
               duration: 0.3, ease: "power3.out", overwrite: "auto",
-            }, start + 0.16);
+            }, start + 0.02);
           });
-          tl.to(caret, { opacity: 1, duration: 0.25 }, 3.3);
-          tl.to({}, { duration: 0.2 }, 3.45);
+          tl.to(caret, { opacity: 1, duration: 0.25 }, 2.95);
+          tl.to({}, { duration: 0.2 }, 3.1);
           timelines.push({ tl, svg });
         });
         ScrollTrigger.create({
