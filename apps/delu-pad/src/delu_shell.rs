@@ -3017,8 +3017,7 @@ impl Workspace {
                     != crate::delu_mobile::metrics::MarginShape::Column;
                 // No AI connected: the bar says only "Delu" and its press goes
                 // where an AI is connected, not to a sentence.
-                let opens_sentence = !bare.tip.is_empty()
-                    && self.reader.held != crate::delu_reader::state::Hold::NoProvider;
+                let opens_sentence = !bare.tip.is_empty() && !self.reader.no_ai();
                 let cluster = div()
                     .id("reader-status")
                     .debug_selector(|| "reader-status".into())
