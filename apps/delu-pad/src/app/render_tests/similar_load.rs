@@ -182,12 +182,35 @@ fn an_idle_copy_is_freed_and_read_back(cx: &mut TestAppContext) {
     settle(cx, &ws);
     assert_eq!((model.reads(), in_memory(cx)), (2, Some(true)));
     // Switched off, every holder's copy goes and nothing reads it again.
-    crate::delu_sync::prefs::set_meaning_for_test(None);
     ws.update(cx, |w, cx| w.set_similar_row(false, cx));
+    // What the press saved; the saved file is one for every test thread, the override isn't.
+    crate::delu_sync::prefs::set_meaning_for_test(Some(false));
     settle(cx, &ws);
     assert_eq!(in_memory(cx), None);
     assert!(held.embed("anything").is_empty());
     assert_eq!(model.reads(), 2);
+}
+
+/// Rest 12: with both single switches off nothing can use the model, so it goes at once.
+#[gpui::test]
+fn both_single_switches_off_free_it(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, true);
+    let model = Model::hand_in();
+    let (ws, cx) = open_with_two_notes(cx);
+    open_graph(cx, &ws);
+    let held = cx
+        .update(|_, app| similar_model::ready(app))
+        .expect("loaded");
+    ws.update(cx, |w, cx| w.set_pref(|p| p.graph.similar = false, cx));
+    settle(cx, &ws);
+    assert!(held.in_memory(), "one switch still uses it");
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.same_question = false, cx)
+    });
+    settle(cx, &ws);
+    assert!(!held.in_memory());
+    assert_eq!((in_memory(cx), phase(cx, &ws)), (None, EmbedPhase::Off));
+    assert_eq!(model.reads(), 1);
 }
 
 /// Point 10: while the files are being looked for or read, neither the Graph nor the panel

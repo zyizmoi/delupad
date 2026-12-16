@@ -868,7 +868,8 @@ impl Workspace {
     /// Makes the model match the switch: fetched on first use, loaded lazily, dropped when off.
     fn sync_embed(&mut self, cx: &mut Context<Self>) {
         self.similar_drop_closed();
-        let want = prefs::get().meaning_search;
+        let graph = crate::settings::prefs().graph;
+        let want = prefs::get().meaning_search && (graph.similar || graph.same_question);
         match (want, self.sync.embed.clone()) {
             (false, EmbedPhase::Off) => {}
             (false, _) => {
