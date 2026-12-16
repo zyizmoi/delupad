@@ -481,6 +481,22 @@ fn phone_shortcuts_title_stays_on_one_line(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// PO: the title stands on the same left edge as the rows below it.
+#[gpui::test]
+fn the_page_title_lines_up_with_its_rows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for size in [(1440., 900.), (390., 844.)] {
+        for page in [Page::General, Page::About] {
+            ws.update(cx, |w, cx| w.open_settings(page, cx));
+            draw(cx, &ws, size);
+            draw(cx, &ws, size);
+            let title = cx.debug_bounds("settings-title-text").expect("the title");
+            let group = cx.debug_bounds("settings-group").expect("a group of rows");
+            assert_eq!(title.left(), group.left(), "{page:?} at {size:?}");
+        }
+    }
+}
+
 /// QA 58 item 3, the sweep: every Settings page at 390 keeps its column inside the window, and
 /// the Document theme preview's callout wraps inside the page instead of running off the edge
 /// with its words clipped (two text runs on one flex row measured at full width).

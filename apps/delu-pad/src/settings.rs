@@ -4255,11 +4255,16 @@ impl Workspace {
                                                     d.flex_1().min_w_0()
                                                 })
                                                 .whitespace_nowrap()
-                                                .px(px(4.))
                                                 .text_size(px(28.))
                                                 .line_height(px(31.))
                                                 .font_weight(FontWeight(750.))
-                                                .child(page.title_en()),
+                                                .child(
+                                                    div()
+                                                        .debug_selector(|| {
+                                                            "settings-title-text".into()
+                                                        })
+                                                        .child(page.title_en()),
+                                                ),
                                         )
                                         .when(page == Page::Shortcuts, |d| {
                                             d.child(self.shortcut_actions(cx))
@@ -4267,7 +4272,6 @@ impl Workspace {
                                 )
                                 .child(
                                     div()
-                                        .px(px(4.))
                                         .mt(px(-16.))
                                         .text_size(px(14.5))
                                         .line_height(px(21.))
