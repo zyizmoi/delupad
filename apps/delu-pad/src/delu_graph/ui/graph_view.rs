@@ -246,6 +246,7 @@ impl Workspace {
             .child(
                 div()
                     .id("lay-links")
+                    .debug_selector(|| "lay-links".into())
                     .no_drag()
                     .h(px(22.))
                     .px(px(9.))
@@ -264,21 +265,8 @@ impl Workspace {
             )
             .child(
                 div()
-                    .id("gx-meaning")
-                    .debug_selector(|| "gx-meaning-reason".into())
-                    .h(px(22.))
-                    .px(px(9.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(4.))
-                    .text_size(px(12.))
-                    .font_weight(FontWeight(550.))
-                    .text_color(c(Token::Ink3))
-                    .child("Meaning"),
-            )
-            .child(
-                div()
                     .id("lay-table")
+                    .debug_selector(|| "lay-table".into())
                     .no_drag()
                     .h(px(22.))
                     .px(px(9.))
@@ -390,16 +378,8 @@ impl Workspace {
             2. + 6. + 10. + 20. + 6. + text_w(label, 12.5, FontWeight(600.)) + 6. + num_w(count)
         };
         let seg_w = |t: &str| 18. + text_w(t, 12., FontWeight(650.));
-        let layout_w = 2.
-            + 4.
-            + seg_w("Links")
-            + 2.
-            + seg_w("Meaning")
-            + 2.
-            + 18.
-            + 14.
-            + 5.
-            + text_w("Table", 12., FontWeight(650.));
+        let layout_w =
+            2. + 4. + seg_w("Links") + 2. + 18. + 14. + 5. + text_w("Table", 12., FontWeight(650.));
         let scope_label = self.gx.scope.scope.label();
         let scope_w = 2. + 20. + text_w(&scope_label, 12.5, FontWeight(600.)) + 6. + 16.;
         let mut parts: Vec<(f32, AnyElement)> = Vec::new();

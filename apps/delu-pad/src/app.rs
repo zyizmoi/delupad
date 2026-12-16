@@ -1858,6 +1858,7 @@ impl Workspace {
                     crate::quick_note::persist(cx);
                 }
                 this.flush_view_state(cx);
+                this.reader_keep_replies(cx);
                 #[cfg(not(target_family = "wasm"))]
                 {
                     // Drop the watcher task (V02-12): its executor clones
@@ -4745,6 +4746,8 @@ impl Workspace {
     pub(crate) fn flush_on_window_inactive(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_card_drag(cx);
         self.cancel_shortcut_recording(cx);
+        // Also on the busy branch below: a reply's draft needs no library lock.
+        self.reader_keep_replies(cx);
         if cx.try_global::<DataRemoved>().is_none() {
             if !self.store.file_task_busy() && !self.tree_writes_pending() {
                 self.flush(cx);

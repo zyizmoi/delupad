@@ -8205,6 +8205,7 @@ impl Store {
             }
             for k in self.trash_group(id) {
                 let p = self.trash_path(&k);
+                self.purge_drafts(&p);
                 let removed = if p.fs_is_dir() {
                     crate::vfs::remove_dir_all(&p)
                 } else {
@@ -8225,6 +8226,24 @@ impl Store {
         }
         let saved = self.save_trash();
         r.and(saved)
+    }
+
+    /// A note going for good takes its half-typed replies with it
+    /// (`.delu/drafts/<note id>.json`), unless another page carries its id.
+    fn purge_drafts(&self, page: &Path) {
+        let Some(did) = crate::vfs::read_to_string(page)
+            .ok()
+            .and_then(|t| delu_md::identity_note_id(&t))
+        else {
+            return;
+        };
+        let carried = self
+            .index
+            .keys()
+            .any(|k| matches!(self.cached_note_id(k), Some(Some(v)) if v == did));
+        if !carried && safe_entry_id(&did) {
+            let _ = crate::vfs::remove_file(self.top_dir.join(format!(".delu/drafts/{did}.json")));
+        }
     }
 
     /// What is in the 回收站 under `id` (a `safe_entry_id`) though no record names it:
@@ -14972,6 +14991,32 @@ mod tests {
             ("乙.xml", None)
         );
         assert_eq!(s.load(&b).unwrap().title.text, "乙");
+    }
+
+    /// A note deleted for good takes its half-typed replies; in the 回收站 they wait.
+    #[test]
+    fn purge_takes_the_notes_reply_drafts() {
+        let lib = Lib::new("purge-drafts");
+        let id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        crate::vfs::create_dir_all(lib.0.join(".delu/drafts")).unwrap();
+        crate::vfs::write(
+            lib.0.join("甲.md"),
+            format!("---\ndelu-id: {id}\n---\n\nBody words.\n"),
+        )
+        .unwrap();
+        let drafts = lib.0.join(format!(".delu/drafts/{id}.json"));
+        crate::vfs::write(&drafts, r#"{"c":"half typed"}"#).unwrap();
+        let mut s = lib.open();
+        let page = s
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "甲.md")
+            .unwrap()
+            .id;
+        s.delete(&page, None).unwrap();
+        assert!(drafts.fs_exists(), "a note in the 回收站 can come back");
+        s.purge(&page).unwrap();
+        assert!(!drafts.fs_exists(), "gone for good");
     }
 
     /// 彻底删除 takes a 回收站 file whose record has not arrived yet (FORMAT 6, the

@@ -1373,6 +1373,9 @@ fn the_search_field_keeps_the_bars_gap_before_delus_face(cx: &mut TestAppContext
         // A state word takes the count's slot, so the same gap follows it.
         ws.update(cx, |w, cx| {
             w.reader_sync_client(cx);
+            // an AI is connected: with none, the bar has no words
+            w.reader.refusal = None;
+            w.reader.held = crate::delu_reader::state::Hold::None;
             w.reader.wake_at = Some(crate::delu_reader::clock::now_ms().saturating_add(60_000));
             cx.notify();
         });

@@ -391,6 +391,7 @@ impl SidecarVault {
             ("annotations", ".jsonl"),
             ("repairs/front-quotes", ""),
             ("pending", ".txt"),
+            ("drafts", ".json"),
         ] {
             let Ok(entries) = delu_doc::vfs::read_dir(root.join(SIDECARS).join(dir)) else {
                 continue;
@@ -406,6 +407,33 @@ impl SidecarVault {
                     let _ = self.mem.put(&format!("{SIDECARS}/{dir}/{name}"), &text);
                 }
             }
+        }
+    }
+
+    /// `path` as it is now: from disk when there is one (another window may
+    /// have written since this vault was loaded), else from memory.
+    pub(crate) fn read_current(&self, path: &VaultPath) -> Option<Vec<u8>> {
+        match self.disk_path(path) {
+            Some(disk) => delu_doc::vfs::read(disk).ok(),
+            None => crate::delu_reader::bridge::drive(self.mem.read(path)).and_then(Result::ok),
+        }
+    }
+
+    /// Removes `path` from disk and memory, whether or not this vault had
+    /// loaded it.
+    pub(crate) fn drop_file(&self, path: &VaultPath) -> Result<(), PortError> {
+        self.writable(path)?;
+        if let Some(Err(e)) = crate::delu_reader::bridge::drive(self.mem.remove(path))
+            && !matches!(e, PortError::NotFound(_))
+        {
+            return Err(e);
+        }
+        self.mark_dirty(path, false);
+        match self.disk_path(path).map(delu_doc::vfs::remove_file) {
+            Some(Err(e)) if e.kind() != std::io::ErrorKind::NotFound => {
+                Err(PortError::Io(e.to_string()))
+            }
+            _ => Ok(()),
         }
     }
 
