@@ -147,6 +147,15 @@ fn card_of(
     all.into_iter().find(|c| c.other() == other)
 }
 
+/// The effect of pressing a row the card offers.
+fn effect(card: &delu_graph::Card, pick: Pick) -> PickEffect {
+    let picks = card.picks();
+    let chosen = picks
+        .choose(pick)
+        .unwrap_or_else(|| panic!("{pick:?} is not offered"));
+    pick_effect(chosen)
+}
+
 // ---- one thing per pair (§5.5, §3)
 
 #[test]
@@ -422,7 +431,7 @@ fn picking_agrees_writes_supports_in_this_note() {
     let (mut data, a, b) = pair();
     link(&mut data, &a, &b);
     let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
-    let PickEffect::Note(change) = pick_effect(&card, Pick::Agrees) else {
+    let PickEffect::Note(change) = effect(&card, Pick::Agrees) else {
         panic!("a pick that marks writes");
     };
     assert_eq!(change.note(), &a);
@@ -446,7 +455,7 @@ fn picking_the_other_one_moves_the_key_in_one_change() {
         1.0,
     );
     let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
-    let PickEffect::Note(change) = pick_effect(&card, Pick::Agrees) else {
+    let PickEffect::Note(change) = effect(&card, Pick::Agrees) else {
         panic!("a pick that marks writes");
     };
     assert_eq!(change.note(), &a);
@@ -493,7 +502,7 @@ fn just_a_similar_topic_takes_the_mark_back_and_says_what_it_was() {
         1.0,
     );
     let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
-    let PickEffect::Note(change) = pick_effect(&card, Pick::JustSimilarTopic) else {
+    let PickEffect::Note(change) = effect(&card, Pick::JustSimilarTopic) else {
         panic!("taking a mark back writes");
     };
     assert_eq!(
@@ -504,25 +513,25 @@ fn just_a_similar_topic_takes_the_mark_back_and_says_what_it_was() {
         }]
     );
     assert!(matches!(
-        pick_effect(&card, Pick::JustSimilarTopic).undo(),
+        effect(&card, Pick::JustSimilarTopic).undo(),
         Some(delu_graph::Undo::Note(_))
     ));
 }
 
 #[test]
-fn a_pick_that_writes_nothing_says_so() {
+fn a_pick_that_is_not_offered_has_no_row() {
     let (mut data, a, b) = pair();
     link(&mut data, &a, &b);
     let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
-    assert!(matches!(
-        pick_effect(&card, Pick::JustLinked),
-        PickEffect::Nothing(delu_graph::NothingWhy::NoMarkToTakeBack)
-    ));
-    assert!(matches!(
-        pick_effect(&card, Pick::JustSimilarTopic),
-        PickEffect::Nothing(delu_graph::NothingWhy::NoMarkToTakeBack)
-    ));
-    assert!(pick_effect(&card, Pick::JustLinked).undo().is_none());
+    let picks = card.picks();
+    assert!(
+        picks.choose(Pick::JustLinked).is_none(),
+        "no mark to take back"
+    );
+    assert!(picks.choose(Pick::JustSimilarTopic).is_none());
+    assert!(picks.choose(Pick::NotRelated).is_none(), "no find");
+    assert!(picks.choose(Pick::Agrees).is_some());
+    assert!(picks.choose(Pick::Disagrees).is_some());
 }
 
 #[test]
@@ -538,24 +547,37 @@ fn a_mark_in_the_other_note_refuses_every_relation_pick() {
         1.0,
     );
     let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
+    let picks = card.picks();
+    assert!(picks.open_other(), "the menu offers Open that note");
     for pick in [
         Pick::Agrees,
         Pick::Disagrees,
         Pick::JustSimilarTopic,
         Pick::JustLinked,
     ] {
-        assert_eq!(pick_effect(&card, pick), PickEffect::Elsewhere(b.clone()));
+        assert!(
+            picks.choose(pick).is_none(),
+            "{pick:?} is shown but disabled"
+        );
     }
+    assert!(picks.rows().iter().all(|r| !r.is_enabled()));
+    assert!(
+        picks
+            .rows()
+            .iter()
+            .any(|r| r.pick() == Pick::JustSimilarTopic),
+        "the neutral row is there, disabled"
+    );
 }
 
 #[test]
-fn picking_the_found_relation_writes_its_key_in_this_note() {
+fn picking_the_found_agreement_writes_its_key_in_this_note() {
     let (data, a, b) = pair();
     // Delu found that b supports a.
     let ev = proposed(&b, &a, EdgeType::Supports, 0.6, &basis(0x22, 0x11), 1);
     let decisions = Decisions::fold(&[ev]);
     let card = card_of(&a, &b, &data, &decisions).unwrap();
-    let PickEffect::Note(change) = pick_effect(&card, Pick::KeepFind) else {
+    let PickEffect::Note(change) = effect(&card, Pick::Agrees) else {
         panic!("keeping a find writes the person's key");
     };
     assert_eq!(change.note(), &a, "always the open note");
@@ -571,12 +593,12 @@ fn not_related_writes_no_note_and_can_be_undone() {
     let ev = proposed(&a, &b, EdgeType::PullsAgainst, 0.6, &basis(0x11, 0x22), 1);
     let decisions = Decisions::fold(&[ev]);
     let card = card_of(&a, &b, &data, &decisions).unwrap();
-    let effect = pick_effect(&card, Pick::NotRelated);
+    let chosen = effect(&card, Pick::NotRelated);
     assert!(matches!(
-        effect,
+        chosen,
         PickEffect::Log(delu_graph::LogPick::NotRelated)
     ));
-    assert_eq!(effect.undo(), Some(delu_graph::Undo::RestoreRelation));
+    assert_eq!(chosen.undo(), Some(delu_graph::Undo::RestoreRelation));
 }
 
 #[test]
@@ -593,7 +615,7 @@ fn picking_what_is_already_there_says_already_marked() {
     );
     let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
     assert_eq!(
-        pick_effect(&card, Pick::Agrees),
+        effect(&card, Pick::Agrees),
         PickEffect::Nothing(delu_graph::NothingWhy::AlreadyMarked(RelationKey::Supports))
     );
 }
@@ -1040,7 +1062,7 @@ fn taking_a_mark_back_changes_only_this_note() {
         1.0,
     );
     let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
-    let PickEffect::Note(change) = pick_effect(&card, Pick::JustSimilarTopic) else {
+    let PickEffect::Note(change) = effect(&card, Pick::JustSimilarTopic) else {
         panic!("this note's mark can be taken back");
     };
     assert_eq!(change.note(), &a);
@@ -1066,9 +1088,9 @@ fn not_related_on_a_mark_only_card_does_nothing() {
         1.0,
     );
     let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
-    assert_eq!(
-        pick_effect(&card, Pick::NotRelated),
-        PickEffect::Nothing(delu_graph::NothingWhy::NoFind)
+    assert!(
+        card.picks().choose(Pick::NotRelated).is_none(),
+        "a card with a mark is not a find"
     );
 }
 
@@ -1151,4 +1173,54 @@ fn a_taken_back_answer_reads_as_taken_back() {
     let saved = saved_finds(&Decisions::fold(&[p, c, r]));
     assert_eq!(saved.len(), 1);
     assert_eq!(saved[0].answer(), FindAnswer::TakenBack);
+}
+
+#[test]
+fn taking_a_mark_back_settles_the_find_too() {
+    let (mut data, a, b) = pair();
+    add_edge(
+        &mut data,
+        EdgeType::Supports,
+        &a,
+        &b,
+        Origin::Authored,
+        Status::Live,
+        1.0,
+    );
+    let ev = proposed(&a, &b, EdgeType::PullsAgainst, 0.6, &basis(0x11, 0x22), 1);
+    let decisions = Decisions::fold(&[ev]);
+    let card = card_of(&a, &b, &data, &decisions).unwrap();
+    let PickEffect::NoteAndSettle { change, log } = effect(&card, Pick::JustSimilarTopic) else {
+        panic!("a mark with a find under it settles it");
+    };
+    assert_eq!(change.note(), &a);
+    assert_eq!(log, delu_graph::LogPick::JustSimilarTopic);
+    assert!(matches!(
+        effect(&card, Pick::JustSimilarTopic).undo(),
+        Some(delu_graph::Undo::NoteAndRestore(_))
+    ));
+}
+
+#[test]
+fn a_find_of_another_kind_gets_its_own_ticked_row() {
+    let (data, a, b) = pair();
+    let ev = proposed(&a, &b, EdgeType::ExpandsOn, 0.6, &basis(0x11, 0x22), 1);
+    let card = card_of(&a, &b, &data, &Decisions::fold(&[ev])).unwrap();
+    let picks = card.picks();
+    assert!(
+        picks
+            .rows()
+            .iter()
+            .any(|r| r.pick() == Pick::KeepFind && r.is_ticked()),
+        "Expands on is its own row, ticked, at the top"
+    );
+    assert_eq!(picks.rows()[0].pick(), Pick::KeepFind);
+    let PickEffect::Note(change) = effect(&card, Pick::KeepFind) else {
+        panic!("keeping the find writes its key");
+    };
+    assert_eq!(change.note(), &a);
+    assert!(matches!(
+        change.ops(),
+        [NoteOp::Add { key: RelationKey::ExpandsOn, target }] if target == &b
+    ));
 }
