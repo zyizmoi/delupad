@@ -264,6 +264,10 @@ pub struct Edge {
     pub similarity: Option<Similarity>,
     /// For relations you wrote, the frontmatter key.
     pub key: Option<String>,
+    /// For a mark read from a note's frontmatter, the note that holds the key. An
+    /// undirected edge sorts its ends, so the holder is not always `from`.
+    #[serde(default)]
+    pub mark_note: Option<NodeId>,
     /// The reader's one-line reason or question, for display only.
     pub reason: Option<Reason>,
 }
@@ -291,6 +295,7 @@ impl Edge {
             model: None,
             similarity: None,
             key: None,
+            mark_note: None,
             reason: None,
         }
     }

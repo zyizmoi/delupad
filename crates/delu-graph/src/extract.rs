@@ -833,6 +833,8 @@ fn read_note(
             };
             let mut e = edge(ty, node, to, (from, target.as_str()), now, None);
             e.key = Some(key.to_owned());
+            // An undirected edge sorts its ends; the holder of the key is this note.
+            e.mark_note = Some(node);
             data.add_edge(e);
         }
     }

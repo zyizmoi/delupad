@@ -9,11 +9,12 @@
 //! name; the functions here never write a note or a log.
 
 use crate::{
-    Decision, Decisions, Edge, EdgeId, EdgeType, Evidence, GraphData, IdeaRef, NoteKey, Origin,
-    Reason, Status, Weight,
+    Decision, Decisions, Edge, EdgeId, EdgeType, Evidence, GraphData, GraphError, IdeaRef, NoteKey,
+    Origin, Reason, Status, Weight,
 };
-use delu_md::RelationKey;
+use delu_md::{FrontmatterEdit, RelationKey};
 use std::collections::{BTreeMap, BTreeSet};
+use thiserror::Error;
 
 /// The word above a card's title: how the two notes are related (§5.1, §5.5).
 ///
@@ -59,18 +60,6 @@ impl CardWord {
         }
     }
 
-    /// The word for a frontmatter mark.
-    #[must_use]
-    pub fn of_mark(key: RelationKey) -> Option<Self> {
-        match key {
-            RelationKey::Supports => Some(Self::Agrees),
-            RelationKey::PullsAgainst => Some(Self::Disagrees),
-            RelationKey::ExpandsOn => Some(Self::ExpandsOn),
-            RelationKey::SameQuestion => Some(Self::SameQuestion),
-            _ => None,
-        }
-    }
-
     /// How strongly the word claims the card when two sources of the same authority
     /// disagree: a tension first, then an agreement, then the other two, then the
     /// neutral words.
@@ -84,6 +73,51 @@ impl CardWord {
             Self::Linked => 1,
             Self::SimilarTopic => 0,
         }
+    }
+}
+
+/// The frontmatter key one mark was read from, exactly as it is written: one of the four
+/// keys Delu writes today, or an older one (`contradicts`, `elaborates`) that is read and
+/// never written.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct MarkKey {
+    raw: String,
+    ty: EdgeType,
+}
+
+impl MarkKey {
+    /// A key as read, with the relation it stood for.
+    #[must_use]
+    pub fn new(raw: &str, ty: EdgeType) -> Self {
+        Self {
+            raw: raw.to_owned(),
+            ty,
+        }
+    }
+
+    /// The key as written in the note.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.raw
+    }
+
+    /// The relation the key stood for.
+    #[must_use]
+    pub fn ty(&self) -> EdgeType {
+        self.ty
+    }
+
+    /// The relation as one of the four keys Delu writes, when it is one.
+    #[must_use]
+    pub fn relation(&self) -> Option<RelationKey> {
+        RelationKey::parse(&self.raw)
+    }
+
+    /// The card word this mark says.
+    #[must_use]
+    pub fn word(&self) -> Option<CardWord> {
+        CardWord::of_relation(self.ty)
     }
 }
 
@@ -121,8 +155,8 @@ pub enum CardSource {
     Marked {
         /// The note that holds the mark.
         note: NoteKey,
-        /// The frontmatter key.
-        key: RelationKey,
+        /// The frontmatter key, exactly as written.
+        key: MarkKey,
     },
 }
 
@@ -134,6 +168,8 @@ pub enum ChangeHere {
     Yes,
     /// Only the other note holds a mark, and a mark can only be changed where it is.
     OnlyInOtherNote(NoteKey),
+    /// This note cannot be written: the words stay, the menu does not (§5.1).
+    CannotChange,
 }
 
 /// One relation as the list shows it: one card per pair of notes (§5.5).
@@ -193,13 +229,13 @@ impl Card {
 
     /// The marks this note holds for the pair.
     #[must_use]
-    pub fn marks_here(&self) -> Vec<RelationKey> {
+    pub fn marks_here(&self) -> Vec<MarkKey> {
         marks_in(&self.sources, &self.open)
     }
 
     /// The marks the other note holds for the pair.
     #[must_use]
-    pub fn marks_there(&self) -> Vec<RelationKey> {
+    pub fn marks_there(&self) -> Vec<MarkKey> {
         marks_in(&self.sources, &self.other)
     }
 
@@ -210,16 +246,33 @@ impl Card {
     pub fn picks(&self) -> Picks {
         let here = self.marks_here();
         let there = self.marks_there();
+        if matches!(self.change, ChangeHere::CannotChange) {
+            return Picks {
+                rows: Vec::new(),
+                open_other: false,
+                context: PickContext {
+                    open: self.open.clone(),
+                    other: self.other.clone(),
+                    marks_here: here,
+                    has_find: false,
+                },
+            };
+        }
         let enabled = there.is_empty() || !here.is_empty();
         let open_other = matches!(self.change, ChangeHere::OnlyInOtherNote(_));
-        let shown_find = self
-            .find()
-            .and_then(|f| f.relation().frontmatter_key())
-            .and_then(RelationKey::parse);
+        let shown_find = self.find().map(Find::relation);
         let has_find = self
             .sources
             .iter()
             .any(|s| matches!(s, CardSource::Found(_)));
+        let linked = self
+            .sources
+            .iter()
+            .any(|s| matches!(s, CardSource::Link { .. }));
+        let similar = self
+            .sources
+            .iter()
+            .any(|s| matches!(s, CardSource::SimilarTopic | CardSource::SameQuestion));
         let mut rows: Vec<PickRow> = Vec::new();
         let mut push = |pick: Pick, ticked: bool| {
             if !rows.iter().any(|r: &PickRow| r.pick == pick) {
@@ -230,42 +283,49 @@ impl Card {
                 });
             }
         };
-        if let Some(f) = self.find() {
-            match f.relation() {
+        // The one find the card names gets its row, ticked, first (§5.1, L9).
+        if let Some(ty) = shown_find {
+            match ty {
                 EdgeType::Supports => push(Pick::Agrees, true),
                 EdgeType::PullsAgainst => push(Pick::Disagrees, true),
-                EdgeType::ExpandsOn | EdgeType::SameQuestion => push(Pick::KeepFind, true),
+                EdgeType::ExpandsOn => push(Pick::KeepRelation(RelationKey::ExpandsOn), true),
+                EdgeType::SameQuestion => push(Pick::KeepRelation(RelationKey::SameQuestion), true),
                 _ => {}
             }
         }
-        let ticked = |key: RelationKey| {
+        let holds = |marks: &[MarkKey], ty: EdgeType| marks.iter().any(|m| m.ty() == ty);
+        let ticked = |ty: EdgeType| {
             if !here.is_empty() {
-                here.contains(&key)
+                holds(&here, ty)
             } else if !there.is_empty() {
-                there.contains(&key)
+                holds(&there, ty)
             } else {
-                shown_find == Some(key)
+                shown_find == Some(ty)
             }
         };
-        push(Pick::Agrees, ticked(RelationKey::Supports));
-        push(Pick::Disagrees, ticked(RelationKey::PullsAgainst));
-        let linked = self
-            .sources
-            .iter()
-            .any(|s| matches!(s, CardSource::Link { .. }));
-        let similar = self
-            .sources
-            .iter()
-            .any(|s| matches!(s, CardSource::SimilarTopic | CardSource::SameQuestion));
+        push(Pick::Agrees, ticked(EdgeType::Supports));
+        push(Pick::Disagrees, ticked(EdgeType::PullsAgainst));
+        // A mark of Expands on or Same question is a row of its own (L2).
+        for (ty, key) in [
+            (EdgeType::ExpandsOn, RelationKey::ExpandsOn),
+            (EdgeType::SameQuestion, RelationKey::SameQuestion),
+        ] {
+            if holds(&here, ty) || holds(&there, ty) || shown_find == Some(ty) {
+                push(Pick::KeepRelation(key), ticked(ty));
+            }
+        }
+        // The last row names what remains after the choice (L1).
         if !here.is_empty() || !there.is_empty() || (has_find && (linked || similar)) {
-            push(
-                if linked {
-                    Pick::JustLinked
-                } else {
-                    Pick::JustSimilarTopic
-                },
-                false,
-            );
+            let remains = if !there.is_empty() {
+                Pick::RemovedFromThisNote
+            } else if linked {
+                Pick::JustLinked
+            } else if similar {
+                Pick::JustSimilarTopic
+            } else {
+                Pick::TakeBack
+            };
+            push(remains, false);
         }
         if has_find && here.is_empty() && there.is_empty() {
             push(Pick::NotRelated, false);
@@ -277,22 +337,21 @@ impl Card {
                 open: self.open.clone(),
                 other: self.other.clone(),
                 marks_here: here,
-                shown_find,
                 has_find,
             },
         }
     }
 }
 
-fn marks_in(sources: &[CardSource], note: &NoteKey) -> Vec<RelationKey> {
-    let mut keys: Vec<RelationKey> = sources
+fn marks_in(sources: &[CardSource], note: &NoteKey) -> Vec<MarkKey> {
+    let mut keys: Vec<MarkKey> = sources
         .iter()
         .filter_map(|s| match s {
-            CardSource::Marked { note: at, key } if at == note => Some(*key),
+            CardSource::Marked { note: at, key } if at == note => Some(key.clone()),
             _ => None,
         })
         .collect();
-    keys.sort_by_key(|k| RelationKey::ALL.iter().position(|x| x == k).unwrap_or(0));
+    keys.sort_by(|x, y| x.as_str().cmp(y.as_str()));
     keys.dedup();
     keys
 }
@@ -323,13 +382,13 @@ impl FindConfidence {
         }
     }
 
-    /// The weight this band starts at.
+    /// The lowest weight of this band: the one [`Self::from_weight`] reads back as it.
     #[must_use]
     pub fn weight(self) -> Weight {
         match self {
             Self::Low => Weight::ZERO,
-            Self::Medium => Weight::new(0.6),
-            Self::High => Weight::new(0.9),
+            Self::Medium => Weight::new(0.5),
+            Self::High => Weight::new(0.8),
         }
     }
 
@@ -485,20 +544,26 @@ fn basis_is_current(
     if basis.is_empty() {
         return true;
     }
-    let (body, ideas) = match basis.strip_prefix("p:") {
+    let (body, pair) = match basis.strip_prefix("p:") {
         Some(rest) => (rest, true),
         None => (basis, false),
     };
     let Some((x, y)) = two_hashes(body) else {
         return true;
     };
-    if ideas {
-        let hash = |r: Option<&IdeaRef>| {
-            let id = r?.id.clone();
-            let node = data.idea_id(&id)?;
+    if pair {
+        // `p:` is a pair basis with two meanings: idea hashes when the record carries both
+        // idea refs (a pair check), and passage hashes when it carries none (a live-passage
+        // dismissal). A passage basis lapses in the app's live filter, not here, so it is
+        // kept. Anything else is an unknown format, which the rule above keeps too.
+        let (Some(ra), Some(rb)) = (a_idea, b_idea) else {
+            return true;
+        };
+        let hash = |r: &IdeaRef| {
+            let node = data.idea_id(&r.id)?;
             data.idea(node).map(|i| i.hash)
         };
-        let (Some(hx), Some(hy)) = (hash(a_idea), hash(b_idea)) else {
+        let (Some(hx), Some(hy)) = (hash(ra), hash(rb)) else {
             return false;
         };
         return (hx, hy) == (x, y) || (hx, hy) == (y, x);
@@ -531,31 +596,37 @@ fn note_of(data: &GraphData, id: crate::NodeId) -> Option<&NoteKey> {
 }
 
 /// The note a mark is written in. An undirected edge (a pull against, a same question) does
-/// not keep the direction it was written in, so the link's own evidence says which note holds
-/// it; without one the edge's source note stands in.
-fn mark_holder(e: &Edge, na: &NoteKey, nb: &NoteKey) -> NoteKey {
+/// not keep the direction it was written in, so extraction records the holder on the edge;
+/// evidence naming one of the pair is the fallback, never the sorted `from`.
+fn mark_holder(e: &Edge, na: &NoteKey, nb: &NoteKey, data: &GraphData) -> Option<NoteKey> {
+    if let Some(id) = e.mark_note
+        && let Some(note) = note_of(data, id)
+    {
+        return Some(note.clone());
+    }
     for ev in &e.evidence {
         if ev.note == *na {
-            return na.clone();
+            return Some(na.clone());
         }
         if ev.note == *nb {
-            return nb.clone();
+            return Some(nb.clone());
         }
     }
-    na.clone()
+    None
 }
 
-fn mark_key(e: &Edge) -> Option<RelationKey> {
-    if let Some(key) = e.key.as_deref().and_then(RelationKey::parse) {
-        return Some(key);
+fn mark_key(e: &Edge) -> Option<MarkKey> {
+    if let Some(key) = e.key.as_deref() {
+        return Some(MarkKey::new(key, e.ty));
     }
-    match e.ty {
-        EdgeType::Supports => Some(RelationKey::Supports),
-        EdgeType::ExpandsOn => Some(RelationKey::ExpandsOn),
-        EdgeType::PullsAgainst => Some(RelationKey::PullsAgainst),
-        EdgeType::SameQuestion => Some(RelationKey::SameQuestion),
-        _ => None,
-    }
+    let key = match e.ty {
+        EdgeType::Supports => RelationKey::Supports,
+        EdgeType::ExpandsOn => RelationKey::ExpandsOn,
+        EdgeType::PullsAgainst => RelationKey::PullsAgainst,
+        EdgeType::SameQuestion => RelationKey::SameQuestion,
+        _ => return None,
+    };
+    Some(MarkKey::new(key.as_key(), e.ty))
 }
 
 /// Which authority a source has on the card, weakest first: a mark beats a find, a find
@@ -574,7 +645,7 @@ struct PairFacts {
     similar: bool,
     same_question: bool,
     finds: Vec<Find>,
-    marks: Vec<(NoteKey, RelationKey)>,
+    marks: Vec<(NoteKey, MarkKey)>,
     not_related: bool,
 }
 
@@ -585,8 +656,18 @@ struct PairFacts {
 /// what the device found. Within one rank a tension comes first, then an agreement,
 /// then the other relations, then the neutral words. Cards are ordered tension first,
 /// then by the other note's path, so the result is deterministic.
+///
+/// Notes in `skipped_folders` keep their links and the person's marks, but no similar
+/// topic, same question or find is shown for or from them (§4.2). When `open_writable` is
+/// false every card is [`ChangeHere::CannotChange`] with no menu.
 #[must_use]
-pub fn cards(open: &NoteKey, data: &GraphData, decisions: &Decisions) -> Vec<Card> {
+pub fn cards(
+    open: &NoteKey,
+    data: &GraphData,
+    decisions: &Decisions,
+    skipped_folders: &[String],
+    open_writable: bool,
+) -> Vec<Card> {
     if data.note_id(open).is_none() {
         return Vec::new();
     }
@@ -606,8 +687,10 @@ pub fn cards(open: &NoteKey, data: &GraphData, decisions: &Decisions) -> Vec<Car
             continue;
         };
         let p = pairs.entry(other).or_default();
+        let skipped = is_skipped(na, skipped_folders) || is_skipped(nb, skipped_folders);
         match (e.ty, e.origin) {
-            (EdgeType::LinksTo | EdgeType::Embeds, _) => {
+            (EdgeType::LinksTo | EdgeType::Embeds | EdgeType::RelatesTo, _) => {
+                // `related:` and `up:` are links the person wrote (§5.5, L8).
                 let kind = if e.ty == EdgeType::Embeds {
                     LinkKind::Embed
                 } else {
@@ -615,8 +698,8 @@ pub fn cards(open: &NoteKey, data: &GraphData, decisions: &Decisions) -> Vec<Car
                 };
                 p.links.push((na.clone(), kind));
             }
-            (EdgeType::SimilarTo, _) if e.status == Status::Live => p.similar = true,
-            (EdgeType::SameQuestion, Origin::Computed) if e.status == Status::Live => {
+            (EdgeType::SimilarTo, _) if !skipped && e.status == Status::Live => p.similar = true,
+            (EdgeType::SameQuestion, Origin::Computed) if !skipped && e.status == Status::Live => {
                 p.same_question = true;
             }
             (
@@ -626,8 +709,10 @@ pub fn cards(open: &NoteKey, data: &GraphData, decisions: &Decisions) -> Vec<Car
                 | EdgeType::SameQuestion,
                 Origin::Authored,
             ) => {
-                if let Some(key) = mark_key(e) {
-                    p.marks.push((mark_holder(e, na, nb), key));
+                if let Some(key) = mark_key(e)
+                    && let Some(note) = mark_holder(e, na, nb, data)
+                {
+                    p.marks.push((note, key));
                 }
             }
             (
@@ -638,7 +723,10 @@ pub fn cards(open: &NoteKey, data: &GraphData, decisions: &Decisions) -> Vec<Car
                 Origin::Reader,
             ) => match e.status {
                 Status::Live | Status::Proposed | Status::Confirmed => {
-                    if let Some(f) = Find::from_edge(e, data) {
+                    if !skipped
+                        && let Some(f) = Find::from_edge(e, data)
+                        && f.is_current(data)
+                    {
                         p.finds.push(f);
                     }
                 }
@@ -675,15 +763,16 @@ pub fn cards(open: &NoteKey, data: &GraphData, decisions: &Decisions) -> Vec<Car
         }
         if d.status == Status::Confirmed
             && let Some(w) = &d.written
-            && let Some(key) = RelationKey::parse(&w.key)
         {
-            p.marks.push((w.note.clone(), key));
+            p.marks.push((w.note.clone(), MarkKey::new(&w.key, d.ty)));
         }
         if let Some(f) = Find::from_decision(d)
             && !matches!(
                 d.status,
                 Status::Dismissed | Status::Removed | Status::Stale
             )
+            && !is_skipped(&d.a, skipped_folders)
+            && !is_skipped(&d.b, skipped_folders)
             && f.is_current(data)
         {
             p.finds.push(f);
@@ -691,7 +780,7 @@ pub fn cards(open: &NoteKey, data: &GraphData, decisions: &Decisions) -> Vec<Car
     }
     let mut out: Vec<Card> = pairs
         .into_iter()
-        .filter_map(|(other, p)| card(open, other, p))
+        .filter_map(|(other, p)| card(open, other, p, open_writable))
         .collect();
     out.sort_by(|x, y| {
         y.word
@@ -702,23 +791,27 @@ pub fn cards(open: &NoteKey, data: &GraphData, decisions: &Decisions) -> Vec<Car
     out
 }
 
-fn card(open: &NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
+fn card(open: &NoteKey, other: NoteKey, p: PairFacts, open_writable: bool) -> Option<Card> {
+    let not_related = p.not_related;
     let mut finds = p.finds;
     finds.sort_by(|x, y| x.edge.as_str().cmp(y.edge.as_str()));
     finds.dedup_by(|x, y| x.edge == y.edge && x.a_idea == y.a_idea && x.b_idea == y.b_idea);
     // A low answer is never a relation, so it is no source of a card (§3). It stays in the
     // log and can stay a margin note; it is simply not shown here.
     finds.retain(Find::is_relation);
-    if p.not_related {
+    if not_related {
+        // Not related takes the find and the device's card and line too: only a link or a
+        // mark the person wrote stays (§5.1, B2).
         finds.clear();
     }
-    let key_order = |k: RelationKey| RelationKey::ALL.iter().position(|x| *x == k);
+    let similar = p.similar && !not_related;
+    let same_question = p.same_question && !not_related;
     let mut marks = p.marks;
     marks.sort_by(|x, y| {
         (x.0 != *open)
             .cmp(&(y.0 != *open))
             .then_with(|| x.0.cmp(&y.0))
-            .then_with(|| key_order(x.1).cmp(&key_order(y.1)))
+            .then_with(|| x.1.as_str().cmp(y.1.as_str()))
     });
     marks.dedup();
     let mut links = p.links;
@@ -732,7 +825,7 @@ fn card(open: &NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
         }
     };
     for (_, key) in &marks {
-        if let Some(w) = CardWord::of_mark(*key) {
+        if let Some(w) = key.word() {
             consider(Authority::Mark, w);
         }
     }
@@ -746,14 +839,16 @@ fn card(open: &NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
     if !links.is_empty() {
         consider(Authority::Link, CardWord::Linked);
     }
-    if p.similar || p.same_question {
+    if similar || same_question {
         consider(Authority::Device, CardWord::SimilarTopic);
     }
     let (_, word) = best?;
 
     let marks_open = marks.iter().filter(|(n, _)| n == open).count();
     let marks_other = marks.len() - marks_open;
-    let change = if marks_other > 0 && marks_open == 0 {
+    let change = if !open_writable {
+        ChangeHere::CannotChange
+    } else if marks_other > 0 && marks_open == 0 {
         ChangeHere::OnlyInOtherNote(other.clone())
     } else {
         ChangeHere::Yes
@@ -765,10 +860,10 @@ fn card(open: &NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
         .into_iter()
         .map(|(from, kind)| CardSource::Link { from, kind })
         .collect();
-    if p.similar {
+    if similar {
         sources.push(CardSource::SimilarTopic);
     }
-    if p.same_question {
+    if same_question {
         sources.push(CardSource::SameQuestion);
     }
     sources.extend(finds.into_iter().map(CardSource::Found));
@@ -786,6 +881,13 @@ fn card(open: &NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
         question,
         find,
     })
+}
+
+/// True when `note` is in one of the folders Delu skips (§4.2). An empty name is no folder.
+fn is_skipped(note: &NoteKey, folders: &[String]) -> bool {
+    folders
+        .iter()
+        .any(|f| !f.is_empty() && note.path().is_within(f))
 }
 
 /// The find the card's menu ticks: the one that says the card's word, the surest first,
@@ -809,12 +911,16 @@ pub enum Pick {
     Agrees,
     /// Mark the notes as disagreeing: `pulls_against`.
     Disagrees,
-    /// Keep the relation Delu found as the person's own.
-    KeepFind,
-    /// Take the mark back: the card is neutral again.
+    /// Keep a relation of the card's find or of the person's own mark.
+    KeepRelation(RelationKey),
+    /// Take the mark back: a similar topic remains.
     JustSimilarTopic,
-    /// Take the mark back: the card is linked again.
+    /// Take the mark back: a link remains.
     JustLinked,
+    /// Take the mark back: only the other note's mark remains.
+    RemovedFromThisNote,
+    /// Take the mark back: nothing remains, and the card goes.
+    TakeBack,
     /// The notes are not related: the find leaves, a link stays.
     NotRelated,
 }
@@ -824,15 +930,15 @@ pub enum Pick {
 pub enum NoteOp {
     /// Add `target` under `key`.
     Add {
-        /// The frontmatter key.
+        /// The frontmatter key, one of the four Delu writes.
         key: RelationKey,
         /// The note linked under it.
         target: NoteKey,
     },
-    /// Remove `target` from `key`.
+    /// Remove `target` from `key`, the key exactly as it was read.
     Remove {
         /// The frontmatter key.
-        key: RelationKey,
+        key: MarkKey,
         /// The note linked under it.
         target: NoteKey,
     },
@@ -841,9 +947,10 @@ pub enum NoteOp {
 impl NoteOp {
     /// The key written or removed.
     #[must_use]
-    pub fn key(&self) -> RelationKey {
+    pub fn key(&self) -> MarkKey {
         match self {
-            Self::Add { key, .. } | Self::Remove { key, .. } => *key,
+            Self::Add { key, .. } => MarkKey::new(key.as_key(), ty_of(*key)),
+            Self::Remove { key, .. } => key.clone(),
         }
     }
 
@@ -859,19 +966,6 @@ impl NoteOp {
     #[must_use]
     pub fn is_write(&self) -> bool {
         matches!(self, Self::Add { .. })
-    }
-
-    fn undo(&self) -> Self {
-        match self {
-            Self::Add { key, target } => Self::Remove {
-                key: *key,
-                target: target.clone(),
-            },
-            Self::Remove { key, target } => Self::Add {
-                key: *key,
-                target: target.clone(),
-            },
-        }
     }
 }
 
@@ -899,17 +993,201 @@ impl NoteChange {
         &self.ops
     }
 
-    /// The change that puts the note back exactly: the operations undone, last first.
-    #[must_use]
-    pub fn undo(&self) -> Self {
-        Self {
-            note: self.note.clone(),
-            ops: self.ops.iter().rev().map(NoteOp::undo).collect(),
+    /// The note edit as one atomic write: every op is staged in memory, so either all of
+    /// them apply or the note is left alone. The app writes [`AppliedNoteChange::text`] once.
+    ///
+    /// # Errors
+    /// [`GraphError::Frontmatter`] when one op cannot be applied. No text is produced
+    /// then, so the note cannot be left half written.
+    pub fn apply(&self, src: &str) -> Result<AppliedNoteChange, GraphError> {
+        let mut text = src.to_owned();
+        let mut edits = Vec::with_capacity(self.ops.len());
+        for op in &self.ops {
+            let edit = match op {
+                NoteOp::Add { key, target } => {
+                    let target = link_target(target);
+                    delu_md::frontmatter_link_add(&text, key.as_key(), &target)?
+                }
+                NoteOp::Remove { key, target } => {
+                    match written_target(&text, key.as_str(), target) {
+                        Some(target) => {
+                            delu_md::frontmatter_link_remove(&text, key.as_str(), &target)?
+                        }
+                        None => None,
+                    }
+                }
+            };
+            if let Some(edit) = edit {
+                text = edit.apply(&text)?;
+                edits.push(edit);
+            }
         }
+        Ok(AppliedNoteChange {
+            note: self.note.clone(),
+            before: src.to_owned(),
+            edits,
+            text,
+        })
     }
 }
 
-/// The event a pick that writes no note leaves in `.delu/` (§5.1).
+/// The link a pick writes for `target`: its vault path without `.md`, which resolves from
+/// any note.
+fn link_target(target: &NoteKey) -> String {
+    target
+        .as_str()
+        .strip_suffix(".md")
+        .unwrap_or(target.as_str())
+        .to_owned()
+}
+
+/// The link under `key` that names `target`, as written (without alias or heading): the
+/// path first, then the bare file stem.
+fn written_target(src: &str, key: &str, target: &NoteKey) -> Option<String> {
+    let links = delu_md::frontmatter_links(src, key);
+    let path = link_target(target);
+    links
+        .iter()
+        .find(|l| **l == path)
+        .or_else(|| links.iter().find(|l| l.as_str() == target.title_hint()))
+        .or_else(|| links.iter().find(|l| l.as_str() == target.as_str()))
+        .cloned()
+}
+
+/// One pick applied to a note's text: every splice it made, kept so the undo can reverse
+/// exactly them, and the text to write.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppliedNoteChange {
+    note: NoteKey,
+    before: String,
+    edits: Vec<FrontmatterEdit>,
+    text: String,
+}
+
+impl AppliedNoteChange {
+    /// The note that was edited.
+    #[must_use]
+    pub fn note(&self) -> &NoteKey {
+        &self.note
+    }
+
+    /// The whole note after the pick. The app writes it once.
+    #[must_use]
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The note with this pick reversed on `after`, the text as it is now (the person may
+    /// have typed elsewhere since).
+    ///
+    /// Each splice is reversed with [`FrontmatterEdit::undo`], last first, on a copy: when
+    /// one cannot be reversed, nothing is returned and the note is left as it is.
+    ///
+    /// # Errors
+    /// [`UndoRefused::LinesChanged`] when the lines the pick changed are not there as it
+    /// left them.
+    pub fn undo(&self, after: &str) -> Result<String, UndoRefused> {
+        // The text each splice was made against, to find it again if the note moved on.
+        let mut stages: Vec<String> = Vec::with_capacity(self.edits.len() + 1);
+        stages.push(self.before.clone());
+        for edit in &self.edits {
+            let Some(last) = stages.last() else {
+                return Err(UndoRefused::LinesChanged);
+            };
+            let next = edit.apply(last).map_err(|_| UndoRefused::LinesChanged)?;
+            stages.push(next);
+        }
+        let mut text = after.to_owned();
+        for (i, edit) in self.edits.iter().enumerate().rev() {
+            let before = stages.get(i).ok_or(UndoRefused::LinesChanged)?;
+            text = undo_one(edit, before, &text)?;
+        }
+        Ok(text)
+    }
+}
+
+/// How much text on each side of a removed splice is used to find it again.
+const UNDO_CONTEXT: usize = 64;
+
+/// The shortest one-sided anchor trusted to place a splice.
+const UNDO_ANCHOR: usize = 8;
+
+/// Reverses one splice on `current`, a text that may have moved on since.
+fn undo_one(edit: &FrontmatterEdit, before: &str, current: &str) -> Result<String, UndoRefused> {
+    if !edit.inserted.is_empty() {
+        // FrontmatterEdit::undo reverses it in place, or finds the inserted text once.
+        return edit.undo(current).map_err(|_| UndoRefused::LinesChanged);
+    }
+    // A pure removal. FrontmatterEdit::undo would insert at the old offset even after
+    // text before it moved, so find the place first.
+    let (start, end) = (edit.range.start, edit.range.end);
+    let head = context_before(before, start, UNDO_CONTEXT);
+    let tail = context_after(before, end, UNDO_CONTEXT);
+    let where_it_was = current.get(start.saturating_sub(head.len())..start) == Some(head)
+        && current.get(start..start + tail.len()) == Some(tail);
+    if where_it_was {
+        return edit.undo(current).map_err(|_| UndoRefused::LinesChanged);
+    }
+    let needle = format!("{head}{tail}");
+    let mut at = current.match_indices(&needle);
+    if let (Some((i, _)), None) = (at.next(), at.next()) {
+        let mut out = current.to_owned();
+        out.insert_str(i + head.len(), &edit.removed);
+        return Ok(out);
+    }
+    for (anchor, shift) in [(tail, 0), (head, head.len())] {
+        if anchor.len() < UNDO_ANCHOR {
+            continue;
+        }
+        let mut at = current.match_indices(anchor);
+        if let (Some((i, _)), None) = (at.next(), at.next()) {
+            let mut out = current.to_owned();
+            out.insert_str(i + shift, &edit.removed);
+            return Ok(out);
+        }
+    }
+    // The removed key was the last one in the frontmatter: put it back there.
+    if tail.starts_with("---") || tail.starts_with("...") {
+        let layout = delu_md::locate(current);
+        if let Some(fm) = layout.front_matter.as_ref() {
+            let close = fm.range.0.end.0.saturating_sub(3);
+            let at = current
+                .get(..close)
+                .and_then(|s| s.rfind('\n'))
+                .map_or(0, |i| i + 1);
+            let mut out = current.to_owned();
+            out.insert_str(at, &edit.removed);
+            return Ok(out);
+        }
+    }
+    Err(UndoRefused::LinesChanged)
+}
+
+fn context_before(s: &str, at: usize, n: usize) -> &str {
+    let from = at.saturating_sub(n);
+    let from = (from..=at).find(|&i| s.is_char_boundary(i)).unwrap_or(at);
+    s.get(from..at).unwrap_or("")
+}
+
+fn context_after(s: &str, at: usize, n: usize) -> &str {
+    let to = at.saturating_add(n).min(s.len());
+    let to = (at..=to)
+        .rev()
+        .find(|&i| s.is_char_boundary(i))
+        .unwrap_or(at);
+    s.get(at..to).unwrap_or("")
+}
+
+/// Why an undo changed nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[non_exhaustive]
+pub enum UndoRefused {
+    /// The lines the pick changed are no longer there as it left them.
+    #[error("the note changed where the pick did; nothing was undone")]
+    LinesChanged,
+}
+
+/// The event a pick leaves in `.delu/`, and the word its message says (§5.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum LogPick {
@@ -917,6 +1195,10 @@ pub enum LogPick {
     JustSimilarTopic,
     /// The relation leaves; the card stays linked.
     JustLinked,
+    /// The relation leaves; the other note's mark keeps the card.
+    RemovedFromThisNote,
+    /// The relation leaves and so does the card.
+    TakeBack,
     /// The notes are not related: the note leaves the list and the Graph, a link stays.
     NotRelated,
 }
@@ -933,14 +1215,19 @@ pub enum NothingWhy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum PickEffect {
-    /// Edit the open note's frontmatter.
-    Note(NoteChange),
+    /// Edit the open note's frontmatter. `pick` is what the message says it is now.
+    Note {
+        /// The note edit.
+        change: NoteChange,
+        /// The row the person pressed.
+        pick: Pick,
+    },
     /// Edit the note, and settle the find it stood on with one logged event, so the pair
     /// does not come back unless a passage changes.
     NoteAndSettle {
         /// The note edit.
         change: NoteChange,
-        /// The event to log.
+        /// The event to log, and the word its message says.
         log: LogPick,
     },
     /// Write one event to `.delu/` instead of touching a note.
@@ -950,24 +1237,25 @@ pub enum PickEffect {
 }
 
 /// What the one Undo after a pick restores.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Undo {
-    /// The inverse note edit.
-    Note(NoteChange),
-    /// The inverse note edit, and the settled find comes back.
-    NoteAndRestore(NoteChange),
+    /// Reverse the applied note edit with [`AppliedNoteChange::undo`].
+    Note,
+    /// Reverse the applied note edit; the settled find comes back.
+    NoteAndRestore,
     /// The app appends the inverse event: the relation comes back.
     RestoreRelation,
 }
 
 impl PickEffect {
-    /// What the app does for the one Undo after this pick, if anything.
+    /// What the app does for the one Undo after this pick, if anything. A note edit is
+    /// reversed with [`AppliedNoteChange::undo`], never by applying the ops backwards.
     #[must_use]
     pub fn undo(&self) -> Option<Undo> {
         match self {
-            Self::Note(change) => Some(Undo::Note(change.undo())),
-            Self::NoteAndSettle { change, .. } => Some(Undo::NoteAndRestore(change.undo())),
+            Self::Note { .. } => Some(Undo::Note),
+            Self::NoteAndSettle { .. } => Some(Undo::NoteAndRestore),
             Self::Log(_) => Some(Undo::RestoreRelation),
             Self::Nothing(_) => None,
         }
@@ -1031,8 +1319,7 @@ pub struct Picks {
 struct PickContext {
     open: NoteKey,
     other: NoteKey,
-    marks_here: Vec<RelationKey>,
-    shown_find: Option<RelationKey>,
+    marks_here: Vec<MarkKey>,
     has_find: bool,
 }
 
@@ -1058,27 +1345,39 @@ impl Picks {
         }
         let c = &self.context;
         let effect = match pick {
-            Pick::Agrees => mark(&c.open, &c.other, &c.marks_here, RelationKey::Supports),
-            Pick::Disagrees => mark(&c.open, &c.other, &c.marks_here, RelationKey::PullsAgainst),
-            // The row exists only when the shown find has a key Delu can write.
-            Pick::KeepFind => mark(&c.open, &c.other, &c.marks_here, c.shown_find?),
-            Pick::JustSimilarTopic | Pick::JustLinked => {
-                let neutral = if pick == Pick::JustLinked {
-                    LogPick::JustLinked
-                } else {
-                    LogPick::JustSimilarTopic
+            Pick::Agrees => mark(
+                &c.open,
+                &c.other,
+                &c.marks_here,
+                RelationKey::Supports,
+                pick,
+            ),
+            Pick::Disagrees => mark(
+                &c.open,
+                &c.other,
+                &c.marks_here,
+                RelationKey::PullsAgainst,
+                pick,
+            ),
+            Pick::KeepRelation(key) => mark(&c.open, &c.other, &c.marks_here, key, pick),
+            Pick::JustSimilarTopic
+            | Pick::JustLinked
+            | Pick::RemovedFromThisNote
+            | Pick::TakeBack => {
+                let log = match pick {
+                    Pick::JustSimilarTopic => LogPick::JustSimilarTopic,
+                    Pick::JustLinked => LogPick::JustLinked,
+                    Pick::RemovedFromThisNote => LogPick::RemovedFromThisNote,
+                    _ => LogPick::TakeBack,
                 };
                 if c.marks_here.is_empty() {
-                    PickEffect::Log(neutral)
+                    PickEffect::Log(log)
                 } else {
                     let change = take_back(&c.open, &c.other, &c.marks_here);
                     if c.has_find {
-                        PickEffect::NoteAndSettle {
-                            change,
-                            log: neutral,
-                        }
+                        PickEffect::NoteAndSettle { change, log }
                     } else {
-                        PickEffect::Note(change)
+                        PickEffect::Note { change, pick }
                     }
                 }
             }
@@ -1095,12 +1394,11 @@ pub fn pick_effect(chosen: Chosen) -> PickEffect {
     chosen.effect
 }
 
-fn take_back(open: &NoteKey, other: &NoteKey, here: &[RelationKey]) -> NoteChange {
-    let ops = RelationKey::ALL
-        .into_iter()
-        .filter(|k| here.contains(k))
+fn take_back(open: &NoteKey, other: &NoteKey, here: &[MarkKey]) -> NoteChange {
+    let ops = here
+        .iter()
         .map(|key| NoteOp::Remove {
-            key,
+            key: key.clone(),
             target: other.clone(),
         })
         .collect();
@@ -1110,17 +1408,24 @@ fn take_back(open: &NoteKey, other: &NoteKey, here: &[RelationKey]) -> NoteChang
     }
 }
 
-fn mark(open: &NoteKey, other: &NoteKey, here: &[RelationKey], wanted: RelationKey) -> PickEffect {
+fn mark(
+    open: &NoteKey,
+    other: &NoteKey,
+    here: &[MarkKey],
+    wanted: RelationKey,
+    pick: Pick,
+) -> PickEffect {
+    let wanted_ty = ty_of(wanted);
     let mut ops: Vec<NoteOp> = Vec::new();
-    for key in RelationKey::ALL {
-        if key != wanted && here.contains(&key) {
+    for key in here {
+        if key.ty() != wanted_ty {
             ops.push(NoteOp::Remove {
-                key,
+                key: key.clone(),
                 target: other.clone(),
             });
         }
     }
-    if !here.contains(&wanted) {
+    if !here.iter().any(|key| key.ty() == wanted_ty) {
         ops.push(NoteOp::Add {
             key: wanted,
             target: other.clone(),
@@ -1128,8 +1433,19 @@ fn mark(open: &NoteKey, other: &NoteKey, here: &[RelationKey], wanted: RelationK
     }
     NoteChange::new(open.clone(), ops).map_or(
         PickEffect::Nothing(NothingWhy::AlreadyMarked(wanted)),
-        PickEffect::Note,
+        |change| PickEffect::Note { change, pick },
     )
+}
+
+/// The relation a key Delu writes stands for.
+fn ty_of(key: RelationKey) -> EdgeType {
+    match key {
+        RelationKey::PullsAgainst => EdgeType::PullsAgainst,
+        RelationKey::ExpandsOn => EdgeType::ExpandsOn,
+        RelationKey::SameQuestion => EdgeType::SameQuestion,
+        // Supports, and any key a later version adds, is an agreement.
+        _ => EdgeType::Supports,
+    }
 }
 
 /// One pair worth a relation check.
@@ -1197,7 +1513,13 @@ pub fn check_candidates(
             }
             Origin::Reader if e.status != Status::Stale => {
                 let current = basis_is_current(&e.basis, na, nb, None, None, data);
-                if current && FindConfidence::from_weight(e.weight).is_relation() {
+                // An explicit answer counts whatever its confidence; only a standing find
+                // is gated on being a relation (§3, H3).
+                let counts = match e.status {
+                    Status::Dismissed | Status::Removed => true,
+                    _ => FindConfidence::from_weight(e.weight).is_relation(),
+                };
+                if current && counts {
                     answered.insert(key);
                 }
             }
@@ -1209,27 +1531,30 @@ pub fn check_candidates(
         if d.written.is_some() && d.status == Status::Confirmed {
             marked.insert(key.clone());
         }
-        if matches!(
-            d.status,
-            Status::Dismissed | Status::Removed | Status::Proposed
-        ) && basis_is_current(
-            &d.basis,
-            &d.a,
-            &d.b,
-            d.a_idea.as_ref(),
-            d.b_idea.as_ref(),
-            data,
-        ) {
+        let counts = match d.status {
+            Status::Dismissed | Status::Removed => true,
+            Status::Proposed => d
+                .proposal
+                .as_ref()
+                .is_some_and(|p| FindConfidence::from_weight(p.confidence).is_relation()),
+            _ => false,
+        };
+        if counts
+            && basis_is_current(
+                &d.basis,
+                &d.a,
+                &d.b,
+                d.a_idea.as_ref(),
+                d.b_idea.as_ref(),
+                data,
+            )
+        {
             answered.insert(key);
         }
     }
     let mut out: Vec<Candidate> = pairs
         .into_iter()
-        .filter(|((a, b), _)| {
-            !skipped_folders
-                .iter()
-                .any(|f| a.path().is_within(f) || b.path().is_within(f))
-        })
+        .filter(|((a, b), _)| !is_skipped(a, skipped_folders) && !is_skipped(b, skipped_folders))
         .filter(|(pair, _)| !marked.contains(pair) && !answered.contains(pair))
         .map(|((a, b), score)| Candidate { a, b, score })
         .collect();
@@ -1436,7 +1761,7 @@ impl SavedFind {
 /// record lost (§7, slice 4). A confirmed one is `Kept`, a not-related one `NotRelated`, a
 /// taken-back one `TakenBack`; one whose passages changed is `Outdated`.
 #[must_use]
-pub fn saved_finds(decisions: &Decisions) -> Vec<SavedFind> {
+pub fn saved_finds(decisions: &Decisions, data: &GraphData) -> Vec<SavedFind> {
     let mut out: Vec<SavedFind> = decisions
         .records()
         .filter_map(|d| {
@@ -1446,6 +1771,7 @@ pub fn saved_finds(decisions: &Decisions) -> Vec<SavedFind> {
                 Status::Dismissed => FindAnswer::NotRelated,
                 Status::Removed => FindAnswer::TakenBack,
                 Status::Stale => FindAnswer::Outdated,
+                Status::Live | Status::Proposed if !find.is_current(data) => FindAnswer::Outdated,
                 Status::Live | Status::Proposed => FindAnswer::Open,
             };
             Some(SavedFind { find, answer })

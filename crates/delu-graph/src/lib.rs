@@ -78,10 +78,11 @@ pub use build::{BuildConfig, BuildInput, Built, build_graph, build_graph_reusing
 pub use cache::{CACHE_FORMAT, GraphCache, Manifest};
 pub use confirm::{ConfirmRequest, Confirmed, confirm_relation, link_text, take_back_relation};
 pub use connections::{
-    AiFact, Candidate, Card, CardSource, CardWord, ChangeHere, Chosen, FilesFact, Find, FindAnswer,
-    FindConfidence, LastLineFacts, LinePair, LinkKind, LogPick, NoteChange, NoteOp, NothingWhy,
-    Offer, Pick, PickEffect, PickRow, Picks, SavedFind, SimilarFact, Sitting, Undo, cards,
-    check_candidates, last_line, pick_effect, saved_finds,
+    AiFact, AppliedNoteChange, Candidate, Card, CardSource, CardWord, ChangeHere, Chosen,
+    FilesFact, Find, FindAnswer, FindConfidence, LastLineFacts, LinePair, LinkKind, LogPick,
+    MarkKey, NoteChange, NoteOp, NothingWhy, Offer, Pick, PickEffect, PickRow, Picks, SavedFind,
+    SimilarFact, Sitting, Undo, UndoRefused, cards, check_candidates, last_line, pick_effect,
+    saved_finds,
 };
 pub use delu_md::RelationKey;
 pub use engine::{
