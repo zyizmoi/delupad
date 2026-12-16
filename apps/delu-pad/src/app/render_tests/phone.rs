@@ -1709,21 +1709,25 @@ fn the_drawer_footer_name_stays_on_one_line(cx: &mut TestAppContext) {
     );
 }
 
-/// Item 41: tapping the notes pill (or the top-bar count chip) with no comments
-/// says so with a toast instead of visibly doing nothing.
+/// The pill with no comments opens the one comments sheet (it used to show a
+/// toast): every word in the bar opens it, with nothing to show or not.
 #[gpui::test]
-fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
+fn the_notes_pill_opens_the_sheet_when_there_is_nothing(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
     cx.simulate_click(pill.center(), gpui::Modifiers::none());
-    cx.run_until_parked();
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+    }
     draw(cx, &ws, (390., 844.));
     assert!(
-        cx.debug_bounds("toaster").is_some(),
-        "tapping the empty pill shows a toast"
+        cx.debug_bounds("touch-sheet").is_some(),
+        "tapping the empty pill opens the sheet"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }

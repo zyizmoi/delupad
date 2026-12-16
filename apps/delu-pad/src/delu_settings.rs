@@ -2403,7 +2403,7 @@ fn choice_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> St
 /// The alpha built-in form's model line: the model the built-in key runs when no pick
 /// was made ([`delu_ai::GO_BUILTIN_KEY_MODEL`] at `high` on both tiers), named the way
 /// the picker names it. The run must match this line (`choice_model`).
-pub(crate) const ALPHA_MODEL_LINE: &str = "Muse Ember 1.1 Free \u{b7} high";
+pub(crate) const ALPHA_MODEL_LINE: &str = "Subq Savant 1.4 Free \u{b7} high";
 
 /// The hint a saved key is shown by: its well-known prefix (or first four
 /// characters) and its last four, computed once at save time from the pasted
@@ -8168,10 +8168,10 @@ mod tests {
             );
             let path = VaultPath::new("n.md").unwrap();
             session.open_note(&ws, &path).unwrap();
-            let run = session
-                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
-                .unwrap();
-            let outcome = futures::executor::block_on(session.run(&mut ws, run, 2_000));
+            let outcome = match session.check_me(&ws, &path, &[BlockRef::Index(1)], 1_000) {
+                Ok(run) => futures::executor::block_on(session.run(&mut ws, run, 2_000)),
+                Err(e) => Err(e),
+            };
             (capture, outcome)
         };
         // Every switch off: nothing sent, and told.
@@ -8179,7 +8179,12 @@ mod tests {
         prefs.kinds = [false; 5];
         let (capture, outcome) = run_with(&prefs);
         assert!(
-            matches!(outcome, Err(delu_reader::ReaderError::NoKinds)),
+            matches!(
+                outcome,
+                Err(delu_reader::ReaderError::Engine(
+                    delu_ai::EngineError::NoKinds
+                ))
+            ),
             "told: {outcome:?}"
         );
         assert_eq!(capture.seen.lock().expect("seen").len(), 0, "no check runs");
@@ -8788,20 +8793,16 @@ mod tests {
         let refused = |model: &str| delu_ai::LlmError::ModelRefused {
             model: model.to_owned(),
         };
+        let default = delu_ai::OPENCODE_DEFAULT_MODEL;
         assert_eq!(
-            opencode_refused_free_model(
-                Provider::OpenCode,
-                "muse-ember-1.1-free",
-                &refused("muse-ember-1.1-free")
-            )
-            .as_deref(),
-            Some("muse-ember-1.1-free")
+            opencode_refused_free_model(Provider::OpenCode, default, &refused(default)).as_deref(),
+            Some(default)
         );
         assert!(
             opencode_refused_free_model(
                 Provider::OpenCode,
-                "deepseek-v4.1-flash-free",
-                &refused("deepseek-v4.1-flash-free")
+                delu_ai::OPENCODE_FREE_FLASH_MODEL,
+                &refused(delu_ai::OPENCODE_FREE_FLASH_MODEL)
             )
             .is_some()
         );
@@ -8816,26 +8817,17 @@ mod tests {
         assert!(
             opencode_refused_free_model(
                 Provider::OpenCode,
-                "muse-ember-1.1-free",
+                default,
                 &delu_ai::LlmError::Network("request timed out".into())
             )
             .is_none()
         );
         assert!(
-            opencode_refused_free_model(
-                Provider::OpenCode,
-                "muse-ember-1.1-free",
-                &delu_ai::LlmError::Auth
-            )
-            .is_none()
+            opencode_refused_free_model(Provider::OpenCode, default, &delu_ai::LlmError::Auth)
+                .is_none()
         );
         assert!(
-            opencode_refused_free_model(
-                Provider::OpenCodeGo,
-                "muse-ember-1.1-free",
-                &refused("muse-ember-1.1-free")
-            )
-            .is_none()
+            opencode_refused_free_model(Provider::OpenCodeGo, default, &refused(default)).is_none()
         );
     }
 

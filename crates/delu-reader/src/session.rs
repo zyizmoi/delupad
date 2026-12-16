@@ -2509,7 +2509,7 @@ impl PendingReply {
 mod tests {
     use super::*;
     use delu_ai::{EnvState, MockLlm, ModelRef, ProviderKind};
-    use delu_ports::{FixedClock, MemoryVault, SeqUlidGen};
+    use delu_ports::{FixedClock, MemoryVault, SeqIdGen, SeqUlidGen};
 
     type Ws = Workspace<MemoryVault, FixedClock, SeqUlidGen>;
     type Session = ReaderSession<MockLlm>;
