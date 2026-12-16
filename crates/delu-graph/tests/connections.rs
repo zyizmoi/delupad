@@ -521,6 +521,22 @@ fn picking_agrees_writes_supports_in_this_note() {
 }
 
 #[test]
+fn picking_disagrees_writes_pulls_against_in_this_note() {
+    let data = vault(&[("a.md", "# A\n\n[[b]]\n"), ("b.md", "# B\n\nB\n")]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let card = card_of(&a, &b, &data, &Decisions::default()).unwrap();
+    let PickEffect::Note { change, pick } = effect(&card, Pick::Disagrees) else {
+        panic!("a pick that marks writes");
+    };
+    assert_eq!(pick, Pick::Disagrees);
+    assert_eq!(change.note(), &a);
+    assert!(matches!(
+        change.ops(),
+        [NoteOp::Add { key: RelationKey::PullsAgainst, target }] if target == &b
+    ));
+}
+
+#[test]
 fn picking_the_other_one_moves_the_key_in_one_change() {
     let data = vault(&[
         ("a.md", "---\npulls_against: [[b]]\n---\n\nA\n"),
