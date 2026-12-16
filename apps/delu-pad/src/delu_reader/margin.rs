@@ -1012,7 +1012,7 @@ impl MarginView {
                                 .debug_selector(|| "comments-trouble".into())
                                 .role(Role::Button)
                                 .aria_label(sentence)
-                                .tip(&sentence, None)
+                                .tip(sentence, None)
                                 .absolute()
                                 .top_0()
                                 .left(px((width - HIT) / 2.))
