@@ -186,9 +186,9 @@ impl Workspace {
         self.sync_set_meaning_search(on, cx);
     }
 
-    /// Once per window, looks whether the similar-notes files are already on this device,
-    /// and loads them when they are wanted. Nothing is ever fetched here: a missing file
-    /// stays missing until a press asks for it.
+    /// Once per window, looks whether the similar-notes files are already on this device.
+    /// Nothing is loaded unless something is waiting to use them, and nothing is ever
+    /// fetched here: a missing file stays missing until a press asks for it.
     pub(crate) fn similar_check(&mut self, cx: &mut Context<Self>) {
         if self.sync.similar_files != SimilarFiles::Unchecked {
             return;
@@ -206,9 +206,10 @@ impl Workspace {
                 } else {
                     SimilarFiles::Missing
                 };
+                let needed = std::mem::take(&mut w.sync.similar_needed);
                 if kept && w.similar_facts().wanted {
                     let _ = crate::delu_sync::prefs::update(|p| p.similar_started = true);
-                    if w.sync.embed == EmbedPhase::Off {
+                    if needed && w.sync.embed == EmbedPhase::Off {
                         w.similar_load_kept(cx);
                     }
                 }
@@ -216,6 +217,66 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Whether a surface that shows similar notes has to ask for them: they are wanted and
+    /// the model is neither on its way nor in memory.
+    pub(crate) fn similar_wants_load(&self, cx: &gpui::App) -> bool {
+        let loaded = || crate::delu_sync::similar_model::ready(cx);
+        let waiting = match self.sync.embed {
+            EmbedPhase::Off => {
+                !self.sync.similar_needed && self.sync.similar_files != SimilarFiles::Missing
+            }
+            EmbedPhase::Ready => loaded().is_none_or(|m| !m.in_memory()),
+            _ => false,
+        };
+        waiting && self.similar_facts().wanted
+    }
+
+    /// Similar notes are wanted and on their way: being looked for, fetched or read. Nothing
+    /// says they are missing meanwhile.
+    pub(crate) fn similar_coming(&self) -> bool {
+        let facts = self.similar_facts();
+        facts.wanted
+            && facts.device != MeaningSearch::DesktopOnly
+            && match facts.phase {
+                EmbedPhase::Off => facts.files != SimilarFiles::Missing,
+                EmbedPhase::Failed(_) => false,
+                _ => true,
+            }
+    }
+
+    /// Something needs similar notes: Connections or the Graph is open (`opened`, a
+    /// person's doing), or a comparison is due. Loads the files kept here, once for every
+    /// window; missing files are left missing.
+    pub(crate) fn similar_need(&mut self, opened: bool, cx: &mut Context<Self>) {
+        self.sync.similar_opened |= opened;
+        self.similar_drop_closed();
+        let facts = self.similar_facts();
+        if !facts.wanted || facts.device == MeaningSearch::DesktopOnly {
+            return;
+        }
+        match (crate::delu_sync::similar_model::ready(cx), &self.sync.embed) {
+            // Freed after standing idle: read it back before it is asked for.
+            (Some(model), EmbedPhase::Ready) if !model.in_memory() => cx
+                .background_executor()
+                .spawn(async move { model.warm() })
+                .detach(),
+            (Some(model), EmbedPhase::Off) => {
+                self.similar_take(model);
+                self.graph_push_embedder(cx);
+                cx.notify();
+            }
+            (None, EmbedPhase::Off) => match self.sync.similar_files {
+                SimilarFiles::Unchecked | SimilarFiles::Checking => {
+                    self.sync.similar_needed = true;
+                    self.similar_check(cx);
+                }
+                SimilarFiles::Kept => self.similar_load_kept(cx),
+                SimilarFiles::Missing => {}
+            },
+            _ => {}
+        }
     }
 }
 

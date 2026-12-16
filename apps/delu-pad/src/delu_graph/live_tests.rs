@@ -234,6 +234,7 @@ fn graph_open<'a>(
         w.graph.update(cx, |g, cx| {
             g.set_embedder(
                 Some((embedder(), crate::delu_graph::glue::EMBED_ID.to_owned())),
+                true,
                 cx,
             );
             g.set_env(
@@ -578,7 +579,7 @@ fn first_layout_lands_with_no_embedder_at_default_prefs(cx: &mut TestAppContext)
     let (ws, cx) = open(cx, &lib);
     ws.update(cx, |w, cx| {
         // The startup wiring with meaning search off: no embedder, ever.
-        w.graph.update(cx, |g, cx| g.set_embedder(None, cx));
+        w.graph.update(cx, |g, cx| g.set_embedder(None, true, cx));
         w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
     });
     run(cx, &ws, 20_000, |_| {});

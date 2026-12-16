@@ -77,6 +77,8 @@ pub(crate) enum GraphEvent {
     Consent(EntityId),
     /// What the relation checks spent today changed: (day, micro-dollars, runs), to save with the reader's.
     Spend(u64, u64, u32),
+    /// A changed note is due a comparison and the similar-notes files are not loaded.
+    NeedSimilar,
 }
 
 /// Where the model is.
@@ -419,6 +421,7 @@ impl GraphModel {
     pub(crate) fn set_embedder(
         &mut self,
         e: Option<(Arc<dyn Embedder>, String)>,
+        force: bool,
         cx: &mut Context<Self>,
     ) {
         let same = match (&self.embedder, &e) {
@@ -433,7 +436,7 @@ impl GraphModel {
         self.embedder = e;
         if self.core.is_some() {
             self.full_next = true;
-            self.schedule_build(true, cx);
+            self.schedule_build(force, cx);
         }
     }
 
@@ -1117,6 +1120,14 @@ impl GraphModel {
             return;
         };
         if !core.ready() {
+            return;
+        }
+        // Pairs come from similar notes alone. With none loaded, ask for them and keep
+        // what changed for when they are; on battery their vectors wait for the Graph.
+        if self.embedder.is_none() && (self.prefs.similar || self.prefs.same_question) {
+            if !self.power_saving() {
+                cx.emit(GraphEvent::NeedSimilar);
+            }
             return;
         }
         let session = SessionKey::derive(&["delu-graph", core.vault_id()]);

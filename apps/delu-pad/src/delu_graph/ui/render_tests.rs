@@ -220,6 +220,9 @@ fn notice_button_lies_inside_its_strip(cx: &mut TestAppContext) {
     });
     let (ws, cx) = cx.add_window_view(Workspace::new);
     let ws = ws.clone();
+    // The strip speaks once the files are known to be missing.
+    ws.update(cx, |w, cx| w.similar_check(cx));
+    cx.run_until_parked();
     let (_, cx) = cx.add_window_view(move |_, _| Notice(ws));
     for (w, h) in [(390., 844.), (768., 1000.), (1000., 800.), (1382., 900.)] {
         cx.simulate_resize(size(px(w), px(h)));

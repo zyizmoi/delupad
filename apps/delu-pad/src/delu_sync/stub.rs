@@ -435,6 +435,7 @@ impl Workspace {
             WEB_MODEL_GEN.with(|g| g.set(g.get() + 1));
             self.sync.embed = EmbedPhase::Off;
             self.sync.web_embedder = None;
+            super::similar_model::release(cx);
             self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
             self.sync.embed_received = 0;
             self.sync.embed_total = None;
@@ -475,6 +476,26 @@ impl Workspace {
             return;
         }
         self.web_model_load(true, cx);
+    }
+
+    /// Lets go of a copy that was switched off.
+    pub(crate) fn similar_drop_closed(&mut self) {
+        let closed = self
+            .sync
+            .web_embedder
+            .as_ref()
+            .is_some_and(|e| !delu_embed::Embedder::available(e.as_ref()));
+        if closed {
+            self.sync.web_embedder = None;
+            self.sync.embed = EmbedPhase::Off;
+        }
+    }
+
+    /// Takes the copy already loaded.
+    pub(crate) fn similar_take(&mut self, model: Arc<super::similar_model::Resident>) {
+        self.sync.web_embedder = Some(model);
+        self.sync.embed = EmbedPhase::Ready;
+        self.sync.similar_files = super::SimilarFiles::Kept;
     }
 
     /// Loads files already found in this browser, without the network.
@@ -534,12 +555,9 @@ impl Workspace {
                 }
                 match loaded {
                     Ok(model) => {
-                        w.sync.web_embedder =
-                            Some(Arc::new(delu_embed::LazyEmbedder::new(move || {
-                                Ok(model.clone() as Arc<dyn delu_embed::Embedder>)
-                            })));
-                        w.sync.embed = EmbedPhase::Ready;
-                        w.sync.similar_files = super::SimilarFiles::Kept;
+                        let model = super::similar_model::Resident::new(model, None);
+                        super::similar_model::keep(cx, &model);
+                        w.similar_take(model);
                         w.graph_push_embedder(cx);
                     }
                     // A look that found the files gone says so on the page, and fetches nothing.

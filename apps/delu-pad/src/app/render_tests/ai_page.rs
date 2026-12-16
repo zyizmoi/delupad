@@ -25,10 +25,10 @@ const FIRST: &str = "Turn on Find similar notes first.";
 const WITH_FOLDERS: [&str; 3] = ["Parking", "Journal/Monday", "Work/Plan"];
 
 /// The saved sync choices and the files as one test sees them.
-struct Device;
+pub(super) struct Device;
 
 impl Device {
-    fn new(wanted: bool, started: bool, files: bool) -> Self {
+    pub(super) fn new(wanted: bool, started: bool, files: bool) -> Self {
         set_meaning_for_test(Some(wanted));
         set_started_for_test(Some(started));
         set_similar_files_for_test(files);
@@ -201,8 +201,8 @@ fn connected_everything_is_on(cx: &mut TestAppContext) {
     );
     assert_eq!(
         ws.read_with(cx, |w, _| (w.sync.similar_files, w.sync.embed.clone())),
-        (SimilarFiles::Kept, EmbedPhase::Loading),
-        "files already here are loaded, not fetched"
+        (SimilarFiles::Kept, EmbedPhase::Off),
+        "files already here are neither fetched nor read for looking"
     );
     // Each switch writes its own saved choice.
     press(&ws, cx, "reader-ask");
