@@ -634,10 +634,15 @@ fn validate_item(item: &Value, ctx: &Ctx<'_>) -> Result<ValidatedAnnotation, Dro
         .and_then(Confidence::parse)
         .unwrap_or(Confidence::Medium);
 
-    // Local models only: a body that is itself one question beside the
-    // question line shows the question line only, never two near-equal
-    // questions.
-    if ctx.plan.local_limit && !question.is_empty() && is_single_question(&body) {
+    // Local models only: a body that is itself one question saying the
+    // same as the question line (same content words, ignoring case, small
+    // words and marks) shows the question line only. In doubt, keep both.
+    if ctx.plan.local_limit
+        && !question.is_empty()
+        && is_single_question(&body)
+        && crate::text::content_word_list(&body) == crate::text::content_word_list(&question)
+        && crate::text::content_word_list(&body).len() >= 2
+    {
         body.clear();
     }
     let (title, question) = card_title_and_question(item, ctx, kind, &body, question)?;
@@ -1775,17 +1780,19 @@ mod tests {
         assert!(res.expect("parses").is_empty(), "cloud unchanged");
     }
 
-    /// Local only: a body that is itself one question beside the question
-    /// line shows the question line only; prose-plus-question bodies and
-    /// cloud runs keep both.
+    /// Local only: a body that is itself one question saying the same as
+    /// the question line (same content words) shows the question line
+    /// only; a different question, prose-plus-question bodies and cloud
+    /// runs keep both.
     #[test]
     fn a_body_question_shows_the_question_line_only_locally() {
         let mut p = plan();
         p.local_limit = true;
         p.kinds = crate::LOCAL_TIER_KINDS.to_vec();
+        // Same words, differing only in case, small words and marks.
         let mut a = ann("b1", "Everyone always", "question", "minor", "high");
-        a["body"] = json!("What specific evidence shows the benefits outweigh the risks?");
-        a["question_for_author"] = json!("What evidence shows benefits outweigh risks?");
+        a["body"] = json!("What evidence shows the benefits outweigh the risks?");
+        a["question_for_author"] = json!("what evidence shows benefits outweigh risks");
         let out = run(&p, vec![a], &Feedback::default());
         assert_eq!(out.len(), 1, "{out:?}");
         assert_eq!(
@@ -1795,13 +1802,25 @@ mod tests {
         );
         assert_eq!(
             out[0].question_for_author,
-            "What evidence shows benefits outweigh risks?"
+            "what evidence shows benefits outweigh risks"
         );
 
+        // A different question in the body is kept beside the line.
         let mut b = ann("b1", "Everyone always", "question", "minor", "high");
-        b["body"] = json!("The claim is broad. What specific evidence shows it?");
-        b["question_for_author"] = json!("What evidence shows it?");
+        b["body"] = json!("What specific evidence shows the benefits outweigh the risks?");
+        b["question_for_author"] = json!("What evidence shows benefits outweigh risks?");
         let out = run(&p, vec![b], &Feedback::default());
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert!(
+            out[0].body.contains("specific evidence"),
+            "a different question is kept: {}",
+            out[0].body
+        );
+
+        let mut c = ann("b1", "Everyone always", "question", "minor", "high");
+        c["body"] = json!("The claim is broad. What specific evidence shows it?");
+        c["question_for_author"] = json!("What evidence shows it?");
+        let out = run(&p, vec![c], &Feedback::default());
         assert_eq!(out.len(), 1, "{out:?}");
         assert!(
             out[0].body.contains("The claim is broad."),
