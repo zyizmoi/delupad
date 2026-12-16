@@ -928,7 +928,7 @@ impl Workspace {
         // Interrupted moves resolve first (their journals), then the
         // journal-less cases below.
         self.store.recover_move_journals();
-        self.reader_spawn_settle(cx);
+        self.reader_spawn_settle(cx, true);
         // A note moved between top-level folders while the app was closed left
         // its log behind in the old top: bring each orphaned log to the one
         // note here carrying its id (exactly one in all tops, or nothing).
@@ -3517,9 +3517,21 @@ impl Workspace {
     /// it re-plans and continues by itself until nothing is left, then
     /// stops — no timer at rest. The repair sweep (watcher batches,
     /// syncs, opens) is what kicks it.
-    pub(crate) fn reader_spawn_settle(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reader_spawn_settle(&mut self, cx: &mut Context<Self>, fresh: bool) {
         if self.reader.settling {
+            if fresh {
+                self.reader.settle_fresh_pending = true;
+            }
             return;
+        }
+        // A fresh kick (a sweep: watcher batch, sync, open — or a write
+        // that just landed) clears the failed set; a job that failed in
+        // the last pass is then tried once more, warned once per pass.
+        // The chain's own re-kick passes `false` and keeps exclusions, so
+        // a persistently failing id stops the chain (plan empty) instead
+        // of spinning, and the rest of the backlog still gets its turn.
+        if fresh || std::mem::take(&mut self.reader.settle_fresh_pending) {
+            self.reader.settle_failed.clear();
         }
         let priority = self
             .reader
@@ -3527,7 +3539,9 @@ impl Workspace {
             .as_ref()
             .zip(self.reader.path.as_deref())
             .and_then(|(b, p)| b.note_id_at(p));
-        let jobs = self.store.plan_settle(priority.as_deref());
+        let jobs = self
+            .store
+            .plan_settle(priority.as_deref(), &self.reader.settle_failed);
         if jobs.is_empty() {
             return;
         }
@@ -3546,6 +3560,11 @@ impl Workspace {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.reader.settling = false;
+                for (job, ok) in &results {
+                    if !ok {
+                        this.reader.settle_failed.insert(job.did.clone());
+                    }
+                }
                 this.store.apply_settled(&results);
                 // The shown note's cards may have settled into this top.
                 if let Some(path) = this.reader.path.clone()
@@ -3557,7 +3576,7 @@ impl Workspace {
                         let _ = b.sync_note(&path, &text);
                     }
                 }
-                this.reader_spawn_settle(cx);
+                this.reader_spawn_settle(cx, false);
             });
         })
         .detach();

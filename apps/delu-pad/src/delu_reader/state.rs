@@ -526,6 +526,12 @@ pub(crate) struct DeluReader {
     /// A settle pass is out on the background executor (planned here,
     /// executed there, booked here); one at a time.
     pub(crate) settling: bool,
+    /// Ids whose settle job failed since the last fresh kick: left out of
+    /// planning (warned once) until the next sweep can change something.
+    pub(crate) settle_failed: std::collections::HashSet<String>,
+    /// A fresh kick arrived while a pass was out: clear `settle_failed`
+    /// when the pass lands and re-plan.
+    pub(crate) settle_fresh_pending: bool,
     pub(crate) note_field: Entity<TextField>,
     /// Every model run that is out, by the id of the note it belongs to: a check keeps its own
     /// note's line, progress and Stop.
@@ -669,6 +675,8 @@ impl DeluReader {
             fresh: false,
             comment_failed: None,
             settling: false,
+            settle_failed: std::collections::HashSet::new(),
+            settle_fresh_pending: false,
             note_field: cx.new(|cx| {
                 let mut f = TextField::new("Your note", cx);
                 f.wrap = true;
