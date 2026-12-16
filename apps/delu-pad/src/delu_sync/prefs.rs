@@ -20,6 +20,13 @@ thread_local! {
     static TEST_STARTED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
+// What a press saved on this thread. The saved file is one for the whole test process, and
+// the switch decides which links exist, so a press must not reach the tests running beside it.
+#[cfg(test)]
+thread_local! {
+    static TEST_SAVED_MEANING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
 /// Overrides "the similar-notes files were asked for" for one test thread. None restores.
 #[cfg(test)]
 pub(crate) fn set_started_for_test(value: Option<bool>) {
@@ -189,6 +196,9 @@ pub(crate) fn get() -> SyncPrefs {
     let mut saved = get_saved();
     #[cfg(test)]
     {
+        if let Some(m) = TEST_SAVED_MEANING.with(|c| c.get()) {
+            saved.meaning_search = m;
+        }
         if let Some(m) = TEST_MEANING.with(|c| c.get()) {
             saved.meaning_search = m;
         }
@@ -217,6 +227,14 @@ fn get_saved() -> SyncPrefs {
 
 /// Saves `next`.
 pub(crate) fn put(next: &SyncPrefs) -> std::io::Result<()> {
+    #[cfg(test)]
+    let next = &{
+        TEST_SAVED_MEANING.with(|c| c.set(Some(next.meaning_search)));
+        SyncPrefs {
+            meaning_search: true,
+            ..next.clone()
+        }
+    };
     if let Ok(mut p) = PREFS.write() {
         *p = Some(next.clone());
     }

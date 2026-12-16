@@ -867,7 +867,7 @@ impl Workspace {
 
     /// Makes the model match the switch: fetched on first use, loaded lazily, dropped when off.
     fn sync_embed(&mut self, cx: &mut Context<Self>) {
-        self.similar_drop_closed();
+        self.similar_drop_closed(cx);
         let graph = crate::settings::prefs().graph;
         let want = prefs::get().meaning_search && (graph.similar || graph.same_question);
         match (want, self.sync.embed.clone()) {
@@ -956,8 +956,9 @@ impl Workspace {
         self.show_toast_kind(crate::ui::ToastKind::Error, &text, cx);
     }
 
-    /// Lets go of a copy that was switched off in another window.
-    pub(crate) fn similar_drop_closed(&mut self) {
+    /// Lets go of a copy that was switched off, here or in another window, and tells the
+    /// reader and the Graph, which hold it too.
+    pub(crate) fn similar_drop_closed(&mut self, cx: &mut Context<Self>) {
         let closed = self
             .sync
             .native
@@ -967,6 +968,9 @@ impl Workspace {
         if closed {
             self.sync.native.embedder = None;
             self.sync.embed = EmbedPhase::Off;
+            self.sync_embed_push();
+            // The Graph drops its own closed handle, never a new one another window gave it.
+            crate::delu_graph::model::switches_changed(&self.graph, cx);
         }
     }
 
@@ -1136,6 +1140,9 @@ impl Workspace {
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }
+        // Links go or come back with the press, not when the model next moves.
+        crate::delu_graph::model::switches_changed(&self.graph, cx);
+        self.similar_drop_closed(cx);
         self.sync_poke();
         cx.notify();
     }

@@ -449,6 +449,8 @@ impl Workspace {
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }
+        // Links go or come back with the press, not when the model next moves.
+        crate::delu_graph::model::switches_changed(&self.graph, cx);
         if on {
             self.web_embed_kick(cx);
         }
@@ -478,8 +480,8 @@ impl Workspace {
         self.web_model_load(true, cx);
     }
 
-    /// Lets go of a copy that was switched off.
-    pub(crate) fn similar_drop_closed(&mut self) {
+    /// Lets go of a copy that was switched off, and tells the Graph, which holds it too.
+    pub(crate) fn similar_drop_closed(&mut self, cx: &mut Context<Self>) {
         let closed = self
             .sync
             .web_embedder
@@ -488,6 +490,7 @@ impl Workspace {
         if closed {
             self.sync.web_embedder = None;
             self.sync.embed = EmbedPhase::Off;
+            crate::delu_graph::model::switches_changed(&self.graph, cx);
         }
     }
 

@@ -3678,8 +3678,7 @@ impl Workspace {
         }
         // The agree row gates the comparing of notes, which the graph holds.
         if p.graph != old.graph || p.reader.tensions_row != old.reader.tensions_row {
-            let g = p.graph.clone();
-            self.graph.update(cx, |m, cx| m.set_prefs(g, cx));
+            crate::delu_graph::model::switches_changed(&self.graph, cx);
         }
         if p.appearance != old.appearance {
             apply_appearance(&p.appearance);

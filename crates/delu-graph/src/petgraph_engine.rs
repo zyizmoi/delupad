@@ -165,6 +165,28 @@ impl PetGraphEngine {
         self.similarity.as_ref()
     }
 
+    /// Takes out the edges `keep` refuses. The decision log stays whole, so nothing is forgotten:
+    /// a graph built from it again has them back, and so does
+    /// [`apply_event`](Self::apply_event), which applies the whole log.
+    ///
+    /// ```
+    /// use delu_graph::{Decisions, GraphData, PetGraphEngine};
+    ///
+    /// let mut engine = PetGraphEngine::new(GraphData::default()).with_decisions(Decisions::default());
+    /// engine.retain_edges(|edge| edge.weight.get() > 0.5);
+    /// assert_eq!(engine.data().edge_count(), 0);
+    /// ```
+    pub fn retain_edges(&mut self, keep: impl Fn(&Edge) -> bool) {
+        if self.data.retain_edges(keep) > 0 {
+            self.reindex();
+        }
+    }
+
+    /// Drops the similarity index, and with it every answer about alike passages.
+    pub fn drop_similarity(&mut self) {
+        self.similarity = None;
+    }
+
     /// Takes one more decision into account: folds it into the log and updates the edges.
     pub fn apply_event(&mut self, event: RelationEvent) {
         self.decisions.apply_event(event);

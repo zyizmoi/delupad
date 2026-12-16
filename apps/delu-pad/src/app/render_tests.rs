@@ -67,6 +67,7 @@ mod settings;
 
 mod sidebar;
 mod similar_load;
+mod similar_off;
 
 mod surfaces;
 

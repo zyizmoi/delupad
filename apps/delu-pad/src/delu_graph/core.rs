@@ -22,6 +22,7 @@ use delu_ports::IdGen;
 use super::build::{BuildSpec, Built, UpdateJob, UpdateOutcome, UpdateSpec, basis};
 use super::library::{list_notes, read_note};
 use super::prefs::GraphPrefs;
+use super::rules::LinkRules;
 use super::vault::VfsVault;
 use crate::delu_reader::bridge::drive;
 
@@ -192,6 +193,8 @@ pub(crate) struct GraphCore {
     /// installed engine by `apply_pending`. Bounded: past the cap the oldest are
     /// dropped here (the log still holds them, so the next build refolds them).
     pending: Vec<delu_graph::RelationEvent>,
+    /// The switches the installed graph is cut to.
+    rules: LinkRules,
 }
 
 impl GraphCore {
@@ -220,6 +223,44 @@ impl GraphCore {
             churn: 0,
             places: None,
             pending: Vec::new(),
+            rules: LinkRules::default(),
+        }
+    }
+
+    /// The switches links exist under.
+    pub(crate) fn rules(&self) -> &LinkRules {
+        &self.rules
+    }
+
+    /// Takes new switches, and says whether they differ. What they no longer allow leaves the
+    /// installed graph at once; what they allow again comes with the next build.
+    pub(crate) fn set_rules(&mut self, rules: LinkRules) -> bool {
+        if self.rules == rules {
+            return false;
+        }
+        self.rules = rules;
+        self.cut();
+        true
+    }
+
+    /// The one place that decides which links exist: run after anything that puts edges into
+    /// the installed graph (a build, an update, a decision or a reply).
+    fn cut(&mut self) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        let data = engine.data();
+        let gone: HashSet<EdgeId> = data
+            .edges()
+            .iter()
+            .filter(|e| self.rules.hides(data, e))
+            .map(|e| e.id.clone())
+            .collect();
+        // Live hits and pair passages are asked of the index, not of the edges.
+        let index_goes = !self.rules.topic() && engine.similarity().is_some();
+        engine.retain_edges(|e| !gone.contains(&e.id));
+        if index_goes {
+            engine.drop_similarity();
         }
     }
 
@@ -439,8 +480,8 @@ impl GraphCore {
             root: self.root.clone(),
             paths: list_notes(&self.root),
             cfg: prefs.build_config(),
-            similar: prefs.similar,
-            same_question: prefs.same_question,
+            similar: prefs.similar && self.rules.topic(),
+            same_question: prefs.same_question && self.rules.question(),
             embedder: embedder.map(|(e, _)| e),
             decisions,
             places,
@@ -468,6 +509,7 @@ impl GraphCore {
         self.engine = Some(built.engine);
         self.churn = 0;
         self.apply_pending();
+        self.cut();
         // Notes that moved are remembered, so the next load of the log follows them.
         if self.places.as_ref() != Some(&built.places) {
             if built.places != Places::default() || self.places.is_some() {
@@ -544,8 +586,8 @@ impl GraphCore {
             root: self.root.clone(),
             paths,
             cfg: prefs.build_config(),
-            similar: prefs.similar,
-            same_question: prefs.same_question,
+            similar: prefs.similar && self.rules.topic(),
+            same_question: prefs.same_question && self.rules.question(),
             embedder,
             decisions,
             annotation_notes: annotations.1.values().cloned().collect(),
@@ -574,6 +616,7 @@ impl GraphCore {
                 self.cache_dirty |= u.vectors_changed;
                 self.churn = u.churn;
                 self.apply_pending();
+                self.cut();
                 true
             }
             UpdateOutcome::Full {
@@ -588,6 +631,7 @@ impl GraphCore {
                 self.idea_refs = idea_refs;
                 self.idea_r = idea_r;
                 self.apply_pending();
+                self.cut();
                 false
             }
         }
@@ -1011,6 +1055,7 @@ impl GraphCore {
         };
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(done.event.clone());
+            self.cut();
         } else {
             self.queue_pending(done.event.clone());
         }
@@ -1126,9 +1171,14 @@ impl GraphCore {
         text: &str,
         k: usize,
     ) -> Vec<SimilarPassage> {
-        self.engine.as_ref().map_or_else(Vec::new, |e| {
+        if self.rules.leaves_out(exclude.as_str()) {
+            return Vec::new();
+        }
+        let mut hits = self.engine.as_ref().map_or_else(Vec::new, |e| {
             e.query_similar_passages(embedder, exclude, text, k)
-        })
+        });
+        hits.retain(|h| !self.rules.leaves_out(h.key.as_str()));
+        hits
     }
 
     /// True once a build has installed a similarity index (the block table the live
@@ -1198,6 +1248,7 @@ impl GraphCore {
         .map_err(|e| ActionError(format!("Couldn't take it back: {e}")))?;
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(removed);
+            self.cut();
         } else {
             self.queue_pending(removed);
         }
@@ -1275,6 +1326,7 @@ impl GraphCore {
             .map_err(|e| ActionError(format!("Couldn't save the decision: {e}")))?;
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(ev);
+            self.cut();
         } else {
             self.queue_pending(ev);
         }
@@ -1380,6 +1432,47 @@ pub(crate) mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn delu_a_hidden_find_stays_hidden_through_a_decision_on_another() {
+        let (dir, mut core) = library();
+        std::fs::create_dir_all(dir.join("Journal")).unwrap();
+        std::fs::write(dir.join("Journal/Lots.md"), LOTS).unwrap();
+        build(&mut core, None);
+        let kept = propose(&mut core, EdgeType::Supports);
+        // A second find, about the note in the folder about to be left out.
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Journal/Lots.md").unwrap(),
+        );
+        let texts = core.texts(&[&a, &b]);
+        let raw = delu_graph::RawRelation {
+            relation: "expands_on".into(),
+            from: Some("a".into()),
+            quote_a: "Parking mandates are a hidden tax".into(),
+            quote_b: "Minimum lot sizes are the same trick".into(),
+            reason: "Does this one develop that one?".into(),
+            confidence: "high".into(),
+        };
+        let id = core.new_id();
+        let engine = core.engine().unwrap();
+        match delu_graph::check_relation(engine, &texts, &a, &b, &raw, "mock", &id, 21) {
+            delu_graph::CheckOutcome::Proposed(ev) => core.record(*ev).unwrap(),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(core.proposals(None).len(), 2);
+        let prefs = GraphPrefs {
+            ignore_folders: vec!["Journal".to_owned()],
+            ..GraphPrefs::default()
+        };
+        assert!(core.set_rules(LinkRules::of(&prefs)));
+        assert_eq!(core.proposals(None).len(), 1, "gone at once");
+        core.confirm(&kept, None, 30).unwrap();
+        assert!(core.proposals(None).is_empty(), "the log applied again");
+        assert!(core.set_rules(LinkRules::default()));
+        build(&mut core, None);
+        assert_eq!(core.proposals(None).len(), 1, "and back, from the log");
     }
 
     #[test]
