@@ -716,6 +716,41 @@ fn path() -> std::path::PathBuf {
     crate::store::Store::settings_dir().join("preferences.json")
 }
 
+/// The "off" a person chose for the two switches that came with the Delu AI page. An older
+/// build drops keys it doesn't know when it saves preferences.json, which would switch them
+/// back on, so they are kept here too, in a file it never writes.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct AiOffs {
+    questions: bool,
+    disagreements: bool,
+}
+
+fn ai_offs_path() -> std::path::PathBuf {
+    crate::store::Store::settings_dir().join("delu-ai-offs.json")
+}
+
+/// Puts the kept offs back over what preferences.json says. It only ever switches off.
+fn keep_ai_offs(p: &mut Preferences) {
+    if let Some(offs) = read_json_or_set_aside::<AiOffs>(&ai_offs_path()) {
+        p.reader.questions_enabled &= !offs.questions;
+        p.reader.tensions_row &= !offs.disagreements;
+    }
+}
+
+/// Records them, once there is anything to record.
+fn write_ai_offs(p: &Preferences) -> anyhow::Result<()> {
+    let offs = AiOffs {
+        questions: !p.reader.questions_enabled,
+        disagreements: !p.reader.tensions_row,
+    };
+    let path = ai_offs_path();
+    if offs != AiOffs::default() || delu_doc::vfs::read(&path).is_ok() {
+        delu_doc::vfs::write_private(path, serde_json::to_vec(&offs)?)?;
+    }
+    Ok(())
+}
+
 /// Reads a JSON settings file. A missing file is `None`. A file that cannot be read or parsed is
 /// logged, and one that does not parse is moved aside to `<name>.bad` (replacing an older one),
 /// so the defaults used in its place never overwrite it on the next save (A06-02).
@@ -756,6 +791,8 @@ pub(crate) fn read_json_or_set_aside<T: serde::de::DeserializeOwned>(p: &Path) -
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
     let mut p = read_json_or_set_aside::<Preferences>(&path()).unwrap_or_default();
+    // Before anything below writes the file back.
+    keep_ai_offs(&mut p);
     // A preferences file from before the tour existed (a stamped seen_version
     // but no getting_started_seen key) counts as seen, so an update never
     // re-offers the first run. A current file always carries the key (false
@@ -1383,6 +1420,7 @@ pub fn prefs() -> Preferences {
 fn write_prefs(p: &Preferences) -> anyhow::Result<()> {
     let root = crate::store::Store::settings_dir();
     delu_doc::vfs::create_private_dir_all(&root)?;
+    write_ai_offs(p)?;
     delu_doc::vfs::write_private(path(), serde_json::to_vec_pretty(p)?)?;
     Ok(())
 }
@@ -6774,6 +6812,35 @@ mod preference_tests {
             current,
             "a current file is not rewritten"
         );
+    }
+
+    /// Rest 1: a switch a person turned off stays off after an older build, which drops the new
+    /// keys, has saved in between; turned on again it stays on.
+    #[gpui::test]
+    fn a_switch_turned_off_stays_off_after_an_older_build_saves(cx: &mut gpui::TestAppContext) {
+        crate::test_state::fresh(cx);
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        let older_build_saves = || {
+            let mut saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).expect("saved")).expect("json");
+            let reader = saved["reader"].as_object_mut().expect("reader");
+            reader.remove("questions_enabled");
+            reader.remove("tensions_row");
+            std::fs::write(&file, serde_json::to_vec(&saved).expect("json")).expect("rewritten");
+        };
+        for on in [false, true] {
+            let mut p = crate::settings::prefs();
+            p.reader.questions_enabled = on;
+            p.reader.tensions_row = on;
+            crate::settings::save(&p).expect("saved");
+            older_build_saves();
+            crate::settings::load();
+            let p = crate::settings::prefs();
+            assert_eq!(
+                (p.reader.questions_enabled, p.reader.tensions_row),
+                (on, on)
+            );
+        }
     }
 
     /// A beta.2-era preferences file (seen_version stamped, no tour key yet)
