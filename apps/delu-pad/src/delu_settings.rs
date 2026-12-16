@@ -2715,6 +2715,11 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
                     |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(&text))),
                     cx,
                 );
+                // A saved key becomes active only when nothing connected
+                // is in use; otherwise the provider in use stays.
+                if nothing_connected_in_use(cx, &crate::settings::prefs().reader) {
+                    w.set_pref(|prefs| prefs.reader.pick_provider(p), cx);
+                }
                 crate::delu_consent::key_saved(w, cx, p);
                 w.reader_apply_prefs(cx);
             }
@@ -3773,10 +3778,22 @@ impl Workspace {
             let field = {
                 let prefs_now = crate::settings::prefs().reader;
                 let viewed = viewed_provider(cx, &prefs_now);
+                // The field under a Free ChatGPT sign-in is OpenAI's: it
+                // opens for OpenAI there too, never for ChatGPT itself.
+                let provider = if viewed == Provider::ChatGpt {
+                    let s = secrets(cx);
+                    if signin_account(&s).is_some() && chatgpt_plan_is_free(&s) {
+                        Provider::OpenAi
+                    } else {
+                        viewed
+                    }
+                } else {
+                    viewed
+                };
                 let ui = cx.global_mut::<ReaderUi>();
                 ui.editing = true;
                 ui.removing = false;
-                ui.key_provider = Some(viewed);
+                ui.key_provider = Some(provider);
                 ui.field.clone()
             };
             window.focus(&field.focus_handle(cx), cx);
@@ -4999,7 +5016,16 @@ impl Workspace {
                                 .flex_wrap()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(
+                                .child(if editing {
+                                    // The typed face: the shared field itself,
+                                    // so a typed key saves under OpenAI (the
+                                    // field's provider) like any other row.
+                                    let ring = field.read(cx).is_focused(window);
+                                    input_face("reader-free-key")
+                                        .when(ring, |d| d.border_color(ink(Token::Focus)))
+                                        .child(glyph("delu-key", 16., ink(Token::Ink3)))
+                                        .child(div().flex_1().min_w_0().child(field.clone()))
+                                } else {
                                     input_face("reader-free-key")
                                         .cursor_text()
                                         .child(glyph("delu-key", 16., ink(Token::Ink3)))
@@ -5021,8 +5047,8 @@ impl Workspace {
                                             };
                                             window.focus(&f.focus_handle(cx), cx);
                                             cx.notify();
-                                        })),
-                                )
+                                        }))
+                                })
                                 .child(
                                     button(
                                         "reader-free-paste",
@@ -5050,14 +5076,22 @@ impl Workspace {
                                                         cx.notify();
                                                         return;
                                                     }
-                                                    w.set_pref(
-                                                        |p| {
-                                                            p.reader.pick_provider(
-                                                                Provider::OpenAi,
-                                                            )
-                                                        },
+                                                    // A saved key becomes
+                                                    // active only when nothing
+                                                    // connected is in use.
+                                                    if nothing_connected_in_use(
                                                         cx,
-                                                    );
+                                                        &crate::settings::prefs().reader,
+                                                    ) {
+                                                        w.set_pref(
+                                                            |p| {
+                                                                p.reader.pick_provider(
+                                                                    Provider::OpenAi,
+                                                                )
+                                                            },
+                                                            cx,
+                                                        );
+                                                    }
                                                     w.set_pref(
                                                         |prefs| {
                                                             prefs
@@ -5698,8 +5732,15 @@ impl Workspace {
                     // The shown default model is saved only into an empty
                     // pick, under the same guard as the kind save (the
                     // active row, or this activation): a saved pick is
-                    // never overwritten by a probe.
-                    let model = probe_model_save(&prefs_now.model, &ids, kind.is_some() || activate);
+                    // never overwritten by a probe. Activation picks the
+                    // provider first (which clears the model on a switch),
+                    // so a saved pick is restored after it, in this save.
+                    let model =
+                        probe_model_save(&prefs_now.model, &ids, kind.is_some() || activate)
+                            .or_else(|| {
+                                (activate && !prefs_now.model.is_empty())
+                                    .then(|| prefs_now.model.clone())
+                            });
                     (kind, model, activate)
                 }
                 None => {
@@ -8091,6 +8132,27 @@ mod tests {
             None,
             "an empty answer changes nothing"
         );
+    }
+
+    /// A key saved for a row that is not in use still reads as connected
+    /// on that row: the Saved state and the model subtitle.
+    #[test]
+    fn tile_copy_saved_key_reads_saved_when_not_in_use() {
+        let prefs = ReaderPrefs::default();
+        let (sub, state) = provider_tile_copy(
+            Provider::OpenAi,
+            &prefs,
+            LocalProbe::Idle,
+            None,
+            true,
+            false,
+            false,
+            "",
+            None,
+        );
+        assert_eq!(state, "Saved");
+        let first = Provider::OpenAi.models().first().copied().unwrap_or("");
+        assert_eq!(sub, Provider::model_label(first));
     }
 
     /// A saved pick missing from the answered list refuses by name; an
