@@ -174,6 +174,23 @@ fn note_page_offscreen() {
         .expect("the edited label");
     cx.run_until_parked();
 
+    // `NPE_PAGE` (`settings`/`gs4`/`gs1`): open that page instead of the
+    // note, for surface pictures (the no-local switch-off shots).
+    if let Ok(page) = std::env::var("NPE_PAGE") {
+        handle
+            .update(&mut cx, |workspace, _, cx| match page.as_str() {
+                "settings" => workspace.open_settings(crate::settings::Page::Reader, cx),
+                "gs4" | "gs1" => {
+                    workspace.set_pref(|p| p.getting_started_seen = false, cx);
+                    let step = if page == "gs4" { 4 } else { 1 };
+                    workspace.gs_open_at(step, step == 0, cx);
+                }
+                other => panic!("unknown NPE_PAGE {other}"),
+            })
+            .expect("the page opens");
+        cx.run_until_parked();
+    }
+
     let any: AnyWindowHandle = handle.into();
     let frame = |cx: &mut HeadlessAppContext| {
         // A manual frame must dirty the editor like the app's own frame loop:

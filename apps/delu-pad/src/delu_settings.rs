@@ -8582,6 +8582,40 @@ mod tests {
         assert_eq!(state, "Not checked");
     }
 
+    /// Local AI off (0.2.0-beta.3): the local row leaves the list and a
+    /// saved local choice counts as nothing connected, kept saved. On
+    /// (from 0.3.0) both return, untouched.
+    #[test]
+    fn local_ai_off_by_default_hides_and_unconnects_a_saved_local_choice() {
+        clear_local_ai_override_for_test();
+        assert!(!LOCAL_AI_ON && !local_ai_on(), "the shipped default is off");
+        assert!(
+            !Provider::listed(true).any(|p| p.is_local()),
+            "no local row anywhere while off"
+        );
+        let mut prefs = ReaderPrefs::default();
+        prefs.provider = Provider::OnThisComputer;
+        assert_eq!(
+            effective_provider(&prefs),
+            Provider::NotConnected,
+            "a saved local choice counts as nothing connected"
+        );
+        assert_eq!(
+            prefs.provider,
+            Provider::OnThisComputer,
+            "kept saved, neither used nor deleted"
+        );
+        assert!(
+            Provider::saved_hidden_row(&prefs, &Provider::listed(true).collect::<Vec<_>>())
+                .is_none(),
+            "and no extra row for it either"
+        );
+        set_local_ai_on_for_test(true);
+        assert!(Provider::listed(false).any(|p| p == Provider::OnThisComputer));
+        assert_eq!(effective_provider(&prefs), Provider::OnThisComputer);
+        clear_local_ai_override_for_test();
+    }
+
     /// Spec §9.1: the user-facing list is the connect choices in easiest-first
     /// order (web drops ChatGPT and both OpenCode rows until their CORS checks
     /// pass); dev rows stay dev-gated.
