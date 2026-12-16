@@ -3897,6 +3897,13 @@ pub struct KeystrokeEvent {
 
     /// The context stack at the time
     pub context_stack: Vec<KeyContext>,
+
+    /// Whether the key is being held down (a repeat of a press already
+    /// down, as `KeyDownEvent::is_held` reports). delu: interceptors run
+    /// before the action pass and had no way to tell a held repeat from a
+    /// fresh press; an app that keeps a press with the place it began
+    /// needs the distinction.
+    pub is_held: bool,
 }
 
 struct NullHttpClient;

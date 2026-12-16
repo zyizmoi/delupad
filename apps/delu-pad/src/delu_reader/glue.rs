@@ -1643,8 +1643,13 @@ impl Workspace {
                 window,
                 |w, _, ev: &crate::input::TextFieldEvent, window, cx| match ev {
                     crate::input::TextFieldEvent::Submit => {
-                        w.reader_note_submit(cx);
-                        w.reader_focus_editor(window, cx);
+                        // Only a saved note hands the keys back to the note:
+                        // a failed save keeps the field open, its words in
+                        // it and the keys in it (the card says so, and
+                        // Return there tries again).
+                        if w.reader_note_submit(cx) {
+                            w.reader_focus_editor(window, cx);
+                        }
                     }
                     crate::input::TextFieldEvent::Cancel => {
                         w.reader_note_cancel(cx);
@@ -4241,13 +4246,49 @@ impl Workspace {
     }
 
     /// Enter in the note field: keep the words (an empty new note is dropped).
-    pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) {
+    /// True when they are saved (or nothing was being written): the caller
+    /// may hand the keys back to the note. False when the save failed: the
+    /// field, its words and the keys stay where they are.
+    pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) -> bool {
         if self.reader_switched(cx) {
+            return false;
+        }
+        let id = self.reader.editing.clone();
+        if !self.reader_submit_editing(cx) {
+            return false;
+        }
+        self.reader_refresh(cx);
+        self.reader_caret_after_saved_note(id.as_deref(), cx);
+        true
+    }
+
+    /// After a saved note of your own, a plain caret at the end of the
+    /// commented words, nothing selected: typing or Return right after a
+    /// comment must not replace the words it sits on.
+    fn reader_caret_after_saved_note(&mut self, id: Option<&str>, cx: &mut Context<Self>) {
+        let Some(ed) = self.editor.clone() else {
             return;
-        }
-        if self.reader_submit_editing(cx) {
-            self.reader_refresh(cx);
-        }
+        };
+        ed.update(cx, |e, cx| {
+            let at = id.and_then(|id| {
+                e.margin.by_block.iter().find_map(|(block, ms)| {
+                    ms.iter()
+                        .find(|m| m.ann == id)
+                        .map(|m| (*block, m.range.end))
+                })
+            });
+            let caret = match at {
+                Some((block, end)) => {
+                    crate::editor::core::Pos::new(crate::model::BlockId(block), end)
+                }
+                None => e.core.sel.head,
+            };
+            e.core.block_sel = None;
+            e.core.cell_sel = None;
+            e.core.clear_extras();
+            e.core.sel = crate::editor::core::Selection::caret(caret);
+            cx.notify();
+        });
     }
 
     /// Keeps the note field's words in their own note (an empty new note is

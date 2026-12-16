@@ -458,6 +458,97 @@ pub fn bind_keys(cx: &mut App) {
 struct QuitDeadline(Option<Instant>);
 
 impl gpui::Global for QuitDeadline {}
+/// A key press still down, and where it began. A press belongs to the place
+/// it began: a text field over or beside the note handles its Return, Esc,
+/// Tab and Backspace itself, and that press's text tail and held repeats
+/// must never land in the note just because handling it moved the keys
+/// there (the comment field's Return split the paragraph, 2026-12-16).
+/// The interceptor in `Workspace::new` records each such press before any
+/// action runs; repeats are stopped there and again in the workspace's
+/// capture listener (which also stops the key listeners), and the editor's
+/// text input drops the tail. The matching key-up clears the press. A
+/// press that began in the note's body is tracked only so the title's
+/// Enter, which moves into the body on purpose, does not repeat there.
+#[derive(Clone)]
+pub(crate) struct PressOrigin {
+    pub(crate) key: String,
+    /// The focused handle when the press began: the press is still theirs
+    /// while that handle keeps the keys.
+    focus: Option<FocusHandle>,
+    /// The press began inside a `TextField` (any field, over or beside the note).
+    in_field: bool,
+    /// Or with the caret in the note's title.
+    in_title: bool,
+}
+
+impl PressOrigin {
+    /// This repeat (or tail) is no longer in the place the press began.
+    fn belongs_elsewhere(&self, window: &Window, in_title_now: bool) -> bool {
+        (self.in_field || self.in_title)
+            && (self.focus.as_ref().is_some_and(|h| !h.is_focused(window))
+                || (self.in_title && !in_title_now))
+    }
+}
+
+/// Presses still down, per window (window id as u64): one per key.
+#[derive(Default)]
+pub(crate) struct PressGuard {
+    presses: HashMap<u64, Vec<PressOrigin>>,
+}
+
+impl gpui::Global for PressGuard {}
+
+fn press_window_id(window: &Window) -> u64 {
+    window.window_handle().window_id().as_u64()
+}
+
+/// Whether the caret sits in the note's title in the editor `w` shows.
+fn press_in_title(w: &Workspace, window: &Window, cx: &App) -> bool {
+    w.editor.as_ref().is_some_and(|ed| {
+        let e = ed.read(cx);
+        e.focus.is_focused(window) && e.core.sel.head.block == delu_doc::editor::core::TITLE
+    })
+}
+
+/// Whether `key`'s press began in a field (or the title) and has since
+/// moved on: its repeats and its text tail are that press's, not the note's.
+pub(crate) fn press_swallowed_here(
+    cx: &App,
+    window: &Window,
+    key: &str,
+    in_title_now: bool,
+) -> bool {
+    cx.try_global::<PressGuard>()
+        .and_then(|g| g.presses.get(&press_window_id(window)))
+        .and_then(|ps| ps.iter().find(|p| p.key == key))
+        .is_some_and(|p| p.belongs_elsewhere(window, in_title_now))
+}
+
+fn press_begin(cx: &mut App, window: &Window, origin: PressOrigin) {
+    if cx.try_global::<PressGuard>().is_none() {
+        cx.set_global(PressGuard::default());
+    }
+    let ps = cx
+        .global_mut::<PressGuard>()
+        .presses
+        .entry(press_window_id(window))
+        .or_default();
+    ps.retain(|p| p.key != origin.key);
+    ps.push(origin);
+}
+
+fn press_release(cx: &mut App, window: &Window, key: &str) {
+    if cx.try_global::<PressGuard>().is_none() {
+        return;
+    }
+    if let Some(ps) = cx
+        .global_mut::<PressGuard>()
+        .presses
+        .get_mut(&press_window_id(window))
+    {
+        ps.retain(|p| p.key != key);
+    }
+}
 
 /// How long quitting waits for a file task that is already running (an
 /// import finishing its last files): long enough for honest work, short
@@ -1203,13 +1294,57 @@ impl Workspace {
         // One Esc press identity for the whole dispatch: interceptors run
         // once per keystroke before both the action and key-listener passes.
         let esc_weak = cx.entity().downgrade();
-        let esc_intercept = cx.intercept_keystrokes(move |event, _window, cx| {
-            if event.keystroke.key == "escape"
+        let esc_intercept = cx.intercept_keystrokes(move |event, window, cx| {
+            let ks = &event.keystroke;
+            if ks.key == "escape"
                 && let Some(w) = esc_weak.upgrade()
             {
                 w.update(cx, |w, _cx| {
                     w.esc_press = w.esc_press.wrapping_add(1);
                 });
+            }
+            // Press ownership (PressGuard above): a press that began in a
+            // text field (or the title) keeps its repeats and its text tail
+            // even after handling it moved the keys into the note. Interceptors
+            // run before the action pass, so a moved-on repeat never becomes
+            // the note's Enter/Backspace/Tab/Esc at all.
+            if !matches!(
+                ks.key.as_str(),
+                "enter" | "escape" | "tab" | "backspace" | "delete"
+            ) {
+                return;
+            }
+            let Some(w) = esc_weak.upgrade() else {
+                return;
+            };
+            let in_field = event.context_stack.iter().any(|c| c.contains("TextField"));
+            let in_title_now = press_in_title(w.read(cx), window, cx);
+            if event.is_held {
+                // A held repeat is the same press still down: it never
+                // re-begins one, and if that press began in a field (or the
+                // title) and has since moved on, it is not the note's press.
+                if press_swallowed_here(cx, window, &ks.key, in_title_now) {
+                    cx.stop_propagation();
+                }
+                return;
+            }
+            // A fresh press replaces any stale record of its key (a key-up
+            // may never have been delivered to this window).
+            let cmd_enter_in_field = ks.key == "enter" && ks.modifiers.platform && in_field;
+            press_begin(
+                cx,
+                window,
+                PressOrigin {
+                    key: ks.key.clone(),
+                    focus: window.focused(cx),
+                    in_field,
+                    in_title: in_title_now,
+                },
+            );
+            if cmd_enter_in_field {
+                // ⌘Return in a field is the field's press (no field binds
+                // it, so nothing happens), never the note's ⌘Return behind it.
+                cx.stop_propagation();
             }
         });
         let frame = if !quick {
@@ -6307,6 +6442,11 @@ impl Workspace {
                     }
                 }),
             )
+            // A released key ends its press's ownership (PressGuard): the
+            // next press of the same key is a new press wherever it lands.
+            .on_key_up(cx.listener(|_, ev: &KeyUpEvent, window, cx| {
+                press_release(cx, window, &ev.keystroke.key);
+            }))
             // ↩ is the editor's action too: the voice card takes it first while it is open
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Enter, window, cx| {
@@ -6317,6 +6457,16 @@ impl Workspace {
             )
             .capture_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 let k = &ev.keystroke;
+                // A held repeat of a press that began in a field (or the
+                // title) and moved on (PressGuard): it stops here too,
+                // before the key listeners below the capture phase can
+                // spend it. A fresh press (is_held false) is its own press.
+                if ev.is_held
+                    && press_swallowed_here(cx, window, &k.key, press_in_title(w, window, cx))
+                {
+                    cx.stop_propagation();
+                    return;
+                }
                 if k.key == "escape" && w.esc_spent_here() {
                     // The action handler already spent this press.
                     cx.stop_propagation();

@@ -134,6 +134,8 @@ impl Render for MarginView {
             r.editing.clone(),
             r.note_field.clone(),
         );
+        // The note whose save failed: its card carries the retry line.
+        let failed_note = r.comment_failed.as_ref().map(|(id, _, _)| id.clone());
         let composed = r.beside.get();
         let hls = r.highlights.clone();
         // leaving focus mode: the notes fade back over `--dur-medium` (design/motion.md, "Focus mode")
@@ -445,6 +447,7 @@ impl Render for MarginView {
                         c,
                         open,
                         editing.as_deref() == Some(c.id.as_str()),
+                        failed_note.as_deref() == Some(c.id.as_str()),
                         hls.iter().any(|h| h.quote == c.quote),
                         note_field.clone(),
                         now,
@@ -1446,6 +1449,7 @@ fn own_card(
     c: &Card,
     open: bool,
     editing: bool,
+    failed: bool,
     on_highlight: bool,
     field: Entity<crate::input::TextField>,
     now: i64,
@@ -1515,6 +1519,12 @@ fn own_card(
                     .text_size(px(11.))
                     .line_height(px(16.))
                     .text_color(ink(Token::Ink3))
+                    .when(failed, |d| {
+                        d.child(format!(
+                            "Not saved. Press {} to try again. ",
+                            crate::shortcuts::keys("\u{21b5}")
+                        ))
+                    })
                     .child(format!(
                         "{} saves \u{b7} Esc cancels",
                         crate::shortcuts::keys("\u{21b5}")

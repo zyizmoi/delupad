@@ -2570,6 +2570,125 @@ fn select_across(
     });
 }
 
+/// One physical key press through the window, as a platform delivers it:
+/// key down carrying its text, a frame (platforms draw after input), the
+/// text tail to the input handler that frame registered (the editor, a
+/// field beside it, or a popup field inside it, whichever holds the keys
+/// then), a held repeat, and key up.
+fn full_key_press(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    size: (f32, f32),
+    keystroke: gpui::Keystroke,
+) {
+    use gpui::EntityInputHandler as _;
+    let down = |held: bool| {
+        gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: held,
+            prefer_character_input: false,
+        })
+    };
+    cx.update(|window, cx| {
+        window.dispatch_event(down(false), cx);
+    });
+    cx.run_until_parked();
+    draw(cx, ws, size);
+    if let Some(text) = keystroke.key_char.clone().filter(|t| !t.is_empty()) {
+        ws.update_in(cx, |w, window, cx| {
+            let editor_focused = w
+                .editor
+                .as_ref()
+                .is_some_and(|ed| ed.read(cx).focus.is_focused(window));
+            let field = if editor_focused {
+                None
+            } else if w.reader.note_field.read(cx).is_focused(window) {
+                Some(w.reader.note_field.clone())
+            } else if w.reader.reply_field.read(cx).is_focused(window) {
+                Some(w.reader.reply_field.clone())
+            } else if w.search.read(cx).is_focused(window) {
+                Some(w.search.clone())
+            } else if w
+                .rename
+                .as_ref()
+                .is_some_and(|r| r.field.read(cx).is_focused(window))
+            {
+                w.rename.as_ref().map(|r| r.field.clone())
+            } else {
+                w.editor.as_ref().and_then(|ed| {
+                    let e = ed.read(cx);
+                    [
+                        &e.link_field,
+                        &e.link_text_field,
+                        &e.find_field,
+                        &e.replace_field,
+                    ]
+                    .into_iter()
+                    .find(|f| f.read(cx).is_focused(window))
+                    .cloned()
+                })
+            };
+            if let Some(ed) = &w.editor
+                && editor_focused
+            {
+                let ed = ed.clone();
+                ed.update(cx, |e, cx| e.replace_text_in_range(None, &text, window, cx));
+            } else if let Some(f) = field {
+                f.update(cx, |f, cx| f.replace_text_in_range(None, &text, window, cx));
+            }
+        });
+        cx.run_until_parked();
+        draw(cx, ws, size);
+    }
+    cx.update(|window, cx| {
+        window.dispatch_event(down(true), cx);
+    });
+    cx.run_until_parked();
+    draw(cx, ws, size);
+    cx.update(|window, cx| {
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                keystroke: keystroke.clone(),
+            }),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    draw(cx, ws, size);
+}
+
+/// A full Return press (see `full_key_press`).
+fn full_return_press(ws: &Entity<Workspace>, cx: &mut VisualTestContext, size: (f32, f32)) {
+    full_key_press(
+        ws,
+        cx,
+        size,
+        gpui::Keystroke {
+            modifiers: gpui::Modifiers::default(),
+            key: "enter".into(),
+            key_char: Some("\n".into()),
+        },
+    );
+}
+
+/// The open note's text, edit generation and file bytes: the witnesses that
+/// a key press left the note byte for byte alone (the generation only moves
+/// on a change, so an unchanged one also means no new undo step).
+fn note_snapshot(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String, u64, Vec<u8>) {
+    ws.read_with(cx, |w, cx| {
+        let ed = w.editor.as_ref().expect("the note is open").read(cx);
+        let path = w
+            .store
+            .file_path(w.current.as_ref().expect("a note is open"))
+            .expect("the note file");
+        (
+            ed.core.doc.plain_text(),
+            ed.core.generation,
+            std::fs::read(path).expect("the note file reads"),
+        )
+    })
+}
+
 fn body_text(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
