@@ -9846,6 +9846,9 @@ fn open_state_sheet(
     with_comment: bool,
     size: (f32, f32),
 ) {
+    // The sheet's arrival and exit run on the wall clock, which the frames below do not move: run
+    // alone, the last state's sheet was still leaving and was measured instead. Settle all motion.
+    crate::design::motion::freeze(Some(std::time::Duration::from_secs(60)));
     ws.update_in(cx, |w, window, cx| w.reader_select(None, window, cx));
     ws.update(cx, |w, cx| {
         w.reader.set_core_kind_for_test(kind);
