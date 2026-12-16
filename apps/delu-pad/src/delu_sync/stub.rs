@@ -6,10 +6,7 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 
 use super::{EmbedPhase, embed};
 use crate::app::Workspace;
