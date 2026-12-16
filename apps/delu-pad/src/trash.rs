@@ -1096,12 +1096,13 @@ impl Workspace {
                     let msg = errors
                         .iter()
                         .map(|e| {
-                            // the details stay in the log; the toast is plain
-                            log::warn!("trash purge: {e}");
+                            // the details stay in the log, cut to a file name at most;
+                            // the toast is plain and never claims nothing changed
+                            log::warn!("trash purge: {}", crate::settings::file_name_brief(e));
                             crate::localized_format!(
                                 "删除失败：{}",
                                 "Deleting the note failed: {}",
-                                crate::settings::plain_file_error_brief(e)
+                                crate::settings::plain_purge_error_brief(e)
                             )
                         })
                         .collect::<Vec<_>>()

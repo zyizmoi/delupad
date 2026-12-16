@@ -6253,6 +6253,33 @@ pub(crate) fn plain_file_error_brief(message: &str) -> String {
     "Something went wrong with that file; nothing was changed, so try again.".to_owned()
 }
 
+/// [`plain_file_error_brief`] for a purge, which may already have deleted some entries
+/// before it failed: it never says nothing changed, only what is true either way.
+pub(crate) fn plain_purge_error_brief(message: &str) -> String {
+    let plain = plain_file_error(message);
+    if plain != strip_os_error(&diagnostic(message)) {
+        return plain;
+    }
+    "Something went wrong while deleting. Open the trash to see what is left.".to_owned()
+}
+
+/// A message with every path cut to its last name, for a log line: a file name at most,
+/// never a full path.
+pub(crate) fn file_name_brief(message: &str) -> String {
+    message
+        .split_whitespace()
+        .map(|word| {
+            let trimmed = word.trim_end_matches(['/', '\\']);
+            trimmed
+                .rsplit(['/', '\\'])
+                .next()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(word)
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Removes every " (os error N)" from a message, leaving the words.
 fn strip_os_error(message: &str) -> String {
     let mut out = String::with_capacity(message.len());
@@ -6450,6 +6477,32 @@ mod localization_tests {
         // A known template still answers with its own plain sentence.
         let denied = plain_file_error_brief("Permission denied (os error 13)");
         assert!(denied.contains("could not write"), "{denied}");
+    }
+
+    #[test]
+    fn a_purge_never_says_nothing_changed_and_its_log_keeps_no_path() {
+        use super::{file_name_brief, plain_purge_error_brief};
+        let path = "/Users/someone/Notes/.delu/trash/Parking.md";
+        let brief = plain_purge_error_brief(&format!("replacing {path}: Permission denied"));
+        assert!(!brief.contains(path), "no path: {brief}");
+        assert!(!brief.contains("nothing was changed"), "{brief}");
+        // The unknown case says only what is true either way, never that all is well.
+        let unknown = plain_purge_error_brief(&format!("replacing {path} failed"));
+        assert!(!unknown.contains(path), "no path: {unknown}");
+        assert!(!unknown.contains("nothing was changed"), "{unknown}");
+        assert!(unknown.contains("trash"), "where to look: {unknown}");
+        // The log keeps a file name at most.
+        let log = file_name_brief(&format!(
+            "replacing {path}: Permission denied (os error 13)"
+        ));
+        assert!(!log.contains("Users"), "no folders: {log}");
+        assert!(!log.contains('/'), "no path at all: {log}");
+        assert!(log.contains("Parking.md"), "the file name stays: {log}");
+        // A message with no path is unchanged.
+        assert_eq!(
+            file_name_brief("the trash index is busy"),
+            "the trash index is busy"
+        );
     }
 
     #[test]
