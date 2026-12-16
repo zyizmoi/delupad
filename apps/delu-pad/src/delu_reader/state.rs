@@ -120,6 +120,10 @@ pub(crate) struct Stopped {
     /// The provider-named future reset, when it gave one (its date is
     /// already in `line` for quota failures).
     pub(crate) reset_ms: Option<u64>,
+    /// Who was in use when Delu stopped (display names, empty when not
+    /// captured): the message names them, on a phone too.
+    pub(crate) provider: String,
+    pub(crate) model: String,
 }
 
 impl Stopped {
@@ -130,6 +134,8 @@ impl Stopped {
             action: plain.action,
             until_ms,
             reset_ms: plain.reset_ms,
+            provider: String::new(),
+            model: String::new(),
         }
     }
 }
@@ -146,6 +152,13 @@ pub(crate) fn stopped_line(s: &Stopped, tz_offset_ms: i64) -> String {
     let mut out = s.line.clone();
     if let Some(first) = out.get_mut(0..1) {
         first.make_ascii_uppercase();
+    }
+    if !s.provider.is_empty() {
+        if s.model.is_empty() {
+            out.push_str(&format!(" \u{b7} {}", s.provider));
+        } else {
+            out.push_str(&format!(" \u{b7} {} with {}", s.provider, s.model));
+        }
     }
     if let Some(at) = s.reset_ms {
         let date = delu_reader::day_month(at, tz_offset_ms);
@@ -335,7 +348,7 @@ pub(crate) fn titles_by_id(
 ) -> std::collections::HashMap<String, (String, Option<String>)> {
     notes
         .filter_map(|(title, text)| {
-            let id = delu_md::frontmatter_get(&text, "id").filter(|i| !i.is_empty())?;
+            let id = delu_md::identity_note_id(&text)?;
             let date = delu_md::frontmatter_get(&text, "created").and_then(|d| short_date(&d));
             Some((id, (title, date)))
         })
@@ -526,6 +539,15 @@ pub(crate) struct DeluReader {
     /// Try again can resubmit and Cancel leaves the half-written note
     /// open; only leaving without it clears them.
     pub(crate) comment_failed: Option<(String, String, bool)>,
+    /// A settle pass is out on the background executor (planned here,
+    /// executed there, booked here); one at a time.
+    pub(crate) settling: bool,
+    /// Ids whose settle job failed since the last fresh kick: left out of
+    /// planning (warned once) until the next sweep can change something.
+    pub(crate) settle_failed: std::collections::HashSet<String>,
+    /// A fresh kick arrived while a pass was out: clear `settle_failed`
+    /// when the pass lands and re-plan.
+    pub(crate) settle_fresh_pending: bool,
     pub(crate) note_field: Entity<TextField>,
     /// Every model run that is out, by the id of the note it belongs to: a check keeps its own
     /// note's line, progress and Stop.
@@ -569,9 +591,6 @@ pub(crate) struct DeluReader {
     /// phone (the sheet let go so the words can be selected; the selection
     /// bar's Attach here then carries them). Empty when nothing is armed.
     pub(crate) reattach_pending: Vec<String>,
-    /// A Check me press is waiting on one fresh look at the local server:
-    /// the bar shows its busy word meanwhile, so the press is seen.
-    pub(crate) press_waiting: bool,
     /// Until when (ms) the detached panel's select-words sentence flashes
     /// its ink after R (or its button) with nothing selected.
     pub(crate) detached_hint_until: u64,
@@ -604,6 +623,9 @@ pub(crate) struct DeluReader {
     /// Set while the mirror is behind the editor: the edit's sync waits for a pause in typing
     /// (`SYNC_PAUSE`) so a keystroke does no work proportional to the whole note.
     pub(crate) sync_due: Option<Task<()>>,
+    /// A background repair plan is being computed over the whole library
+    /// (see glue's `reader_maybe_repair`); one at a time.
+    pub(crate) repair_in_flight: bool,
     /// A drop's old/new paragraph, applied to sidecar anchors after the mirror sync.
     pub(crate) pending_move: Option<crate::editor::MovedRun>,
     /// Dropped runs and the quotes they took with them, so one undo puts the
@@ -668,11 +690,13 @@ impl DeluReader {
             detached_sheet: false,
             notes_pill_focus: cx.focus_handle(),
             reattach_pending: Vec::new(),
-            press_waiting: false,
             detached_hint_until: 0,
             editing: None,
             fresh: false,
             comment_failed: None,
+            settling: false,
+            settle_failed: std::collections::HashSet::new(),
+            settle_fresh_pending: false,
             note_field: cx.new(|cx| {
                 let mut f = TextField::new("Your note", cx);
                 f.wrap = true;
@@ -710,6 +734,7 @@ impl DeluReader {
             heights: Rc::default(),
             wake: None,
             sync_due: None,
+            repair_in_flight: false,
             pending_move: None,
             move_history: Vec::new(),
             spend: {
@@ -925,7 +950,25 @@ impl DeluReader {
     /// bar's short word can never disagree): read-only, consent-held,
     /// stopped, reading, a failure, waiting, nothing-new, or idle, in
     /// that priority.
-    fn core_kind(&self, now: u64) -> CoreKind {
+    /// Whether a Check me press in this window still waits on its one
+    /// fresh look at the local server: the global press exists, is this
+    /// window's and this note's, and is younger than the probe limit.
+    /// Derived, never stored, so another window ending the look cannot
+    /// strand this window's busy word.
+    pub(crate) fn press_waiting(&self, cx: &gpui::App, window: gpui::EntityId) -> bool {
+        if !cx.has_global::<crate::delu_settings::ReaderUi>() {
+            return false;
+        }
+        let Some(p) = &cx.global::<crate::delu_settings::ReaderUi>().press_recheck else {
+            return false;
+        };
+        p.window.upgrade().is_some_and(|w| w.entity_id() == window)
+            && self.note_key() == Some(p.note_key.as_str())
+            && super::clock::now_ms().saturating_sub(p.started_ms)
+                <= crate::delu_settings::PRESS_RECHECK_LIMIT_MS
+    }
+
+    fn core_kind(&self, now: u64, waiting: bool) -> CoreKind {
         if self.read_only {
             return CoreKind::ReadOnly;
         }
@@ -945,7 +988,7 @@ impl DeluReader {
         if self.replying_here() {
             return CoreKind::Reading("reading\u{2026}".into());
         }
-        if self.press_waiting {
+        if waiting {
             return CoreKind::Reading("reading\u{2026}".into());
         }
         // A failure stays until a new attempt. A plain line (stopped, a hint)
@@ -968,16 +1011,25 @@ impl DeluReader {
     /// It always says what Delu is doing: waiting to read (and roughly
     /// when), reading, read with nothing to ask, stopped with the reason,
     /// or a failure that stays until a new attempt lands.
-    pub(crate) fn status_text(&self) -> String {
+    pub(crate) fn status_text(&self, cx: &gpui::App, window: gpui::EntityId) -> String {
         let now = super::clock::now_ms();
-        match self.core_kind(now) {
+        let waiting = self.press_waiting(cx, window);
+        match self.core_kind(now, waiting) {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
-            CoreKind::Consent => return "held until you choose".into(),
+            CoreKind::Consent => return "needs your permission".into(),
             CoreKind::Stopped => {
                 let s = self.stopped.as_ref().expect("stopped is active");
+                let who = if s.provider.is_empty() {
+                    String::new()
+                } else if s.model.is_empty() {
+                    format!(" \u{b7} {}", s.provider)
+                } else {
+                    format!(" \u{b7} {} with {}", s.provider, s.model)
+                };
                 return format!(
-                    "stopped \u{b7} {} \u{b7} try again {} \u{b7} Check me to try",
+                    "stopped \u{b7} {}{} \u{b7} try again {} \u{b7} Check me to try",
                     s.line,
+                    who,
                     in_about(now, s.until_ms)
                 );
             }
@@ -1050,9 +1102,10 @@ impl DeluReader {
     /// The bar's short state (see [`BarStatus`]): the word beside the count,
     /// its tooltip form and the worried face. The count itself is drawn by
     /// the bar around this; with no cards the bar reads "Delu · waiting".
-    pub(crate) fn bar_status(&self) -> BarStatus {
+    pub(crate) fn bar_status(&self, cx: &gpui::App, window: gpui::EntityId) -> BarStatus {
         let now = super::clock::now_ms();
-        match self.core_kind(now) {
+        let waiting = self.press_waiting(cx, window);
+        match self.core_kind(now, waiting) {
             CoreKind::ReadOnly => BarStatus {
                 word: String::new(),
                 tip: delu_annot::UPDATE_NOTICE.into(),
@@ -1062,7 +1115,7 @@ impl DeluReader {
             // the short word stays empty so the pill never carries it.
             CoreKind::Consent => BarStatus {
                 word: String::new(),
-                tip: "held until you choose".into(),
+                tip: "needs your permission".into(),
                 worried: self.troubled(),
             },
             CoreKind::Stopped => {
@@ -1160,21 +1213,25 @@ mod tests {
             action: delu_reader::FailureAction::ChangeModel,
             until_ms: 1_797_897_600_000,
             reset_ms: Some(1_797_897_600_000),
+            provider: "Anthropic".into(),
+            model: "Claude Sonnet 5.5".into(),
         };
         assert_eq!(
             stopped_line(&s, 0),
-            "Plan limit reached \u{b7} resets 22 Dec"
+            "Plan limit reached \u{b7} Anthropic with Claude Sonnet 5.5 \u{b7} resets 22 Dec"
         );
         // The same instant reads 21 Dec at UTC-8.
         assert_eq!(
             stopped_line(&s, -8 * 3_600_000),
-            "Plan limit reached \u{b7} resets 21 Dec"
+            "Plan limit reached \u{b7} Anthropic with Claude Sonnet 5.5 \u{b7} resets 21 Dec"
         );
         let bare = Stopped {
             line: "plan limit reached".into(),
             action: delu_reader::FailureAction::ChangeModel,
             until_ms: 0,
             reset_ms: None,
+            provider: String::new(),
+            model: String::new(),
         };
         assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
         assert_eq!(held_phrase("on battery"), Some("paused on battery"));
@@ -1429,12 +1486,37 @@ mod tests {
     }
 
     #[test]
+    fn a_persons_own_id_lines_do_not_change_card_titles() {
+        let plain = titles_by_id(
+            [(
+                "A".to_owned(),
+                "---\ndelu-id: abc1\ncreated: 2026-03-14\n---\n# A\n".to_owned(),
+            )]
+            .into_iter(),
+        );
+        let authored = titles_by_id(
+            [
+                (
+                    "A".to_owned(),
+                    "---\nid: project-x\ndelu-id: abc1\ncreated: 2026-03-14\n---\n# A\n".to_owned(),
+                ),
+                (
+                    "B".to_owned(),
+                    "---\nid: 202401011200\ncreated: 2026-03-15\n---\n# B\n".to_owned(),
+                ),
+            ]
+            .into_iter(),
+        );
+        assert_eq!(plain, authored);
+    }
+
+    #[test]
     fn a_source_outside_the_mirror_is_found_by_its_id() {
         let ids = titles_by_id(
             [
                 (
                     "Why I quit tracking habits".to_owned(),
-                    "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TW5\ncreated: 2026-03-14\n---\n# Why\n"
+                    "---\ndelu-id: 01JET5W3CQ8M2K4N6P7R9S0TW5\ncreated: 2026-03-14\n---\n# Why\n"
                         .to_owned(),
                 ),
                 ("No id".to_owned(), "# No id\n".to_owned()),

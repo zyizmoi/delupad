@@ -1,6 +1,6 @@
 # Delupad constitution
 
-The non-negotiable engineering principles of Delupad. Last amended 8 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
+The non-negotiable engineering principles of Delupad. Last amended 16 Dec 2026. Machine-readable budgets for the gates: [cicd/budgets.json](cicd/budgets.json). Change both together.
 
 ## Preamble
 
@@ -292,6 +292,20 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 
 ---
 
+## Article 7. The user's notes are theirs
+
+**Why it matters.** People trust Delupad with files they cannot write again. One changed sentence or one lost note ends that trust. This rule is about the app, not about our tests.
+
+1. **The app never changes the content of a note unless the user does it.** Opening, searching, checking, syncing or updating Delupad changes no words and no formatting. Saving an edit leaves the rest of the file as it was.
+2. **The app never damages a note file.** A crash, a full disk, a quit in the middle of a save, or another program writing to the same file leaves a whole, readable note.
+3. **The app never deletes or loses a note unless the user deletes it.** A move, an undo, a sync, a conflict or a recovery step never makes one disappear. When two versions cannot be joined safely, both are kept.
+4. **Links may follow.** When the user renames or moves a note, links to it are updated in other notes. Nothing else in those files changes.
+5. When in doubt, the app leaves the file alone and tells the user.
+
+This article is not on the trade-off table. No feature, speed or saving justifies breaking it.
+
+---
+
 ## How to apply
 
 Run this list on every change, and again in review. Write the answers in the PR body when a box is "yes".
@@ -301,10 +315,11 @@ Run this list on every change, and again in review. Write the answers in the PR 
 3. **Tokens.** Does this change a prompt, a schema, a gate, a model default or a trigger? Is the prefix still stable and cached? Does it add a call that is not triggered by an edit or a request? Did the evals cost and hit rate change?
 4. **Latency.** Does this touch the input, layout or paint path, or run on the UI thread? Is work sliced and cancellable? Did the frame benchmark change? Does it still hold on web and on a phone?
 5. **AI rule.** Can any new path carry model output into a note? If yes, stop.
-6. **Privacy and security.** Does this send anything off the device, add a host, store a secret, write a file outside the library, run untrusted input or add a dependency? Is it in `network.md`, off by default, and covered by the gates in Article 6?
-7. **Measured.** Did you measure before and after with the scripts named above, on the same machine? Are the numbers in the PR? A claim without a number does not count.
-8. **Regression.** If any of the five got worse, is there a written justification and the owner's sign-off?
-9. **Docs.** If you added or measured a budget, did you update the table in the relevant article, `cicd/budgets.json` and BRIEF §7?
+6. **Notes.** Does this write, move or delete a note file? Is every change one the user made, and does the rest of the file stay as it was? What happens on a crash, a full disk or a change from outside? (Article 7)
+7. **Privacy and security.** Does this send anything off the device, add a host, store a secret, write a file outside the library, run untrusted input or add a dependency? Is it in `network.md`, off by default, and covered by the gates in Article 6?
+8. **Measured.** Did you measure before and after with the scripts named above, on the same machine? Are the numbers in the PR? A claim without a number does not count.
+9. **Regression.** If any of the five got worse, is there a written justification and the owner's sign-off?
+10. **Docs.** If you added or measured a budget, did you update the table in the relevant article, `cicd/budgets.json` and BRIEF §7?
 
 The usual gates still apply: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and the wasm32 build of every core crate.
 
@@ -317,5 +332,5 @@ Only the owner amends this constitution. An agent or contributor may propose a c
 - A budget moves from "proposed" to "stated" or "measured" when the owner accepts it and a measurement exists.
 - Loosening a budget, or removing a rule, needs the owner's explicit written approval and a reason recorded in the commit message.
 - Tightening a budget or adding a rule may be proposed by anyone and takes effect when the owner merges it.
-- Articles 5 and 6 may not be loosened.
+- Articles 5, 6 and 7 may not be loosened.
 - Keep the date at the top current. Keep BRIEF §7 in step with these budgets.

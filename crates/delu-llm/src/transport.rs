@@ -25,6 +25,10 @@ pub(crate) struct Transport {
 }
 
 /// The shared HTTP client: reqwest over the browser's `fetch` on the web, rustls with ring elsewhere.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the web cfg always builds; the native cfg can fail"
+)]
 fn client() -> Option<ReqwestClient> {
     #[cfg(target_family = "wasm")]
     {

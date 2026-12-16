@@ -2516,3 +2516,315 @@ fn opening_the_drawer_mid_handle_drag_ends_the_drag(cx: &mut TestAppContext) {
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
+
+/// Type `text` into `block` the way Gboard's per-letter commits land on the
+/// typed-text round: each word an inferred composing mark, spaces plain
+/// commits, caret at the end with the last word still marked.
+fn type_as_gboard(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    text: &str,
+) {
+    use gpui::EntityInputHandler as _;
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel =
+                crate::editor::core::Selection::caret(crate::editor::core::Pos::new(block, 0));
+            // Start from an empty paragraph: the note fixture may already
+            // carry the same words (the typed sequence replaces them).
+            let len = e.core.text_of(block).map_or(0, |t| t.text.len());
+            if len > 0 {
+                e.replace_text_in_range(Some(0..len), "", window, cx);
+            }
+            e.core.sel =
+                crate::editor::core::Selection::caret(crate::editor::core::Pos::new(block, 0));
+            let mut at = 0usize;
+            for (i, part) in text.split(' ').enumerate() {
+                if i > 0 {
+                    e.replace_text_in_range(Some(at..at), " ", window, cx);
+                    at += 1;
+                }
+                if !part.is_empty() {
+                    let n = part.len();
+                    e.replace_and_mark_text_in_range(Some(at..at), part, Some(n..n), window, cx);
+                    at += n;
+                }
+            }
+        });
+    });
+}
+
+/// A held touch at `press` on just-typed text: down, `moves_before` move
+/// events at the same point (what `adb input swipe x y x y` sends during
+/// the hold), the long-press delay, `moves_after` more moves, then lift.
+/// Returns (selection when the long press fired, drag active then,
+/// selection after the finger lifts).
+fn just_typed_hold(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    press: gpui::Point<gpui::Pixels>,
+    moves_before: usize,
+    moves_after: usize,
+) -> (String, bool, String) {
+    phone_touch(cx, 7, gpui::TouchPhase::Started, press);
+    // Device-like hold: the swipe's move events keep arriving (and frames
+    // paint) while the long-press clocks run, before and after it fires.
+    for _ in 0..moves_before {
+        phone_touch(cx, 7, gpui::TouchPhase::Moved, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        draw(cx, ws, (390., 844.));
+    }
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, ws, (390., 844.));
+    let mid = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        (e.core.selected_text(), e.text_drag_active())
+    });
+    for _ in 0..moves_after {
+        phone_touch(cx, 7, gpui::TouchPhase::Moved, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        draw(cx, ws, (390., 844.));
+    }
+    draw(cx, ws, (390., 844.));
+    phone_touch(cx, 7, gpui::TouchPhase::Ended, press);
+    cx.run_until_parked();
+    draw(cx, ws, (390., 844.));
+    let fin = selected_text(ws, cx);
+    (mid.0, mid.1, fin)
+}
+
+fn just_typed_note<'a>(
+    cx: &'a mut TestAppContext,
+    note: &str,
+    typed: &str,
+) -> (
+    Entity<Workspace>,
+    &'a mut VisualTestContext,
+    delu_doc::model::BlockId,
+) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, note);
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    type_as_gboard(&ws, cx, block, typed);
+    draw(cx, &ws, (390., 844.));
+    (ws, cx, block)
+}
+
+/// Round-3 phone bug (R7z editsel): text just typed by tap, caret at the
+/// end, hold on the last word with the swipe's move events — exactly that
+/// word must be selected, at the long press and after the finger lifts.
+#[gpui::test]
+fn just_typed_hold_last_word_with_moves_selects_it(cx: &mut TestAppContext) {
+    let (ws, cx, block) = just_typed_note(
+        cx,
+        "# T\n\ncobalt meadow juniper\n",
+        "cobalt meadow juniper",
+    );
+    let press = caret_point(&ws, cx, block, 17) + point(px(2.), px(6.));
+    let (mid, dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "juniper", "at the long press");
+    assert!(!dragging, "a word select does not lift the text");
+    assert_eq!(fin, "juniper", "after the finger lifts");
+}
+
+#[gpui::test]
+fn just_typed_hold_middle_word_with_moves_selects_it(cx: &mut TestAppContext) {
+    let (ws, cx, block) = just_typed_note(
+        cx,
+        "# T\n\ncobalt meadow juniper\n",
+        "cobalt meadow juniper",
+    );
+    let press = caret_point(&ws, cx, block, 10) + point(px(2.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "meadow", "at the long press");
+    assert_eq!(fin, "meadow", "after the finger lifts");
+}
+
+#[gpui::test]
+fn just_typed_hold_first_word_with_moves_selects_it(cx: &mut TestAppContext) {
+    let (ws, cx, block) = just_typed_note(
+        cx,
+        "# T\n\ncobalt meadow juniper\n",
+        "cobalt meadow juniper",
+    );
+    let press = caret_point(&ws, cx, block, 2) + point(px(2.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "cobalt", "at the long press");
+    assert_eq!(fin, "cobalt", "after the finger lifts");
+}
+
+#[gpui::test]
+fn just_typed_hold_past_line_end_selects_last_word(cx: &mut TestAppContext) {
+    let (ws, cx, block) = just_typed_note(
+        cx,
+        "# T\n\ncobalt meadow juniper\n",
+        "cobalt meadow juniper",
+    );
+    let press = caret_point(&ws, cx, block, 21) + point(px(40.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "juniper", "at the long press");
+    assert_eq!(fin, "juniper", "after the finger lifts");
+}
+
+#[gpui::test]
+fn just_typed_hold_without_moves_selects_word(cx: &mut TestAppContext) {
+    let (ws, cx, block) = just_typed_note(
+        cx,
+        "# T\n\ncobalt meadow juniper\n",
+        "cobalt meadow juniper",
+    );
+    let press = caret_point(&ws, cx, block, 17) + point(px(2.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 0, 0);
+    assert_eq!(mid, "juniper", "at the long press");
+    assert_eq!(fin, "juniper", "after the finger lifts");
+}
+
+/// The same hold after the composition has committed (a pause in typing):
+/// no live mark, caret still at the end.
+#[gpui::test]
+fn committed_hold_last_word_with_moves_selects_it(cx: &mut TestAppContext) {
+    let (ws, cx, block) = just_typed_note(
+        cx,
+        "# T\n\ncobalt meadow juniper\n",
+        "cobalt meadow juniper",
+    );
+    ws.update(cx, |w, cx| {
+        if let Some(ed) = w.editor.clone() {
+            ed.update(cx, |e, _cx| e.marked = None);
+        }
+    });
+    let press = caret_point(&ws, cx, block, 17) + point(px(2.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "juniper", "at the long press");
+    assert_eq!(fin, "juniper", "after the finger lifts");
+}
+
+#[gpui::test]
+fn just_typed_hold_in_second_paragraph_selects_word(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# T\n\nfirst para words\n\ncobalt meadow juniper\n");
+    draw(cx, &ws, (390., 844.));
+    let blocks = text_blocks(&ws, cx);
+    let block = blocks[1].0;
+    type_as_gboard(&ws, cx, block, "cobalt meadow juniper");
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, block, 10) + point(px(2.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "meadow", "at the long press");
+    assert_eq!(fin, "meadow", "after the finger lifts");
+}
+
+/// The round-3 paracase shape on device: second paragraph, press exactly
+/// at the start of the just-typed (still composing-marked) word.
+#[gpui::test]
+fn just_typed_hold_at_word_start_in_second_paragraph(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# T\n\nfirst para words\n\nsecond para words here\n");
+    draw(cx, &ws, (390., 844.));
+    let blocks = text_blocks(&ws, cx);
+    let block = blocks[1].0;
+    type_as_gboard(&ws, cx, block, "second para words here");
+    draw(cx, &ws, (390., 844.));
+    let press = caret_point(&ws, cx, block, 12) + point(px(1.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "words", "at the long press");
+    assert_eq!(fin, "words", "after the finger lifts");
+}
+
+#[gpui::test]
+fn just_typed_hold_on_wrapped_line_selects_word(cx: &mut TestAppContext) {
+    let text = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
+    let (ws, cx, block) = just_typed_note(cx, &format!("# T\n\n{text}\n"), text);
+    let press = caret_point(&ws, cx, block, 44) + point(px(2.), px(6.));
+    let (mid, _dragging, fin) = just_typed_hold(&ws, cx, press, 2, 2);
+    assert_eq!(mid, "theta", "at the long press");
+    assert_eq!(fin, "theta", "after the finger lifts");
+}
+
+/// Device order (round-3 phone bug): the touch layer's long-press handler
+/// selects the word and captures the press; the editor's own long-press
+/// listener still receives the same press afterwards. It must not lift
+/// the word the layer just selected — a lift on a press that started on
+/// unselected text is never a move.
+#[gpui::test]
+fn just_typed_hold_device_order_does_not_lift_the_word(cx: &mut TestAppContext) {
+    let (ws, cx, block) = just_typed_note(
+        cx,
+        "# T\n\ncobalt meadow juniper\n",
+        "cobalt meadow juniper",
+    );
+    let press = caret_point(&ws, cx, block, 17) + point(px(2.), px(6.));
+    phone_touch(cx, 7, gpui::TouchPhase::Started, press);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        selected_text(&ws, cx),
+        "juniper",
+        "the layer selected the word"
+    );
+    // The editor's long-press listener receives the same press next.
+    cx.simulate_event(gpui::LongPressEvent {
+        phase: gpui::TouchPhase::Started,
+        start_position: press,
+        position: press,
+    });
+    cx.run_until_parked();
+    assert!(
+        !text_drag_active(&ws, cx),
+        "a fresh word selection does not lift"
+    );
+    for _ in 0..3 {
+        phone_touch(cx, 7, gpui::TouchPhase::Moved, press);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+        draw(cx, &ws, (390., 844.));
+    }
+    phone_touch(cx, 7, gpui::TouchPhase::Ended, press);
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        selected_text(&ws, cx),
+        "juniper",
+        "the word survives the hold"
+    );
+}
+
+/// After the long press selects a word on just-typed text, dragging the
+/// still-down finger extends the selection word by word from it.
+#[gpui::test]
+fn just_typed_hold_then_drag_extends_by_words(cx: &mut TestAppContext) {
+    let (ws, cx, block) = just_typed_note(
+        cx,
+        "# T\n\ncobalt meadow juniper\n",
+        "cobalt meadow juniper",
+    );
+    let press = caret_point(&ws, cx, block, 10) + point(px(2.), px(6.));
+    phone_touch(cx, 7, gpui::TouchPhase::Started, press);
+    phone_touch(cx, 7, gpui::TouchPhase::Moved, press);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(selected_text(&ws, cx), "meadow", "the held word");
+    let onto = caret_point(&ws, cx, block, 18) + point(px(2.), px(6.));
+    phone_touch(cx, 7, gpui::TouchPhase::Moved, onto);
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(
+        selected_text(&ws, cx),
+        "meadow juniper",
+        "the drag extends a whole word"
+    );
+    phone_touch(cx, 7, gpui::TouchPhase::Ended, onto);
+}

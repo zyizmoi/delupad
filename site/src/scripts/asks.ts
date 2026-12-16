@@ -25,7 +25,6 @@ if (asks && asksBar) {
   const cards = Array.from(asks.querySelectorAll<HTMLElement>("[data-note]"));
   const links = Array.from(document.querySelectorAll<HTMLAnchorElement>("a.u[data-u]"));
   const paras = Array.from(document.querySelectorAll<HTMLElement>("[data-para]"));
-  const draftEl = paras[0]?.parentElement ?? null;
   const play = asks.querySelector<HTMLButtonElement>("[data-play]")!;
   const next = asks.querySelector<HTMLButtonElement>("[data-next]")!;
   const pos = asks.querySelector<HTMLElement>("[data-asks-pos]");
@@ -66,45 +65,47 @@ if (asks && asksBar) {
 
   const notesBox = asks.querySelector<HTMLElement>("[data-notes]")!;
   let surfaceT = 0;
-  // The card's surface fits what is on it (--card-h on the card or panel); the box always holds
-  // the tallest kind, so nothing below moves. Only custom properties are set: no layout change.
-  const measure = () => {
+  // Two columns: the card's surface fits what is on it (--card-h on the card); the box always
+  // holds the tallest kind, so nothing below moves. One column: the surfaces keep that height
+  // too, so the tabs and Next stay under the finger. Only custom properties are set.
+  // Sizes are all read first, then written: one layout. Each of these two only reads and hands
+  // back its write.
+  const sizeCard = () => {
     const card = cards[at];
-    if (!card) return;
+    if (!card || !beside.matches) return () => {};
     const parts = Array.from(card.querySelectorAll<HTMLElement>(".note__kind, .note__quote, .note__q, .thread__you, .thread__them"))
       .filter((el) => still || getComputedStyle(el).visibility !== "hidden");
     const bottom = Math.max(...parts.map((el) => el.getBoundingClientRect().bottom));
-    if (beside.matches) {
-      const pad = parseFloat(getComputedStyle(card).paddingBottom) || 0;
-      card.style.setProperty("--card-h", `${Math.round(bottom - card.getBoundingClientRect().top + pad)}px`);
-    } else {
-      const p = paras.find((el) => el.classList.contains("is-shown"));
-      if (draftEl && p) {
-        const db = draftEl.getBoundingClientRect();
-        const dh = Math.round(p.getBoundingClientRect().bottom - db.top + (parseFloat(getComputedStyle(draftEl).paddingBottom) || 0));
-        draftEl.style.setProperty("--draft-h", `${dh}px`);
-        panel.style.setProperty("--draft-lift", `${Math.max(0, Math.round(db.height - dh))}px`);
-      }
-      const box = panel.getBoundingClientRect();
-      const h = Math.round(bottom - box.top + 52);
-      panel.style.setProperty("--card-h", `${h}px`);
-      panel.style.setProperty("--card-lift", `${Math.max(0, Math.round(box.height - h))}px`);
-    }
-  };
-  const surface = () => {
-    measure();
-    window.clearTimeout(surfaceT);
-    if (!still) surfaceT = window.setTimeout(measure, 300);
+    const pad = parseFloat(getComputedStyle(card).paddingBottom) || 0;
+    const height = Math.round(bottom - card.getBoundingClientRect().top + pad);
+    return () => card.style.setProperty("--card-h", `${height}px`);
   };
   // Wide screens: the card slides to sit level with its underline, clamped inside the column.
-  const place = () => {
-    if (!beside.matches) { panel.style.removeProperty("--y"); return; }
+  const sizePlace = () => {
+    if (!beside.matches) return () => { panel.style.removeProperty("--y"); };
     const link = links.find((l) => Number(l.dataset.u) === at);
-    if (!link) return;
+    if (!link) return () => {};
     const head = asksBar.offsetHeight + 8;
     const room = asks.clientHeight - head - (cards[at]?.offsetHeight ?? 0);
     const y = link.getBoundingClientRect().top - asks.getBoundingClientRect().top - head;
-    panel.style.setProperty("--y", `${Math.round(Math.max(0, Math.min(room, y)))}px`);
+    return () => panel.style.setProperty("--y", `${Math.round(Math.max(0, Math.min(room, y)))}px`);
+  };
+  const fit = () => [sizeCard(), sizePlace()].forEach((write) => write());
+  // Loading, fonts and resizes ask together: one fit, after layout.
+  let queued = false;
+  let laid = false;
+  const settle = () => {
+    if (queued) return;
+    queued = true;
+    // Reduced motion asks for no frame at all.
+    (still ? queueMicrotask : requestAnimationFrame)(() => { queued = false; laid = true; fit(); });
+  };
+  // The question or the thread changed. The thread's parts slide in, so measure once more after.
+  const changed = () => {
+    if (!laid) return settle();
+    fit();
+    window.clearTimeout(surfaceT);
+    if (!still) surfaceT = window.setTimeout(() => sizeCard()(), 300);
   };
 
   const paint = () => {
@@ -115,8 +116,7 @@ if (asks && asksBar) {
       th.dataset.phase = String(phase);
       th.classList.toggle("is-you", phase >= 1);
       th.classList.toggle("is-delu", phase >= 2);
-      surface();
-      place();
+      changed();
     }
     tabs.forEach((tab, n) => tab.style.setProperty("--p", seen.has(n) ? "1" : n === at ? String(Math.min(1, t / step.end)) : "0"));
   };
@@ -149,8 +149,7 @@ if (asks && asksBar) {
     // The pad by the draft peeks at each new question (motion.ts owns the peek; no script, no peek).
     if (!still) document.dispatchEvent(new Event("delu:question"));
     paint();
-    place();
-    surface();
+    changed();
     if (how.focus === "tab") tabs[at]?.focus();
     if (how.focus === "card") cards[at]?.focus({ preventScroll: true });
     kick();
@@ -170,7 +169,8 @@ if (asks && asksBar) {
     wanted = on;
     asks.classList.toggle("is-paused", !on);
     play.setAttribute("aria-label", on ? "Pause" : "Play");
-    play.dataset.evLabel = on ? "play" : "pause";
+    // The label says what a press does, and is read before the press is handled (clicks.ts).
+    play.dataset.evLabel = on ? "pause" : "play";
     if (!on) { t = plan[at]!.end; seen.add(at); }
     touched = true;
     paint();
@@ -245,7 +245,7 @@ if (asks && asksBar) {
       new IntersectionObserver((entries) => {
         for (const e of entries) {
           const r = e.boundingClientRect;
-          const h = parseFloat(panel.style.getPropertyValue("--card-h")) || r.height;
+          const h = r.height;
           const vh = e.rootBounds?.height ?? innerHeight;
           held.away = !e.isIntersecting || Math.min(r.top + h, vh) - Math.max(r.top, 0) < Math.min(h, vh) * 0.5;
         }
@@ -280,7 +280,6 @@ if (asks && asksBar) {
   });
 
   show(0);
-  const settle = () => { surface(); place(); };
   let lastW = 0;
   new ResizeObserver(([e]) => {
     const w = Math.round(e!.contentRect.width);

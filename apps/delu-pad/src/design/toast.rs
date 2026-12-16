@@ -678,8 +678,23 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         let f = cx.focus_handle();
         cx.default_global::<Toaster>().stacks.get_mut(&id)?.focus = Some(f);
     }
+    let (over, focus) = {
+        let s = cx.default_global::<Toaster>().stacks.get(&id)?;
+        (s.over, s.focus.clone()?)
+    };
+    // The pointer on the stack or the keyboard on it (the action, the ✕)
+    // holds every clock: a toast leaves only when nothing is using it.
+    let keyboard = focus.contains_focused(window, cx);
+    if let Some(s) = cx.default_global::<Toaster>().stacks.get_mut(&id) {
+        for l in s.live.iter_mut().filter(|l| !l.clock.closing) {
+            if over || keyboard {
+                l.clock.stop();
+            } else {
+                l.clock.go();
+            }
+        }
+    }
     let s = cx.default_global::<Toaster>().stacks.get_mut(&id)?;
-    let (over, focus) = (s.over, s.focus.clone()?);
     // Frames only while something moves: the exit fade (never at Off), or
     // Delu's hop/worry (Playful only) (A15-01).
     let worry = crate::delu_face::WORRY_WAIT + super::motion::MEDIUM;
@@ -811,13 +826,19 @@ pub(crate) fn click_action(window: &mut Window, cx: &mut App, label: &str) -> bo
     let action = {
         let toaster = cx.default_global::<Toaster>();
         toaster.stacks.values().find_map(|s| {
-            s.live.iter().rev().find_map(|l| {
-                l.toast
-                    .action
-                    .as_ref()
-                    .filter(|a| a.0.as_ref() == label)
-                    .map(|a| a.1.clone())
-            })
+            // A closing toast is paint on its way out: its action is no
+            // longer an offer a person can take.
+            s.live
+                .iter()
+                .rev()
+                .filter(|l| !l.clock.closing)
+                .find_map(|l| {
+                    l.toast
+                        .action
+                        .as_ref()
+                        .filter(|a| a.0.as_ref() == label)
+                        .map(|a| a.1.clone())
+                })
         })
     };
     let Some(action) = action else {

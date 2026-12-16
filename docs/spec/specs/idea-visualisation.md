@@ -39,7 +39,7 @@ Delu builds a **typed graph of your ideas on your device**: every note is a node
 2. **It earns its pixels.** A view ships only if it answers a job in §1. Lists come first; the picture comes second. The global graph opens on your current note, not on a hairball. Position always means something, or the view says that it doesn't.
 3. **Still at rest.** Nothing pulses, nothing loops, and nothing appears unasked. The layout settles once and stays put. The graph uses no CPU when you aren't touching it. New relations arrive silently, as a count, like margin notes.
 4. **Typed and honest.** Every edge says what kind it is, where it came from (you, Delu, or the reader) and how sure it is. What you wrote and what was computed never look the same.
-5. **Local first, AI by opt-in.** Links, similar notes, same questions, areas, layout and paths run fully on the device, with no network and no language model. Relation checks by your model are a separate opt-in (§11). They are built in the same delivery as the rest (§12) and run on `MockLlm` until live AI ships.
+5. **Local first, AI by consent.** Links, similar notes, same questions, areas, layout and paths run fully on the device, with no network and no language model. Relation checks by your model are on by default once a provider is connected and the consent sheet answered yes (§11); switching them off is a choice that stays. They run on `MockLlm` until live AI ships.
 6. **Same app everywhere.** Desktop, web, tablet and phone get every view. Phones get a list-first layout, not a cut-down feature.
 
 ---
@@ -305,7 +305,7 @@ A new section "Connections and graph" in Settings (desktop section list; phone p
 | How many similar notes per note | 5 (3 to 10) | |
 | Lay out the graph on battery | Off | |
 | Reduce motion | follows the OS | |
-| Find relations with your model | Off | Separate opt-in from Delu. Sends two short passages per pair, never the library (§11) |
+| Find relations with your model | On (never chosen) | On once a provider is connected and consent answered yes; a chosen off stays off. Sends two short passages per pair, never the library (§11) |
 | Relation checks per hour | 6 (1 to 12) | Their own cap. The cost counts toward the one daily dollar cap set for Delu |
 | Check the whole library once | button "Show estimate" | Shows the number of checks and a cost estimate before anything is sent (§11.3) |
 | Confirming writes the relation to the note | Always on (locked switch) | One frontmatter key, as your own edit, with undo (§8.4). Not optional: it is what makes the relation visible to Obsidian and other tools |
@@ -327,7 +327,7 @@ After a pass over the library there can be many proposals, so they have a view o
 - **Left and right.** For Backs up and Expands on the left note is the one that backs up or expands on the right one, and the left note gets the key. Pulls against and Same question have no direction; the more recently edited note sits left and gets the key.
 - Actions on the focused card: Confirm (A), Not related (D), Open both side by side (Enter), and in mono what Confirm will do: "adds `supports:` to the left note's frontmatter".
 - Status strip: "3 proposed", "relation checks: 2 of 6 this hour", "$0.03 of $1.00 today, shared with Delu", and the keys at the right.
-- Empty: "Nothing proposed. Relation checks run while you write." If the opt-in is off: "Turn on Find relations with your model in Settings."
+- Empty: "Nothing proposed. Relation checks run while you write." If it is switched off: "Turn on Find relations with your model in Settings."
 - Unobtrusive: proposals arrive silently, as a count in the chip and on "Proposed". No toast, no badge animation.
 
 ### 6.20 The proposal card, Confirm and undo
@@ -671,7 +671,7 @@ The debug full build is dominated by the embedder and Leiden in unoptimised code
 
 ## 11. Relations Delu proposes
 
-Opt-in ("Find relations with your model", §6.17), separate from Delu's margin notes, and built in the same delivery as everything above (§12). Until live AI ships it runs on `MockLlm`, like the reader.
+On by default ("Find relations with your model", §6.17) once a provider is connected and the consent sheet answered yes, separate from Delu's margin notes; a person who switched it off stays off. Until live AI ships it runs on `MockLlm`, like the reader.
 
 ### 11.1 Candidates
 

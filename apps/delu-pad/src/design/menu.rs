@@ -1213,6 +1213,9 @@ pub struct MenuItem {
     open: bool,
     destructive: bool,
     disabled: bool,
+    /// The label wraps (two lines) instead of ellipsizing: a menu too
+    /// narrow for its longest name (the caller capped the width).
+    wrap: bool,
     opens: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
 }
 element!(MenuItem);
@@ -1241,8 +1244,15 @@ impl MenuItem {
             open: false,
             destructive: false,
             disabled: false,
+            wrap: false,
             opens: None,
         }
+    }
+    /// The label wraps to two lines instead of ellipsizing (the menu's
+    /// width was capped by the screen): the row grows to fit.
+    pub fn wrap(mut self, on: bool) -> Self {
+        self.wrap = on;
+        self
     }
     pub fn label(mut self, s: impl Into<SharedString>) -> Self {
         self.label = Some(s.into());
@@ -1379,7 +1389,7 @@ impl RenderOnce for MenuItem {
         } else {
             color::accent()
         };
-        let two_lines = self.description.is_some();
+        let two_lines = self.description.is_some() || self.wrap;
         let MenuItem {
             base,
             icon: ic,
@@ -1393,6 +1403,7 @@ impl RenderOnce for MenuItem {
             switch,
             submenu,
             inset,
+            wrap,
             ..
         } = self;
         let key = id.clone();
@@ -1443,9 +1454,9 @@ impl RenderOnce for MenuItem {
                     let text = div()
                         .flex_1()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
+                        .when(!wrap, |d| {
+                            d.overflow_hidden().whitespace_nowrap().text_ellipsis()
+                        })
                         .child(label(s));
                     match description {
                         Some(desc) => d.child(

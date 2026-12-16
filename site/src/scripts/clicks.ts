@@ -4,7 +4,7 @@
 import { clicks } from "../config";
 
 const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
-if (clicks.hosts.includes(location.host) && nav.doNotTrack !== "1" && !nav.globalPrivacyControl && "sendBeacon" in nav) {
+if ((clicks.hosts as readonly string[]).includes(location.host) && nav.doNotTrack !== "1" && !nav.globalPrivacyControl && "sendBeacon" in nav) {
   const queue: { n: string; l: string; s: string }[] = [];
   let ref = "";
   try { const h = new URL(document.referrer).host; if (h && h !== location.host) ref = h; } catch { /* no referrer */ }
