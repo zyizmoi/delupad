@@ -335,7 +335,7 @@ pub(crate) fn titles_by_id(
 ) -> std::collections::HashMap<String, (String, Option<String>)> {
     notes
         .filter_map(|(title, text)| {
-            let id = delu_md::own_note_id(&text)?;
+            let id = delu_md::identity_note_id(&text)?;
             let date = delu_md::frontmatter_get(&text, "created").and_then(|d| short_date(&d));
             Some((id, (title, date)))
         })

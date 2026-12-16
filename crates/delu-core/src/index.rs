@@ -32,7 +32,7 @@ pub struct NoteMeta {
 /// legacy beta.2 `id:` it wrote itself
 /// ([`delu_md::identity_note_id`]). Reading the legacy key keeps
 /// beta.2 libraries whole; writing still only ever writes `delu-id:`.
-fn own_id(text: &str) -> Option<NoteId> {
+pub(crate) fn own_id(text: &str) -> Option<NoteId> {
     delu_md::identity_note_id(text).map(NoteId::from)
 }
 
@@ -211,14 +211,17 @@ mod tests {
         assert!(!delu_md::is_our_log_id("01M9XC8J7P0001N1238K0PYGFJ"));
         assert!(!delu_md::is_our_log_id("202401011200"));
         assert!(!delu_md::is_our_log_id(""));
-        // `id:` is the author's own key, whatever its shape: ULID-shaped,
-        // a timestamp, a slug — never read as ours.
-        for authored in [
-            "id: 01M9XC8J7P0001N1238K0PYGFJ",
-            "id: 202401011200",
-            "id: project-x",
-            "id: my.note",
-        ] {
+        // A beta.2 ULID-shaped `id:` is the legacy identity it wrote;
+        // any other shape is the author's own key, never read as ours.
+        let beta2 = NoteMeta::build(
+            &p("a.md"),
+            "---\nid: 01M9XC8J7P0001N1238K0PYGFJ\n---\n# A\n",
+        );
+        assert_eq!(
+            beta2.id.as_ref().map(NoteId::as_str),
+            Some("01M9XC8J7P0001N1238K0PYGFJ")
+        );
+        for authored in ["id: 202401011200", "id: project-x", "id: my.note"] {
             let m = NoteMeta::build(&p("a.md"), &format!("---\n{authored}\n---\n# A\n"));
             assert_eq!(m.id, None, "{authored}");
         }
