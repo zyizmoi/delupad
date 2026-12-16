@@ -90,6 +90,9 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
         E::Network(_) => {
             "Delu couldn't reach the model. Check your connection and try again.".into()
         }
+        E::ModelLoading => {
+            "Your local model was still loading. Try again in a moment.".into()
+        }
         E::Unavailable { .. } => {
             "The AI service is unavailable right now. Try again in a minute.".into()
         }
@@ -545,6 +548,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
             plain("took too long", FailureAction::TryAgain, None)
         }
         E::Network(_) => plain("couldn't reach the model", FailureAction::TryAgain, None),
+        E::ModelLoading => plain(
+            "your local model was still loading",
+            FailureAction::TryAgain,
+            None,
+        ),
         E::Unavailable { .. } => plain(
             "the AI service is unavailable",
             FailureAction::TryAgain,
@@ -567,6 +575,20 @@ mod tests {
     };
 
     const NOW: u64 = 1_766_105_600_000; // 2025-12-15T00:00:00Z
+
+    /// H7: a server that was loading its model answered, so neither line says it
+    /// could not be reached.
+    #[test]
+    fn a_loading_model_is_never_called_unreachable() {
+        let e = delu_ai::LlmError::ModelLoading;
+        for line in [
+            super::friendly_llm(&e),
+            plain_llm_failure(&e, NOW, 0).display_line(),
+        ] {
+            assert!(line.to_lowercase().contains("still loading"), "{line}");
+            assert!(!line.contains("reach"), "{line}");
+        }
+    }
 
     #[test]
     fn only_the_named_reset_field_counts() {

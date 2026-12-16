@@ -2636,6 +2636,9 @@ impl Workspace {
                             StreamEvent::Model(m) => {
                                 card_run.set_request_model(m);
                             }
+                            StreamEvent::Loading => {
+                                let _ = this.update(cx, |w, cx| w.reader_loading(&phase_key, cx));
+                            }
                             StreamEvent::Reasoning { .. } if !thought => {
                                 thought = true;
                                 let _ = this.update(cx, |w, cx| {
@@ -2776,10 +2779,24 @@ impl Workspace {
         {
             p.thinking |= thinking;
             p.writing |= writing;
+            p.loading = false;
         }
         if thinking && self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Ponder, cx);
         }
+    }
+
+    /// The local server is still loading the model: the line says so until it answers.
+    fn reader_loading(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(p) = self
+            .reader
+            .runs
+            .get_mut(key)
+            .and_then(|r| r.progress.as_mut())
+        {
+            p.loading = true;
+        }
+        self.reader_tick_progress(key, cx);
     }
 
     /// One card of the streaming reply, shown if it passes the checks.
@@ -2984,6 +3001,8 @@ impl Workspace {
         let mut calm_retry: Option<String> = None;
         let mut empty_validated: Option<usize> = None;
         let finish_did = run.plan().note_id.clone();
+        // How many paragraphs were planned when the model's window took only the first.
+        let shrunk_from = run.shrunk_from();
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
                 match b.finish(run, result) {
@@ -3116,6 +3135,15 @@ impl Workspace {
             }
         } else if live {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
+        }
+        // A read that took only part of the note says which part, instead of looking whole.
+        if let Some(planned) = shrunk_from
+            && live
+            && trouble.is_none()
+            && failed_call.is_none()
+            && hint.is_none()
+        {
+            hint = Some(crate::delu_settings::read_part_line(planned));
         }
         self.reader_refresh_settled(finish_did.as_str(), &run_top);
         if trouble.is_none()
@@ -5684,6 +5712,7 @@ fn llm_error_label(e: &super::bridge::BridgeError) -> &'static str {
             delu_reader::ReaderError::Llm(LlmError::Truncated) => "truncated",
             delu_reader::ReaderError::Llm(LlmError::Auth) => "auth",
             delu_reader::ReaderError::Llm(LlmError::Network(_)) => "network",
+            delu_reader::ReaderError::Llm(LlmError::ModelLoading) => "loading",
             delu_reader::ReaderError::Llm(LlmError::QuotaExceeded(_)) => "quota",
             delu_reader::ReaderError::Llm(LlmError::RateLimited { .. }) => "rate_limited",
             delu_reader::ReaderError::Llm(LlmError::ProviderRefused { .. }) => "provider_refused",

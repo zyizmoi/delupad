@@ -62,6 +62,8 @@ pub(crate) struct Progress {
     pub(crate) thinking: bool,
     /// The visible reply has begun.
     pub(crate) writing: bool,
+    /// The local server said its model is still loading, and nothing has come from it since.
+    pub(crate) loading: bool,
     /// Cards shown in the margin so far.
     pub(crate) cards: usize,
     /// What the status line shows.
@@ -91,6 +93,9 @@ impl Progress {
         if self.thinking {
             let s = now_ms.saturating_sub(self.started_ms) / 1_000;
             return format!("Turning it over \u{b7} {s} s");
+        }
+        if self.loading {
+            return "Loading your local model\u{2026}".into();
         }
         "Reading the whole note\u{2026}".into()
     }
@@ -1460,6 +1465,16 @@ mod tests {
     fn progress_reads_in_real_phases_and_never_guesses() {
         let mut p = Progress::new(1_000);
         assert_eq!(p.shown, "Reading the whole note\u{2026}");
+        let mut loading = Progress::new(0);
+        loading.loading = true;
+        loading.refresh(0);
+        assert_eq!(loading.shown, "Loading your local model\u{2026}");
+        loading.thinking = true;
+        loading.refresh(1_000);
+        assert_eq!(
+            loading.shown, "Turning it over \u{b7} 1 s",
+            "it has started"
+        );
         p.thinking = true;
         assert!(p.refresh(24_400));
         assert_eq!(p.shown, "Turning it over \u{b7} 23 s");

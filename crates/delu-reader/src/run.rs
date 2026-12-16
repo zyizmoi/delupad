@@ -36,11 +36,11 @@ pub struct PendingRun {
     /// run as [`RunOutcome::TooLong`] so the paragraph is not asked about again until
     /// its text changes.
     pub(crate) too_long: bool,
-    /// The run was shrunk to fit the local model's known window: it was
-    /// planned for this many reviewed blocks and sent with the first one
-    /// only. `None` when nothing was shrunk. The host says so on the
-    /// note's line instead of letting the read look whole.
-    pub(crate) shrunk_from: Option<usize>,
+    /// The reviewed blocks left out to fit the local model's known window: the run
+    /// was shrunk to its first one. Empty when nothing was left out. They stay unread.
+    pub(crate) unsent: Vec<BlockText>,
+    /// How many paragraphs the note has when the model was sent only one of them.
+    pub(crate) part_of: Option<usize>,
     /// Every kind a local model may raise is turned off: never sent, and
     /// `finish` fails it as [`ReaderError::NoKinds`](crate::ReaderError::NoKinds)
     /// so the person is told instead of a silent nothing.
@@ -74,10 +74,10 @@ impl PendingRun {
         self.too_long
     }
 
-    /// How many blocks the run was planned for when the known local window
-    /// shrunk it to the first one (`None` when nothing was shrunk).
+    /// How many paragraphs the note has when the known local window took only one
+    /// of them (`None` when the whole note was sent).
     pub fn shrunk_from(&self) -> Option<usize> {
-        self.shrunk_from
+        self.part_of
     }
 
     /// Sends the request to `llm`.
@@ -140,29 +140,6 @@ impl PendingRun {
                 id == &v.block_id && v.range.start() < range.end && range.start < v.range.end()
             })
     }
-}
-
-/// The prompt-only token estimate: a quarter of the request's characters
-/// (the mock's counting). Compared with the prompt tokens a server
-/// reports for a reply, a far smaller count means the server cut the
-/// prompt it was sent.
-pub(crate) fn prompt_estimate_tokens(req: &CompletionRequest) -> usize {
-    let chars = req.system.len()
-        + req
-            .messages
-            .iter()
-            .flat_map(|m| m.content.iter())
-            .map(|p| p.text.len())
-            .sum::<usize>();
-    chars / 4
-}
-
-/// The token estimate prepare uses against a local model's known context: the
-/// prompt estimate plus the output budget. The same arithmetic Ollama's
-/// per-request context sizing uses.
-pub(crate) fn estimate_tokens(req: &CompletionRequest) -> usize {
-    prompt_estimate_tokens(req)
-        + usize::try_from(req.max_output_tokens.unwrap_or(1024)).unwrap_or(1024)
 }
 
 /// What finishing a run produced.

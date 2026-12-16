@@ -140,6 +140,77 @@ fn merge_drop_counts(
 
 /// (settled until the text changes); fresh blocks fail the run (left
 /// unchecked for one automatic retry) and are remembered.
+/// How a request came to fit a local model's window.
+#[derive(Default)]
+struct Fit {
+    /// It does not fit even with one paragraph, so it is not sent.
+    too_long: bool,
+    /// The reviewed blocks left out.
+    unsent: Vec<BlockText>,
+    /// How many paragraphs the note has when only one of them is sent.
+    part_of: Option<usize>,
+}
+
+/// Over the window, the request is rebuilt around the first reviewed paragraph alone,
+/// with the headings for sense. `cap` is `None` for a cloud model or an unknown window.
+fn fit_window(
+    cap: Option<u32>,
+    snapshot: &[BlockText],
+    review: &mut Vec<BlockText>,
+    request: &mut delu_ai::CompletionRequest,
+    build: impl Fn(&[BlockText], &[BlockText]) -> delu_ai::CompletionRequest,
+) -> Fit {
+    let mut fit = Fit::default();
+    let Some(cap) = cap.map(|c| usize::try_from(c).unwrap_or(usize::MAX)) else {
+        return fit;
+    };
+    if delu_ai::estimate_request_tokens(request) > cap && !review.is_empty() {
+        fit.unsent = review.split_off(1);
+        let part: Vec<BlockText> = snapshot
+            .iter()
+            .filter(|b| b.heading || review.iter().any(|r| r.block_id == b.block_id))
+            .cloned()
+            .collect();
+        *request = build(&part, review);
+        let paragraphs = snapshot.iter().filter(|b| !b.heading).count();
+        fit.part_of = (paragraphs > 1).then_some(paragraphs);
+    }
+    fit.too_long = delu_ai::estimate_request_tokens(request) > cap;
+    fit
+}
+
+/// Whether a local server's own count says it did not read the whole prompt: a count at
+/// or near the window it had (within a thirty-second of it), or under half of what was
+/// sent. The count includes tokens it took from its cache.
+fn prompt_was_cut(
+    usage: delu_ai::Usage,
+    request: &delu_ai::CompletionRequest,
+    context_cap: Option<u32>,
+) -> bool {
+    let counted =
+        u64::from(usage.input) + u64::from(usage.cache_read) + u64::from(usage.cache_write);
+    if counted == 0 {
+        return false;
+    }
+    // Ollama's window is the one asked for with the request; elsewhere it is what the
+    // server reported for the model.
+    let window = if request.model.provider == delu_ai::ProviderKind::Ollama {
+        let asked = delu_ai::ollama_num_ctx(request);
+        Some(context_cap.map_or(asked, |cap| cap.min(asked)))
+    } else {
+        context_cap
+    };
+    let near_window = window.is_some_and(|w| counted >= u64::from(w - w / 32));
+    let sent = delu_ai::estimate_prompt_tokens(request) as u64;
+    let cut = near_window || (sent >= 64 && counted * 2 < sent);
+    if cut {
+        log::warn!(
+            "local server cut the prompt: sent ~{sent} tokens, it counted {counted} (window {window:?})"
+        );
+    }
+    cut
+}
+
 fn settle_weak_local(st: &mut NoteState, run: &PendingRun, run_id: u64) {
     use std::hash::{Hash, Hasher};
     let key = |b: &delu_ai::BlockText| {
@@ -1378,7 +1449,7 @@ impl<L: LlmClient> ReaderSession<L> {
         let session_key = delu_ai::SessionKey::derive(&[plan.note_id.as_str()]);
         let earlier_blocks: Vec<delu_ai::EarlierBlock> =
             earlier.iter().map(|e| e.block.clone()).collect();
-        let build = |review: &[BlockText]| {
+        let build = |note: &[BlockText], review: &[BlockText]| {
             let previous: Vec<BlockText> = st.map_or_else(Vec::new, |st| {
                 review
                     .iter()
@@ -1397,7 +1468,7 @@ impl<L: LlmClient> ReaderSession<L> {
                 max_per_block,
                 max_per_run,
                 max_tokens: output_tokens(model.provider.is_local(), thinking),
-                note: snapshot.clone(),
+                note: note.to_vec(),
                 earlier: earlier_blocks.clone(),
                 review: review.to_vec(),
                 previous,
@@ -1406,20 +1477,13 @@ impl<L: LlmClient> ReaderSession<L> {
                 thinking,
             })
         };
-        let mut request = build(&plan.blocks);
-        let mut too_long = false;
-        let mut shrunk_from = None;
-        if model.provider.is_local()
-            && let Some(cap) = self.local_context_cap
-        {
-            let cap = usize::try_from(cap).unwrap_or(usize::MAX);
-            if crate::run::estimate_tokens(&request) > cap && plan.blocks.len() > 1 {
-                shrunk_from = Some(plan.blocks.len());
-                plan.blocks.truncate(1);
-                request = build(&plan.blocks);
-            }
-            too_long = crate::run::estimate_tokens(&request) > cap;
-        }
+        let mut request = build(&snapshot, &plan.blocks);
+        let cap = self.local_context_cap.filter(|_| model.provider.is_local());
+        let Fit {
+            too_long,
+            unsent,
+            part_of,
+        } = fit_window(cap, &snapshot, &mut plan.blocks, &mut request, build);
         // A manual Check me whose reply truncates at the tier cap retries once
         // with the cap raised toward the task ceiling (both attempts counted);
         // an automatic run never raises (Article 3 budget decision, tiers).
@@ -1435,7 +1499,8 @@ impl<L: LlmClient> ReaderSession<L> {
             earlier,
             allowed: Vec::new(),
             too_long,
-            shrunk_from,
+            unsent,
+            part_of,
             no_kinds,
         }
     }
@@ -1549,6 +1614,7 @@ impl<L: LlmClient> ReaderSession<L> {
         // The reply is checked against the feedback as filed under the note's current key.
         run.plan.note_id = self.sync_key(ws, &path)?;
         let run_id = run.plan.run_id;
+        let local_context_cap = self.local_context_cap;
         let Some(st) = self.notes.get_mut(&path) else {
             return Ok(RunOutcome::Discarded);
         };
@@ -1563,6 +1629,8 @@ impl<L: LlmClient> ReaderSession<L> {
             }
             return Ok(RunOutcome::Discarded);
         }
+        // What a shrunk run never sent stays unread, however this run settles.
+        st.engine.leave_unread(run_id, &run.unsent);
         // The model that actually answered (a fallback retry names it on the reply);
         // annotations from this run are stored under it, so the card meta line shows
         // the model that ran, never the one that was refused.
@@ -1596,28 +1664,16 @@ impl<L: LlmClient> ReaderSession<L> {
             st.streaming = None;
             return Ok(RunOutcome::TooLong);
         }
-        // A server that counted far fewer prompt tokens than were sent cut
-        // the prompt itself (Ollama truncates silently at its default
-        // window): the reply covers only part of the note, so it is not
-        // read-and-empty. It settles like a weak local answer, with the
-        // counts in the log for the next debugging round.
+        // A server that cut the prompt answered about part of the note only, so the
+        // reply is not read-and-empty, whatever it says: it settles as too long for
+        // the model, with the counts in the log.
         if run.request.model.provider.is_local()
             && let Ok(reply) = &result
-            && reply.usage.input > 0
+            && prompt_was_cut(reply.usage, &run.request, local_context_cap)
         {
-            let estimate = crate::run::prompt_estimate_tokens(&run.request) as u64;
-            if estimate >= 64 && u64::from(reply.usage.input) * 2 < estimate {
-                log::warn!(
-                    "local server cut the prompt: sent ~{estimate} tokens, it counted {}",
-                    reply.usage.input
-                );
-                settle_weak_local(st, &run, run_id);
-                st.streaming = None;
-                return Ok(RunOutcome::NothingUsable {
-                    unlocated: 0,
-                    drops: Vec::new(),
-                });
-            }
+            st.engine.run_completed(run_id);
+            st.streaming = None;
+            return Ok(RunOutcome::TooLong);
         }
         let mut validate_drops: delu_ai::DropCounts = Vec::new();
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
@@ -2811,6 +2867,13 @@ mod tests {
             session.tick(&ws, 200_000, ENV).is_empty(),
             "the run settled its blocks instead of replanning them"
         );
+        assert!(!read(&session, &path, 2), "never judged, so never read");
+    }
+
+    /// Whether block `index` of the note counts as read.
+    fn read(session: &Session, path: &VaultPath, index: usize) -> bool {
+        let id = session.block_id(path, index).unwrap();
+        session.notes[path].engine.reviewed_text(id).is_some()
     }
 
     /// Shrinking to fit the known window records how many blocks were
@@ -2824,8 +2887,8 @@ mod tests {
             .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
             .unwrap();
         assert_eq!(whole.shrunk_from(), None);
-        let two =
-            u32::try_from(crate::run::estimate_tokens(whole.request())).expect("estimate fits u32");
+        let two = u32::try_from(delu_ai::estimate_request_tokens(whole.request()))
+            .expect("estimate fits u32");
         // A fresh session: the first prepare left a run in flight.
         let (ws, mut session, path, _llm) =
             setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
@@ -2835,6 +2898,17 @@ mod tests {
             .unwrap();
         assert_eq!(shrunk.shrunk_from(), Some(2));
         assert_eq!(shrunk.plan().blocks.len(), 1);
+        let sent: String = shrunk
+            .request()
+            .messages
+            .iter()
+            .flat_map(|m| m.content.iter().map(|p| p.text.as_str()))
+            .collect();
+        assert!(sent.contains("minimum parking"), "the first paragraph goes");
+        assert!(
+            !sent.contains("rides the bus"),
+            "the second one does not: {sent}"
+        );
         assert!(
             !shrunk.too_long_for_model(),
             "the shrunk run fits: it is sent"
@@ -2883,11 +2957,131 @@ mod tests {
                 .finish(&mut ws, run, Ok(reply), 2_000)
                 .await
                 .unwrap();
-            assert!(
-                matches!(outcome, RunOutcome::NothingUsable { .. }),
-                "cut prompt: {outcome:?}"
-            );
+            assert_eq!(outcome, RunOutcome::TooLong, "a cut prompt");
         });
+    }
+
+    /// What a run over one note settles as when the server's reply says it counted
+    /// `usage` prompt tokens.
+    fn outcome_counting(
+        provider: ProviderKind,
+        cap: Option<u32>,
+        text: &str,
+        usage: delu_ai::Usage,
+    ) -> RunOutcome {
+        let (mut ws, mut session, path, _llm) = setup_with(MockLlm::new(), provider, text);
+        session.set_local_context_cap(cap);
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            assert!(!run.too_long_for_model(), "it is sent");
+            let reply = delu_ai::CompletionResponse {
+                text: "{\"nothing_to_flag\":true,\"annotations\":[]}".into(),
+                usage,
+                model: "m".into(),
+            };
+            session
+                .finish(&mut ws, run, Ok(reply), 2_000)
+                .await
+                .unwrap()
+        })
+    }
+
+    fn counted(input: u32, cache_read: u32) -> delu_ai::Usage {
+        delu_ai::Usage {
+            input,
+            cache_read,
+            ..delu_ai::Usage::default()
+        }
+    }
+
+    /// H6: a count at the window is a cut prompt, even when it is far more than half
+    /// of what was sent. Well under the window, the reply is a full answer.
+    #[test]
+    fn a_count_at_the_window_is_never_a_full_answer() {
+        let lm = |input| {
+            outcome_counting(
+                ProviderKind::LmStudio,
+                Some(4096),
+                TWO_PARAS,
+                counted(input, 0),
+            )
+        };
+        assert_eq!(lm(4_000), RunOutcome::TooLong);
+        assert!(matches!(lm(900), RunOutcome::Empty { .. }), "{:?}", lm(900));
+        // Ollama's window is the 8,192 asked for, not the 16,384 ceiling.
+        let ollama = |input| {
+            outcome_counting(
+                ProviderKind::Ollama,
+                Some(delu_ai::OLLAMA_MAX_NUM_CTX),
+                TWO_PARAS,
+                counted(input, 0),
+            )
+        };
+        assert_eq!(ollama(8_000), RunOutcome::TooLong);
+        assert!(matches!(ollama(900), RunOutcome::Empty { .. }));
+    }
+
+    /// Tokens a server took from its cache were still read: they count.
+    #[test]
+    fn a_cached_prompt_is_not_a_cut_one() {
+        let outcome = outcome_counting(ProviderKind::LmStudio, None, TWO_PARAS, counted(3, 900));
+        assert!(matches!(outcome, RunOutcome::Empty { .. }), "{outcome:?}");
+    }
+
+    /// H6 for Chinese text: a quarter of the bytes is far too few tokens, so a note
+    /// that cannot fit is not sent, and one cut to the window is seen to be cut.
+    #[test]
+    fn chinese_text_is_counted_by_the_character() {
+        let note = format!("# T\n\n{}\n", "今天天气很好我们去公园散步。".repeat(400));
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+        let whole = session
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+            .unwrap();
+        let tokens = delu_ai::estimate_prompt_tokens(whole.request());
+        assert!(tokens > 5_600, "one per character: {tokens}");
+        let output = whole.request().max_output_tokens.unwrap();
+        let window = u32::try_from(tokens).unwrap() + output - 500;
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+        session.set_local_context_cap(Some(window));
+        let run = session
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+            .unwrap();
+        assert!(
+            run.too_long_for_model(),
+            "bytes/4 would have let it through"
+        );
+        // No window known: a server that kept 2,048 of them cut the note.
+        let outcome = outcome_counting(ProviderKind::LmStudio, None, &note, counted(2_048, 0));
+        assert_eq!(outcome, RunOutcome::TooLong);
+    }
+
+    /// H3: what a shrunk run did not send is still unread afterwards.
+    #[test]
+    fn a_shrunk_run_leaves_the_rest_unread() {
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let whole = session
+            .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+            .unwrap();
+        let two = u32::try_from(delu_ai::estimate_request_tokens(whole.request())).unwrap();
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_responses(["{\"nothing_to_flag\":true,\"annotations\":[]}"]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        session.set_local_context_cap(Some(two - 1));
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+                .unwrap();
+            session.run(&mut ws, run, 1_000).await.unwrap();
+        });
+        assert!(read(&session, &path, 1), "the sent paragraph is read");
+        assert!(!read(&session, &path, 2), "the other one is not");
     }
 
     /// A weak local answer (broken JSON) settles as nothing usable: no error, no
