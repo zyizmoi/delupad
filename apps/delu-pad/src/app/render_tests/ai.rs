@@ -1451,7 +1451,7 @@ fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext)
     // Inside the gap: the rest are waiting, never lost.
     let waiting = ws.read_with(cx, |w, cx| w.reader.status_text(cx, ws.entity_id()));
     assert!(
-        waiting.contains("waiting to read"),
+        waiting.contains("will read"),
         "the bar says the finished paragraphs are waiting out the gap: {waiting}"
     );
     // Let the gap end: one coalesced run for the three waiting paragraphs.
@@ -3719,9 +3719,42 @@ fn no_provider_ready_the_status_says_automatic_reads_are_paused(cx: &mut TestApp
     crate::delu_reader::env::set_power_for_test(None);
     assert_eq!(held, "no provider ready", "the evaluate named the hold");
     assert!(
-        status.contains("no provider ready"),
-        "the bar says why Enter read nothing: {status}"
+        status.contains("Connect an AI and Delu can read this note."),
+        "the bar says why Enter read nothing, in plain words: {status}"
     );
+}
+
+/// PO follow-up 2: the Delu button's small window (and the phone pill's toast)
+/// name the state in plain words and offer the one button that moves it:
+/// Set up with no AI connected, Review permission under the consent hold,
+/// Check me where a press can work, and never a bare "idle".
+#[gpui::test]
+fn the_status_popover_names_the_state_and_the_fix(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::StatusAction;
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nSome text for the bar to read.\n");
+    draw(cx, &ws, (1360., 900.));
+    let pop = |ws: &Entity<Workspace>, cx: &mut TestAppContext| {
+        ws.read_with(cx, |w, cx| w.reader.status_popover(cx, ws.entity_id()))
+    };
+    ws.update(cx, |w, _| {
+        w.reader.held = "no provider ready";
+        w.reader.wake_at = None;
+    });
+    let (line, act) = pop(&ws, cx);
+    assert_eq!(line, "Connect an AI and Delu can read this note.");
+    assert_eq!(act, Some(StatusAction::OpenAiSettings));
+    ws.update(cx, |w, _| w.reader.consent_held = true);
+    let (line, act) = pop(&ws, cx);
+    assert_eq!(line, "Delu reads this note only with your permission.");
+    assert_eq!(act, Some(StatusAction::ReviewConsent));
+    ws.update(cx, |w, _| {
+        w.reader.consent_held = false;
+        w.reader.held = "";
+        w.reader.nothing_until = 0;
+    });
+    let (line, act) = pop(&ws, cx);
+    assert_eq!(line, "Delu has not read this note yet.");
+    assert_eq!(act, Some(StatusAction::CheckMe));
 }
 
 /// "Put it here" on the open note, from inside a handler (the path that froze the app).

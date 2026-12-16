@@ -1717,6 +1717,9 @@ fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
+    // PO follow-up 2: with no AI connected the toast says the state in plain
+    // words, not a bare "nothing here".
+    ws.update(cx, |w, _| w.reader.held = "no provider ready");
     let pill = cx.debug_bounds("bb-notes").expect("the notes pill");
     cx.simulate_click(pill.center(), gpui::Modifiers::none());
     cx.run_until_parked();
@@ -1724,6 +1727,13 @@ fn the_notes_pill_says_so_when_there_is_nothing(cx: &mut TestAppContext) {
     assert!(
         cx.debug_bounds("toaster").is_some(),
         "tapping the empty pill shows a toast"
+    );
+    let titles = cx.update(|_, cx| crate::design::toast::titles(cx));
+    assert!(
+        titles
+            .iter()
+            .any(|t| t == "Connect an AI and Delu can read this note."),
+        "the toast says the plain state line: {titles:?}"
     );
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
