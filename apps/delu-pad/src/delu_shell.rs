@@ -2557,14 +2557,11 @@ impl Workspace {
         } else {
             (room, words_extra)
         };
-        // The Links button measured: padding, the graph glyph, the gaps, the word,
-        // and the count beside it when there is one.
+        // The Links button measured: padding, the graph glyph, the gap and the word.
+        // (No count is drawn: slice D decided a dot, no badge. The number
+        // lives only in the button's name and tooltip.)
         let links_w = if has_links {
-            let mut w = bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.;
-            if links_count > 0 {
-                w += 6. + bar_text_w(window, &links_count.to_string(), 12.5, FontWeight(600.));
-            }
-            w
+            bar_text_w(window, "Links", 12.5, FontWeight(600.)) + 39.
         } else {
             0.
         };
@@ -2707,12 +2704,13 @@ impl Workspace {
         let links_el = (has_links && (plan.links || plan.links_icon)).then(|| {
             let on = self.gx.note_connections;
             let icon_only = !plan.links;
-            // One name in both forms, the count included: the tooltip and
-            // the screen-reader label never change with the fold.
+            // One name in both forms, the count included when there is one:
+            // the tooltip and the screen-reader label never change with
+            // the fold. No count is drawn (slice D: a dot, no badge).
             let name: SharedString = match links_count {
-                0 => "Links, no links".into(),
-                1 => "Links, 1 link".into(),
-                n => format!("Links, {n} links").into(),
+                0 => "Links".into(),
+                1 => "1 link".into(),
+                n => format!("{n} links").into(),
             };
             let el = div()
                 .id("tb-conn")
@@ -2750,11 +2748,6 @@ impl Workspace {
                     div()
                         .debug_selector(|| "tb-conn-label".into())
                         .child("Links")
-                }))
-                .children((plan.links && links_count > 0).then(|| {
-                    div()
-                        .debug_selector(|| "tb-conn-count".into())
-                        .child(links_count.to_string())
                 }))
                 .when(self.gx_live_dot(), |d| {
                     // Slice D: the silent signal — a 6 px ink dot, no badge. Item 14:
