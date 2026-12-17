@@ -164,6 +164,7 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     draw(cx, &ws, (390., 844.));
     assert!(editor_focused(&ws, cx), "the note is being typed in");
     let hides = ws.read_with(cx, |w, _| w.mobile.keyboard_hides);
+    let asks = ws.read_with(cx, |w, _| w.mobile.keyboard_requests);
     // the tap on the side panel icon
     let b = cx
         .debug_bounds("sidebar-toggle")
@@ -215,19 +216,99 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
         "the scrim closes it"
     );
     assert!(
-        !editor_focused(&ws, cx),
-        "the keyboard stays down: nothing took the keys"
+        editor_focused(&ws, cx),
+        "the keys go back to the note they were taken from"
     );
     ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
         assert_eq!(e.core.sel, sel, "the caret and selection are still there");
     });
-    // a tap in the text gives the editor the keys back (and on Android the IME with them)
+    // The keyboard stays down: the focus came back, but only a tap in the text asks for the IME.
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.mobile.keyboard_requests),
+        asks,
+        "no IME request just from closing the drawer"
+    );
+    // a tap in the text keeps the editor's keys (and on Android brings the IME)
     let text = cx.debug_bounds("page-text").expect("the text column");
     cx.simulate_click(text.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     assert!(editor_focused(&ws, cx), "a tap on the text resumes typing");
     crate::delu_mobile::set_keyboard(0.);
+}
+
+/// Beta 3 (QA r7-76, r7-82, r7-83): the drawer is a layer that borrows the keys. Closed by its
+/// toggle or by Esc, it gives them back to the note they came from, and a typed letter lands at
+/// the caret. The keyboard stays down: only a tap in the text asks for the IME.
+#[gpui::test]
+fn closing_the_drawer_gives_the_keys_back_to_the_note(cx: &mut TestAppContext) {
+    use delu_doc::editor::core::{Pos, Selection};
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (900., 800.));
+    // a caret at the end of the body, the note holding the keys
+    let block = ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        let focus = ed.read(cx).focus.clone();
+        window.focus(&focus, cx);
+        ed.update(cx, |e, cx| {
+            let block = e.core.units().last().expect("the body").id;
+            let mut end = 0;
+            e.core.doc.for_each_block(|b| {
+                if b.id == block {
+                    end = b.text.len();
+                }
+            });
+            e.core.sel = Selection::caret(Pos::new(block, end));
+            cx.notify();
+            block
+        })
+    });
+    draw(cx, &ws, (900., 800.));
+    assert!(editor_focused(&ws, cx), "the note is being typed in");
+    let asks = ws.read_with(cx, |w, _| w.mobile.keyboard_requests);
+    let mut want = "Cities copy the same parking quota.".to_owned();
+    for way in ["toggle", "escape"] {
+        ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+        draw(cx, &ws, (900., 800.));
+        assert!(
+            ws.read_with(cx, |w, _| w.mobile.drawer),
+            "{way}: the drawer opens"
+        );
+        assert!(!editor_focused(&ws, cx), "{way}: the drawer has the keys");
+        if way == "toggle" {
+            ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
+        } else {
+            cx.simulate_keystrokes("escape");
+        }
+        draw(cx, &ws, (900., 800.));
+        assert!(
+            !ws.read_with(cx, |w, _| w.mobile.drawer),
+            "{way}: the drawer closes"
+        );
+        assert!(
+            editor_focused(&ws, cx),
+            "{way}: the keys go back to the note"
+        );
+        cx.simulate_input("x");
+        cx.run_until_parked();
+        want.push('x');
+        let body = ws.read_with(cx, |w, cx| {
+            let ed = w.editor.as_ref().expect("editor").read(cx);
+            let mut text = String::new();
+            ed.core.doc.for_each_block(|b| {
+                if b.id == block {
+                    text = b.text.plain_text();
+                }
+            });
+            text
+        });
+        assert_eq!(body, want, "{way}: the letter lands at the caret");
+    }
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.mobile.keyboard_requests),
+        asks,
+        "no IME request from borrowing and giving back the keys"
+    );
 }
 
 /// Owner, 11 Dec 2026: tapping any button on the note page puts the soft keyboard
@@ -1030,10 +1111,11 @@ fn picking_a_note_in_the_drawer_opens_it_after_the_closing_frame(cx: &mut TestAp
 }
 
 /// Opening the phone drawer and closing it again keeps the caret where it was, on every way of
-/// closing it (QA 35: the caret jumped to the end of the note). The keys do not come back with
-/// it (owner, 6 Dec 2026): the keyboard stays down until a tap in the text.
+/// closing it (QA 35: the caret jumped to the end of the note), and gives the keys back to the
+/// note (beta 3, QA r7-76/r7-82/r7-83: they went nowhere). The keyboard stays down until a tap
+/// in the text.
 #[gpui::test]
-fn the_drawer_keeps_the_caret_and_leaves_the_keys_down_on_every_close(cx: &mut TestAppContext) {
+fn the_drawer_keeps_the_caret_and_gives_the_keys_back_on_every_close(cx: &mut TestAppContext) {
     use crate::editor::core::{Pos, Selection, TITLE};
     use gpui::{Modifiers, point};
     let files = vec![(
@@ -1096,8 +1178,8 @@ fn the_drawer_keeps_the_caret_and_leaves_the_keys_down_on_every_close(cx: &mut T
         let after = state(cx);
         assert_eq!(after.0, before.0, "{name}: the caret comes back exactly");
         assert!(
-            !after.1,
-            "{name}: the keys stay down; a tap in the text takes them"
+            after.1,
+            "{name}: the keys go back to the note; a tap brings the keyboard"
         );
     }
 }
@@ -1210,8 +1292,8 @@ fn the_phone_row_says_the_whole_sentence(cx: &mut TestAppContext) {
 }
 
 /// ⌘\ works the phone drawer, as the top-left control does (S2): it opens over
-/// the note, closes on the second press with the caret kept and the keys left
-/// down, and does nothing on the library screen. A tablet keeps it too.
+/// the note, closes on the second press with the caret kept and the keys back
+/// in the note, and does nothing on the library screen. A tablet keeps it too.
 #[gpui::test]
 fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -1243,8 +1325,8 @@ fn cmd_backslash_toggles_the_phone_drawer(cx: &mut TestAppContext) {
         "a second press shuts it"
     );
     assert!(
-        !editor_focused(&ws, cx),
-        "the keys stay down; a tap in the text takes them"
+        editor_focused(&ws, cx),
+        "the keys go back to the note; a tap in the text brings the keyboard"
     );
 
     // The library screen is the phone's home, not an overlay.
