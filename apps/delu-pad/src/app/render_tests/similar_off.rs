@@ -602,6 +602,57 @@ fn the_hourly_limit_counts_pairs_and_holds_over_a_restart(cx: &mut TestAppContex
     });
 }
 
+/// Comparing Delu starts by itself runs inside When: every 5 minutes waits for the sweep,
+/// only when I ask sends nothing, and the person's own press sends either way.
+#[gpui::test]
+fn comparing_runs_inside_when(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+    let _device = Device::new(true, true, true);
+    let _model = Model::hand_in();
+    let wire = Arc::new(Wire::default());
+    let (ws, cx) = seeded(cx, "", &wire);
+    let when = |cx: &mut VisualTestContext, c: Cadence| {
+        ws.update(cx, |w, cx| {
+            w.set_pref(|p| p.reader.cadence = c, cx);
+            w.graph.update(cx, |g, _| g.reset_gate_for_test());
+        });
+    };
+    let sweep = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(300));
+        settle(cx, &ws);
+    };
+
+    unplug(cx, &ws);
+    when(cx, Cadence::FiveMinutes);
+    plug(cx, &ws, &wire, false);
+    settle(cx, &ws);
+    let from = wire.calls();
+    let body = "Ferry timetables ignore the night shift.";
+    write(cx, &ws, "Ferry.md", body);
+    write(cx, &ws, "Pier.md", body);
+    assert_eq!(wire.calls(), from, "waits for the sweep");
+    sweep(cx);
+    assert!(wire.calls() > from, "the sweep compares what changed");
+
+    when(cx, Cadence::OnAsk);
+    let from = wire.calls();
+    let body = "Bakeries deserve cheaper morning electricity.";
+    write(cx, &ws, "Bread.md", body);
+    write(cx, &ws, "Ovens.md", body);
+    sweep(cx);
+    sweep(cx);
+    assert_eq!(wire.calls(), from, "only when I ask: nothing by itself");
+    assert!(!ws.read_with(cx, |w, cx| w.graph.read(cx).status().pending_recheck));
+    let me = ws.entity_id();
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.start_library_pass(me, cx));
+    });
+    settle(cx, &ws);
+    assert!(wire.sent_since(from).contains("morning electricity"));
+    when(cx, Cadence::Paragraph);
+}
+
 /// Stop ends a check of the whole library: what was already sent is answered, nothing more
 /// leaves, and only today's dollar limit would have held it before.
 #[gpui::test]
