@@ -298,6 +298,27 @@ fn layout_shape(n: usize, edges: &[(u32, u32, f32)], area_of: &[Option<u32>]) ->
 }
 
 /// The first paragraph of a note: past its header and headings, up to the next blank line.
+/// The sentence of `text` that holds `needle`, such as a link as it is written.
+fn sentence_around<'a>(text: &'a str, needle: &str) -> Option<&'a str> {
+    let at = text.find(needle)?;
+    let from = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
+    let line = text.get(from..)?.lines().next()?;
+    let at = at - from;
+    const ENDS: [&str; 3] = [". ", "? ", "! "];
+    let start = ENDS
+        .iter()
+        .filter_map(|m| line.get(..at)?.rfind(m).map(|i| i + m.len()))
+        .max()
+        .unwrap_or(0);
+    let after = at + needle.len();
+    let end = ENDS
+        .iter()
+        .filter_map(|m| line.get(after..)?.find(m).map(|i| after + i + 1))
+        .min()
+        .unwrap_or(line.len());
+    line.get(start..end).map(str::trim)
+}
+
 fn first_paragraph(text: &str) -> String {
     let body = match text.strip_prefix("---\n") {
         Some(rest) => rest.split_once("\n---").map_or("", |(_, after)| after),
@@ -1629,6 +1650,13 @@ impl GraphModel {
             .map_or_else(String::new, |text| first_paragraph(&text))
     }
 
+    /// The whole sentence of the note at `rel` around `quote`; `None` when it is not there.
+    pub(crate) fn sentence_with(&self, rel: &str, quote: &str) -> Option<String> {
+        let core = self.core.as_ref()?;
+        let text = super::library::read_note_head(core.root(), rel, 64 * 1024)?;
+        sentence_around(&text, quote).map(str::to_owned)
+    }
+
     /// The cards of the note at `path`; `writable` is false for a note that cannot be changed.
     pub(crate) fn cards(&self, path: &str, writable: bool) -> Vec<delu_graph::Card> {
         self.core
@@ -1894,5 +1922,25 @@ impl GraphModel {
         self.evaluate_checks(cx);
         cx.emit(GraphEvent::Changed);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod sentence_tests {
+    use super::sentence_around;
+
+    #[test]
+    fn the_sentence_around_a_link_is_whole() {
+        let text =
+            "---\ntags: []\n---\nFirst. Start with [[Shops]] today. Then more.\nAnother line.\n";
+        assert_eq!(
+            sentence_around(text, "[[Shops]]"),
+            Some("Start with [[Shops]] today.")
+        );
+        assert_eq!(
+            sentence_around("See [[Shops]]", "[[Shops]]"),
+            Some("See [[Shops]]")
+        );
+        assert_eq!(sentence_around("nothing here", "[[Shops]]"), None);
     }
 }

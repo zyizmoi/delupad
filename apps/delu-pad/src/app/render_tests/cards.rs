@@ -250,6 +250,28 @@ fn a_mark_in_the_other_note_is_changed_only_there(cx: &mut TestAppContext) {
     assert_eq!(title.as_deref(), Some("New tools"));
 }
 
+/// A linked note's foot says whose link it is, with the whole sentence that holds it.
+#[gpui::test]
+fn a_links_foot_shows_the_whole_sentence(cx: &mut TestAppContext) {
+    let here = "---\ndelu-id: 01CARDSELF\n---\n# Dull tools\n\nOn replacing things. Start with [[New tools]] first. Then decide.\n";
+    let (ws, cx) = open(cx, here, THERE, None);
+    let foot = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        let card = w.gx_card_with(&me, OTHER, cx).expect("the card");
+        w.gx_card_foot(&card, cx)
+            .into_iter()
+            .map(|l| (l.words, l.quote))
+            .collect::<Vec<_>>()
+    });
+    assert_eq!(
+        foot,
+        [(
+            "Linked in this note".to_owned(),
+            Some("Start with New tools first.".to_owned())
+        )]
+    );
+}
+
 /// The line is a button: Enter opens its menu, Esc closes it and nothing is written.
 #[gpui::test]
 fn the_cards_line_opens_and_closes_from_the_keyboard(cx: &mut TestAppContext) {

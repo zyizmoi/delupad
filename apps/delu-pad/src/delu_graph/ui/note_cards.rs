@@ -348,6 +348,11 @@ impl Workspace {
                 .sources()
                 .iter()
                 .any(|s| matches!(s, CardSource::Link { from, .. } if from == card.other()));
+            // The whole sentence: a line not yet indexed is only the link itself.
+            let sentence = |note: &str, text: &str| {
+                let whole = self.graph.read(cx).sentence_with(note, text);
+                plain_evidence(whole.as_deref().unwrap_or(text))
+            };
             let mut out = Vec::new();
             if outgoing {
                 out.push(FootLine {
@@ -355,7 +360,7 @@ impl Workspace {
                     quote: lines
                         .iter()
                         .find(|l| !from_other(l))
-                        .map(|l| l.text.clone()),
+                        .map(|l| sentence(me, &l.text)),
                 });
             }
             if incoming {
@@ -365,7 +370,7 @@ impl Workspace {
                         .iter()
                         .find(|l| from_other(l))
                         .or_else(|| lines.get(usize::from(outgoing)))
-                        .map(|l| l.text.clone()),
+                        .map(|l| sentence(card.other().as_str(), &l.text)),
                 });
             }
             return out;
