@@ -92,7 +92,7 @@ impl Editor {
         self.vim_enabled() && (self.vim.mode != VimMode::Insert || self.vim.flash.active)
     }
 
-    pub(super) fn vim_in_visual(&self) -> bool {
+    pub(crate) fn vim_in_visual(&self) -> bool {
         self.vim_enabled() && !self.vim.flash.active && self.vim.is_visual()
     }
 
@@ -120,7 +120,7 @@ impl Editor {
 
     /// A mouse selection ended: a range is Visual, a click leaves Visual for Normal; in Insert a
     /// click begins a new undo step (and what `.` repeats).
-    pub(super) fn vim_after_pointer(&mut self) {
+    pub(crate) fn vim_after_pointer(&mut self) {
         if !self.vim_enabled() {
             return;
         }

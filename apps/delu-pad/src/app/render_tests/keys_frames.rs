@@ -156,6 +156,44 @@ fn a_comment_gone_from_the_store_while_being_edited_hands_the_keys_to_the_text(
     run.end();
 }
 
+/// Vim's Visual ends where the selection becomes a caret, so `d` does not take a character.
+#[gpui::test]
+fn vim_leaves_visual_when_the_keys_come_back_as_a_caret(cx: &mut TestAppContext) {
+    for steps in [
+        // a card shut with Esc, deleted with D, and a comment saved with Return
+        &[Do::PressCard, Do::Keys("escape")][..],
+        &[Do::PressCard, Do::Keys("d")],
+        // ⌘⇧K is not bound under Vim: the selection bar's button sends this
+        &[Do::Comment, Do::Type("again"), Do::Keys("enter")],
+    ] {
+        let mut run = Run::start_as(cx, Has::Yours, DESKTOP, false);
+        run.w.ws.update(&mut run.w.cx, |ws, cx| ws.toggle_vim(cx));
+        run.flush();
+        let note = run.note();
+        // words dragged over with the pointer
+        run.step(Do::Select("second"));
+        let ed = run
+            .w
+            .ws
+            .read_with(&run.w.cx, |ws, _| ws.editor.clone().expect("editor"));
+        ed.update(&mut run.w.cx, |e, _| e.vim_after_pointer());
+        assert!(
+            ed.read_with(&run.w.cx, |e, _| e.vim_in_visual()),
+            "setup: Visual"
+        );
+        for step in steps {
+            run.step(*step);
+        }
+        assert!(text_has_keys(&mut run.w));
+        assert!(!ed.read_with(&run.w.cx, |e, _| e.vim_in_visual()));
+        run.step(Do::Keys("d"));
+        run.flush();
+        assert_eq!(run.note(), note);
+        run.w.ws.update(&mut run.w.cx, |ws, cx| ws.toggle_vim(cx));
+        run.end();
+    }
+}
+
 /// The phone's drawer takes the keys off a card without moving the selection in the note.
 #[gpui::test]
 fn the_phones_drawer_over_a_card_leaves_the_selection_as_it_was(cx: &mut TestAppContext) {

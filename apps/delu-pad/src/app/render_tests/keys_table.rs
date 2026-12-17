@@ -37,6 +37,8 @@ enum Do {
     Reply,
     /// The phone's library drawer, opened or shut.
     Drawer,
+    /// A comment on the selected words, as the selection bar asks for one.
+    Comment,
     Reload,
     /// The next frame leaves every card out, whatever the reason.
     LeftOut,
@@ -206,6 +208,11 @@ impl Run {
                 }
             }
         };
+        // the setup's own keys come up: held, a row's ⌘⇧K would read as their repeat
+        for key in ["cmd-shift-k", "enter", "backspace"] {
+            let keystroke = gpui::Keystroke::parse(key).expect("a key");
+            w.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+        }
         if size == PHONE {
             w.cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
         }
@@ -303,6 +310,9 @@ impl Run {
                     w.cx.simulate_event(gpui::KeyUpEvent { keystroke });
                 }
             }
+            Do::Comment => w.cx.update(|window, cx| {
+                window.dispatch_action(Box::new(crate::delu_reader::MarginNote), cx)
+            }),
             Do::Drawer => {
                 w.cx.update(|window, cx| w.ws.update(cx, |ws, cx| ws.toggle_drawer(window, cx)))
             }

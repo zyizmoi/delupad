@@ -5278,6 +5278,8 @@ impl Workspace {
                 e.core.cell_sel = None;
                 e.core.clear_extras();
                 e.core.sel = crate::editor::core::Selection::caret(end);
+                // Vim: a caret is not a Visual selection
+                e.vim_after_pointer();
                 cx.notify();
             });
         }
@@ -5669,6 +5671,7 @@ impl Workspace {
             e.core.cell_sel = None;
             e.core.clear_extras();
             e.core.sel = crate::editor::core::Selection::caret(caret);
+            e.vim_after_pointer();
             cx.notify();
         });
     }
