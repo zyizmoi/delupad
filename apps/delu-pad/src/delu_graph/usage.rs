@@ -12,7 +12,8 @@ pub(crate) const KEEP: usize = 200;
 /// One relation check.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct UsageRecord {
-    /// When it started, Unix ms.
+    /// When it was sent, Unix ms. Written then, so a call that fails or is cut off by a quit
+    /// still counts toward the hour.
     pub(crate) at: i64,
     /// Provider and model, `anthropic/claude-haiku-5-5`.
     pub(crate) model: String,
@@ -105,6 +106,14 @@ impl UsageLedger {
         self.records.push_back(r);
         while self.records.len() > KEEP {
             self.records.pop_front();
+        }
+    }
+
+    /// Fills in the record of the call sent at `r.at`; adds it when there is none.
+    pub(crate) fn settle(&mut self, r: UsageRecord) {
+        match self.records.iter_mut().rev().find(|x| x.at == r.at) {
+            Some(x) => *x = r,
+            None => self.push(r),
         }
     }
 

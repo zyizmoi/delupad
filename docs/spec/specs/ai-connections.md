@@ -821,7 +821,7 @@ changed default can never override a choice.
 switches keep their positions.
 
 **The daily limit bounds the cost**: reads and pair checks share it, and
-pair checks keep their own 6 an hour (§8).
+pair checks keep their own 6 pairs an hour (§8).
 
 ### 6.1 The 30 MB download
 
@@ -927,7 +927,9 @@ paragraph: at most 6 reads by the 90 s spacing, realistically 2 to 4,
 about $0.0006 to $0.004; pair checks, on by default since 16 Dec, about 1 pair per 10 min
 under the internal throttle, about $0.0001; Similar, 0 tokens. The triggers and the throttle stay
 the same; what is new is that a new person pays for pair checks too: at
-most 6 calls an hour, so under $0.005 an hour, inside the daily limit.
+most 6 pairs an hour (the old stepper's words; the limit counts pairs, is filled from the usage
+log after a restart and counts failed calls), so at most 6 calls and under $0.005 an hour, inside
+the daily limit.
 The look after Turn on (§5.2) is one call. Per 150-note
 library pass: candidate pairs (a handful to a few dozen) × about
 $0.0005/5 pairs, exact estimate shown before running, inside the one

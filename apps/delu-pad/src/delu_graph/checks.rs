@@ -425,8 +425,9 @@ pub(crate) fn plan(
     checked: &Checked,
     model: &ModelRef,
     session: Option<SessionKey>,
+    most: usize,
 ) -> Option<Plan> {
-    let picks = candidates(core, prefs, scope, checked, &model.to_string(), MAX_PAIRS);
+    let picks = candidates(core, prefs, scope, checked, &model.to_string(), most);
     let pairs: Vec<Pair> = picks
         .iter()
         .filter_map(|(a, b)| pair_of(core, a, b))
@@ -759,17 +760,24 @@ pub(crate) mod tests {
         use delu_ai::{DailyBudget, MicroUsd};
         let mut gate = RelationGate::new(2);
         let budget = DailyBudget::new(MicroUsd(10_000));
-        assert!(gate.try_start(0, 0, &budget, MicroUsd(1_000)).is_ok());
-        assert!(gate.try_start(1, 0, &budget, MicroUsd(1_000)).is_ok());
+        assert!(gate.try_start(0, 1, 0, &budget, MicroUsd(1_000)).is_ok());
+        assert!(gate.try_start(1, 1, 0, &budget, MicroUsd(1_000)).is_ok());
         assert_eq!(
-            denied_reason(gate.try_start(2, 0, &budget, MicroUsd(1_000)).unwrap_err()),
+            denied_reason(
+                gate.try_start(2, 1, 0, &budget, MicroUsd(1_000))
+                    .unwrap_err()
+            ),
             "more comparisons later"
         );
         let mut fresh = RelationGate::new(6);
         let mut spent = DailyBudget::new(MicroUsd(10_000));
         spent.record(0, MicroUsd(9_500));
         assert_eq!(
-            denied_reason(fresh.try_start(0, 0, &spent, MicroUsd(1_000)).unwrap_err()),
+            denied_reason(
+                fresh
+                    .try_start(0, 1, 0, &spent, MicroUsd(1_000))
+                    .unwrap_err()
+            ),
             "daily limit reached"
         );
         assert_eq!(fresh.used(0), 0, "a refused check is not counted");
@@ -843,7 +851,7 @@ pub(crate) mod tests {
         build(&mut core, Some(emb));
         let prefs = GraphPrefs::default();
         let checked = Checked::default();
-        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+        let plan = plan(&core, &prefs, None, &checked, &model(), None, MAX_PAIRS)
             .expect("the two notes are similar candidates");
         assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
         let pair = &plan.pairs[0];
@@ -932,7 +940,7 @@ pub(crate) mod tests {
         build(&mut core, Some(emb));
         let prefs = GraphPrefs::default();
         let checked = Checked::default();
-        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+        let plan = plan(&core, &prefs, None, &checked, &model(), None, MAX_PAIRS)
             .expect("the two notes are similar candidates");
         assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
         let reply =
@@ -1111,7 +1119,7 @@ pub(crate) mod tests {
         build(&mut core, Some(emb));
         let prefs = GraphPrefs::default();
         let checked = Checked::default();
-        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+        let plan = plan(&core, &prefs, None, &checked, &model(), None, MAX_PAIRS)
             .expect("the two notes are similar candidates");
         let out = apply_reply(&mut core, &plan, "{\"pairs\":[]}", "mock", 99).unwrap();
         assert_eq!(out.proposed, 0);

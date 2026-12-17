@@ -119,8 +119,8 @@ pub(crate) struct GraphStatus {
     pub(crate) stale: bool,
     /// Why automatic relation checks are held ("" when none is).
     pub(crate) held: &'static str,
-    pub(crate) checks_used: u32,
-    pub(crate) checks_cap: u32,
+    pub(crate) pairs_used: u32,
+    pub(crate) pairs_cap: u32,
     /// Spent today, shared with Delu, and its cap, micro-dollars.
     pub(crate) spent_micro: u64,
     pub(crate) cap_micro: u64,
@@ -395,6 +395,11 @@ impl GraphModel {
         self.checked = Checked::parse(&core.read_state("checked.txt"));
         self.last_ms = core.read_state("lastcheck.txt").trim().parse().unwrap_or(0);
         self.usage = UsageLedger::parse(&core.read_state("usage.jsonl"));
+        // A restart does not open a fresh hour.
+        let now = now_i64();
+        for r in self.usage.records() {
+            self.gate.restore(now, r.at, u32::from(r.pairs));
+        }
         self.core = Some(core);
         self.phase = Phase::Loading;
         self.schedule_build(false, cx);
@@ -1178,6 +1183,9 @@ impl GraphModel {
         }
         let session = SessionKey::derive(&["delu-graph", core.vault_id()]);
         let scope = (!self.library_pass).then(|| self.check_scope.clone());
+        // One call carries as many pairs as the hour's limit lets it, and is not split to
+        // fill what is left of an hour: the rules it sends cost the same for one pair as for five.
+        let most = checks::MAX_PAIRS.min(self.gate.cap() as usize);
         let Some(plan) = checks::plan(
             core,
             &self.prefs,
@@ -1185,6 +1193,7 @@ impl GraphModel {
             &self.checked,
             &llm.model,
             Some(session),
+            most,
         ) else {
             self.check_scope.clear();
             self.library_pass = false;
@@ -1192,7 +1201,11 @@ impl GraphModel {
         };
         let now = now_ms();
         let allowed = match &self.spend {
-            Some(s) => s.borrow().start_relation_check(&mut self.gate, now),
+            Some(s) => s.borrow().start_relation_check(
+                &mut self.gate,
+                now,
+                u32::try_from(plan.pairs.len()).unwrap_or(u32::MAX),
+            ),
             None => Ok(()),
         };
         if let Err(d) = allowed {
@@ -1224,10 +1237,17 @@ impl GraphModel {
                 .max_output_tokens
                 .map(|n| n + delu_ai::thinking_headroom(t.thinking));
         }
+        let at = i64::try_from(now).unwrap_or(i64::MAX);
         cx.spawn(async move |this, cx| {
             // The switches may have moved since this was planned.
             if !this
-                .update(cx, |m, cx| m.may_still_send(&plan, cx))
+                .update(cx, |m, cx| {
+                    let send = m.may_still_send(&plan, at, cx);
+                    if send {
+                        m.note_sent(at, &plan, &model, test_double);
+                    }
+                    send
+                })
                 .unwrap_or(false)
             {
                 return;
@@ -1244,7 +1264,7 @@ impl GraphModel {
             let result = client.complete(req).await;
             let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
             let _ = this.update(cx, |m, cx| {
-                m.finish_check(&plan, &model, test_double, result, ms, cx)
+                m.finish_check(&plan, at, &model, test_double, result, ms, cx)
             });
         })
         .detach();
@@ -1252,11 +1272,12 @@ impl GraphModel {
 
     /// Whether every pair of a planned check may still be compared. If not, nothing of it
     /// is sent and what is still allowed is planned again.
-    fn may_still_send(&mut self, plan: &checks::Plan, cx: &mut Context<Self>) -> bool {
+    fn may_still_send(&mut self, plan: &checks::Plan, at: i64, cx: &mut Context<Self>) -> bool {
         let rules = LinkRules::of(&self.prefs);
         if plan.pairs.iter().all(|p| rules.may_compare(&p.a, &p.b)) {
             return true;
         }
+        self.gate.release(at);
         self.checking = false;
         cx.emit(GraphEvent::Changed);
         cx.notify();
@@ -1264,9 +1285,28 @@ impl GraphModel {
         false
     }
 
+    /// Writes a call into the ledger as it leaves: the hourly limit is filled from it after
+    /// a restart, whatever the call comes to.
+    fn note_sent(&mut self, at: i64, plan: &checks::Plan, model: &ModelRef, test_double: bool) {
+        self.usage.push(UsageRecord::new(
+            at,
+            &model.to_string(),
+            &delu_ai::Usage::default(),
+            0,
+            0,
+            plan.pairs.len(),
+            0,
+            test_double,
+        ));
+        if let Some(c) = &self.core {
+            c.write_state("usage.jsonl", &self.usage.to_text());
+        }
+    }
+
     fn finish_check(
         &mut self,
         plan: &checks::Plan,
+        at: i64,
         model: &ModelRef,
         test_double: bool,
         result: Result<CompletionResponse, LlmError>,
@@ -1359,8 +1399,8 @@ impl GraphModel {
                     }
                     None => 0,
                 };
-                self.usage.push(UsageRecord::new(
-                    i64::try_from(now).unwrap_or(0),
+                self.usage.settle(UsageRecord::new(
+                    at,
                     &name,
                     &resp.usage,
                     ms,
@@ -1373,6 +1413,8 @@ impl GraphModel {
                     c.write_state("usage.jsonl", &self.usage.to_text());
                     c.write_state("checked.txt", &self.checked.to_text());
                 }
+                // What is left to compare changed; the ledger's length did not.
+                self.estimate.borrow_mut().take();
                 self.last_ms = i64::try_from(now).unwrap_or(0);
                 // The last check time is kept on this device (review Medium):
                 // after a restart the footer still says when checks last landed.
@@ -1439,7 +1481,7 @@ impl GraphModel {
             .unwrap_or_default();
         let pairs =
             checks::candidates(core, &self.prefs, None, &self.checked, &model, usize::MAX).len();
-        let calls = pairs.div_ceil(checks::MAX_PAIRS);
+        let calls = pairs.div_ceil(checks::MAX_PAIRS.min(self.gate.cap() as usize));
         // A model on this computer has no price to estimate with.
         let local = self
             .llm
@@ -1450,7 +1492,8 @@ impl GraphModel {
         } else {
             self.usage
                 .records()
-                .filter(|r| !r.test_double)
+                // A failed call cost nothing and says nothing about the next one.
+                .filter(|r| !r.test_double && r.cost_micro > 0)
                 .map(|r| r.cost_micro)
                 .max()
                 .unwrap_or(1_000)
@@ -1712,8 +1755,8 @@ impl GraphModel {
             proposed: stats.as_ref().map_or(0, |s| s.proposed),
             stale: self.stale || !self.dirty.is_empty(),
             held: self.held,
-            checks_used: self.gate.used(i64::try_from(now).unwrap_or(0)),
-            checks_cap: self.gate.cap(),
+            pairs_used: self.gate.used(i64::try_from(now).unwrap_or(0)),
+            pairs_cap: self.gate.cap(),
             spent_micro: spent,
             cap_micro: cap,
             layout_hot: self.layout_hot,
