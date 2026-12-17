@@ -18,7 +18,7 @@ use delu_graph::{
     Evidence, ExtractConfig, FilesFact, FindAnswer, FindConfidence, GraphData, LastLineFacts,
     LinePair, LogPick, MarkKey, NoteKey, NoteOp, NoteSource, Offer, Origin, Pick, PickEffect,
     RelationEvent, RelationKey, Seen, SimilarFact, Sitting, Status, StemResolver, Undo,
-    UndoRefused, Weight, Wrote, cards, cards_seen, check_candidates, hidden_finds, ingest,
+    UndoRefused, Weight, Wrote, cards, cards_seen, check_candidates, hidden_edges, ingest,
     last_line, pick_effect, saved_finds,
 };
 
@@ -1758,7 +1758,7 @@ fn two_finds_for_the_same_notes_leave_one_in_the_graph() {
             Status::Proposed,
             0.9,
         );
-        let hidden = hidden_finds(&data, &Decisions::default(), &[], true);
+        let hidden = hidden_edges(&data, &Decisions::default(), &[], true);
         assert_eq!(hidden, vec![pair], "the tension is the one shown");
         assert!(!hidden.contains(&margin));
         let all = cards(&a, &data, &Decisions::default(), &[], true);
@@ -1788,7 +1788,7 @@ fn a_low_find_is_not_drawn_and_a_medium_one_is() {
             Status::Live,
             weight,
         );
-        let hidden = hidden_finds(&data, &Decisions::default(), &[], true);
+        let hidden = hidden_edges(&data, &Decisions::default(), &[], true);
         assert_eq!(!hidden.contains(&id), drawn, "weight {weight}");
         assert_eq!(
             cards(&a, &data, &Decisions::default(), &[], true).len(),
@@ -1809,7 +1809,7 @@ fn switched_off_leaves_marks_and_no_finds() {
     let (a, b) = (k("a.md"), k("b.md"));
     let id = reader_edge(&mut data, EdgeType::PullsAgainst, &a, &b, Status::Live, 0.7);
     let log = Decisions::default();
-    assert_eq!(hidden_finds(&data, &log, &[], false), vec![id.clone()]);
+    assert_eq!(hidden_edges(&data, &log, &[], false), vec![id.clone()]);
     let off = Seen {
         finds: false,
         ..Seen::all(true)
@@ -1854,5 +1854,31 @@ fn a_dismissed_margin_note_leaves_the_similar_topic() {
     let all = cards(&a, &data, &log, &[], true);
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].word(), CardWord::SimilarTopic);
-    assert_eq!(hidden_finds(&data, &log, &[], true), vec![pair]);
+    assert_eq!(hidden_edges(&data, &log, &[], true), vec![pair]);
+}
+
+/// Not related takes the device's line with the find.
+#[test]
+fn not_related_takes_the_similar_line_too() {
+    let mut data = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let similar = add_edge(
+        &mut data,
+        EdgeType::SimilarTo,
+        &a,
+        &b,
+        Origin::Computed,
+        Status::Live,
+        0.9,
+    );
+    let log = Decisions::fold(&[dismissed(
+        &a,
+        &b,
+        EdgeType::Supports,
+        &pair_basis(&data, &a, &b),
+        2,
+    )]);
+    log.apply(&mut data);
+    assert!(hidden_edges(&data, &log, &[], true).contains(&similar));
+    assert!(cards(&a, &data, &log, &[], true).is_empty());
 }

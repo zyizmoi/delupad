@@ -278,7 +278,7 @@ impl GraphCore {
         // Two notes have one line and one in every count (§3): the other finds stay in the
         // log and in the data, only out of the drawing.
         let data = engine.data();
-        let hide: HashSet<EdgeId> = delu_graph::hidden_finds(
+        let hide: HashSet<EdgeId> = delu_graph::hidden_edges(
             data,
             engine.decisions(),
             self.rules.left_out(),

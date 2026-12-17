@@ -669,7 +669,7 @@ pub struct Seen<'a> {
     pub finds: bool,
     /// Whether the finds saved from comparing notes are shown (it needs similar notes).
     pub saved_finds: bool,
-    /// The edges [`hidden_finds`] took out of the graph's drawing, with the status each had.
+    /// The edges [`hidden_edges`] took out of the graph's drawing, with the status each had.
     /// Their cards still know what they stood on.
     pub hidden: Option<&'a HashMap<EdgeId, Status>>,
 }
@@ -750,20 +750,26 @@ pub fn cards_seen(
     out
 }
 
-/// The find edges that are not drawn or counted, so two notes have one line, one entry and
+/// The edges that are not drawn or counted, so two notes have one line, one entry and
 /// one in every count (§3): under a person's mark, after an answer, a find whose passage
 /// changed or that was not sure enough, and every find of a pair but the one its card shows
 /// (tension first, then the surest). With `finds` off, every find is left out. A find the
 /// person confirmed stays while no mark of theirs is drawn for those notes. `data` holds
 /// each edge's own status.
 #[must_use]
-pub fn hidden_finds(
+pub fn hidden_edges(
     data: &GraphData,
     decisions: &Decisions,
     skipped_folders: &[String],
     finds: bool,
 ) -> Vec<EdgeId> {
     let pairs = gather(None, data, decisions, skipped_folders, Seen::all(true));
+    let not_related = |a: &NoteKey, b: &NoteKey| {
+        let key = if a <= b { (a, b) } else { (b, a) };
+        pairs
+            .get(&(key.0.clone(), key.1.clone()))
+            .is_some_and(|p| p.answered == Some(Answered::NotRelated))
+    };
     let mut shown: HashSet<&EdgeId> = HashSet::new();
     for p in pairs.values() {
         if !finds || p.answered.is_some() || !p.marks.is_empty() {
@@ -790,9 +796,17 @@ pub fn hidden_finds(
         .collect();
     data.edges()
         .iter()
-        .filter(|e| is_find_edge(e, e.status) && !shown.contains(&e.id))
         .filter(|e| {
-            e.status != Status::Confirmed || ordered(e).is_some_and(|k| written.contains(&k))
+            let find = is_find_edge(e, e.status)
+                && !shown.contains(&e.id)
+                && (e.status != Status::Confirmed
+                    || ordered(e).is_some_and(|k| written.contains(&k)));
+            // Not related also takes the line the device drew.
+            let device = e.origin == Origin::Computed
+                && matches!(e.ty, EdgeType::SimilarTo | EdgeType::SameQuestion)
+                && e.status == Status::Live
+                && ordered(e).is_some_and(|(a, b)| not_related(a, b));
+            find || device
         })
         .map(|e| e.id.clone())
         .collect()
