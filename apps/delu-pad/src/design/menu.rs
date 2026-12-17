@@ -160,6 +160,8 @@ pub struct Popover {
     handle: Option<ScrollHandle>,
     inset: Option<f32>,
     sub: bool,
+    /// Opened by the pointer passing over, not by a press or the keyboard (`hovered`).
+    hovered: bool,
     keys: Option<Close>,
     /// Only the keys: no surface of its own, the child draws it (`bare`).
     bare: bool,
@@ -244,6 +246,7 @@ impl Popover {
             handle: None,
             inset: None,
             sub: false,
+            hovered: false,
             keys: None,
             bare: false,
             handles: None,
@@ -297,6 +300,13 @@ impl Popover {
     /// pointer's grace area (`submenu_area`).
     pub fn submenu(mut self) -> Self {
         self.sub = true;
+        self
+    }
+    /// Opened by the pointer passing over it, not by a press or the keyboard: it borrows no keys
+    /// when it opens, as a submenu opened by hover does. A press inside it, or the keyboard coming
+    /// to it, may still take them.
+    pub fn hovered(mut self) -> Self {
+        self.hovered = true;
         self
     }
     /// An open menu owns the keyboard (Zed's `ContextMenu` and `right_click_menu`,
@@ -399,7 +409,7 @@ impl RenderOnce for Popover {
                 let asked =
                     self.sub && FOCUS_SUB.with(|f| f.get()) && !handle.contains_focused(window, cx);
                 if first || asked {
-                    open_keys(&k, self.sub, self.first_row, window, cx);
+                    open_keys(&k, self.sub, self.hovered, self.first_row, window, cx);
                 }
                 // The menu is closed: the keys go back on the frame it closes, not when its last
                 // frame disappears (a fading menu must not hold the caret or answer a key).
@@ -568,14 +578,21 @@ impl Keys {
 
 /// The menu just opened: it takes the focus (a submenu only for the keyboard) and remembers whose
 /// it was.
-fn open_keys(k: &Entity<Keys>, sub: bool, first_row: bool, window: &mut Window, cx: &mut App) {
+fn open_keys(
+    k: &Entity<Keys>,
+    sub: bool,
+    hovered: bool,
+    first_row: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
     let keyboard = first_row || super::focus::visible() || FOCUS_SUB.with(|f| f.get());
     if !sub {
         FOCUS_SUB.with(|f| f.set(false));
         SUB.with(|s| s.set(None));
     }
     k.update(cx, |k, _| (k.sub, k.back) = (sub, None));
-    if sub && !keyboard {
+    if (sub || hovered) && !keyboard {
         return;
     }
     let (handle, rows, entry, walks) = {

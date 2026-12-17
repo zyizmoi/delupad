@@ -43,11 +43,15 @@ mod held_outside;
 #[path = "render_tests/held_platforms.rs"]
 mod held_platforms;
 
+mod hover_keys;
+
 mod history_scrub;
 
 mod history_pick;
 
 mod merge_recovery;
+
+mod menu_keys;
 
 mod navigation;
 
