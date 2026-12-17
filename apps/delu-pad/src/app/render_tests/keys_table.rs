@@ -185,6 +185,9 @@ struct Run {
 #[path = "keys_frames.rs"]
 mod frames;
 
+#[path = "field_kept.rs"]
+mod kept_open;
+
 impl Run {
     fn start(cx: &mut TestAppContext, has: Has, size: (f32, f32)) -> Self {
         Self::start_as(cx, has, size, true)
@@ -375,7 +378,7 @@ impl Run {
     }
 
     fn check(&mut self, to: To, what: &str) {
-        // a flush would save the comment being written and close its field
+        // the note as it stands, saved
         if matches!(to, To::Note(_) | To::Instead(_)) {
             self.flush();
         }

@@ -1878,6 +1878,9 @@ impl Workspace {
                 }
                 this.flush_view_state(cx);
                 this.reader_end_undos(cx);
+                if cx.try_global::<DataRemoved>().is_none() {
+                    this.reader_submit_editing(cx);
+                }
                 #[cfg(not(target_family = "wasm"))]
                 {
                     // Drop the watcher task (V02-12): its executor clones
@@ -4846,13 +4849,14 @@ impl Workspace {
         if cx.try_global::<DataRemoved>().is_some() {
             return true;
         }
-        // A half-typed note of your own in the Delu panel is kept in its
-        // note here, where every save, switch, window close and quit
-        // already funnels through. When that write fails the words stay
+        // A half-typed note of your own in the Delu panel is written into
+        // its note here, where every save funnels through. Its field stays
+        // open: saving is not leaving. What leaves the note closes it
+        // itself (`reader_submit_editing`). When that write fails the words stay
         // in the box and this flush fails on the comment's own dialog:
         // Try again retries the write, and nothing proceeds over the
         // lost words.
-        let submitted = self.reader_submit_editing(cx);
+        let submitted = self.reader_keep_editing(cx);
         // A comment that could not be saved blocks proceed-actions (quit,
         // switch, …) through the false returns below, never the note's own
         // write: the note text is saved here either way, so cancelling the
@@ -4973,6 +4977,8 @@ impl Workspace {
         if !self.save_before(cx, |w, window, cx| w.migrate_library(window, cx)) {
             return;
         }
+        // This window goes: its comment field closes with it.
+        self.reader_submit_editing(cx);
         let root = crate::store::Store::active_dir();
         // Reopened under the same folder key: what this computer keeps about it stays.
         let key = self
@@ -5101,12 +5107,16 @@ impl Workspace {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
-        if self.flush(cx) {
+        // Closing and quitting are leaving: the comment's field goes too.
+        if self.flush(cx) && self.reader_submit_editing(cx) {
             self.reader_end_undos(cx);
             self.close_agreed_at = Some(self.edits);
             return true;
         }
-        self.after_save = Some(Box::new(then));
+        self.after_save = Some(Box::new(move |w, window, cx| {
+            w.reader_submit_editing(cx);
+            then(w, window, cx)
+        }));
         self.confirm = Some(self.save_failed_confirm());
         cx.notify();
         false

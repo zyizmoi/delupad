@@ -282,6 +282,7 @@ impl Workspace {
             if !self.save_before(cx, then) {
                 return false;
             }
+            self.reader_submit_editing(cx);
             self.current = None;
             self.editor = None;
             self.editor_sub = None;

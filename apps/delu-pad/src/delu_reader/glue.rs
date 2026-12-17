@@ -4854,7 +4854,14 @@ impl Workspace {
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else {
             return;
         };
-        let anns = b.annotations(&path);
+        // A comment with no word yet is only the field it is being written in:
+        // nowhere else (another window, a later launch) is it one.
+        let mut anns = b.annotations(&path);
+        anns.retain(|a| {
+            a.kind != Kind::Comment
+                || !a.body.is_empty()
+                || self.reader.editing.as_deref() == Some(a.id.as_str())
+        });
         let pending = |a: &delu_annot::Annotation| {
             a.state == State::Dismissed && offered.contains_key(a.id.as_str())
         };
@@ -5618,6 +5625,8 @@ impl Workspace {
         self.reader.editing = Some(id.to_owned());
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = None;
+        self.reader.edit_before = body.trim().to_owned();
+        self.reader.edit_kept = self.reader.edit_before.clone();
         self.reader
             .note_field
             .update(cx, |f, cx| f.set_text(body, cx));
@@ -5676,21 +5685,36 @@ impl Workspace {
         });
     }
 
-    /// Keeps the note field's words in their own note (an empty new note is
-    /// dropped from the sidecar). True when nothing is being written, or
-    /// the words are safely in their note.
-    /// Called by Enter, and by every route that leaves the current note
-    /// (save, quit, switch, trash): the path is the note the field belongs
-    /// to, so no guard may stop it at the last moment it is still current.
-    /// A failed write (disk full, folder gone, no permission) keeps the
-    /// words in the box and returns false: callers that act at the first
-    /// press (quit, close, switch, replace) must not proceed over them —
-    /// `flush` reports the failed save and its dialog's Try again retries
-    /// here. Only an explicit discard (`reader_drop_editing` at Give up,
-    /// Esc in the field) lets the words go.
+    /// The person is done with the field (Return, Done, another comment,
+    /// leaving the note, quitting): its words go into their note (an empty
+    /// new note is dropped) and the field closes. True when nothing is being
+    /// written, or the words are safely in their note. The path is the note
+    /// the field belongs to, so no guard may stop it at the last moment it is
+    /// still current. Callers that act at the first press (quit, close,
+    /// switch, replace) must not proceed over a false. Everything else that
+    /// saves calls [`Self::reader_keep_editing`].
     pub(crate) fn reader_submit_editing(&mut self, cx: &mut Context<Self>) -> bool {
+        self.reader_save_editing(true, cx)
+    }
+
+    /// Writes the words into their note and leaves the field as it is, with
+    /// its words, caret and keys: a window or app switch, an autosave, a sync,
+    /// a reload. All of these arrive through `flush`.
+    pub(crate) fn reader_keep_editing(&mut self, cx: &mut Context<Self>) -> bool {
+        self.reader_save_editing(false, cx)
+    }
+
+    /// A failed write (disk full, folder gone, no permission) keeps the words
+    /// in the box and returns false: `flush` reports the failed save and its
+    /// dialog's Try again retries here. Only an explicit discard (Esc or
+    /// Cancel in the field, Give up in the dialog) lets the words go.
+    fn reader_save_editing(&mut self, close: bool, cx: &mut Context<Self>) -> bool {
         // A half-typed reply is kept at the same moments.
         self.reader_keep_replies(cx);
+        // Nothing is written back under a library's removed data.
+        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+            return true;
+        }
         let Some(id) = self.reader.editing.clone() else {
             return true;
         };
@@ -5699,67 +5723,88 @@ impl Workspace {
         };
         let body = self.reader.note_field.read(cx).text.trim().to_owned();
         let fresh = self.reader.fresh;
-        if body.is_empty() && !fresh {
-            // An existing note cleared to empty keeps its stored words:
-            // nothing is written, so nothing can fail.
-            self.reader.editing = None;
-            return true;
-        }
-        let Some(b) = self.reader.bridge.as_mut() else {
-            let why =
-                crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
-            self.reader_local_failure(why.clone(), cx);
-            self.reader.comment_failed = Some((id.clone(), why, fresh));
-            return false;
-        };
-        let ann = AnnotationId::new(id.as_str());
-        let r = if body.is_empty() {
-            b.remove(&path, &ann)
-        } else {
-            b.edit(&path, &ann, &body)
-        };
-        match r {
-            Ok(()) => {
-                if self
-                    .reader
-                    .comment_failed
-                    .as_ref()
-                    .is_some_and(|(failed, _, _)| *failed == id)
-                {
-                    self.reader.comment_failed = None;
-                }
-                self.reader.editing = None;
-                self.reader.fresh = false;
-                true
-            }
-            Err(e) => {
+        // A new note left empty goes only when the person is done with it.
+        let discard = close && fresh && body.is_empty();
+        // Nothing typed since the last write: nothing is written again, and
+        // words another window has saved meanwhile stay. A note cleared to
+        // empty keeps its stored words.
+        if discard || (!body.is_empty() && body != self.reader.edit_kept) {
+            let Some(b) = self.reader.bridge.as_mut() else {
+                let why =
+                    crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
+                self.reader_local_failure(why.clone(), cx);
+                self.reader.comment_failed = Some((id, why, fresh));
+                return false;
+            };
+            let ann = AnnotationId::new(id.as_str());
+            let r = if discard {
+                b.remove(&path, &ann)
+            } else {
+                b.edit(&path, &ann, &body)
+            };
+            if let Err(e) = r {
                 // The comment could not be saved: the card carries the
                 // line (and a flush its dialog), the field keeps its
                 // words and the keys for another try. No trouble line:
                 // no read failed, and the bar stays as it was.
                 let why = e.friendly();
                 self.reader_local_failure(why.clone(), cx);
-                self.reader.comment_failed = Some((id.clone(), why, fresh));
-                self.reader.editing = Some(id);
-                self.reader.fresh = fresh;
-                false
+                self.reader.comment_failed = Some((id, why, fresh));
+                return false;
             }
+            self.reader.edit_kept = body;
+        }
+        if self
+            .reader
+            .comment_failed
+            .as_ref()
+            .is_some_and(|(failed, _, _)| *failed == id)
+        {
+            self.reader.comment_failed = None;
+        }
+        if close {
+            self.reader.editing = None;
+            self.reader.fresh = false;
+        }
+        true
+    }
+
+    /// The person lets the field's words go: a new note goes with them, an
+    /// older one gets back the words it had when the field opened (a save
+    /// made meanwhile may have written newer ones). A note another window has
+    /// rewritten since is left as it is.
+    fn reader_take_back(&mut self, id: &str, fresh: bool, cx: &mut Context<Self>) {
+        let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
+            return;
+        };
+        let ann = AnnotationId::new(id);
+        let ours = b
+            .annotations(&path)
+            .iter()
+            .any(|a| a.id == ann && a.body == self.reader.edit_kept);
+        if !ours {
+            return;
+        }
+        let r = if fresh {
+            b.remove(&path, &ann)
+        } else if self.reader.edit_kept != self.reader.edit_before {
+            b.edit(&path, &ann, &self.reader.edit_before)
+        } else {
+            return;
+        };
+        if let Err(e) = r {
+            self.reader_local_failure(e.friendly(), cx);
         }
     }
 
     /// Lets the note field's words go, by the author's choice only (the
-    /// save-failed dialog's Give up): an empty new note is still dropped
-    /// from the sidecar when that write lands.
-    pub(crate) fn reader_drop_editing(&mut self, _cx: &mut Context<Self>) {
+    /// save-failed dialog's Give up).
+    pub(crate) fn reader_drop_editing(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.reader.editing.take() else {
             return;
         };
         let fresh = std::mem::take(&mut self.reader.fresh);
-        if fresh
-            && let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut())
-        {
-            let _ = b.remove(&path, &AnnotationId::new(id.as_str()));
-        }
+        self.reader_take_back(&id, fresh, cx);
     }
 
     /// Leaving without the comment whose save failed: its words go, a
@@ -5774,11 +5819,7 @@ impl Workspace {
         self.reader
             .note_field
             .update(cx, |f, cx| f.set_text("", cx));
-        if fresh
-            && let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut())
-        {
-            let _ = b.remove(&path, &AnnotationId::new(id.as_str()));
-        }
+        self.reader_take_back(&id, fresh, cx);
         self.reader_refresh(cx);
     }
 
@@ -5787,7 +5828,7 @@ impl Workspace {
         if self.reader_switched(cx) {
             return;
         }
-        let (Some(id), Some(path)) = (self.reader.editing.take(), self.reader.path.clone()) else {
+        let Some(id) = self.reader.editing.take() else {
             return;
         };
         if self
@@ -5798,11 +5839,8 @@ impl Workspace {
         {
             self.reader.comment_failed = None;
         }
-        if std::mem::take(&mut self.reader.fresh)
-            && let Some(b) = self.reader.bridge.as_mut()
-        {
-            let _ = b.remove(&path, &AnnotationId::new(id.as_str()));
-        }
+        let fresh = std::mem::take(&mut self.reader.fresh);
+        self.reader_take_back(&id, fresh, cx);
         self.reader_refresh(cx);
     }
 

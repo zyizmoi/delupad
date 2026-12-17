@@ -614,6 +614,8 @@ pub(crate) fn clash_other_snapshot(internal: &std::path::Path, id: &str) -> Opti
 
 impl Workspace {
     pub fn open_history(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        // Old versions take the page: the note is left, and its comment field with it.
+        self.reader_submit_editing(cx);
         self.flush(cx);
         let versions = self.store.versions(id);
         let delta = version_line_deltas(&self.store, id, &versions);
