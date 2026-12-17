@@ -4,6 +4,7 @@
 use super::core::{EditKind, Pos, Selection, TITLE};
 use super::overlays::at;
 use super::view::{Editor, Menu};
+use crate::design::menu::Opened;
 use crate::design::{
     Button, ButtonSize, Field, FieldSize, MenuItem, MenuLabel, MenuSeparator, Popover, Separator,
     color,
@@ -200,8 +201,8 @@ pub struct LinkUi {
     pub(super) card: Option<LinkRef>,
     /// Pointer over the card / its 更多 button / the 更多 menu.
     over: [bool; 3],
-    /// The card's 更多 menu.
-    pub(super) more: bool,
+    /// The card's 更多 menu, and how it was opened.
+    pub(super) more: Option<Opened>,
     /// A pending card change.
     pending: Option<(Option<LinkRef>, Task<()>)>,
     more_task: Option<Task<()>>,
@@ -714,7 +715,7 @@ impl Editor {
             u.shown += 1;
         }
         u.card = card;
-        u.more = false;
+        u.more = None;
         u.over = [false; 3];
         cx.notify();
     }
@@ -733,8 +734,8 @@ impl Editor {
             // leaves both the button and its menu.
             if on {
                 self.link_ui.more_task = None;
-                if !self.link_ui.more {
-                    self.link_ui.more = true;
+                if self.link_ui.more.is_none() {
+                    self.link_ui.more = Some(Opened::Hover);
                     cx.notify();
                 }
             } else if !self.link_ui.over[1] && !self.link_ui.over[2] {
@@ -743,8 +744,12 @@ impl Editor {
                         .timer(Duration::from_millis(200))
                         .await;
                     let _ = this.update(cx, |e, cx| {
-                        if !e.link_ui.over[1] && !e.link_ui.over[2] {
-                            e.link_ui.more = false;
+                        // a press keeps it open; only a hover's menu follows the pointer out
+                        if e.link_ui.more == Some(Opened::Hover)
+                            && !e.link_ui.over[1]
+                            && !e.link_ui.over[2]
+                        {
+                            e.link_ui.more = None;
                             cx.notify();
                         }
                     });
@@ -819,16 +824,16 @@ impl Editor {
         let edit = lr.clone();
         let remove = lr.clone();
         let more = self.link_ui.more;
-        let submenu = more.then(|| {
+        let submenu = more.map(|by| {
             let u = url.clone();
             let editor = cx.entity().downgrade();
             Popover::new("link-card-more")
                 .debug_selector("link-card-more")
-                .hovered()
+                .opened(by)
                 .menu()
                 .keyboard(move |_, cx| {
                     let _ = editor.update(cx, |e, cx| {
-                        e.link_ui.more = false;
+                        e.link_ui.more = None;
                         cx.notify();
                     });
                 })
@@ -846,7 +851,7 @@ impl Editor {
                     )
                     .on_click(cx.listener(move |e, _, _, cx| {
                         cx.write_to_clipboard(ClipboardItem::new_string(u.clone()));
-                        e.link_ui.more = false;
+                        e.link_ui.more = None;
                         e.toast_kind(
                             ToastKind::Success,
                             crate::settings::text("链接已复制到剪贴板"),
@@ -902,10 +907,16 @@ impl Editor {
             )
             .child(Separator::new().vertical().ml(px(8.)).h(px(18.)))
             .child(
-                btn("lc-more", "layout-grid", more)
+                btn("lc-more", "layout-grid", more.is_some())
                     .on_hover(cx.listener(|e, h: &bool, _, cx| e.card_over(1, *h, cx)))
                     .on_click(cx.listener(|e, _, _, cx| {
-                        e.link_ui.more = true;
+                        // a press on the 更多 the pointer opened keeps it open and gives it the
+                        // keys; the next press shuts it
+                        e.link_ui.more = match e.link_ui.more {
+                            Some(Opened::Hover) => Some(Opened::Press),
+                            Some(Opened::Press) => None,
+                            None => Some(Opened::Press),
+                        };
                         cx.notify();
                     })),
             )

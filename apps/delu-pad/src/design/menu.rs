@@ -160,8 +160,8 @@ pub struct Popover {
     handle: Option<ScrollHandle>,
     inset: Option<f32>,
     sub: bool,
-    /// Opened by the pointer passing over, not by a press or the keyboard (`hovered`).
-    hovered: bool,
+    /// How it was opened: the pointer passing over, or a press or the keyboard (`opened`).
+    opened: Opened,
     keys: Option<Close>,
     /// Only the keys: no surface of its own, the child draws it (`bare`).
     bare: bool,
@@ -181,6 +181,18 @@ element!(Popover, parent);
 
 /// Shuts a menu (`Popover::keyboard`).
 type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+
+/// How what opened a menu opened it: the pointer passing over it, or a press (or the keyboard).
+/// What the pointer merely passed over takes no keys, whatever was pressed before; what a press
+/// or the keyboard opened does (Zed's `SubmenuOpenTrigger`, ui/src/components/context_menu.rs).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Opened {
+    /// The pointer passed over it.
+    Hover,
+    /// A press, or the keyboard.
+    #[default]
+    Press,
+}
 /// A menu's own key handling (`Popover::handles`): true when the key was taken.
 type Handles = Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
 
@@ -246,7 +258,7 @@ impl Popover {
             handle: None,
             inset: None,
             sub: false,
-            hovered: false,
+            opened: Opened::default(),
             keys: None,
             bare: false,
             handles: None,
@@ -302,11 +314,11 @@ impl Popover {
         self.sub = true;
         self
     }
-    /// Opened by the pointer passing over it, not by a press or the keyboard: it borrows no keys
-    /// when it opens, as a submenu opened by hover does. A press inside it, or the keyboard coming
-    /// to it, may still take them.
-    pub fn hovered(mut self) -> Self {
-        self.hovered = true;
+    /// How it was opened, from the state that opened it: `Hover` takes no keys when it opens, as a
+    /// submenu opened by hover does; `Press` (a press or the keyboard) does. A press on what opened
+    /// a hovered panel keeps it open and gives it the keys; the next press shuts it.
+    pub fn opened(mut self, by: Opened) -> Self {
+        self.opened = by;
         self
     }
     /// An open menu owns the keyboard (Zed's `ContextMenu` and `right_click_menu`,
@@ -397,20 +409,28 @@ impl RenderOnce for Popover {
                         Keys::new(window, cx)
                     })
                     .clone();
-                let (first, handle, rows) = k.update(cx, |k, _| {
+                let (first, by_changed, handle, rows) = k.update(cx, |k, _| {
                     (k.close, k.handles, k.entry) =
                         (Some(close), self.handles.clone(), self.entry.clone());
                     // a menu opened again while it fades takes the keys again
                     let first = !leaving && !std::mem::replace(&mut k.opened, true);
                     k.opened &= !leaving;
-                    (first, k.handle.clone(), k.rows.clone())
+                    // a panel the pointer opened, now pressed: it keeps open and takes the keys
+                    // (a press turning back into a hover changes nothing)
+                    let by_changed = !first
+                        && !leaving
+                        && k.by == Some(Opened::Hover)
+                        && self.opened == Opened::Press;
+                    k.by = (!leaving).then_some(self.opened);
+                    (first, by_changed, k.handle.clone(), k.rows.clone())
                 });
                 rows.borrow_mut().keys = true;
+                rows.borrow_mut().scroll = scroll.clone();
                 // → on its row asked for it: the submenu takes the focus, though it was open already
                 let asked =
                     self.sub && FOCUS_SUB.with(|f| f.get()) && !handle.contains_focused(window, cx);
-                if first || asked {
-                    open_keys(&k, self.sub, self.hovered, self.first_row, window, cx);
+                if first || asked || by_changed {
+                    open_keys(&k, self.sub, self.opened, self.first_row, window, cx);
                 }
                 // The menu is closed: the keys go back on the frame it closes, not when its last
                 // frame disappears (a fading menu must not hold the caret or answer a key).
@@ -535,6 +555,8 @@ struct Keys {
     handle: FocusHandle,
     rows: Shared,
     opened: bool,
+    /// How it was last opened, to take the keys when a hover turns into a press.
+    by: Option<Opened>,
     sub: bool,
     back: Option<FocusHandle>,
     close: Option<Close>,
@@ -567,6 +589,7 @@ impl Keys {
             handle,
             rows: Shared::default(),
             opened: false,
+            by: None,
             sub: false,
             back: None,
             close: None,
@@ -582,18 +605,25 @@ impl Keys {
 fn open_keys(
     k: &Entity<Keys>,
     sub: bool,
-    hovered: bool,
+    opened: Opened,
     first_row: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let keyboard = first_row || super::focus::visible() || FOCUS_SUB.with(|f| f.get());
+    let keyboard = FOCUS_SUB.with(|f| f.get());
     if !sub {
         FOCUS_SUB.with(|f| f.set(false));
         SUB.with(|s| s.set(None));
     }
     k.update(cx, |k, _| (k.sub, k.back) = (sub, None));
-    if (sub || hovered) && !keyboard {
+    // the opener says how it was opened: a submenu only from the keyboard, a menu from a press
+    // or the keyboard, never from the pointer merely passing over it
+    let takes = if sub {
+        keyboard
+    } else {
+        first_row || opened == Opened::Press
+    };
+    if !takes {
         return;
     }
     let (handle, rows, entry, walks) = {
@@ -612,7 +642,7 @@ fn open_keys(
     }
     if let Some(field) = entry {
         window.focus(&field, cx);
-    } else if keyboard && !walks {
+    } else if !walks {
         // content that walks itself keeps its own cursor: no row is lit for it
         focus_first_later(&rows, &handle, window);
     }

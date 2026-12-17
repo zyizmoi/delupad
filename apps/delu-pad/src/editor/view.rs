@@ -6,6 +6,7 @@ use super::core::{self, Core, Pos, Selection, TITLE};
 use super::keymap as k;
 use super::menus::{self, SlashKind};
 use super::text::{SharedLayoutCache, hit_test, word_ending_row_at};
+use crate::design::menu::Opened;
 use crate::docxml;
 use crate::input::{TextField, TextFieldEvent, clamp_range, from16, live_marked, to16};
 use crate::model::*;
@@ -299,6 +300,8 @@ pub enum Menu {
     CalloutColor {
         block: BlockId,
         section: usize,
+        /// How the palette was opened: the pointer passing over it, or a press.
+        opened: Opened,
     },
     /// Emoji picker; `selected` is the highlighted search result.
     Emoji {

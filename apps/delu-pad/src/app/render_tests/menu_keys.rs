@@ -251,3 +251,34 @@ fn a_markdown_table_toolbar_offers_no_turn_into(cx: &mut TestAppContext) {
         "a native note's table keeps Turn into"
     );
 }
+
+/// A submenu the pointer merely passed over takes no keys, whatever was pressed before: ← is the
+/// parent menu's (it ignores it), so the submenu stays.
+#[gpui::test]
+fn a_hovered_submenu_after_a_key_borrows_no_keys(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody\n");
+    draw(cx, &ws, (1200., 800.));
+    ws.update(cx, |w, cx| {
+        w.doc_menu = true;
+        cx.notify();
+    });
+    asked(cx);
+    // a key first: the focus ring flag is on
+    cx.simulate_keystrokes("down");
+    asked(cx);
+    let view = cx.debug_bounds("dm-view").expect("the View row").center();
+    cx.simulate_mouse_move(view, None, Modifiers::none());
+    asked(cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.doc_sub),
+        Some(crate::docmenu::DocSub::View),
+        "the pointer opened the submenu"
+    );
+    cx.simulate_keystrokes("left");
+    asked(cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.doc_sub),
+        Some(crate::docmenu::DocSub::View),
+        "the hovered submenu took no keys: ← was the parent menu's"
+    );
+}
