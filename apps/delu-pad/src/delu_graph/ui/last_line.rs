@@ -23,6 +23,7 @@ use crate::delu_sync::capability::MeaningSearch;
 use crate::delu_sync::link::Wait;
 use crate::delu_theme::Token;
 use crate::design::{focus, motion};
+use crate::settings::Preferences;
 
 /// How long a line that is done takes to fold away (`--dur-short`).
 const FOLD: Duration = motion::SHORT;
@@ -148,10 +149,13 @@ impl Workspace {
     /// Whether an AI is connected, and whether comparing is switched on: by its switches, or
     /// by Not now on the one question.
     pub(crate) fn gx_ai_fact(&self, cx: &mut App) -> AiFact {
-        let prefs = crate::settings::prefs();
+        self.ai_fact_in(&crate::settings::prefs(), cx)
+    }
+
+    fn ai_fact_in(&self, prefs: &Preferences, cx: &mut App) -> AiFact {
         if crate::delu_settings::in_use_provider(cx, &prefs.reader).is_none() {
             AiFact::None
-        } else if !comparing_on(&prefs)
+        } else if !comparing_on(prefs)
             || (self.reader.consent_held && prefs.reader.consent_declined)
         {
             AiFact::Off
@@ -162,14 +166,16 @@ impl Workspace {
 
     /// The one line that stands at the end of the list now, if any.
     pub(crate) fn gx_end_line(&self, cx: &mut App) -> Option<EndLine> {
-        let similar = self.similar_facts();
+        // Asked once a draw: every fact below reads this one copy.
+        let prefs = crate::settings::prefs();
+        let similar = self.similar_facts_in(&prefs);
         let row = similar.row();
         if row == SimilarRow::Desktop {
             return None;
         }
         let fact = similar_fact(row);
         let on = fact == SimilarFact::On;
-        let ai = self.gx_ai_fact(cx);
+        let ai = self.ai_fact_in(&prefs, cx);
         if ai == AiFact::On && on {
             return (row == SimilarRow::Held(Wait::Wifi)).then_some(EndLine::DownloadNow);
         }
@@ -211,7 +217,7 @@ impl Workspace {
             ai,
             similar: fact,
             files,
-            dismissed: crate::settings::prefs().agree_hint,
+            dismissed: prefs.agree_hint,
             sitting,
         })
         .map(|offer| EndLine::Offer(offer, pair))

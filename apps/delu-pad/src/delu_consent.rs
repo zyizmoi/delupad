@@ -662,9 +662,9 @@ impl Workspace {
             body.into_any_element()
         };
         // The consent sheet is the top modal: above the phone/tablet margin sheet (5), the folder
-        // card (5), the guide (6) and the editor's countdown (10/11), under only the toasts (QA 50
-        // P2-3: a margin sheet opened over it and covered Turn on Delu and Not now).
-        vec![deferred(body).with_priority(12).into_any_element()]
+        // card (5), the guide (6), the editor's countdown (10/11) and the toasts (20), so nothing
+        // covers Turn on Delu or Not now.
+        vec![deferred(body).with_priority(21).into_any_element()]
     }
 
     fn consent_card(

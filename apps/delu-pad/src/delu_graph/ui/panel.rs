@@ -2490,10 +2490,7 @@ impl Workspace {
             (line, moving, None)
         } else if let Some(line) = download_failed.clone() {
             (line, false, None)
-        } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held)
-            // "paused until an AI is connected" is the last line's to say
-            .filter(|_| self.reader.held != crate::delu_reader::state::Hold::NoProvider)
-        {
+        } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held) {
             let mut line = phrase.to_owned();
             if let Some(f) = line.get_mut(0..1) {
                 f.make_ascii_uppercase();

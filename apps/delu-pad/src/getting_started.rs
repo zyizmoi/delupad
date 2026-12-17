@@ -2088,7 +2088,7 @@ impl Workspace {
         }
     }
 
-    /// The deferred layer (priority 11: under the consent sheet at 12). The scrim takes the
+    /// The deferred layer (priority 11: under the consent sheet at 21). The scrim takes the
     /// click; the card is centred on desktop and medium widths and a bottom sheet on a
     /// phone. Leaving keeps the last screen drawn, inert, for its exit fade.
     pub(crate) fn getting_started_layer(

@@ -8,6 +8,7 @@ use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
 use super::compare::Side;
 use super::paint::plum;
+use super::panel::{plain_evidence, shown_quote};
 use super::scene::{Filter, Scene};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -792,14 +793,22 @@ impl Workspace {
         let focus = i == self.gx.table_row;
         let f = Filter::of(r.ty);
         let label = r.ty.label().to_owned();
+        // The passage in its words alone, as a card shows it; empty when the line quotes none.
         let evidence = self
             .gx_why(&r.id, cx)
             .first()
-            .map_or_else(|| "None".to_owned(), |q| q.exact.clone());
+            .map_or_else(String::new, |q| {
+                plain_evidence(&shown_quote(&q.exact, q.cut))
+            });
         let compact = self.gx_touch_phone();
         let widths = table_widths(compact);
         let mut row = div()
             .id(SharedString::from(format!("tr-{i}")))
+            .when(cfg!(test), |d| {
+                d.debug_selector(move || format!("gx-table-row-{i}"))
+            })
+            // every row is the list's width, so their rules end at one place
+            .w_full()
             .h(px(28.))
             .flex_none()
             .flex()

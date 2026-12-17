@@ -224,6 +224,36 @@ fn the_graph_opened_before_any_note_fills_when_the_index_arrives(cx: &mut TestAp
     assert_eq!(drawn, 3, "the Graph has every note to draw");
 }
 
+/// Every row of the Table is the list's width, so the rules between them end at one place.
+#[gpui::test]
+fn the_tables_rows_end_at_one_place(cx: &mut TestAppContext) {
+    let files = [
+        ("Parking", "# Parking\n\nSee [[Housing]] and [[Transit]].\n"),
+        ("Housing", "# Housing\n\nRents follow.\n"),
+        ("Transit", "# Transit\n\nBuses follow.\n"),
+    ]
+    .map(|(a, b)| (a.to_owned(), b.to_owned()));
+    let (ws, cx) = open_files(cx, &files);
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.gx_open(Mode::Table, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 900.));
+    let ends: Vec<f32> = ["gx-table-row-0", "gx-table-row-1"]
+        .into_iter()
+        .filter_map(|row| cx.debug_bounds(row))
+        .map(|b| f32::from(b.origin.x + b.size.width))
+        .collect();
+    let foot = cx
+        .debug_bounds("gx-table-foot")
+        .expect("the Table is drawn");
+    let edge = f32::from(foot.origin.x + foot.size.width);
+    assert!(!ends.is_empty(), "the Table has rows");
+    for end in ends {
+        assert!((end - edge).abs() < 0.5, "{end} against {edge}");
+    }
+}
+
 /// Nav audit finding 4: Graph mode chips are positions on the one Graph entry, not
 /// places. A chip switch adds no history and keeps the sequence; Back leaves the Graph
 /// in one step from any mode, and Esc from a chip-switched mode leaves instead of
