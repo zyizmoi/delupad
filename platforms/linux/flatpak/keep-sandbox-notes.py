@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Copies notes the Flatpak sandbox holds into the Documents folder, where their writer looks.
+
+It only copies: nothing is moved, changed, written over or deleted.
+
+1. Bundles built before 17 Dec 2026 had no Documents permission, so a note in the default
+   place lived in memory and was gone at quit. The app's parsed-note cache still holds each
+   note's title and plain text, and its next save would write over that, so the first start
+   copies the cache aside and writes its notes out as text files.
+2. On a desktop with no Documents folder the grants can reach, --persist=Documents keeps
+   notes in ~/.var/app/app.delu.pad/Documents. Once a real Documents folder appears it is
+   mounted in front of that one, so the kept notes are copied into it.
+"""
+
+import json
+import os
+import shutil
+import sys
+
+
+def documents(home, config):
+    """The app's own rule: XDG_DOCUMENTS_DIR, else ~/Documents."""
+    try:
+        with open(os.path.join(config, "user-dirs.dirs"), encoding="utf-8") as dirs:
+            for line in dirs:
+                key, _, value = line.strip().partition("=")
+                if key == "XDG_DOCUMENTS_DIR":
+                    value = value.strip('"').replace("$HOME", home, 1)
+                    if os.path.isabs(value) and os.path.normpath(value) != home:
+                        return value
+    except OSError:
+        pass
+    return os.path.join(home, "Documents")
+
+
+def copy_tree_whole(source, target):
+    """`target` appears complete or not at all."""
+    part = target + ".part"
+    shutil.rmtree(part, ignore_errors=True)  # only ever our own half-made copy
+    shutil.copytree(source, part, symlinks=True)
+    os.rename(part, target)
+
+
+def write_new(folder, name, text):
+    """Writes `text` to a free file name; the same text already there is left as it is."""
+    number = 1
+    while True:
+        path = os.path.join(folder, f"{name}.md" if number == 1 else f"{name} {number}.md")
+        try:
+            with open(path, "x", encoding="utf-8") as out:
+                out.write(text)
+            return
+        except FileExistsError:
+            with open(path, encoding="utf-8", errors="replace") as there:
+                if there.read() == text:
+                    return
+            number += 1
+
+
+def recover_cached_notes(home, cache, data, docs):
+    marker = os.path.join(data, "delu-pad", "earlier-flatpak-kept")
+    if os.path.exists(marker):
+        return
+    lists = os.path.join(cache, "delu-pad", "list")
+    aside = os.path.join(data, "delu-pad", "earlier-flatpak-cache")
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    if os.path.isdir(lists) and not os.path.isdir(aside):
+        copy_tree_whole(lists, aside)
+    if os.path.isdir(aside):
+        # Those bundles saw no real folder, so a note they lost was under ~/Documents.
+        lost = os.path.join(home, "Documents", "")
+        out = os.path.join(docs, "Delupad", "Recovered from an earlier Flatpak")
+        for file in sorted(os.listdir(aside)):
+            try:
+                with open(os.path.join(aside, file), encoding="utf-8") as cached:
+                    notes = list(json.load(cached)["docs"].items())
+            except (OSError, ValueError, KeyError, AttributeError):
+                print(f"delu-pad: unreadable cache kept at {aside}/{file}", file=sys.stderr)
+                continue
+            for path, note in notes:
+                if not path.startswith(lost):
+                    continue
+                title = note.get("title") or os.path.splitext(os.path.basename(path))[0]
+                name = title.replace("/", "-").replace("\0", "").strip(". ")[:60] or "Untitled"
+                os.makedirs(out, exist_ok=True)
+                write_new(out, name, f"{title}\n\n{note.get('body', '')}\n")
+    with open(marker, "w", encoding="utf-8"):
+        pass
+
+
+def copy_persisted_notes(home, app, docs):
+    kept = os.path.join(home, ".var", "app", app, "Documents", "Delupad")
+    real = os.path.join(docs, "Delupad")
+    out = os.path.join(real, "Kept inside Flatpak")
+    if not os.path.isdir(kept) or os.path.exists(out):
+        return
+    # With no real folder mounted over it, the app's Documents is the kept one.
+    if os.path.isdir(real) and os.path.samefile(kept, real):
+        return
+    os.makedirs(real, exist_ok=True)
+    copy_tree_whole(kept, out)
+
+
+def main():
+    home = os.path.normpath(os.environ["HOME"])
+    data = os.environ["XDG_DATA_HOME"]
+    docs = documents(home, os.environ["XDG_CONFIG_HOME"])
+    recover_cached_notes(home, os.environ["XDG_CACHE_HOME"], data, docs)
+    copy_persisted_notes(home, os.environ["FLATPAK_ID"], docs)
+
+
+if __name__ == "__main__":
+    main()

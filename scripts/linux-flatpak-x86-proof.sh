@@ -64,7 +64,7 @@ docker run --rm --platform linux/amd64 --privileged \
     # flatpak run cannot create its sandbox here (nested-container seccomp,
     # same wall as packing); launch the installed binary itself under Xvfb.
     # Install correctness is already proved by flatpak install + info above.
-    appbin=$(echo /root/.local/share/flatpak/app/app.delu.pad/current/active/files/bin/delu-pad)
+    appbin=$(echo /root/.local/share/flatpak/app/app.delu.pad/current/active/files/bin/delu-pad-bin)
     mkdir -p /out/home
     rt=/var/lib/flatpak/runtime/org.freedesktop.Platform/x86_64/25.08/active/files
     # Runtime loader + libs together (the container libc is older than the
