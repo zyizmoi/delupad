@@ -120,6 +120,10 @@ su u -c 'mkdir -p /home/u/Documents'
 run delu-pad >/dev/null
 if grep -rqs LATER /home/u/Documents; then ok "the sandbox's notes were copied into the new folder"; else fail "not copied"; fi
 if grep -rqs LATER /home/u/.var/app/app.delu.pad/Documents; then ok "and the originals are still there"; else fail "originals gone"; fi
+rm -rf "/home/u/Documents/Delupad/Kept inside Flatpak"
+run delu-pad >/dev/null
+if [ -e "/home/u/Documents/Delupad/Kept inside Flatpak" ]; then fail "the deleted copy came back"; else ok "a deleted copy stays deleted"; fi
+if find /home/u/Documents \( -name '.delu-pad-*' -o -name '*.part' \) | grep -q .; then fail "a temporary file was left in Documents"; else ok "no temporary file is left in Documents"; fi
 
 if [ -f /proof/delu-pad ]; then
   echo "== the real app under Xvfb, started and quit twice"

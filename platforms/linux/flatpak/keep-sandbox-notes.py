@@ -106,21 +106,31 @@ def recover_cached_notes(home, cache, data, docs):
                 name = title.replace("/", "-").replace("\0", "").strip(". ")[:60] or "Untitled"
                 os.makedirs(out, exist_ok=True)
                 write_new(out, name, f"{title}\n\n{note.get('body', '')}\n")
+    mark(marker)
+
+
+def mark(marker):
+    """Records that a copy is done; delu-pad-start.sh tests the same files."""
     with open(marker, "w", encoding="utf-8"):
         pass
 
 
-def copy_persisted_notes(home, app, docs):
+def copy_persisted_notes(home, app, data, docs):
+    """Copies them once: a copy the person deletes, renames or moves is not made again."""
+    marker = os.path.join(data, "delu-pad", "kept-inside-flatpak-copied")
     kept = os.path.join(home, ".var", "app", app, "Documents", "Delupad")
     real = os.path.join(docs, "Delupad")
     out = os.path.join(real, "Kept inside Flatpak")
-    if not os.path.isdir(kept) or os.path.exists(out):
+    if os.path.exists(marker) or not os.path.isdir(kept):
         return
     # With no real folder mounted over it, the app's Documents is the kept one.
     if os.path.isdir(real) and os.path.samefile(kept, real):
         return
-    os.makedirs(real, exist_ok=True)
-    copy_tree_whole(kept, out)
+    # A folder already there is an earlier start's, stopped before it could mark it.
+    if not os.path.lexists(out):
+        os.makedirs(real, exist_ok=True)
+        copy_tree_whole(kept, out)
+    mark(marker)
 
 
 def main():
@@ -133,7 +143,7 @@ def main():
         return
     with held:
         recover_cached_notes(home, os.environ["XDG_CACHE_HOME"], data, docs)
-        copy_persisted_notes(home, os.environ["FLATPAK_ID"], docs)
+        copy_persisted_notes(home, os.environ["FLATPAK_ID"], data, docs)
 
 
 if __name__ == "__main__":
