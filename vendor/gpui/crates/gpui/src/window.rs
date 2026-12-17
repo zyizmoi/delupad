@@ -13,7 +13,7 @@ use crate::{
     Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
-    KeyContext, KeyDownEvent, KeyEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayout,
+    KeyContext, KeyDownEvent, KeyEvent, KeyUpEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayout,
     LineLayoutIndex,
     Modifiers, ModifiersChangedEvent, MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent,
     MouseUpEvent, PaintedPath, Path, PathHash, Pixels, PlatformAtlas, PlatformDisplay,
@@ -8051,6 +8051,13 @@ impl Window {
     fn dispatch_key_event(&mut self, event: &dyn Any, cx: &mut App) {
         if self.invalidator.is_dirty() {
             self.draw(cx).clear(cx);
+        }
+
+        // delu: see `App::observe_key_releases`.
+        if let Some(release) = event.downcast_ref::<KeyUpEvent>() {
+            cx.key_release_observers
+                .clone()
+                .retain(|callback| (callback)(release, self, cx));
         }
 
         let node_id = self.focus_node_id_in_rendered_frame(self.focus);

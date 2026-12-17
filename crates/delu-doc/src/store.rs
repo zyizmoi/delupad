@@ -12,7 +12,7 @@ use crate::time::now;
 use crate::vfs::{KindExt as _, PathExt as _};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use web_time::UNIX_EPOCH;
@@ -1771,6 +1771,15 @@ const FROM_OUTSIDE: &str =
     "The restored note was a file outside the library; it was put in the library";
 /// A 回收站 entry, or where it would go back to, that leads out of the library.
 const OUTSIDE: &str = "This Trash item points outside the library and was not restored";
+
+/// The note id of the Markdown file at `page`, read from the file.
+fn note_id_in(page: &Path) -> Option<String> {
+    let name = page.file_name()?.to_str()?;
+    if !matches!(DocKind::of_name(name), Some((_, true))) {
+        return None;
+    }
+    delu_md::identity_note_id(&crate::vfs::read_to_string(page).ok()?)
+}
 
 /// Whether `id` (read from an index or a 回收站 record another copy wrote) can name a
 /// file: a UUID, or one plain file name (no separator, no `.`, no device name).
@@ -7886,8 +7895,10 @@ impl Store {
             .filter(|(_, t)| t.deleted <= cutoff)
             .map(|(k, _)| k.clone())
             .collect();
+        let mut gone = BTreeSet::new();
         for id in expired.into_iter().filter(|_| _lock.is_some()) {
             let p = self.trash_path(&id);
+            self.drafted_notes(&p, &mut gone);
             let r = if p.fs_is_dir() {
                 crate::vfs::remove_dir_all(&p)
             } else {
@@ -7918,6 +7929,7 @@ impl Store {
             self.warnings
                 .push(format!("Could not save Trash index: {e}"));
         }
+        self.drop_drafts(gone);
         let mut out: Vec<TrashEntry> = self
             .trash
             .iter()
@@ -8181,6 +8193,7 @@ impl Store {
     pub fn purge_many(&mut self, ids: &[String]) -> Result<()> {
         let _lock = self.begin_write()?;
         let mut r = Ok(());
+        let mut gone = BTreeSet::new();
         'pages: for id in ids {
             if !safe_entry_id(id) {
                 continue;
@@ -8188,6 +8201,7 @@ impl Store {
             // FORMAT 6: a file whose record has not arrived yet goes for good all the same.
             if !self.trash.contains_key(id) {
                 for p in self.unrecorded_trash(id) {
+                    self.drafted_notes(&p, &mut gone);
                     let removed = if p.fs_symlink_metadata().is_ok_and(|m| m.is_dir()) {
                         crate::vfs::remove_dir_all(&p)
                     } else {
@@ -8205,6 +8219,7 @@ impl Store {
             }
             for k in self.trash_group(id) {
                 let p = self.trash_path(&k);
+                self.drafted_notes(&p, &mut gone);
                 let removed = if p.fs_is_dir() {
                     crate::vfs::remove_dir_all(&p)
                 } else {
@@ -8224,7 +8239,57 @@ impl Store {
             }
         }
         let saved = self.save_trash();
+        self.drop_drafts(gone);
         r.and(saved)
+    }
+
+    fn drafts_file(&self, note: &str) -> PathBuf {
+        self.top_dir.join(format!(".delu/drafts/{note}.json"))
+    }
+
+    /// Adds the ids of the notes at `page` (a file, or a folder with all that is in it) that
+    /// have half-typed replies kept, to be read before the page goes for good. Links are not
+    /// followed: what they lead to stays.
+    fn drafted_notes(&self, page: &Path, out: &mut BTreeSet<String>) {
+        if !self.top_dir.join(".delu/drafts").fs_is_dir() {
+            return;
+        }
+        let Ok(kind) = page.fs_symlink_metadata() else {
+            return;
+        };
+        if kind.is_dir() {
+            for e in crate::vfs::read_dir(page).into_iter().flatten().flatten() {
+                self.drafted_notes(&e.path(), out);
+            }
+        } else if kind.is_file()
+            && let Some(did) = note_id_in(page)
+            && safe_entry_id(&did)
+            && self.drafts_file(&did).fs_exists()
+        {
+            out.insert(did);
+        }
+    }
+
+    /// A note gone for good takes its half-typed replies with it. `gone` were found in what
+    /// was removed; an id still carried, in the library or in the 回收站, keeps them.
+    fn drop_drafts(&self, mut gone: BTreeSet<String>) {
+        if gone.is_empty() {
+            return;
+        }
+        for (k, m) in &self.index {
+            if m.folder.is_none()
+                && let Some(did) = self
+                    .cached_note_id(k)
+                    .unwrap_or_else(|| note_id_in(&self.path(k)))
+            {
+                gone.remove(&did);
+            }
+        }
+        let mut trashed = BTreeSet::new();
+        self.drafted_notes(&self.trash_dir(), &mut trashed);
+        for did in gone.difference(&trashed) {
+            let _ = crate::vfs::remove_file(self.drafts_file(did));
+        }
     }
 
     /// What is in the 回收站 under `id` (a `safe_entry_id`) though no record names it:
@@ -14972,6 +15037,146 @@ mod tests {
             ("乙.xml", None)
         );
         assert_eq!(s.load(&b).unwrap().title.text, "乙");
+    }
+
+    /// A note deleted for good takes its half-typed replies; in the 回收站 they wait.
+    #[test]
+    fn purge_takes_the_notes_reply_drafts() {
+        let lib = Lib::new("purge-drafts");
+        let id = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+        crate::vfs::create_dir_all(lib.0.join(".delu/drafts")).unwrap();
+        crate::vfs::write(
+            lib.0.join("甲.md"),
+            format!("---\ndelu-id: {id}\n---\n\nBody words.\n"),
+        )
+        .unwrap();
+        let drafts = lib.0.join(format!(".delu/drafts/{id}.json"));
+        crate::vfs::write(&drafts, r#"{"c":"half typed"}"#).unwrap();
+        let mut s = lib.open();
+        let page = s
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "甲.md")
+            .unwrap()
+            .id;
+        s.delete(&page, None).unwrap();
+        assert!(drafts.fs_exists(), "a note in the 回收站 can come back");
+        s.purge(&page).unwrap();
+        assert!(!drafts.fs_exists(), "gone for good");
+    }
+
+    /// A Markdown note with replies half typed for it, at `rel`.
+    fn note_with_draft(lib: &Lib, rel: &str, id: &str) {
+        let p = lib.0.join(rel);
+        crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
+        crate::vfs::write(&p, format!("---\ndelu-id: {id}\n---\n\nWords of {rel}.\n")).unwrap();
+        crate::vfs::create_dir_all(lib.0.join(".delu/drafts")).unwrap();
+        let draft = lib.0.join(format!(".delu/drafts/{id}.json"));
+        crate::vfs::write(draft, r#"{"c":"half typed"}"#).unwrap();
+    }
+
+    fn entry_at(s: &mut Store, rel: &str) -> String {
+        s.list().into_iter().find(|e| e.meta.rel == rel).unwrap().id
+    }
+
+    /// Which of `ids` still have their replies.
+    fn drafted<'a>(lib: &Lib, ids: &[&'a str]) -> Vec<&'a str> {
+        ids.iter()
+            .copied()
+            .filter(|id| lib.0.join(format!(".delu/drafts/{id}.json")).fs_exists())
+            .collect()
+    }
+
+    const INSIDE: &str = "01ARZ3NDEKTSV4RRFFQ69G5FA1";
+    const DEEPER: &str = "01ARZ3NDEKTSV4RRFFQ69G5FA2";
+    const COPIED_OUT: &str = "01ARZ3NDEKTSV4RRFFQ69G5FA3";
+    const COPY_IN_TRASH: &str = "01ARZ3NDEKTSV4RRFFQ69G5FA4";
+    const ELSEWHERE: &str = "01ARZ3NDEKTSV4RRFFQ69G5FA5";
+    /// Written into F after the last listing: it goes to the 回收站 inside F, with no row of its own.
+    const LATE: &str = "01ARZ3NDEKTSV4RRFFQ69G5FA6";
+    const ALL: [&str; 6] = [INSIDE, DEEPER, COPIED_OUT, COPY_IN_TRASH, ELSEWHERE, LATE];
+
+    /// A folder F with notes in and under it, two of which have a copy outside (one live, one
+    /// in the 回收站 by itself), and a note that was never in it. F is in the 回收站.
+    fn a_trashed_folder_of_drafts(name: &str) -> (Lib, Store, String, String) {
+        let lib = Lib::new(name);
+        note_with_draft(&lib, "F/a.md", INSIDE);
+        note_with_draft(&lib, "F/G/b.md", DEEPER);
+        note_with_draft(&lib, "F/c.md", COPIED_OUT);
+        note_with_draft(&lib, "F/d.md", COPY_IN_TRASH);
+        note_with_draft(&lib, "c copy.md", COPIED_OUT);
+        note_with_draft(&lib, "d copy.md", COPY_IN_TRASH);
+        note_with_draft(&lib, "e.md", ELSEWHERE);
+        let mut s = lib.open();
+        let copy = entry_at(&mut s, "d copy.md");
+        s.delete(&copy, None).unwrap();
+        let folder = entry_at(&mut s, "F");
+        note_with_draft(&lib, "F/late.md", LATE);
+        s.delete(&folder, None).unwrap();
+        assert!(
+            s.trash_dir().join(&folder).join("late.md").fs_is_file(),
+            "setup"
+        );
+        assert_eq!(
+            drafted(&lib, &ALL),
+            ALL,
+            "a folder in the 回收站 can come back"
+        );
+        (lib, s, folder, copy)
+    }
+
+    /// A folder deleted for good takes the replies of the notes that are gone with it, and
+    /// nothing else: a note whose id is still carried keeps them.
+    #[test]
+    fn purge_of_a_folder_takes_its_notes_reply_drafts() {
+        let (lib, mut s, folder, copy) = a_trashed_folder_of_drafts("purge-folder-drafts");
+        let log = lib.0.join(format!(".delu/annotations/{INSIDE}.jsonl"));
+        crate::vfs::create_dir_all(log.parent().unwrap()).unwrap();
+        crate::vfs::write(&log, "kept\n").unwrap();
+        let live = crate::vfs::read(lib.0.join("c copy.md")).unwrap();
+        s.purge(&folder).unwrap();
+        assert_eq!(drafted(&lib, &ALL), [COPIED_OUT, COPY_IN_TRASH, ELSEWHERE]);
+        assert!(log.fs_exists(), "only drafts go");
+        assert_eq!(crate::vfs::read(lib.0.join("c copy.md")).unwrap(), live);
+        s.purge(&copy).unwrap();
+        assert_eq!(drafted(&lib, &ALL), [COPIED_OUT, ELSEWHERE]);
+    }
+
+    /// 清空回收站, the folder and the copy at once: nothing left carries the copied id.
+    #[test]
+    fn emptying_the_trash_takes_the_drafts_of_a_folder_and_a_copy_together() {
+        let (lib, mut s, folder, copy) = a_trashed_folder_of_drafts("purge-all-drafts");
+        s.purge_many(&[folder, copy]).unwrap();
+        assert_eq!(drafted(&lib, &ALL), [COPIED_OUT, ELSEWHERE]);
+    }
+
+    /// The 自动删除 days take them as 彻底删除 does.
+    #[test]
+    fn an_expired_folder_takes_its_notes_reply_drafts() {
+        let (lib, mut s, folder, _) = a_trashed_folder_of_drafts("expire-folder-drafts");
+        let group = s.trash_group(&folder);
+        for k in &group {
+            s.trash.get_mut(k).unwrap().deleted = 0;
+        }
+        s.save_trash().unwrap();
+        s.list_trash();
+        assert_eq!(drafted(&lib, &ALL), [COPIED_OUT, COPY_IN_TRASH, ELSEWHERE]);
+    }
+
+    /// A folder whose record has not arrived yet (FORMAT 6) goes with its drafts too.
+    #[test]
+    fn purge_of_an_unrecorded_folder_takes_its_drafts() {
+        let lib = Lib::new("purge-unrecorded-drafts");
+        let mut s = lib.open();
+        assert!(s.v6);
+        let folder = uuid::Uuid::new_v4().to_string();
+        let early = s.trash_dir().join(&folder);
+        note_with_draft(&lib, "seed.md", INSIDE);
+        crate::vfs::create_dir_all(&early).unwrap();
+        crate::vfs::rename(lib.0.join("seed.md"), early.join("seed.md")).unwrap();
+        s.purge(&folder).unwrap();
+        assert!(!early.fs_exists());
+        assert_eq!(drafted(&lib, &[INSIDE]), [""; 0]);
     }
 
     /// 彻底删除 takes a 回收站 file whose record has not arrived yet (FORMAT 6, the

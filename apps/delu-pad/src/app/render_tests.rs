@@ -14,6 +14,8 @@ mod check_nav;
 
 mod drag;
 
+mod drafts;
+
 mod drag_layout;
 
 mod drag_qa;
@@ -32,6 +34,9 @@ mod getting_started;
 mod graph;
 
 mod held_keys;
+mod held_outside;
+#[path = "render_tests/held_platforms.rs"]
+mod held_platforms;
 
 mod history_scrub;
 
@@ -3800,10 +3805,10 @@ impl gpui::Render for GraphNotice {
 }
 
 #[cfg(not(target_family = "wasm"))]
-struct GraphTopReason(gpui::Entity<Workspace>);
+struct GraphTopBar(gpui::Entity<Workspace>);
 
 #[cfg(not(target_family = "wasm"))]
-impl gpui::Render for GraphTopReason {
+impl gpui::Render for GraphTopBar {
     fn render(
         &mut self,
         _: &mut gpui::Window,

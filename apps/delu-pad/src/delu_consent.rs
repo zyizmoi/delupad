@@ -455,10 +455,11 @@ impl Workspace {
             #[cfg(feature = "voice")]
             Some(Action::VoiceRead { id, filed }) => self.voice_read_filed(&id, &filed, cx),
             Some(Action::Reply { id, body }) => {
-                self.reader_reply(&id, &body, cx);
-                self.reader
-                    .reply_field
-                    .update(cx, |f, cx| f.set_text("", cx));
+                // The words are already kept as the card's draft. The note may have been closed
+                // or changed under the sheet: then they wait there, unsent.
+                if self.reader_has_card(&id, cx) {
+                    self.reader_reply(&id, &body, cx);
+                }
             }
             None => {}
         }

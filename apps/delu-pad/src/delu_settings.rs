@@ -1715,6 +1715,26 @@ pub(crate) fn local_probe_snapshot(cx: &App) -> (LocalProbe, usize) {
     }
 }
 
+/// Drops the cached model lists that still name `stop`'s model: they were read before the
+/// provider withdrew it, and the next look reads a fresh one.
+pub(crate) fn forget_listed_model(cx: &mut App, prefs: &ReaderPrefs, stop: &delu_ai::Stop) {
+    if !cx.has_global::<ReaderUi>() {
+        return;
+    }
+    cx.global_mut::<ReaderUi>().live_models.retain(|p, list| {
+        !(p.kind_in(prefs).as_ref() == Some(&stop.provider) && list.contains(&stop.model))
+    });
+}
+
+/// Seeds one provider's model list for render tests, as its answer would.
+#[cfg(test)]
+pub(crate) fn seed_test_live_models(cx: &mut Context<Workspace>, p: Provider, models: &[&str]) {
+    ensure_ui(cx);
+    cx.global_mut::<ReaderUi>()
+        .live_models
+        .insert(p, models.iter().map(|m| (*m).to_owned()).collect());
+}
+
 /// Seeds one provider's check answer for render tests (the transport is a
 /// failing stub under test, so the answer is planted, not awaited).
 #[cfg(test)]
@@ -2195,6 +2215,8 @@ pub(crate) fn in_use_sentence(cx: &mut App, prefs: &ReaderPrefs) -> Option<Strin
     let label = p.label_for(&model);
     Some(if label.is_empty() {
         format!("Delu uses {name}")
+    } else if model_withdrawn(cx, prefs, p, &model) {
+        format!("Delu uses {name} with {label} \u{b7} {NO_LONGER_OFFERED}")
     } else if missing {
         format!("Delu uses {name} with {label} \u{b7} not found")
     } else {
@@ -2277,6 +2299,15 @@ fn probe_model_save(saved: &str, ids: &[String], active_local: bool) -> Option<S
     ids.first().cloned()
 }
 
+/// How every refusal of a missing saved model ends (see [`names_missing_model`]).
+const CHOOSE_A_MODEL: &str = "Choose a model in Settings \u{203a} Delu AI.";
+
+/// Whether the refusal `why` names a saved model its provider lacks ([`missing_pick_line`]):
+/// an AI is connected there, so the line is what to say, not how to connect one.
+pub(crate) fn names_missing_model(why: &str) -> bool {
+    why.ends_with(CHOOSE_A_MODEL)
+}
+
 /// The refusal sentence for a saved local pick missing from the server's
 /// answered list: kept as the pick, shown as not found, named here.
 pub(crate) fn missing_saved_model(saved: &str, live: Option<&[String]>) -> Option<String> {
@@ -2285,7 +2316,7 @@ pub(crate) fn missing_saved_model(saved: &str, live: Option<&[String]>) -> Optio
         return None;
     }
     Some(format!(
-        "{saved} isn't on this computer any more. Choose a model in Settings \u{203a} Delu AI."
+        "{saved} isn't on this computer any more. {CHOOSE_A_MODEL}"
     ))
 }
 
@@ -2333,9 +2364,34 @@ pub(crate) fn missing_pick_line(
     }
     pick_missing(p, saved, live).then(|| {
         format!(
-            "{saved} is no longer offered by {}. Choose a model in Settings \u{203a} Delu AI.",
+            "{saved} is no longer offered by {}. {CHOOSE_A_MODEL}",
             p.name()
         )
+    })
+}
+
+/// Said of a model its provider has withdrawn, wherever that model is named.
+const NO_LONGER_OFFERED: &str = "No longer offered";
+
+/// Whether `p`'s provider said it no longer offers `model`: a model-gone stop
+/// still holds and the provider's list has not named the model since (a model
+/// offered again loses the mark).
+pub(crate) fn model_withdrawn(cx: &App, prefs: &ReaderPrefs, p: Provider, model: &str) -> bool {
+    let Some(kind) = p
+        .kind_in(prefs)
+        .or_else(|| p.proxy_for().and_then(Provider::kind))
+    else {
+        return false;
+    };
+    if live_models_for(cx, p).is_some_and(|l| l.iter().any(|m| m == model)) {
+        return false;
+    }
+    let now = crate::delu_reader::clock::now_ms();
+    prefs.stops.iter().any(|s| {
+        s.reason == delu_ai::StopReason::ModelGone
+            && s.provider == kind
+            && s.model == model
+            && now < s.end_from(now)
     })
 }
 
@@ -4989,10 +5045,10 @@ impl Workspace {
                 } else {
                     match u.kind_in(prefs) {
                         Some(delu_ai::ProviderKind::Ollama) => {
-                            lines.push("Nothing. Ollama runs on this computer.".to_owned())
+                            lines.push("Nothing. Ollama is on this computer.".to_owned())
                         }
                         Some(delu_ai::ProviderKind::LmStudio) => {
-                            lines.push("Nothing. LM Studio runs on this computer.".to_owned())
+                            lines.push("Nothing. LM Studio is on this computer.".to_owned())
                         }
                         Some(delu_ai::ProviderKind::OpenAiCompatible { .. }) => {
                             lines.push(format!(
@@ -5197,6 +5253,23 @@ impl Workspace {
         // line under the name belongs to the closed row (owner review, 16 Dec).
         let sub = if viewed && keyed && matches!(check, Some(KeyCheck::Refused)) {
             "Saved key".to_owned()
+        } else {
+            sub
+        };
+        // The model in use was withdrawn: its row says so, keeping the row's own words when
+        // they already name the model.
+        let sub = if in_use
+            && !matches!(check, Some(KeyCheck::Refused))
+            && model_withdrawn(cx, prefs, q, &shown_id)
+        {
+            let label = q.label_for(&shown_id);
+            let named = sub.strip_suffix(" \u{b7} not found").unwrap_or(&sub);
+            let named = if named.ends_with(&label) {
+                named
+            } else {
+                &label
+            };
+            format!("{named} \u{b7} {NO_LONGER_OFFERED}")
         } else {
             sub
         };
@@ -7981,7 +8054,10 @@ impl Workspace {
             None
         } else if choice_count == 1 {
             let (shown_id, _) = shown_model(cx, prefs, provider);
-            let label = provider.label_for(&shown_id);
+            let mut label = provider.label_for(&shown_id);
+            if model_withdrawn(cx, prefs, provider, &shown_id) {
+                label = format!("{label} \u{b7} {NO_LONGER_OFFERED}");
+            }
             Some(chatgpt_model_line(provider, plan_signed_in, free, &label))
         } else {
             None
@@ -8054,10 +8130,17 @@ impl Workspace {
         let menu_live = provider == effective_provider(prefs);
         let bounds = cx.global::<ReaderUi>().model_bounds.clone();
         let record = bounds.clone();
+        let withdrawn = |cx: &App, m: &str| model_withdrawn(cx, prefs, provider, m);
+        let current_withdrawn = withdrawn(cx, &current);
         let face_text =
             if provider == Provider::OpenCode && pending && live_models_for(cx, provider).is_none()
             {
                 "Reading your key\u{2019}s models\u{2026}".to_owned()
+            } else if current_withdrawn {
+                format!(
+                    "{} \u{b7} {NO_LONGER_OFFERED}",
+                    provider.label_for(&current)
+                )
             } else if saved_missing {
                 format!("{} \u{b7} not found", provider.label_for(&current))
             } else if current.is_empty() {
@@ -8185,12 +8268,27 @@ impl Workspace {
             // The menu's order (menu_model_order) and its width: the
             // longest name shown, plus the tick's room, capped by the
             // window; past the cap a name wraps instead of ellipsizing.
-            let shown: Vec<String> = Self::menu_model_order(provider, &list)
+            let mut shown: Vec<String> = Self::menu_model_order(provider, &list)
                 .into_iter()
                 .filter(|m| {
                     !menu_long || matches_filter(&format!("{} {}", provider.label_for(m), m))
                 })
                 .collect();
+            // The pick in use, withdrawn: listed with the other withdrawn models, at the end, so
+            // the menu opens at the models that are offered.
+            if current_withdrawn
+                && provider != Provider::OpenCode
+                && !shown.contains(&current)
+                && (!menu_long
+                    || matches_filter(&format!("{} {}", provider.label_for(&current), current)))
+            {
+                shown.push(current.clone());
+            }
+            shown.sort_by_cached_key(|m| withdrawn(cx, m));
+            let mut rows = rows;
+            rows.sort_by_cached_key(|r| withdrawn(cx, &r.id));
+            let not_found = saved_missing && !current_withdrawn;
+            let rows_have_current = rows.iter().any(|r| r.id == current);
             let geo = crate::design::geo();
             let measure = |s: &str, size: f32| {
                 crate::delu_shell::bar_text_w(window, s, size, FontWeight(400.))
@@ -8199,7 +8297,7 @@ impl Workspace {
             for m in &shown {
                 widest = widest.max(measure(&provider.label_for(m), geo.text));
             }
-            if saved_missing {
+            if not_found {
                 widest = widest.max(measure(
                     &format!("{} \u{b7} not found", provider.label_for(&current)),
                     geo.text,
@@ -8222,6 +8320,7 @@ impl Workspace {
             let wrap_labels = widest + row_extras > avail;
             let mut menu = Popover::new("reader-model-menu")
                 .menu()
+                .debug_selector("reader-model-menu")
                 // the field toggles the menu itself
                 .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
                 .keyboard(crate::docmenu::on_ws(cx, close));
@@ -8287,7 +8386,7 @@ impl Workspace {
                         }),
                 );
             }
-            if saved_missing {
+            if not_found {
                 menu = menu.child(
                     MenuItem::new(SharedString::from(format!(
                         "reader-model-{}",
@@ -8312,7 +8411,10 @@ impl Workspace {
                             format!("{desc} \u{b7} Free")
                         };
                     }
-                    if unavailable.as_deref() == Some(row.id.as_str()) {
+                    let row_withdrawn = withdrawn(cx, &row.id);
+                    if row_withdrawn {
+                        desc = NO_LONGER_OFFERED.to_owned();
+                    } else if unavailable.as_deref() == Some(row.id.as_str()) {
                         desc = if desc.is_empty() {
                             "Not available with this key".to_owned()
                         } else {
@@ -8365,18 +8467,23 @@ impl Workspace {
                         }
                     }
                     let m = m.clone();
-                    let note = provider.model_note(&m).map(str::to_owned).or_else(|| {
-                        infos
-                            .as_ref()
-                            .and_then(|infos| infos.iter().find(|i| i.id == m))
-                            .and_then(|i| i.size_bytes)
-                            .map(model_size_label)
-                    });
+                    let note = if withdrawn(cx, &m) {
+                        Some(NO_LONGER_OFFERED.to_owned())
+                    } else {
+                        provider.model_note(&m).map(str::to_owned).or_else(|| {
+                            infos
+                                .as_ref()
+                                .and_then(|infos| infos.iter().find(|i| i.id == m))
+                                .and_then(|i| i.size_bytes)
+                                .map(model_size_label)
+                        })
+                    };
+                    let listed = !(saved_missing && m == current);
                     let mut item = MenuItem::new(SharedString::from(format!("reader-model-{m}")))
                         .label(provider.label_for(&m))
                         .checked(m == current)
                         .wrap(wrap_labels);
-                    if menu_live {
+                    if menu_live && listed {
                         item = item.on_click(cx.listener(move |w, _, _, cx| {
                             cx.global_mut::<ReaderUi>().model_open = false;
                             w.set_pref(|p| p.reader.set_model_for(provider, &m), cx);
@@ -8390,6 +8497,22 @@ impl Workspace {
                     }
                     menu = menu.child(item);
                 }
+            }
+            // The OpenCode rows leave a withdrawn model out: the pick in use is still named.
+            if provider == Provider::OpenCode
+                && current_withdrawn
+                && !menu_long
+                && !rows_have_current
+            {
+                widest = widest.max(measure(NO_LONGER_OFFERED, geo.text_xs));
+                menu = menu.child(
+                    MenuItem::new(SharedString::from(format!("reader-model-{current}")))
+                        .label(provider.label_for(&current))
+                        .checked(true)
+                        .wrap(wrap_labels)
+                        .description(NO_LONGER_OFFERED)
+                        .disabled(true),
+                );
             }
             // A typed id that no entry names is the menu's last entry.
             if typed_entry {

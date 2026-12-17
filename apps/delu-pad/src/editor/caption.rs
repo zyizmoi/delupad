@@ -466,6 +466,36 @@ impl Editor {
 }
 
 #[cfg(test)]
+impl Editor {
+    /// A click on `id`'s caption.
+    pub(crate) fn test_focus_caption(
+        &mut self,
+        id: BlockId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(kind) = self.caption_kind(id) {
+            self.focus_caption(id, kind, window, cx);
+        }
+    }
+
+    /// What `id`'s caption field reads while it has the keys.
+    pub(crate) fn test_focused_caption(
+        &self,
+        id: BlockId,
+        window: &Window,
+        cx: &App,
+    ) -> Option<String> {
+        let field = self.caption_field(id)?;
+        let field = field.read(cx);
+        field
+            .focus_handle(cx)
+            .is_focused(window)
+            .then(|| field.text.clone())
+    }
+}
+
+#[cfg(test)]
 mod english_caption_tests {
     use super::{CaptionKind, caption_placeholder};
 

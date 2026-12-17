@@ -3,10 +3,9 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    GraphNotice, GraphTopReason, SIZES, assert_inside, draw, draw_graph_until_ready,
-    editor_focused, note_place, open, open_files, open_files_with, open_library,
-    open_with_a_tension, open_with_note, open_with_text, open_with_two_notes, phone_graph_point,
-    plain_frame,
+    GraphNotice, GraphTopBar, SIZES, assert_inside, draw, draw_graph_until_ready, editor_focused,
+    note_place, open, open_files, open_files_with, open_library, open_with_a_tension,
+    open_with_note, open_with_text, open_with_two_notes, phone_graph_point, plain_frame,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -989,18 +988,22 @@ fn the_graph_meaning_notice_opens_the_delu_ai_page(cx: &mut TestAppContext) {
     });
 }
 
-/// Meaning stays disabled until v1.1, but its hover reason is on the control itself.
+/// The layout switch holds only layouts that work: Links, and Table right beside it. A dead
+/// "Meaning" segment stood between them.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn the_meaning_tab_carries_its_reason(cx: &mut TestAppContext) {
+fn the_graph_layout_switch_is_links_and_table(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     let for_view = ws.clone();
-    let (_, cx) = cx.add_window_view(move |_, _| GraphTopReason(for_view));
+    let (_, cx) = cx.add_window_view(move |_, _| GraphTopBar(for_view));
     cx.simulate_resize(size(px(1360.), px(700.)));
     cx.run_until_parked();
-    assert!(
-        cx.debug_bounds("gx-meaning-reason").is_some(),
-        "the disabled Meaning tab has a hover reason"
+    let links = cx.debug_bounds("lay-links").expect("Links");
+    let table = cx.debug_bounds("lay-table").expect("Table");
+    assert_eq!(
+        f32::from(table.left() - links.right()),
+        2.,
+        "nothing stands between Links and Table"
     );
 }
 

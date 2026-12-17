@@ -3118,7 +3118,7 @@ impl Workspace {
         // different things at once. Then this panel's own phases.
         let (text, working, failed, off_line) = if st.checking {
             ("Looking for tensions\u{2026}".to_owned(), true, None, false)
-        } else if let Some(e) = &st.error {
+        } else if let Some(e) = st.error.as_ref().filter(|_| !self.reader.no_ai()) {
             // One plain line from the shared mapping (`delu_reader::plain_llm_failure`):
             // never the provider's raw body, which stays in the call log. A local
             // model that stopped answering (or took too long) says so by name, the
