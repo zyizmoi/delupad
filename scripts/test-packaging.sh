@@ -199,4 +199,49 @@ if appimage find-generic-password DELU_APP_FEATURES=beta; then fail "a beta AppI
 appimage delu-personal-build-marker DELU_PERSONAL=1 && packed || fail "a personal AppImage was refused: $(tail -5 "$work/out.log")"
 pass "package-appimage.sh runs the no-key check on what is inside the AppImage"
 
+# --- cicd/release-native.yaml (the DAG's own step text, never the DAG) ------------------------------
+dag=$root/cicd/release-native.yaml
+# step NAME: the run block of one step.
+step() {
+  awk -v name="  - name: $1" '
+    $0 == name { found = 1; next }
+    found && /^  - name:/ { exit }
+    found && /^    run: \|/ { body = 1; next }
+    body && (/^      / || /^$/) { print substr($0, 7); next }
+    body { exit }
+  ' "$dag"
+}
+grep -qx 'shell: /bin/bash -eo pipefail' "$dag" || fail "the DAG's shell changed: run its step with that"
+ci=$work/dag
+mkdir -p "$ci/scripts" "$ci/dist-release.old" "$ci/dist-release.beta" "$ci/dist-release.halfbeta"
+: >"$ci/dist-release.old/delu-pad-0.2.0+20260101T0000Z-macos-arm64.dmg"
+: >"$ci/dist-release.beta/delu-pad-0.2.0-beta.3+20260101T0000Z-macos-arm64.dmg"
+: >"$ci/dist-release.halfbeta/delu-pad-0.2.0-beta.3+20260101T0000Z-macos-arm64.dSYM.zip"
+printf '#!/bin/sh\nmkdir dist-release.AAAnew\n' >"$ci/scripts/release.sh"
+chmod +x "$ci/scripts/release.sh"
+touch -t 202601010000 "$ci"/dist-release.*
+script=$(step macos-app)
+[ -n "$script" ] || fail "no macos-app step in the DAG"
+(cd "$ci" && /bin/bash -eo pipefail -c "$script") || fail "the macos-app step failed"
+[ ! -e "$ci/dist-release.old" ] || fail "the earlier package was not cleared"
+[ -f "$ci/dist-release.beta/delu-pad-0.2.0-beta.3+20260101T0000Z-macos-arm64.dmg" ] \
+  || fail "a finished numbered beta was deleted"
+[ -d "$ci/dist-release.halfbeta" ] || fail "a numbered beta being packaged was deleted"
+# The later steps look at the package just made, whatever its random name sorts as.
+pick=$(step sizes-macos | grep -m1 'out=' || true)
+pick=${pick:-$(grep -m1 'out=\$(ls -td' "$dag")}
+# shellcheck disable=SC2154 # the DAG's own line sets out
+(cd "$ci" && eval "${pick#"${pick%%[! ]*}"}" && [ "${out%/}" = dist-release.AAAnew ]) \
+  || fail "the later steps do not take the newest package: $pick"
+[ "$(grep -c 'out=\$(ls ' "$dag")" = "$(grep -c 'out=\$(ls -td' "$dag")" ] \
+  || fail "a step still picks a package by name"
+# The entitlements the DAG asks for are the ones the app is sealed with; voice is off, so no microphone.
+keys=$(step sandbox-entitlements-macos | sed -n 's/^for key in \(.*\); do$/\1/p')
+[ -n "$keys" ] || fail "no entitlement list in the DAG"
+for key in $keys; do
+  grep -q "<key>com.apple.security.$key</key>" "$root/platforms/macos/delu-pad.entitlements" \
+    || fail "the DAG asks for com.apple.security.$key, which the app does not have"
+done
+pass "release-native.yaml keeps numbered betas and asks only for entitlements the app has"
+
 echo "test-packaging: all ok"
