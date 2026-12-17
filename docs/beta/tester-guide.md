@@ -1,41 +1,40 @@
 # Delupad closed beta — tester guide
 
 Thank you for testing Delupad. This beta is for **macOS, Linux and
-Android**. These are tester builds from outside the app stores (ad-hoc signed
-on Mac, not notarized), so your device may ask you to confirm the first
-launch or the install. That is expected.
+Android**. This round is `0.2.0-beta.3`. These are tester builds from outside
+the app stores (ad-hoc signed on Mac, not notarized), so your device may ask
+you to confirm the first launch or the install. That is expected.
 
-Your build stamp looks like `0.2.0-beta.1+20261213T0602Z` (a numbered beta
-release: version, build time; a build straight from the tree also carries
-the commit). You will find it in **Settings → About**. Please include it in
-every bug report.
+Your build stamp looks like `0.2.0-beta.3+20261217T0600Z` (version, then
+build time; some builds add a short code after the time). You will find it in
+**Settings → About**. Please include it in every bug report.
 
 ## Before you start
 
-- Test with a **copy** of a notes folder, or a fresh folder. A new install
-  defaults to `Documents/Delupad/notes`. Keep your original
-  folder backed up until you trust the build.
+- Test with a **copy** of a notes folder, or a fresh folder. Keep your
+  original folder backed up until you trust the build.
+- A new install suggests a `Documents/Delupad/notes` folder. On a Mac that is
+  inside the app's own space
+  (`~/Library/Containers/app.delu.pad/Data/Documents/Delupad/notes`), not the
+  Documents folder you see in Finder. The first screen lets you **Choose
+  another place…** or **Use a folder I already have…**.
 - Install the Mac build with the one-line installer below. For Linux and
   Android, use the file sent to you by the person running the beta.
 
 ## Getting a newer build
 
-Beta builds are numbered releases on the beta channel — the closed-beta
-channel in the versioning scheme (`0.2.0-beta.1`, `0.2.0-beta.2`, and so
-on). Mac builds are hosted at beta.example.com: to update, quit
-Delupad and run the one-line installer again (next section). There is no
-in-app updater in this beta build: the updater is built but switched off
-until Delupad is signed with an Apple Developer ID, so updating always
-means installing the new disk image or rerunning the one-line installer,
-exactly as below. Linux and Android builds are sent directly by the person
-running the beta, by the same message or shared folder as this one.
-Builds made straight from the tree, like the ad-hoc packages behind
-this guide, carry a `beta` marker in the stamp (for example
-`0.1.0-beta+20261213T0602Z.<commit>`). To update by hand: check the
-stamp in **Settings → About**, then replace the app in Applications
-with the new one (Mac), replace the AppImage file and make it
-executable again (Linux), or open the new `.apk` and install it over the
-old app (Android).
+There is no in-app updater yet, so updating means installing the new build
+over the old one. Quit Delupad first, then:
+
+- **Mac:** run the one-line installer again (next section), or drag the app from
+  the new disk image into Applications.
+- **Linux:** replace the AppImage file with the new one and make it executable
+  again.
+- **Android:** open the new `.apk` and install it over the old app. If Android
+  refuses, ask the person who sent it **before** you uninstall anything.
+  Uninstalling deletes the notes kept inside the app.
+
+Then check the stamp in **Settings → About**.
 
 ## Install on macOS (one line, recommended)
 
@@ -61,8 +60,9 @@ not notarized by Apple, which is expected for a tester build.
 2. Try to open Delupad once (double-click it in Applications). macOS will
    refuse and say it cannot verify the app, because this build is ad-hoc
    signed and not notarized by Apple. This is normal for a tester build —
-   do not delete the app; the next step lets it through. (On macOS 15 and
-   later, right-click → Open no longer bypasses this.)
+   do not delete the app; the next step lets it through. If the message
+   offers **Move to Trash**, choose **Done** instead. (On macOS 15 and later,
+   right-click → Open no longer gets past this.)
 3. Open **System Settings → Privacy & Security**, scroll down to the message
    about the blocked app, and choose **Open Anyway**. Enter your password,
    then choose **Open** when macOS asks again.
@@ -105,35 +105,92 @@ a folder that stays on the device, use **Add folder**.
 
 ## What this beta does not do yet
 
-- **No sync.** Settings → General (Sync section) shows both sync rows (git sync and
-  Delu Sync) greyed out with a “Coming soon” tag. Nothing is uploaded, there is
-  no account, and this build cannot start a sync round even if an older build
-  left sync switched on in your settings. Your notes stay in the folder on
-  this device.
-- **Delu does nothing until you connect an AI.** The beta build ships with
-  no AI provider connected and carries no API keys. If you pick a provider in
-  Settings → Delu AI and add your own key or sign in, the paragraphs Delu reads
-  (and, for earlier-note search, up to five matched passages from earlier
-  notes) go to that provider. That is the only way note text leaves this
-  device, and only when you set it up.
-- **No telemetry and no update check in this build.** The download site counts downloads
-  (file, version, country, curl or browser); the app sends nothing. The
-  other network fetches happen only when you turn them on or click: the
-  earlier-note search model (about 30 MB, downloaded once from
-  huggingface.co, then used on this device) and web images in notes (off
-  by default; clicking one loads it).
-  **Settings → General → Network and privacy → Every network path** lists
-  each path in full.
-- Windows, iOS and web are not part of this beta yet; they are coming soon.
+- **No sync.** On Mac and Linux, **Settings → General → Sync** shows the sync
+  rows greyed out with a “Coming soon” tag, and this build cannot start a sync
+  round. The Android build does not lock these rows: sync is not part of this
+  test, so leave them off. There is no account, and your notes stay in the
+  folder on your device.
+- **No voice notes.** The voice buttons and the Voice settings page are gone for
+  now. Your system's own dictation still types into a note.
+- **Delu does nothing until you connect an AI.** The beta ships with no AI
+  service connected and carries no API keys. In **Settings → Delu AI**, add your
+  own key or sign in. Delupad asks once before anything is sent. After that,
+  what goes to your service is: the paragraphs Delu reads, with the note's
+  title; up to five short passages from earlier notes when it looks for
+  contradictions; your reply and Delu's comment when you **Argue back**; and
+  passages from pairs of your notes when Delu suggests how they are linked.
+  That is the only way note text leaves your device.
+- **No telemetry and no update check.** The download site counts downloads
+  (file, version, country, curl or browser); the app sends nothing about you.
+  Other downloads happen only when you ask: the search model (about 30 MB,
+  once, from huggingface.co, then used on your device) and web images in notes
+  (off by default; clicking one loads it). **Settings → General → Network and
+  privacy → Every network path → Read the guide** lists each path.
+- No Windows, iOS or web version in this round.
 
-## Things to try
+## What to try in this round
 
-- Write and edit notes; quit and reopen the app; your words are plain Markdown
-  (`.md`) files in your notes folder.
-- Make folders, move notes, search, and open the graph.
-- Change appearance settings and read the in-app guide (**Learn**).
-- Keep notes open while you make a small edit to the same file in another
-  editor, then come back to Delupad.
+Short notes are welcome: try a small folder with a few short paragraphs as well
+as a long one. Keys are written for Mac; on Linux use Ctrl instead of ⌘.
+
+**Writing**
+
+- Write, quit, reopen. Your words are plain Markdown (`.md`) files.
+- On a new install, go through **Getting started**. To see it again, use
+  **Settings → General → Getting started → Open**. The one-page tour is at
+  **Settings → About → Open the tutorial**.
+- Paste or cut, then Undo. Only the paste or cut should come back.
+- Keep a note open, change the same file in another editor, then come back.
+
+**Comments and replies** (most of this needs an AI service)
+
+- Select some words and add your own comment with ⌘⇧K, or highlight them with
+  ⌘⇧Y. These work without AI.
+- Delete one of your own comments, then choose **Undo** within 8 seconds.
+- Press **Check me** (⌘↵). Try **Fair point**, **Dismiss** and **Argue back**.
+- Type half a reply, open another note, then come back. Quit and reopen too. Your
+  words should still be there.
+- Send a reply and press **Stop** before the answer arrives.
+- Rename or move a note that has comments. They should go with it.
+
+**Held keys**
+
+- Hold the arrow keys, Backspace and Return in a note, in a comment and on a
+  button. Open a second window with ⌘⇧N and try again. A held key should never
+  change a note you were not typing in.
+
+**Graph and Connections**
+
+- Open **Links** in the top bar. Try the All, Tensions, Related and Links
+  filters, and drag the panel wider and narrower.
+- Open the Graph and switch between **Links** and **Table**.
+- In **Settings → Connections and graph**, under **Find notes about the same
+  thing**, choose **Download (30 MB, once)**. With an AI connected, look at what
+  Delu suggests, then **Confirm** or **Not related**. Turn **Suggest how notes
+  relate** off and check that the suggestions stop.
+
+**API keys**
+
+- Paste a key in **Settings → Delu AI**. It should show as dots. Once saved, you
+  should see only a short hint, with **Replace key** and **Remove**. There should
+  be no way to see or copy the whole key again. If you find one, tell us.
+
+**Android**
+
+- Hold a word to select it, then drag the handles to the top or bottom edge. The
+  page should scroll.
+- Select a sentence, hold the selected words, and drag them somewhere else.
+- Tap **Copy all** on the selection bar, then paste into another app.
+- Type several paragraphs quickly. Nothing should repeat or go missing.
+
+## Known points
+
+- If a note starts with a table or a picture and you press Return at the end of
+  its title, Delupad adds an empty line above it. In the file this is saved as
+  `&nbsp;`. It is expected; delete the line if you do not want it.
+- The first time you open the Mac app from the disk image, macOS blocks it. See
+  [the by-hand install](#install-on-macos-by-hand-manual-dmg-fallback). The
+  one-line installer avoids this.
 
 ## Uninstalling and removing your data
 
@@ -191,7 +248,8 @@ Send your report to the person who sent you this build, or file it on the
 Please include:
 
 - the **build stamp** from Settings → About;
-- Mac or Linux (`arm64` or `x86_64`), or your Android device, and the OS version;
+- Mac (Apple silicon or Intel), Linux (`arm64` or `x86_64`), or your Android
+  device, and the OS version;
 - the steps you took, what happened, and what you expected instead;
 - a screenshot for anything visual;
 - whether the app quit completely, or only part of it misbehaved.
