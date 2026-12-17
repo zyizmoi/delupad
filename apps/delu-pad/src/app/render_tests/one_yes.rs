@@ -1,7 +1,7 @@
 //! One yes, the 30 MB inside it and the skipped folders (ai-connections.md §4.2, §6, §6.1).
 //! Nothing is sent or fetched: the download stops at its phase and the reads go to a mock.
 
-use gpui::{Entity, TestAppContext, VisualTestContext};
+use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
 use super::ai_page::Device;
 use super::{draw, fake_bridge_http, open_files, open_with_note, ready_remote, select_words};
@@ -93,6 +93,50 @@ fn click(cx: &mut VisualTestContext, ws: &Entity<Workspace>, id: &'static str) {
     let b = cx.debug_bounds(id).unwrap_or_else(|| panic!("{id}"));
     cx.simulate_click(b.center(), gpui::Modifiers::none());
     settle(cx, ws);
+}
+
+/// The graph model started again over the same library, as at the next launch.
+fn restart_graph(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    ws.update(cx, |w, cx| {
+        w.graph_sub = None;
+        w.graph = cx.new(|_| crate::delu_graph::GraphModel::new());
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.graph_open(cx));
+    settle(cx, ws);
+}
+
+/// The yes turns comparing on for someone who never chose, and writes that down: what Delu
+/// then finds is not read at the next start as a sign they had switched comparing off.
+#[gpui::test]
+fn comparing_stays_on_after_a_start_that_finds_results(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_with_note(cx);
+    with_key(cx, &ws);
+    assert!(!crate::settings::prefs().graph.ai_relations_decided);
+    open_sheet(cx, &ws);
+    yes(cx, &ws);
+    let root = ws.read_with(cx, |w, cx| {
+        w.graph.read(cx).library().expect("a library").to_path_buf()
+    });
+    std::fs::create_dir_all(root.join(".delu/graph")).expect("folder");
+    std::fs::write(root.join(".delu/graph/relations.jsonl"), "{}\n").expect("a result");
+    restart_graph(cx, &ws);
+    let p = crate::settings::prefs();
+    assert!(crate::delu_ai_rows::comparing_on(&p), "still on");
+}
+
+/// Someone who said yes before the choice was written down, with nothing compared yet: the
+/// start records it as on, before there are results to mistake.
+#[gpui::test]
+fn an_earlier_yes_with_nothing_compared_records_comparing_as_on(cx: &mut TestAppContext) {
+    let _device = Device::new(true, false, false);
+    let (ws, cx) = open_with_note(cx);
+    with_key(cx, &ws);
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.consent_once = true, cx));
+    restart_graph(cx, &ws);
+    let g = crate::settings::prefs().graph;
+    assert!(g.ai_relations_decided && g.ai_relations_on());
 }
 
 #[gpui::test]

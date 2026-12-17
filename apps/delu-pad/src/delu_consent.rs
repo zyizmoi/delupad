@@ -406,6 +406,11 @@ impl Workspace {
         self.set_pref(
             |prefs| {
                 prefs.reader.confirm();
+                // The yes turns comparing on for someone who never chose. Written down: what
+                // Delu then finds must not be read at the next start as an earlier switch-off.
+                if !prefs.graph.ai_relations_decided {
+                    prefs.graph.set_ai_relations(true);
+                }
                 // This sheet names the skipped folders: the one-time line has nothing to add.
                 prefs.reader.skip_notice_seen = true;
             },
