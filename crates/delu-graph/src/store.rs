@@ -704,7 +704,7 @@ impl Decisions {
             if let Some(e) = data.edge_mut(&d.edge) {
                 // A line in a note's header is the person's own: nothing the log once said
                 // of that relation hides it while the note says it.
-                let written = e.origin == Origin::Authored && e.mark_note.is_some();
+                let written = e.origin == Origin::Authored && !e.stated.is_empty();
                 if (d.status != Status::Live
                     || matches!(e.status, Status::Dismissed | Status::Confirmed))
                     && (d.status.is_visible() || !written)
@@ -759,7 +759,6 @@ impl Decisions {
                 e.basis.clone_from(&p.basis);
                 e.at = p.at;
             }
-            e.key = d.written.as_ref().map(|w| w.key.clone());
             data.add_edge(e);
         }
     }

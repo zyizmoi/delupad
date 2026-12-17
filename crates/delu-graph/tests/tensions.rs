@@ -35,7 +35,10 @@ fn with_edge(
     let mut edge = Edge::new(EdgeType::PullsAgainst, a, b, Origin::Authored, id.clone());
     edge.status = status;
     edge.evidence = evidence;
-    edge.key = key.map(str::to_owned);
+    edge.stated.extend(key.map(|k| delu_graph::Stated {
+        note: a,
+        key: k.to_owned(),
+    }));
     data.add_edge(edge);
     (PetGraphEngine::new(data), id)
 }

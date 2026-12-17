@@ -278,6 +278,31 @@ fn the_word_is_the_same_whichever_note_is_open() {
 }
 
 #[test]
+fn both_notes_that_say_a_word_hold_it() {
+    // §5.1 "Marks in both notes": two statements about one undirected line, whichever
+    // note is read first.
+    for key in ["pulls_against", "same_question"] {
+        let (x, y) = (
+            format!("---\n{key}: [[b]]\n---\n\nA\n"),
+            format!("---\n{key}: [[a]]\n---\n\nB\n"),
+        );
+        let (a, b) = (k("a.md"), k("b.md"));
+        for data in [
+            vault(&[("a.md", &x), ("b.md", &y)]),
+            vault(&[("b.md", &y), ("a.md", &x)]),
+        ] {
+            assert_eq!(data.edge_count(), 1, "one line");
+            for (open, other) in [(&a, &b), (&b, &a)] {
+                let card = card_of(open, other, &data, &Decisions::default()).unwrap();
+                assert_eq!(card.marks_here().len(), 1, "{key}");
+                assert_eq!(card.marks_there().len(), 1, "{key}");
+                assert_eq!(card.change(), &ChangeHere::Yes);
+            }
+        }
+    }
+}
+
+#[test]
 fn a_mark_takes_the_place_of_a_link() {
     let data = vault(&[
         ("a.md", "---\npulls_against: [[b]]\n---\n\n[[b]]\n"),

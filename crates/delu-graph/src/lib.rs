@@ -113,7 +113,7 @@ pub use layout::{
 pub use leiden::{LeidenConfig, Partition, WeightedGraph, leiden};
 pub use model::{
     Compass, Edge, EdgeType, Evidence, IdeaNode, IdeaRef, Node, NodeData, NoteNode, Origin,
-    RelationKeys, Similarity, SourceKind, SourceRef, Status,
+    RelationKeys, Similarity, SourceKind, SourceRef, Stated, Status,
 };
 pub use petgraph_engine::{EngineParts, PetGraphEngine};
 pub use places::{PLACES_PATH, PlaceNote, Places};

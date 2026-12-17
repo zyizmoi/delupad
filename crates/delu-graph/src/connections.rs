@@ -626,40 +626,6 @@ fn note_of(data: &GraphData, id: crate::NodeId) -> Option<&NoteKey> {
     data.note(idea.note).map(|n| &n.key)
 }
 
-/// The note a mark is written in. An undirected edge (a pull against, a same question) does
-/// not keep the direction it was written in, so extraction records the holder on the edge;
-/// evidence naming one of the pair is the fallback, never the sorted `from`.
-fn mark_holder(e: &Edge, na: &NoteKey, nb: &NoteKey, data: &GraphData) -> Option<NoteKey> {
-    if let Some(id) = e.mark_note
-        && let Some(note) = note_of(data, id)
-    {
-        return Some(note.clone());
-    }
-    for ev in &e.evidence {
-        if ev.note == *na {
-            return Some(na.clone());
-        }
-        if ev.note == *nb {
-            return Some(nb.clone());
-        }
-    }
-    None
-}
-
-fn mark_key(e: &Edge) -> Option<MarkKey> {
-    if let Some(key) = e.key.as_deref() {
-        return Some(MarkKey::new(key, e.ty));
-    }
-    let key = match e.ty {
-        EdgeType::Supports => RelationKey::Supports,
-        EdgeType::ExpandsOn => RelationKey::ExpandsOn,
-        EdgeType::PullsAgainst => RelationKey::PullsAgainst,
-        EdgeType::SameQuestion => RelationKey::SameQuestion,
-        _ => return None,
-    };
-    Some(MarkKey::new(key.as_key(), e.ty))
-}
-
 /// Which authority a source has on the card, weakest first: a mark beats a find, a find
 /// beats a link, a link beats what the device found (§5.5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -935,13 +901,10 @@ fn gather(
                 | EdgeType::PullsAgainst
                 | EdgeType::SameQuestion,
                 Origin::Authored,
-            ) => {
-                if let Some(key) = mark_key(e)
-                    && let Some(note) = mark_holder(e, na, nb, data)
-                {
-                    p.marks.push((note, key));
-                }
-            }
+            ) => p.marks.extend(e.stated.iter().filter_map(|s| {
+                let note = note_of(data, s.note)?.clone();
+                Some((note, MarkKey::new(&s.key, e.ty)))
+            })),
             (
                 EdgeType::Supports
                 | EdgeType::ExpandsOn
