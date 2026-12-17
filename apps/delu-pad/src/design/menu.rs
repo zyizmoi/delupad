@@ -640,9 +640,14 @@ fn open_keys(
     if sub {
         FOCUS_SUB.with(|f| f.set(false));
     }
+    // A second question, with its own answer: whether a row is lit once the menu has the keys.
+    // Only the keyboard lights one (the ring flag is true after a key, false after a press);
+    // opened by a press, the menu itself keeps the focus, so ↓ goes to the first row, ↑ to the
+    // last and ↩ runs nothing.
+    let lit = first_row || keyboard || super::focus::visible();
     if let Some(field) = entry {
         window.focus(&field, cx);
-    } else if !walks {
+    } else if !walks && lit {
         // content that walks itself keeps its own cursor: no row is lit for it
         focus_first_later(&rows, &handle, window);
     }
