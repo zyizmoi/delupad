@@ -855,6 +855,10 @@ pub(crate) struct DeluReader {
     pub(crate) editing: Option<String>,
     /// A note just made and still empty: removed again if left empty.
     pub(crate) fresh: bool,
+    /// The words that note had when its field opened, for Esc and Cancel.
+    pub(crate) edit_before: String,
+    /// The words last written from the field.
+    pub(crate) edit_kept: String,
     /// The note being written whose save failed at a flush (quit, switch,
     /// save): its annotation id, why it could not be saved, and whether it
     /// was fresh. The field keeps its words and `editing` is restored, so
@@ -1046,6 +1050,8 @@ impl DeluReader {
             detached_hint_id: None,
             editing: None,
             fresh: false,
+            edit_before: String::new(),
+            edit_kept: String::new(),
             comment_failed: None,
             comments_trouble: CommentsTrouble::None,
             card_failed: None,
