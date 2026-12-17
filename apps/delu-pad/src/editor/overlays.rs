@@ -535,7 +535,7 @@ impl Editor {
             self.menu = None;
             self.menu_last = None;
             self.slash = None;
-            self.dragging = false;
+            self.selecting = None;
             self.drop_reminder_panel();
         }
         cx.notify();
@@ -547,7 +547,7 @@ impl Editor {
     pub(super) fn handle_block(&self) -> Option<BlockId> {
         if self.covered
             || self.read_only
-            || self.dragging
+            || self.selecting.is_some()
             || self.slash.is_some()
             || self.block_drag.as_ref().is_some_and(|d| d.started)
         {
@@ -2102,7 +2102,7 @@ impl Editor {
             _ => return None,
         };
         let sel = self.core.sel;
-        if self.core.cell_sel.is_some() || self.toolbar_hidden || crate::delu_mobile::touch_selection() /* delu_mobile: the app draws its own bar on touch */ || matches!(self.menu, Some(Menu::Equation { .. })) || self.dragging || sel.is_collapsed() || self.core.in_block_mode() || self.slash.is_some()
+        if self.core.cell_sel.is_some() || self.toolbar_hidden || crate::delu_mobile::touch_selection() /* delu_mobile: the app draws its own bar on touch */ || matches!(self.menu, Some(Menu::Equation { .. })) || self.selecting.is_some() || sel.is_collapsed() || self.core.in_block_mode() || self.slash.is_some()
         {
             return None;
         }
@@ -2723,7 +2723,7 @@ impl Editor {
             _ => return None,
         };
         if self.toolbar_hidden
-            || self.dragging
+            || self.selecting.is_some()
             || self.tables.drag.is_some()
             || !self.focus.is_focused(window)
         {

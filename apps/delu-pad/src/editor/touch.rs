@@ -243,7 +243,7 @@ impl Editor {
     /// The touch layer's selection drag ended (finger lifted or cancelled, mouse up over a
     /// handle, the drawer opened over it): disarm the autoscroll so no further frame is
     /// asked for. Touch-only state: the editor mouse drag ends through `end_drag`, whose
-    /// link-click handling reads `dragging`/`drag_at` — clearing those here (e.g. from
+    /// link-click handling reads `selecting`/`drag_at` — clearing those here (e.g. from
     /// the layer's window mouse-up listener) would break chip taps. A no-op when nothing
     /// was armed, so window-level release listeners can call it unconditionally.
     pub(crate) fn touch_sel_drag_end(&mut self, cx: &mut Context<Self>) {

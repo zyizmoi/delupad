@@ -680,7 +680,7 @@ impl Editor {
     /// Move the card towards what the pointer is over, after the delay.
     fn sync_card(&mut self, cx: &mut Context<Self>) {
         let u = &mut self.link_ui;
-        let busy = matches!(self.menu, Some(Menu::Link { .. })) || self.dragging;
+        let busy = matches!(self.menu, Some(Menu::Link { .. })) || self.selecting.is_some();
         let want = if busy {
             None
         } else if u.over[0] || u.over[2] {

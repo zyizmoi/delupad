@@ -419,8 +419,10 @@ impl Editor {
     }
 
     pub(super) fn sync_button_card(&mut self, cx: &mut Context<Self>) {
-        let busy =
-            self.read_only || self.menu.is_some() || self.dragging || !self.core.sel.is_collapsed();
+        let busy = self.read_only
+            || self.menu.is_some()
+            || self.selecting.is_some()
+            || !self.core.sel.is_collapsed();
         let want = if busy {
             None
         } else if self.btn.card_over {
@@ -546,7 +548,7 @@ impl Editor {
         });
         self.core.clear_block_sel();
         self.slash = None;
-        self.dragging = false;
+        self.selecting = None;
         self.menu = Some(Menu::Button {
             block: p.block,
             offset: p.offset,

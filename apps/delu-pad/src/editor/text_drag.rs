@@ -19,7 +19,7 @@ use super::reflow_anim;
 use super::render::Item;
 use super::text::{ReflowPaint, TextLayout, UnitShift};
 use super::text_reflow;
-use super::view::Editor;
+use super::view::{Editor, SelectMode};
 use crate::design::motion;
 use crate::model::*;
 use gpui::*;
@@ -2977,7 +2977,7 @@ impl Editor {
     ) {
         self.core.clear_block_sel();
         self.goal_x = None;
-        self.dragging = false;
+        self.selecting = None;
         // The run is lifting: a handle drag that was armed on this press hands over to the
         // text drag's own autoscroll.
         self.sel_drag = None;
@@ -3360,7 +3360,7 @@ impl Editor {
                 if let Some((pos, _)) = self.pos_at(press) {
                     self.set_caret(pos, false);
                 }
-                self.dragging = true;
+                self.selecting = Some(SelectMode::Character);
                 self.drag_to(at, cx);
                 return;
             }
@@ -4610,7 +4610,7 @@ impl Editor {
         self.drag_at = None;
         self.drag_scrolled = None;
         self.drag_active = None;
-        self.dragging = false;
+        self.selecting = None;
         cx.notify();
     }
 

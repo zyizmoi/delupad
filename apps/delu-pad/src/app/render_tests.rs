@@ -279,6 +279,21 @@ fn plain_frame(cx: &mut VisualTestContext) {
     cx.run_until_parked();
 }
 
+/// Frames only as the app asks for them: a window it marked as changed is drawn (the test app does
+/// that as each update ends) and its next-frame callbacks run. Nothing is notified or drawn for it.
+pub(super) fn asked(cx: &mut VisualTestContext) {
+    for _ in 0..64 {
+        cx.run_until_parked();
+        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+        if ran == 0 {
+            break;
+        }
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+    }
+}
+
 /// QA 49: a fixed number of draws is not a wait. The Graph builds and lays out on the background
 /// executor, so a loaded machine can still be mid-build when a test reads the canvas. Draw until
 /// the model is ready and its layout has landed (bounded; a 1 ms real sleep lets the layout thread
