@@ -103,7 +103,8 @@ const DMG_FILE = /^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)-
 // The updater archives scripts/release-feed.sh stages: the release.sh zip (Sparkle's
 // package, with or without the -unsigned marker once developer-ID signing ships) and
 // generate_appcast's delta files. Same immutable versioned keys as the disk images.
-const ZIP_FILE = /^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)(?:-unsigned)?\.zip$/;
+const ZIP_FILE =
+	/^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)(?:-unsigned)?\.zip$/;
 const BETA_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]*-beta\.[0-9]+$/;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** The version in `delu-pad-<version>+<stamp>-...`, or "" when absent. */
@@ -114,6 +115,11 @@ export function versionFromFileName(file: string): string {
 	if (plus > 0) return rest.slice(0, plus);
 	const macos = rest.indexOf("-macos-");
 	return macos > 0 ? rest.slice(0, macos) : "";
+}
+
+/** The exact paths of the small moving files; cloudflare.config.ts needs a route for each. */
+export function smallFilePaths(): string[] {
+	return Object.keys(SMALL_FILES);
 }
 
 /**
@@ -168,8 +174,7 @@ export function routeForPath(pathname: string): BetaRoute | null {
 	if (!SEGMENT.test(dirVersion) || dirVersion.includes("..") || file.includes("..")) {
 		return null;
 	}
-	const isDelta =
-		/^[A-Za-z0-9][A-Za-z0-9._+~-]*\.delta$/.test(file) && file.includes(dirVersion);
+	const isDelta = /^[A-Za-z0-9][A-Za-z0-9._+~-]*\.delta$/.test(file) && file.includes(dirVersion);
 	if (DMG_FILE.test(file)) {
 		return {
 			key: `releases/${dirVersion}/${file}`,
