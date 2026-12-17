@@ -127,6 +127,8 @@ pub(crate) fn glyph_gutter(
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                // the hit area sticks out over the text: a press on a glyph is not a press there
+                .block_mouse_except_scroll()
                 .on_click(move |_, window, cx| p(&id, window, cx))
                 // the tile's own box, for a test that measures it against its block
                 .child(

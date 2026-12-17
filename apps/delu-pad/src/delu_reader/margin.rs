@@ -118,6 +118,25 @@ fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
+/// Makes `d` the place the card keys are heard from. Only what shows its chips is made one, and
+/// a press gives it nothing by itself: `reader_press_card` does, so a second press can shut it.
+fn holds_keys<E: InteractiveElement>(d: E, focus: &gpui::FocusHandle) -> E {
+    d.track_focus(focus)
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+}
+
+/// Whether `block`, not painted this frame, is further down the note than what is.
+fn words_below(ed: &Editor, block: Option<u64>, bounds: &HashMap<BlockId, Bounds<Pixels>>) -> bool {
+    let (mut seen, mut below, mut found) = (false, false, false);
+    ed.core.doc.for_each_block(|b| {
+        seen |= bounds.contains_key(&b.id);
+        if block == Some(b.id.0) {
+            (below, found) = (seen, true);
+        }
+    });
+    found && below
+}
+
 /// Whether the open card's keys are heard: the margin holds the focus and no field on a card
 /// does. A key chip is drawn only then; while the text or a field has the keys, none is.
 pub(super) fn card_keys(r: &super::state::DeluReader, window: &Window, cx: &App) -> bool {
@@ -218,12 +237,21 @@ impl Render for MarginView {
             HashMap::new()
         };
         // each note wants the top of its quote's first line, else the top of its block
+        // A card being written, or holding the keys, stays on screen when its words scroll away
+        // or are gone: what has the keys is always what can be seen.
+        let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
+        let written = |id: &str| editing.as_deref() == Some(id) || replying.as_deref() == Some(id);
         let placed: Vec<(&Card, f32, bool)> = cards
             .iter()
             .filter_map(|c| {
-                let source = BlockId(c.block?);
-                let painted = ed.mark_painted_block(&c.id).unwrap_or(source);
-                let b = bounds.get(&painted)?;
+                let held = written(&c.id) || (keys && selected.as_deref() == Some(c.id.as_str()));
+                let at = c.block.and_then(|source| {
+                    let painted = ed.mark_painted_block(&c.id).unwrap_or(BlockId(source));
+                    bounds.get(&painted)
+                });
+                if at.is_none() && !held {
+                    return None;
+                }
                 let open = selected.as_deref() == Some(c.id.as_str())
                     || replying.as_deref() == Some(c.id.as_str());
                 // level with its paragraph (mockup `.mn`: 3 px below the row's top), not with the underlined line
@@ -233,10 +261,23 @@ impl Render for MarginView {
                 } else {
                     0.
                 };
-                let block_top = f32::from(b.top());
-                let line = live.get(&c.id).or_else(|| lines.get(&c.id));
-                let mark_top = line.map_or(block_top, |(offset, _)| block_top + *offset);
-                let want = mark_top - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. };
+                let want = at.map(|b| {
+                    let block_top = f32::from(b.top());
+                    let line = live.get(&c.id).or_else(|| lines.get(&c.id));
+                    let mark_top = line.map_or(block_top, |(offset, _)| block_top + *offset);
+                    mark_top - f32::from(oy) - 1. - nudge - if open { LIFT } else { 0. }
+                });
+                let want = match want {
+                    Some(want) if !held || (want > -HEAD && want < pane_h - HEAD) => want,
+                    _ => {
+                        let h = heights.borrow().get(&c.id).copied().unwrap_or(GUESS);
+                        if words_below(ed, c.block, &bounds) {
+                            (pane_h - h).max(0.)
+                        } else {
+                            0.
+                        }
+                    }
+                };
                 Some((c, want, open))
             })
             .collect();
@@ -274,7 +315,6 @@ impl Render for MarginView {
                 (editing.clone(), note_field.clone()),
                 (field, heights, now),
                 (detached.clone(), detached_open, sheet_alone),
-                focus.clone(),
                 window,
                 cx,
             );
@@ -332,7 +372,6 @@ impl Render for MarginView {
         // past the pane's bottom edge it would be clipped out of sight entirely, leaving
         // a lost note of the author's with no way back on screen, so its resting place
         // stops at the pane's bottom instead (the cards down there are off-screen anyway).
-        let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
         let foot = detached_top(&tops, &wants)
             .min((pane_h - detached_box_h(detached_open, detached.len())).max(14.));
         let entity = cx.entity();
@@ -373,88 +412,9 @@ impl Render for MarginView {
             .size_full()
             .overflow_hidden()
             .font_family(theme::UI_FONT)
-            .track_focus(&focus)
             // only a card takes the keys: a press beside the cards leaves them in the text
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                let m = ev.keystroke.modifiers;
-                if m.platform || m.control || m.alt {
-                    return;
-                }
-                let Some(ws) = this.ws.upgrade() else { return };
-                let id = ws.read(cx).reader.selected.clone();
-                // typing in a note or reply field is not a command, and a card that is its
-                // comment's field shows no chips
-                if !card_keys(&ws.read(cx).reader, window, cx)
-                    || (id.is_some() && ws.read(cx).reader.editing == id)
-                {
-                    return;
-                }
-                let key = ev.keystroke.key.as_str();
-                let Some(id) = id else {
-                    // No card open: the Detached-only sheet (the pill put the
-                    // keys here) still hears its Esc.
-                    if key == "escape" {
-                        ws.update(cx, |w, cx| {
-                            if w.reader.sheet_alone {
-                                w.reader_close_detached_sheet(window, cx);
-                            } else {
-                                w.reader_select(None, window, cx);
-                            }
-                        });
-                        cx.stop_propagation();
-                    }
-                    return;
-                };
-                // a detached note of the author's: R re-attaches it to the
-                // selection, D deletes it — the same letters a card answers
-                // to in the margin, no new chord (R cannot begin a reply
-                // here: the words it answered are gone).
-                if ws.read(cx).reader.detached.iter().any(|d| d.id == id) {
-                    let ids = ws
-                        .read(cx)
-                        .reader
-                        .detached
-                        .iter()
-                        .find(|d| d.id == id)
-                        .map(|d| d.all_ids())
-                        .unwrap_or_default();
-                    ws.update(cx, |w, cx| match key {
-                        "r" => w.reader_reattach_all(&ids, window, cx),
-                        "d" | "backspace" | "delete" => w.reader_delete_all(&ids, cx),
-                        "escape" => w.reader_select(None, window, cx),
-                        _ => (),
-                    });
-                    cx.stop_propagation();
-                    return;
-                }
-                // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
-                if ws
-                    .read(cx)
-                    .reader
-                    .cards
-                    .iter()
-                    .any(|c| c.id == id && c.is_own())
-                {
-                    ws.update(cx, |w, cx| match key {
-                        "e" => w.reader_edit_note(&id, window, cx),
-                        "d" | "backspace" | "delete" => w.reader_delete(&id, cx),
-                        "escape" => w.reader_select(None, window, cx),
-                        _ => (),
-                    });
-                    cx.stop_propagation();
-                    return;
-                }
-                ws.update(cx, |w, cx| match key {
-                    "a" => w.reader_act(&id, Action::Accept, cx),
-                    "d" => w.reader_act(&id, Action::Dismiss, cx),
-                    "p" => w.reader_act(&id, Action::Pin, cx),
-                    "r" => w.reader_begin_reply(&id, window, cx),
-                    "escape" => w.reader_select(None, window, cx),
-                    _ => (),
-                });
-                cx.stop_propagation();
-            }));
+            .on_key_down(cx.listener(Self::card_key));
         let prompt = fewer.map(|k| fewer_prompt(k, base, cx).into_any_element());
         let n_live = live;
         let mut seen_live = 0;
@@ -497,7 +457,8 @@ impl Render for MarginView {
                     .left_0()
                     .size_full()
                 };
-                if calm {
+                let writing = written(&c.id);
+                if calm && !writing {
                     // focus mode: a pinned note keeps only its glyph, level with its line
                     return div()
                         .absolute()
@@ -683,11 +644,23 @@ impl Render for MarginView {
                         crate::design::motion::arrive(format!("mn-ghost-{}", c.id), old).leave(p),
                     )
                 });
+                // focus mode leaves no column: the card being written stays inside the window
+                let base = if calm {
+                    let pane = crate::delu_mobile::metrics::pane_w();
+                    base.min((pane - margin_w() - OVER_R).max(0.))
+                } else {
+                    base
+                };
+                // the card keys are heard only from a card that shows its chips
+                let chips = open
+                    && !dismissed
+                    && !(c.is_own() && editing.as_deref() == Some(c.id.as_str()));
                 div()
                     .debug_selector({
                         let id = c.id.clone();
                         move || format!("mn-card-{id}")
                     })
+                    .when(chips, |d| holds_keys(d, &focus))
                     .absolute()
                     .top(px(top + line_offset))
                     .left(px(if open && !c.is_own() {
@@ -791,11 +764,14 @@ impl Render for MarginView {
             .left_0()
             .size_full()
         };
-        let detached_el = (!detached.is_empty()).then(|| {
+        // focus mode with nothing pinned shows the card being written and nothing else
+        let tucked = calm && !cards.iter().any(|c| c.state == State::Pinned);
+        let detached_el = (!detached.is_empty() && !tucked).then(|| {
             detached_section(
                 &detached,
                 detached_open,
                 selected.clone(),
+                &focus,
                 keys,
                 has_selection,
                 flashing,
@@ -870,6 +846,74 @@ impl Render for MarginView {
 }
 
 impl MarginView {
+    /// The keys of the card or Detached entry that has them: heard only from what is drawn
+    /// with chips, in the margin column or the phone's sheet.
+    fn card_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let this = self;
+        let m = ev.keystroke.modifiers;
+        if m.platform || m.control || m.alt {
+            return;
+        }
+        let Some(ws) = this.ws.upgrade() else { return };
+        let id = ws.read(cx).reader.selected.clone();
+        // typing in a note or reply field is not a command
+        if !card_keys(&ws.read(cx).reader, window, cx) {
+            return;
+        }
+        let key = ev.keystroke.key.as_str();
+        let Some(id) = id else {
+            return;
+        };
+        // a detached note of the author's: R re-attaches it to the
+        // selection, D deletes it — the same letters a card answers
+        // to in the margin, no new chord (R cannot begin a reply
+        // here: the words it answered are gone).
+        if ws.read(cx).reader.detached.iter().any(|d| d.id == id) {
+            let ids = ws
+                .read(cx)
+                .reader
+                .detached
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| d.all_ids())
+                .unwrap_or_default();
+            ws.update(cx, |w, cx| match key {
+                "r" => w.reader_reattach_all(&ids, window, cx),
+                "d" | "backspace" | "delete" => w.reader_delete_all(&ids, cx),
+                "escape" => w.reader_select(None, window, cx),
+                _ => (),
+            });
+            cx.stop_propagation();
+            return;
+        }
+        // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
+        if ws
+            .read(cx)
+            .reader
+            .cards
+            .iter()
+            .any(|c| c.id == id && c.is_own())
+        {
+            ws.update(cx, |w, cx| match key {
+                "e" => w.reader_edit_note(&id, window, cx),
+                "d" | "backspace" | "delete" => w.reader_delete(&id, cx),
+                "escape" => w.reader_select(None, window, cx),
+                _ => (),
+            });
+            cx.stop_propagation();
+            return;
+        }
+        ws.update(cx, |w, cx| match key {
+            "a" => w.reader_act(&id, Action::Accept, cx),
+            "d" => w.reader_act(&id, Action::Dismiss, cx),
+            "p" => w.reader_act(&id, Action::Pin, cx),
+            "r" => w.reader_begin_reply(&id, window, cx),
+            "escape" => w.reader_select(None, window, cx),
+            _ => (),
+        });
+        cx.stop_propagation();
+    }
+
     /// The glyph gutter: each note's kind tile at the top of its block, a 48 px hit area (design-notes 11.4).
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]
     fn gutter_view(
@@ -888,7 +932,6 @@ impl MarginView {
             i64,
         ),
         (detached, detached_open, sheet_alone): (Vec<super::state::Detached>, bool, bool),
-        focus: gpui::FocusHandle,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -937,20 +980,30 @@ impl MarginView {
         // sheet over its Turn on Delu and Not now) the phone sheet is not drawn at all.
         let consent_up = crate::delu_consent::is_open(cx, self.ws.entity_id());
         let ws = self.ws.clone();
+        // no card here shows chips: a glyph opens its card and the keys stay in the text
         let pick = std::rc::Rc::new(move |id: &str, window: &mut Window, cx: &mut App| {
             let id = id.to_owned();
             let _ = ws.update(cx, |w, cx| {
-                let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
-                    None
+                w.dismiss_soft_keyboard(window, cx);
+                if w.reader.selected.as_deref() == Some(id.as_str()) {
+                    w.reader_select(None, window, cx)
                 } else {
-                    Some(id)
-                };
-                w.reader_select(next, window, cx)
+                    w.reader_show(id, window, cx)
+                }
             });
         });
-        let open = selected
+        // the card whose field is open is the one drawn, so the field is never off screen
+        let open = editing_note
+            .as_deref()
+            .or(selected)
             .and_then(|id| cards.iter().position(|c| c.id == id))
             .map(|i| &cards[i]);
+        // focus mode shows only the card being written
+        let writing = open.is_some_and(|c| {
+            editing_note.as_deref() == Some(c.id.as_str())
+                || (replying && selected == Some(c.id.as_str()))
+        });
+        let shown = !calm || writing;
         // The sheet's tabs and "n of m" count every comment, yours included,
         // in document order: the same set the bar and the pill count
         // (PO-FINDINGS 58). Your own comment is a tab like any other, so
@@ -960,7 +1013,7 @@ impl MarginView {
             .filter(|c| c.state != State::Dismissed)
             .collect();
         // the phone sheet stays alive for its exit (design/motion.md, "Phone bottom sheet")
-        let sheet_now = compact && !calm;
+        let sheet_now = compact && shown;
         let pres = crate::design::motion::presence(
             "sheet",
             0,
@@ -989,8 +1042,8 @@ impl MarginView {
         let layer = if (consent_up || drawer_up) && compact {
             None
         } else {
-            open.filter(|_| !calm)
-                .or(ghost.as_ref())
+            open.filter(|_| shown)
+                .or(ghost.as_ref().filter(|_| !sheet_alone))
                 .map(|c| {
                     self.touch_open(
                         c,
@@ -1052,9 +1105,8 @@ impl MarginView {
             .absolute()
             .inset_0()
             .overflow_hidden()
-            // the margin's keys (Esc above all) hang off this focus on the
-            // phone shapes too, as they do on the desktop column
-            .track_focus(&focus)
+            // the sheet's Detached entries answer their keys as the column's do
+            .on_key_down(cx.listener(Self::card_key))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .child(
                 div()
@@ -1950,6 +2002,7 @@ fn detached_section(
     items: &[super::state::Detached],
     open: bool,
     selected: Option<String>,
+    focus: &gpui::FocusHandle,
     keys: bool,
     has_selection: bool,
     flashing: bool,
@@ -1970,6 +2023,7 @@ fn detached_section(
             items,
             open,
             selected,
+            focus,
             keys,
             has_selection,
             flashing,
@@ -1987,6 +2041,7 @@ pub(super) fn detached_group(
     items: &[super::state::Detached],
     open: bool,
     selected: Option<String>,
+    focus: &gpui::FocusHandle,
     keys: bool,
     has_selection: bool,
     flashing: bool,
@@ -1997,6 +2052,7 @@ pub(super) fn detached_group(
 ) -> AnyElement {
     let head = div()
         .id("detached-head")
+        .when(cfg!(test), |d| d.debug_selector(|| "detached-head".into()))
         .flex()
         .items_center()
         .gap(px(6.))
@@ -2080,7 +2136,8 @@ pub(super) fn detached_group(
                 .px(px(6.))
                 .cursor_pointer()
                 .when(picked, |i| {
-                    i.rounded(px(6.))
+                    holds_keys(i, focus)
+                        .rounded(px(6.))
                         .border_1()
                         .border_color(ink(Token::Rule2))
                         .bg(ink(Token::Raised))
