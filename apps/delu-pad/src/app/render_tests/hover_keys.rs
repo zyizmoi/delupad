@@ -21,8 +21,33 @@ fn count(hay: &str, needle: &str) -> usize {
     hay.matches(needle).count()
 }
 
-fn menu_has_keys(cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, _| crate::design::menu::menu_has_focus(window))
+/// The first callout's colours, to see whether a menu row changed them.
+fn callout_kind(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> Option<(
+    Option<delu_doc::model::ColorName>,
+    Option<delu_doc::model::ColorName>,
+    Option<delu_doc::model::ColorName>,
+)> {
+    ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut id = None;
+        e.core.doc.for_each_block(|b| {
+            if id.is_none() && matches!(b.kind, delu_doc::model::BlockKind::Callout { .. }) {
+                id = Some(b.id);
+            }
+        });
+        match id.and_then(|b| e.core.kind_of(b)) {
+            Some(delu_doc::model::BlockKind::Callout {
+                bg,
+                border,
+                text_color,
+                ..
+            }) => Some((bg.clone(), border.clone(), text_color.clone())),
+            _ => None,
+        }
+    })
 }
 
 fn palette_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
@@ -211,6 +236,14 @@ fn a_pressed_callout_palette_takes_keys_and_esc_gives_them_back(cx: &mut TestApp
     assert!(palette_open(&ws, cx), "a press keeps it open");
     assert!(menu_has_keys(cx), "a pressed panel takes the keys");
     letters_are_held(&ws, cx, "callout palette");
+    // the panel's swatches are not menu rows: nothing is lit, so Return and Down run nothing
+    let kind = callout_kind(&ws, cx);
+    press(cx, "enter");
+    assert!(palette_open(&ws, cx), "Return ran no row");
+    cx.simulate_keystrokes("down");
+    asked(cx);
+    press(cx, "enter");
+    assert_eq!(callout_kind(&ws, cx), kind, "Down lit no row to run");
     cx.simulate_keystrokes("escape");
     asked(cx);
     assert!(!palette_open(&ws, cx), "Esc shuts it");
@@ -266,8 +299,24 @@ fn a_pressed_link_more_takes_keys_and_esc_gives_them_back(cx: &mut TestAppContex
     assert!(more_open(cx), "a press keeps it open");
     assert!(menu_has_keys(cx), "a pressed panel takes the keys");
     letters_are_held(&ws, cx, "link card 更多");
-    cx.simulate_keystrokes("escape");
+    // no row is lit: Return runs nothing
+    let clip = cx.read_from_clipboard().and_then(|i| i.text());
+    press(cx, "enter");
+    assert!(more_open(cx), "Return ran no row");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|i| i.text()),
+        clip,
+        "Return copied nothing"
+    );
+    // Down lights the only row (复制原始网页链接), and Return runs it
+    cx.simulate_keystrokes("down");
     asked(cx);
-    assert!(!more_open(cx), "Esc shuts it");
-    letters_reach_the_note(&ws, cx, "link card 更多 after Esc");
+    press(cx, "enter");
+    assert!(!more_open(cx), "the lit row ran and shut the list");
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|i| i.text()),
+        Some("https://example.com".to_string()),
+        "the first row copied the link"
+    );
+    letters_reach_the_note(&ws, cx, "link card 更多 after the pick");
 }

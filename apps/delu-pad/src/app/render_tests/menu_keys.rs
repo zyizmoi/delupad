@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::RowMenu;
+use crate::docmenu::DocSub;
 use crate::editor::table::{CellSel, CellSelKind};
 use crate::editor::view::{CtxSub, Menu};
 use delu_doc::model::{Align, BlockKind};
@@ -12,25 +13,6 @@ fn down(cx: &mut VisualTestContext, n: usize) {
         cx.simulate_keystrokes("down");
         asked(cx);
     }
-}
-
-/// A whole press: `simulate_keystrokes` sends only the key down, and a row is clicked on the
-/// release (GPUI's keyboard click).
-fn press(cx: &mut VisualTestContext, key: &'static str) {
-    let stroke = gpui::Keystroke::parse(key).expect("a keystroke");
-    cx.update(|window, cx| {
-        for event in [
-            gpui::PlatformInput::KeyDown(gpui::KeyDownEvent {
-                keystroke: stroke.clone(),
-                is_held: false,
-                prefer_character_input: false,
-            }),
-            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke: stroke }),
-        ] {
-            window.dispatch_event(event, cx);
-        }
-    });
-    asked(cx);
 }
 
 #[gpui::test]
@@ -280,5 +262,118 @@ fn a_hovered_submenu_after_a_key_borrows_no_keys(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.doc_sub),
         Some(crate::docmenu::DocSub::View),
         "the hovered submenu took no keys: ← was the parent menu's"
+    );
+}
+
+/// A menu a mouse press opened has the keys but lights no row: Return runs nothing, and Down
+/// first goes to the first row.
+#[gpui::test]
+fn a_right_clicked_sidebar_row_menu_lights_no_row(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody\n");
+    ws.update(cx, |w, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
+    let more = ws
+        .read_with(cx, |w, _| {
+            w.more_bounds.borrow().get(&format!("doc-{id}")).copied()
+        })
+        .expect("the row's more button");
+    // the last input before the menu: typing in the note
+    cx.simulate_input("z");
+    asked(cx);
+    let at = point(more.left() - px(40.), more.center().y);
+    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    asked(cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.row_menu.is_some()),
+        "the right press opened the row menu"
+    );
+    assert!(menu_has_keys(cx), "the menu has the keys");
+    let notes = ws.read_with(cx, |w, _| w.entries.len());
+    // no row is lit: Return runs nothing
+    press(cx, "enter");
+    assert!(
+        ws.read_with(cx, |w, _| w.row_menu.is_some()),
+        "Return ran no row"
+    );
+    // Down goes to the first row (在新窗口中打开): it runs, and 创建副本 does not
+    cx.simulate_keystrokes("down");
+    asked(cx);
+    press(cx, "enter");
+    assert!(
+        ws.read_with(cx, |w, _| w.row_menu.is_none()),
+        "Down lit a row and Return ran it"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.entries.len()),
+        notes,
+        "the first row ran, not the second (创建副本)"
+    );
+}
+
+/// The keyboard opening the same row menu lights its first row: Return runs it.
+#[gpui::test]
+fn a_key_opened_row_menu_lights_its_first_row(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody\n");
+    draw(cx, &ws, (1200., 800.));
+    let id = ws.read_with(cx, |w, _| w.current.clone().expect("a note"));
+    ws.update_in(cx, |w, window, cx| {
+        w.sidebar_open = true;
+        w.sidebar_auto_hidden = false;
+        w.tree_cursor = Some(id);
+        window.focus(&w.focus.clone(), cx);
+        crate::design::focus::show(window);
+        cx.notify();
+    });
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("shift-f10");
+    asked(cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.row_menu.is_some()),
+        "the key opened the row menu"
+    );
+    assert!(menu_has_keys(cx), "the menu has the keys");
+    press(cx, "enter");
+    assert!(
+        ws.read_with(cx, |w, _| w.row_menu.is_none()),
+        "the first row was lit and Return ran it"
+    );
+}
+
+/// A menu a click opened has the keys but lights no row: Return runs nothing, and Down first
+/// goes to the first row (视图).
+#[gpui::test]
+fn a_clicked_doc_menu_lights_no_row(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\nbody\n");
+    draw(cx, &ws, (1200., 800.));
+    // the last input before the menu: typing in the note
+    cx.simulate_input("z");
+    asked(cx);
+    let at = cx
+        .debug_bounds("doc-more")
+        .expect("the ... button")
+        .center();
+    cx.simulate_click(at, Modifiers::none());
+    asked(cx);
+    assert!(ws.read_with(cx, |w, _| w.doc_menu), "the click opened it");
+    assert!(menu_has_keys(cx), "the menu has the keys");
+    press(cx, "enter");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.doc_sub),
+        None,
+        "Return ran no row"
+    );
+    cx.simulate_keystrokes("down");
+    asked(cx);
+    press(cx, "enter");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.doc_sub),
+        Some(DocSub::View),
+        "Down lit the first row, 视图"
     );
 }

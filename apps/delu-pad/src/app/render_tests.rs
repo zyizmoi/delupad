@@ -89,7 +89,10 @@ use super::{OpenSettings, SaveStatus, View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::settings::Page;
 use crate::shared_store::SharedStore;
-use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
+use gpui::{
+    Entity, KeyDownEvent, KeyUpEvent, Keystroke, PlatformInput, TestAppContext, VisualTestContext,
+    point, px, size,
+};
 
 /// A phone, a tablet and a desktop window.
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
@@ -296,6 +299,30 @@ pub(super) fn asked(cx: &mut VisualTestContext) {
         cx.executor()
             .advance_clock(std::time::Duration::from_millis(16));
     }
+}
+
+/// A whole press: `simulate_keystrokes` sends only the key down, and a row is clicked on the
+/// release (GPUI's keyboard click).
+pub(super) fn press(cx: &mut VisualTestContext, key: &'static str) {
+    let stroke = Keystroke::parse(key).expect("a keystroke");
+    cx.update(|window, cx| {
+        for event in [
+            PlatformInput::KeyDown(KeyDownEvent {
+                keystroke: stroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            }),
+            PlatformInput::KeyUp(KeyUpEvent { keystroke: stroke }),
+        ] {
+            window.dispatch_event(event, cx);
+        }
+    });
+    asked(cx);
+}
+
+/// Whether an open menu has the keys.
+pub(super) fn menu_has_keys(cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, _| crate::design::menu::menu_has_focus(window))
 }
 
 /// QA 49: a fixed number of draws is not a wait. The Graph builds and lays out on the background
