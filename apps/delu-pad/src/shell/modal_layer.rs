@@ -46,7 +46,7 @@ impl ModalLayer {
             return;
         }
         let modal = cx.new(|cx| build(window, cx));
-        let previous = window.focused(cx);
+        let previous = crate::design::focus::holder(window, cx);
         let dismiss = cx.subscribe_in(&modal, window, |this, _, _: &DismissEvent, window, cx| {
             this.hide(window, cx);
         });

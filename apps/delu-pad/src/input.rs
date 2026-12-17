@@ -157,8 +157,6 @@ pub struct TextField {
     /// Draw no caret even when focused (a field that takes keys before it
     /// looks focused, like the emoji search).
     pub hide_caret: bool,
-    /// A field on the note (a comment, a reply): a tap on empty space leaves it the keys.
-    pub on_note: bool,
     /// A one-line rename: a press outside it is told (`PressedOut`), and ends it.
     pub ends_outside: bool,
     selecting: bool,
@@ -303,7 +301,6 @@ impl TextField {
             tab_events: false,
             shift_newline: false,
             hide_caret: false,
-            on_note: false,
             ends_outside: false,
             selecting: false,
             pointer_hidden: false,
@@ -1192,11 +1189,7 @@ impl Render for TextField {
                         SharedString::from("Key entered")
                     })
             })
-            .key_context(if self.on_note {
-                "TextField NoteField"
-            } else {
-                "TextField"
-            })
+            .key_context("TextField")
             .cursor(CursorStyle::IBeam)
             .relative()
             .flex_1()

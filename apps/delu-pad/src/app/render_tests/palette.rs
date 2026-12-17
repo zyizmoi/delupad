@@ -607,7 +607,7 @@ fn the_doc_menu_takes_the_arrow_keys_from_the_note(cx: &mut TestAppContext) {
     draw(cx, &ws, (1360., 900.));
     cx.run_until_parked();
     assert!(
-        cx.update(|window, _| crate::design::menu_has_focus(window)),
+        cx.update(|window, _| crate::design::menu::menu_has_focus(window)),
         "the menu has the focus"
     );
 }
@@ -623,7 +623,7 @@ fn escape_on_the_doc_menu_returns_the_caret_to_the_note(cx: &mut TestAppContext)
     });
     draw(cx, &ws, (1360., 900.));
     cx.run_until_parked();
-    assert!(cx.update(|window, _| crate::design::menu_has_focus(window)));
+    assert!(cx.update(|window, _| crate::design::menu::menu_has_focus(window)));
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));

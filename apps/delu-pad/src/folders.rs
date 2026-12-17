@@ -1,5 +1,4 @@
 use crate::app::{View, Workspace};
-use crate::design::focus::HoldsFocus as _;
 use crate::settings::{display_title, tr};
 use crate::ui::{TipExt, TitleBarExt, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
@@ -12,20 +11,14 @@ enum Make {
     Folder,
 }
 
-/// The 新建 menu's keyboard and its 导入 submenu (`render_create_menu`), afresh each time it opens.
+/// The 新建 menu's 导入 submenu (`render_create_menu`), shut each time the menu opens.
 #[derive(Default)]
 pub(crate) struct CreateNav {
     /// 导入's submenu is open.
     sub: bool,
-    /// The keyboard's row in the menu (the last is 导入), and in the submenu.
-    sel: Option<usize>,
-    sub_sel: Option<usize>,
     /// Where the 导入 row and the submenu were last painted.
     row: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     sub_bounds: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
-    /// The menu has the keys while it is open (Radix focuses `DropdownMenuContent`), then hands them back.
-    focus: Option<FocusHandle>,
-    back: Option<FocusHandle>,
 }
 
 impl Workspace {
@@ -295,22 +288,10 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(crate) fn render_create_menu(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    pub(crate) fn render_create_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::design::{MenuItem, Popover, menu_w};
         let nav = &self.create_nav;
-        let Some((parent, pos, slot)) = self.create_menu.clone() else {
-            // closed by a click or a key: the keys go back where they were (Radix returns focus)
-            if let (Some(f), Some(back)) = (&nav.focus, &nav.back)
-                && f.is_focused(window)
-            {
-                window.focus(back, cx);
-            }
-            return None;
-        };
+        let (parent, pos, slot) = self.create_menu.clone()?;
         // A header "+" sits at the right edge, so its menu hangs by its right edge.
         let header_new = self
             .folder_page
@@ -323,7 +304,7 @@ impl Workspace {
         };
         // Only a folder's "+" opens this menu: the sidebar's opens a folder straight away.
         let parent = Some(parent?);
-        let (sel, sub, n) = (nav.sel, nav.sub, Self::create_list().len());
+        let sub = nav.sub;
         let made = self.create_rows(parent.clone(), cx);
         // hovering 导入 opens its submenu, any other row shuts it (on the way to it, after the grace)
         let hover_sub = |open: bool| {
@@ -331,7 +312,6 @@ impl Workspace {
                 move |w: &mut Workspace, hovered: &bool, _, cx| {
                     if *hovered && w.create_nav.sub != open {
                         w.create_nav.sub = open;
-                        w.create_nav.sub_sel = None;
                         cx.notify();
                     }
                 },
@@ -356,7 +336,6 @@ impl Workspace {
             .label(tr("导入", "Import"))
             .submenu(true)
             .open(sub)
-            .selected(sel == Some(n))
             .child(
                 canvas(move |b, _, _| row_at.set(Some(b)), |_, _, _, _| {})
                     .absolute()
@@ -366,18 +345,23 @@ impl Workspace {
             .on_click(cx.listener(|w, _, _, cx| {
                 w.create_nav.sub = true;
                 cx.notify();
-            }));
-        let focus = nav.focus.clone();
+            }))
+            .opens({
+                let ws = cx.entity().downgrade();
+                move |_, cx| {
+                    let _ = ws.update(cx, |w, cx| {
+                        w.create_nav.sub = true;
+                        cx.notify();
+                    });
+                }
+            });
         let menu = Popover::new("create-items")
             .menu()
             .fit(crate::design::room(pos, corner))
             .w(px(menu_w::SM))
-            .when_some(focus, |d, f| d.holds(&f))
-            .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
-                if w.create_menu_key(&ev.keystroke.key, window, cx) {
-                    crate::app::press_list_key(cx, window, &ev.keystroke.key);
-                    cx.stop_propagation();
-                }
+            .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
+                w.create_menu = None;
+                cx.notify();
             }))
             .dismiss(
                 &[sub_at.get(), self.trigger_bounds(&slot)],
@@ -386,11 +370,7 @@ impl Workspace {
                     cx.notify();
                 }),
             )
-            .children(
-                made.into_iter()
-                    .enumerate()
-                    .map(|(i, r)| r.selected(sel == Some(i)).on_hover(hover_sub(false))),
-            )
+            .children(made.into_iter().map(|r| r.on_hover(hover_sub(false))))
             .child(crate::design::MenuSeparator::new())
             .child(import);
         let mut out = div().child(
@@ -406,12 +386,7 @@ impl Workspace {
         // `DropdownMenuSubContent`: beside the menu, its first row level with 导入; on the left where the right has no room
         if let (true, Some(row)) = (sub, nav.row.get()) {
             let record = nav.sub_bounds.clone();
-            let sub_sel = nav.sub_sel;
-            let rows = self
-                .import_items(parent, cx)
-                .into_iter()
-                .enumerate()
-                .map(|(i, r)| r.selected(sub_sel == Some(i)));
+            let rows = self.import_items(parent, cx);
             let menu = Bounds::new(
                 point(
                     row.left() - px(crate::design::menu::PAD),
@@ -425,6 +400,10 @@ impl Workspace {
                         Popover::new("create-import-menu")
                             .menu()
                             .submenu()
+                            .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
+                                w.create_nav.sub = false;
+                                cx.notify();
+                            }))
                             .w(px(menu_w::MD))
                             .child(
                                 canvas(move |b, _, _| record.set(Some(b)), |_, _, _, _| {})
@@ -449,97 +428,15 @@ impl Workspace {
             .or_else(|| self.folder_page.anchor(slot))
     }
 
-    /// Opens the 新建 menu `menu` (None shuts it), its keys its own while it is open.
+    /// Opens the 新建 menu `menu` (None shuts it).
     pub(crate) fn set_create_menu(
         &mut self,
         menu: Option<(Option<String>, Point<Pixels>, SharedString)>,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.create_menu = menu;
-        let nav = &mut self.create_nav;
-        (nav.sub, nav.sel, nav.sub_sel) = (false, None, None);
-        if self.create_menu.is_some() {
-            let f = nav.focus.get_or_insert_with(|| cx.focus_handle()).clone();
-            if !f.is_focused(window) {
-                nav.back = window.focused(cx);
-            }
-            window.focus(&f, cx);
-        }
+        self.create_nav.sub = false;
         cx.notify();
-    }
-
-    /// Shuts a row's menu, or the 新建 menu unless it has the keys (its own Esc shuts its submenu
-    /// first): whether one was open.
-    pub(crate) fn close_list_menus(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let create = self.create_menu.is_some()
-            && !self
-                .create_nav
-                .focus
-                .as_ref()
-                .is_some_and(|f| f.is_focused(window));
-        // a row's menu with the keys shuts itself on Esc and gives the focus back (`Popover::keyboard`)
-        let row = self.row_menu.is_some() && !crate::design::menu_has_focus(window);
-        if !row && !create {
-            return false;
-        }
-        if row {
-            self.row_menu = None;
-        }
-        if create {
-            self.create_menu = None;
-        }
-        cx.notify();
-        true
-    }
-
-    /// The 新建 menu's keys (Radix's DropdownMenu): ↑ ↓ Home End move, ↩ or Space picks, → opens 导入's
-    /// submenu, ← and Esc shut it, then Esc (or Tab) the menu.
-    fn create_menu_key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some((parent, _, _)) = self.create_menu.clone() else {
-            return false;
-        };
-        let (n, m) = (
-            Self::create_list().len(),
-            crate::transfer::import_list().len(),
-        );
-        let step = |at: Option<usize>, len: usize| match key {
-            "down" => Some(at.map_or(0, |i| (i + 1).min(len - 1))),
-            "up" => Some(at.map_or(len - 1, |i| i.saturating_sub(1))),
-            "home" => Some(0),
-            _ => Some(len - 1),
-        };
-        let nav = &mut self.create_nav;
-        match key {
-            "up" | "down" | "home" | "end" => {
-                if nav.sub {
-                    nav.sub_sel = step(nav.sub_sel, m)
-                } else {
-                    nav.sel = step(nav.sel, n + 1)
-                }
-            }
-            "right" if !nav.sub && nav.sel == Some(n) => (nav.sub, nav.sub_sel) = (true, Some(0)),
-            "left" | "escape" if nav.sub => {
-                (nav.sub, nav.sub_sel, nav.sel) = (false, None, Some(n))
-            }
-            "escape" | "tab" => self.create_menu = None,
-            "enter" | "space" => match (nav.sub, nav.sub_sel, nav.sel) {
-                (true, Some(i), _) => {
-                    let pick = crate::transfer::import_list()[i].4;
-                    self.run_import(pick, parent, window, cx);
-                }
-                (false, _, Some(i)) if i == n => (nav.sub, nav.sub_sel) = (true, Some(0)),
-                (false, _, Some(i)) => {
-                    let make = Self::create_list()[i].3;
-                    self.make(make, parent, window, cx);
-                }
-                _ => {}
-            },
-            "left" | "right" => {}
-            _ => return false,
-        }
-        cx.notify();
-        true
     }
 
     /// The kinds the 新建 menu makes, in order: id, illustration, label, what it makes.
@@ -866,18 +763,16 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|m| m.2 == "empty-import");
                 if open {
-                    w.set_create_menu(None, window, cx);
+                    w.set_create_menu(None, cx);
                     return;
                 }
                 let Some(b) = w.folder_page.anchor("empty-import") else {
                     return;
                 };
                 let pos = crate::design::hang(b, crate::design::Align::Start, None).0;
-                w.set_create_menu(Some((Some(parent), pos, "empty-import".into())), window, cx);
+                w.set_create_menu(Some((Some(parent), pos, "empty-import".into())), cx);
                 // Land on Import with its submenu open: that row is why the button exists.
                 w.create_nav.sub = true;
-                w.create_nav.sel = Some(Self::create_list().len());
-                cx.notify();
             }));
         let block = div()
             .debug_selector(|| "folder-empty".into())

@@ -655,10 +655,10 @@ pub struct Editor {
     /// Toolbar suppressed after typing / Esc until the selection changes.
     pub toolbar_hidden: bool,
     /// The selection bar shows its format group (the Aa toggle, `overlays::toolbar`).
-    pub(super) tb_format: bool,
+    pub(crate) tb_format: bool,
     /// The block the selection started in when Aa opened; the group closes when the
     /// selection collapses or moves to another block.
-    pub(super) tb_format_block: Option<BlockId>,
+    pub(crate) tb_format_block: Option<BlockId>,
     /// The window is in 专注模式: Esc with nothing else to cancel leaves it (`EditorEvent::FocusEscape`).
     pub focus_mode: bool,
     /// Typing hides the mouse pointer until it moves, as browsers do, so the
@@ -1128,7 +1128,6 @@ impl Editor {
         &mut self,
         ordinal: usize,
         first: bool,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match &self.menu {
@@ -1143,24 +1142,20 @@ impl Editor {
                     selected: 0,
                     first,
                 });
-                window.focus(&self.focus, cx);
             }
         }
         cx.notify();
     }
 
-    /// A label-menu row was chosen: close, focus the editor, then let the
-    /// Workspace act.
+    /// A label-menu row was chosen: close, then let the Workspace act.
     pub(crate) fn clash_menu_choose(
         &mut self,
         ordinal: usize,
         choice: ClashChoice,
-        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let first = matches!(self.menu, Some(Menu::Clash { first: true, .. }));
         self.menu = None;
-        window.focus(&self.focus, cx);
         cx.emit(EditorEvent::ClashAction {
             ordinal,
             choice,
@@ -1253,9 +1248,9 @@ impl Editor {
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |e, _, window, cx| {
+                cx.listener(move |e, _, _, cx| {
                     cx.stop_propagation();
-                    e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), window, cx);
+                    e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), cx);
                 }),
             )
             .on_key_down(cx.listener(move |e, ev: &KeyDownEvent, window, cx| {
@@ -1263,7 +1258,7 @@ impl Editor {
                     cx.stop_propagation();
                     // held, the menu opens once
                     crate::app::press_took(cx, window, crate::app::PressTook::Once);
-                    e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), window, cx);
+                    e.toggle_clash_menu(ordinal, matches!(which, LabelWhich::VersionA), cx);
                 }
             }))
             .child(text)
@@ -1369,7 +1364,7 @@ impl Editor {
                     }
                     match ev {
                         TextFieldEvent::Submit => this.submit_ordered_number(window, cx),
-                        TextFieldEvent::Cancel => this.close_menu_focus(window, cx),
+                        TextFieldEvent::Cancel => this.close_menu(cx),
                         _ => cx.notify(),
                     }
                 },
@@ -1464,7 +1459,7 @@ impl Editor {
                             }
                             return;
                         }
-                        TextFieldEvent::Cancel => return this.close_menu_focus(window, cx),
+                        TextFieldEvent::Cancel => return this.close_menu(cx),
                         _ => {}
                     }
                     cx.notify();
@@ -1937,7 +1932,7 @@ impl Editor {
     ) {
         self.core.clamp_caret_out_of_tokens();
         if let Some((ordinal, first)) = self.clash_open_request.take() {
-            self.toggle_clash_menu(ordinal, first, window, cx);
+            self.toggle_clash_menu(ordinal, first, cx);
             return;
         }
         let reveal = intent == ScrollIntent::RevealCaret;
@@ -2039,20 +2034,12 @@ impl Editor {
     }
 
     fn guard(&self, window: &Window, cx: &mut Context<Self>) -> bool {
-        // a right-click or block menu is in front: the page takes no keys (Radix's menu has them)
-        if self.menu_holds_keys() && self.focus.is_focused(window) {
-            false
-        } else if self.focus.is_focused(window) {
+        if self.focus.is_focused(window) {
             true
         } else {
             cx.propagate();
             false
         }
-    }
-
-    /// The right-click menu or a block handle's menu is open: keys don't reach the page behind it.
-    fn menu_holds_keys(&self) -> bool {
-        matches!(self.menu, Some(Menu::Ctx { .. } | Menu::Block { .. }))
     }
 
     pub(super) fn set_caret(&mut self, p: Pos, extend: bool) {
@@ -2112,10 +2099,9 @@ impl Editor {
             .map(|&ord| (ord, self.clash_first_seg.contains(&p.block)))
     }
 
-    pub fn close_menu_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
         self.menu_hovered = false;
-        window.focus(&self.focus, cx);
         cx.notify();
     }
 
@@ -2204,6 +2190,28 @@ impl Editor {
         }
     }
 
+    /// A keystroke for the open list that holds the keys (the "+" panel, a clash's choices):
+    /// true when it walked or chose. Esc is the menu's.
+    pub(super) fn list_stroke(
+        &mut self,
+        stroke: &Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let key = match stroke.key.as_str() {
+            "up" => ListKey::Up,
+            "down" => ListKey::Down,
+            "left" => ListKey::Left,
+            "right" => ListKey::Right,
+            "enter" => ListKey::Enter,
+            _ => return false,
+        };
+        if key != ListKey::Enter {
+            crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+        }
+        self.list_menu_key(key, window, cx)
+    }
+
     /// Keys while the slash menu or the "+" panel is open. Returns true when consumed.
     fn list_menu_key(&mut self, key: ListKey, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(Menu::Clash {
@@ -2239,14 +2247,11 @@ impl Editor {
                     } else {
                         ClashChoice::NEUTRAL[selected % 3]
                     };
-                    self.clash_menu_choose(ordinal, choice, window, cx);
+                    self.clash_menu_choose(ordinal, choice, cx);
                     true
                 }
                 ListKey::Close | ListKey::CloseAndPass => {
                     self.menu = None;
-                    if let Some(h) = self.clash_focus.borrow().get(&(ordinal, first)).cloned() {
-                        h.focus(window, cx);
-                    }
                     cx.notify();
                     matches!(key, ListKey::Close)
                 }
@@ -2769,15 +2774,13 @@ impl Editor {
             *l = lang.to_string();
         }
         self.last_lang = lang.to_string();
-        self.close_menu_focus(window, cx);
+        self.close_menu(cx);
         self.changed(window, cx);
     }
 
-    pub fn open_lang_menu(&mut self, block: BlockId, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_lang_menu(&mut self, block: BlockId, cx: &mut Context<Self>) {
         self.lang_field.update(cx, |f, cx| f.set_text("", cx));
         self.menu = Some(Menu::Lang { block, selected: 0 });
-        let fh = self.lang_field.read(cx).focus_handle(cx);
-        window.focus(&fh, cx);
         cx.notify();
     }
 
@@ -3757,15 +3760,6 @@ impl Editor {
             if let Some(h) = self.clash_focus.borrow().get(&(ordinal, first)).cloned() {
                 h.focus(window, cx);
             }
-            return cx.notify();
-        }
-        if self.menu_holds_keys() && self.focus.is_focused(window) {
-            // the handle's block menu selected the block: Esc closes the menu and deselects it
-            // (QA 54 G; the tan selection stayed behind)
-            if matches!(self.menu, Some(Menu::Block { .. })) {
-                self.core.clear_block_sel();
-            }
-            self.menu = None;
             return cx.notify();
         }
         if !self.guard(window, cx) {
@@ -5156,9 +5150,9 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // The page's own click handling must not also run.
+        // The page's own click handling must not also run. The keys stay where they are: the
+        // menu takes them, and gives them back.
         cx.stop_propagation();
-        window.focus(&self.focus, cx);
         // A context menu replaces whatever was open, like any other click.
         self.menu = None;
         self.menu_hovered = false;
@@ -5204,7 +5198,7 @@ impl Editor {
                 .block(pos.block)
                 .is_some_and(|b| b.kind.has_text())
         {
-            return self.open_block_menu(pos.block, false, window, cx);
+            return self.open_block_menu(pos.block, false, cx);
         }
         let in_sel = self.core.selection_holds(pos);
         if !in_sel {
@@ -5704,14 +5698,7 @@ impl Editor {
     }
 
     /// Handle (⋮⋮) click: select the block and open its menu; "+" opens the add panel.
-    pub fn open_block_menu(
-        &mut self,
-        block: BlockId,
-        add: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        window.focus(&self.focus, cx);
+    pub fn open_block_menu(&mut self, block: BlockId, add: bool, cx: &mut Context<Self>) {
         self.slash = None;
         self.menu_hovered = false;
         if add {
@@ -6063,7 +6050,7 @@ impl Editor {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum ListKey {
     Up,
     Down,
@@ -6206,7 +6193,7 @@ impl EntityInputHandler for Editor {
         self.pointer_hidden = true;
         // Delu keeps still while the writer types (design/motion.md section 5): a clock read and a store
         crate::delu_face::typed();
-        if self.core.in_block_mode() || self.menu_holds_keys() {
+        if self.core.in_block_mode() {
             return;
         }
         // The tail of a press that began in a field over the note (its Return

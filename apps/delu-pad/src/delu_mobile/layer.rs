@@ -347,7 +347,7 @@ impl TouchLayer {
         match key {
             ToolKey::AddBlock => ed.update(cx, |e, cx| e.touch_insert("/", window, cx)),
             ToolKey::WikiLink => ed.update(cx, |e, cx| e.open_note_link(window, cx)),
-            ToolKey::TurnInto => ed.update(cx, |e, cx| e.touch_turn_into(window, cx)),
+            ToolKey::TurnInto => ed.update(cx, |e, cx| e.touch_turn_into(cx)),
             ToolKey::Bold => window.dispatch_action(Box::new(k::Bold), cx),
             ToolKey::Italic => window.dispatch_action(Box::new(k::Italic), cx),
             ToolKey::Todo => window.dispatch_action(Box::new(k::TurnTodo), cx),

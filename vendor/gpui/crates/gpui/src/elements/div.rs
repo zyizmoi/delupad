@@ -3107,6 +3107,7 @@ impl Interactivity {
 
         let mut drag_listener = mem::take(&mut self.drag_listener);
         let drop_listeners = mem::take(&mut self.drop_listeners);
+        let has_focus_handle = self.tracked_focus_handle.is_some();
         let click_listeners = mem::take(&mut self.click_listeners);
         let aux_click_listeners = mem::take(&mut self.aux_click_listeners);
         let can_drop_predicate = mem::take(&mut self.can_drop_predicate);
@@ -3168,12 +3169,18 @@ impl Interactivity {
                     let pending_mouse_down = pending_mouse_down.clone();
                     let hitbox = hitbox.clone();
                     let has_aux_click_listeners = !aux_click_listeners.is_empty();
+                    // delu: a press on something clickable with no focus handle of its own is
+                    // that thing's: it hands the focus to nothing behind it.
+                    let claims_press = !click_listeners.is_empty() && !has_focus_handle;
                     move |event: &MouseDownEvent, phase, window, _cx| {
                         if phase == DispatchPhase::Bubble
                             && (event.button == MouseButton::Left || has_aux_click_listeners)
                             && hitbox.is_hovered(window)
                         {
                             *pending_mouse_down.borrow_mut() = Some(event.clone());
+                            if claims_press && event.button == MouseButton::Left {
+                                window.prevent_default();
+                            }
                             window.refresh();
                         }
                     }

@@ -820,8 +820,15 @@ impl Editor {
         let more = self.link_ui.more;
         let submenu = more.then(|| {
             let u = url.clone();
+            let editor = cx.entity().downgrade();
             Popover::new("link-card-more")
                 .menu()
+                .keyboard(move |_, cx| {
+                    let _ = editor.update(cx, |e, cx| {
+                        e.link_ui.more = false;
+                        cx.notify();
+                    });
+                })
                 .absolute()
                 .left(px(CARD_MORE_X - 9.))
                 .top(px(8. + 24. + 2.))

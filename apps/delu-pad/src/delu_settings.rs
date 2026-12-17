@@ -3156,8 +3156,6 @@ pub(crate) struct ReaderUi {
     model_open: bool,
     /// Type-to-filter text for a long model list (cleared on open).
     model_filter: String,
-    /// The filter row's focus handle for a long list.
-    model_filter_focus: Option<gpui::FocusHandle>,
     /// Live `/models` ids per provider, fetched on picker open (session-only).
     live_models: std::collections::HashMap<Provider, Vec<String>>,
     /// Providers whose live list is on its way.
@@ -3459,7 +3457,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         focus_leaves: false,
         model_open: false,
         model_filter: String::new(),
-        model_filter_focus: None,
         advanced_open: false,
         live_models: std::collections::HashMap::new(),
         live_pending: std::collections::HashSet::new(),
@@ -7795,24 +7792,15 @@ impl Workspace {
 
     /// The model face's toggle (mouse click, or Enter/Space through the
     /// keyboard click synthesis on the now-focusable face).
-    fn toggle_model_menu(
-        &mut self,
-        provider: Provider,
-        menu_long: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let (open_now, filter_focus) = {
+    fn toggle_model_menu(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        let open_now = {
             let ui = cx.global_mut::<ReaderUi>();
             ui.model_open = !ui.model_open;
             ui.model_filter.clear();
-            (ui.model_open, ui.model_filter_focus.clone())
+            ui.model_open
         };
         if open_now {
             self.reader_fetch_models(provider, cx);
-            if menu_long && let Some(fh) = filter_focus {
-                window.on_next_frame(move |window, cx| window.focus(&fh, cx));
-            }
         }
         cx.notify();
     }
@@ -8083,14 +8071,8 @@ impl Workspace {
                     &provider.label_for(&current),
                 )
             };
-        // A long list filters as you type (the row under the field takes
-        // the keys); the menu itself scrolls (`.fit` below).
+        // A long list filters as you type; the menu itself scrolls (`.fit` below).
         let menu_long = list.len() > 24 || rows.len() > 24;
-        if menu_long {
-            let fresh = cx.focus_handle();
-            let ui = cx.global_mut::<ReaderUi>();
-            ui.model_filter_focus.get_or_insert(fresh);
-        }
         let face = if inline {
             // The sentence's model menu: a compact bordered face, not a
             // full-width field (the provider beside it is plain text).
@@ -8132,8 +8114,8 @@ impl Workspace {
                         .absolute()
                         .inset_0(),
                 )
-                .on_click(cx.listener(move |w, _, window, cx| {
-                    w.toggle_model_menu(provider, menu_long, window, cx);
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    w.toggle_model_menu(provider, cx);
                 }))
         } else {
             div()
@@ -8171,8 +8153,8 @@ impl Workspace {
                         .absolute()
                         .inset_0(),
                 )
-                .on_click(cx.listener(move |w, _, window, cx| {
-                    w.toggle_model_menu(provider, menu_long, window, cx);
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    w.toggle_model_menu(provider, cx);
                 }))
         };
         let menu = bounds.get().filter(|_| open && !list.is_empty()).map(|at| {
@@ -8255,20 +8237,28 @@ impl Workspace {
                 .dismiss(&[face_at.get()], crate::docmenu::on_ws(cx, close))
                 .keyboard(crate::docmenu::on_ws(cx, close));
             if menu_long {
-                let fh = {
-                    let fresh = cx.focus_handle();
+                menu = menu.handles(|stroke, window, cx| {
+                    let k = stroke.key.as_str();
+                    if k != "backspace" && k.chars().count() != 1 {
+                        return false;
+                    }
+                    if k == "backspace" {
+                        // held, it keeps deleting
+                        crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+                    }
                     let ui = cx.global_mut::<ReaderUi>();
-                    ui.model_filter_focus
-                        .get_or_insert_with(|| fresh.clone())
-                        .clone()
-                };
-                let fh_click = fh.clone();
+                    if k == "backspace" {
+                        ui.model_filter.pop();
+                    } else {
+                        ui.model_filter.push_str(k);
+                    }
+                    window.refresh();
+                    true
+                });
                 let shown = filter.clone();
                 menu = menu.child(
                     div()
-                        .id("reader-model-filter")
                         .debug_selector(|| "reader-model-filter".into())
-                        .holds(&fh)
                         .px(px(12.))
                         .py(px(7.))
                         .border_b_1()
@@ -8278,36 +8268,6 @@ impl Workspace {
                             ink(Token::Ink3)
                         } else {
                             ink(Token::Ink)
-                        })
-                        .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                            let fh = fh_click.clone();
-                            window.focus(&fh, cx);
-                        })
-                        .on_key_down(|ev, window, cx| {
-                            let k = &ev.keystroke;
-                            if k.modifiers.modified() {
-                                return;
-                            }
-                            if k.key == "backspace" {
-                                // held, it keeps deleting
-                                crate::app::press_took(
-                                    cx,
-                                    window,
-                                    crate::app::PressTook::Repeatable,
-                                );
-                            }
-                            let ui = cx.global_mut::<ReaderUi>();
-                            match k.key.as_str() {
-                                "backspace" => {
-                                    ui.model_filter.pop();
-                                }
-                                key if key.chars().count() == 1 => {
-                                    ui.model_filter.push_str(key);
-                                }
-                                _ => return,
-                            }
-                            cx.stop_propagation();
-                            window.refresh();
                         })
                         .child(if shown.is_empty() {
                             "Filter models\u{2026}".to_owned()

@@ -25,8 +25,8 @@ thread_local! {
     static VISIBLE: Cell<bool> = const { Cell::new(false) };
     /// Controls asking to be focused when the layer around them opens (`autofocus`), this frame.
     static AUTOFOCUS: RefCell<Vec<WeakFocusHandle>> = const { RefCell::new(Vec::new()) };
-    /// Layers that took the focus without a `Scope` to give it back (a menu: it just stops being
-    /// drawn), each with whom it took it from, latest last.
+    /// Menus that have the keys on loan (one may just stop being drawn), each with whom it took
+    /// them from, latest last.
     static RETURN: RefCell<Vec<(WeakFocusHandle, WeakFocusHandle)>> = const { RefCell::new(Vec::new()) };
     /// A key-down taken by a handler that isn't the focused control's: the release of the same
     /// ↩ / space doesn't click that control too (`eat_key_up`).
@@ -222,34 +222,35 @@ pub fn typing_in(stack: &[KeyContext]) -> bool {
         .any(|c| c.contains("TextField") || c.contains("Editor") || c.contains("EditorVim"))
 }
 
-/// Tracks `handle` on an element that only holds things or is walked to with the keyboard: the
-/// window's root and its parts, a layer, a menu and its rows, a button. A press on it moves no
-/// keys, as on every Mac (a title bar never changes the first responder): only what was pressed
-/// may take them. Every focus handle not typed in by the pointer is tracked this way
-/// (`chrome_tests::only_what_takes_the_pointer_tracks_focus_itself`).
+/// Tracks `handle` on an element that only holds things or is walked to with the keyboard. A
+/// press on it moves no keys, as on every Mac (a title bar never changes the first responder):
+/// only what was pressed may take them. Every focus handle not typed in by the pointer is tracked
+/// this way (`chrome_tests::only_what_takes_the_pointer_tracks_focus_itself`).
 pub trait HoldsFocus: InteractiveElement + Sized {
+    /// A button, a card, a menu and its rows, the margin, and what holds the note or the whole
+    /// window: a press keeps the keys where they are, by pointer and by touch.
     fn holds(self, handle: &FocusHandle) -> Self {
         // runs after what was pressed and before this element's own focus-on-press
-        self.track_focus(handle).on_any_mouse_down(|_, window, _| {
-            if !lets_go(window) {
-                window.prevent_default();
-            }
-        })
+        self.track_focus(handle)
+            .on_any_mouse_down(|_, window, _| window.prevent_default())
+    }
+
+    /// A blank container with no note in it (the sidebar, a settings or folder page, a dialog):
+    /// as [`holds`](Self::holds), except that by touch a tap on it beside a field inside it takes
+    /// the keys off that field, so the on-screen keyboard goes down: a phone has no other way to
+    /// put it away there.
+    fn holds_blank(self, handle: &FocusHandle) -> Self {
+        let own = handle.clone();
+        self.track_focus(handle)
+            .on_any_mouse_down(move |_, window, cx| {
+                if !(crate::delu_mobile::touch_selection() && own.contains_focused(window, cx)) {
+                    window.prevent_default();
+                }
+            })
     }
 }
 
 impl<E: InteractiveElement> HoldsFocus for E {}
-
-/// By touch, a tap on empty space takes the keys off a field that is not the note's, so the
-/// on-screen keyboard goes down: a phone has no other way to put it away there.
-fn lets_go(window: &Window) -> bool {
-    if !crate::delu_mobile::touch_selection() {
-        return false;
-    }
-    let stack = window.context_stack();
-    let has = |name| stack.iter().any(|c| c.contains(name));
-    has("TextField") && !has("NoteField") && !has("Editor")
-}
 
 /// A window's root: Tab and ⇧Tab step through the tab stops when nothing inside took them (the
 /// editor indents, a table moves between cells, a field with `tab_events` moves its own way), a key
@@ -485,7 +486,8 @@ impl Scope {
             }
         });
         if open {
-            self.prev = window.focused(cx).filter(|f| *f != self.handle);
+            // opened by a menu's row, it returns to what the menu borrowed the keys from
+            self.prev = holder(window, cx).filter(|f| *f != self.handle);
             window.focus(&self.handle, cx);
             let (scope, first) = (self.handle.clone(), self.first);
             window.on_next_frame(move |window, cx| {
@@ -501,11 +503,67 @@ impl Scope {
     }
 }
 
-/// `layer` took the focus from `back`: when it closes with the focus inside, `restore` gives it back.
-pub fn took(layer: &FocusHandle, back: Option<FocusHandle>, window: &Window) {
-    let Some(back) = back.filter(|b| b != layer) else {
-        return;
-    };
+/// A menu takes the keys and remembers whose they were: its handle is `menu`. A submenu returns
+/// them to the row it came from (`from_row`); a menu, past any menu it replaces, to whoever had
+/// them before. `give_back` returns them while it is still drawn, `restore` once it is gone.
+pub(crate) fn borrow(
+    menu: &FocusHandle,
+    from_row: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<FocusHandle> {
+    let back = if from_row {
+        window.focused(cx)
+    } else {
+        holder(window, cx)
+    }
+    .filter(|b| b != menu);
+    if let Some(back) = &back {
+        took(menu, back, window);
+    }
+    window.focus(menu, cx);
+    back
+}
+
+/// The menu closed: the keys go back to `back` if the menu still has them and `back` is still
+/// drawn. Otherwise what took them keeps them (a field, a layer or a window a row opened), or the
+/// focus-lost net decides.
+pub(crate) fn give_back(
+    menu: &FocusHandle,
+    back: Option<&FocusHandle>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    RETURN.with(|r| {
+        r.borrow_mut()
+            .retain(|(l, _)| l.upgrade().is_some_and(|l| &l != menu))
+    });
+    if let Some(back) = back
+        && menu.contains_focused(window, cx)
+        && back.is_rendered(window)
+    {
+        window.focus(back, cx);
+    }
+}
+
+/// Who has the keys, looking past an open menu to whoever it borrowed them from: what a layer
+/// that opens remembers, so it never returns them to a menu that has gone.
+pub fn holder(window: &Window, cx: &App) -> Option<FocusHandle> {
+    let mut at = window.focused(cx)?;
+    RETURN.with(|r| {
+        // the latest first: a submenu before the menu whose row it came from
+        for (menu, back) in r.borrow().iter().rev() {
+            if let (Some(menu), Some(back)) = (menu.upgrade(), back.upgrade())
+                && menu.contains(&at, window)
+            {
+                at = back;
+            }
+        }
+    });
+    Some(at)
+}
+
+fn took(layer: &FocusHandle, back: &FocusHandle, window: &Window) {
     RETURN.with(|r| {
         let mut r = r.borrow_mut();
         // layers no longer drawn here, or whose owner is gone, have closed without needing it
@@ -544,7 +602,7 @@ pub fn restore(window: &mut Window, cx: &mut App) -> bool {
 /// A layer's container: tracks `scope`'s handle and keeps Tab and ⇧Tab among the controls inside.
 pub fn trap<E: InteractiveElement>(e: E, scope: &FocusHandle) -> E {
     let s = scope.clone();
-    e.holds(scope).on_key_down(move |ev, window, cx| {
+    e.holds_blank(scope).on_key_down(move |ev, window, cx| {
         if ev.keystroke.key != "tab"
             || ev.keystroke.modifiers.platform
             || ev.keystroke.modifiers.control

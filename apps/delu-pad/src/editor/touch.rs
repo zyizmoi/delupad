@@ -339,8 +339,8 @@ impl Editor {
     }
 
     /// "Turn into": the block menu of the block holding the caret.
-    pub(crate) fn touch_turn_into(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn touch_turn_into(&mut self, cx: &mut Context<Self>) {
         let b = self.core.sel.head.block;
-        self.open_block_menu(b, false, window, cx);
+        self.open_block_menu(b, false, cx);
     }
 }

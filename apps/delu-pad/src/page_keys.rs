@@ -73,7 +73,7 @@ impl Workspace {
         // a click doesn't take the focus here (a part's: the window's keys stay as they were)
         div()
             .id("page-items")
-            .holds(&self.page_nav.handle)
+            .holds_blank(&self.page_nav.handle)
             .flex_1()
             .min_h_0()
             .flex()

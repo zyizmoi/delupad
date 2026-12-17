@@ -2167,7 +2167,7 @@ impl Editor {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let focused = self.focus.is_focused(window);
+        let focused = self.has_keys(window, cx);
         let id = match &self.img.crop {
             Some(c) => c.id,
             None => self.active_image(focused)?,
@@ -2700,7 +2700,8 @@ impl Editor {
             .captions
             .iter()
             .find(|(id, (f, _))| {
-                f.read(cx).focus_handle(cx).is_focused(window)
+                // a menu over the description has only borrowed the keys
+                crate::design::focus::holder(window, cx) == Some(f.read(cx).focus_handle(cx))
                     && matches!(self.core.kind_of(**id), Some(BlockKind::Image { .. }))
             })
             .map(|(id, _)| *id);

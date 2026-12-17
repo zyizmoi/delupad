@@ -554,7 +554,7 @@ fn take_focus(window: &mut Window, cx: &mut App) {
     if f.is_focused(window) {
         return;
     }
-    let prev = window.focused(cx);
+    let prev = super::focus::holder(window, cx);
     if let Some(s) = cx
         .default_global::<Toaster>()
         .stacks

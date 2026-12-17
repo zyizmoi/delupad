@@ -899,19 +899,27 @@ impl Editor {
         };
         let cur = p.preview.action;
         // The select's list: a menu, the current choice checked.
-        let mut list = Popover::new("btn-action-list").menu().w(a.size.width);
+        let editor = cx.entity().downgrade();
+        let mut list = Popover::new("btn-action-list")
+            .menu()
+            .w(a.size.width)
+            // the list alone closes: the button's panel stays
+            .keyboard(move |_, cx| {
+                let _ = editor.update(cx, |e, cx| {
+                    if let Some(p) = &mut e.btn.panel {
+                        p.drop = false;
+                        cx.notify();
+                    }
+                });
+            });
         for (i, act) in ACTIONS.into_iter().enumerate() {
             list = list.child(
                 MenuItem::new(("btn-action-opt", i))
                     .label(crate::settings::text(act.label()))
                     .checked(act == cur)
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |e, _, window, cx| {
-                            cx.stop_propagation();
-                            e.set_button_action(act, window, cx);
-                        }),
-                    ),
+                    .on_click(cx.listener(move |e, _, window, cx| {
+                        e.set_button_action(act, window, cx);
+                    })),
             );
         }
         let h = 2. * dmenu::PAD + dmenu::ROW_H * ACTIONS.len() as f32;

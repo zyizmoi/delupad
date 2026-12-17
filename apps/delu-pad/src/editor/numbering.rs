@@ -37,7 +37,7 @@ impl Editor {
             return;
         };
         self.core.set_ordered_number(block, n, false);
-        self.close_menu_focus(window, cx);
+        self.close_menu(cx);
         self.changed(window, cx);
     }
 
@@ -50,9 +50,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let (number, previous) = self.core.ordered_number_options(block)?;
-        let mut panel = Popover::new("ordered-number-menu")
+        let mut panel = self
+            .owned(Popover::new("ordered-number-menu"), cx)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         if edit {
+            panel = panel.entry(self.number_field.read(cx).focus_handle(cx));
             let valid = parse_number(&self.number_field.read(cx).text, depth).is_some();
             panel = panel
                 .padded()
@@ -99,38 +101,35 @@ impl Editor {
                         .label(label)
                         .disabled(!enabled)
                         .when(enabled, |d| {
-                            d.on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, _, w, cx| {
-                                    cx.stop_propagation();
-                                    if i == 2 {
-                                        e.number_field.update(cx, |f, cx| {
-                                            f.set_text(
-                                                super::core::ordered_marker(number, depth)
-                                                    .trim_end_matches('.'),
-                                                cx,
-                                            );
-                                            f.select_all_text(cx);
-                                        });
-                                        e.menu = Some(Menu::OrderedNumber {
-                                            block,
-                                            pos,
-                                            edit: true,
-                                            depth,
-                                        });
-                                        w.focus(&e.number_field.read(cx).focus_handle(cx), cx);
-                                        cx.notify();
-                                    } else {
-                                        e.core.set_ordered_number(
-                                            block,
-                                            if i == 0 { previous.unwrap_or(1) } else { 1 },
-                                            i == 0,
+                            d.on_click(cx.listener(move |e, _, w, cx| {
+                                cx.stop_propagation();
+                                if i == 2 {
+                                    e.number_field.update(cx, |f, cx| {
+                                        f.set_text(
+                                            super::core::ordered_marker(number, depth)
+                                                .trim_end_matches('.'),
+                                            cx,
                                         );
-                                        e.close_menu_focus(w, cx);
-                                        e.changed(w, cx);
-                                    }
-                                }),
-                            )
+                                        f.select_all_text(cx);
+                                    });
+                                    e.menu = Some(Menu::OrderedNumber {
+                                        block,
+                                        pos,
+                                        edit: true,
+                                        depth,
+                                    });
+                                    w.focus(&e.number_field.read(cx).focus_handle(cx), cx);
+                                    cx.notify();
+                                } else {
+                                    e.core.set_ordered_number(
+                                        block,
+                                        if i == 0 { previous.unwrap_or(1) } else { 1 },
+                                        i == 0,
+                                    );
+                                    e.close_menu(cx);
+                                    e.changed(w, cx);
+                                }
+                            }))
                         }),
                 );
             }
