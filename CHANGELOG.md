@@ -115,9 +115,8 @@ guide (`docs/beta/tester-guide.md`, also hosted next to the download).
 
 ### What is not in this beta
 
-- **No sync yet.** On Mac and Linux the sync switches in Settings are greyed
-  out with a "Coming soon" note. Your notes stay in their folder on this
-  device.
+- **No sync yet.** The sync switches in Settings are greyed out with a "Coming
+  soon" note. Your notes stay in their folder on this device.
 - **No voice notes.** The voice buttons and the Voice settings page are gone
   for now. Your system's own dictation still types into a note.
 - **No in-app updater.** To update, quit Delupad and run the one-line install

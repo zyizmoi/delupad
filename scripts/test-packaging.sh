@@ -100,4 +100,40 @@ for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
 done
 pass "beta-linux.sh and beta-mac.sh keep a numbered beta's number and mark a plain version"
 
+# --- the Android APK ------------------------------------------------------------------------------
+cp "$root/scripts/android-build.sh" "$repo/scripts/"
+# Stand-ins: cargo records the feature list; a release build never gets near a key (ALLOW_UNSIGNED).
+printf '#!/bin/sh\necho "$*" >> "$CALLS"\n' > "$work/home/.cargo/bin/cargo"
+printf '#!/bin/sh\necho keychain >> "$CALLS"\nexit 1\n' > "$repo/scripts/android-keystore.sh"
+chmod +x "$work/home/.cargo/bin/cargo" "$repo/scripts/android-keystore.sh"
+# apk VARIANT [VAR=value…]: the cargo line a preflight of that variant runs.
+apk() {
+  : > "$CALLS"
+  local variant=$1
+  shift
+  local signing=()
+  [ "$variant" != release ] || signing=(ALLOW_UNSIGNED=1)
+  env "$@" ${signing[@]+"${signing[@]}"} VARIANT="$variant" HOME="$work/home" ANDROID_HOME="$work" \
+    ANDROID_NDK_HOME="$work" DELU_NO_QUEUE=1 DELU_BUILD_NUMBER=1 DELU_BUILD_ID=abc1234 \
+    zsh "$repo/scripts/android-build.sh" --preflight >"$work/out.log" 2>&1 || true
+}
+runs() { grep -q -- "$1\$" "$CALLS" || fail "$2: no '$1' in: $(cat "$CALLS") / $(tail -3 "$work/out.log")"; }
+version 0.2.0-beta.3
+apk release
+runs "--features beta" "a numbered beta's release APK"
+hasnt keychain "the preflight"
+apk debug
+runs "--features perf-hud" "a numbered beta's debug APK"
+apk debug DELU_APP_FEATURES=beta
+runs "--features perf-hud,beta" "a debug APK asked for the beta feature"
+apk release DELU_APP_FEATURES=voice
+hasnt ndk "a feature the APK does not take"
+version 0.2.0
+apk release
+runs "--locked" "a plain release APK"
+hasnt -features "a plain release APK"
+apk release DELU_APP_FEATURES=beta
+runs "--features beta" "a plain version asked for the beta feature"
+pass "android-build.sh takes the beta feature, and a numbered beta's release APK has it"
+
 echo "test-packaging: all ok"

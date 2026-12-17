@@ -11,6 +11,9 @@
 #        VARIANT=release FORMAT=aab scripts/android-build.sh  -> target/android/delu-pad-<stamp>-arm64-release.aab
 #        VARIANT=release ALLOW_UNSIGNED=1 scripts/android-build.sh -> target/android/delu-pad-<stamp>-arm64-release-unsigned.apk
 #                                                       (CI size checks only: no key, never installable, never published)
+#        DELU_APP_FEATURES=beta scripts/android-build.sh    -> the closed-beta build (sync greyed out, as in
+#                                                       the Mac and Linux beta packages); a numbered beta's
+#                                                       release build has it by default
 #        ABI=x86_64 scripts/android-build.sh         (an x86_64 emulator; the default is arm64-v8a)
 #        scripts/android-build.sh --personal --symbols -> the same with the symbol table kept (a
 #                                                       profiling build for the phone's stack
@@ -48,6 +51,7 @@ if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
 . "${0:A:h}/cargo-cache.sh"
+. "$here/lib/channel.sh"
 export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}
 personal=0
@@ -62,7 +66,7 @@ while (( $# )); do
     --trace) trace=1 ;;
     --preflight) preflight=1 ;;
     --clean) clean=1 ;;
-    -h|--help) sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,31p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
   shift
@@ -165,6 +169,15 @@ fi
 if (( trace )); then
   feature_list+=(trace-slices)
 fi
+# The closed-beta feature. A numbered beta's release APK is the one testers get, so it has it
+# unasked (scripts/lib/channel.sh); debug and personal builds keep live sync for development.
+app_features=${DELU_APP_FEATURES:-}
+if [ -z "$app_features" ] && [ "$variant" = release ] && numbered_beta "$root"; then app_features=beta; fi
+case $app_features in
+  '') ;;
+  beta) feature_list+=(beta) ;;
+  *) echo "DELU_APP_FEATURES is beta or unset for an APK, not $app_features" >&2; exit 2 ;;
+esac
 if (( ${#feature_list} )); then
   features=(--features "${(j:,:)feature_list}")
 fi
