@@ -385,6 +385,11 @@ is the other note: `confirm.rs::confirm_relation`. That changes.)
   You can only change it in that note." and a last row, **Open that
   note**, goes there. Without this a pick would seem to do nothing: the
   other note's mark would still stand.
+- **From the Graph** (its line cards and the Tensions page) the card is seen
+  from the open note when it is one of the two. When neither is open, no
+  note is written: the choices that would write are disabled, the foot names
+  where the relation was picked, or says "Open &lt;title&gt; to change it.",
+  and **Open that note** goes there.
 - **Marks in both notes.** The same word: the menu works for the mark in
   this note, and the foot says "Also marked in <title>." Taken back, the
   card keeps the word, now as the other note's mark, and the message says

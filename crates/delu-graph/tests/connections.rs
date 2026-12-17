@@ -1145,6 +1145,54 @@ fn a_line_written_again_is_drawn_whatever_the_old_log_said_of_it() {
 }
 
 #[test]
+fn a_card_of_a_note_that_is_not_open_writes_no_note() {
+    let data = vault(&[
+        ("a.md", "---\npulls_against: \"[[b]]\"\n---\n# A\n\nA\n"),
+        ("b.md", "# B\n\nB\n"),
+    ]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    // A mark: from the note without it, as when that note is the open one.
+    let card = card_of(&b, &a, &data, &Decisions::default())
+        .unwrap()
+        .not_open();
+    assert_eq!(card.change(), &ChangeHere::NotOpen(a.clone()));
+    let picks = card.picks();
+    assert!(picks.open_other(), "Open that note");
+    assert!(picks.rows().iter().all(|r| !r.is_enabled()));
+    // Even seen from the note that holds the mark, nothing is offered to write it.
+    let card = card_of(&a, &b, &data, &Decisions::default())
+        .unwrap()
+        .not_open();
+    assert!(card.picks().rows().iter().all(|r| !r.is_enabled()));
+}
+
+#[test]
+fn a_find_between_two_notes_that_are_not_open_can_only_be_sent_away() {
+    let data = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let log = Decisions::fold(&[proposed(
+        &a,
+        &b,
+        EdgeType::PullsAgainst,
+        0.9,
+        &pair_basis(&data, &a, &b),
+        1,
+    )]);
+    let card = card_of(&a, &b, &data, &log).unwrap().not_open();
+    let picks = card.picks();
+    let on: Vec<Pick> = picks
+        .rows()
+        .iter()
+        .filter(|r| r.is_enabled())
+        .map(|r| r.pick())
+        .collect();
+    // What is left writes to `.delu/` only.
+    assert_eq!(on, [Pick::NotRelated]);
+    assert!(picks.choose(Pick::Disagrees).is_none());
+    assert!(picks.open_other());
+}
+
+#[test]
 fn two_different_marks_are_one_line_and_one_tension() {
     let data = vault(&[
         ("a.md", "---\nsupports: \"[[b]]\"\n---\n# A\n\nA\n"),

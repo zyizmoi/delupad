@@ -84,6 +84,12 @@ pub(crate) fn said(card: &Card, open: &str, other: &str) -> String {
     };
     match card.change() {
         ChangeHere::OnlyInOtherNote(_) => format!("{start} {open}, marked in {other}"),
+        ChangeHere::NotOpen(_) if !card.marks_there().is_empty() => {
+            format!("{start} {open}, marked in {other}")
+        }
+        ChangeHere::NotOpen(_) if !card.marks_here().is_empty() => {
+            format!("{start} {open}, marked in {open}")
+        }
         ChangeHere::CannotChange => format!("{start} {open}"),
         _ => format!("{start} {open}, change"),
     }
@@ -317,10 +323,47 @@ impl Workspace {
     /// Where a card's relation comes from, said at the foot of its menu (§5.5). A mark of
     /// the person's own in the open note needs no line.
     pub(crate) fn gx_card_foot(&self, card: &Card, cx: &gpui::App) -> Vec<FootLine> {
+        let mut out = self.gx_card_source(card, cx);
+        // Neither note is open: say which one to open before anything can be written.
+        if let ChangeHere::NotOpen(to) = card.change()
+            && card.marks_here().is_empty()
+            && card.marks_there().is_empty()
+        {
+            out.push(FootLine {
+                words: format!("Open {} to change it.", self.gx_note_title(to, cx)),
+                quote: None,
+            });
+        }
+        out
+    }
+
+    fn gx_card_source(&self, card: &Card, cx: &gpui::App) -> Vec<FootLine> {
         let line = |words: String| FootLine { words, quote: None };
         let here = card.marks_here();
         let there = card.marks_there();
         let other = self.gx_note_title(card.other(), cx);
+        // The card of a note that is not open: no word here may be "this note".
+        let not_open = match card.change() {
+            ChangeHere::NotOpen(to) => Some((self.gx_note_title(card.open(), cx), to)),
+            _ => None,
+        };
+        if let Some((mine, _)) = &not_open {
+            let marked = match (here.is_empty(), there.is_empty()) {
+                (false, false) => Some(format!(
+                    "Marked in {mine} and in {other}. You can only change it in those notes."
+                )),
+                (false, true) => Some(format!(
+                    "Marked in {mine}. You can only change it in that note."
+                )),
+                (true, false) => Some(format!(
+                    "Marked in {other}. You can only change it in that note."
+                )),
+                (true, true) => None,
+            };
+            if let Some(words) = marked {
+                return vec![line(words)];
+            }
+        }
         if let Some(theirs) = there.first() {
             return vec![line(match here.first() {
                 None => format!("Marked in {other}. You can only change it in that note."),
@@ -368,7 +411,10 @@ impl Workspace {
             let mut out = Vec::new();
             if outgoing {
                 out.push(FootLine {
-                    words: "Linked in this note".into(),
+                    words: match &not_open {
+                        Some((mine, _)) => format!("Linked in {mine}"),
+                        None => "Linked in this note".into(),
+                    },
                     quote: lines
                         .iter()
                         .find(|l| !from_other(l))
@@ -586,19 +632,23 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The card of a line or a tension between `a` and `b`, seen from the note it can be
-    /// changed in: the selected one, unless the mark is in the other.
+    /// The card of a line or a tension between `a` and `b`, seen from the open note when it
+    /// is one of them. No other note is written: with neither open, the card only says
+    /// which to open.
     pub(crate) fn gx_card_between(&self, a: &str, b: &str, cx: &gpui::App) -> Option<Card> {
+        let open = self.current.as_ref().and(self.reader.path.as_deref());
+        if open == Some(a) {
+            return self.gx_card_with(a, b, cx);
+        }
+        if open == Some(b) {
+            return self.gx_card_with(b, a, cx);
+        }
         let (x, y) = if self.gx.selected.as_deref() == Some(b) {
             (b, a)
         } else {
             (a, b)
         };
-        let card = self.gx_card_with(x, y, cx)?;
-        if matches!(card.change(), ChangeHere::OnlyInOtherNote(_)) {
-            return self.gx_card_with(y, x, cx).or(Some(card));
-        }
-        Some(card)
+        self.gx_card_with(x, y, cx).map(Card::not_open)
     }
 
     /// The card of the note at `me` for its connection with `other`.
@@ -614,7 +664,17 @@ impl Workspace {
         let touch = crate::delu_mobile::touch_targets();
         let picks = card.picks();
         let foot = self.gx_card_foot(card, cx);
-        let other_title = self.gx_note_title(card.other(), cx);
+        // The note that `Open that note` opens, and why a row is off.
+        let target = match card.change() {
+            ChangeHere::NotOpen(to) => to,
+            _ => card.other(),
+        };
+        let target_title = self.gx_note_title(target, cx);
+        let why_off = if card.marks_here().is_empty() && card.marks_there().is_empty() {
+            format!("unavailable: open {target_title} to change it")
+        } else {
+            format!("unavailable: marked in {target_title}")
+        };
         let described = foot
             .iter()
             .map(|l| {
@@ -653,14 +713,13 @@ impl Workspace {
                 )
             } else {
                 // Reached by the keyboard and said aloud, but it does nothing.
-                item.opacity(0.45).aria_label(SharedString::from(format!(
-                    "{label}, unavailable: marked in {other_title}"
-                )))
+                item.opacity(0.45)
+                    .aria_label(SharedString::from(format!("{label}, {why_off}")))
             };
             menu = menu.child(item);
         }
         if picks.open_other() {
-            let rel = card.other().as_str().to_owned();
+            let rel = target.as_str().to_owned();
             menu = menu.child(
                 MenuItem::new("card-open-other")
                     .debug_selector(|| "gx-open-that-note".into())
