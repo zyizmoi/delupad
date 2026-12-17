@@ -16,13 +16,16 @@ unset DELU_APP_FEATURES DELU_PRERELEASE DELU_STAMP DELU_BUILD_ID DELU_BUILD_NUMB
 repo=$work/repo
 mkdir -p "$repo/scripts/lib" "$repo/platforms/linux/flatpak" "$work/bin" "$work/home/.cargo/bin"
 cp "$root/rust-toolchain.toml" "$repo/"
-cp "$root/scripts/version.sh" "$root/scripts/linux-build.sh" "$root/scripts/linux-flatpak.sh" "$repo/scripts/"
+cp "$root/scripts/version.sh" "$root/scripts/linux-build.sh" "$root/scripts/linux-flatpak.sh" \
+  "$root/scripts/beta-linux.sh" "$root/scripts/beta-mac.sh" "$repo/scripts/"
 cp "$root/scripts/lib/channel.sh" "$repo/scripts/lib/"
 cp "$root/platforms/linux/Dockerfile.release" "$root/platforms/linux/Dockerfile.flatpak" "$repo/platforms/linux/"
 cp "$root/platforms/linux/flatpak/app.delu.pad.yml" "$repo/platforms/linux/flatpak/"
 : > "$repo/scripts/cargo-cache.sh"
 printf '#!/bin/sh\necho personal-build >> "$CALLS"\nexit 1\n' > "$repo/scripts/linux-personal.sh"
-chmod +x "$repo/scripts/linux-personal.sh"
+printf '#!/bin/sh\necho "label=$DELU_QUEUE_LABEL prerelease=${DELU_PRERELEASE:-none}" >> "$CALLS"\n' > "$repo/scripts/release.sh"
+# The scripts run these by path.
+chmod +x "$repo"/scripts/*.sh
 version() { printf '[workspace.package]\nversion = "%s"\n' "$1" > "$repo/Cargo.toml"; }
 
 # docker: answers the probes of linux-build.sh, records the build's environment and stops there.
@@ -84,5 +87,17 @@ version 0.2.0-beta.3
 built DELU_PRERELEASE=nightly.20260102 -- scripts/linux-build.sh
 hasnt DELU_APP_FEATURES "a nightly from a beta tree"
 pass "linux-build.sh adds the beta feature to a numbered beta only, and keeps a caller's"
+
+# --- beta packages keep the number ----------------------------------------------------------------
+for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
+  read -r source named prerelease <<<"$pair"
+  version "$source"
+  built -- scripts/beta-linux.sh
+  has "$(stamp "$named")" "beta-linux.sh at $source"
+  has DELU_APP_FEATURES=beta "beta-linux.sh at $source"
+  built -- scripts/beta-mac.sh
+  has "label=beta-mac $named prerelease=$prerelease" "beta-mac.sh at $source"
+done
+pass "beta-linux.sh and beta-mac.sh keep a numbered beta's number and mark a plain version"
 
 echo "test-packaging: all ok"
