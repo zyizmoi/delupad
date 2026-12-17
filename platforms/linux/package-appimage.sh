@@ -72,6 +72,22 @@ chmod +x "$OUTPUT"
 # Inspect the packaged payload, not only the original executable.
 (cd "$stage" && "$OUTPUT" --appimage-extract >/dev/null)
 test -x "$stage/squashfs-root/AppRun"
+# The tarball's no-key check (scripts/linux-build.sh), on what is inside the AppImage. Same
+# variants: a personal build carries the owner's key by design, a dev-feature build is never
+# handed out. A failing AppImage is removed, so it cannot be sent by mistake.
+if [ "${DELU_PERSONAL:-0}" != 1 ]; then
+  case ${DELU_APP_FEATURES:-} in
+    '' | beta)
+      # shellcheck source=../../scripts/lib/no-key-scan.sh
+      . scripts/lib/no-key-scan.sh
+      no_keys "$PWD" "$stage/squashfs-root/usr/bin/"* || {
+        rm -f "$OUTPUT"
+        echo "the AppImage did not pass the no-key check; removed $OUTPUT" >&2
+        exit 1
+      }
+      ;;
+  esac
+fi
 # OpenSSL gets security updates from the distro, so no frozen copy may ride inside the AppImage.
 # linuxdeploy excludes by file name; check the extracted payload itself, not just the build log.
 if [ -n "$(find "$stage/squashfs-root" -type f \( -name 'libssl.so*' -o -name 'libcrypto.so*' \) -print -quit)" ]; then

@@ -92,7 +92,7 @@ perf-startup:
 linux *args:
     scripts/linux-build.sh "$@"
 
-# Flatpak bundle (scripts/linux-flatpak.sh: personal x86_64 by default; --release for a non-personal dist bundle, --test-arm64 for the VM test bundle).
+# Flatpak bundle (scripts/linux-flatpak.sh: the release bundle, no key, by default; --personal for the owner's x86_64 bundle with the key, --test-arm64 for the VM test bundle).
 linux-flatpak *args:
     scripts/linux-flatpak.sh "$@"
 
@@ -179,6 +179,7 @@ test-scripts:
     scripts/test-clean-agents-auto.sh
     scripts/test-beta-host.sh
     scripts/test-sccache-tmpdir.sh
+    scripts/test-packaging.sh
 
 # The Android IME edit helpers' unit tests on the host, plain rustc, no NDK or device (CI's android-ime-host step).
 test-android-ime:

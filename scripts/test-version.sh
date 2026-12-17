@@ -168,7 +168,8 @@ git commit -q --allow-empty -m "feat(reader): margin notes fade in
 Release-Note: Margin notes now fade in softly instead of appearing at once."
 git commit -q --allow-empty -m "fix(sync): keep unknown events on merge"
 git commit -q --allow-empty -m "docs: tidy the readme"
-owner() { bash scripts/release-internal.sh "$@"; }
+# release-internal.sh puts $HOME/.cargo/bin first, so HOME moves too or the real cargo wins over the stub.
+owner() { HOME="$repo2/stubbin/home" bash scripts/release-internal.sh "$@"; }
 
 # Next-N comes from the tags, per channel: after the stable 0.1.0 the first alpha is
 # 0.2.0-alpha.1 and the first beta (same minor line, separate counter) is 0.2.0-beta.1.
@@ -253,4 +254,20 @@ grep -q '^## \[0.2.0-alpha.2\] - ' CHANGELOG.md || fail "the alpha.2 changelog s
   || fail "owner-next after alpha.2: $(bash scripts/version.sh owner-next)"
 [ "$(bash scripts/version.sh owner-next --beta)" = "0.2.0-beta.2" ] \
   || fail "owner-next --beta after alpha.2: $(bash scripts/version.sh owner-next --beta)"
+# A section written by hand before the release stays the only one for that version.
+printf '# Changelog\n\n## [0.2.0-alpha.3] - 2026-12-05\n\n- Written by hand.\n\n' >"$repo2/section"
+tail -n +3 CHANGELOG.md >>"$repo2/section"
+mv "$repo2/section" CHANGELOG.md
+git commit -qam "docs: notes for alpha.3"
+git commit -q --allow-empty -m "fix(sync): keep the order of two edits"
+dry=$(owner --dry-run) || fail "a dry run with a hand-written section failed"
+grep -q 'already has its section' <<<"$dry" || fail "the dry run did not say the section is kept: $dry"
+cp CHANGELOG.md "$repo2/.git/notes-before"
+owner >/dev/null || fail "the release with a hand-written section failed"
+[ "$(bash scripts/version.sh print)" = "0.2.0-alpha.3" ] \
+  || fail "the version with a hand-written section: $(bash scripts/version.sh print)"
+[ "$(grep -c '^## \[0.2.0-alpha.3\]' CHANGELOG.md)" = 1 ] \
+  || fail "a second alpha.3 section was added"
+cmp -s CHANGELOG.md "$repo2/.git/notes-before" || fail "the hand-written changelog was changed"
+[ "$(git tag -l --format='%(objecttype)' v0.2.0-alpha.3)" = "tag" ] || fail "no alpha.3 tag"
 echo "test-version.sh: ok (stamp $now, release stamp 1.2.3+$time, versionCode $before -> $after, owner releases 0.2.0-alpha.1 -> 0.2.0-beta.1 -> 0.2.0-alpha.2)"

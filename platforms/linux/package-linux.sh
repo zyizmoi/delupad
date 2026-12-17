@@ -36,9 +36,10 @@ for px in 16 32 48 64 128 256; do mkdir -p "$stage/$name/share/icons/hicolor/${p
 install -m755 "$target_dir/delu-pad" "$stage/$name/bin/delu-pad"
 install -m755 "$target_dir/delu" "$stage/$name/bin/delu"
 # The desktop entry with the build stamp in it (X-Delu-Version: a private key, ignored by desktops),
-# so the installed entry says which build it came from (docs/development/versioning.md).
+# so the installed entry says which build it came from (docs/development/versioning.md). The features
+# are there too: linux-flatpak.sh --reuse-binary packs a numbered beta only with `beta`.
 desktop="$stage/$name/share/applications/app.delu.pad.desktop"
-awk -v v="$stamp" -v p="$profile_name" '/^Terminal=/ { print "X-Delu-Version=" v; print "X-Delu-Build-Profile=" p } { print }' platforms/linux/app.delu.pad.desktop > "$desktop"
+awk -v v="$stamp" -v p="$profile_name" -v f="${DELU_APP_FEATURES:-}" '/^Terminal=/ { print "X-Delu-Version=" v; print "X-Delu-Build-Profile=" p; if (f != "") print "X-Delu-Features=" f } { print }' platforms/linux/app.delu.pad.desktop > "$desktop"
 chmod 644 "$desktop"
 grep -qx "X-Delu-Version=$stamp" "$desktop" || { echo "the desktop entry lost X-Delu-Version=$stamp" >&2; exit 1; }
 grep -qx "X-Delu-Build-Profile=$profile_name" "$desktop" || { echo "the desktop entry lost X-Delu-Build-Profile=$profile_name" >&2; exit 1; }

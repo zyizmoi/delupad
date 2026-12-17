@@ -20,14 +20,20 @@ export default defineConfig({
 			logs: { enabled: true, invocationLogs: false },
 			traces: { enabled: false },
 		},
-		// The hostname still needs its proxied DNS record in the zone
-		// before this route can fire (docs/beta/hosting.md, owner-go step).
+		// Only the download paths (routeForPath in src/index.ts): the website
+		// is served on the same host by its Custom Domain, and a route wins
+		// over a Custom Domain, so "/*" would take the whole site. A pattern
+		// without "*" matches that one address (no query string).
 		triggers: [
-			triggers.fetch({
-				pattern: "beta.example.com/*",
-				zone: "example.com",
-			}),
-		],
+			"install.sh",
+			"SHA256SUMS",
+			"tester-guide.md",
+			"releases/*",
+			"beta/*",
+			"notes/*",
+		].map((path) =>
+			triggers.fetch({ pattern: `beta.example.com/${path}`, zone: "example.com" }),
+		),
 		env: {
 			BETA_BUCKET: bindings.r2({ name: "delupad-beta" }),
 			DOWNLOADS: bindings.analyticsEngineDataset({

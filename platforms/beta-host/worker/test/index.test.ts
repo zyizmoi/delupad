@@ -7,6 +7,7 @@ import {
 	parseSingleRange,
 	routeForPath,
 	serveBetaDownload,
+	smallFilePaths,
 	versionFromFileName,
 } from "../src/index.ts";
 import config from "../cloudflare.config.ts";
@@ -123,13 +124,10 @@ describe("routeForPath", () => {
 		expect(routeForPath(`/beta/${ZIP_FILE}`)?.key).toBe(`releases/${VERSION}/${ZIP_FILE}`);
 		// A developer-ID zip carries no -unsigned marker.
 		expect(
-			routeForPath(
-				`/releases/${VERSION}/delu-pad-${VERSION}+20261213T0000Z-macos-arm64.zip`,
-			)?.kind,
+			routeForPath(`/releases/${VERSION}/delu-pad-${VERSION}+20261213T0000Z-macos-arm64.zip`)
+				?.kind,
 		).toBe("archive");
-		expect(
-			routeForPath(`/releases/${VERSION}/${ZIP_FILE}.delta`)?.kind,
-		).toBe("archive");
+		expect(routeForPath(`/releases/${VERSION}/${ZIP_FILE}.delta`)?.kind).toBe("archive");
 	});
 
 	it("refuses everything else", () => {
@@ -244,6 +242,63 @@ describe("cloudflare.config.ts observability (privacy)", () => {
 		expect(observability).toBeDefined();
 		expect(observability?.logs?.invocationLogs).toBe(false);
 		expect(observability?.traces?.enabled).toBe(false);
+	});
+});
+
+describe("cloudflare.config.ts routes", () => {
+	const HOST = "beta.example.com";
+	const patterns = (config.worker?.triggers ?? []).map((trigger) =>
+		trigger.type === "fetch" ? trigger.pattern : "",
+	);
+	// Cloudflare's rule: the only wildcard here is a final "*", and a pattern
+	// without one matches that address exactly.
+	const routed = (path: string) =>
+		patterns.filter((pattern) =>
+			pattern.endsWith("*")
+				? `${HOST}${path}`.startsWith(pattern.slice(0, -1))
+				: `${HOST}${path}` === pattern,
+		);
+
+	it("has a route for every path routeForPath serves", () => {
+		const paths = [
+			...smallFilePaths(),
+			DMG_PATH,
+			ZIP_PATH,
+			`${ZIP_PATH}.delta`,
+			`/releases/${VERSION}/delu-pad-${VERSION}.delta`,
+			`/beta/${VERSION}/${DMG_FILE}`,
+			`/beta/${DMG_FILE}`,
+			`/beta/${ZIP_FILE}`,
+			`/notes/${VERSION}.html`,
+		];
+		for (const path of paths) {
+			expect(routeForPath(path), path).not.toBeNull();
+			expect(routed(path), path).toHaveLength(1);
+		}
+	});
+
+	it("leaves the website's own pages to the website", () => {
+		for (const path of ["/", "/index.html", "/favicon.ico", "/notes", "/releases"]) {
+			expect(routed(path), path).toEqual([]);
+		}
+	});
+
+	it("routes nothing the Worker would only answer with 404 by design", () => {
+		// Each pattern serves at least one allowlisted path.
+		for (const pattern of patterns) {
+			const stem = pattern.slice(HOST.length).replace(/\*$/, "");
+			const served = [
+				...smallFilePaths(),
+				DMG_PATH,
+				`/beta/${DMG_FILE}`,
+				`/notes/${VERSION}.html`,
+			];
+			expect(
+				served.some((path) => path.startsWith(stem)),
+				pattern,
+			).toBe(true);
+		}
+		expect(patterns).toHaveLength(6);
 	});
 });
 

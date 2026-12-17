@@ -258,6 +258,8 @@ rq_tmp=$(mktemp -d /tmp/delu-release-queue.XXXXXX) || {
 }
 mkdir -p "$rq_tmp/scripts"
 cp "$root/scripts/beta-mac.sh" "$rq_tmp/scripts/beta-mac.sh"
+mkdir -p "$rq_tmp/scripts/lib"
+cp "$root/scripts/lib/channel.sh" "$rq_tmp/scripts/lib/channel.sh"
 cp "$root/scripts/mac-app.sh" "$rq_tmp/scripts/mac-app.sh"
 printf '#!/bin/sh\nif [ "${1:-}" = print ]; then printf "%%s\\n" "${STUB_VERSION:-0.2.0-beta.1}"; fi\n' \
   > "$rq_tmp/scripts/version.sh"

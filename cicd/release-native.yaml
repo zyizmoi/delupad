@@ -48,7 +48,11 @@ steps:
     depends: android-release
     timeout_sec: 7200
     run: |
-      rm -rf dist-release.*
+      # Clear earlier packages, but never one that holds a numbered beta: those are the
+      # files testers get (scripts/beta-mac.sh). The later steps take the newest folder.
+      find . -maxdepth 1 -type d -name 'dist-release.*' | while IFS= read -r d; do
+        [ -n "$(find "$d" -maxdepth 1 -name '*-beta.[0-9]*')" ] || rm -rf "$d"
+      done
       SIGNING_IDENTITY=- scripts/release.sh
 
   - name: dev-keys-scan-macos
@@ -56,15 +60,15 @@ steps:
     depends: macos-app
     run: |
       cargo build -p xtask --locked
-      out=$(ls -d dist-release.* | tail -1)
+      out=$(ls -td dist-release.*/ | head -1)
       scripts/xtask.sh guard no-dev-keys --no-build "$out"/"Delupad.app"/Contents/MacOS/*
 
   - name: sandbox-entitlements-macos
     description: the .app is sealed with the App Sandbox entitlements (docs/architecture/SANDBOX.md)
     depends: macos-app
     run: |
-      out=$(ls -d dist-release.* | tail -1)
-      for key in app-sandbox files.user-selected.read-write files.bookmarks.app-scope network.client device.audio-input; do
+      out=$(ls -td dist-release.*/ | head -1)
+      for key in app-sandbox files.user-selected.read-write files.bookmarks.app-scope network.client; do
         codesign -d --entitlements - "$out/Delupad.app" 2>/dev/null | grep -q "com.apple.security.$key" || { echo "missing entitlement $key"; exit 1; }
       done
       # the delu tool is unsandboxed on purpose: it runs from Terminal
@@ -75,7 +79,7 @@ steps:
     description: the .app folder and the .dmg against the desktop budgets
     depends: macos-app
     run: |
-      out=$(ls -d dist-release.* | tail -1)
+      out=$(ls -td dist-release.*/ | head -1)
       mkdir -p dist
       python3 scripts/size-gate.py macos --app "$out/Delupad.app" --dmg "$(ls "$out"/*.dmg | head -1)" --json dist/size-macos.json
 

@@ -173,6 +173,8 @@ pass "a truncated installer download runs nothing and installs nothing"
 STUB="$WORK/stub-repo"
 mkdir -p "$STUB/scripts"
 cp scripts/beta-mac.sh "$STUB/scripts/beta-mac.sh"
+mkdir -p "$STUB/scripts/lib"
+cp scripts/lib/channel.sh "$STUB/scripts/lib/channel.sh"
 # shellcheck disable=SC2016
 printf '#!/bin/sh\nif [ "${1:-}" = print ]; then printf "%%s\\n" "${STUB_VERSION:-0.1.0}"; fi\n' >"$STUB/scripts/version.sh"
 # shellcheck disable=SC2016

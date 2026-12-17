@@ -26,15 +26,28 @@
 #   compositor is Wayland-only). GPU via --device=dri (Mesa/Vulkan in the
 #   runtime; software Vulkan still works without hardware).
 # - Network for AI providers and the on-device model download (--share=network).
-# - The notes folder only through the file-chooser portal: GPUI's Linux
-#   prompt_for_paths already speaks org.freedesktop.portal.FileChooser
-#   (vendor/gpui), so "Add to Sidebar" shows the desktop's own folder picker
-#   and the app then reads and writes the picked folder through the document
-#   portal (/run/user/<uid>/doc/...). The grant persists across launches, so
-#   the folder reopens on its own; there is deliberately no
-#   --filesystem=home and no xdg-documents grant. First run needs no picker:
-#   the bundled Demo library seeds into the app's private home
-#   (~/.var/app/app.delu.pad), which only the sandbox can reach.
+# - The default notes folder is Documents/Delupad/notes, so the app is granted
+#   the Documents folder and nothing else of the home folder. Without a grant
+#   the sandbox's ~/Documents lives in memory and every note in it is gone at
+#   quit (docs.flatpak.org/en/latest/sandbox-permissions.html, "Filesystem
+#   access"; scripts/linux-flatpak-notes-proof.sh shows it).
+#   --filesystem=xdg-documents:create is the folder the desktop names in
+#   user-dirs.dirs, in any language. Flatpak ignores it where the desktop names
+#   none (no xdg-user-dirs, or the folder disabled), so two more lines:
+#   --filesystem=~/Documents reaches a plain Documents folder there (only when it
+#   exists: no :create, which would add an empty one beside a translated one),
+#   and --persist=Documents keeps notes in ~/.var/app/app.delu.pad/Documents
+#   when there is no folder at all, instead of losing them.
+#   Every other folder is picked by the person through the file-chooser portal
+#   (GPUI's Linux prompt_for_paths speaks org.freedesktop.portal.FileChooser,
+#   vendor/gpui) and read and written through the document portal
+#   (/run/user/<uid>/doc/...); that grant persists, so it reopens on its own.
+#   Narrower than comparable editors: Zed and Apostrophe take --filesystem=host,
+#   Obsidian and Logseq --filesystem=home (their Flathub manifests, read
+#   17 Dec 2026).
+# - /app/bin/delu-pad is delu-pad-start.sh: it copies notes an earlier bundle or
+#   a desktop without a Documents folder left inside the sandbox into Documents
+#   (keep-sandbox-notes.py), then runs delu-pad-bin.
 # - API keys: the Linux secret store talks Secret Service over the session
 #   bus (crates/delu-native keychain.rs, zbus-secret-service), hence
 #   --talk-name=org.freedesktop.secrets. The personal bundle's baked provider
@@ -56,6 +69,9 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  - --filesystem=xdg-documents:create
+  - --filesystem=~/Documents
+  - --persist=Documents
   - --talk-name=org.freedesktop.secrets
 modules:
   - name: delu-pad
@@ -66,8 +82,14 @@ modules:
         strip-components: 1
       - type: file
         path: app.delu.pad.metainfo.xml
+      - type: file
+        path: delu-pad-start.sh
+      - type: file
+        path: keep-sandbox-notes.py
     build-commands:
-      - install -Dm755 bin/delu-pad -t /app/bin
+      - install -Dm755 bin/delu-pad /app/bin/delu-pad-bin
+      - install -Dm755 delu-pad-start.sh /app/bin/delu-pad
+      - install -Dm755 keep-sandbox-notes.py -t /app/share/delu-pad
       - install -Dm755 bin/delu -t /app/bin
       - install -Dm644 share/applications/app.delu.pad.desktop -t /app/share/applications
       - cp -a share/icons/hicolor /app/share/icons/
