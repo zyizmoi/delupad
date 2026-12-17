@@ -3093,6 +3093,21 @@ impl Workspace {
     /// the real landing time, off, paused with the reason, or failed with Try again. It says
     /// which part stays here (the index, similar passages) and which goes to the provider
     /// (relation checks). No fixed strings.
+    /// The download line, when it is the footer's turn to say it: a check under way, a failure
+    /// and a pause each come first there.
+    fn gx_foot_download(&self, cx: &Context<Self>) -> Option<(String, bool)> {
+        let st = self.graph.read(cx).status();
+        let failed = st.error.is_some() && !self.reader.no_ai();
+        let paused = self.reader.stopped.is_some()
+            && self
+                .reader
+                .stopped_active(crate::delu_reader::clock::now_ms());
+        if st.checking || failed || paused {
+            return None;
+        }
+        self.download_line()
+    }
+
     fn gx_panel_foot(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::delu_graph::model::Phase;
         let st = self.graph.read(cx).status();
@@ -3142,7 +3157,7 @@ impl Workspace {
                 None,
                 false,
             )
-        } else if let Some((line, moving)) = self.download_line() {
+        } else if let Some((line, moving)) = self.gx_foot_download(cx) {
             (line, moving, None, false)
         } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held) {
             let mut line = phrase.to_owned();
@@ -4063,7 +4078,12 @@ impl Workspace {
         // other groups) says it. A heading over nothing is the old bug. Hits render
         // in place (`at_end == false`); the working states render only at the end.
         let show_hits = !at_end && state == LiveState::Hits;
-        let show_state = at_end && state != LiveState::Hits && state != LiveState::Empty;
+        // Progress is said once: while the footer counts the download, the block above it
+        // says nothing.
+        let in_the_foot = matches!(state, LiveState::Downloading(_) | LiveState::Verifying)
+            && self.gx_foot_download(cx).is_some();
+        let show_state =
+            at_end && state != LiveState::Hits && state != LiveState::Empty && !in_the_foot;
         if !show_hits && !show_state {
             return None;
         }
