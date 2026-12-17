@@ -2528,6 +2528,26 @@ impl Bridge {
         Ok(())
     }
 
+    /// Puts a hidden comment back: the state it had, or for one that follows the text the state
+    /// the text gives it now, "text changed" when its paragraph changed while it was away.
+    pub(crate) fn restore(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        was: State,
+    ) -> Result<(), BridgeError> {
+        // "not sure where" is the person's to settle (Keep here), so it comes back as it was
+        let now = (was != State::Uncertain)
+            .then(|| self.note_text(path))
+            .flatten()
+            .and_then(|text| {
+                let mut a = self.annotations(path).into_iter().find(|a| &a.id == id)?;
+                a.state = was;
+                Some(delu_annot::state_on(&a, &text))
+            });
+        self.set_state(path, id, now.unwrap_or(was))
+    }
+
     /// Takes a dismissal back, as the tests of the bridge do it.
     #[cfg(test)]
     pub(crate) fn reopen(&mut self, path: &str, id: &AnnotationId) -> Result<(), BridgeError> {

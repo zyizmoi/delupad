@@ -1017,6 +1017,7 @@ impl Workspace {
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
+        self.reader_reopen_own(cx);
         self.reader.window_active = window.is_window_active();
         self.voice_count_unfiled();
         self.reader_attach(window, cx);
@@ -3805,6 +3806,39 @@ impl Workspace {
         if !offered.is_empty() {
             self.reader_close_undos(&offered, cx);
             self.reader_keep_replies(cx);
+        }
+    }
+
+    /// A comment or highlight of yours still hidden with no Undo on offer for it (a crash or a
+    /// closed tab inside the offer: stored dismissed, never deleted) is open again: your words
+    /// are never kept out of reach.
+    fn reader_reopen_own(&mut self, cx: &gpui::App) {
+        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+            return;
+        }
+        let (Some(path), Some(b)) = (self.reader.path.as_deref(), self.reader.bridge.as_mut())
+        else {
+            return;
+        };
+        let offered = cx.try_global::<UndoList>();
+        for a in b.annotations(path) {
+            if a.state == State::Dismissed
+                && a.kind.is_user()
+                && offered.is_none_or(|l| l.of(a.id.as_str()).is_none())
+            {
+                // A write that fails leaves it for the next opening.
+                let _ = b.restore(path, &a.id, State::Open);
+            }
+        }
+    }
+
+    /// Ends the offers once their note is not the page any more (Settings, the Graph, a list,
+    /// the Trash): a deletion is final from there, as on opening another note.
+    pub(crate) fn reader_end_undos_if_left(&mut self, cx: &mut gpui::App) {
+        if !self.reader.offered.is_empty()
+            && (self.view != crate::app::View::Doc || self.reader.doc != self.current)
+        {
+            self.reader_end_undos(cx);
         }
     }
 

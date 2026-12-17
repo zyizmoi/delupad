@@ -12,7 +12,7 @@ use super::ai::{own_comment_on, pump_sync};
 use super::{
     a_card, draw, mock_bridge, open_files, open_with_text, select_text, select_words, text_block,
 };
-use crate::app::Workspace;
+use crate::app::{View, Workspace};
 use crate::shared_store::SharedStore;
 
 const DESKTOP: (f32, f32) = (1440., 900.);
@@ -339,4 +339,101 @@ fn two_windows_show_the_same_line_and_either_can_undo(cx: &mut TestAppContext) {
     draw(&mut bx, &b, DESKTOP);
     assert!(!shows(&mut bx, format!("deleted-line-{id}")));
     assert_eq!(stored(&b, &mut bx, &id), None);
+}
+
+/// Every page a note is left for writes the deletion, the folder page included.
+#[gpui::test]
+fn leaving_for_any_page_makes_a_deletion_final(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = setup(cx);
+    let note = note_bytes(&dir);
+    for page in [
+        View::Folder,
+        View::Settings,
+        View::Graph,
+        View::Trash,
+        View::Quick(crate::delu_shell::Quick::Today),
+    ] {
+        open(&ws, cx, "Parking.md");
+        cx.update(|window, cx| {
+            let ed = ws.read(cx).editor.clone().expect("editor");
+            let keys = ed.read(cx).focus.clone();
+            window.focus(&keys, cx);
+        });
+        draw(cx, &ws, DESKTOP);
+        let id = open_own_card(&ws, cx);
+        cx.simulate_keystrokes("d");
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            ws.update(cx, |w, cx| {
+                if page == View::Folder {
+                    let folder = w.default_folder().expect("the folder's page");
+                    assert!(w.open_folder(&folder, window, cx));
+                } else {
+                    w.show_view(page, cx);
+                }
+            })
+        });
+        cx.run_until_parked();
+        draw(cx, &ws, DESKTOP);
+        assert!(
+            cx.update(|_, cx| cx
+                .try_global::<crate::delu_reader::state::UndoList>()
+                .is_none_or(|l| l.of(&id).is_none())),
+            "the offer is over on {page:?}"
+        );
+        ws.update(cx, |w, cx| w.show_view(View::Doc, cx));
+        open(&ws, cx, "Parking.md");
+        draw(cx, &ws, DESKTOP);
+        assert!(!shows(cx, format!("deleted-line-{id}")), "{page:?}");
+        assert_eq!(stored(&ws, cx, &id), None, "deleted for good on {page:?}");
+    }
+    // the note's words are untouched (leaving saves it, with its id line)
+    assert!(note_bytes(&dir).ends_with(&note));
+}
+
+/// A crash or a closed tab inside the offer: nothing wrote the deletion, so your comment is back.
+#[gpui::test]
+fn a_crash_inside_the_offer_brings_your_comment_back(cx: &mut TestAppContext) {
+    let (ws, cx, dir) = setup(cx);
+    let id = open_own_card(&ws, cx);
+    let (before, note) = (stored(&ws, cx, &id).expect("stored"), note_bytes(&dir));
+    cx.simulate_keystrokes("d");
+    cx.run_until_parked();
+    assert_eq!(
+        stored(&ws, cx, &id).map(|a| a.state),
+        Some(State::Dismissed)
+    );
+    // the run ends here: its offers are lost with it, and a new one starts on the same files
+    cx.update(|window, cx| {
+        cx.set_global(crate::delu_reader::state::UndoList::default());
+        window.remove_window();
+    });
+    let mut app = cx.cx.clone();
+    let (b, bx) = app.add_window_view(Workspace::new);
+    let mut bx = bx.clone();
+    open(&b, &mut bx, "Other.md");
+    open(&b, &mut bx, "Parking.md");
+    draw(&mut bx, &b, DESKTOP);
+    same_comment(&before, stored(&b, &mut bx, &id));
+    assert_eq!(b.read_with(&bx, |w, _| w.reader.comment_count()), 1);
+    assert_eq!(note_bytes(&dir), note);
+}
+
+/// A second window opening the note inside the offer leaves it on offer.
+#[gpui::test]
+fn another_window_opening_the_note_leaves_the_offer(cx: &mut TestAppContext) {
+    let (ws, cx, _dir) = setup(cx);
+    let id = open_own_card(&ws, cx);
+    cx.simulate_keystrokes("d");
+    cx.run_until_parked();
+    let mut app = cx.cx.clone();
+    let (b, bx) = app.add_window_view(Workspace::new);
+    let mut bx = bx.clone();
+    open(&b, &mut bx, "Parking.md");
+    draw(&mut bx, &b, DESKTOP);
+    assert!(shows(&mut bx, format!("deleted-line-{id}")));
+    assert_eq!(
+        stored(&b, &mut bx, &id).map(|a| a.state),
+        Some(State::Dismissed)
+    );
 }

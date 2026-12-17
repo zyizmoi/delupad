@@ -205,15 +205,16 @@ impl Workspace {
         // the note, as `reader_open` does on a switch.
         self.reader_submit_editing(cx);
         self.reader.sync_due = None;
-        self.reader.path = None;
-        self.reader.doc = None;
-        self.reader.margin = None;
         // Leaving the note for a folder page: one more try at what its last
         // sync could not write (never the note itself).
         if let Some(b) = self.reader.bridge.as_mut() {
             b.flush_pending_changes();
         }
+        // Before the path is forgotten: leaving writes the deletions whose Undo it ends.
         self.reader_reset_note(cx);
+        self.reader.path = None;
+        self.reader.doc = None;
+        self.reader.margin = None;
         // Left as when another page opens: what was written last stays a version (#488).
         if let Some(previous) = self.current.take()
             && self.document_peers(&previous, window, cx).is_empty()

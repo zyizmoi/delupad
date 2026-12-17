@@ -25,7 +25,7 @@ mod raw;
 mod text;
 
 pub use anchor::{
-    DEFAULT_MIN_SCORE, Located, locate, locate_with, reanchor_all, reanchor_events, remap,
+    DEFAULT_MIN_SCORE, Located, locate, locate_with, reanchor_all, reanchor_events, remap, state_on,
 };
 pub use error::Error;
 pub use evidence::{
