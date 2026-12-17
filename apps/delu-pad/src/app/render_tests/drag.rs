@@ -4,7 +4,7 @@
 
 use super::settings::draw_until_view;
 use super::{
-    a_card, assert_disjoint, block_with_text, body_text, caret_point, draw, end_phone_run,
+    a_card, asked, assert_disjoint, block_with_text, body_text, caret_point, draw, end_phone_run,
     glyph_rects, hold_a_phone_run, open_files, open_with_note, open_with_text, open_with_two_notes,
     painted_glyphs_at, plain_frame, quotes_of, select_across, select_text, select_words, shape_of,
     text_block, text_blocks, text_drag_active, text_drag_deadline_snaps, text_drag_escape_settles,
@@ -12,6 +12,7 @@ use super::{
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
+use delu_doc::editor::core::{Pos, TITLE};
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px};
 
 #[gpui::test]
@@ -1692,58 +1693,191 @@ fn a_click_inside_the_selection_without_moving_collapses_it(cx: &mut TestAppCont
     assert_eq!(text, "one two three four five", "nothing moved");
 }
 
-/// A double-click selects its word; dragging from there at once extends
-/// the selection and never lifts the word (the hold rule needs a press
-/// inside an existing selection, held).
+/// Clicks as a hand makes them, up to the `count`th press, which stays down.
+fn press_times(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>, count: usize) {
+    // past the double click's time
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    for click_count in 1..=count {
+        if click_count > 1 {
+            let_go(cx, at);
+        }
+        cx.simulate_event(gpui::MouseDownEvent {
+            button: gpui::MouseButton::Left,
+            position: at,
+            modifiers: gpui::Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        asked(cx);
+    }
+}
+
+fn move_held(cx: &mut VisualTestContext, to: gpui::Point<gpui::Pixels>) {
+    cx.simulate_mouse_move(to, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
+    asked(cx);
+}
+
+fn let_go(cx: &mut VisualTestContext, at: gpui::Point<gpui::Pixels>) {
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, gpui::Modifiers::none());
+    asked(cx);
+}
+
+/// The middle of the letter at `offset`.
+fn letter(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    block: delu_doc::model::BlockId,
+    offset: usize,
+) -> gpui::Point<gpui::Pixels> {
+    let a = caret_point(ws, cx, block, offset);
+    let b = caret_point(ws, cx, block, offset + 1);
+    gpui::point((a.x + b.x) / 2., a.y + px(6.))
+}
+
+/// The selected words, and its two ends.
+fn selection(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String, Pos, Pos) {
+    ws.read_with(cx, |w, cx| {
+        let c = &w.editor.as_ref().expect("the note").read(cx).core;
+        (c.selected_text(), c.sel.anchor, c.sel.head)
+    })
+}
+
+/// A double-click selects its word and a triple-click its paragraph. Letting go keeps it
+/// whole, and a drag goes on by the same unit, the head on the pointer's side; it never
+/// lifts the word (the hold rule needs a press inside an existing selection, held).
 #[gpui::test]
 fn a_double_click_drag_extends_the_word_without_moving_it(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    let para = "one two three four five";
+    let long = "every sentence here runs on and on so that the paragraph must wrap onto more \
+                than one row of the page before it ends, which is what this one is for";
+    // The file's name is the note's title.
+    let text = format!(
+        "{para}\n\nsix seven eight\n\n| alpha beta | x |\n| --- | --- |\n\
+         | gamma delta | y |\n\n{long}\n"
+    );
+    let (ws, cx) = open_files(cx, &[("Title words here".to_owned(), text)]);
     draw(cx, &ws, (1200., 800.));
-    let (block, len) = text_block(&ws, cx);
-    let press = caret_point(&ws, cx, block, 6) + point(px(2.), px(6.));
-    cx.simulate_event(gpui::MouseDownEvent {
-        button: gpui::MouseButton::Left,
-        position: press,
-        modifiers: gpui::Modifiers::none(),
-        click_count: 2,
-        first_mouse: false,
-    });
-    draw(cx, &ws, (1200., 800.));
-    let word = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .selected_text()
-    });
-    assert_eq!(word, "two", "setup: the double-click selected its word");
-    let far = caret_point(&ws, cx, block, len.saturating_sub(3)) + point(px(2.), px(6.));
-    cx.simulate_mouse_move(far, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
+    let first = block_with_text(&ws, cx, para);
+    let second = block_with_text(&ws, cx, "six seven");
+    let cell = block_with_text(&ws, cx, "gamma delta");
+    let wrapped = block_with_text(&ws, cx, "every sentence");
+
+    // Let go without moving, or after 2 px, at the first, middle and last letter.
+    for offset in [4, 5, 6] {
+        for (count, whole) in [(2, "two"), (3, para)] {
+            for moved in [0., 2.] {
+                let at = letter(&ws, cx, first, offset);
+                press_times(cx, at, count);
+                assert_eq!(selection(&ws, cx).0, whole, "{count} presses at {offset}");
+                let to = at + point(px(moved), px(0.));
+                if moved > 0. {
+                    move_held(cx, to);
+                }
+                let_go(cx, to);
+                assert_eq!(
+                    selection(&ws, cx).0,
+                    whole,
+                    "{count} clicks at {offset}, {moved} px"
+                );
+            }
+        }
+    }
+
+    // By words: right, left over the start, back again, then into other paragraphs.
+    let at = letter(&ws, cx, first, 5);
+    press_times(cx, at, 2);
+    for ((block, offset), anchor, head) in [
+        ((first, 15), Pos::new(first, 4), Pos::new(first, 18)),
+        ((first, 1), Pos::new(first, 7), Pos::new(first, 0)),
+        ((first, 10), Pos::new(first, 4), Pos::new(first, 13)),
+        ((second, 6), Pos::new(first, 4), Pos::new(second, 9)),
+        ((TITLE, 8), Pos::new(first, 7), Pos::new(TITLE, 6)),
+    ] {
+        let to = letter(&ws, cx, block, offset);
+        move_held(cx, to);
+        let (_, a, h) = selection(&ws, cx);
+        assert_eq!((a, h), (anchor, head), "words, to {offset}");
+    }
     assert!(
         !text_drag_active(&ws, cx),
         "the double-click drag does not lift the word"
     );
-    cx.simulate_mouse_up(far, gpui::MouseButton::Left, gpui::Modifiers::none());
-    draw(cx, &ws, (1200., 800.));
-    assert_eq!(
-        body_text(&ws, cx, block),
-        "one two three four five",
-        "nothing moved"
-    );
-    let selected = ws.read_with(cx, |w, cx| {
-        w.editor
-            .as_ref()
-            .expect("the note")
-            .read(cx)
-            .core
-            .selected_text()
+    let to = letter(&ws, cx, TITLE, 8);
+    let_go(cx, to);
+    let (_, a, h) = selection(&ws, cx);
+    assert_eq!((a, h), (Pos::new(first, 7), Pos::new(TITLE, 6)));
+    assert_eq!(body_text(&ws, cx, first), para, "nothing moved");
+
+    // By paragraphs, both ways.
+    let at = letter(&ws, cx, first, 5);
+    press_times(cx, at, 3);
+    for ((block, offset), anchor, head) in [
+        ((second, 6), Pos::new(first, 0), Pos::new(second, 15)),
+        ((TITLE, 8), Pos::new(first, para.len()), Pos::new(TITLE, 0)),
+        ((second, 6), Pos::new(first, 0), Pos::new(second, 15)),
+    ] {
+        let to = letter(&ws, cx, block, offset);
+        move_held(cx, to);
+        let (_, a, h) = selection(&ws, cx);
+        assert_eq!((a, h), (anchor, head), "paragraphs, to {offset}");
+    }
+    let to = letter(&ws, cx, second, 6);
+    let_go(cx, to);
+    assert_eq!(selection(&ws, cx).2, Pos::new(second, 15));
+
+    // A table cell and the title hold their word, and a drag there goes by words too.
+    for (block, press, into, word, both) in [
+        (cell, 2, 8, "gamma", "gamma delta"),
+        (TITLE, 8, 13, "words", "words here"),
+    ] {
+        // A table takes its caption's row once the caret is in it: go in first, then aim.
+        let at = letter(&ws, cx, block, press);
+        press_times(cx, at, 1);
+        let_go(cx, at);
+        let at = letter(&ws, cx, block, press);
+        press_times(cx, at, 2);
+        let_go(cx, at);
+        assert_eq!(selection(&ws, cx).0, word);
+        let at = letter(&ws, cx, block, press);
+        press_times(cx, at, 2);
+        let to = letter(&ws, cx, block, into);
+        move_held(cx, to);
+        let_go(cx, to);
+        assert_eq!(selection(&ws, cx).0, both);
+    }
+
+    // Past the end of a wrapped row, the row's last word.
+    let row = caret_point(&ws, cx, wrapped, 0);
+    let right = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let cache = e.cache.borrow();
+        cache.get(&wrapped).expect("laid out").bounds.right()
     });
-    assert!(
-        selected.len() > "two".len() && selected.starts_with("two"),
-        "the drag extended the word selection: {selected:?}"
-    );
+    let at = point(right - px(2.), row.y + px(6.));
+    press_times(cx, at, 2);
+    let (word, _, end) = selection(&ws, cx);
+    assert!(!word.trim().is_empty(), "setup: a word at the row's end");
+    assert_eq!(caret_point(&ws, cx, wrapped, end.offset).y, row.y);
+    let_go(cx, at);
+    assert_eq!(selection(&ws, cx).0, word);
+}
+
+#[gpui::test]
+fn a_comment_from_a_double_click_holds_the_whole_word(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
+    draw(cx, &ws, (1200., 800.));
+    let (block, _) = text_block(&ws, cx);
+    let at = letter(&ws, cx, block, 5);
+    press_times(cx, at, 2);
+    let_go(cx, at);
+    cx.simulate_keystrokes("cmd-shift-k");
+    asked(cx);
+    cx.simulate_input("mine");
+    cx.simulate_keystrokes("enter");
+    asked(cx);
+    let quotes: Vec<String> = quotes_of(&ws, cx).into_iter().map(|(_, q)| q).collect();
+    assert_eq!(quotes, ["two"]);
 }
 
 #[gpui::test]

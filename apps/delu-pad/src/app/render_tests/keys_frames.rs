@@ -1,26 +1,11 @@
 //! The table again with nothing forced: a frame is drawn only for what the app marks as changed,
 //! as on every platform. And with the next letters sent at once after the action, before any frame.
 
-use gpui::{
-    Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput, VisualTestContext,
-};
+use gpui::{Keystroke, MouseButton, MouseDownEvent, MouseUpEvent, PlatformInput};
 
 use super::*;
 
-/// Frames only as the app asks for them: a window it marked as changed is drawn (the test app does
-/// that as each update ends) and its next-frame callbacks run. Nothing is notified or drawn for it.
-pub(super) fn asked(cx: &mut VisualTestContext) {
-    for _ in 0..64 {
-        cx.run_until_parked();
-        let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
-        cx.run_until_parked();
-        if ran == 0 {
-            break;
-        }
-        cx.executor()
-            .advance_clock(std::time::Duration::from_millis(16));
-    }
-}
+pub(super) use crate::app::render_tests::asked;
 
 fn type_keys(window: &mut gpui::Window, cx: &mut gpui::App, keys: &[&'static str]) {
     for key in keys {

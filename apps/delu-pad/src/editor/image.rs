@@ -2176,7 +2176,7 @@ impl Editor {
             || self.slash.is_some()
             || self.img.resize.is_some()
             || self.img.lightbox.is_some()
-            || self.dragging
+            || self.selecting.is_some()
             || self.block_drag.is_some()
             || self.crop_dragging()
         {

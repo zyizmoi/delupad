@@ -1194,7 +1194,7 @@ impl Editor {
         if self.read_only
             || self.menu.is_some()
             || self.slash.is_some()
-            || self.dragging
+            || self.selecting.is_some()
             || self.block_drag.is_some()
         {
             return None;

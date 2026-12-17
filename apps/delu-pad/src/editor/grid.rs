@@ -318,7 +318,7 @@ impl R<'_> {
         let this_drag = drag.is_some_and(|d| d.gap == i);
         let hover = ed.gap_hover.filter(|h| h.0 == gid && h.1 == i);
         let circle_hover = hover.is_some_and(|h| h.2) && drag.is_none();
-        let shown = (hover.is_some() || this_drag) && !ed.dragging && !ed.read_only;
+        let shown = (hover.is_some() || this_drag) && ed.selecting.is_none() && !ed.read_only;
         let key = gid.0.wrapping_mul(16).wrapping_add(i as u64);
         let hs_group = SharedString::from(format!("gap-hs-{key}"));
         let set_hover = move |circle: bool| {

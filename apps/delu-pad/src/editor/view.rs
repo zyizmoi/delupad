@@ -492,6 +492,17 @@ pub(super) struct Marquee {
     pub at: Point<Pixels>,
 }
 
+/// What a pointer selection drag extends by, as its press began it (Zed's `SelectMode`): no
+/// move selects less than the press did.
+#[derive(Clone, Copy)]
+pub(super) enum SelectMode {
+    Character,
+    /// The word a double-click selected.
+    Word(Selection),
+    /// The paragraph a triple-click selected.
+    Paragraph(Selection),
+}
+
 /// See [`Editor::follow_key`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct FollowKey {
@@ -555,7 +566,9 @@ pub struct Editor {
     /// Title travels: the travelling prefix the header hides while its copy
     /// travels (set by the workspace at the open, cleared when it lands).
     pub title_travel: Option<super::text::TitleTravelPaint>,
-    pub dragging: bool,
+    /// The pointer selection drag that is on, and its unit: set by the press, its unit read by
+    /// `drag_to`, cleared by `end_drag`.
+    pub(super) selecting: Option<SelectMode>,
     /// A run lifted by a pointer press inside the selection (`text_drag`).
     pub(super) text_drag: Option<super::text_drag::TextDrag>,
     /// A drop's old/new paragraph, handed to the reader once the mirror sees the edit.
@@ -1491,7 +1504,7 @@ impl Editor {
             probes: RefCell::new(vec![]),
             marked: None,
             title_travel: None,
-            dragging: false,
+            selecting: None,
             text_drag: None,
             pending_move: None,
             text_landings: Vec::new(),
@@ -2684,7 +2697,7 @@ impl Editor {
             anchor: p,
             head: Pos::new(p.block, p.offset + core::EQUATION.len()),
         };
-        self.dragging = false;
+        self.selecting = None;
         self.menu = Some(Menu::Equation {
             block: p.block,
             offset: p.offset,
@@ -5047,7 +5060,7 @@ impl Editor {
             && self.core.add_caret(pos)
         {
             self.goal_x = None;
-            self.dragging = false;
+            self.selecting = None;
             self.restart_blink(window, cx);
             return cx.notify();
         }
@@ -5060,7 +5073,7 @@ impl Editor {
         {
             self.core.select_cells(s);
             self.goal_x = None;
-            self.dragging = false;
+            self.selecting = None;
             self.restart_blink(window, cx);
             return cx.notify();
         }
@@ -5091,26 +5104,17 @@ impl Editor {
         }
         self.core.clear_block_sel();
         self.goal_x = None;
-        let text = self
-            .core
-            .text_of(pos.block)
-            .map(|t| t.text.clone())
-            .unwrap_or_default();
         if ev.modifiers.shift {
             self.set_caret(pos, true);
             self.cell_drag_to(ev.position, cx);
-        } else if ev.click_count == 2 && !text.is_empty() {
-            let offset = pos.offset.min(text.len());
-            let r = if at_row_end {
-                word_ending_row_at(&text, offset)
-            } else {
-                core::word_at(&text, offset)
-            };
-            self.set_caret(Pos::new(pos.block, r.start), false);
-            self.core.sel.head = Pos::new(pos.block, r.end);
+        } else if ev.click_count == 2 {
+            let word = self.word_around(pos, at_row_end);
+            self.set_caret(word.anchor, false);
+            self.core.sel.head = word.head;
         } else if ev.click_count >= 3 {
-            self.set_caret(Pos::new(pos.block, 0), false);
-            self.core.sel.head = Pos::new(pos.block, text.len());
+            let paragraph = self.paragraph_around(pos.block);
+            self.set_caret(paragraph.anchor, false);
+            self.core.sel.head = paragraph.head;
         } else {
             self.set_caret(pos, false);
             self.caret_row_end = at_row_end.then_some((pos.block, pos.offset));
@@ -5119,16 +5123,15 @@ impl Editor {
         if self.core.equation_on_leave() {
             self.changed_preserving_viewport(window, cx);
         }
-        // One click drags a new selection; two clicks (a word selected above)
-        // drag on extending it, never lifting it: the hold rule needs a
-        // fresh press inside an existing selection, not a double-click.
-        self.dragging = ev.click_count <= 2;
+        // The drag goes on by what this press selected (read after the line above moved it),
+        // never lifting it: the hold rule needs a fresh press inside an existing selection.
+        self.selecting = Some(match ev.click_count {
+            2 if !ev.modifiers.shift => SelectMode::Word(self.core.sel),
+            3.. if !ev.modifiers.shift => SelectMode::Paragraph(self.core.sel),
+            _ => SelectMode::Character,
+        });
         // Beside the text column a drag selects blocks instead (the caret above is a click's).
-        if ev.click_count == 1
-            && self.dragging
-            && !ev.modifiers.shift
-            && self.beside_column(ev.position)
-        {
+        if ev.click_count == 1 && !ev.modifiers.shift && self.beside_column(ev.position) {
             self.marquee = self.top_block_near(ev.position.y).map(|anchor| Marquee {
                 from: ev.position,
                 scroll: self.page.scroll_px_offset_for_scrollbar().y,
@@ -5175,7 +5178,7 @@ impl Editor {
             });
             return cx.notify();
         }
-        self.dragging = false;
+        self.selecting = None;
         self.gap_press = None;
         self.tables.danger = false;
         let Some((pos, at_row_end)) = self.pos_at(ev.position) else {
@@ -5309,7 +5312,46 @@ impl Editor {
         }
     }
 
+    /// The word under a pointer at `pos`, from its start to its end.
+    fn word_around(&self, pos: Pos, at_row_end: bool) -> Selection {
+        let text = self.core.text_of(pos.block).map_or("", |t| t.text.as_str());
+        let offset = pos.offset.min(text.len());
+        let r = if at_row_end {
+            word_ending_row_at(text, offset)
+        } else {
+            core::word_at(text, offset)
+        };
+        Selection {
+            anchor: Pos::new(pos.block, r.start),
+            head: Pos::new(pos.block, r.end),
+        }
+    }
+
+    fn paragraph_around(&self, block: BlockId) -> Selection {
+        Selection {
+            anchor: Pos::new(block, 0),
+            head: Pos::new(block, self.core.len_of(block)),
+        }
+    }
+
+    /// From what the press selected (`first`) to the unit under the pointer (`at`): both
+    /// whole, the head on the pointer's side.
+    fn cover(&self, first: Selection, at: Selection) -> Selection {
+        if self.core.order(first.anchor, at.anchor).0 != first.anchor {
+            Selection {
+                anchor: first.head,
+                head: at.anchor,
+            }
+        } else {
+            Selection {
+                anchor: first.anchor,
+                head: self.core.order(first.head, at.head).1,
+            }
+        }
+    }
+
     pub fn drag_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(mode) = self.selecting else { return };
         self.drag_at = Some(p);
         // The mouse drag is live: a stale touch-layer drag (e.g. stranded by a layer
         // opening) must not win the autoscroll step choice over it.
@@ -5320,12 +5362,21 @@ impl Editor {
         if self.cell_drag_to(p, cx) {
             return;
         }
-        if let Some((pos, at_row_end)) = self.pos_at(p)
-            && pos != self.core.sel.head
-        {
-            self.core.sel.head = pos;
+        let Some((pos, at_row_end)) = self.pos_at(p) else {
+            return;
+        };
+        let sel = match mode {
+            SelectMode::Character => Selection {
+                head: pos,
+                ..self.core.sel
+            },
+            SelectMode::Word(first) => self.cover(first, self.word_around(pos, at_row_end)),
+            SelectMode::Paragraph(first) => self.cover(first, self.paragraph_around(pos.block)),
+        };
+        if sel != self.core.sel {
+            self.core.sel = sel;
             // Dragging to the end of a line selects up to its last character.
-            self.caret_row_end = at_row_end.then_some((pos.block, pos.offset));
+            self.caret_row_end = (at_row_end && sel.head == pos).then_some((pos.block, pos.offset));
             cx.notify();
         }
     }
@@ -5420,7 +5471,7 @@ impl Editor {
     /// text selection (androidx Compose `SelectionManager.bringDraggedPositionIntoView`:
     /// while a handle is dragged the dragged position is brought into view, so holding it at
     /// the edge keeps scrolling with a still finger). One step serves every selection drag:
-    /// the mouse drag (`dragging`), the touch layer's handle drag and long-press word extend
+    /// the mouse drag (`selecting`), the touch layer's handle drag and long-press word extend
     /// (`sel_drag`, armed in `touch_drag_edge`/`touch_extend_to`, which is why touch handle
     /// drags scrolled nothing before: they never armed this). The text-move drag has its own
     /// step below (`text_drag_autoscroll`, fixed 20 px zone at 600 px/s, unchanged). Runs
@@ -5435,7 +5486,7 @@ impl Editor {
         }
         let step = match self.sel_drag {
             Some(d) => Step::Touch(d.kind, d.at),
-            None => match self.drag_at.filter(|_| self.dragging) {
+            None => match self.drag_at.filter(|_| self.selecting.is_some()) {
                 Some(at) => Step::Mouse(at),
                 None => return,
             },
@@ -5511,13 +5562,13 @@ impl Editor {
         {
             cx.emit(EditorEvent::MarginSelect(Some(h)));
         }
-        if self.dragging {
+        if self.selecting.is_some() {
             if let Some(p) = p {
                 self.drag_to(p, cx);
                 self.link_release(cx);
             }
             self.link_ui.click = None;
-            self.dragging = false;
+            self.selecting = None;
             self.marquee = None;
             self.drag_at = None;
             self.sel_drag = None;
@@ -5577,7 +5628,7 @@ impl Editor {
                 cx,
             );
         }
-        if self.dragging {
+        if self.selecting.is_some() {
             match ev.pressed_button {
                 Some(MouseButton::Left) => self.drag_to(ev.position, cx),
                 _ => self.end_drag(None, cx),

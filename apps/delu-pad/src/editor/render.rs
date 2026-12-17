@@ -2926,7 +2926,7 @@ impl Editor {
         crate::settings::typewriter()
             && !self.read_only
             && self.marked.is_none()
-            && !self.dragging
+            && self.selecting.is_none()
             && self.core.block_sel.is_none()
             && self.core.sel.is_collapsed()
     }
@@ -3525,7 +3525,7 @@ impl Editor {
 
         let entity = cx.entity();
         let focus = self.focus.clone();
-        let dragging = self.dragging;
+        let dragging = self.selecting.is_some();
         let col_dragging = self.col_drag.is_some();
         let col_overlay = self.col_drag_overlay();
         let table_dragging = self.tables.drag.is_some();

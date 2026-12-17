@@ -830,7 +830,7 @@ impl R<'_> {
                 || sel.is_some()
                 || busy
                 || insert.is_some()
-                || (ed.hover == Some(id) && !ed.dragging));
+                || (ed.hover == Some(id) && ed.selecting.is_none()));
         let key =
             |kind: u64, i: usize| id.0.wrapping_mul(8192).wrapping_add(kind * 2048 + i as u64);
         let x_of = |c: usize| widths[..c].iter().sum::<f32>();
@@ -1177,7 +1177,7 @@ impl R<'_> {
                             .w(px(2.))
                             .h_full()
                             .when(resizing == Some(c), |d| d.bg(Theme::primary_500()))
-                            .when(resizing.is_none() && !ed.dragging, |d| {
+                            .when(resizing.is_none() && ed.selecting.is_none(), |d| {
                                 d.group_hover(group, |s| s.bg(Theme::primary_500()))
                             }),
                     )

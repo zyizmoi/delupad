@@ -1098,16 +1098,15 @@ impl Core {
 
     /// (start, end) of the selection in document order.
     pub fn ordered(&self) -> (Pos, Pos) {
-        let s = self.sel;
-        if s.anchor.block == s.head.block {
-            if s.anchor.offset <= s.head.offset {
-                (s.anchor, s.head)
-            } else {
-                (s.head, s.anchor)
-            }
-        } else {
-            self.ordered_in(&self.units())
+        self.order(self.sel.anchor, self.sel.head)
+    }
+
+    /// `a` and `b`, the earlier in document order first.
+    pub fn order(&self, a: Pos, b: Pos) -> (Pos, Pos) {
+        if a.block == b.block {
+            return if a.offset <= b.offset { (a, b) } else { (b, a) };
         }
+        self.ordered_points(a, b, &self.units())
     }
 
     /// `ordered` with the units already at hand.

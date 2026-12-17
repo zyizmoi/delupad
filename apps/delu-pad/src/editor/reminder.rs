@@ -481,7 +481,7 @@ impl Editor {
         self.sync_reminder_time(&r, cx);
         self.core.clear_block_sel();
         self.slash = None;
-        self.dragging = false;
+        self.selecting = None;
         self.menu = Some(Menu::Reminder {
             block: p.block,
             offset: p.offset,
