@@ -801,6 +801,7 @@ impl Editor {
         };
         let btn = |id: &'static str, ic: &'static str, on: bool| {
             Button::ghost(id)
+                .debug_name(id)
                 .sized(ButtonSize::Xs)
                 .ml(px(8.))
                 .selected(on)
@@ -822,6 +823,8 @@ impl Editor {
             let u = url.clone();
             let editor = cx.entity().downgrade();
             Popover::new("link-card-more")
+                .debug_selector("link-card-more")
+                .hovered()
                 .menu()
                 .keyboard(move |_, cx| {
                     let _ = editor.update(cx, |e, cx| {

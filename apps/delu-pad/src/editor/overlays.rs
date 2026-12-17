@@ -1801,6 +1801,7 @@ impl Editor {
             b.top() - px(9. + CALLOUT_BAR_H),
         );
         let palette = Button::ghost("callout-palette")
+            .debug_name("callout-palette")
             .sized(ButtonSize::Sm)
             .editor_icon("palette")
             .has_popup()
@@ -1829,7 +1830,7 @@ impl Editor {
                 .top(px(CALLOUT_BAR_H + 4.))
                 .left(px((CALLOUT_BAR_W - CALLOUT_PANEL_W) / 2.))
                 .child(
-                    self.owned(self.callout_panel(block, cx), cx)
+                    self.owned(self.callout_panel(block, cx).hovered(), cx)
                         .relative()
                         .child(self.zone_probe()),
                 )
