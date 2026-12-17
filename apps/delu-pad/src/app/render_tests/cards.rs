@@ -275,6 +275,28 @@ fn the_phone_tensions_view_cuts_nothing(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The top bar of a wide screen already says how many tensions there are, so the page says it
+/// again only on a phone, which has no such count.
+#[gpui::test]
+fn the_tensions_count_is_not_said_twice(cx: &mut TestAppContext) {
+    let (ws, cx) = found(cx);
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Tensions, cx)
+    });
+    for (size, said) in [((1440., 900.), false), ((390., 844.), true)] {
+        for _ in 0..3 {
+            draw(cx, &ws, size);
+            cx.run_until_parked();
+        }
+        assert!(cx.debug_bounds("gx-tension-card-0").is_some(), "{size:?}");
+        assert_eq!(
+            cx.debug_bounds("gx-tension-count").is_some(),
+            said,
+            "{size:?}"
+        );
+    }
+}
+
 /// Not related writes nothing into either note; the card leaves and Undo brings it back.
 #[gpui::test]
 fn not_related_writes_no_note_and_undo_brings_the_card_back(cx: &mut TestAppContext) {
