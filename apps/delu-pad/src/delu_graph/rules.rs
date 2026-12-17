@@ -14,7 +14,7 @@ pub(crate) struct LinkRules {
     topic: bool,
     /// Find similar notes and its Same question switch.
     question: bool,
-    /// Folders left out of similar notes.
+    /// Folders Delu skips.
     left_out: Vec<String>,
 }
 
@@ -54,7 +54,7 @@ impl LinkRules {
         self.topic || self.question
     }
 
-    /// Whether `path` is in a folder left out of similar notes.
+    /// Whether `path` is in a folder Delu skips.
     pub(crate) fn leaves_out(&self, path: &str) -> bool {
         in_folders(&self.left_out, path)
     }

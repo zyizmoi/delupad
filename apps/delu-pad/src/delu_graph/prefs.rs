@@ -25,7 +25,8 @@ pub struct GraphPrefs {
     pub similar: bool,
     /// Same-question detection (needs the local embedding model).
     pub same_question: bool,
-    /// Notes in these folders are left out of similar and same question; they stay on the graph with links only.
+    /// Folders Delu skips: no automatic read, no similar topic or same question, no pair check and
+    /// no quote from their notes in another note's check. They stay on the graph with links only.
     pub ignore_folders: Vec<String>,
     /// Similar notes shown per note. No control any more: see [`PER_NOTE`].
     /// A saved number stands.
@@ -123,7 +124,7 @@ impl GraphPrefs {
         cfg
     }
 
-    /// True if `path` is in a folder left out of similar and same question.
+    /// True if `path` is in a folder Delu skips.
     #[must_use]
     pub fn ignores(&self, path: &str) -> bool {
         in_folders(&self.ignore_folders, path)

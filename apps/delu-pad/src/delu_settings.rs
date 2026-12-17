@@ -4937,7 +4937,7 @@ impl Workspace {
         };
         let when = self.when_it_reads(&prefs, held, when_held, cx);
         let daily = self.daily_group(&prefs, in_use_p, compact, window, cx);
-        let folders = self.skipped_folders(window, cx);
+        let folders = self.skipped_folders(compact, window, cx);
         let advanced_row = self.advanced_row(compact, window, cx);
         let single = advanced.then(|| self.single_features(shape.ai, cx));
         let looks = advanced.then(|| self.what_it_looks_for(&prefs, held, keyed_in_use, cx));
