@@ -928,7 +928,6 @@ impl Workspace {
             d => format!("Theirs \u{b7} {d}"),
         };
         let reason = h.edge.reason.clone();
-        let at = h.edge.at;
         let edge_open = edge.clone();
         let (me_open, other_open) = (me.clone(), other_rel.clone());
         let other_show = other_rel.clone();
@@ -998,14 +997,6 @@ impl Workspace {
                             .min_w_0()
                             .debug_selector(|| "gx-compare-reason".into())
                             .child(r),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(mono())
-                            .text_size(px(12.))
-                            .text_color(c(Token::Ink3))
-                            .child(format!("Delu \u{b7} noticed {}", ago(at))),
                     )
             }))
             .child(
