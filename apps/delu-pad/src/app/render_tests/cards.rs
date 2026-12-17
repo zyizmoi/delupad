@@ -469,7 +469,9 @@ fn the_persons_own_disagrees_is_a_tension_everywhere(cx: &mut TestAppContext) {
     assert_eq!(tension_counts(&ws, cx), [1; 5]);
     assert!(cx.debug_bounds("gx-tension-card-0").is_some());
     for name in ["gx-tension-note-0a", "gx-tension-note-0b"] {
-        assert!(cx.debug_bounds(name).is_some(), "{name}");
+        let well = cx.debug_bounds(name).expect(name);
+        // one row, the name and "open": not a box that is mostly empty
+        assert!(f32::from(well.size.height) <= 48., "{name} {well:?}");
     }
     assert!(cx.debug_bounds("gx-tension-quote-0a").is_none(), "no quote");
     let both = ws.read_with(cx, |w, _| {

@@ -29,76 +29,90 @@ fn well_quote(
     cx: &mut Context<Workspace>,
 ) -> Div {
     let rel = rel.to_owned();
-    let named = text.is_empty();
-    let selector = if named {
-        format!("gx-tension-note-{side}")
-    } else {
-        format!("gx-tension-quote-{side}")
+    let open = div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .font_family(mono())
+        .text_size(px(12.))
+        .text_color(c(Token::Ink2))
+        .underline()
+        .cursor_pointer()
+        .child("open")
+        .on_click(cx.listener(move |w, _, window, cx| w.gx_open_note(&rel, window, cx)));
+    let meta = |text: String| {
+        div()
+            .font_family(mono())
+            .text_size(px(12.))
+            .text_color(c(Token::Ink3))
+            .child(text)
     };
-    div()
-        .debug_selector(move || selector)
-        .flex_1()
-        .min_w_0()
-        .flex()
+    let well = || {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .rounded(px(10.))
+            .bg(c(Token::Well))
+            .px(px(18.))
+    };
+    // With no quote the box holds only the note's name, so it is one row, not a mostly
+    // empty box.
+    if text.is_empty() {
+        return well()
+            .debug_selector(move || format!("gx-tension-note-{side}"))
+            .items_baseline()
+            .gap(px(8.))
+            .py(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(15.))
+                    .line_height(px(21.))
+                    .font_weight(FontWeight(650.))
+                    .text_color(c(Token::Ink))
+                    .child(title.to_owned()),
+            )
+            .when(!date.is_empty(), |d| {
+                d.child(meta(date.to_owned()).flex_none())
+            })
+            .child(open);
+    }
+    let from = if date.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} \u{b7} {date}")
+    };
+    well()
+        .debug_selector(move || format!("gx-tension-quote-{side}"))
         .flex_col()
         .justify_between()
-        .rounded(px(10.))
-        .bg(c(Token::Well))
-        .p(px(14.))
-        .px(px(18.))
+        .py(px(14.))
         .min_h(px(80.))
-        .child(if named {
-            div()
-                .text_size(px(15.))
-                .line_height(px(21.))
-                .font_weight(FontWeight(650.))
-                .text_color(c(Token::Ink))
-                .child(title.to_owned())
-        } else {
+        .child(
             div()
                 .font_family(serif())
                 .text_size(px(18.5))
                 .line_height(px(25.))
                 .font_weight(FontWeight(if crate::theme::dark() { 370. } else { 400. }))
                 .text_color(c(Token::Ink))
-                .child(text.to_owned())
-        })
+                .child(text.to_owned()),
+        )
         .child(
             div()
                 .mt(px(8.))
                 .flex()
                 .items_baseline()
                 .gap(px(8.))
-                .font_family(mono())
-                .text_size(px(12.))
-                .text_color(c(Token::Ink3))
                 .child(
-                    div()
+                    meta(from)
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(if named {
-                            date.to_owned()
-                        } else if date.is_empty() {
-                            title.to_owned()
-                        } else {
-                            format!("{title} \u{b7} {date}")
-                        }),
+                        .text_ellipsis(),
                 )
-                .child(
-                    div()
-                        .id(SharedString::from(id))
-                        .flex_none()
-                        .text_color(c(Token::Ink2))
-                        .underline()
-                        .cursor_pointer()
-                        .child("open")
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| w.gx_open_note(&rel, window, cx)),
-                        ),
-                ),
+                .child(open),
         )
 }
 
@@ -379,10 +393,11 @@ impl Workspace {
             .pb(px(30.))
             .gap(px(6.));
         // The count under the intro: the chip and the top bar read the same passage-backed list.
+        // A wide screen's top bar already says it, unless the page is cut to one note.
         // Beside it, the one press that compares the whole library (ai-connections §10.2),
         // there while Delu compares at all.
-        let count = (total > 0).then(|| {
-            let all = self.gx_tensions_of(None, cx).len();
+        let all = self.gx_tensions_of(None, cx).len();
+        let count = (total > 0 && (phone || total != all)).then(|| {
             div()
                 .font_family(mono())
                 .text_size(px(11.5))
