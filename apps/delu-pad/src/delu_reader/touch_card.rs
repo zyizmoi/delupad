@@ -1141,6 +1141,7 @@ impl MarginView {
                             .id("touch-sheet")
                             .debug_selector(|| "touch-sheet".into())
                             .occlude()
+                            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_sheet))
                             .child(inner),
                     )
                     .travel(crate::design::motion::Travel::OwnHeight)
@@ -1152,6 +1153,11 @@ impl MarginView {
         .with_priority(5)
         .into_any_element();
         Open { el, inflow: None }
+    }
+
+    /// A press on the sheet or the card in the flow is a press on the card.
+    fn press_sheet(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.ws.update(cx, |w, cx| w.reader_press_sheet(window, cx));
     }
 
     /// The open note on this layout: the sheet over the window (Compact) or the card in the flow.
@@ -1462,6 +1468,7 @@ impl MarginView {
                                 .id("touch-sheet")
                                 .debug_selector(|| "touch-sheet".into())
                                 .occlude()
+                                .on_mouse_down(MouseButton::Left, cx.listener(Self::press_sheet))
                                 .child(inner),
                         )
                         .travel(crate::design::motion::Travel::OwnHeight)
@@ -1528,6 +1535,7 @@ impl MarginView {
             .child(
                 div()
                     .id("inflow-card")
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::press_sheet))
                     .absolute()
                     .left(px(ml))
                     .top(px(bottom + 12.))
