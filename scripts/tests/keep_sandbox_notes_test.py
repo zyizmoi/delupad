@@ -4,15 +4,18 @@ Runs the real script and the real start script against throwaway home folders: n
 """
 
 import fcntl
+import importlib.util
 import json
 import os
 import random
+import resource
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 FLATPAK = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "platforms", "linux", "flatpak")
 SCRIPT = os.path.join(FLATPAK, "keep-sandbox-notes.py")
@@ -161,6 +164,96 @@ class NeverComesBack(Case):
         put(os.path.join(box.kept, "notes", "later.md"), "later\n")
         box.run()
         self.assertEqual(tree(box.out), ["notes/later.md"])
+
+
+def small_files_only():
+    """Makes every write past 2000 bytes fail part-way, as a full disk does."""
+    resource.setrlimit(resource.RLIMIT_FSIZE, (2000, 2000))
+
+
+class Documents(Case):
+    """Nothing in Documents is written over, and a failure leaves nothing half-made there."""
+
+    def lost(self, box, notes):
+        """Notes an earlier bundle kept only in its cache, already copied aside."""
+        box.cache("0.json", notes, folder=box.aside)
+
+    def test_a_note_on_disk_at_its_path_is_not_written_again(self):
+        box = self.sandbox()
+        put(os.path.join(box.real, "notes", "a.md"), "# A\n\nsome **bold** words, a [link](b.md)\n")
+        self.lost(box, {"Delupad/notes/a.md": ("A", "some bold words, a link")})
+        box.run()
+        self.assertFalse(os.path.exists(box.recovered))
+
+    def test_the_apps_own_xml_notes_on_disk_are_not_written_again(self):
+        box = self.sandbox()
+        # As Delupad saves it; the cache holds the blocks' plain text.
+        put(
+            os.path.join(box.real, "notes", "Ham & eggs.xml"),
+            "<title>Ham &amp; eggs</title>\n<p>Salt &amp; pepper &lt;b&gt; un<b>believ</b>able "
+            '<a href="https://example.com/x">a link</a></p>\n<ul>\n  <li>one</li>\n</ul>\n',
+        )
+        body = "Salt & pepper <b> unbelievable a link\none"
+        self.lost(box, {"Delupad/notes/Ham & eggs.xml": ("Ham & eggs", body)})
+        box.run()
+        self.assertFalse(os.path.exists(box.recovered))
+
+    def test_another_note_under_the_same_name_is_still_recovered(self):
+        box = self.sandbox()
+        put(os.path.join(box.real, "notes", "Untitled.md"), "written on the desktop\n")
+        self.lost(box, {"Delupad/notes/Untitled.md": ("Untitled", "words only the sandbox had")})
+        box.run()
+        self.assertIn("words only the sandbox had", read(os.path.join(box.recovered, "Untitled.md")))
+
+    def test_a_failed_write_leaves_no_partial_file_and_no_numbers(self):
+        box = self.sandbox()
+        self.lost(box, {"Delupad/notes/big.md": ("Big", "word " * 1000)})
+        for _ in range(3):
+            code, errors = box.run(preexec_fn=small_files_only)
+            self.assertNotEqual(code, 0, errors)
+            self.assertEqual(os.listdir(box.recovered), [])
+        box.run()
+        self.assertEqual(os.listdir(box.recovered), ["Big.md"])
+        self.assertEqual(read(os.path.join(box.recovered, "Big.md")), "Big\n\n" + "word " * 1000 + "\n")
+
+    def test_a_failed_copy_leaves_nothing_behind_in_documents(self):
+        for failure in ("unreadable", "too big"):
+            with self.subTest(failure):
+                box = self.sandbox()
+                put(os.path.join(box.kept, "notes", "a.md"), "a\n")
+                put(os.path.join(box.kept, "notes", "b.md"), "b " * 2000)
+                options = {}
+                if failure == "unreadable":
+                    os.chmod(os.path.join(box.kept, "notes", "b.md"), 0)
+                else:
+                    options = {"preexec_fn": small_files_only}
+                for _ in range(2):
+                    box.run(**options)
+                    self.assertEqual(os.listdir(box.real), [])
+                os.chmod(os.path.join(box.kept, "notes", "b.md"), 0o644)
+                box.run()
+                self.assertEqual(tree(box.out), ["notes/a.md", "notes/b.md"])
+
+    def test_a_file_already_there_keeps_its_name_and_text(self):
+        box = self.sandbox()
+        put(os.path.join(box.recovered, "A.md"), "mine\n")
+        # A start stopped between linking and tidying leaves the temporary name on a finished note.
+        os.link(os.path.join(box.recovered, "A.md"), os.path.join(box.recovered, ".delu-pad-writing"))
+        self.lost(box, {"Delupad/notes/a.md": ("A", "other words")})
+        box.run()
+        self.assertEqual(tree(box.recovered), ["A 2.md", "A.md"])
+        self.assertEqual(read(os.path.join(box.recovered, "A.md")), "mine\n")
+
+    def test_it_writes_where_hard_links_are_not_supported(self):
+        spec = importlib.util.spec_from_file_location("keep_sandbox_notes", SCRIPT)
+        script = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(script)
+        box = self.sandbox()
+        os.makedirs(box.recovered)
+        with mock.patch.object(script.os, "link", side_effect=PermissionError):
+            for text in ("one\n", "two\n", "two\n"):
+                script.write_new(box.recovered, "T", text)
+        self.assertEqual(tree(box.recovered), ["T 2.md", "T.md"])
 
 
 class StartScript(Case):

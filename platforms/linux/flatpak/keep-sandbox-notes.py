@@ -1,20 +1,23 @@
 #!/usr/bin/env python3
 """Copies notes the Flatpak sandbox holds into the Documents folder, where their writer looks.
 
-It only copies: nothing is moved, changed, written over or deleted.
+It only copies: nothing is moved, changed, written over or deleted. What it makes appears
+whole or not at all; the only things it removes are its own temporary files.
 
 1. Bundles built before 17 Dec 2026 had no Documents permission, so a note in the default
    place lived in memory and was gone at quit. The app's parsed-note cache still holds each
    note's title and plain text, and its next save would write over that, so the first start
-   copies the cache aside and writes its notes out as text files.
+   copies the cache aside and writes out as text files the notes that are not on disk.
 2. On a desktop with no Documents folder the grants can reach, --persist=Documents keeps
    notes in ~/.var/app/app.delu.pad/Documents. Once a real Documents folder appears it is
    mounted in front of that one, so the kept notes are copied into it.
 """
 
 import fcntl
+import html
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -56,27 +59,74 @@ def lock(data):
 
 
 def copy_tree_whole(source, target):
-    """`target` appears complete or not at all."""
-    part = target + ".part"
-    shutil.rmtree(part, ignore_errors=True)  # only ever our own half-made copy
-    shutil.copytree(source, part, symlinks=True)
-    os.rename(part, target)
+    """`target` appears complete or not at all, and a failed copy leaves nothing behind."""
+    part = os.path.join(os.path.dirname(target), ".delu-pad-copying")
+    shutil.rmtree(part, ignore_errors=True)  # only ever our own, and we hold the lock
+    try:
+        shutil.copytree(source, part, symlinks=True)
+        os.rename(part, target)
+    finally:
+        shutil.rmtree(part, ignore_errors=True)
+
+
+def publish(temp, path):
+    """Gives the finished `temp` the name `path`, never over a file already there."""
+    try:
+        os.link(temp, path)
+    except FileExistsError:
+        raise
+    except OSError:  # no hard links here (a FAT card, some network folders)
+        if os.path.lexists(path):
+            raise FileExistsError(path) from None
+        os.rename(temp, path)
+
+
+def remove(path):
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
 
 
 def write_new(folder, name, text):
-    """Writes `text` to a free file name; the same text already there is left as it is."""
-    number = 1
-    while True:
-        path = os.path.join(folder, f"{name}.md" if number == 1 else f"{name} {number}.md")
-        try:
-            with open(path, "x", encoding="utf-8") as out:
-                out.write(text)
-            return
-        except FileExistsError:
-            with open(path, encoding="utf-8", errors="replace") as there:
-                if there.read() == text:
-                    return
-            number += 1
+    """Writes `text` to a free file name, whole or not at all; the same text there is left as it is."""
+    temp = os.path.join(folder, ".delu-pad-writing")
+    # Removed, never opened: after a stopped start it can share its text with a finished note.
+    remove(temp)
+    try:
+        with open(temp, "x", encoding="utf-8") as out:
+            out.write(text)
+        number = 1
+        while True:
+            path = os.path.join(folder, f"{name}.md" if number == 1 else f"{name} {number}.md")
+            try:
+                publish(temp, path)
+                return
+            except FileExistsError:
+                with open(path, encoding="utf-8", errors="replace") as there:
+                    if there.read() == text:
+                        return
+                number += 1
+    finally:
+        remove(temp)
+
+
+def holds(path, text):
+    """Whether the file at `path` has every word of `text`, in order: the note is on disk."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as file:
+            there = file.read()
+    except OSError:
+        return False
+    if path.endswith(".xml"):  # the app's own format: compare its text, not its markup
+        there = html.unescape(re.sub(r"<[^>]*>", "", there))
+    at = 0
+    for word in text.split():
+        at = there.find(word, at)
+        if at < 0:
+            return False
+        at += len(word)
+    return True
 
 
 def recover_cached_notes(home, cache, data, docs):
@@ -100,7 +150,7 @@ def recover_cached_notes(home, cache, data, docs):
                 print(f"delu-pad: unreadable cache kept at {aside}/{file}", file=sys.stderr)
                 continue
             for path, note in notes:
-                if not path.startswith(lost):
+                if not path.startswith(lost) or holds(path, note.get("body", "")):
                     continue
                 title = note.get("title") or os.path.splitext(os.path.basename(path))[0]
                 name = title.replace("/", "-").replace("\0", "").strip(". ")[:60] or "Untitled"
