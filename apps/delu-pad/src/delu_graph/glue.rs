@@ -62,11 +62,12 @@ impl Workspace {
             let unchosen_off = !g.prefs().ai_relations_decided && !g.prefs().ai_relations;
             (g.relations_traces_if_needed(), unchosen_off)
         });
-        // Review H2: a stored off with no choice marker is a person who
-        // switched comparisons off before the marker existed exactly
-        // when earlier results are on disk; those stay off, marker
-        // written. No traces: never chosen, on. Unreadable: checked
-        // stays false and the first automatic comparison holds.
+        // Review H2: a stored off with no choice marker, beside an earlier
+        // yes, is from before the marker existed (every yes now writes it).
+        // With results on disk that person switched comparisons off: off,
+        // marker written. Without a yes nothing was switched off, whatever a
+        // synced library holds. Unreadable: checked stays false and the
+        // first automatic comparison holds.
         if traces.is_some() {
             self.graph
                 .update(cx, |g, cx| g.mark_relations_traces_checked(cx));
@@ -75,7 +76,7 @@ impl Workspace {
         // now, so the results that follow are not read as a switch-off either.
         if let Some(traces) = traces
             && unchosen_off
-            && (traces || reader.consent_once)
+            && reader.consent_once
         {
             self.set_pref(|p| p.graph.set_ai_relations(!traces), cx);
         }
