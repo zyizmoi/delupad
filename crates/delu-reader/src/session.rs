@@ -2413,6 +2413,7 @@ impl<L: LlmClient> ReaderSession<L> {
         request.session_key = Some(delu_ai::SessionKey::derive(&[path.as_str(), "reply"]));
         Ok(PendingReply {
             path: path.clone(),
+            note: ws.note(path).and_then(|n| n.id.clone()),
             id: id.clone(),
             user_reply,
             request,
@@ -2431,10 +2432,20 @@ impl<L: LlmClient> ReaderSession<L> {
     ) -> Result<ReplyOutcome, ReaderError> {
         let PendingReply {
             path,
+            note,
             id,
             user_reply,
             request,
         } = pending;
+        // The note's name may have changed while the model answered (a title typed
+        // in the editor renames its file): the id is the note's, the path follows it.
+        let path = note
+            .and_then(|id| {
+                ws.notes()
+                    .find(|n| n.id.as_ref() == Some(&id))
+                    .map(|n| n.path.clone())
+            })
+            .unwrap_or(path);
         match result {
             Ok(r) => {
                 let text = accept_reply(&r.text);
@@ -2485,6 +2496,9 @@ fn byte_range_of(text: &str, inside: &str) -> Option<std::ops::Range<usize>> {
 #[derive(Debug, Clone)]
 pub struct PendingReply {
     path: VaultPath,
+    /// The note's id when the reply started: what finds it again if its file is
+    /// renamed while the answer is out.
+    note: Option<delu_annot::NoteId>,
     id: AnnotationId,
     user_reply: ReplyId,
     request: delu_ai::CompletionRequest,

@@ -2049,6 +2049,19 @@ impl Workspace {
     /// title, so a title edit (a paragraph merged into the title, and its undo) moves the file when
     /// it is saved, between two edits: the mirror's copy moves with it, keeping its anchors.
     /// False when `path` is another note's.
+    /// The open note's file name changed in the library (a title typed in the editor, a
+    /// rename): the mirror follows at once, from the one owner (the entry list), not at the
+    /// next typing pause. Only the open note is followed; any other page's rename is its own.
+    pub(crate) fn reader_name_landed(&mut self, id: &str) {
+        if self.current.as_deref() != Some(id) {
+            return;
+        }
+        let Some(path) = self.entries.iter().find(|e| e.id == id).map(reader_path) else {
+            return;
+        };
+        self.reader_follow_rename(&path);
+    }
+
     fn reader_follow_rename(&mut self, path: &str) -> bool {
         let Some(old) = self.reader.path.clone() else {
             return false;
