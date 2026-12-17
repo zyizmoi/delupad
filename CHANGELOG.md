@@ -6,6 +6,131 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 `just owner-release` (docs/development/versioning.md).
 
+## [0.2.0-beta.3] - 2026-12-17
+
+*Third closed-beta build for testers. Thank you for trying Delupad. Your build
+stamp (in Settings → About) should read `0.2.0-beta.3` followed by the build
+time. Please include it in every bug report.*
+
+### What's new
+
+#### Delu and comments
+
+- **Plainer questions.** Delu now asks one question per card, in shorter,
+  everyday words, and speaks to you as "you". It takes your side: it helps you
+  answer someone who disagrees.
+- **Short paragraphs count.** Delu reads each paragraph you finish, however
+  short it is.
+- **See what Delu is doing.** The top bar shows how many comments a note has,
+  with a short word such as will read, reading, nothing new or stopped.
+- **Replies are not lost.** A half-typed reply is kept when you open another
+  note, answer the permission question, restart, or use a second window. Stop
+  ends a reply you are waiting for, and a late answer is not added.
+- **Bring back a deleted comment.** If you delete one of your own comments,
+  Undo brings it back for 8 seconds.
+- **Comments stay with their note** when you rename or move it. For this,
+  Delupad adds one `delu-id` line at the top of the note, only when the note
+  gets its first comment or you answer, keep or dismiss one.
+- **Lost comments are reachable by keyboard.** You can re-attach or delete a
+  comment whose sentence has gone without using the mouse.
+- **A model that is gone is named.** If your service no longer offers the
+  model you chose, Delupad says so and tells you where to pick another.
+
+#### Delu AI, Graph and Connections
+
+- **Delu now suggests links between notes unless you turn it off.** After you
+  connect an AI service and agree to sending, Delu compares pairs of notes
+  about the same thing and suggests how they relate. Those passages go to your
+  service and count toward your daily limit. Nothing is added to a note until
+  you confirm. It needs the small search model, which is downloaded only when
+  you ask. To stop it, turn off "Suggest how notes relate" in Settings →
+  Connections and graph. If you had already turned it off, it stays off.
+- **A clearer Connections panel.** Filters for All, Tensions, Related and Links
+  have counts that match what you see. Passages appear once, in short cards.
+  Notes that cite the same source share one card. You can drag the panel wider
+  or narrower.
+- **A tidier Delu AI page.** It opens with the service and model Delu uses.
+  Looking at another service changes nothing until you choose Use. The daily
+  limit and privacy details are under More. The model menu lists every model
+  your key can use and marks the free ones.
+- **Keys show as dots** while you type or paste them. As before, a saved key is
+  never shown in full again.
+
+#### Writing and getting around
+
+- **A shorter start.** Getting started is five screens: where your notes live,
+  typing, linking notes, how it looks, and Delu last. Everything before the
+  last screen works without an AI service.
+- **New note is always close.** It is the first row of the sidebar, and it is on
+  list pages and the Graph when the sidebar is closed.
+- **Held keys behave.** Holding an arrow or Backspace repeats it. Holding a key
+  on a button acts once. A key held in a dialog, on a button or in a comment
+  does not spill into your note.
+- **Undo after a paste or cut** takes back just the paste or cut.
+- **Return at the end of a title** moves into the note without adding a blank
+  line. Above a picture, table or divider it still adds one.
+- **Quit works first time.** The first ⌘Q saves and quits.
+- **Dragging selected text** with a mouse: press, hold a moment, then drag. A
+  quick drag selects instead.
+- **Small fixes.** The Links button stays in narrow windows, and the Graph no
+  longer shows a button that did nothing.
+
+#### Phone and touch
+
+- **Copy all** on the selection bar copies the whole note.
+- Dragging a selection handle to the edge of the screen scrolls the page.
+- On Android, typed paragraphs no longer repeat when you press Enter, holding a
+  word selects that word, and small buttons are easier to tap.
+
+#### Your notes
+
+- Saving leaves the parts of a note you did not touch exactly as they were.
+- If another app changes a note just as Delupad saves it, the other change is
+  kept.
+
+#### Mac download
+
+- The disk image opens with a designed window that shows where to drag
+  Delupad.
+
+### How to install (Mac)
+
+Quit Delupad if it is open, then run this in Terminal:
+
+```sh
+curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh
+```
+
+It downloads the current beta for your Mac's chip, checks the download against
+the published SHA256SUMS file, refuses to run while Delupad is open, and puts
+Delupad in your Applications folder. It installs nothing if any check fails.
+
+Prefer a file you can keep? Download the `.dmg` from the same host, drag
+Delupad into Applications, and open it once. This build is signed for
+testers but not notarized by Apple, so on that first manual open macOS may
+refuse and ask you to allow it in System Settings → Privacy & Security →
+Open Anyway. That step is expected for this beta; the one-line install above
+does not need it. Full steps, including Linux and Android, are in the tester
+guide (`docs/beta/tester-guide.md`, also hosted next to the download).
+
+### What is not in this beta
+
+- **No sync yet.** On Mac and Linux the sync switches in Settings are greyed
+  out with a "Coming soon" note. Your notes stay in their folder on this
+  device.
+- **No voice notes.** The voice buttons and the Voice settings page are gone
+  for now. Your system's own dictation still types into a note.
+- **No in-app updater.** To update, quit Delupad and run the one-line install
+  again, or replace the app with the new download.
+- **Delu reads only once you connect an AI service; no sample readings.**
+  Connect a provider in Settings → Delu AI (your own key or sign-in). This beta
+  carries no API keys. Note text goes to that provider, and only when you set
+  it up.
+- **No telemetry and no update checks.** The app never phones home in the
+  background.
+- **No Windows, iOS or web build** in this package. Linux and Android builds
+  are sent to you directly.
+
 ## [0.2.0-beta.2] - 2026-12-15
 
 *Second closed-beta build for testers. Thank you for trying Delupad. Your build
