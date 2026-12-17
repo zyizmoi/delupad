@@ -1861,6 +1861,8 @@ impl Workspace {
                         // the field goes, its card stays open: the keys are the card's again
                         window.focus(&w.reader.focus, cx);
                         w.reader_refresh(cx);
+                        // focus mode draws no card once its reply field is gone
+                        w.reader_hand_back_keys(window, cx);
                     }
                     _ => {}
                 },
@@ -4378,9 +4380,35 @@ impl Workspace {
             || self.reader.reply_field.focus_handle(cx).is_focused(window)
     }
 
-    /// Gives the keys back to the text when the card or field that has them was not drawn. Called
-    /// by the window's focus-lost listener, inside the draw that left it out and so before the next
-    /// key. False when the keys were not the reader's to give back.
+    /// After an action that takes a card or a field away: the keys go to the text now, so a key
+    /// pressed before the next frame lands there.
+    pub(crate) fn reader_hand_back_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let r = &self.reader;
+        let gone = if r.note_field.focus_handle(cx).is_focused(window) {
+            r.editing.is_none()
+        } else if r.reply_field.focus_handle(cx).is_focused(window) {
+            r.replying.is_none()
+        } else {
+            // chips are drawn on a comment not dismissed, and on a Detached entry (which focus
+            // mode tucks away when nothing is pinned)
+            let chips = |id: &str| {
+                r.cards
+                    .iter()
+                    .any(|c| c.id == id && c.state != State::Dismissed)
+                    || (r.detached.iter().any(|d| d.id == id)
+                        && (!r.calm || r.cards.iter().any(|c| c.state == State::Pinned)))
+            };
+            r.focus.is_focused(window) && !r.selected.as_deref().is_some_and(chips)
+        };
+        if gone {
+            self.reader_focus_editor(window, cx);
+        }
+    }
+
+    /// Gives the keys back to the text when the card or field that has them was not drawn: the net
+    /// for a card that goes by itself (another window, a reload, another program). Called by the
+    /// window's focus-lost listener, inside the draw that left it out; that draw asks for no
+    /// other, so the caller does. False when the keys were not the reader's to give back.
     pub(crate) fn reader_settle_keys(
         &mut self,
         window: &mut Window,
@@ -4600,11 +4628,16 @@ impl Workspace {
 
     /// Shuts the phone's Detached-only comments sheet. An entry in it that had the keys is no
     /// longer drawn, so the text has them.
-    pub(crate) fn reader_close_detached_sheet(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reader_close_detached_sheet(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.reader.sheet_alone = false;
         if self.reader.selected.take().is_some() {
             self.reader_sync_marks(cx);
         }
+        self.reader_hand_back_keys(window, cx);
         self.reader_notify_margin(cx);
         cx.notify();
     }

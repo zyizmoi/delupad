@@ -565,9 +565,12 @@ impl MarginView {
                         own_btn("own-cancel", "Cancel", false)
                             .flex_1()
                             .min_w_0()
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                let _ = this.ws.update(cx, |w, cx| w.reader_note_cancel(cx));
+                                let _ = this.ws.update(cx, |w, cx| {
+                                    w.reader_note_cancel(cx);
+                                    w.reader_hand_back_keys(window, cx);
+                                });
                             })),
                     )
             } else {
@@ -591,10 +594,13 @@ impl MarginView {
                         own_btn("own-delete", "Delete", false)
                             .flex_1()
                             .min_w_0()
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 let id = oid.clone();
-                                let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx));
+                                let _ = this.ws.update(cx, |w, cx| {
+                                    w.reader_delete(&id, cx);
+                                    w.reader_hand_back_keys(window, cx);
+                                });
                             })),
                     )
             };
@@ -695,7 +701,8 @@ impl MarginView {
                 let id = id.clone();
                 let _ = this.ws.update(cx, |w, cx| {
                     w.dismiss_soft_keyboard(window, cx);
-                    w.reader_act(&id, action, cx)
+                    w.reader_act(&id, action, cx);
+                    w.reader_hand_back_keys(window, cx);
                 });
             })
         };
@@ -984,7 +991,7 @@ impl MarginView {
                 cx.stop_propagation();
                 let _ = this.ws.update(cx, |w, cx| {
                     if alone {
-                        w.reader_close_detached_sheet(cx)
+                        w.reader_close_detached_sheet(window, cx)
                     } else {
                         w.reader_select(None, window, cx)
                     }

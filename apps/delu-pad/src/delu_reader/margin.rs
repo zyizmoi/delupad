@@ -877,11 +877,14 @@ impl MarginView {
                 .find(|d| d.id == id)
                 .map(|d| d.all_ids())
                 .unwrap_or_default();
-            ws.update(cx, |w, cx| match key {
-                "r" => w.reader_reattach_all(&ids, window, cx),
-                "d" | "backspace" | "delete" => w.reader_delete_all(&ids, cx),
-                "escape" => w.reader_select(None, window, cx),
-                _ => (),
+            ws.update(cx, |w, cx| {
+                match key {
+                    "r" => w.reader_reattach_all(&ids, window, cx),
+                    "d" | "backspace" | "delete" => w.reader_delete_all(&ids, cx),
+                    "escape" => w.reader_select(None, window, cx),
+                    _ => (),
+                }
+                w.reader_hand_back_keys(window, cx);
             });
             cx.stop_propagation();
             return;
@@ -894,22 +897,28 @@ impl MarginView {
             .iter()
             .any(|c| c.id == id && c.is_own())
         {
-            ws.update(cx, |w, cx| match key {
-                "e" => w.reader_edit_note(&id, window, cx),
-                "d" | "backspace" | "delete" => w.reader_delete(&id, cx),
-                "escape" => w.reader_select(None, window, cx),
-                _ => (),
+            ws.update(cx, |w, cx| {
+                match key {
+                    "e" => w.reader_edit_note(&id, window, cx),
+                    "d" | "backspace" | "delete" => w.reader_delete(&id, cx),
+                    "escape" => w.reader_select(None, window, cx),
+                    _ => (),
+                }
+                w.reader_hand_back_keys(window, cx);
             });
             cx.stop_propagation();
             return;
         }
-        ws.update(cx, |w, cx| match key {
-            "a" => w.reader_act(&id, Action::Accept, cx),
-            "d" => w.reader_act(&id, Action::Dismiss, cx),
-            "p" => w.reader_act(&id, Action::Pin, cx),
-            "r" => w.reader_begin_reply(&id, window, cx),
-            "escape" => w.reader_select(None, window, cx),
-            _ => (),
+        ws.update(cx, |w, cx| {
+            match key {
+                "a" => w.reader_act(&id, Action::Accept, cx),
+                "d" => w.reader_act(&id, Action::Dismiss, cx),
+                "p" => w.reader_act(&id, Action::Pin, cx),
+                "r" => w.reader_begin_reply(&id, window, cx),
+                "escape" => w.reader_select(None, window, cx),
+                _ => (),
+            }
+            w.reader_hand_back_keys(window, cx);
         });
         cx.stop_propagation();
     }
@@ -1708,7 +1717,8 @@ fn card(
             let id = id.clone();
             let _ = this.ws.update(cx, |w, cx| {
                 w.dismiss_soft_keyboard(window, cx);
-                w.reader_act(&id, action, cx)
+                w.reader_act(&id, action, cx);
+                w.reader_hand_back_keys(window, cx);
             });
         })
     };
@@ -1931,10 +1941,13 @@ fn own_card(
                         .sized(ButtonSize::Xs)
                         .label("Delete")
                         .when(keys, |b| b.kbd("D"))
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                        .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let id = d.clone();
-                            let _ = this.ws.update(cx, |w, cx| w.reader_delete(&id, cx));
+                            let _ = this.ws.update(cx, |w, cx| {
+                                w.reader_delete(&id, cx);
+                                w.reader_hand_back_keys(window, cx);
+                            });
                         })),
                 ),
         );
@@ -2058,8 +2071,11 @@ pub(super) fn detached_group(
         .gap(px(6.))
         .h(px(24.))
         .cursor_pointer()
-        .on_click(cx.listener(|this, _, _, cx| {
-            let _ = this.ws.update(cx, |w, cx| w.reader_toggle_detached(cx));
+        .on_click(cx.listener(|this, _, window, cx| {
+            let _ = this.ws.update(cx, |w, cx| {
+                w.reader_toggle_detached(cx);
+                w.reader_hand_back_keys(window, cx);
+            });
         }))
         .child(icon(
             if open {
@@ -2256,11 +2272,13 @@ pub(super) fn detached_group(
                                 })
                                 .label("Delete")
                                 .when(picked && keys, |b| b.kbd("D"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     let ids = x.clone();
-                                    let _ =
-                                        this.ws.update(cx, |w, cx| w.reader_delete_all(&ids, cx));
+                                    let _ = this.ws.update(cx, |w, cx| {
+                                        w.reader_delete_all(&ids, cx);
+                                        w.reader_hand_back_keys(window, cx);
+                                    });
                                 })),
                         ),
                 ),
