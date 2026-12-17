@@ -1422,7 +1422,12 @@ impl Editor {
             .owned(Popover::new("block-menu"), cx)
             .menu()
             .w(px(MENU_W));
-        let turn = menus::visible_turn_items(shape, self.markdown);
+        // A Markdown table cell keeps only inline text: nothing to turn into there.
+        let turn = if self.can_turn(block) {
+            menus::visible_turn_items(shape, self.markdown)
+        } else {
+            Vec::new()
+        };
         if !turn.is_empty() {
             // A callout's grid shows what its content is, next to 高亮块 itself.
             let current = |k: &BlockKind| match &kind {
@@ -2284,6 +2289,8 @@ impl Editor {
             .kind_of(s.block)
             .cloned()
             .unwrap_or(BlockKind::Text);
+        // A Markdown table cell keeps only inline text: no Turn into there.
+        let can_turn = self.can_turn(s.block);
         let align = self.current_align();
         let mark_btn = |id: &'static str,
                         ic: &'static str,
@@ -2491,13 +2498,14 @@ impl Editor {
             .child(copy_btn)
             .child(aa_btn);
         if format_open {
-            bar = bar
-                .child(sep())
-                .child(
+            bar = bar.child(sep()).when(can_turn, |d| {
+                d.child(
                     trigger("tb-turn", kind_icon(&head_kind), Menu::TurnInto)
                         .on_hover(hover(Menu::TurnInto))
                         .on_mouse_down(MouseButton::Left, open(Menu::TurnInto)),
                 )
+            });
+            bar = bar
                 .when(!self.markdown, |d| {
                     d.child(
                         trigger("tb-align", align_icon, Menu::Align)
@@ -2812,12 +2820,17 @@ impl Editor {
     /// context menu, so this bar carries the cell operations.
     fn table_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.core.cell_sel?;
-        // A Markdown file keeps only inline text in a cell: no colours, vertical alignment or
-        // Turn into (the list Cmd+/ opens too), as the text toolbar leaves them out.
+        // A Markdown file keeps only inline text in a cell: no colours or vertical alignment,
+        // as the text toolbar leaves them out. Turn into asks the block itself (`can_turn`).
         let md = self.markdown;
+        let can_turn = self
+            .core
+            .cell_text_blocks()
+            .first()
+            .is_some_and(|b| self.can_turn(*b));
         let dropdown = match &self.menu {
             None => None,
-            Some(Menu::TurnInto) if md => None,
+            Some(Menu::TurnInto) if !can_turn => None,
             Some(m @ (Menu::TurnInto | Menu::Align | Menu::Color | Menu::CellBg)) => {
                 Some(m.clone())
             }
@@ -2996,9 +3009,7 @@ impl Editor {
                         .on_mouse_down(MouseButton::Left, toggle(Menu::CellBg)),
                 )
             })
-            .when(!md, |d| {
-                // a Markdown table cell keeps only inline text: no heading, list, quote or code
-                // block is written to the file, so offering Turn into would lose it on restart
+            .when(can_turn, |d| {
                 d.child(sep()).child(
                     trigger("ttb-turn", kind_icon(&head_kind), Menu::TurnInto)
                         .on_hover(hover(Menu::TurnInto))

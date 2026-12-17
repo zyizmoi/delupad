@@ -321,6 +321,16 @@ pub fn markdown_ok(kind: SlashKind) -> bool {
     )
 }
 
+/// What a Markdown table cell keeps: a cell is written as its blocks' inline text, so an item
+/// that changes the block's kind (or adds a block) is gone on the next read. Only the inline
+/// items are kept; the round trip in the tests decides each kind.
+pub fn markdown_cell_ok(kind: SlashKind) -> bool {
+    matches!(
+        kind,
+        SlashKind::Text | SlashKind::Link | SlashKind::NoteLink
+    )
+}
+
 /// Rank: item prefix > group prefix > item contains > group contains; ties
 /// keep table order. Returns indices into `SLASH_ITEMS`.
 #[cfg(test)]
@@ -903,5 +913,145 @@ mod tests {
                 it.label
             );
         }
+    }
+
+    /// In a Markdown table cell the file keeps only inline text: every row the "/" list offers
+    /// is put in a cell, the file written and read back, and the row is kept only if it comes
+    /// back the same. A new row must decide here.
+    #[test]
+    fn a_markdown_table_cell_keeps_only_what_reads_back() {
+        use delu_doc::model::{Block, BlockKind, Document, RichText, Table, TableCell};
+
+        let doc = |blocks: Vec<Block>| Document {
+            title: RichText::plain("t"),
+            icon: None,
+            cover: None,
+            blocks: vec![Block::new(
+                BlockKind::Table(Table {
+                    col_widths: vec![100.],
+                    header_rows: 0,
+                    header_col: false,
+                    caption: None,
+                    rows: vec![vec![TableCell {
+                        blocks,
+                        ..TableCell::empty()
+                    }]],
+                }),
+                RichText::default(),
+            )],
+        };
+        let cell = |d: &Document| match d.blocks.first() {
+            Some(Block {
+                kind: BlockKind::Table(t),
+                ..
+            }) => t.rows[0][0].blocks.clone(),
+            other => panic!("the table did not come back: {other:?}"),
+        };
+        let read_back = |blocks: Vec<Block>| {
+            let file = delu_doc::markdown::write_file(&doc(blocks), "", None);
+            cell(&delu_doc::markdown::parse_file(&file, "t", None))
+        };
+        let link = |b: &Block| b.text.runs.iter().find_map(|r| r.marks.link.clone());
+
+        for row in DELU_SLASH {
+            let words = "cell words";
+            let of = |k: BlockKind| Block::new(k, RichText::plain(words));
+            let linked = |url: &str| {
+                let mut b = Block::text(words);
+                let n = b.text.text.len();
+                b.text
+                    .update_marks(0..n, |m| m.link = Some(url.to_string()));
+                b
+            };
+            let before: Vec<Block> = match row.kind {
+                SlashKind::Text => vec![Block::text(words)],
+                SlashKind::Heading(l) => vec![of(heading(l))],
+                SlashKind::Bullet => vec![of(BlockKind::Bullet)],
+                SlashKind::Todo => vec![of(BlockKind::Todo { done: false })],
+                SlashKind::Quote => vec![of(BlockKind::Quote)],
+                SlashKind::Callout => vec![of(callout(None))],
+                SlashKind::Code => vec![of(code_block("Plain Text"))],
+                SlashKind::Toggle => {
+                    let mut k = callout(None);
+                    if let BlockKind::Callout { md, .. } = &mut k {
+                        *md = Some("note-".into());
+                    }
+                    vec![of(k)]
+                }
+                SlashKind::Link => vec![linked("https://example.com")],
+                // a note link over words: the words are the alias, as the editor reads it back
+                SlashKind::NoteLink => vec![linked("delu-wiki:Ideas|cell words")],
+                SlashKind::Image => vec![Block::new(
+                    BlockKind::Image {
+                        src_kind: "path".into(),
+                        src: "pic.png".into(),
+                        width: None,
+                        height: None,
+                        caption: None,
+                        crop: None,
+                    },
+                    RichText::default(),
+                )],
+                _ => panic!("a new row in the / list: decide its cell round trip here"),
+            };
+            let after = read_back(before.clone());
+            let kept = before.len() == after.len()
+                && before.iter().zip(&after).all(|(a, b)| {
+                    a.kind == b.kind && a.text.text == b.text.text && link(a) == link(b)
+                });
+            assert_eq!(
+                markdown_cell_ok(row.kind),
+                kept,
+                "{:?} ({:?}) reads back as {after:?}",
+                row.kind,
+                row.md
+            );
+        }
+
+        // A cell never loses words: the formatting may go, the words may not.
+        let pasted = vec![
+            Block::text("one two"),
+            Block::text("three four"),
+            Block::new(BlockKind::Bullet, RichText::plain("five six")),
+            Block::new(
+                BlockKind::Heading {
+                    level: 2,
+                    seq_auto: false,
+                },
+                RichText::plain("seven"),
+            ),
+        ];
+        let back = read_back(pasted.clone());
+        let words: Vec<String> = back
+            .iter()
+            .flat_map(|b| {
+                b.text
+                    .plain_text()
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        for w in ["one", "two", "three", "four", "five", "six", "seven"] {
+            assert!(
+                words.iter().any(|x| x == w),
+                "the cell lost {w:?}: {words:?}"
+            );
+        }
+
+        // Delupad's own format keeps everything a cell holds today.
+        let native = delu_doc::docxml::parse(&delu_doc::docxml::serialize(&doc(pasted.clone())))
+            .expect("the native file reads back");
+        let after = cell(&native);
+        let shape = |v: &[Block]| {
+            v.iter()
+                .map(|b| (b.kind.clone(), b.text.text.clone()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shape(&after),
+            shape(&pasted),
+            "a native table keeps every kind"
+        );
     }
 }

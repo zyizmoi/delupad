@@ -371,18 +371,20 @@ impl Editor {
                         sub == Some(CtxSub::Insert),
                     ));
                 if kind == CtxKind::Caret {
-                    p = p
-                        .rule()
-                        // 转换为 / 对齐 / the two block moves: what a caret can do
-                        // to its own paragraph.
-                        .push(sub_row(
+                    p = p.rule();
+                    // 转换为: only where the block can keep another kind (not in a
+                    // Markdown table cell).
+                    if self.can_turn(self.core.sel.head.block) {
+                        p = p.push(sub_row(
                             cx,
                             "ctx-turn",
                             "type",
                             crate::settings::text("转换为"),
                             CtxSub::Turn,
                             sub == Some(CtxSub::Turn),
-                        ))
+                        ));
+                    }
+                    p = p
                         .when(!self.markdown, |p| {
                             p.push(sub_row(
                                 cx,
@@ -601,7 +603,7 @@ impl Editor {
                         ))
                     }),
             )),
-            (CtxKind::Caret, Some(CtxSub::Turn)) => {
+            (CtxKind::Caret, Some(CtxSub::Turn)) if self.can_turn(self.core.sel.head.block) => {
                 // 正文 through 标题 3, lists, 引用, 代码块: 标题 4–9 and 高亮块
                 // stay in the handle menu, which can hold a whole grid.
                 let mut m = sub_menu("ctx-turn-sub");

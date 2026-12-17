@@ -3,6 +3,7 @@
 use super::*;
 use crate::app::RowMenu;
 use crate::docmenu::DocSub;
+use crate::editor::core::{Pos, Selection};
 use crate::editor::table::{CellSel, CellSelKind};
 use crate::editor::view::{CtxSub, Menu};
 use delu_doc::model::{Align, BlockKind};
@@ -343,6 +344,95 @@ fn a_key_opened_row_menu_lights_its_first_row(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.row_menu.is_none()),
         "the first row was lit and Return ran it"
     );
+}
+
+/// In a Markdown table cell a turn shortcut does nothing, the file would not keep it; a native
+/// note's cell turns as before.
+#[gpui::test]
+fn a_markdown_table_cell_turns_nothing(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# N\n\n| a | b |\n| - | - |\n| cell one | two |\n");
+    draw(cx, &ws, (1200., 800.));
+    let cell = block_with_text(&ws, cx, "cell one");
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(cell, 0));
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-alt-1");
+    asked(cx);
+    let kind = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.editor
+                .as_ref()
+                .expect("the note")
+                .read(cx)
+                .core
+                .kind_of(cell)
+                .cloned()
+        })
+    };
+    assert_eq!(
+        kind(&ws, cx),
+        Some(BlockKind::Text),
+        "a Markdown cell keeps only inline text"
+    );
+    // the same table as a native note: the shortcut turns the cell as it always did
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.markdown = false;
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1200., 800.));
+    cx.simulate_keystrokes("cmd-alt-1");
+    asked(cx);
+    assert!(
+        matches!(kind(&ws, cx), Some(BlockKind::Heading { level: 1, .. })),
+        "a native cell turns"
+    );
+}
+
+/// In a Markdown table cell the "/" list offers only the items the file keeps, and running
+/// another one does nothing.
+#[gpui::test]
+fn a_markdown_table_cell_slash_list_keeps_inline_items(cx: &mut TestAppContext) {
+    use crate::editor::menus::{SLASH_ITEMS, SlashKind};
+    use crate::editor::view::Slash;
+
+    let (ws, cx) = open_with_text(cx, "# N\n\n| a | b |\n| - | - |\n| cell one | two |\n");
+    draw(cx, &ws, (1200., 800.));
+    let cell = block_with_text(&ws, cx, "cell one");
+    let (kinds, kind) = ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.core.sel = Selection::caret(Pos::new(cell, 0));
+            e.slash = Some(Slash {
+                block: cell,
+                trigger: 0,
+                start: 0,
+                selected: 0,
+                pick: false,
+            });
+            let kinds: Vec<SlashKind> = e
+                .slash_results()
+                .into_iter()
+                .map(|i| SLASH_ITEMS[i].kind)
+                .collect();
+            // a row the cell cannot keep does nothing when run
+            e.run_slash(SlashKind::Callout, window, cx);
+            (kinds, e.core.kind_of(cell).cloned())
+        })
+    });
+    assert_eq!(
+        kinds,
+        vec![SlashKind::Text, SlashKind::NoteLink, SlashKind::Link],
+        "only inline items in a Markdown cell"
+    );
+    assert_eq!(kind, Some(BlockKind::Text), "a callout is not kept");
 }
 
 /// A menu a click opened has the keys but lights no row: Return runs nothing, and Down first
