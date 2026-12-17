@@ -10718,3 +10718,68 @@ fn beside_comments_a_missing_saved_model_is_named(cx: &mut TestAppContext) {
     assert!(status.ends_with(GONE_PICK), "{status:?}");
     assert!(!status.contains("an AI is connected"), "{status:?}");
 }
+
+/// Beta 3 (QA r7-140 to r7-146): a comment on a brand-new note did nothing after its long title
+/// had renamed the file. The open note's name has one owner, the entry list: when a rename lands
+/// the reader's mirror takes the new name at once (not at the next typing pause), so the press
+/// finds the note where its words are.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_comment_lands_right_after_a_new_note_title_renames_the_file(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
+    draw(cx, &ws, (1360., 900.));
+    ws.update_in(cx, |w, window, cx| w.new_doc(window, cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let title = "Round seven, two minutes of plain writing. Every letter I type should land in this note, in order, with nothing added and nothing lost.";
+    cx.simulate_input(title);
+    cx.run_until_parked();
+    // the typing pause syncs the mirror, then the autosave renames the file after the title
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(400));
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    let (entry, reader_path) = ws.read_with(cx, |w, _| {
+        let id = w.current.clone().expect("open");
+        let e = w.entries.iter().find(|e| e.id == id).expect("entry");
+        (e.meta.rel.clone(), w.reader.path.clone())
+    });
+    assert!(
+        entry.ends_with(".md") && entry.len() > 100,
+        "the file name followed the long title: {entry:?}"
+    );
+    assert_eq!(
+        reader_path.as_deref(),
+        Some(entry.as_str()),
+        "the reader holds the note's one name as the rename lands"
+    );
+    // a paragraph, a word selected, and a comment on it
+    cx.simulate_keystrokes("enter");
+    cx.simulate_input(
+        "Some sentences are short. Some are longer, and they wander off to a comma, keep going for a while, and finally stop.",
+    );
+    cx.run_until_parked();
+    select_words(&ws, cx, "wander");
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    let (editing, cards, errors, file) = ws.read_with(cx, |w, cx| {
+        let id = w.current.clone().expect("open");
+        let file = w.store.file_path(&id).expect("a file");
+        (
+            w.reader.editing.clone(),
+            w.reader.cards.len(),
+            w.reader.errors.clone(),
+            file,
+        )
+    });
+    assert!(editing.is_some(), "the comment field opened: {errors:?}");
+    assert!(cards > 0, "its card is in the margin: {errors:?}");
+    let text = std::fs::read_to_string(&file).expect("the note");
+    assert!(
+        text.contains("delu-id:"),
+        "the first comment wrote the note's id line: {text:?}"
+    );
+}
