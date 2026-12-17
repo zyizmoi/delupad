@@ -1863,6 +1863,43 @@ fn a_double_click_drag_extends_the_word_without_moving_it(cx: &mut TestAppContex
     assert_eq!(selection(&ws, cx).0, word);
 }
 
+/// A text change ends the gesture a multi-click began: what the press selected is not extended
+/// by the release over offsets the edit made stale, so nothing but the typed words changes.
+fn a_held_click_edited_then_released(cx: &mut TestAppContext, clicks: usize, want: &str) {
+    use gpui::EntityInputHandler as _;
+    let para = "one two three four five six seven";
+    let (ws, cx) = open_with_text(cx, &format!("# N\n\n{para}\n\nafter\n"));
+    draw(cx, &ws, (1200., 800.));
+    let block = block_with_text(&ws, cx, para);
+    let after = block_with_text(&ws, cx, "after");
+    let at = letter(&ws, cx, block, 5);
+    press_times(cx, at, clicks);
+    cx.simulate_input("x");
+    asked(cx);
+    // an IME commit, as the input method sends it
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| e.replace_text_in_range(None, "城", window, cx));
+    });
+    asked(cx);
+    let to = letter(&ws, cx, after, 2);
+    move_held(cx, to);
+    let_go(cx, to);
+    cx.simulate_input("!");
+    asked(cx);
+    assert_eq!(body_text(&ws, cx, block), want, "{clicks} clicks held");
+}
+
+#[gpui::test]
+fn an_edit_ends_a_held_word_selection(cx: &mut TestAppContext) {
+    a_held_click_edited_then_released(cx, 2, "one x城! three four five six seven");
+}
+
+#[gpui::test]
+fn an_edit_ends_a_held_paragraph_selection(cx: &mut TestAppContext) {
+    a_held_click_edited_then_released(cx, 3, "x城!");
+}
+
 #[gpui::test]
 fn a_comment_from_a_double_click_holds_the_whole_word(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# N\n\none two three four five\n");
