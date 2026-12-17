@@ -12,10 +12,15 @@ It only copies: nothing is moved, changed, written over or deleted.
    mounted in front of that one, so the kept notes are copied into it.
 """
 
+import fcntl
 import json
 import os
 import shutil
 import sys
+import time
+
+# How long a second start waits for the first one's copy before it starts the app without copying.
+WAIT_SECONDS = 3
 
 
 def documents(home, config):
@@ -31,6 +36,23 @@ def documents(home, config):
     except OSError:
         pass
     return os.path.join(home, "Documents")
+
+
+def lock(data):
+    """One start at a time copies. Returns the held lock, or None after a short wait."""
+    folder = os.path.join(data, "delu-pad")
+    os.makedirs(folder, exist_ok=True)
+    held = open(os.path.join(folder, "flatpak-copy.lock"), "w")
+    give_up = time.monotonic() + WAIT_SECONDS
+    while True:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return held
+        except BlockingIOError:
+            if time.monotonic() >= give_up:
+                held.close()
+                return None
+            time.sleep(0.05)
 
 
 def copy_tree_whole(source, target):
@@ -105,8 +127,13 @@ def main():
     home = os.path.normpath(os.environ["HOME"])
     data = os.environ["XDG_DATA_HOME"]
     docs = documents(home, os.environ["XDG_CONFIG_HOME"])
-    recover_cached_notes(home, os.environ["XDG_CACHE_HOME"], data, docs)
-    copy_persisted_notes(home, os.environ["FLATPAK_ID"], docs)
+    held = lock(data)
+    if held is None:
+        print("delu-pad: another start is still copying the sandbox's notes", file=sys.stderr)
+        return
+    with held:
+        recover_cached_notes(home, os.environ["XDG_CACHE_HOME"], data, docs)
+        copy_persisted_notes(home, os.environ["FLATPAK_ID"], docs)
 
 
 if __name__ == "__main__":
