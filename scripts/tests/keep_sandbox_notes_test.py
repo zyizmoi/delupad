@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import random
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -123,6 +124,81 @@ class TwoStarts(Case):
         self.assertFalse(os.path.exists(box.out))
         box.run()
         self.assertEqual(tree(box.out), ["notes/a.md"])
+
+
+class NeverComesBack(Case):
+    def copied(self):
+        box = self.sandbox()
+        put(os.path.join(box.kept, "notes", "a.md"), "a\n")
+        box.run()
+        self.assertEqual(tree(box.out), ["notes/a.md"])
+        return box
+
+    def test_a_deleted_copy_stays_deleted(self):
+        box = self.copied()
+        shutil.rmtree(box.out)
+        box.run()
+        self.assertFalse(os.path.exists(box.out))
+
+    def test_a_renamed_or_moved_copy_is_not_made_again(self):
+        for name in ("My old ones", os.path.join("..", "Elsewhere")):
+            box = self.copied()
+            os.rename(box.out, os.path.join(box.real, name))
+            box.run()
+            self.assertFalse(os.path.exists(box.out))
+
+    def test_a_copy_that_was_published_and_not_marked_is_marked_then(self):
+        box = self.copied()
+        os.remove(os.path.join(box.data, "kept-inside-flatpak-copied"))
+        box.run()
+        shutil.rmtree(box.out)
+        box.run()
+        self.assertFalse(os.path.exists(box.out))
+
+    def test_nothing_to_copy_yet_leaves_the_copy_for_later(self):
+        box = self.sandbox()
+        box.run()
+        put(os.path.join(box.kept, "notes", "later.md"), "later\n")
+        box.run()
+        self.assertEqual(tree(box.out), ["notes/later.md"])
+
+
+class StartScript(Case):
+    def starts(self, box, times):
+        """Runs delu-pad-start.sh `times` times; returns how often it ran Python."""
+        root = os.path.join(box.temp.name, "app")
+        calls = os.path.join(box.temp.name, "calls")
+        put(os.path.join(root, "bin", "delu-pad-bin"), "#!/bin/sh\necho app\n")
+        put(os.path.join(root, "stubs", "python3"), f'#!/bin/sh\necho python >>"{calls}"\nexec "{sys.executable}" "$@"\n')
+        os.chmod(os.path.join(root, "bin", "delu-pad-bin"), 0o755)
+        os.chmod(os.path.join(root, "stubs", "python3"), 0o755)
+        os.makedirs(os.path.join(root, "share", "delu-pad"), exist_ok=True)
+        shutil.copy(SCRIPT, os.path.join(root, "share", "delu-pad"))
+        start = os.path.join(root, "bin", "delu-pad")
+        script = read(os.path.join(FLATPAK, "delu-pad-start.sh"))
+        for folder in ("/app/bin/", "/app/share/"):
+            script = script.replace(folder, root + folder[len("/app") :])
+        put(start, script)
+        env = dict(box.env, PATH=os.path.join(root, "stubs") + os.pathsep + box.env["PATH"])
+        for _ in range(times):
+            done = subprocess.run(["sh", start], env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.stdout, "app\n", done.stderr)
+        return len(read(calls).splitlines())
+
+    def test_python_runs_once_with_sandbox_notes_to_copy(self):
+        box = self.sandbox()
+        put(os.path.join(box.kept, "notes", "a.md"), "a\n")
+        self.assertEqual(self.starts(box, 3), 1)
+
+    def test_python_runs_once_without_them(self):
+        self.assertEqual(self.starts(self.sandbox(), 3), 1)
+
+    def test_python_runs_again_for_notes_that_turn_up_later(self):
+        box = self.sandbox()
+        self.assertEqual(self.starts(box, 1), 1)
+        put(os.path.join(box.kept, "notes", "later.md"), "later\n")
+        self.assertEqual(self.starts(box, 2), 2)
+        self.assertEqual(tree(box.out), ["notes/later.md"])
 
 
 if __name__ == "__main__":
