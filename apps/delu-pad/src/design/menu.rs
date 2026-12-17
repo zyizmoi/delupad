@@ -389,6 +389,7 @@ impl RenderOnce for Popover {
         let inset = self
             .inset
             .unwrap_or(if padded { g.popover_pad } else { PAD });
+        let scroll = fit.as_ref().map(|(_, (h, _))| h.clone());
         let (keys, rows) = match self.keys.clone() {
             Some(close) => {
                 let k = window
@@ -807,6 +808,9 @@ fn menu_key(
         if let Some(f) = f {
             rows.borrow_mut().pointer = false;
             window.focus(&f, cx);
+            if let Some(i) = i {
+                rows.borrow().scroll_to(i);
+            }
             window.refresh();
         }
     };
@@ -902,6 +906,8 @@ struct Rows {
     now: Vec<Row>,
     /// A keyboard menu (`Popover::keyboard`): its rows take the focus.
     keys: bool,
+    /// The menu's scroll view, when it fits inside a cap (`Popover::fit`).
+    scroll: Option<ScrollHandle>,
     lit: Option<ElementId>,
     /// The pointer has the say (else the keyboard: the `selected` row).
     pointer: bool,
@@ -912,7 +918,41 @@ struct Rows {
     last_hover: Option<ElementId>,
     last_sel: Option<ElementId>,
 }
+impl Rows {
+    /// Scrolls the row `i` into the menu's view, the least it takes: a row above goes to the top,
+    /// one below to the bottom. Only the keyboard moves the light through `go`, so hovering a row
+    /// never scrolls.
+    fn scroll_to(&self, i: usize) {
+        let (Some(scroll), Some(row)) = (self.scroll.as_ref(), self.now.get(i)) else {
+            return;
+        };
+        let at = scroll_offset(
+            scroll.bounds(),
+            row.hit.bounds,
+            scroll.offset(),
+            scroll.max_offset(),
+        );
+        scroll.set_offset(at);
+    }
+}
 type Shared = Rc<RefCell<Rows>>;
+
+/// The offset that brings `row` (painted at `at`) inside `view`, clamped to the scroll's range
+/// (`max`, positive; the offset runs from 0 down to `-max`).
+fn scroll_offset(
+    view: Bounds<Pixels>,
+    row: Bounds<Pixels>,
+    at: Point<Pixels>,
+    max: Point<Pixels>,
+) -> Point<Pixels> {
+    let mut y = at.y;
+    if row.top() < view.top() {
+        y += view.top() - row.top();
+    } else if row.bottom() > view.bottom() {
+        y -= row.bottom() - view.bottom();
+    }
+    point(at.x, y.clamp(-max.y, px(0.)))
+}
 
 /// One row as it checked in: its hitbox, whether it is `selected` (or focused), and for a keyboard
 /// menu its focus, what → does on it and its label (for a letter typed).
@@ -1753,7 +1793,7 @@ impl RenderOnce for MenuSeparator {
 
 #[cfg(test)]
 mod tests {
-    use super::{grace_area, in_polygon, next_row, typed_row};
+    use super::{grace_area, in_polygon, next_row, scroll_offset, typed_row};
 
     #[test]
     fn arrows_skip_disabled_rows_and_wrap() {
@@ -1811,6 +1851,39 @@ mod tests {
             point(px(p.0), px(p.1)),
             &grace_area(point(px(exit.0), px(exit.1)), sub, right),
         )
+    }
+
+    #[test]
+    fn a_row_scrolls_the_least_into_the_view() {
+        // a 300x200 view at y 100..300, scrolled nowhere, with 500 more below it
+        let view = b(0., 100., 300., 200.);
+        let none = point(px(0.), px(0.));
+        let max = point(px(0.), px(500.));
+        assert_eq!(
+            scroll_offset(view, b(0., 350., 300., 28.), none, max),
+            point(px(0.), px(-78.)),
+            "a row below the view: its bottom to the view's"
+        );
+        assert_eq!(
+            scroll_offset(view, b(0., 40., 300., 28.), point(px(0.), px(-100.)), max),
+            point(px(0.), px(-40.)),
+            "a row above: its top to the view's top"
+        );
+        assert_eq!(
+            scroll_offset(view, b(0., 150., 300., 28.), none, max),
+            none,
+            "a row in sight: no move"
+        );
+        assert_eq!(
+            scroll_offset(view, b(0., 900., 300., 28.), none, max),
+            point(px(0.), px(-500.)),
+            "never past the end"
+        );
+        assert_eq!(
+            scroll_offset(view, b(0., 40., 300., 28.), none, max),
+            none,
+            "nor above the start"
+        );
     }
 
     #[test]
