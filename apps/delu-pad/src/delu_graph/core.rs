@@ -119,6 +119,8 @@ pub(crate) struct GraphCore {
     churn: usize,
     /// Where notes the decisions are about have moved (`.delu/graph/places.json`), read once.
     places: Option<Places>,
+    /// `places.json` is behind `places`: a write failed.
+    places_unsaved: bool,
     /// Decisions logged while no engine was installed (an update or a build in
     /// flight took it away): appended to the log already, applied to the next
     /// installed engine by `apply_pending`. Bounded: past the cap the oldest are
@@ -156,6 +158,7 @@ impl GraphCore {
             cache_dirty: false,
             churn: 0,
             places: None,
+            places_unsaved: false,
             pending: Vec::new(),
             rules: LinkRules::default(),
             hidden: HashMap::new(),
@@ -255,6 +258,25 @@ impl GraphCore {
             self.places = Some(p);
         }
         self.places.clone().unwrap_or_default()
+    }
+
+    /// The one writer of `places.json`: the record of where notes are changes here and is
+    /// filed as it changes, so quitting loses no move. A write that fails is logged, and
+    /// the next build tries it again.
+    fn keep_places(&mut self, places: Places) {
+        if self.places.as_ref() != Some(&places) {
+            // An empty record that nothing was read into is no reason to make the file.
+            self.places_unsaved |= self.places.is_some() || places != Places::default();
+            self.places = Some(places);
+        }
+        let Some(places) = self.places.as_ref().filter(|_| self.places_unsaved) else {
+            return;
+        };
+        match drive(self.store().save_places(places)) {
+            Some(Ok(())) => self.places_unsaved = false,
+            Some(Err(e)) => log::warn!("graph: where notes moved to is not saved: {e}"),
+            None => {}
+        }
     }
 
     /// The decision log, folded, with the notes that moved named where they are now.
@@ -493,12 +515,14 @@ impl GraphCore {
         self.apply_pending();
         self.cut();
         // Notes that moved are remembered, so the next load of the log follows them.
-        if self.places.as_ref() != Some(&built.places) {
-            if built.places != Places::default() || self.places.is_some() {
-                let _ = drive(self.store().save_places(&built.places));
-            }
-            self.places = Some(built.places);
-        }
+        // A move told while this build ran is newer than what the build read: it stays,
+        // and the build the move asked for starts from it.
+        let told_since = self
+            .places
+            .as_ref()
+            .filter(|now| **now != built.places_from);
+        let places = told_since.cloned().unwrap_or(built.places);
+        self.keep_places(places);
     }
 
     /// Notes the person renamed or moved (old path, new path, relative to the library), told at once: the installed
@@ -513,7 +537,7 @@ impl GraphCore {
         let places = self
             .places()
             .moved(moves.iter().map(|(a, b)| (a.as_str(), b.as_str())));
-        self.places = Some(places);
+        self.keep_places(places);
         let Some(engine) = self.engine.as_mut() else {
             return Vec::new();
         };
