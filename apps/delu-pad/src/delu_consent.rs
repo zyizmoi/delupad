@@ -1043,15 +1043,12 @@ fn skipped_here(folders: &[String], rels: &[&str]) -> Vec<String> {
 /// The one-time line's sentence and the name its second button gives the folders.
 fn skip_words(folders: &[String]) -> (String, String) {
     let (named, those) = match folders {
-        [one] => (one.clone(), one.clone()),
-        [a, b] => (format!("{a} and {b}"), "them".to_owned()),
-        many => (format!("{} folders", many.len()), "them".to_owned()),
+        [one] => (format!("your {one}"), "it"),
+        [a, b] => (format!("your {a} and {b}"), "them"),
+        many => (format!("{} of your folders", many.len()), "them"),
     };
     (
-        format!(
-            "Delu now skips {named} completely, as you set. It will not read those notes on \
-             its own."
-        ),
+        format!("Delu no longer reads {named} by itself."),
         format!("Let Delu read {those}"),
     )
 }
@@ -1103,12 +1100,11 @@ impl Workspace {
                 .cursor_pointer()
                 .child(label)
         };
-        let keep = button("skip-notice-keep", "Keep the skip".to_owned()).on_click(cx.listener(
-            |w, _, _, cx| {
+        let keep =
+            button("skip-notice-keep", "OK".to_owned()).on_click(cx.listener(|w, _, _, cx| {
                 w.set_pref(|p| p.reader.skip_notice_seen = true, cx);
                 cx.notify();
-            },
-        ));
+            }));
         let read =
             button("skip-notice-read", let_read).on_click(cx.listener(move |w, _, _, cx| {
                 let folders = folders.clone();
@@ -1145,8 +1141,15 @@ impl Workspace {
                         .min_w(px(if phone { 300. } else { 240. }))
                         .child(says),
                 )
-                .child(crate::design::focus::focusable(keep, 6.))
-                .child(crate::design::focus::focusable(read, 6.))
+                // One unit, so the two buttons wrap together under the sentence.
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .gap(px(8.))
+                        .child(crate::design::focus::focusable(keep, 6.))
+                        .child(crate::design::focus::focusable(read, 6.)),
+                )
                 .into_any_element(),
         )
     }
@@ -1219,21 +1222,29 @@ mod copy_tests {
             f(&["Journal"])
         );
         assert!(skipped_here(&f(&["Jour"]), &rels).is_empty());
+        let words = |names: &[&str]| skip_words(&f(names));
+        let both = |a: &str, b: &str| (a.to_owned(), b.to_owned());
         assert_eq!(
-            skip_words(&f(&["Journal"])),
-            (
-                "Delu now skips Journal completely, as you set. It will not read those notes \
-                 on its own."
-                    .to_owned(),
-                "Let Delu read Journal".to_owned()
+            words(&["Journal"]),
+            both(
+                "Delu no longer reads your Journal by itself.",
+                "Let Delu read it"
             )
         );
-        assert!(
-            skip_words(&f(&["Journal", "Work"]))
-                .0
-                .contains("Journal and Work")
+        assert_eq!(
+            words(&["Journal", "Work"]),
+            both(
+                "Delu no longer reads your Journal and Work by itself.",
+                "Let Delu read them"
+            )
         );
-        assert!(skip_words(&f(&["a", "b", "c"])).0.contains("3 folders"));
+        assert_eq!(
+            words(&["a", "b", "c"]),
+            both(
+                "Delu no longer reads 3 of your folders by itself.",
+                "Let Delu read them"
+            )
+        );
     }
 
     #[test]

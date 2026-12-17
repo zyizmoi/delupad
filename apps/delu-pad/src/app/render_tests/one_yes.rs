@@ -476,6 +476,44 @@ fn let_delu_read_takes_the_folder_off_the_list(cx: &mut TestAppContext) {
     the_skip_is_told(cx, false);
 }
 
+/// At 390 the line and both buttons stay on screen, the buttons big enough to tap.
+#[gpui::test]
+fn the_skip_line_fits_a_phone(cx: &mut TestAppContext) {
+    let note = |name: &str| (name.to_owned(), NOTE.to_owned());
+    let (ws, cx) = open_files(cx, &[note("Parking"), note("Journal/Day")]);
+    open_note(cx, &ws, "Parking");
+    ready_remote(&ws, cx);
+    cx.update(|_, app| crate::delu_mobile::set_touch_for_test(app, true));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.graph.ignore_folders = vec!["Journal".to_owned()];
+                p.reader.consent_once = true;
+                p.reader.skip_notice_seen = false;
+            },
+            cx,
+        );
+        cx.notify();
+    });
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let strip = cx.debug_bounds("skip-notice").expect("the line");
+    let ok = cx.debug_bounds("skip-notice-keep").expect("OK");
+    let read = cx
+        .debug_bounds("skip-notice-read")
+        .expect("Let Delu read it");
+    for b in [strip, ok, read] {
+        assert!(
+            b.left() >= gpui::px(0.) && b.right() <= gpui::px(390.),
+            "{b:?}"
+        );
+    }
+    assert!(ok.size.height >= gpui::px(32.) && read.size.height >= gpui::px(32.));
+    assert_eq!(ok.top(), read.top(), "the two buttons share a row");
+    assert!(ok.right() <= read.left());
+    cx.update(|_, app| crate::delu_mobile::set_touch_for_test(app, false));
+}
+
 fn the_skip_is_told(cx: &mut TestAppContext, keep: bool) {
     let note = |name: &str| (name.to_owned(), NOTE.to_owned());
     {
