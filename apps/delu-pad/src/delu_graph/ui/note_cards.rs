@@ -167,11 +167,23 @@ fn shut_card_menu(w: &mut Workspace, cx: &mut Context<Workspace>) {
     cx.notify();
 }
 
-/// A card by its two notes: the Graph shows cards of many open notes.
-pub(crate) type CardKey = (NoteKey, NoteKey);
+/// Where a card's line is drawn. One card can stand in two places at once, and each
+/// has its own menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Spot {
+    /// The list of the open note's cards.
+    List,
+    /// The card over a line of the Graph.
+    Line,
+    /// The Tensions view.
+    Tensions,
+}
 
-pub(crate) fn card_key(card: &Card) -> CardKey {
-    (card.open().clone(), card.other().clone())
+/// A card's line by its place and its two notes: the Graph shows cards of many open notes.
+pub(crate) type CardKey = (Spot, NoteKey, NoteKey);
+
+pub(crate) fn card_key(spot: Spot, card: &Card) -> CardKey {
+    (spot, card.open().clone(), card.other().clone())
 }
 
 /// One line of a menu's foot: words, and the passage they stand on.
@@ -394,7 +406,7 @@ impl Workspace {
         let passage = self.gx_card_passage(card, row.as_ref(), cx);
         let touch = crate::delu_mobile::touch_targets();
         let note_rel = other.as_str().to_owned();
-        let line = self.gx_card_line(card, window, cx);
+        let line = self.gx_card_line(card, Spot::List, window, cx);
         let mut body = div()
             .id(SharedString::from(format!("cb-{slug}")))
             .debug_selector({
@@ -481,10 +493,11 @@ impl Workspace {
     pub(crate) fn gx_card_line(
         &mut self,
         card: &Card,
+        spot: Spot,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let at = card_key(card);
+        let at = card_key(spot, card);
         let slug = card.other().as_str().to_owned();
         let title = self.gx_note_title(card.other(), cx);
         let open_title = self.gx_note_title(card.open(), cx);
@@ -506,7 +519,10 @@ impl Workspace {
             )))
             .debug_selector({
                 let slug = slug.clone();
-                move || format!("gx-card-line-{slug}")
+                move || match spot {
+                    Spot::Line => format!("gx-peek-line-{slug}"),
+                    Spot::List | Spot::Tensions => format!("gx-card-line-{slug}"),
+                }
             })
             .relative()
             .flex()
@@ -566,7 +582,7 @@ impl Workspace {
         div()
             .flex()
             .child(line)
-            .when(menu_open, |d| d.child(self.gx_card_menu(card, cx)))
+            .when(menu_open, |d| d.child(self.gx_card_menu(card, &at, cx)))
             .into_any_element()
     }
 
@@ -594,7 +610,7 @@ impl Workspace {
     }
 
     /// The menu under a card's line: the choices, and where the relation comes from.
-    fn gx_card_menu(&mut self, card: &Card, cx: &mut Context<Self>) -> AnyElement {
+    fn gx_card_menu(&mut self, card: &Card, at: &CardKey, cx: &mut Context<Self>) -> AnyElement {
         let touch = crate::delu_mobile::touch_targets();
         let picks = card.picks();
         let foot = self.gx_card_foot(card, cx);
@@ -608,7 +624,7 @@ impl Workspace {
             })
             .collect::<Vec<_>>()
             .join(" ");
-        let anchor = self.gx.card_anchors.borrow().get(&card_key(card)).copied();
+        let anchor = self.gx.card_anchors.borrow().get(at).copied();
         let menu_h = (picks.rows().len() + usize::from(picks.open_other())) as f32
             * if touch { 48. } else { 32. }
             + if foot.is_empty() { 10. } else { 90. };
@@ -713,14 +729,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let order: Vec<NoteKey> = self.gx_visible_order(from.0.as_str(), cx);
-        let Some(at) = order.iter().position(|k| k == &from.1) else {
+        let order: Vec<NoteKey> = self.gx_visible_order(from.1.as_str(), cx);
+        let Some(at) = order.iter().position(|k| k == &from.2) else {
             return;
         };
         if let Some(next) = at
             .checked_add_signed(by)
             .and_then(|i| order.get(i))
-            .and_then(|k| self.gx.card_focus.get(&(from.0.clone(), k.clone())))
+            .and_then(|k| self.gx.card_focus.get(&(from.0, from.1.clone(), k.clone())))
         {
             window.focus(next, cx);
         }
@@ -793,7 +809,9 @@ impl Workspace {
             Some(card.other().clone())
         };
         let open = card.open().clone();
-        if let Some(h) = target.and_then(|k| self.gx.card_focus.get(&(open, k)).cloned()) {
+        if let Some(h) =
+            target.and_then(|k| self.gx.card_focus.get(&(Spot::List, open, k)).cloned())
+        {
             window.focus(&h, cx);
         }
         cx.notify();

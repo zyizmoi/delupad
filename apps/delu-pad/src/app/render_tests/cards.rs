@@ -310,6 +310,7 @@ fn the_cards_line_opens_and_closes_from_the_keyboard(cx: &mut TestAppContext) {
     let at = ws.read_with(cx, |w, cx| {
         let me = w.reader.path.clone().expect("the open note");
         crate::delu_graph::ui::note_cards::card_key(
+            crate::delu_graph::ui::note_cards::Spot::List,
             &w.gx_card_with(&me, OTHER, cx).expect("the card"),
         )
     });
@@ -345,10 +346,15 @@ fn the_graphs_line_card_carries_the_same_menu(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx, &ws, DESKTOP);
-    click(&ws, cx, LINE);
+    click(&ws, cx, "gx-peek-line-New tools.md");
     assert!(cx.debug_bounds("gx-pick-0").is_some(), "the same choices");
     assert!(
         cx.debug_bounds("gx-card-foot").is_some(),
         "and the same foot"
+    );
+    // The list beside the Graph holds the same card: its menu stays shut.
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.gx.card_menu.as_ref().map(|k| k.0)),
+        Some(crate::delu_graph::ui::note_cards::Spot::Line)
     );
 }

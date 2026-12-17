@@ -467,9 +467,9 @@ impl Workspace {
                         .unwrap_or_default()
                 };
                 let reason = e.reason.clone();
-                let line = self
-                    .gx_card_between(&fa, &fb, cx)
-                    .map(|card| self.gx_card_line(&card, window, cx));
+                let line = self.gx_card_between(&fa, &fb, cx).map(|card| {
+                    self.gx_card_line(&card, super::note_cards::Spot::Tensions, window, cx)
+                });
                 let pinned = self.gx.pinned.contains(&e.id);
                 let pin_toggle_id = e.id.clone();
                 let (side_a, side_b) = (

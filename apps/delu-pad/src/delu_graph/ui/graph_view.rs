@@ -1774,7 +1774,7 @@ impl Workspace {
             },
         };
         let heading = match card {
-            Some(card) => self.gx_card_line(&card, window, cx),
+            Some(card) => self.gx_card_line(&card, super::note_cards::Spot::Line, window, cx),
             None => div()
                 .flex()
                 .items_center()
