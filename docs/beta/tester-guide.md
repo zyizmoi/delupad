@@ -183,9 +183,9 @@ as a long one. Keys are written for Mac; on Linux use Ctrl instead of ⌘.
 
 ## Known points
 
-- If a note starts with a table or a picture and you press Return at the end of
-  its title, Delupad adds an empty line above it. In the file this is saved as
-  `&nbsp;`. It is expected; delete the line if you do not want it.
+- If a note starts with a picture, a table or a divider and you press Return at
+  the end of its title, Delupad adds an empty line above it. This is expected.
+  Delete the line if you do not want it.
 - The first time you open the Mac app from the disk image, macOS blocks it. See
   [the by-hand install](#install-on-macos-by-hand-manual-dmg-fallback). The
   one-line installer avoids this.
