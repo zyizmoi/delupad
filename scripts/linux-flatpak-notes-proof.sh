@@ -1,17 +1,16 @@
 #!/usr/bin/env bash
 # Proves the Flatpak keeps notes between runs, in the sandbox's own view of the files.
 #
-#   scripts/linux-flatpak-notes-proof.sh --delu <aarch64 delu> [--app <aarch64 delu-pad>]
+#   scripts/linux-flatpak-notes-proof.sh --delu <aarch64 delu> --app <aarch64 delu-pad>
 #
 # Both are Linux builds of this tree (a debug `cargo build -p delu-cli` / `-p delu-pad` in the
 # Linux release image is enough). In a privileged container of the packaging image (Docker as
 # scripts/linux-flatpak.sh uses it; arm64 only, where bubblewrap runs without emulation) a small
-# app.delu.pad is built with the finish-args of the committed manifest, its wrapper and the
-# given binaries, installed for a throwaway user, and `flatpak run` twice per desktop: write,
-# quit, start, read. It also shows the old manifest losing the note, and the next build
-# recovering its text. With --app the real app is launched under Xvfb and quit, twice.
+# app.delu.pad is built with the two binaries and the finish-args of the committed manifest. Per
+# desktop: a note is written in the default place, the app is started and quit under Xvfb, also
+# after a reinstall, and the note files must be the same, byte for byte, with none added.
 # It needs the runtime in the delu-pad-flatpak-cache volume (any scripts/linux-flatpak.sh run)
-# and no network unless --app is given (Xvfb comes from apt).
+# and network for Xvfb from apt.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
@@ -26,7 +25,7 @@ while (( $# )); do
   esac
 done
 [ -f "$delu" ] || die "--delu <aarch64 Linux delu binary> is required"
-[ -z "$app" ] || [ -f "$app" ] || die "no $app"
+[ -f "$app" ] || die "--app <aarch64 Linux delu-pad binary> is required"
 
 manifest=$root/platforms/linux/flatpak/app.delu.pad.yml
 finish_args=$(awk '/^finish-args:/ { f = 1; next } f && /^  - / { sub(/^  - /, ""); printf "%s ", $0; next } f { exit }' "$manifest")
@@ -40,9 +39,8 @@ mkdir -p "$root/target"
 work=$(mktemp -d "$root/target/flatpak-notes-proof.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cp "$delu" "$work/delu"
-[ -z "$app" ] || cp "$app" "$work/delu-pad"
-cp "$root/platforms/linux/flatpak/delu-pad-start.sh" "$root/platforms/linux/flatpak/keep-sandbox-notes.py" \
-  "$here/linux-flatpak-notes-guest.sh" "$work/"
+cp "$app" "$work/delu-pad"
+cp "$here/linux-flatpak-notes-guest.sh" "$work/"
 
 docker run --rm --platform linux/arm64 --privileged \
   -v "$work:/proof:ro" -v delu-pad-flatpak-cache:/var/lib/flatpak \
