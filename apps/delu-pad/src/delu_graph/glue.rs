@@ -71,8 +71,13 @@ impl Workspace {
             self.graph
                 .update(cx, |g, cx| g.mark_relations_traces_checked(cx));
         }
-        if traces == Some(true) && unchosen_off {
-            self.set_pref(|p| p.graph.set_ai_relations(false), cx);
+        // A yes given before the choice had a marker, and nothing compared yet: on, written
+        // now, so the results that follow are not read as a switch-off either.
+        if let Some(traces) = traces
+            && unchosen_off
+            && (traces || reader.consent_once)
+        {
+            self.set_pref(|p| p.graph.set_ai_relations(!traces), cx);
         }
         self.reader_open_library(cx);
     }
