@@ -371,6 +371,44 @@ fn a_mark_in_the_other_note_is_changed_only_there(cx: &mut TestAppContext) {
     assert_eq!(title.as_deref(), Some("New tools"));
 }
 
+/// §5.1 "Marks in both notes": the same word in both headers works here for this note's
+/// line; taken back, the card keeps the word as the other note's mark.
+#[gpui::test]
+fn the_same_mark_in_both_notes_is_taken_back_here_and_stays_there(cx: &mut TestAppContext) {
+    let here = HERE.replace("SELF\n", "SELF\npulls_against: \"[[New tools]]\"\n");
+    let there = THERE.replace("SRC\n", "SRC\npulls_against: \"[[Dull tools]]\"\n");
+    let (ws, cx) = open(cx, &here, &there, None);
+    let foot = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let me = w.reader.path.clone().expect("the open note");
+            let card = w.gx_card_with(&me, OTHER, cx).expect("the card");
+            let words: Vec<String> = w
+                .gx_card_foot(&card, cx)
+                .into_iter()
+                .map(|l| l.words)
+                .collect();
+            words
+        })
+    };
+    assert_eq!(card(&ws, cx).map(|c| c.0), Some(CardWord::Disagrees));
+    assert_eq!(foot(&ws, cx), ["Also marked in New tools."]);
+    click(&ws, cx, LINE);
+    // Agrees, Disagrees, Removed from this note.
+    click(&ws, cx, "gx-pick-2");
+    assert_eq!(message(&ws, cx).as_deref(), Some("Removed from this note"));
+    assert!(!bytes(&ws, cx, "Dull tools").contains("pulls_against"));
+    assert_eq!(
+        bytes(&ws, cx, "New tools"),
+        there,
+        "the other note keeps its line"
+    );
+    assert_eq!(card(&ws, cx).map(|c| c.0), Some(CardWord::Disagrees));
+    assert_eq!(
+        foot(&ws, cx),
+        ["Marked in New tools. You can only change it in that note."]
+    );
+}
+
 /// A linked note's foot says whose link it is, with the whole sentence that holds it.
 #[gpui::test]
 fn a_links_foot_shows_the_whole_sentence(cx: &mut TestAppContext) {

@@ -373,7 +373,7 @@ impl PetGraphEngine {
             reason: e.reason.as_ref().map(|r| r.as_str().to_owned()),
             model: e.model.clone(),
             at: e.at,
-            key: e.key.clone(),
+            key: e.stated.first().map(|s| s.key.clone()),
         }
     }
 

@@ -2,7 +2,7 @@
 
 use crate::{
     Edge, EdgeId, EdgeType, Evidence, GraphData, IdeaDraft, IdeaId, IdeaNode, NodeId, NoteKey,
-    Origin, RelationKeys, SourceKind, SourceRef,
+    Origin, RelationKeys, SourceKind, SourceRef, Stated,
 };
 use delu_annot::{Anchor, quote_in_text};
 use delu_core::{WikiLink, Workspace};
@@ -832,9 +832,10 @@ fn read_note(
                 continue;
             };
             let mut e = edge(ty, node, to, (from, target.as_str()), now, None);
-            e.key = Some(key.to_owned());
-            // An undirected edge sorts its ends; the holder of the key is this note.
-            e.mark_note = Some(node);
+            e.stated.push(Stated {
+                note: node,
+                key: key.to_owned(),
+            });
             data.add_edge(e);
         }
     }

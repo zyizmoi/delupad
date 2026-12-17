@@ -25,6 +25,8 @@ use super::rules::LinkRules;
 use super::vault::VfsVault;
 use crate::delu_reader::bridge::drive;
 
+#[cfg(test)]
+mod pairs_tests;
 mod picks;
 pub(crate) use picks::{PickUndo, Picked};
 
