@@ -139,6 +139,33 @@ fn an_earlier_yes_with_nothing_compared_records_comparing_as_on(cx: &mut TestApp
     assert!(g.ai_relations_decided && g.ai_relations_on());
 }
 
+/// The permission goes with the key in use, not with any key.
+#[gpui::test]
+fn removing_another_providers_key_keeps_the_permission(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, true);
+    let (ws, cx) = open_with_note(cx);
+    with_key(cx, &ws);
+    open_sheet(cx, &ws);
+    yes(cx, &ws);
+    let in_use = crate::settings::prefs().reader.provider;
+    let other = Provider::OpenAi;
+    assert_ne!(in_use, other);
+    cx.update(|_, app| save_test_key(app, other, "o-test-1"));
+    // The key is removed from its row on the settings page.
+    settings(cx, &ws);
+    ws.update(cx, |w, cx| w.reader_remove_key(other, cx));
+    settle(cx, &ws);
+    let p = crate::settings::prefs().reader;
+    assert!(p.is_confirmed(), "the yes stands");
+    assert_eq!(p.provider, in_use);
+    // The key in use: its permission goes with it, and nothing is in use.
+    ws.update(cx, |w, cx| w.reader_remove_key(in_use, cx));
+    settle(cx, &ws);
+    let p = crate::settings::prefs().reader;
+    assert!(!p.consent_once);
+    assert_eq!(p.provider, Provider::NotConnected);
+}
+
 #[gpui::test]
 fn the_sheet_names_the_download_and_only_the_yes_starts_it(cx: &mut TestAppContext) {
     let _device = Device::new(true, false, false);

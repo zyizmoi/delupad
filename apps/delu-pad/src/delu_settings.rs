@@ -6832,11 +6832,11 @@ impl Workspace {
         }
         self.set_pref(
             |prefs| {
-                prefs.reader.forget();
                 prefs.reader.set_key_hint(p, None);
-                // Removing the key in use leaves nothing in use; Delu never
-                // picks another by itself.
+                // The permission goes with the key in use, which leaves nothing in use;
+                // Delu never picks another by itself. Another provider's key takes nothing.
                 if prefs.reader.provider == p {
+                    prefs.reader.forget();
                     prefs.reader.pick_provider(Provider::NotConnected);
                 }
             },
