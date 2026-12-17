@@ -245,6 +245,18 @@ fn map_frontier(
         .map(|text| (fid.clone(), off.min(text.chars().count())))
 }
 
+/// True when `path` is one of `folders` or inside one.
+fn in_skipped(folders: &[String], path: &VaultPath) -> bool {
+    let path = path.as_str();
+    folders.iter().any(|f| {
+        let f = f.trim_matches('/');
+        !f.is_empty()
+            && path
+                .strip_prefix(f)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 fn note_key<V: Vault, C: Clock, I: IdGen>(ws: &Workspace<V, C, I>, path: &VaultPath) -> NoteId {
     match ws.note(path).and_then(|n| n.id.as_ref()) {
         Some(id) => NoteId::new(id.as_str()),
@@ -327,6 +339,8 @@ pub struct ReaderSession<L> {
     /// pushed into every open note's engine so its gate can match stops.
     subject: delu_ai::StopSubject,
     feedback: Feedback,
+    /// Folders the person told Delu to skip (see [`ReaderSession::set_skipped_folders`]).
+    skipped: Vec<String>,
     notes: BTreeMap<VaultPath, NoteState>,
     meta: BTreeMap<AnnotationId, AnnotationMeta>,
     /// Embeddings for earlier-note retrieval; `None` means keyword overlap.
@@ -371,6 +385,7 @@ impl<L: LlmClient> ReaderSession<L> {
             key: String::new(),
             subject,
             feedback: Feedback::default(),
+            skipped: Vec::new(),
             notes: BTreeMap::new(),
             meta: BTreeMap::new(),
             embedder: None,
@@ -411,6 +426,20 @@ impl<L: LlmClient> ReaderSession<L> {
         }
     }
 
+    /// The folders Delu skips, as paths from the library root (`Journal`, `Work/Private`; a
+    /// single note's path works too). A note in one is never read or sent by itself: no
+    /// automatic read starts for it, and no passage of it goes with a read of another note.
+    /// A check the person asks for on the note itself still reads it.
+    pub fn set_skipped_folders(&mut self, folders: Vec<String>) {
+        self.skipped = folders;
+    }
+
+    /// True when `path` is in a folder Delu skips.
+    #[must_use]
+    pub fn skips(&self, path: &VaultPath) -> bool {
+        in_skipped(&self.skipped, path)
+    }
+
     /// Turns meaning-based retrieval of earlier notes on (`Some`) or off (`None`).
     ///
     /// With an embedder, related blocks are the nearest neighbours by meaning. Without one, or
@@ -442,7 +471,8 @@ impl<L: LlmClient> ReaderSession<L> {
         };
         let mut slot = self.semantic.lock().unwrap_or_else(PoisonError::into_inner);
         let index = slot.get_or_insert_with(|| SemanticIndex::new(Arc::clone(e)));
-        index.strongest(ws, path, text) >= STRONG_SIMILARITY
+        let out = |p: &VaultPath| p == path || self.skips(p);
+        index.strongest(ws, &out, text) >= STRONG_SIMILARITY
     }
 
     /// True when a run of a note may carry passages of other notes: `contradiction` is enabled
@@ -458,15 +488,17 @@ impl<L: LlmClient> ReaderSession<L> {
         path: &VaultPath,
         blocks: &[delu_ai::BlockText],
     ) -> Vec<Earlier> {
+        // Never the note itself, and never a note in a skipped folder.
+        let out = |p: &VaultPath| p == path || self.skips(p);
         if let Some(e) = self.embedder.as_ref().filter(|e| e.available()) {
             let mut slot = self.semantic.lock().unwrap_or_else(PoisonError::into_inner);
             let index = slot.get_or_insert_with(|| SemanticIndex::new(Arc::clone(e)));
-            return index.retrieve(ws, path, blocks, MAX_EARLIER);
+            return index.retrieve(ws, &out, blocks, MAX_EARLIER);
         }
         self.keywords
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retrieve(ws, path, blocks, MAX_EARLIER)
+            .retrieve(ws, &out, blocks, MAX_EARLIER)
     }
 
     /// Starts from a saved feedback ledger. Feedback filed under a note's path (from before
@@ -639,6 +671,9 @@ impl<L: LlmClient> ReaderSession<L> {
 
     /// Settled blocks of `path` that the decision model has not been asked about yet.
     pub fn blocks_for_remote(&self, path: &VaultPath, now: u64) -> Vec<BlockText> {
+        if self.skips(path) {
+            return Vec::new();
+        }
         self.notes
             .get(path)
             .map_or_else(Vec::new, |st| st.engine.blocks_for_remote(now))
@@ -1132,6 +1167,9 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Result<PendingRun, ReaderError> {
+        if self.skips(path) {
+            return Err(ReaderError::Skipped);
+        }
         self.open_note(ws, path)?;
         self.sync(ws, path, None, now)?;
         let doc = delu_md::parse(ws.text(path).unwrap_or_default());
@@ -1181,7 +1219,7 @@ impl<L: LlmClient> ReaderSession<L> {
     ) -> Result<Option<PendingRun>, ReaderError> {
         self.repair_stops(now);
         self.sync_engines();
-        if self.gone_refusal(AiTask::Critique, now).is_some() {
+        if self.skips(path) || self.gone_refusal(AiTask::Critique, now).is_some() {
             return Ok(None);
         }
         self.open_note(ws, path)?;
@@ -1231,6 +1269,7 @@ impl<L: LlmClient> ReaderSession<L> {
         let looked: Vec<(VaultPath, delu_ai::BlockId, u64, bool)> = this
             .notes
             .iter()
+            .filter(|(p, _)| !this.skips(p))
             .flat_map(|(p, st)| {
                 // With contradiction off or muted no other note is searched at all.
                 let wanted = this.wants_earlier(&st.engine.settings().enabled_kinds, &st.key, now);
@@ -1254,7 +1293,12 @@ impl<L: LlmClient> ReaderSession<L> {
         // the library together, and restored reads start one at a time,
         // the 90 s gap apart, across notes. The per-note gap still applies
         // inside each engine.
-        let mut order: Vec<VaultPath> = self.notes.keys().cloned().collect();
+        let mut order: Vec<VaultPath> = self
+            .notes
+            .keys()
+            .filter(|p| !self.skips(p))
+            .cloned()
+            .collect();
         order.sort_by_key(|p| {
             (
                 self.notes
@@ -1308,7 +1352,10 @@ impl<L: LlmClient> ReaderSession<L> {
     pub fn next_wake(&self, now: u64) -> Option<u64> {
         let recent = self.library_run_starts(now);
         let mut best: Option<u64> = None;
-        for st in self.notes.values() {
+        for (path, st) in &self.notes {
+            if self.skips(path) {
+                continue;
+            }
             let Some(mut w) = st.engine.next_wake(now) else {
                 continue;
             };

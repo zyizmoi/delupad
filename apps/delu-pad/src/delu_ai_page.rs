@@ -11,7 +11,9 @@ use gpui::{
 
 use crate::app::Workspace;
 use crate::delu_ai_rows::{AgreeRow, SimilarRow, agree_row, set_agree};
+use crate::delu_consent::{Action, Row};
 use crate::delu_sync::EmbedPhase;
+use crate::delu_sync::link::Wait;
 use crate::delu_theme::{Token, color};
 use crate::input::{TextField, TextFieldEvent};
 use crate::settings::{Preferences, switch_labeled};
@@ -416,7 +418,9 @@ impl Workspace {
     }
 
     fn ask_row(&self, p: &Preferences, shape: &PageShape, cx: &mut Context<Self>) -> AnyElement {
-        let on = p.reader.questions_enabled;
+        // Before the yes nothing that needs the AI is on, and the switch asks for it.
+        let held = shape.ai && crate::delu_consent::live_held(cx);
+        let on = !held && p.reader.questions_enabled;
         let picture = tile("reader-pic-ask")
             .child(marked_sentence(!shape.ai || on))
             .when(shape.ai && on, |d| {
@@ -437,7 +441,13 @@ impl Workspace {
                     ASK_TITLE,
                     on,
                     false,
-                    move |w, cx| w.set_pref(|p| p.reader.questions_enabled = !on, cx),
+                    move |w, cx| {
+                        if held {
+                            crate::delu_consent::request(Action::TurnOn(Row::Ask), cx);
+                        } else {
+                            w.set_pref(|p| p.reader.questions_enabled = !on, cx);
+                        }
+                    },
                     cx,
                 ),
             )
@@ -479,10 +489,11 @@ impl Workspace {
                 "reader-similar-bar",
                 (received as f64 / total.max(1) as f64) as f32,
             )),
-            SimilarRow::Waiting => {
+            SimilarRow::Waiting | SimilarRow::Held(Wait::Wifi) => {
                 base.items_start()
                     .child(retry("reader-similar-download", "Download now", cx))
             }
+            SimilarRow::Held(Wait::Connection) => base.child(mono_line("links only")),
             SimilarRow::Failed => {
                 base.items_start()
                     .child(retry("reader-similar-retry", "Try again", cx))
@@ -500,19 +511,18 @@ impl Workspace {
             SimilarRow::Desktop => {
                 format!("{SIMILAR_DOES} Only in the desktop app and on Android.")
             }
-            SimilarRow::Fetching if self.sync.embed_verifying => {
-                "Checking the files on this device\u{2026}".to_owned()
-            }
-            SimilarRow::Fetching => format!(
-                "Downloading {} of {} MB",
-                received / 1_000_000,
-                total / 1_000_000
-            ),
+            SimilarRow::Fetching | SimilarRow::Held(Wait::Connection) => self
+                .download_line()
+                .map(|(line, _)| line)
+                .unwrap_or_default(),
             SimilarRow::Failed => match &self.sync.embed {
                 EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
                 _ => format!("{SIMILAR_DOES}{tail}"),
             },
             SimilarRow::Waiting => format!("{SIMILAR_DOES} One 30 MB download.{tail}"),
+            SimilarRow::Held(Wait::Wifi) => {
+                "Downloads 30 MB when you\u{2019}re on Wi-Fi.".to_owned()
+            }
             SimilarRow::Off { download } | SimilarRow::On { download } => {
                 let once = if download { " One 30 MB download." } else { "" };
                 format!("{SIMILAR_DOES}{once}{tail}")
@@ -545,6 +555,13 @@ impl Workspace {
         shape: &PageShape,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Before the yes the switch stands off, and pressing it asks.
+        let unasked = row != AgreeRow::NoAi && crate::delu_consent::live_held(cx);
+        let row = match row {
+            AgreeRow::Set { .. } if unasked => AgreeRow::Set { on: false },
+            AgreeRow::NeedsSimilar { .. } if unasked => AgreeRow::NeedsSimilar { on: false },
+            row => row,
+        };
         let reading_only = row == (AgreeRow::Set { on: true })
             && !crate::settings::prefs().graph.ai_relations_on();
         let both = !reading_only && matches!(row, AgreeRow::NoAi | AgreeRow::Set { on: true });
@@ -562,7 +579,13 @@ impl Workspace {
                 AGREE_TITLE,
                 on,
                 held,
-                move |w, cx| w.set_pref(|p| set_agree(p, !on), cx),
+                move |w, cx| {
+                    if unasked {
+                        crate::delu_consent::request(Action::TurnOn(Row::Agree), cx);
+                    } else {
+                        w.set_pref(|p| set_agree(p, !on), cx);
+                    }
+                },
                 cx,
             )
         };

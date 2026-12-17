@@ -7,7 +7,9 @@ use super::{fake_bridge_http, open_with_text, ready_remote};
 use crate::app::Workspace;
 use crate::delu_ai_rows::{AgreeRow, TENSION_KIND, agree_on, agree_row};
 use crate::delu_sync::capability::set_similar_files_for_test;
-use crate::delu_sync::prefs::{set_meaning_for_test, set_started_for_test};
+use crate::delu_sync::prefs::{
+    Owed, set_meaning_for_test, set_owed_for_test, set_started_for_test,
+};
 use crate::delu_sync::{EmbedPhase, SimilarFiles};
 use crate::settings::Page;
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -46,6 +48,8 @@ impl Drop for Device {
         set_meaning_for_test(None);
         set_started_for_test(None);
         set_similar_files_for_test(false);
+        set_owed_for_test(Owed::No);
+        crate::delu_sync::link::set_for_test(crate::delu_sync::link::Link::Open);
     }
 }
 

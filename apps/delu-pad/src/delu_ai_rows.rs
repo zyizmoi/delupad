@@ -2,16 +2,28 @@
 //! saves (docs/spec/specs/ai-connections.md §4.1, §4.3 and §7). Pure state first, so the
 //! page, the gates and the tests read one rule.
 
-use gpui::{AsyncApp, Context};
+use futures::StreamExt as _;
+use gpui::{AsyncApp, Context, Global, WeakEntity};
 
 use crate::app::Workspace;
 use crate::delu_reader::state::say;
 use crate::delu_sync::capability::MeaningSearch;
+use crate::delu_sync::link::{self, Link, Wait};
+use crate::delu_sync::prefs::Owed;
 use crate::delu_sync::{EmbedPhase, SimilarFiles};
 use crate::settings::Preferences;
 
 /// The tension kind's place in [`crate::delu_settings::KINDS`].
 pub(crate) const TENSION_KIND: usize = 4;
+
+/// The window that fetches: one at a time, or two would write the same files.
+struct Fetcher(WeakEntity<Workspace>);
+
+impl Global for Fetcher {}
+
+/// After a download broke off, how long a save or a window coming forward leaves it alone.
+/// A change of the connection itself does not wait.
+const RETRY_AFTER_MS: u64 = 60_000;
 
 /// Whether pairs of similar notes may be compared: the agree row and its single switch.
 pub(crate) fn comparing_on(p: &Preferences) -> bool {
@@ -50,6 +62,8 @@ pub(crate) struct Similar {
     pub(crate) armed: bool,
     /// What this build can do.
     pub(crate) device: MeaningSearch,
+    /// Why a download that is owed has not started.
+    pub(crate) hold: Option<Wait>,
 }
 
 /// What the Find similar notes row shows.
@@ -63,6 +77,8 @@ pub(crate) enum SimilarRow {
     On { download: bool },
     /// On, and the files are on their way.
     Fetching,
+    /// On; the download waits for Wi-Fi or a connection and starts by itself then.
+    Held(Wait),
     /// On, asked for before, the files are gone and nothing is fetching them.
     Waiting,
     /// On, and fetching or loading failed.
@@ -89,6 +105,11 @@ impl Similar {
             return SimilarRow::Off {
                 download: missing && !usable,
             };
+        }
+        let off_and_absent =
+            self.phase == EmbedPhase::Off && !usable && self.files != SimilarFiles::Kept;
+        if let Some(wait) = self.hold.filter(|_| off_and_absent) {
+            return SimilarRow::Held(wait);
         }
         match self.phase {
             EmbedPhase::Failed(_) => SimilarRow::Failed,
@@ -179,7 +200,201 @@ impl Workspace {
             phase: self.sync.embed.clone(),
             armed: self.sync.embed_armed,
             device: crate::delu_sync::capability::meaning_search(self),
+            hold: self.sync.hold,
         }
+    }
+
+    /// A press on the switch or its button, which names the size: the files are fetched at
+    /// once on any connection. Off stops a running download and frees what it fetched.
+    pub(crate) fn similar_pressed(&mut self, on: bool, cx: &mut Context<Self>) {
+        let owed = if on && self.sync.similar_files != SimilarFiles::Kept {
+            Owed::ByPress
+        } else {
+            Owed::No
+        };
+        let _ = crate::delu_sync::prefs::update(|p| {
+            p.meaning_search = on;
+            p.similar_started |= on;
+            p.similar_owed = owed;
+        });
+        self.sync.hold = None;
+        self.sync.broke_at_ms = 0;
+        if on {
+            let me = cx.entity().downgrade();
+            cx.set_global(Fetcher(me));
+            self.watch_link(cx);
+        } else {
+            self.similar_stop_download();
+        }
+    }
+
+    /// The consent sheet's yes. `named`: the sheet named the download, which then starts by
+    /// itself, waiting for Wi-Fi on a limited connection.
+    pub(crate) fn similar_after_yes(&mut self, named: bool, cx: &mut Context<Self>) {
+        let facts = self.similar_facts();
+        if named {
+            let _ = crate::delu_sync::prefs::update(|p| {
+                p.similar_started = true;
+                p.similar_owed = Owed::ByYes;
+            });
+        } else if facts.wanted && facts.files == SimilarFiles::Kept {
+            let _ = crate::delu_sync::prefs::update(|p| p.similar_started = true);
+        }
+        self.similar_drive(false, cx);
+    }
+
+    /// Starts the download the yes or a press is still owed, or says what it waits for.
+    /// Called when something that could change the answer happens; nothing polls.
+    /// `link_changed`: the connection itself changed, so a download that broke off goes at
+    /// once.
+    pub(crate) fn similar_drive(&mut self, link_changed: bool, cx: &mut Context<Self>) {
+        let owed = crate::delu_sync::prefs::get().similar_owed;
+        if owed == Owed::No {
+            self.set_hold(None, cx);
+            return;
+        }
+        let facts = self.similar_facts();
+        let allowed = owed == Owed::ByPress || crate::settings::prefs().reader.is_confirmed();
+        if !facts.wanted || facts.device == MeaningSearch::DesktopOnly || !allowed {
+            self.set_hold(None, cx);
+            return;
+        }
+        if facts.phase != EmbedPhase::Off || facts.armed {
+            return;
+        }
+        if crate::delu_sync::similar_model::ready(cx).is_some() {
+            self.sync.similar_files = SimilarFiles::Kept;
+        }
+        match self.sync.similar_files {
+            // The look drives again when it lands.
+            SimilarFiles::Unchecked => return self.similar_check(cx),
+            SimilarFiles::Checking => return,
+            SimilarFiles::Kept => {
+                self.similar_settled();
+                self.set_hold(None, cx);
+                return;
+            }
+            SimilarFiles::Missing => {}
+        }
+        if !link_changed
+            && crate::time::now_ms().saturating_sub(self.sync.broke_at_ms) < RETRY_AFTER_MS
+        {
+            return;
+        }
+        if self.another_window_fetches(cx) {
+            return;
+        }
+        self.watch_link(cx);
+        let link = link::current();
+        let pressed = owed == Owed::ByPress;
+        // The system has not said yet: its answer comes back here.
+        if link == Link::Pending && !pressed {
+            return;
+        }
+        let phone = cfg!(target_os = "android")
+            || crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact;
+        let wait = link::wait_for(link, phone, pressed);
+        self.set_hold(wait, cx);
+        if wait.is_none() {
+            let me = cx.entity().downgrade();
+            cx.set_global(Fetcher(me));
+            self.sync.embed_armed = true;
+            self.sync_poke();
+            #[cfg(target_family = "wasm")]
+            self.web_embed_kick(cx);
+        }
+    }
+
+    /// What the foot of Connections says about the similar-notes download while there is
+    /// something to say, and whether it is moving.
+    pub(crate) fn download_line(&self) -> Option<(String, bool)> {
+        match self.similar_facts().row() {
+            SimilarRow::Fetching if self.sync.embed_verifying => {
+                Some(("Checking the files on this device\u{2026}".to_owned(), true))
+            }
+            SimilarRow::Fetching => {
+                let total = self
+                    .sync
+                    .embed_total
+                    .unwrap_or_else(crate::delu_sync::embed::total_bytes);
+                Some((
+                    format!(
+                        "Downloading {} of {} MB",
+                        self.sync.embed_received / 1_000_000,
+                        total / 1_000_000
+                    ),
+                    true,
+                ))
+            }
+            SimilarRow::Held(Wait::Wifi) => Some(("Waiting for Wi-Fi".to_owned(), false)),
+            SimilarRow::Held(Wait::Connection) => {
+                Some(("Waiting for a connection".to_owned(), false))
+            }
+            _ => None,
+        }
+    }
+
+    /// One window downloads at a time: two would write the same files.
+    fn another_window_fetches(&self, cx: &mut Context<Self>) -> bool {
+        let me = cx.entity_id();
+        cx.try_global::<Fetcher>()
+            .and_then(|f| f.0.upgrade())
+            .filter(|w| w.entity_id() != me)
+            .is_some_and(|w| {
+                let other = &w.read(cx).sync;
+                other.embed_armed && other.embed != EmbedPhase::Ready
+                    || other.embed == EmbedPhase::Downloading
+            })
+    }
+
+    fn set_hold(&mut self, hold: Option<Wait>, cx: &mut Context<Self>) {
+        if self.sync.hold != hold {
+            self.sync.hold = hold;
+            cx.notify();
+        }
+    }
+
+    /// Nothing more is owed: the files are here, the row went off or the download failed for
+    /// a reason another try would not change.
+    pub(crate) fn similar_settled(&mut self) {
+        if crate::delu_sync::prefs::get().similar_owed != Owed::No {
+            let _ = crate::delu_sync::prefs::update(|p| p.similar_owed = Owed::No);
+        }
+        self.sync.hold = None;
+    }
+
+    /// Stops the running download, which removes what it wrote.
+    pub(crate) fn similar_stop_download(&mut self) {
+        if let Some(download) = self.sync.download.take() {
+            download.cancel();
+        }
+    }
+
+    /// The connection gave way: the download stays owed and goes on when there is one.
+    pub(crate) fn similar_broke(&mut self, cx: &mut Context<Self>) {
+        self.sync.embed = EmbedPhase::Off;
+        self.sync.embed_armed = false;
+        self.sync.embed_verifying = false;
+        self.sync.broke_at_ms = crate::time::now_ms();
+        self.sync.hold = Some(Wait::Connection);
+        self.watch_link(cx);
+        cx.notify();
+    }
+
+    /// Listens for changes of the connection, once for this window.
+    fn watch_link(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.sync.link_watching, true) {
+            return;
+        }
+        let mut changes = link::watch();
+        cx.spawn(async move |this, cx| {
+            while changes.next().await.is_some() {
+                if this.update(cx, |w, cx| w.similar_drive(true, cx)).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// A press on Find similar notes (or its Turn on).
@@ -226,6 +441,7 @@ impl Workspace {
                         w.similar_load_kept(cx);
                     }
                 }
+                w.similar_drive(false, cx);
                 cx.notify();
             });
         })
@@ -262,6 +478,8 @@ impl Workspace {
     /// Both single switches are off: the model goes now, not at the next start.
     pub(crate) fn similar_unused(&mut self, cx: &mut Context<Self>) {
         crate::delu_sync::similar_model::release(cx);
+        self.similar_stop_download();
+        self.similar_settled();
         self.sync.embed_armed = false;
         self.similar_drop_closed(cx);
         self.gx_live_clear();
@@ -337,6 +555,31 @@ mod tests {
             phase: EmbedPhase::Off,
             armed: false,
             device: MeaningSearch::NeedsDownload,
+            hold: None,
+        }
+    }
+
+    #[test]
+    fn a_download_that_waits_shows_the_row_on() {
+        for wait in [Wait::Wifi, Wait::Connection] {
+            let held = Similar {
+                started: true,
+                hold: Some(wait),
+                ..facts()
+            };
+            assert_eq!(held.row(), SimilarRow::Held(wait));
+            assert!(held.row().on());
+            // Switched off, or with the files here, there is nothing to wait for.
+            let off = Similar {
+                wanted: false,
+                ..held.clone()
+            };
+            assert!(!off.row().on());
+            let kept = Similar {
+                files: SimilarFiles::Kept,
+                ..held
+            };
+            assert_eq!(kept.row(), SimilarRow::On { download: false });
         }
     }
 

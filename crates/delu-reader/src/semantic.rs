@@ -113,28 +113,30 @@ impl SemanticIndex {
         }
     }
 
-    /// The cosine similarity of the closest block of another note to `text`; 0 when there is none.
+    /// The cosine similarity of the closest block to `text` among the notes `out` does not leave
+    /// out; 0 when there is none.
     pub(crate) fn strongest<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &Workspace<V, C, I>,
-        own: &VaultPath,
+        out: &dyn Fn(&VaultPath) -> bool,
         text: &str,
     ) -> f32 {
         self.sync(ws);
         let q = self.embedder.embed(text);
         self.index
-            .search_by(&q, 1, |e| &e.path != own)
+            .search_by(&q, 1, |e| !out(&e.path))
             .first()
             .map_or(0.0, |h| h.score)
     }
 
-    /// The best `limit` blocks of other notes closest in meaning to any block of `review`.
+    /// The best `limit` blocks closest in meaning to any block of `review`, from the notes `out`
+    /// does not leave out.
     ///
     /// Best score first; ties break by note id then block id, so the result is deterministic.
     pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &Workspace<V, C, I>,
-        own: &VaultPath,
+        out: &dyn Fn(&VaultPath) -> bool,
         review: &[BlockText],
         limit: usize,
     ) -> Vec<Earlier> {
@@ -145,7 +147,7 @@ impl SemanticIndex {
         let mut best: BTreeMap<(&str, &str), (f32, &Entry)> = BTreeMap::new();
         for b in review {
             let q = self.embedder.embed(&b.text);
-            for hit in self.index.search_by(&q, limit, |e| &e.path != own) {
+            for hit in self.index.search_by(&q, limit, |e| !out(&e.path)) {
                 if hit.score < MIN_SIMILARITY {
                     break;
                 }

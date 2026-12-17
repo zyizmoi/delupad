@@ -80,11 +80,54 @@ struct DownloadProgressInner {
     received: std::sync::atomic::AtomicU64,
     total: std::sync::atomic::AtomicU64,
     verifying: std::sync::atomic::AtomicBool,
+    cancelled: std::sync::atomic::AtomicBool,
+    broken: std::sync::atomic::AtomicBool,
+    /// Ends the request in flight (native).
+    abort: std::sync::Mutex<Option<futures::future::AbortHandle>>,
 }
 
 impl DownloadProgress {
     pub(crate) fn new() -> Self {
         Self::default()
+    }
+
+    /// Stops this download: the request in flight ends and what it wrote is removed.
+    pub(crate) fn cancel(&self) {
+        self.inner
+            .cancelled
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        if let Some(abort) = self.inner.abort.lock().ok().and_then(|a| a.clone()) {
+            abort.abort();
+        }
+    }
+
+    pub(crate) fn cancelled(&self) -> bool {
+        self.inner
+            .cancelled
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The handle that ends the request in flight; a download already stopped ends at once.
+    #[cfg(not(target_family = "wasm"))]
+    fn set_abort(&self, handle: futures::future::AbortHandle) {
+        if let Ok(mut a) = self.inner.abort.lock() {
+            *a = Some(handle.clone());
+        }
+        if self.cancelled() {
+            handle.abort();
+        }
+    }
+
+    /// The connection gave way, as against a server or a file that was wrong: the download
+    /// goes on by itself when there is a connection.
+    pub(crate) fn set_broken(&self) {
+        self.inner
+            .broken
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub(crate) fn broken(&self) -> bool {
+        self.inner.broken.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub(crate) fn report(&self, received: u64, total: Option<u64>) {
@@ -156,7 +199,8 @@ pub(crate) struct HttpFetch;
 #[cfg(not(target_family = "wasm"))]
 impl Fetch for HttpFetch {
     fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
-        self.fetch(url, max_bytes, std::sync::Arc::new(|_, _| {}))
+        let own = DownloadProgress::new();
+        self.fetch(url, max_bytes, std::sync::Arc::new(|_, _| {}), &own)
     }
 
     fn get_with_progress(
@@ -167,13 +211,14 @@ impl Fetch for HttpFetch {
         base: u64,
         total: u64,
     ) -> Result<Vec<u8>, String> {
-        let progress = progress.clone();
+        let reports = progress.clone();
         self.fetch(
             url,
             max_bytes,
             std::sync::Arc::new(move |received, _server_total| {
-                progress.report(base.saturating_add(received), Some(total));
+                reports.report(base.saturating_add(received), Some(total));
             }),
+            progress,
         )
     }
 }
@@ -184,7 +229,8 @@ impl HttpFetch {
         &self,
         url: &str,
         max_bytes: u64,
-        progress: delu_ports::ProgressReporter,
+        reports: delu_ports::ProgressReporter,
+        download: &DownloadProgress,
     ) -> Result<Vec<u8>, String> {
         use delu_ports::{HttpMethod, HttpRequest};
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -193,9 +239,15 @@ impl HttpFetch {
             .map_err(|e| e.to_string())?;
         let req = HttpRequest::new(HttpMethod::Get, url).timeout_ms(900_000);
         let http = crate::delu_egress::model_http();
+        let (send, abort) = futures::future::abortable(http.send_with_progress(req, reports));
+        download.set_abort(abort);
         let res = rt
-            .block_on(http.send_with_progress(req, progress))
-            .map_err(|e| e.to_string())?;
+            .block_on(send)
+            .map_err(|_| "stopped".to_owned())?
+            .map_err(|e| {
+                download.set_broken();
+                e.to_string()
+            })?;
         check_response(res.status, res.body.len() as u64, max_bytes)?;
         Ok(res.body)
     }
@@ -231,6 +283,8 @@ pub(crate) trait ModelStore {
     fn read(&self, name: &str) -> Option<Vec<u8>>;
     /// Keeps `bytes` under `name`.
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String>;
+    /// Forgets `name`.
+    fn remove(&self, name: &str);
 }
 
 /// Makes sure the model is in `store`: files that check out stay, the others are
@@ -255,15 +309,28 @@ pub(crate) fn ensure_in_progress(
 ) -> Result<(), String> {
     let total: u64 = files.iter().map(|f| f.bytes).sum();
     let mut done: u64 = 0;
+    let mut wrote = Vec::new();
+    // Stopped by the switch: only what this run wrote goes.
+    let stopped = |wrote: &[&str]| {
+        for name in wrote {
+            store.remove(name);
+        }
+        Err("stopped".to_owned())
+    };
     for f in files {
+        if progress.cancelled() {
+            return stopped(&wrote);
+        }
         if store.read(f.name).is_some_and(|b| verified(f, &b)) {
             done = done.saturating_add(f.bytes);
             progress.report(done, Some(total));
             continue;
         }
-        let bytes = net
-            .get_with_progress(f.url, f.bytes, progress, done, total)
-            .map_err(|e| e.to_string())?;
+        let bytes = net.get_with_progress(f.url, f.bytes, progress, done, total);
+        if progress.cancelled() {
+            return stopped(&wrote);
+        }
+        let bytes = bytes?;
         progress.set_verifying(true);
         let ok = verified(f, &bytes);
         progress.set_verifying(false);
@@ -274,8 +341,12 @@ pub(crate) fn ensure_in_progress(
             ));
         }
         store.write(f.name, &bytes)?;
+        wrote.push(f.name);
         done = done.saturating_add(f.bytes);
         progress.report(done, Some(total));
+    }
+    if progress.cancelled() {
+        return stopped(&wrote);
     }
     Ok(())
 }
@@ -297,6 +368,9 @@ struct FolderStore<'a>(&'a Path);
 impl ModelStore for FolderStore<'_> {
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         std::fs::read(self.0.join(name)).ok()
+    }
+    fn remove(&self, name: &str) {
+        let _ = std::fs::remove_file(self.0.join(name));
     }
     fn write(&self, name: &str, bytes: &[u8]) -> Result<(), String> {
         use std::io::Write as _;
@@ -635,6 +709,10 @@ mod tests {
     }
 
     impl ModelStore for MemoryStore {
+        fn remove(&self, name: &str) {
+            self.files.borrow_mut().remove(name);
+        }
+
         fn read(&self, name: &str) -> Option<Vec<u8>> {
             self.get(name)
         }
@@ -696,5 +774,37 @@ mod tests {
         let e = ensure_in(&store, &[f], &net).unwrap_err();
         assert!(e.contains("did not match"), "{e}");
         assert_eq!(store.get(f.name), None, "nothing unverified is kept");
+    }
+
+    /// Switching the row off stops the download and frees what this run fetched; a file
+    /// that was already there stays.
+    #[test]
+    fn a_stopped_download_frees_only_what_it_fetched() {
+        /// Serves each file's bytes and stops the download while the second is in flight.
+        struct Stop(DownloadProgress);
+        impl Fetch for Stop {
+            fn get(&self, url: &str, _max: u64) -> Result<Vec<u8>, String> {
+                if url.ends_with("third") {
+                    self.0.cancel();
+                }
+                Ok(url.as_bytes().to_vec())
+            }
+        }
+        let file = |name: &'static str, url: &'static str| ModelFile {
+            url,
+            name,
+            ..file_for(url.as_bytes())
+        };
+        let files = [
+            file("here", "https://example.invalid/first"),
+            file("fetched", "https://example.invalid/second"),
+            file("in flight", "https://example.invalid/third"),
+        ];
+        let store = MemoryStore::seeded("here", b"https://example.invalid/first");
+        let progress = DownloadProgress::new();
+        let net = Stop(progress.clone());
+        assert!(ensure_in_progress(&store, &files, &net, &progress).is_err());
+        let kept: Vec<String> = store.files.borrow().keys().cloned().collect();
+        assert_eq!(kept, ["here"]);
     }
 }

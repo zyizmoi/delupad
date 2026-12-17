@@ -43,6 +43,8 @@ mod navigation;
 
 mod new_note;
 
+mod one_yes;
+
 mod overlap_marks;
 
 mod palette;

@@ -6094,6 +6094,7 @@ impl Workspace {
                 })
                 .children(self.render_history_banner(window, cx))
                 .children(self.consent_banner(cx))
+                .children(self.skip_notice(cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the

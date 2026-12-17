@@ -3142,6 +3142,8 @@ impl Workspace {
                 None,
                 false,
             )
+        } else if let Some((line, moving)) = self.download_line() {
+            (line, moving, None, false)
         } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held) {
             let mut line = phrase.to_owned();
             if let Some(f) = line.get_mut(0..1) {

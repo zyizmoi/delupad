@@ -783,22 +783,6 @@ impl Provider {
         Some(format!("OpenRouter passes the request to {vendor}."))
     }
 
-    /// The path line under the lead: the two hops the text takes, lower case as written.
-    #[must_use]
-    pub fn delivery_path(self, model: &str) -> String {
-        let host = self.host();
-        match self.upstream(model) {
-            Some(line) => {
-                let vendor = line
-                    .trim_end_matches('.')
-                    .rsplit_once(" to ")
-                    .map_or("the maker of the model you pick", |(_, v)| v);
-                format!("your draft \u{2192} {host} \u{2192} {vendor} \u{2192} Delu's notes")
-            }
-            None => format!("your draft \u{2192} {host} \u{2192} Delu's notes"),
-        }
-    }
-
     /// Where this platform keeps a key, as the sheet and Settings say it.
     #[must_use]
     pub fn key_location() -> &'static str {
@@ -925,16 +909,6 @@ impl Cadence {
         }
     }
 
-    /// One line under the cadence control: the consequence of the selected row.
-    #[must_use]
-    pub fn consequence(self) -> &'static str {
-        match self {
-            Cadence::Paragraph => "Reads after each paragraph. You can change this later.",
-            Cadence::FiveMinutes => "Reads while you write, at most every 5 minutes.",
-            Cadence::OnAsk => "Reads only when you press Check me.",
-        }
-    }
-
     /// The reader mode this cadence runs. One table: the settings control, the palette commands
     /// and the bridge all go through it (B2-10).
     #[must_use]
@@ -1048,6 +1022,14 @@ pub struct ReaderPrefs {
     /// `consent_once` at any version.
     #[serde(default)]
     pub consent_version: u8,
+    /// The only yes so far was to the sheet for a model on this computer, which says nothing
+    /// is sent: it does not cover a provider on the internet.
+    #[serde(default)]
+    pub consent_local_only: bool,
+    /// The one line that says Delu now skips the folders on the list was answered, or a yes
+    /// on a sheet that names them came first: it is not shown again.
+    #[serde(default)]
+    pub skip_notice_seen: bool,
     /// The per-provider answers from before consent was asked once ever. Read once at load,
     /// migrated into `consent_once`, then dropped: never saved again.
     #[serde(default, skip_serializing)]
@@ -1120,6 +1102,8 @@ impl Default for ReaderPrefs {
             consent_once: false,
             consent_declined: false,
             consent_version: 0,
+            consent_local_only: false,
+            skip_notice_seen: false,
             confirmed: Vec::new(),
             daily_cap_cents: 100,
             dev: false,
@@ -1376,15 +1360,18 @@ impl ReaderPrefs {
     }
 
     /// Whether this device has answered the consent sheet. Asked once ever: the answer
-    /// covers every remote provider, note and cap crossing; the sheet itself still names
-    /// the current provider, host and model.
+    /// covers every provider, note and cap crossing; the sheet itself names the provider it
+    /// was asked for. One exception: a yes for a model on this computer said nothing is
+    /// sent, so it does not cover a provider on the internet.
     #[must_use]
     pub fn is_confirmed(&self) -> bool {
-        self.consent_once
+        self.consent_once && !(self.consent_local_only && self.provider.is_remote())
     }
 
-    /// Records the sheet's answer.
+    /// Records the yes on the sheet of the provider in use.
     pub fn confirm(&mut self) {
+        self.consent_local_only =
+            self.provider.is_local() && (!self.consent_once || self.consent_local_only);
         self.consent_once = true;
         self.consent_declined = false;
         self.consent_version = self.consent_version.max(CURRENT_CONSENT_VERSION);
@@ -1417,6 +1404,7 @@ impl ReaderPrefs {
         self.consent_once = false;
         self.consent_declined = false;
         self.consent_version = 0;
+        self.consent_local_only = false;
     }
 
     /// Load-time migration: a library saved on the old Ollama or LM Studio row moves to
@@ -1481,6 +1469,11 @@ pub(crate) fn consent_held(
 ) -> bool {
     // the provider the reader really runs on: a dev-only pick without the dev options is no provider
     let p = effective_provider(prefs);
+    if p.is_local() {
+        // Its own sheet, which says nothing leaves this computer (local AI builds only:
+        // otherwise a saved local choice counts as not connected).
+        return !prefs.is_confirmed();
+    }
     p.is_remote()
         && !prefs.is_confirmed()
         && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
@@ -3597,7 +3590,7 @@ fn scroll_focused_into_view(scroll: &ScrollHandle, window: &mut Window, cx: &mut
 }
 
 /// "$1.00" for a limit in cents.
-fn dollars(cents: u32) -> String {
+pub(crate) fn dollars(cents: u32) -> String {
     format!("${}.{:02}", cents / 100, cents % 100)
 }
 
