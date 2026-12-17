@@ -101,7 +101,7 @@ Real examples from the mockups:
 | A single note | note — never document, page or subdocument |
 | The collection | library — except Obsidian's own "vault folder" |
 
-Other copy to reuse as a pattern: "Search or do anything…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to draw yet", "Added `supports` to this note's frontmatter · Undo", "The grey text is what lands in the file. Type it instead and skip the menu.", "Swipe right for fair point, left to dismiss. Undo for 8 seconds.", "You dismissed two fallacy notes. Fewer like this?"
+Other copy to reuse as a pattern: "Search or do anything…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to draw yet", "Added `supports` to this note's frontmatter · Undo", "The grey text is what lands in the file. Type it instead and skip the menu.", "You dismissed two fallacy notes. Fewer like this?"
 
 Don't: say "AI" where "Delu" fits, write "Oops" or "Great job", use "issues" or "errors" for reader notes, or let the reader produce a sentence the writer could paste.
 
