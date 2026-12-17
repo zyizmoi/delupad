@@ -304,10 +304,35 @@ impl Workspace {
         } else {
             format!("About {pairs} comparison{s}, up to {cost}")
         };
+        let off = !running && pairs == 0;
         let (id, label): (&'static str, &'static str) = if running {
             ("gx-pass-stop", "Stop")
         } else {
             ("gx-pass", "Check the whole library")
+        };
+        let button = btn(id, label)
+            .debug_selector(move || if off { format!("{id}-off") } else { id.into() })
+            .when(phone, |d| d.h(px(44.)));
+        let button = if off {
+            button
+                .opacity(0.5)
+                .cursor_default()
+                .role(Role::Button)
+                .aria_label(SharedString::from(format!("{label}, unavailable")))
+                .into_any_element()
+        } else {
+            crate::design::focus::focusable(button, 6.)
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    let asked_by = cx.entity_id();
+                    w.graph.update(cx, |g, cx| {
+                        if running {
+                            g.stop_library_pass(cx);
+                        } else {
+                            g.start_library_pass(asked_by, cx);
+                        }
+                    })
+                }))
+                .into_any_element()
         };
         Some(
             div()
@@ -321,24 +346,7 @@ impl Workspace {
                         .text_color(c(Token::Ink3))
                         .child(estimate),
                 )
-                .child(
-                    crate::design::focus::focusable(
-                        btn(id, label)
-                            .debug_selector(move || id.into())
-                            .when(phone, |d| d.h(px(44.))),
-                        6.,
-                    )
-                    .on_click(cx.listener(move |w, _, _, cx| {
-                        let asked_by = cx.entity_id();
-                        w.graph.update(cx, |g, cx| {
-                            if running {
-                                g.stop_library_pass(cx);
-                            } else {
-                                g.start_library_pass(asked_by, cx);
-                            }
-                        })
-                    })),
-                ),
+                .child(button),
         )
     }
 

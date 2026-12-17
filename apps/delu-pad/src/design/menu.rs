@@ -501,7 +501,10 @@ fn open_keys(
     window: &mut Window,
     cx: &mut App,
 ) {
-    let keyboard = first_row || super::focus::visible() || FOCUS_SUB.with(|f| f.get());
+    // A tap is not the keys, though the last key typed still marks the ring's flag: the press
+    // that clears it may not reach the window's root from a sheet.
+    let keyed = super::focus::visible() && !window.last_input_was_touch();
+    let keyboard = first_row || keyed || FOCUS_SUB.with(|f| f.get());
     let typing = window
         .context_stack()
         .iter()

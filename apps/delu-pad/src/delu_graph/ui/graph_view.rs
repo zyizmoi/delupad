@@ -1805,6 +1805,15 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
+                .child({
+                    let (one, two) = (a.title.clone(), b.title.clone());
+                    let words = format!("{one} and {two}");
+                    div()
+                        .debug_selector(move || format!("gx-peek-names {one} / {two}"))
+                        .truncate()
+                        .font_weight(FontWeight(650.))
+                        .child(words)
+                })
                 .child(heading)
                 .children(
                     quotes

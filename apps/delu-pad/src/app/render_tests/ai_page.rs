@@ -699,13 +699,14 @@ fn the_library_check_is_beside_the_tensions(cx: &mut TestAppContext) {
     connect(&ws, cx);
     draw(cx, &ws, size);
     draw(cx, &ws, size);
-    all(cx, &["gx-pass"]);
+    // one note: there, and off
+    all(cx, &["gx-pass-off"]);
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.reader.tensions_row = false, cx);
     });
     draw(cx, &ws, size);
     draw(cx, &ws, size);
-    none(cx, &["gx-pass"]);
+    none(cx, &["gx-pass", "gx-pass-off"]);
 }
 
 /// Rebuild the graph moved to General.

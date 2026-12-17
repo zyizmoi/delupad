@@ -132,6 +132,12 @@ pub(crate) fn row_label(card: &Card, pick: Pick) -> &'static str {
     }
 }
 
+/// How strongly a row of a card's menu is drawn: the ticked one says what stands, so it is
+/// never dimmed with the choices that are off (ai-connections §11).
+fn row_strength(enabled: bool, ticked: bool) -> f32 {
+    if enabled || ticked { 1. } else { 0.45 }
+}
+
 /// The Graph's line for a relation, 22 wide, so the list explains the Graph.
 fn line_sample(word: CardWord) -> AnyElement {
     let f = match word {
@@ -206,7 +212,13 @@ impl Workspace {
 
     /// The cards of one note, asked once per model change.
     pub(crate) fn gx_cards(&self, me: &str, cx: &gpui::App) -> Rc<Vec<Card>> {
-        let writable = self.gx_writable();
+        // The open note's read-only state is about that note alone. A follower tab writes
+        // nothing at all.
+        let writable = if self.reader.path.as_deref() == Some(me) {
+            self.gx_writable()
+        } else {
+            !self.tab_follower_read_only()
+        };
         if let Some((w, v)) = self.gx.memo.borrow().cards.get(me)
             && *w == writable
         {
@@ -225,6 +237,8 @@ impl Workspace {
     /// stands near the paragraph is there and not twice. A card marked since the list was
     /// opened keeps the group and place it had.
     pub(crate) fn gx_listed(&self, me: &str, cx: &gpui::App) -> Vec<(Group, Card)> {
+        #[cfg(test)]
+        self.gx.listed.set(self.gx.listed.get() + 1);
         let near: Vec<NoteKey> = self
             .gx_near_hits(me, cx)
             .iter()
@@ -713,7 +727,7 @@ impl Workspace {
                 )
             } else {
                 // Reached by the keyboard and said aloud, but it does nothing.
-                item.opacity(0.45)
+                item.opacity(row_strength(false, row.is_ticked()))
                     .aria_label(SharedString::from(format!("{label}, {why_off}")))
             };
             menu = menu.child(item);
@@ -874,5 +888,15 @@ impl Workspace {
             window.focus(&h, cx);
         }
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod strength_tests {
+    #[test]
+    fn the_ticked_choice_is_at_full_strength_even_when_it_cannot_be_pressed() {
+        assert_eq!(super::row_strength(false, true), 1.);
+        assert!(super::row_strength(false, false) < 1.);
+        assert_eq!(super::row_strength(true, false), 1.);
     }
 }
