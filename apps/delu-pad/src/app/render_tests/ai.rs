@@ -7408,6 +7408,8 @@ fn the_consent_sheet_leaves_the_saved_cadence_alone(cx: &mut TestAppContext) {
 /// does not take the keys.
 #[gpui::test]
 fn a_toast_stays_under_the_consent_sheet(cx: &mut TestAppContext) {
+    // The sheet slides in on the wall clock; where it stands is what is measured here.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (390., 844.));
     ready_remote(&ws, cx);
@@ -7432,6 +7434,7 @@ fn a_toast_stays_under_the_consent_sheet(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.update(|window, cx| window.focused(cx)), before);
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    crate::design::motion::set_test_level(None);
 }
 
 #[gpui::test]
@@ -8339,6 +8342,8 @@ fn margin_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
 /// to the pill that opened it.
 #[gpui::test]
 fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestAppContext) {
+    // The sheet slides in on the wall clock; its × is pressed where it stands.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
@@ -8402,6 +8407,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
         "the × closed the sheet"
     );
     assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+    crate::design::motion::set_test_level(None);
 }
 
 /// PO-FINDINGS 80: R on a detached comment with nothing selected says
