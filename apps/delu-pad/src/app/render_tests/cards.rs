@@ -207,6 +207,41 @@ fn the_phone_message_has_a_touch_sized_undo(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// A picked card stays where the pointer is while the message is up, and takes its new group
+/// when the message goes, so headings and counts agree.
+#[gpui::test]
+fn a_picked_card_moves_when_the_message_goes(cx: &mut TestAppContext) {
+    let (ws, cx) = found(cx);
+    let before = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_card_with(&me, OTHER, cx).expect("the card")
+    });
+    assert!(cx.debug_bounds("gx-group-tensions").is_some());
+    ws.update_in(cx, |w, window, cx| {
+        w.gx_pick(&before, delu_graph::Pick::Agrees, window, cx);
+    });
+    draw(cx, &ws, DESKTOP);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(7));
+    draw(cx, &ws, DESKTOP);
+    assert!(cx.debug_bounds("gx-toast").is_some());
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_some()
+            && cx.debug_bounds("gx-group-similar").is_none(),
+        "not under the pointer"
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
+    draw(cx, &ws, DESKTOP);
+    assert!(cx.debug_bounds("gx-toast").is_none());
+    assert!(
+        cx.debug_bounds("gx-group-tensions").is_none()
+            && cx.debug_bounds("gx-group-similar").is_some(),
+        "in its new group"
+    );
+}
+
 /// Not related writes nothing into either note; the card leaves and Undo brings it back.
 #[gpui::test]
 fn not_related_writes_no_note_and_undo_brings_the_card_back(cx: &mut TestAppContext) {

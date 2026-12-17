@@ -1080,6 +1080,7 @@ impl Workspace {
         let Some(t) = self.gx.toast.take() else {
             return;
         };
+        self.gx.kept = None;
         let done = match &t.pick {
             Some(picked) => self.graph_undo_pick(picked, window, cx),
             None => Ok(()),
@@ -1106,6 +1107,8 @@ impl Workspace {
             let _ = this.update(cx, |w, cx| {
                 w.gx.toast = None;
                 w.gx.toast_task = None;
+                // a picked card moves to its group now that its message is gone
+                w.gx.kept = None;
                 cx.notify();
             });
         }));

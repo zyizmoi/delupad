@@ -408,8 +408,10 @@ is the other note: `confirm.rs::confirm_relation`. That changes.)
 - A failed write changes nothing and says "Could not save. Nothing
   changed." with Try again. A note that cannot be changed shows the words
   without the arrow, and no menu.
-- A marked card keeps its place until the list is next opened; then
-  disagreeing notes stand under Tensions. Filter counts change at once.
+- A marked card keeps its place until the Undo message goes, so it never
+  moves from under the pointer; then disagreeing notes stand under
+  Tensions, and headings, counts and chips agree. Filter counts change at
+  once.
 - Motion: the menu opens in 160 ms; the new Graph line is drawn in
   240 ms, the old one fades in 120 ms, the "≠" tile lands with
   `--spring-pop`. Off and reduced motion: at once.
