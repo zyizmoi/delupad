@@ -854,7 +854,8 @@ impl Workspace {
     ) {
         self.gx.card_menu = None;
         let me = card.open().as_str().to_owned();
-        // What is on screen now keeps its place until the list is next opened.
+        // What is on screen keeps its place until the Undo message goes, so no card moves
+        // from under the pointer.
         let kept: Vec<(NoteKey, Group)> = self
             .gx_listed(&me, cx)
             .into_iter()
