@@ -1875,6 +1875,7 @@ impl Editor {
         self.core.break_coalescing();
         self.marked = None;
         self.menu = None;
+        self.selecting = None;
         self.slash = None;
         self.cat_generation = None;
         self.struct_key = None;
@@ -1954,6 +1955,9 @@ impl Editor {
         if self.core.dirty {
             // The rows move under the caret: an old row end no longer applies.
             self.caret_row_end = None;
+            // An edit ends the gesture a press began: its offsets are the old text's, and the
+            // held button selects nothing more until the next press.
+            self.selecting = None;
             self.core.dirty = false;
             self.typing = true;
             self.hide_link_card(cx);
