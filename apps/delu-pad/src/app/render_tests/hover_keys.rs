@@ -14,7 +14,6 @@ fn note_text(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
             .core
             .doc
             .plain_text()
-            .into()
     })
 }
 

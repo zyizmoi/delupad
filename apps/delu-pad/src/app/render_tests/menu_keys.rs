@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::app::RowMenu;
+use crate::editor::table::{CellSel, CellSelKind};
 use crate::editor::view::{CtxSub, Menu};
-use delu_doc::model::BlockKind;
+use delu_doc::model::{Align, BlockKind};
 use gpui::{Anchor, Modifiers, MouseButton, point, px};
 
 fn down(cx: &mut VisualTestContext, n: usize) {
@@ -95,6 +96,66 @@ fn return_opens_a_text_menu_row_as_right_does(cx: &mut TestAppContext) {
         matches!(kind, Some(BlockKind::Heading { level: 1, .. })),
         "the first row was lit: {kind:?}"
     );
+}
+
+/// A table's own toolbar keeps its list: it used to be cleared by the text toolbar's draw, so
+/// Turn into, Align and the colour lists never opened.
+#[gpui::test]
+fn a_table_toolbar_list_opens_and_picks(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\n| a | b |\n| - | - |\n| cell one | two |\n\nafter\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let table = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut id = None;
+        e.core.doc.for_each_block(|b| {
+            if id.is_none() && matches!(b.kind, delu_doc::model::BlockKind::Table(_)) {
+                id = Some(b.id);
+            }
+        });
+        id.expect("a table")
+    });
+    let cell = block_with_text(&ws, cx, "cell one");
+    // the keyboard was used last, so the list opens on its first row
+    cx.simulate_keystrokes("f13");
+    asked(cx);
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.core.select_cells(CellSel {
+                table,
+                anchor: (1, 0),
+                head: (1, 0),
+                kind: CellSelKind::Range,
+            });
+            e.menu = Some(Menu::Align);
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert_eq!(
+        ws.read_with(cx, |w, cx| {
+            w.editor.as_ref().expect("the note").read(cx).menu.clone()
+        }),
+        Some(Menu::Align),
+        "the table's list stayed open"
+    );
+    // the first row (left) is lit: ↓ is centre, and ↩ picks it
+    cx.simulate_keystrokes("down");
+    asked(cx);
+    press(cx, "enter");
+    let align = ws.read_with(cx, |w, cx| {
+        w.editor
+            .as_ref()
+            .expect("the note")
+            .read(cx)
+            .core
+            .block(cell)
+            .map(|b| b.align)
+    });
+    assert_eq!(align, Some(Align::Center), "the lit row was picked");
 }
 
 #[gpui::test]
