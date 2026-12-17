@@ -3164,6 +3164,9 @@ impl Workspace {
                     }
                 }
                 EditorEvent::MarginHover(h) => this.reader_hover_span(h.clone(), cx),
+                // a press on the words of the card already open is a press into the text:
+                // the caret lands there and the keys stay with it
+                EditorEvent::MarginSelect(h) if h.is_some() && *h == this.reader.selected => {}
                 EditorEvent::MarginSelect(h) => {
                     if h.is_some() {
                         this.dismiss_soft_keyboard(window, cx);
