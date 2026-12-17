@@ -870,3 +870,105 @@ fn a_left_out_folder_leaves_at_once(cx: &mut TestAppContext) {
     settle(cx, &ws);
     assert_eq!(touches(cx), before);
 }
+
+/// A held check of the whole library was priced for one provider and model: with another it
+/// ends, and only a new press starts one.
+#[gpui::test]
+fn a_held_check_of_the_library_ends_when_the_model_changes(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, true);
+    let _model = Model::hand_in();
+    let wire = Arc::new(Wire::default());
+    let (ws, cx) = seeded(cx, "", &wire);
+    unplug(cx, &ws);
+    write(
+        cx,
+        &ws,
+        "Ferry.md",
+        "Ferry timetables ignore the night shift.",
+    );
+    write(
+        cx,
+        &ws,
+        "Pier.md",
+        "Ferry timetables ignore the night shift.",
+    );
+    all_on(cx, &ws);
+    plug(cx, &ws, &wire, false);
+    let env = |cx: &mut VisualTestContext, focused: bool| {
+        ws.update(cx, |w, cx| {
+            w.graph.update(cx, |g, cx| {
+                g.set_env(
+                    Sensed {
+                        focused,
+                        on_battery: Some(false),
+                        low_power: Some(false),
+                    },
+                    cx,
+                );
+            });
+        });
+    };
+    settle(cx, &ws);
+    env(cx, false);
+    write(
+        cx,
+        &ws,
+        "Bread.md",
+        "Bakeries deserve cheaper morning electricity.",
+    );
+    write(
+        cx,
+        &ws,
+        "Ovens.md",
+        "Bakeries deserve cheaper morning electricity.",
+    );
+    let me = ws.entity_id();
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.start_library_pass(me, cx));
+    });
+    settle(cx, &ws);
+    assert!(
+        ws.read_with(cx, |w, cx| w.graph.read(cx).library_pass_running()),
+        "held, not ended"
+    );
+    // The same model again, as a settings write pushes it: the press stands.
+    let handle = |model: &str| {
+        let shared: Arc<dyn LlmClient + Send + Sync> = wire.clone();
+        crate::delu_graph::LlmHandle {
+            client: delu_reader::SharedLlm::new(crate::delu_egress::Egress::with_fake_llm_http(
+                shared,
+                delu_ports::ReplayHttp::new(),
+                false,
+            )),
+            model: delu_ai::ModelRef {
+                provider: delu_ai::ProviderKind::Anthropic,
+                model: model.into(),
+            },
+            test_double: true,
+            refusal: None,
+            disclosure_held: false,
+            builtin_key: false,
+        }
+    };
+    ws.update(cx, |w, cx| w.graph_push_llm(handle("mock"), cx));
+    assert!(ws.read_with(cx, |w, cx| w.graph.read(cx).library_pass_running()));
+    ws.update(cx, |w, cx| w.graph_push_llm(handle("another"), cx));
+    assert!(!ws.read_with(cx, |w, cx| w.graph.read(cx).library_pass_running()));
+}
+
+/// With nothing to compare there is nothing to press.
+#[gpui::test]
+fn check_the_whole_library_is_off_beside_nothing_to_compare(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, true);
+    let _model = Model::hand_in();
+    let wire = Arc::new(Wire::default());
+    let (ws, cx) = seeded(cx, "", &wire);
+    all_on(cx, &ws);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    settle(cx, &ws);
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.graph.read(cx).library_estimate().0),
+        0
+    );
+    assert!(on_screen(cx, "gx-pass-off") && !on_screen(cx, "gx-pass"));
+}

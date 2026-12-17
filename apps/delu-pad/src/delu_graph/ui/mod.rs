@@ -248,12 +248,18 @@ pub(crate) struct UndoToast {
     pub(crate) retry: Option<Rc<(delu_graph::Card, delu_graph::Pick)>>,
 }
 
+/// Queries run, hits held and whether they are for this note.
+type LiveState = (usize, usize, bool);
+
 /// What the engine answered for the last draw. Pan, zoom and hover redraw many times a second with the model
 /// unchanged, so these are asked once and dropped when the model changes (`gx_changed`).
 #[derive(Default)]
 pub(crate) struct Memo {
     /// Proposals and tensions in the library, for the top bar.
     counts: Option<usize>,
+    /// The open note's count in the top bar, keyed by the note and the state of its
+    /// near-this-paragraph hits (the rest it counts changes only with the model).
+    chip: Option<(String, LiveState, (usize, usize))>,
     /// The tensions of the library (`None`) or of one note: the one list the chip, the page, its strip and
     /// the move keys all read.
     tensions: Option<Rc<Vec<delu_graph::Tension>>>,
@@ -344,6 +350,9 @@ pub(crate) struct ZoomLanded {
 pub(crate) struct GraphUi {
     /// The engine's answers kept between draws.
     pub(crate) memo: RefCell<Memo>,
+    /// How often a note's cards were copied into a list, for the tests of what a draw costs.
+    #[cfg(test)]
+    pub(crate) listed: std::cell::Cell<usize>,
     pub(crate) mode: Mode,
     /// The note's Connections sheet/column, only while its note is on screen.
     pub(crate) note_connections: bool,
@@ -473,6 +482,8 @@ impl Default for GraphUi {
     fn default() -> Self {
         Self {
             memo: RefCell::default(),
+            #[cfg(test)]
+            listed: Default::default(),
             loose_sel: 0,
             mode: Mode::Graph,
             note_connections: false,
@@ -1259,8 +1270,25 @@ impl Workspace {
         // the reader keeps the last note's path when the open note is deleted; the chip is the open note's
         self.current.as_ref()?;
         let path = self.reader.path.as_deref()?;
+        let live = (
+            self.gx.live_queries_run,
+            self.gx.live_hits.len(),
+            self.gx
+                .live_for
+                .as_ref()
+                .is_some_and(|f| f.note_rel == path),
+        );
+        // drawn on every key press: worked out once, then read
+        if let Some((note, state, count)) = &self.gx.memo.borrow().chip
+            && note == path
+            && *state == live
+        {
+            return Some(*count);
+        }
         let c = self.gx_panel_counts(path, cx);
-        Some((c.all, c.tensions))
+        let count = (c.all, c.tensions);
+        self.gx.memo.borrow_mut().chip = Some((path.to_owned(), live, count));
+        Some(count)
     }
 
     /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T only tensions, P path,

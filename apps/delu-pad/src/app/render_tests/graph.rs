@@ -5339,7 +5339,7 @@ fn the_keyboard_opens_the_graph_menu_and_returns(cx: &mut TestAppContext) {
 /// H3: "Check the whole library" is reached and pressed by keyboard.
 #[gpui::test]
 fn the_keyboard_presses_check_the_whole_library(cx: &mut TestAppContext) {
-    let (ws, cx) = open_with_two_notes(cx);
+    let (ws, cx) = open_with_pairs(cx);
     super::ai_page::connect(&ws, cx);
     ws.update(cx, |w, cx| {
         let shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync> =
@@ -5386,9 +5386,9 @@ fn the_keyboard_presses_check_the_whole_library(cx: &mut TestAppContext) {
     assert!(asked.get(), "Enter presses it");
 }
 
-/// Rest 13: the line by "Check the whole library" counts pairs, not the calls that carry them.
-#[gpui::test]
-fn the_library_check_counts_pairs(cx: &mut TestAppContext) {
+/// Four alike notes on the Graph, with the device's similar notes read: three pairs that
+/// could be compared.
+fn open_with_pairs(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     let files: Vec<(String, String)> = (0..4)
         .map(|i| {
             let more = ["downtown", "near schools", "by stations", "on arterials"][i];
@@ -5424,6 +5424,13 @@ fn the_library_check_counts_pairs(cx: &mut TestAppContext) {
         }
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
+    (ws, cx)
+}
+
+/// Rest 13: the line by "Check the whole library" counts pairs, not the calls that carry them.
+#[gpui::test]
+fn the_library_check_counts_pairs(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_pairs(cx);
     let (pairs, _) = ws.read_with(cx, |w, cx| w.graph.read(cx).library_estimate());
     assert_eq!(pairs, 3, "three pairs, which one call carries");
 }

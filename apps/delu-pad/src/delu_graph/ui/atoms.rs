@@ -132,6 +132,15 @@ pub(crate) fn num(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
+/// Where a sample's line is drawn, from and to: the unequal sign stands in a gap, so it needs
+/// no box of its own behind it and sits on any ground.
+fn sample_spans(f: Filter, w: f32) -> Vec<[f32; 2]> {
+    match f {
+        Filter::Pulls => vec![[0., w / 2. - 7.], [w / 2. + 7., w]],
+        _ => vec![[0., w]],
+    }
+}
+
 /// The line sample of a relation (the chips double as the legend): w px wide, 16 high, drawn flat.
 pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
     canvas(
@@ -149,18 +158,21 @@ pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
                 Filter::Expands => (EdgeStyle::Expands, None, true),
                 Filter::Pulls => (EdgeStyle::Tension, None, false),
             };
-            let e = DrawEdge {
-                a: [0., mid],
-                b: [w, mid],
-                style,
-                arrow,
-                tile: None,
-                count: 1,
-                src: None,
-                vis: true,
-            };
+            let edges = sample_spans(f, w)
+                .into_iter()
+                .map(|[from, to]| DrawEdge {
+                    a: [from, mid],
+                    b: [to, mid],
+                    style,
+                    arrow,
+                    tile: None,
+                    count: 1,
+                    src: None,
+                    vis: true,
+                })
+                .collect();
             let fr = super::scene::Frame {
-                edges: vec![e],
+                edges,
                 ..Default::default()
             };
             super::paint::paint_frame(&fr, o, window, cx);
@@ -193,11 +205,6 @@ pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
                 );
             }
             if f == Filter::Pulls {
-                let tb = Bounds::new(
-                    point(o.x + px(w / 2. - 8.), o.y + px(mid - 8.)),
-                    size(px(16.), px(16.)),
-                );
-                window.paint_quad(fill(tb, bg).corner_radii(px(4.)));
                 let line = shape("\u{2260}", 11., 700., false, plum().ink, window);
                 let _ = line.paint(
                     point(o.x + px(w / 2.) - line.width / 2., o.y + px(mid - 7.)),
@@ -213,4 +220,19 @@ pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
     .w(px(w))
     .h(px(16.))
     .flex_none()
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::{Filter, sample_spans};
+
+    #[test]
+    fn the_unequal_sign_stands_in_a_gap_of_its_line() {
+        for w in [22., 28.] {
+            let spans = sample_spans(Filter::Pulls, w);
+            assert_eq!(spans.len(), 2, "{spans:?}");
+            assert!(spans[0][1] <= w / 2. - 4. && spans[1][0] >= w / 2. + 4.);
+        }
+        assert_eq!(sample_spans(Filter::Backs, 22.), [[0., 22.]]);
+    }
 }

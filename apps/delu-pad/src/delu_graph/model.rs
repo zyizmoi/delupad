@@ -541,6 +541,11 @@ impl GraphModel {
         battery_on_ask: bool,
         cx: &mut Context<Self>,
     ) {
+        // A check of the whole library was pressed with one provider and model, at the price
+        // named for them: another one needs its own press.
+        if self.llm.as_ref().map(|l| &l.model) != llm.as_ref().map(|l| &l.model) {
+            self.library_pass = false;
+        }
         self.llm = llm;
         self.spend = Some(spend);
         self.battery_on_ask = battery_on_ask;

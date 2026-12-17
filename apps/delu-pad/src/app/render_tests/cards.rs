@@ -530,3 +530,88 @@ fn the_graph_changes_the_open_notes_own_mark(cx: &mut TestAppContext) {
     assert!(bytes(&ws, cx, "New tools").contains("supports:"));
     assert_eq!(bytes(&ws, cx, "Dull tools"), HERE);
 }
+
+/// The top bar's count is kept: drawing it again walks and copies no card.
+#[gpui::test]
+fn the_top_bar_count_is_not_worked_out_again_on_each_draw(cx: &mut TestAppContext) {
+    let (ws, cx) = found(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = false;
+        cx.notify();
+    });
+    draw(cx, &ws, DESKTOP);
+    let chip = ws.read_with(cx, |w, cx| w.gx_chip(cx));
+    assert_eq!(chip, Some((1, 1)));
+    let before = ws.read_with(cx, |w, _| w.gx.listed.get());
+    for _ in 0..3 {
+        ws.update(cx, |_, cx| cx.notify());
+        draw(cx, &ws, DESKTOP);
+        assert_eq!(ws.read_with(cx, |w, cx| w.gx_chip(cx)), chip);
+    }
+    assert_eq!(ws.read_with(cx, |w, _| w.gx.listed.get()), before);
+}
+
+/// Whether a note can be written is the question of the open note's cards only: a read-only
+/// note that is open says nothing about two others.
+#[gpui::test]
+fn a_read_only_open_note_says_nothing_about_two_others(cx: &mut TestAppContext) {
+    let there = THERE.replace("SRC\n", "SRC\npulls_against: \"[[Dull tools]]\"\n");
+    let (ws, cx) = graph_line(cx, "Elsewhere", &there);
+    ws.update(cx, |w, _| {
+        w.reader.read_only = true;
+        *w.gx.memo.borrow_mut() = Default::default();
+    });
+    let change = ws.read_with(cx, |w, cx| {
+        w.gx_card_between("Dull tools.md", OTHER, cx)
+            .map(|c| c.change().clone())
+    });
+    assert!(
+        matches!(change, Some(delu_graph::ChangeHere::NotOpen(_))),
+        "{change:?}"
+    );
+}
+
+/// A tap opens the menu with no row looking chosen: nothing has the keys until one is used.
+#[gpui::test]
+fn a_tap_opens_the_menu_with_no_row_picked_out(cx: &mut TestAppContext) {
+    const PHONE: (f32, f32) = (390., 844.);
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = found(cx);
+    draw(cx, &ws, PHONE);
+    draw(cx, &ws, PHONE);
+    // The writer has just typed: the keys were used last.
+    ws.update_in(cx, |_, window, _| crate::design::focus::show(window));
+    let at = cx.debug_bounds(LINE).expect("the card's line").center();
+    for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+        cx.simulate_event(gpui::TouchEvent {
+            id: gpui::TouchId(1),
+            phase,
+            position: at,
+            predicted_position: None,
+            force: None,
+        });
+    }
+    draw(cx, &ws, PHONE);
+    draw(cx, &ws, PHONE);
+    assert!(cx.debug_bounds("gx-pick-0").is_some(), "the menu is open");
+    // No row had the keys, so ↓ goes to the first one (from the first it would go on).
+    cx.simulate_keystrokes("down");
+    draw(cx, &ws, PHONE);
+    super::graph::activate(cx, &ws, "enter");
+    assert!(bytes(&ws, cx, "Dull tools").contains("supports:"), "Agrees");
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// The Graph's card for a line says which two notes it is about.
+#[gpui::test]
+fn the_graphs_line_card_names_its_two_notes(cx: &mut TestAppContext) {
+    let there = THERE.replace("SRC\n", "SRC\nsupports: \"[[Dull tools]]\"\n");
+    let (_ws, cx) = graph_line(cx, "Elsewhere", &there);
+    assert!(
+        cx.debug_bounds("gx-peek-names Dull tools / New tools")
+            .is_some()
+            || cx
+                .debug_bounds("gx-peek-names New tools / Dull tools")
+                .is_some()
+    );
+}
