@@ -910,10 +910,18 @@ impl Workspace {
                         batch: false,
                         from: None,
                     });
-                    window.focus(&w.focus, cx);
+                    w.keys_to_row_menu(window, cx);
                     cx.notify();
                 }),
             )
+    }
+
+    /// A row's menu is opening: the keys go to the sidebar, so its arrows work and they come back
+    /// there. What is being typed in keeps them, as under any menu opened by the pointer.
+    fn keys_to_row_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
+        if !crate::design::focus::typing(window) {
+            window.focus(&self.focus, cx);
+        }
     }
 
     /// The buttons a library row shows on hover (and while the keys are on it or its menu is open): a folder's
@@ -1036,7 +1044,7 @@ impl Workspace {
                             batch: false,
                             from: Some(mfrom.clone()),
                         });
-                        window.focus(&w.focus, cx);
+                        w.keys_to_row_menu(window, cx);
                         cx.notify();
                     })),
                 more_open,

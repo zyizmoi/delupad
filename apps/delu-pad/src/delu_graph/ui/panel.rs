@@ -3,6 +3,7 @@
 //! this note, Related and Links — each row previewing in place, with Show in graph as the exit to
 //! the whole-library Graph page (the panel's mini-graph is gone). Proposal Confirm, Not related and Undo too.
 
+use crate::design::focus::HoldsFocus as _;
 use delu_graph::{EdgeType, Endpoint, Hop, NoteKey, Status};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
@@ -3361,7 +3362,7 @@ impl Workspace {
         );
         let h = crate::design::focus::handle(&el, window, cx);
         strip = strip
-            .track_focus(&h)
+            .holds(&h)
             .tab_index(0)
             .tip(
                 "Drag to resize \u{b7} double-click for the default width",

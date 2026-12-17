@@ -14,6 +14,7 @@
 
 use super::base::icon;
 use super::{Button, ButtonSize, color, geo, shadow};
+use crate::design::focus::HoldsFocus as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::collections::HashMap;
@@ -761,7 +762,7 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let area = div()
         .id("toaster")
         .debug_selector(|| "toaster".into())
-        .track_focus(&focus)
+        .holds(&focus)
         .occlude()
         .on_hover(move |on, _, cx| hover(handle, *on, cx))
         .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())

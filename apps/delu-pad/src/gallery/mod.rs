@@ -13,6 +13,7 @@ mod pages;
 mod render_tests;
 mod style;
 
+use crate::design::focus::HoldsFocus as _;
 use crate::design::{
     Button, ButtonSize, Segment, Segmented, Toast, ToastTone, color, icon, inset_list,
 };
@@ -742,7 +743,7 @@ impl Render for Gallery {
                 .justify_center()
                 .child(Toast::new(ToastTone::Success, s.clone()))
         });
-        crate::design::focus::root(div().track_focus(&self.focus).key_context("Gallery"))
+        crate::design::focus::root(div().holds(&self.focus).key_context("Gallery"))
             .relative()
             .size_full()
             .flex()

@@ -106,6 +106,8 @@ pub enum TextFieldEvent {
     /// Tab / Shift+Tab when `tab_events` is set (moving between fields).
     Tab,
     ShiftTab,
+    /// A press outside a field that `ends_outside`.
+    PressedOut,
 }
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(u64::MAX - 1_000_000);
@@ -155,6 +157,10 @@ pub struct TextField {
     /// Draw no caret even when focused (a field that takes keys before it
     /// looks focused, like the emoji search).
     pub hide_caret: bool,
+    /// A field on the note (a comment, a reply): a tap on empty space leaves it the keys.
+    pub on_note: bool,
+    /// A one-line rename: a press outside it is told (`PressedOut`), and ends it.
+    pub ends_outside: bool,
     selecting: bool,
     /// Typing hides the mouse pointer until it moves (see the editor's).
     pointer_hidden: bool,
@@ -297,6 +303,8 @@ impl TextField {
             tab_events: false,
             shift_newline: false,
             hide_caret: false,
+            on_note: false,
+            ends_outside: false,
             selecting: false,
             pointer_hidden: false,
             scroll: Rc::new(Cell::new(px(0.))),
@@ -387,6 +395,12 @@ impl TextField {
         self.sel = a.min(b)..a.max(b);
         self.reversed = false;
         cx.notify();
+    }
+
+    /// The selected bytes (empty at a caret).
+    #[cfg(test)]
+    pub(crate) fn selection(&self) -> Range<usize> {
+        self.sel.clone()
     }
 
     /// The caret (the selection's moving end).
@@ -1167,6 +1181,9 @@ impl Render for TextField {
         div()
             .id(("text-field", self.id.0))
             .track_focus(&self.focus)
+            .when(self.ends_outside, |d| {
+                d.on_mouse_down_out(cx.listener(|_, _, _, cx| cx.emit(TextFieldEvent::PressedOut)))
+            })
             .when(self.masked, |d| {
                 d.role(Role::PasswordInput)
                     .aria_label(if self.text.is_empty() {
@@ -1175,7 +1192,11 @@ impl Render for TextField {
                         SharedString::from("Key entered")
                     })
             })
-            .key_context("TextField")
+            .key_context(if self.on_note {
+                "TextField NoteField"
+            } else {
+                "TextField"
+            })
             .cursor(CursorStyle::IBeam)
             .relative()
             .flex_1()

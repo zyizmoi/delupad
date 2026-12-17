@@ -272,6 +272,30 @@ impl Editor {
         caption_text(self.core.block(id)?).map(|(k, _)| k)
     }
 
+    /// Every field of the page that can be typed in, by name (the rule test reads them).
+    #[cfg(test)]
+    pub(crate) fn every_field(&self) -> Vec<(String, Entity<TextField>)> {
+        let own = [
+            ("link", &self.link_field),
+            ("link text", &self.link_text_field),
+            ("equation", &self.eq_field),
+            ("number", &self.number_field),
+            ("language", &self.lang_field),
+            ("emoji", &self.emoji_field),
+            ("find", &self.find_field),
+            ("replace", &self.replace_field),
+        ];
+        let mut out: Vec<_> = own.map(|(n, f)| (n.to_owned(), f.clone())).into();
+        let mut captions: Vec<_> = self.captions.iter().collect();
+        captions.sort_by_key(|(id, _)| id.0);
+        out.extend(
+            captions
+                .into_iter()
+                .map(|(id, (f, _))| (format!("caption {}", id.0), f.clone())),
+        );
+        out
+    }
+
     pub(super) fn caption_field(&self, id: BlockId) -> Option<Entity<TextField>> {
         self.captions.get(&id).map(|(f, _)| f.clone())
     }

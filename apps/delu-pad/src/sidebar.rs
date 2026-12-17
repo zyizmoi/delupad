@@ -467,6 +467,7 @@ impl Workspace {
                 .when(crate::quick_note::NEW_WINDOWS, |d| {
                     d.child(
                         item("rm-window", "copy", crate::settings::text("在新窗口中打开"))
+                            .debug_selector(|| "rm-window".into())
                             .on_hover(set_sub(false))
                             .on_click(cx.listener(move |w, _, window, cx| {
                                 w.open_in_new_window(new_window.clone(), window, cx)

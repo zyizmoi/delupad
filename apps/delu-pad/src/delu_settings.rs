@@ -16,6 +16,7 @@
 //! model, caps, kinds) are saved in the preferences (`settings::Preferences::reader`), never a
 //! key.
 
+use crate::design::focus::HoldsFocus as _;
 use delu_annot::Kind;
 use delu_ports::{MemorySecretStore, SecretStore, SecretValue};
 use gpui::prelude::FluentBuilder;
@@ -4823,7 +4824,7 @@ impl Workspace {
         let sentence = div()
             .id("reader-sentence")
             .debug_selector(|| "reader-sentence".into())
-            .track_focus(&sentence_focus_handle(window, cx))
+            .holds(&sentence_focus_handle(window, cx))
             .role(Role::Paragraph)
             .aria_label(SharedString::from(sentence_text))
             .when(in_use_p.is_none(), |d| {
@@ -5000,7 +5001,7 @@ impl Workspace {
             }
         }
         let block = div()
-            .track_focus(&leaves_focus_handle(window, cx))
+            .holds(&leaves_focus_handle(window, cx))
             .id("reader-privacy-block")
             .debug_selector(|| "reader-privacy-block".into())
             .mt(px(18.))
@@ -8267,7 +8268,7 @@ impl Workspace {
                     div()
                         .id("reader-model-filter")
                         .debug_selector(|| "reader-model-filter".into())
-                        .track_focus(&fh)
+                        .holds(&fh)
                         .px(px(12.))
                         .py(px(7.))
                         .border_b_1()

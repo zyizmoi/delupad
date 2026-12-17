@@ -11,6 +11,7 @@ use super::core::{DropPlace, EditKind, Pos, Selection, TITLE};
 use super::overlays::{Probe, at};
 use super::render::{Env, R};
 use super::view::{Editor, EditorEvent};
+use crate::design::focus::HoldsFocus as _;
 use crate::design::toolbar::{TOOLBAR_H, toolbar_layout, w as tw};
 use crate::design::{Button, ButtonGroupSeparator, ButtonSize, Toggle, Toolbar};
 use crate::editor_theme::{self as theme, Theme, craft};
@@ -3018,7 +3019,7 @@ impl Editor {
         let layer = div()
             .id("lightbox")
             .key_context("Lightbox")
-            .track_focus(&self.img.lb_focus)
+            .holds(&self.img.lb_focus)
             .occlude()
             .relative()
             .w(px(vw))

@@ -9,6 +9,7 @@
     )
 )]
 
+use crate::design::focus::HoldsFocus as _;
 use gpui::{
     AnyView, AppContext as _, Context, DismissEvent, EventEmitter, FocusHandle, IntoElement,
     ParentElement, Render, Styled, Subscription, Window, div,
@@ -90,7 +91,7 @@ impl Render for ModalLayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{InteractiveElement as _, TestAppContext, VisualTestContext};
+    use gpui::{TestAppContext, VisualTestContext};
 
     struct Dialog(FocusHandle);
     impl EventEmitter<DismissEvent> for Dialog {}
@@ -101,7 +102,7 @@ mod tests {
     }
     impl Render for Dialog {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            div().track_focus(&self.0)
+            div().holds(&self.0)
         }
     }
 

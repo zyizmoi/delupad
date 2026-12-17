@@ -1,4 +1,5 @@
 use crate::app::{View, Workspace};
+use crate::design::focus::HoldsFocus as _;
 use crate::settings::{display_title, tr};
 use crate::ui::{TipExt, TitleBarExt, icon, ui_text};
 use gpui::{prelude::FluentBuilder, *};
@@ -371,7 +372,7 @@ impl Workspace {
             .menu()
             .fit(crate::design::room(pos, corner))
             .w(px(menu_w::SM))
-            .when_some(focus, |d, f| d.track_focus(&f))
+            .when_some(focus, |d, f| d.holds(&f))
             .on_key_down(cx.listener(|w, ev: &KeyDownEvent, window, cx| {
                 if w.create_menu_key(&ev.keystroke.key, window, cx) {
                     crate::app::press_list_key(cx, window, &ev.keystroke.key);
