@@ -8,7 +8,6 @@ use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
 use super::compare::Side;
 use super::paint::plum;
-use super::panel::ago;
 use super::scene::{Filter, Scene};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -388,7 +387,7 @@ impl Workspace {
                 .font_family(mono())
                 .text_size(px(11.5))
                 .text_color(c(Token::Ink3))
-                .child(tension_line(total, groups.len(), all))
+                .child(tension_line(total, all))
         });
         let check = self.gx_check_library(phone, cx);
         if count.is_some() || check.is_some() {
@@ -590,14 +589,6 @@ impl Workspace {
                                         .min_w_0()
                                         .debug_selector(move || format!("gx-tension-why-{idx}"))
                                         .child(r),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(mono())
-                                        .text_size(px(12.))
-                                        .flex_none()
-                                        .text_color(c(Token::Ink3))
-                                        .child(format!("Delu \u{b7} noticed {}", ago(e.at))),
                                 )
                         }))
                         .child(
@@ -1008,17 +999,15 @@ fn table_key_hints(keyboard: bool) -> bool {
     keyboard
 }
 
-/// The strip's count of tensions: "7 tensions in 3 pairs of areas", and when the list is cut to one note, how many
-/// the library has, so the page never seems to disagree with the chip in the top bar.
-fn tension_line(shown: usize, pairs: usize, all: usize) -> String {
+/// The count of tensions in plain words. Cut to one note it also says how many the library
+/// has, so the page never seems to disagree with the chip in the top bar.
+fn tension_line(shown: usize, all: usize) -> String {
     let noun = if shown == 1 { "tension" } else { "tensions" };
-    let of = if shown == all {
-        String::new()
+    if shown == all {
+        format!("{shown} {noun}")
     } else {
-        format!(" (of {all} in all notes)")
-    };
-    let pair = if pairs == 1 { "pair" } else { "pairs" };
-    format!("{shown} {noun}{of} in {pairs} {pair} of areas")
+        format!("{shown} {noun} in this note, {all} in all notes")
+    }
 }
 
 #[cfg(test)]
@@ -1028,11 +1017,8 @@ mod tension_line_tests {
     /// QA 31: the Tensions page said 1 while the Table header said 7.
     #[test]
     fn a_page_cut_to_one_note_says_how_many_the_library_has() {
-        assert_eq!(tension_line(7, 3, 7), "7 tensions in 3 pairs of areas");
-        assert_eq!(
-            tension_line(1, 1, 7),
-            "1 tension (of 7 in all notes) in 1 pair of areas"
-        );
+        assert_eq!(tension_line(7, 7), "7 tensions");
+        assert_eq!(tension_line(1, 7), "1 tension in this note, 7 in all notes");
     }
 }
 
