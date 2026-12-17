@@ -2568,8 +2568,8 @@ impl Workspace {
                 }
                 if self.gx.mode == Mode::Proposed {
                     left.push(format!(
-                        "{} of {} checks used this hour",
-                        st.checks_used, st.checks_cap
+                        "{} of {} pairs compared this hour",
+                        st.pairs_used, st.pairs_cap
                     ));
                     left.push(format!(
                         "${:.2} of ${:.2} spent today",

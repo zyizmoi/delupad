@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 /// Similar notes shown per note in a new library. No control any more (ai-connections
 /// §10.2); a number a person chose keeps working as chosen.
 pub const PER_NOTE: u8 = 5;
-/// Relation checks per hour in a new library, kept the same way.
+/// Pairs compared per hour in a new library, kept the same way.
 pub const CHECKS_PER_HOUR: u8 = 6;
 /// The most the old controls could save.
 const PER_NOTE_MAX: u8 = 10;
@@ -41,7 +41,7 @@ pub struct GraphPrefs {
     /// never chosen; the marker (absent in old files) is what separates a
     /// real choice from that automatic `false`.
     pub ai_relations_decided: bool,
-    /// Relation checks per hour. No control any more: see [`CHECKS_PER_HOUR`]. The dollars
+    /// Pairs compared per hour. No control any more: see [`CHECKS_PER_HOUR`]. The dollars
     /// count toward the one daily cap.
     pub checks_per_hour: u8,
     /// The first-open card of the Graph was dismissed; it is not shown again.
@@ -107,7 +107,7 @@ impl GraphPrefs {
         usize::from(self.per_note.clamp(1, PER_NOTE_MAX))
     }
 
-    /// Relation checks per hour, the same way.
+    /// Pairs compared per hour, the same way.
     #[must_use]
     pub fn hourly_cap(&self) -> u32 {
         u32::from(self.checks_per_hour.clamp(1, CHECKS_MAX))

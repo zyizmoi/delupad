@@ -180,12 +180,14 @@ impl Spend {
         &self,
         gate: &mut delu_graph::RelationGate,
         now_ms: u64,
+        pairs: u32,
     ) -> Result<(), delu_graph::Denied> {
         let day = self.day(now_ms);
         if self.local {
             // No dollars to cap: the hourly gate alone paces local pair checks.
             return gate.try_start(
                 i64::try_from(now_ms).unwrap_or(i64::MAX),
+                pairs,
                 day,
                 &DailyBudget::new(MicroUsd(u64::MAX)),
                 MicroUsd(0),
@@ -194,6 +196,7 @@ impl Spend {
         let estimate = self.dearest_today(day).max(MicroUsd(RELATION_ESTIMATE));
         gate.try_start(
             i64::try_from(now_ms).unwrap_or(i64::MAX),
+            pairs,
             day,
             &self.budget,
             estimate,

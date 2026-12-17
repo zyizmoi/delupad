@@ -40,6 +40,8 @@ struct Wire {
     sent: Mutex<Vec<String>>,
     /// Answer with a relation for every pair; off, answer that there is none.
     finds: AtomicBool,
+    /// Every call comes back as a failure.
+    fails: AtomicBool,
     hold: Mutex<Option<oneshot::Receiver<()>>>,
 }
 
@@ -73,9 +75,13 @@ impl LlmClient for Wire {
         self.sent.lock().expect("sent").push(text);
         let hold = self.hold.lock().expect("hold").take();
         let finds = self.finds.load(Ordering::Relaxed);
+        let fails = self.fails.load(Ordering::Relaxed);
         Box::pin(async move {
             if let Some(hold) = hold {
                 let _ = hold.await;
+            }
+            if fails {
+                return Err(LlmError::InvalidResponse("the stand-in is down".to_owned()));
             }
             if finds {
                 return RelationMock.complete(req).await;
@@ -487,6 +493,94 @@ fn off_holds_over_a_restart_and_on_brings_the_finds_back(cx: &mut TestAppContext
     settle(cx, &ws);
     assert_eq!(shown(cx, &ws), EVERYTHING);
     assert_eq!(wire.calls(), from);
+}
+
+/// The hour's limit counts pairs, and a restart does not open a fresh hour: what was sent is
+/// read back from the ledger, a failed call too.
+#[gpui::test]
+fn the_hourly_limit_counts_pairs_and_holds_over_a_restart(cx: &mut TestAppContext) {
+    const BUSES: &str = "Night buses stop too early for the people who clean offices.";
+    let _device = Device::new(true, true, true);
+    let _model = Model::hand_in();
+    let wire = Arc::new(Wire::default());
+    let (ws, cx) = seeded(cx, "", &wire);
+    let status = |cx: &mut VisualTestContext| ws.read_with(cx, |w, cx| w.graph.read(cx).status());
+    // Three notes saying one thing, compared in one call: it counts its pairs.
+    unplug(cx, &ws);
+    for name in ["Rent.md", "Lease.md", "Deposit.md"] {
+        write(
+            cx,
+            &ws,
+            name,
+            "Rents rise faster than pay in every town with a station.",
+        );
+    }
+    let (calls, before) = (wire.calls(), status(cx).pairs_used);
+    plug(cx, &ws, &wire, false);
+    settle(cx, &ws);
+    assert_eq!(wire.calls(), calls + 1, "one call");
+    let answered = status(cx).pairs_used;
+    assert!(
+        answered > before + 1,
+        "pairs, not calls: {before} to {answered}"
+    );
+
+    wire.fails.store(true, Ordering::Relaxed);
+    let calls = wire.calls();
+    write(cx, &ws, "Buses.md", BUSES);
+    write(cx, &ws, "Trains.md", BUSES);
+    assert!(wire.calls() > calls, "a call went out and failed");
+    let sent = status(cx).pairs_used;
+    assert!(
+        sent > answered,
+        "a failed call counts: {answered} to {sent}"
+    );
+    wire.fails.store(false, Ordering::Relaxed);
+
+    // A restart, with the limit at what has been sent.
+    ws.update(cx, |w, cx| {
+        let cap = u8::try_from(sent).expect("few");
+        w.set_pref(
+            |p| {
+                p.graph.checks_per_hour = cap;
+                // What a yes on the sheet records; `connect` skips the sheet.
+                p.graph.set_ai_relations(true);
+            },
+            cx,
+        );
+        crate::delu_sync::similar_model::release(cx);
+        w.similar_drop_closed(cx);
+        w.sync.embed_armed = false;
+        w.graph_sub = None;
+        w.graph = cx.new(|_| crate::delu_graph::GraphModel::new());
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.graph_open(cx));
+    settle(cx, &ws);
+    // A start hands the model the saved settings; the stand-in model takes them here.
+    ws.update(cx, |w, cx| {
+        let saved = crate::settings::prefs().graph.clone();
+        w.graph.update(cx, |g, cx| g.set_prefs(saved, cx));
+    });
+    plug(cx, &ws, &wire, false);
+    ws.update(cx, |w, cx| w.similar_need(true, cx));
+    settle(cx, &ws);
+    let calls = wire.calls();
+    let me = ws.entity_id();
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.start_library_pass(me, cx));
+    });
+    settle(cx, &ws);
+    assert_eq!(
+        status(cx).pairs_used,
+        sent,
+        "read back, the failed call too"
+    );
+    assert_eq!(wire.calls(), calls, "the hour is used up");
+    assert_eq!(status(cx).held, "more comparisons later");
+    // The control: with a fresh hour the same press sends.
+    check_the_library(cx, &ws);
+    assert!(wire.calls() > calls);
 }
 
 /// A check that is planned but not yet sent is not sent, and the answer to one already sent
