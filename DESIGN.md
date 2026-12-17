@@ -465,9 +465,9 @@ Do: use for a setting that applies at once. Don't: use pear or green for "on".
 
 ### Sheets (compact)
 
-Anatomy: `--raised`, top border `--rule-2`, top radius 22, pop shadow, padding 8 18, bottom safe-area inset added. Grab handle 36 × 5 in `--rule-2`. Glyph tabs (40 × 36, radius 10; inactive ones outlined) with "3 of 4" in mono. Then heading 15.5/700 in kind ink, body 15.5, thread, reply field (pill, `--rule-3`), and a four-column action row 48 high. A hint line closes it.
+Anatomy: `--raised`, top border `--rule-2`, top radius 22, pop shadow, padding 8 18, bottom safe-area inset added. Grab handle 36 × 5 in `--rule-2`. Glyph tabs (40 × 36, radius 10; inactive ones outlined) with "3 of 4" in mono. Then heading 15.5/700 in kind ink, body 15.5, thread, reply field (pill, `--rule-3`), and a four-column action row 48 high, which ends the sheet.
 
-States: content height (at most 60 % of the viewport), full height (when replying; the anchored sentence is pinned as the first line). Swipe down closes; from full height it first drops to content height.
+States: content height (at most 60 % of the viewport), full height (when replying; the anchored sentence is pinned as the first line). The close button, Back or Esc shuts it.
 
 Do: keep the sentence visible above the sheet. Don't: use a sheet on tablets; it hides the paragraph it is about.
 
@@ -584,7 +584,7 @@ Rules:
 - Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
 - **Three levels.** Settings › Motion is Off, Gentle or Playful, and the OS reduced-motion setting always means Off. Off is the static end state: nothing fades, travels or asks for a frame. Gentle is short ease-outs with at most an 8 px nudge, no springs, no stagger and no Delu moments. Playful plays everything: springs with a little overshoot, staggered entrances, Delu's reactions. At every level finger-following stays, and the Graph appears settled at Off and Gentle.
 - **On by default.** New GPU UI ideas ship on, in every build. Playful is the default level, and paragraph fog, the document outline and typewriter mode default on. Settings › Motion Off, the OS reduced-motion setting and each idea's own switch still turn it off, and a stored choice wins over the default.
-- Haptics: one light tick on block lift and swipe commit where the platform offers it. Never required.
+- Haptics: one light tick on block lift where the platform offers it. Never required.
 
 ---
 
@@ -641,7 +641,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 - Touch density applies whenever the primary pointer is coarse, at every width.
 - Hover is never the only way in.
 
-**Gestures.** Every gesture has a visible control that does the same thing. No edge swipes. Swipe right on an open note is Fair point, left is Dismiss with undo; it commits past 96 px or 35 % of the width. Long press is 500 ms with 8 px slop. Pinch is used only on the Graph canvas and the local graph. Full table: [design-notes §11.6](design/design-notes.md).
+**Gestures.** Every gesture has a visible control that does the same thing. No edge swipes. Long press is 500 ms with 8 px slop. Pinch is used only on the Graph canvas and the local graph. Full table: [design-notes §11.6](design/design-notes.md).
 
 **Selection by touch.** The app draws its own selection (neutral `--sel`), two handles in the caret colour, and a selection bar (48 high, radius 14, pop shadow) 22 px above the selection. Order: **Highlight**, **Note**, Copy, Copy all, then the rest. Copy all copies the whole note in Copy's formats, identical to Copy with everything selected (a Markdown note's `# Title` line is its first block, so it rides along there too), and leaves the selection where it was. At 360 px wide the bar holds Copy all by showing Highlight's pear tile without its word; every target stays 48.
 
