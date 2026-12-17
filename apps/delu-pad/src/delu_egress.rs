@@ -39,23 +39,107 @@ pub(crate) type HttpArc = Arc<dyn HttpClient>;
 #[derive(Default)]
 struct LazyFetch(std::sync::OnceLock<delu_llm::FetchHttp>);
 
+impl LazyFetch {
+    fn client(&self) -> &delu_llm::FetchHttp {
+        self.0.get_or_init(|| {
+            // Tests talk to loopback only: no proxy from the environment may carry it off.
+            #[cfg(test)]
+            return delu_llm::FetchHttp::no_proxy();
+            #[cfg(not(test))]
+            delu_llm::FetchHttp::new()
+        })
+    }
+}
+
 impl HttpClient for LazyFetch {
     fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
-        self.0.get_or_init(delu_llm::FetchHttp::new).send(request)
+        self.client().send(request)
     }
     fn send_with_progress(
         &self,
         request: HttpRequest,
         progress: delu_ports::ProgressReporter,
     ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
-        self.0
-            .get_or_init(delu_llm::FetchHttp::new)
-            .send_with_progress(request, progress)
+        self.client().send_with_progress(request, progress)
     }
 }
 
 fn lazy_http() -> HttpArc {
-    Arc::new(LazyFetch::default())
+    transport(Arc::new(LazyFetch::default()))
+}
+
+/// Every transport of this module is built through here. A normal build gets `inner` back as it
+/// is; under `cfg(test)` it can reach this computer and nothing else.
+fn transport(inner: HttpArc) -> HttpArc {
+    #[cfg(test)]
+    let inner: HttpArc = Arc::new(LoopbackOnly(inner));
+    inner
+}
+
+/// THE test rule, for every transport of this app: the host of `url` (never a substring of it) is
+/// this computer.
+#[cfg(test)]
+pub(crate) fn test_may_reach(url: &str) -> bool {
+    let Some((_, rest)) = url.split_once("://") else {
+        return false;
+    };
+    // A backslash ends the authority too, as in the URL standard.
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let host_port = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    let host = match host_port.strip_prefix('[') {
+        Some(v6) => v6.split_once(']').map_or("", |(h, _)| h),
+        None => host_port.split_once(':').map_or(host_port, |(h, _)| h),
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
+/// The same rule for a git remote, which may also be a folder here (git reads `host:path` as
+/// SSH, so a colon before the first slash is a network address unless it is a drive letter).
+#[cfg(test)]
+pub(crate) fn test_may_reach_remote(remote: &str) -> bool {
+    match remote.split_once("://") {
+        Some((scheme, _)) => scheme.eq_ignore_ascii_case("file") || test_may_reach(remote),
+        None => !remote
+            .split_once(':')
+            .is_some_and(|(before, _)| !before.contains(['/', '\\']) && before.len() > 1),
+    }
+}
+
+#[cfg(test)]
+struct LoopbackOnly(HttpArc);
+
+#[cfg(test)]
+impl LoopbackOnly {
+    fn refused<'a>() -> PortFuture<'a, Result<HttpResponse, PortError>> {
+        Box::pin(futures::future::ready(Err(PortError::Io(
+            "no network in tests: loopback only".into(),
+        ))))
+    }
+}
+
+#[cfg(test)]
+impl HttpClient for LoopbackOnly {
+    fn send(&self, request: HttpRequest) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        if test_may_reach(&request.url) {
+            self.0.send(request)
+        } else {
+            Self::refused()
+        }
+    }
+    fn send_with_progress(
+        &self,
+        request: HttpRequest,
+        progress: delu_ports::ProgressReporter,
+    ) -> PortFuture<'_, Result<HttpResponse, PortError>> {
+        if test_may_reach(&request.url) {
+            self.0.send_with_progress(request, progress)
+        } else {
+            Self::refused()
+        }
+    }
 }
 
 /// Why a built client cannot read: nothing is connected yet. Named once here so the refusal
@@ -321,7 +405,7 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Buil
             // Tests never leave this machine: a client aimed anywhere else fails unsent.
             #[cfg(test)]
             let client = client.map(|client| match t.auth.base_url.as_deref() {
-                Some(url) if is_loopback(url) => client,
+                Some(url) if test_may_reach(url) => client,
                 _ => SharedLlm::new(OfflineInTests),
             });
             match client {
@@ -337,13 +421,6 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Buil
             }
         }
     }
-}
-
-#[cfg(test)]
-fn is_loopback(url: &str) -> bool {
-    ["//127.0.0.1", "//localhost", "//[::1]"]
-        .iter()
-        .any(|host| url.contains(host))
 }
 
 /// What a test's provider client really is unless it points at a loopback fake.
@@ -417,7 +494,11 @@ fn new_chatgpt(_: &ProviderConfig, _: Option<&Bearer>) -> Result<delu_llm::Boxed
 /// The one HTTP client for a ChatGPT sign-in or token refresh.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn oauth_http() -> HttpArc {
-    Arc::new(Egress::http_only(Arc::new(delu_llm::NativeHttp::new())))
+    #[cfg(not(test))]
+    let client = delu_llm::NativeHttp::new();
+    #[cfg(test)]
+    let client = delu_llm::NativeHttp::no_proxy();
+    transport(Arc::new(Egress::http_only(Arc::new(client))))
 }
 
 /// The hosts the embedding-model download may be redirected to: huggingface.co and its CDN, as
@@ -428,9 +509,12 @@ const MODEL_HOSTS: &[&str] = &["huggingface.co", "us.aws.cdn.hf.co"];
 /// The one HTTP client for the pinned embedding-model download.
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn model_http() -> HttpArc {
-    Arc::new(Egress::http_only(Arc::new(
-        delu_llm::NativeHttp::following_https_redirects_to(MODEL_HOSTS),
-    )))
+    #[cfg(not(test))]
+    let client = delu_llm::NativeHttp::following_https_redirects_to(MODEL_HOSTS);
+    // A test follows no redirect, so a loopback fake cannot send it on to a real host.
+    #[cfg(test)]
+    let client = delu_llm::NativeHttp::no_proxy();
+    transport(Arc::new(Egress::http_only(Arc::new(client))))
 }
 
 /// The HTTP client for the model picker's live list: a model list sends no user content
@@ -615,6 +699,131 @@ mod tests {
         let req = HttpRequest::new(delu_ports::HttpMethod::Get, "https://example.test/model");
         let _ = futures::executor::block_on(egress.send(req));
         assert_eq!(http.seen().len(), 1);
+    }
+
+    fn get(url: &str) -> HttpRequest {
+        HttpRequest::new(delu_ports::HttpMethod::Get, url).timeout_ms(5_000)
+    }
+
+    /// Each transport the app can build. `local_http` is a failing double under test.
+    #[cfg(not(target_family = "wasm"))]
+    fn transports() -> [(&'static str, HttpArc); 4] {
+        [
+            ("model lists and update check", models_http()),
+            ("sign-in", oauth_http()),
+            ("model download", model_http()),
+            ("sync", sync_http()),
+        ]
+    }
+
+    /// `.invalid` names resolve nowhere, so a missing guard fails here without reaching anyone.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn no_transport_dials_a_real_host_in_a_test() {
+        for (name, http) in transports() {
+            for url in [
+                "https://probe.invalid/v1/models",
+                "http://localhost.probe.invalid/",
+                "http://127.0.0.1.probe.invalid/",
+                "https://probe.invalid/?next=//127.0.0.1",
+                "http://127.0.0.1@probe.invalid/",
+                "http://probe.invalid\\@127.0.0.1/",
+            ] {
+                for err in [
+                    futures::executor::block_on(http.send(get(url))),
+                    futures::executor::block_on(
+                        http.send_with_progress(get(url), Arc::new(|_, _| {})),
+                    ),
+                ] {
+                    let err = err.expect_err("a send left the machine").to_string();
+                    assert!(err.contains("loopback only"), "{name} {url}: {err}");
+                }
+            }
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn every_transport_still_reaches_a_loopback_fake() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut s) = stream else { return };
+                let _ = s.read(&mut [0u8; 2048]);
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        for (name, http) in transports() {
+            let url = format!("http://127.0.0.1:{port}/");
+            let res = rt.block_on(http.send(get(&url))).expect(name);
+            assert_eq!(res.body, b"ok", "{name}");
+        }
+    }
+
+    /// The reading client is not an `HttpClient`; it takes the same host rule.
+    #[test]
+    fn a_reading_client_aimed_at_a_real_provider_sends_nothing() {
+        let built = build(
+            &Choice {
+                provider: Provider::OpenAi,
+                model: "gpt-6-mini".into(),
+                key: Some(delu_ports::SecretValue::new("sk-test-fake")),
+                chatgpt: false,
+                chatgpt_free: false,
+                builtin_key: false,
+                local_kind: None,
+            },
+            None,
+            HoldFlag::new(),
+        );
+        assert_eq!(built.refusal, None, "a connected choice");
+        let req = CompletionRequest::new(built.model.clone(), "", Vec::new());
+        let err = futures::executor::block_on(built.client.complete(req)).unwrap_err();
+        assert!(err.to_string().contains("no network in tests"), "{err}");
+    }
+
+    #[test]
+    fn only_a_loopback_host_counts_as_this_computer() {
+        for yes in [
+            "http://127.0.0.1:8830/v1",
+            "HTTP://LocalHost:1",
+            "http://[::1]:5/x",
+            "https://user@127.0.0.2/x",
+        ] {
+            assert!(test_may_reach(yes), "{yes}");
+        }
+        for no in [
+            "https://api.probe.invalid",
+            "//localhost.probe.invalid",
+            "http://0.0.0.0/",
+            "localhost:8080",
+        ] {
+            assert!(!test_may_reach(no), "{no}");
+        }
+        for here in [
+            "/tmp/bare.git",
+            "../bare.git",
+            "file:///tmp/bare.git",
+            "C:/bare.git",
+        ] {
+            assert!(test_may_reach_remote(here), "{here}");
+        }
+        for away in [
+            "https://git.probe.invalid/a.git",
+            "ssh://git@probe.invalid/a.git",
+            "git@probe.invalid:a.git",
+            "probe.invalid:a.git",
+        ] {
+            assert!(!test_may_reach_remote(away), "{away}");
+        }
     }
 
     /// The egress itself, and the two inbound/dev-only surfaces named below, may mention a raw
