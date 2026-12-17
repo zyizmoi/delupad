@@ -1647,6 +1647,16 @@ fn one_find_is_shown_and_gets_the_only_find_row() {
     assert_eq!(card.word(), CardWord::Agrees, "the tension-first order");
     let shown = card.find().unwrap();
     assert_eq!(shown.relation(), EdgeType::Supports);
+    // The card keeps each find once: what it shows is borrowed from its sources.
+    assert!(
+        card.sources()
+            .iter()
+            .any(|s| matches!(s, CardSource::Found(f) if std::ptr::eq(f.as_ref(), shown)))
+    );
+    assert!(
+        std::mem::size_of::<CardSource>() <= 64,
+        "a source stays small"
+    );
     let ticked: Vec<Pick> = card
         .picks()
         .rows()

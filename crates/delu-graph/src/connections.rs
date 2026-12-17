@@ -133,9 +133,6 @@ pub enum LinkKind {
 }
 
 /// One thing that puts a card in the list.
-#[allow(clippy::large_enum_variant)]
-// Reason: a find is the card's own data (its passages and question), kept whole and unboxed
-// so building a card allocates nothing beyond the vector it goes in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CardSource {
@@ -150,8 +147,9 @@ pub enum CardSource {
     SimilarTopic,
     /// The device found the same question.
     SameQuestion,
-    /// Delu found a relation, with what it rests on.
-    Found(Find),
+    /// Delu found a relation, with what it rests on. Boxed: a find is many times the size
+    /// of the other sources, and every pair's card is kept.
+    Found(Box<Find>),
     /// The person marked the relation in `note`.
     Marked {
         /// The note that holds the mark.
@@ -184,9 +182,6 @@ pub struct Card {
     word: CardWord,
     sources: Vec<CardSource>,
     change: ChangeHere,
-    question: Option<Reason>,
-    /// Boxed: most cards have none, and the table holds a card for every pair.
-    find: Option<Box<Find>>,
     line: Vec<(EdgeType, EdgeId)>,
     check: Option<Weight>,
 }
@@ -257,13 +252,17 @@ impl Card {
     /// Delu's question, while the relation it asks about stands (§5.1).
     #[must_use]
     pub fn question(&self) -> Option<&Reason> {
-        self.question.as_ref()
+        self.find().and_then(|f| f.reason.as_ref())
     }
 
     /// The find the menu ticks: the one that says the card's word, when one does.
     #[must_use]
     pub fn find(&self) -> Option<&Find> {
-        self.find.as_deref()
+        let finds = self.sources.iter().filter_map(|s| match s {
+            CardSource::Found(f) => Some(&**f),
+            _ => None,
+        });
+        shown_find(finds, self.word)
     }
 
     /// The same card where its own note is not the open one, as on a line of the Graph:
@@ -765,17 +764,26 @@ impl Cards {
         seen: Seen,
     ) -> Self {
         let there = |k: &NoteKey| data.note_id(k).is_some();
-        let all: Vec<Card> = gather(data, decisions, skipped_folders, seen)
+        let mut all: Vec<Card> = gather(data, decisions, skipped_folders, seen)
             .into_iter()
             .filter(|((a, b), _)| there(a) && there(b))
             .filter_map(|((a, b), p)| card(a, b, p))
             .collect();
+        // The table is kept until the graph changes again, so no list keeps room that
+        // nothing will fill.
+        all.shrink_to_fit();
+        for c in &mut all {
+            c.sources.shrink_to_fit();
+            c.line.shrink_to_fit();
+        }
         let mut of_note: HashMap<NoteKey, Vec<u32>> = HashMap::new();
         for (i, c) in all.iter().enumerate() {
             let i = u32::try_from(i).unwrap_or(u32::MAX);
             of_note.entry(c.open.clone()).or_default().push(i);
             of_note.entry(c.other.clone()).or_default().push(i);
         }
+        of_note.values_mut().for_each(Vec::shrink_to_fit);
+        of_note.shrink_to_fit();
         Self { all, of_note }
     }
 
@@ -1073,12 +1081,11 @@ fn card(open: NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
     }
     let (_, word) = best?;
 
-    let find = shown_find(&finds, word).cloned();
-    let question = find.as_ref().and_then(|f| f.reason.clone());
+    let find = shown_find(finds.iter(), word);
     // The Graph's line: what says the word (the mark, else the find, else the device),
     // then the links and citations of the pair.
     let says = if marks.is_empty() {
-        match &find {
+        match find {
             Some(f) => Some((f.relation, f.edge.clone())),
             None if word == CardWord::SimilarTopic => p.alike.map(|id| (EdgeType::SimilarTo, id)),
             None => None,
@@ -1109,7 +1116,7 @@ fn card(open: NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
     if same_question {
         sources.push(CardSource::SameQuestion);
     }
-    sources.extend(finds.into_iter().map(CardSource::Found));
+    sources.extend(finds.into_iter().map(|f| CardSource::Found(Box::new(f))));
     let mut marks: Vec<CardSource> = marks
         .into_iter()
         .map(|(note, key, _)| CardSource::Marked { note, key })
@@ -1123,8 +1130,6 @@ fn card(open: NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
         word,
         sources,
         change,
-        question,
-        find: find.map(Box::new),
         line,
         check,
     })
@@ -1160,9 +1165,8 @@ fn is_skipped(note: &NoteKey, folders: &[String]) -> bool {
 
 /// The find the card's menu ticks: the one that says the card's word, the surest first,
 /// then by edge id so the pick is stable. `None` when a mark (or a link) is the card's word.
-fn shown_find(finds: &[Find], word: CardWord) -> Option<&Find> {
+fn shown_find<'a>(finds: impl Iterator<Item = &'a Find>, word: CardWord) -> Option<&'a Find> {
     finds
-        .iter()
         .filter(|f| f.is_relation() && CardWord::of_relation(f.relation) == Some(word))
         .max_by(|x, y| {
             x.confidence
