@@ -21,6 +21,15 @@ fn ink(t: Token) -> Hsla {
 
 /// The phone sheet's side padding: where its buttons end.
 const SHEET_PAD: f32 = 18.;
+/// The least room under the sheet's last row (mockup `.sheet`).
+const SHEET_FOOT: f32 = 14.;
+
+/// The room under the sheet's last row: 6 px past the bottom inset (mockup `.sheet.is-safe`),
+/// never less than the plain sheet's.
+fn sheet_foot(safe_b: f32) -> f32 {
+    (safe_b + 6.).max(SHEET_FOOT)
+}
+
 /// The sheet's close: a 16 px glyph in a 44 px touch target.
 const CLOSE_GLYPH: f32 = 16.;
 const CLOSE_TARGET: f32 = 44.;
@@ -1063,7 +1072,7 @@ impl MarginView {
             .shadow(crate::design::shadow::popover())
             .px(px(SHEET_PAD))
             .pt(px(8.))
-            .pb(px(safe_b + 6.))
+            .pb(px(sheet_foot(safe_b)))
             .text_size(px(15.))
             // Item 63: at 85% the sheet covered the writing, so there was
             // no way to select the new words while it was open. At 62%
@@ -1345,7 +1354,7 @@ impl MarginView {
                 .shadow(crate::design::shadow::popover())
                 .px(px(SHEET_PAD))
                 .pt(px(8.))
-                .pb(px(if full { 14. } else { safe_b + 6. }))
+                .pb(px(if full { SHEET_FOOT } else { sheet_foot(safe_b) }))
                 .text_size(px(15.))
                 .overflow_hidden()
                 .child(
@@ -1386,7 +1395,7 @@ impl MarginView {
                 .children(quote)
                 .child(
                     // the body scrolls when the card (with the Detached group last)
-                    // outgrows the sheet; the head and hint stay pinned
+                    // outgrows the sheet; the head stays pinned
                     div()
                         .id("sheet-scroll")
                         .flex_1()
@@ -1411,18 +1420,6 @@ impl MarginView {
                         }),
                 )
                 .child(measure)
-                .when(!full && !gone && !c.is_own(), |d| {
-                    d.child(
-                        div()
-                            .mt(px(10.))
-                            .text_center()
-                            .text_size(px(12.5))
-                            .text_color(ink(Token::Ink3))
-                            .child(
-                                "Swipe right for fair point, left to dismiss. Undo for 8 seconds.",
-                            ),
-                    )
-                })
                 // (the Detached group rides at the scroll body's end, above)
                 .when(full, |d| d.h(px((vh - env.safe.top - 6. - 48.).max(200.))))
                 .when(!full, |d| d.max_h(px(vh * 0.85)));

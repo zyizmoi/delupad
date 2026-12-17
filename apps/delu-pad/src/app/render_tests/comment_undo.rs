@@ -286,6 +286,31 @@ fn the_phone_sheets_dismiss_shows_the_same_line(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The sheet ends at its action row: no line of hints under it, and the plain sheet's 14 px of
+/// room where the phone has no bottom inset.
+#[gpui::test]
+fn the_phone_sheet_ends_at_its_actions(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::design::motion::freeze(Some(Duration::from_millis(500)));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always loves this idea and nobody disagrees with it at all.\n",
+    );
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, PHONE);
+    mock_bridge(&ws, cx);
+    let id = a_card(&ws, cx);
+    draw(cx, &ws, PHONE);
+    ws.update_in(cx, |w, window, cx| w.reader_select(Some(id), window, cx));
+    draw(cx, &ws, PHONE);
+    let sheet = cx.debug_bounds("touch-sheet").expect("the sheet");
+    let action = cx.debug_bounds("act-dismiss").expect("its actions");
+    let below = f32::from(sheet.bottom() - action.bottom());
+    assert!((below - 14.).abs() < 1., "{below} px under the actions");
+    crate::design::motion::freeze(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 #[gpui::test]
 fn two_windows_show_the_same_line_and_either_can_undo(cx: &mut TestAppContext) {
     let (ws, cx, _dir) = setup(cx);
