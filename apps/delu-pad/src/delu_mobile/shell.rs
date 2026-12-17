@@ -13,6 +13,7 @@ use gpui::{
 use super::bottom_bar::{BottomBarActions, phone_bottom_bar};
 use crate::app::{View, Workspace};
 use crate::delu_theme::{self as delu, Token};
+use crate::design::focus::HoldsFocus as _;
 use crate::design::motion;
 use crate::theme::Theme;
 use crate::ui::{TipExt as _, TitleBarExt as _, icon};
@@ -2090,7 +2091,7 @@ impl Workspace {
                 }),
             );
         if let Some(focus) = self.mobile.drawer_focus.clone() {
-            drawer = drawer.track_focus(&focus);
+            drawer = drawer.holds(&focus);
         }
         let drawer = drawer
             .child(self.drawer_long_press(cx))
