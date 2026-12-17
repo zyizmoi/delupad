@@ -15,7 +15,9 @@
 #                                            build, never a -test or personal tarball)
 #   scripts/linux-flatpak.sh --personal      personal x86_64 bundle, with the owner's key
 #   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for the Tart VM
-#   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest matching tarball
+#   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest tarball of this
+#                                            checkout's build (same version and commit, and for a
+#                                            numbered beta the beta feature)
 #
 # Packaging runs in the debian + flatpak-builder image
 # (platforms/linux/Dockerfile.flatpak, --privileged for bubblewrap) under
@@ -41,6 +43,8 @@ if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
+# shellcheck source=lib/channel.sh
+. "$root/scripts/lib/channel.sh"
 
 mode=release
 reuse=0
@@ -98,22 +102,22 @@ if (( reuse )); then
     release) want=$("$root/scripts/version.sh" artifact linux --format tar --arch "$arch") ;;
     *) want=$("$root/scripts/version.sh" artifact linux --format tar --profile test --arch "$arch") ;;
   esac
-  # Newest tarball of this kind: the stamp may predate a rebuild at the same minute.
-  # A release bundle refuses -test and personal artefacts outright (the old template path's rule).
-  # (pattern ifs, not case: macOS bash 3.2 misparses case inside $())
+  # The newest tarball of this very build: the name this checkout's would have (version, commit,
+  # personal or test marker, arch), whatever its build time. So a release bundle never takes a -test
+  # or personal artefact. (if, not case: macOS bash 3.2 misparses case inside $())
+  untimed() { printf '%s\n' "$1" | sed -E 's/[0-9]{8}T[0-9]{4}Z//'; }
   tarball=$(ls -t "$out"/*-"$arch".tar.gz 2>/dev/null | while read -r f; do
-    b=$(basename "$f")
-    keep=0
-    if [[ "$mode" == personal ]]; then
-      [[ "$b" == *personal* ]] && keep=1
-    elif [[ "$mode" == release ]]; then
-      if [[ "$b" != *personal* && "$b" != *-test-* ]]; then keep=1; fi
-    else
-      [[ "$b" == *-test-* ]] && keep=1
-    fi
-    [ "$keep" = 1 ] && echo "$f"
+    if [[ "$(untimed "${f##*/}")" == "$(untimed "$want")" ]]; then echo "$f"; fi
   done | head -1 || true)
-  [ -n "$tarball" ] && [ -f "$tarball" ] || die "no reusable $arch tarball under $out (run without --reuse-binary)"
+  [ -n "$tarball" ] && [ -f "$tarball" ] \
+    || die "no tarball of this build under $out, like $want (run without --reuse-binary)"
+  # A numbered beta ships with sync greyed out; package-linux.sh records the features it built with.
+  if [ "$mode" != personal ] && numbered_beta "$root"; then
+    name=${tarball##*/}
+    tar -xzOf "$tarball" "${name%.tar.gz}/share/applications/app.delu.pad.desktop" 2>/dev/null \
+      | grep -qx 'X-Delu-Features=beta' \
+      || die "$tarball was built without the beta feature, which a numbered beta ships with (run without --reuse-binary)"
+  fi
   echo "linux-flatpak: reusing binary tarball $tarball (expected $want)"
 else
   case "$mode" in
