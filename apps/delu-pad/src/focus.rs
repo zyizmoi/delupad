@@ -189,7 +189,8 @@ impl Workspace {
         if self.focus_mode.on() {
             self.leave_focus(window, cx)
         } else {
-            self.enter_focus(cx)
+            self.enter_focus(cx);
+            self.reader_hand_back_keys(window, cx);
         }
     }
 

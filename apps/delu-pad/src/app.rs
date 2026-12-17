@@ -1768,6 +1768,9 @@ impl Workspace {
             cx.on_focus_lost(window, |this, window, cx| {
                 // a card or a comment field was not drawn: the text has the keys
                 if this.reader_settle_keys(window, cx) {
+                    // focus moved during a draw is not drawn: without one more frame the text has
+                    // no input handler and letters are dropped
+                    cx.defer_in(window, |_, window, _| window.refresh());
                     return;
                 }
                 // the "…" menu shut (Esc, a click outside, an item run): the caret is the note's again
@@ -6651,7 +6654,7 @@ impl Workspace {
                         && w.reader.sheet_alone
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
-                        w.reader_close_detached_sheet(cx);
+                        w.reader_close_detached_sheet(window, cx);
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -6851,7 +6854,7 @@ impl Workspace {
                         && w.reader.sheet_alone
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
-                        w.reader_close_detached_sheet(cx);
+                        w.reader_close_detached_sheet(window, cx);
                         w.esc_spend();
                         cx.stop_propagation();
                         return;

@@ -113,6 +113,17 @@ const TABLE: &[Row] = rows![
     "D on your comment", Yours, DESKTOP, [Select("second"), PressCard, Keys("d")] => SECOND;
     "D on an entry", Lost, DESKTOP, [Select("second"), PressCard, Keys("d")] => SECOND;
     "Fair point", Delus, DESKTOP, [Select("second"), PressCard, Keys("a")] => SECOND;
+    "Dismiss", Delus, DESKTOP, [Select("second"), PressCard, Keys("d")] => SECOND;
+    "D on an entry in the phone's sheet", Lost, PHONE,
+        [Pill, PressCard, Keys("d")] => To::Note("this parking ");
+    "Esc in focus mode over a reply", Delus, DESKTOP,
+        [PressEnd, PressCard, Keys("r"), FocusMode, Keys("escape")] => END;
+    "another window deletes Delu's card", Delus, DESKTOP,
+        [Select("second"), PressCard, OtherWindowDeletes] => SECOND;
+    "another window deletes the card being replied to", Delus, DESKTOP,
+        [PressEnd, PressCard, Keys("r"), Type("ab"), OtherWindowDeletes] => END;
+    "a reload without the card being replied to", Delus, DESKTOP,
+        [PressEnd, PressCard, Keys("r"), Type("ab"), Reload] => END;
     "the Delete button", Yours, DESKTOP,
         [Select("second"), PressCard, Press("own-delete")] => SECOND;
     "another window deletes it", Yours, DESKTOP,
@@ -143,10 +154,22 @@ struct Run {
     w: Win,
     other: Option<Win>,
     size: (f32, f32),
+    /// Every step is followed by two forced frames. Without this, by only the frames the app
+    /// asks for itself (`frames::asked`).
+    forced: bool,
+    /// The size the window was last given, for the runs that force nothing.
+    sized: (f32, f32),
 }
+
+#[path = "keys_frames.rs"]
+mod frames;
 
 impl Run {
     fn start(cx: &mut TestAppContext, has: Has, size: (f32, f32)) -> Self {
+        Self::start_as(cx, has, size, true)
+    }
+
+    fn start_as(cx: &mut TestAppContext, has: Has, size: (f32, f32), forced: bool) -> Self {
         let mut w = match has {
             Has::Yours => open(cx, Kind::Yours),
             Has::Delus => open(cx, Kind::Delus),
@@ -171,14 +194,26 @@ impl Run {
             w,
             other: None,
             size,
+            forced,
+            sized: DESKTOP,
         };
         run.frame();
         run
     }
 
     fn frame(&mut self) {
-        draw(&mut self.w.cx, &self.w.ws, self.size);
-        draw(&mut self.w.cx, &self.w.ws, self.size);
+        if self.forced {
+            draw(&mut self.w.cx, &self.w.ws, self.size);
+            draw(&mut self.w.cx, &self.w.ws, self.size);
+        } else {
+            if self.sized != self.size {
+                self.sized = self.size;
+                self.w
+                    .cx
+                    .simulate_resize(gpui::size(px(self.size.0), px(self.size.1)));
+            }
+            frames::asked(&mut self.w.cx);
+        }
     }
 
     /// Past the double click's time, so each press is a single click; drawn again, so it lands on
@@ -270,13 +305,7 @@ impl Run {
                     ws.reader_refresh(cx);
                 });
             }
-            Do::LeftOut => {
-                w.ws.update(&mut w.cx, |ws, cx| {
-                    ws.reader.cards.clear();
-                    let margin = ws.reader.margin.clone().expect("the margin");
-                    margin.update(cx, |_, cx| cx.notify());
-                });
-            }
+            Do::LeftOut => w.ws.update(&mut w.cx, leave_every_card_out),
         }
     }
 
@@ -287,9 +316,9 @@ impl Run {
     }
 
     fn flush(&mut self) {
-        self.w
-            .ws
-            .update(&mut self.w.cx, |ws, cx| assert!(ws.flush(cx), "saved"));
+        self.w.ws.update(&mut self.w.cx, |ws, cx| {
+            assert!(ws.flush(cx), "saved {:?}", ws.reader.comment_failed)
+        });
         pump_sync(&mut self.w.cx);
     }
 
@@ -300,6 +329,11 @@ impl Run {
         }
         let before = self.note();
         self.w.cx.simulate_input("zq");
+        self.after(to, &before, what);
+    }
+
+    /// `zq` has been typed: where did it go.
+    fn after(&mut self, to: To, before: &str, what: &str) {
         self.w.cx.run_until_parked();
         self.frame();
         let (comment, reply) = self.w.ws.read_with(&self.w.cx, |ws, cx| {
@@ -320,15 +354,15 @@ impl Run {
                     "{what}: the card has the keys"
                 );
                 assert!(!comment.contains("zq") && !reply.contains("zq"), "{what}");
-                before
+                before.to_owned()
             }
             To::Comment(reads) => {
                 assert_eq!(comment, reads, "{what}: the comment field");
-                before
+                before.to_owned()
             }
             To::Reply(reads) => {
                 assert_eq!(reply, reads, "{what}: the reply field");
-                before
+                before.to_owned()
             }
         };
         assert_eq!(self.note(), expected, "{what}: the note's file");
@@ -345,6 +379,13 @@ impl Run {
         }
         self.w.cx.update(|window, _| window.remove_window());
     }
+}
+
+/// What [`Do::LeftOut`] does.
+fn leave_every_card_out(ws: &mut Workspace, cx: &mut gpui::Context<Workspace>) {
+    ws.reader.cards.clear();
+    let margin = ws.reader.margin.clone().expect("the margin");
+    margin.update(cx, |_, cx| cx.notify());
 }
 
 #[gpui::test]

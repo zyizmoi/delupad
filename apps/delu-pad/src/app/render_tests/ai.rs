@@ -8301,7 +8301,7 @@ fn the_notes_pill_opens_the_detached_sheet_alone_on_a_phone(cx: &mut TestAppCont
         group.top() >= sheet.top() && group.bottom() <= sheet.bottom() + px(0.5),
         "the list sits inside the sheet: {group:?} in {sheet:?}"
     );
-    ws.update(cx, |w, cx| w.reader_close_detached_sheet(cx));
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx)));
     assert!(
         ws.read_with(cx, |w, _| !w.reader.sheet_alone),
         "and its × shuts it"
