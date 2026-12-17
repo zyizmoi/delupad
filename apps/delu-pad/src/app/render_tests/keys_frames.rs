@@ -182,6 +182,9 @@ fn vim_leaves_visual_when_the_keys_come_back_as_a_caret(cx: &mut TestAppContext)
 /// The phone's drawer takes the keys off a card without moving the selection in the note.
 #[gpui::test]
 fn the_phones_drawer_over_a_card_leaves_the_selection_as_it_was(cx: &mut TestAppContext) {
+    // the sheet slides in on the real clock, which a fast test barely advances: freeze
+    // every animation at a settled age, as the forced-frames table does.
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
     let mut run = Run::start_as(cx, Has::Lost, PHONE, false);
     let selection = |run: &mut Run| {
         run.w.ws.read_with(&run.w.cx, |ws, cx| {
@@ -200,6 +203,7 @@ fn the_phones_drawer_over_a_card_leaves_the_selection_as_it_was(cx: &mut TestApp
     run.w
         .cx
         .update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    crate::design::motion::freeze(None);
     run.end();
 }
 
