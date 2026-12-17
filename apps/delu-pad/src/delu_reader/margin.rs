@@ -374,6 +374,8 @@ impl Render for MarginView {
             .overflow_hidden()
             .font_family(theme::UI_FONT)
             .track_focus(&focus)
+            // only a card takes the keys: a press beside the cards leaves them in the text
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let m = ev.keystroke.modifiers;
                 if m.platform || m.control || m.alt {
@@ -391,8 +393,7 @@ impl Render for MarginView {
                 let key = ev.keystroke.key.as_str();
                 let Some(id) = id else {
                     // No card open: the Detached-only sheet (the pill put the
-                    // keys here) still hears its Esc, and after a card has gone
-                    // (Fair point, Dismiss, Delete) Esc gives the keys back.
+                    // keys here) still hears its Esc.
                     if key == "escape" {
                         ws.update(cx, |w, cx| {
                             if w.reader.sheet_alone {
@@ -425,20 +426,6 @@ impl Render for MarginView {
                         _ => (),
                     });
                     cx.stop_propagation();
-                    return;
-                }
-                // a card that is only its Undo line answers to Esc alone
-                if ws
-                    .read(cx)
-                    .reader
-                    .cards
-                    .iter()
-                    .any(|c| c.id == id && c.state == State::Dismissed)
-                {
-                    if key == "escape" {
-                        ws.update(cx, |w, cx| w.reader_select(None, window, cx));
-                        cx.stop_propagation();
-                    }
                     return;
                 }
                 // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
@@ -1050,7 +1037,7 @@ impl MarginView {
                 let first = first_card.clone();
                 let _ = ws.update(cx, |w, cx| match first {
                     // the card opened on the marker shows the line itself
-                    Some(id) => w.reader_select(Some(id), window, cx),
+                    Some(id) => w.reader_show(id, window, cx),
                     None => w.reader_toggle_notes(window, cx),
                 });
             }
@@ -1068,6 +1055,7 @@ impl MarginView {
             // the margin's keys (Esc above all) hang off this focus on the
             // phone shapes too, as they do on the desktop column
             .track_focus(&focus)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .child(
                 div()
                     .absolute()

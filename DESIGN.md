@@ -1026,7 +1026,7 @@ All frames are in [design/voice/](design/voice/): desktop 1440 × 1100, phone 39
 | ⌘. , ⌘\ , ⌘, | Focus mode, sidebar, settings |
 | ⌥↑ / ⌥↓, ⇥ / ⇧⇥ | Move block, nest and un-nest |
 
-**Card keys.** A card that shows key chips has the keys; while the text or a field has them, no chip shows. Picking a card (a press on it, ⌥] / ⌥[, or a press on its underlined words) gives it the keys, your own comment included. A press into the text, the open card's own words included, or Esc gives them back with the caret where it was. A press on an open card that lost them gives them back to the card; only then does the next press shut it.
+**Card keys.** A card that shows key chips has the keys; while the text or a field has them, no chip shows. A press in the text, underlined and highlighted words included, keeps the keys in the text: the card opens, shows no chips, and what is typed goes into the note at the caret. Delu's comments and your own behave the same, and so does a card opened from the bar's button or the comments pill. Only a press on the card itself (its glyph in the phone's gutter included) or ⌥] / ⌥[ gives the card the keys and shows the chips; a press beside the cards does not. A press into the text or Esc gives them back. When the card that has the keys goes away (deleted, dismissed, fair point, closed by another window, the offer ends, the note's comments reload), they go back to the text with the caret where it was. Typing is never swallowed and never acts on a comment by surprise.
 
 **Screen reader equivalents**
 

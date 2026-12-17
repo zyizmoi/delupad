@@ -1692,6 +1692,11 @@ impl Workspace {
             this.reader_undos_changed(cx)
         })
         .detach();
+        // Whatever changed, keys left on a card that has gone go back to the text.
+        cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+            this.reader_settle_keys(window, cx)
+        })
+        .detach();
         cx.observe_global::<crate::font_downloads::Changed>(|_, cx| cx.notify())
             .detach();
         if !cx.has_global::<SharedStore>() {
@@ -3167,12 +3172,11 @@ impl Workspace {
                 // a press on the words of the card already open is a press into the text:
                 // the caret lands there and the keys stay with it
                 EditorEvent::MarginSelect(h) if h.is_some() && *h == this.reader.selected => {}
-                EditorEvent::MarginSelect(h) => {
-                    if h.is_some() {
-                        this.dismiss_soft_keyboard(window, cx);
-                    }
-                    this.reader_select(h.clone(), window, cx)
+                EditorEvent::MarginSelect(Some(h)) => {
+                    this.dismiss_soft_keyboard(window, cx);
+                    this.reader_show(h.clone(), window, cx)
                 }
+                EditorEvent::MarginSelect(None) => this.reader_select(None, window, cx),
                 EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
                 EditorEvent::Info(info) => this.set_info_row(*info),
                 EditorEvent::Save => {
