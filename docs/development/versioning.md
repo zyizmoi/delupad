@@ -233,7 +233,8 @@ commits since the last tag. It then, in order:
    small built-in parser with the same rules. Both prefer a commit's `Release-Note:` footer
    (VERSIONING.md section 8) over the stripped subject, and both hide internal commits
    (`chore`, `ci`, `docs`, `style`, `test`, `refactor`, merges). Set `GIT_CLIFF` to a missing
-   path to force the built-in parser;
+   path to force the built-in parser. A section already written by hand for that version is
+   left as it is, and none is added;
 3. rewrites every copy of the version (`scripts/version.sh set`, which runs the drift check);
 4. commits only those files as `chore(release): 0.2.0-alpha.1` (or `-beta.1` on the beta
    channel), with a `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>` trailer;

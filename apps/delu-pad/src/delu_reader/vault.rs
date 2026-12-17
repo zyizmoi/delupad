@@ -384,6 +384,22 @@ impl SidecarVault {
         }
     }
 
+    /// Merges what another window wrote to `id`'s comment log into memory, keeping any event
+    /// only this vault holds.
+    pub(crate) fn merge_disk_log(&self, id: &str) {
+        let Ok(vp) = VaultPath::new(format!("{SIDECARS}/annotations/{id}.jsonl")) else {
+            return;
+        };
+        let Some(Ok(disk)) = self.disk_path(&vp).map(delu_doc::vfs::read) else {
+            return;
+        };
+        let mem = crate::delu_reader::bridge::drive(self.mem.read(&vp))
+            .and_then(Result::ok)
+            .unwrap_or_default();
+        let both = union_sidecar(vp.as_str(), &mem, &disk);
+        let _ = crate::delu_reader::bridge::drive(self.mem.write(&vp, &both));
+    }
+
     fn load_sidecars(&self) {
         let Some(root) = &self.root else { return };
         // the annotation logs, and the marks of the one-time repairs (any name, a note id)

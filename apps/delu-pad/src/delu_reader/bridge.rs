@@ -2507,12 +2507,51 @@ impl Bridge {
         Ok(())
     }
 
-    /// Takes a dismissal back (the 8 s undo).
-    pub(crate) fn reopen(&mut self, path: &str, id: &AnnotationId) -> Result<(), BridgeError> {
+    /// Takes in what another window wrote to this note's comments.
+    pub(crate) fn take_in_comments(&mut self, path: &str) {
+        if let Some(id) = self.note_id_at(path) {
+            self.vault.merge_disk_log(id.as_str());
+        }
+    }
+
+    /// Hides a deleted comment (`Dismissed`) while its Undo is on offer, and puts a taken-back
+    /// comment in the state it had. No `delu-id` line: neither is one of the owner's moments.
+    pub(crate) fn set_state(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        state: State,
+    ) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
-        drive(self.ws.set_state(&vp, id, State::Open)).ok_or(BridgeError::NotReady)??;
+        drive(self.ws.set_state(&vp, id, state)).ok_or(BridgeError::NotReady)??;
         self.ensure_home(path);
         Ok(())
+    }
+
+    /// Puts a hidden comment back: the state it had, or for one that follows the text the state
+    /// the text gives it now, "text changed" when its paragraph changed while it was away.
+    pub(crate) fn restore(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        was: State,
+    ) -> Result<(), BridgeError> {
+        // "not sure where" is the person's to settle (Keep here), so it comes back as it was
+        let now = (was != State::Uncertain)
+            .then(|| self.note_text(path))
+            .flatten()
+            .and_then(|text| {
+                let mut a = self.annotations(path).into_iter().find(|a| &a.id == id)?;
+                a.state = was;
+                Some(delu_annot::state_on(&a, &text))
+            });
+        self.set_state(path, id, now.unwrap_or(was))
+    }
+
+    /// Takes a dismissal back, as the tests of the bridge do it.
+    #[cfg(test)]
+    pub(crate) fn reopen(&mut self, path: &str, id: &AnnotationId) -> Result<(), BridgeError> {
+        self.set_state(path, id, State::Open)
     }
 
     /// Argue back, first half: stores the author's reply and builds the model request.

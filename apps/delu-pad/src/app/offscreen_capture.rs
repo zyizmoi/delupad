@@ -484,6 +484,7 @@ fn note_page_offscreen() {
                         label: "Highlight",
                         quote: "a street is a room without a ceiling".into(),
                         body: String::new(),
+                        gone: false,
                     },
                     crate::delu_reader::state::Detached {
                         id: "npe-detached-2".into(),
@@ -492,6 +493,7 @@ fn note_page_offscreen() {
                         label: "Your note",
                         quote: "a street is a room without a ceiling".into(),
                         body: "Title? Or is it too pleased with itself.".into(),
+                        gone: false,
                     },
                 ];
                 if detached == "pick" {

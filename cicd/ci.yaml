@@ -179,6 +179,7 @@ steps:
       scripts/test-beta-host.sh
       scripts/test-dmg-layout.sh
       scripts/test-sccache-tmpdir.sh
+      scripts/test-packaging.sh
 
   # Off the build path like script-tests: the beta downloads Worker tests against a
   # simulated bucket; no deploy and no account access (platforms/beta-host/worker).

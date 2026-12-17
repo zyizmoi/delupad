@@ -7,20 +7,18 @@
 #
 #   scripts/beta-linux.sh                     x86_64 tarball and AppImage
 #   scripts/beta-linux.sh --arch aarch64      the same for arm64 Linux
-# DELU_PRERELEASE=beta (unless the caller set it) puts the beta marker in the stamp, so the
-# artefacts (delu-pad-0.1.0-beta+<stamp>-<arch>.AppImage) can never be mistaken for a plain
-# release build from the same commit.
+# A plain version is stamped X.Y.Z-beta, so the artefacts (delu-pad-0.1.0-beta+<stamp>-<arch>.AppImage)
+# can never be mistaken for a plain release build from the same commit; a numbered beta keeps its
+# number (delu-pad-0.2.0-beta.3+<stamp>-<arch>.AppImage). Same rule as beta-mac.sh (lib/channel.sh).
 #
 # DELU_APP_FEATURES=beta is the one feature variant linux-build.sh scans: the packaged
 # binaries run through cargo xtask guard no-dev-keys --no-build exactly like the plain
 # release build, and a scan failure stops the run (no tester artefact ships unscanned).
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+# shellcheck source=lib/channel.sh
+. scripts/lib/channel.sh
+mark_beta .
 # linux-build.sh queues the whole run as one heavy task; the label names the beta cut. Priority
 # is not set here: scripts/queue.sh takes DELU_QUEUE_PRIORITY, then the per-worktree file.
-label_version=$(scripts/version.sh print)
-case $label_version in
-  *-*) ;;
-  *) label_version="$label_version-${DELU_PRERELEASE:-beta}" ;;
-esac
-exec env DELU_APP_FEATURES=beta "DELU_PRERELEASE=${DELU_PRERELEASE:-beta}" "DELU_QUEUE_LABEL=${DELU_QUEUE_LABEL:-beta-linux $label_version}" scripts/linux-build.sh "$@"
+exec env DELU_APP_FEATURES=beta "DELU_QUEUE_LABEL=${DELU_QUEUE_LABEL:-beta-linux $BETA_VERSION}" scripts/linux-build.sh "$@"

@@ -293,6 +293,75 @@ impl Hold {
     }
 }
 
+/// What one press dismissed or deleted, while its Undo can still take it back.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Gone {
+    serial: u64,
+    /// Each comment the press took, with the state Undo puts it back in.
+    pub(crate) was: Vec<(String, State)>,
+    /// Deleted rather than dismissed: written as a deletion once the offer closes.
+    pub(crate) deleted: bool,
+    pub(crate) until: web_time::Instant,
+}
+
+/// Every Undo on offer. One list for the app, so two windows on a note show the same line.
+#[derive(Debug, Default)]
+pub(crate) struct UndoList {
+    entries: Vec<Gone>,
+    next: u64,
+}
+
+impl gpui::Global for UndoList {}
+
+impl UndoList {
+    /// A new offer for one press; its number closes it.
+    pub(crate) fn offer(&mut self, was: Vec<(String, State)>, deleted: bool) -> u64 {
+        self.next += 1;
+        self.entries.push(Gone {
+            serial: self.next,
+            was,
+            deleted,
+            until: web_time::Instant::now() + std::time::Duration::from_secs(UNDO_SECS),
+        });
+        self.next
+    }
+
+    /// The offer holding comment `id`.
+    pub(crate) fn of(&self, id: &str) -> Option<&Gone> {
+        self.entries
+            .iter()
+            .find(|g| g.was.iter().any(|(i, _)| i == id))
+    }
+
+    /// Every comment with its offer, while that offer's time still runs.
+    pub(crate) fn running(&self) -> impl Iterator<Item = (&str, State, &Gone)> {
+        let now = web_time::Instant::now();
+        self.entries
+            .iter()
+            .filter(move |g| g.until > now)
+            .flat_map(|g| g.was.iter().map(move |(i, s)| (i.as_str(), *s, g)))
+    }
+
+    /// Whether any of these offers is still here (asked before a change that wakes every window).
+    pub(crate) fn has_any(&self, serials: &[u64]) -> bool {
+        self.entries.iter().any(|g| serials.contains(&g.serial))
+    }
+
+    /// Takes these offers off the list.
+    pub(crate) fn take(&mut self, serials: &[u64]) -> Vec<Gone> {
+        let (out, kept) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|g| serials.contains(&g.serial));
+        self.entries = kept;
+        out
+    }
+
+    /// Takes the offer holding comment `id` off the list (it was undone).
+    pub(crate) fn forget(&mut self, id: &str) {
+        self.entries.retain(|g| g.was.iter().all(|(i, _)| i != id));
+    }
+}
+
 /// Why automatic reads are paused, in the words the bar and the Connections
 /// panel share ("paused on battery"). `None` for holds with their own line
 /// (consent, a lost window) and for no hold.
@@ -321,6 +390,10 @@ pub(crate) mod say {
     pub(crate) const CONNECT: &str = "Connect an AI and Delu can read this note.";
     /// The same where the Graph panel says where to connect one.
     pub(crate) const CONNECT_IN_SETTINGS: &str = "Connect an AI in Settings \u{203a} Delu AI";
+    /// The line a comment leaves beside its Undo.
+    pub(crate) const DISMISSED: &str = "Dismissed";
+    /// The same for a comment that was deleted.
+    pub(crate) const DELETED: &str = "Deleted";
     /// Nothing has been read here yet.
     pub(crate) const NOT_READ: &str = "Delu has not read this note yet";
     /// A read is under way.
@@ -541,6 +614,8 @@ pub(crate) struct Detached {
     pub(crate) label: &'static str,
     pub(crate) quote: String,
     pub(crate) body: String,
+    /// Deleted with its Undo still on offer. Only in [`DeluReader::detached_gone`].
+    pub(crate) gone: bool,
 }
 
 impl Detached {
@@ -568,6 +643,7 @@ impl Detached {
             } else {
                 a.body.clone()
             },
+            gone: false,
         }
     }
 }
@@ -837,8 +913,10 @@ pub(crate) struct DeluReader {
     pub(crate) drafts_saved: HashMap<String, BTreeMap<String, String>>,
     /// The pause in typing a reply that saves it; replaced at each keystroke.
     pub(crate) drafts_due: Option<gpui::Task<()>>,
-    /// Dismissed notes still shown as an undo strip, with their deadline.
-    pub(crate) undo: Vec<(String, Instant)>,
+    /// The Undo offers this window made ([`UndoList`]): leaving the note closes them.
+    pub(crate) offered: Vec<u64>,
+    /// Deleted Detached entries whose Undo is on offer, with the place each held in the list.
+    pub(crate) detached_gone: Vec<(usize, Detached)>,
     /// A kind dismissed twice: "fewer like this?" is on offer.
     pub(crate) fewer: Option<Kind>,
     /// Focus mode: only pinned notes are kept (BRIEF 5.4).
@@ -995,7 +1073,8 @@ impl DeluReader {
             reply_drafts: HashMap::new(),
             drafts_saved: HashMap::new(),
             drafts_due: None,
-            undo: Vec::new(),
+            offered: Vec::new(),
+            detached_gone: Vec::new(),
             fewer: None,
             calm: false,
             jump_to: None,
@@ -1291,6 +1370,16 @@ impl DeluReader {
     /// are counted apart, where the Detached list shows them.
     pub(crate) fn comments(&self) -> impl Iterator<Item = &Card> {
         self.cards.iter().filter(|c| c.state != State::Dismissed)
+    }
+
+    /// The Detached list as drawn: its live entries, with the deleted ones still on offer back
+    /// in their places as Undo lines.
+    pub(crate) fn detached_rows(&self) -> Vec<Detached> {
+        let mut rows = self.detached.clone();
+        for (at, d) in &self.detached_gone {
+            rows.insert((*at).min(rows.len()), d.clone());
+        }
+        rows
     }
 
     /// How many comments the margin holds: the one number the bar, the

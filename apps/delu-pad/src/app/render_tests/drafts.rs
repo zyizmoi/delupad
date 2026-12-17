@@ -123,6 +123,8 @@ fn restart<'a>(
     drop(ws);
     cx.run_until_parked();
     cx.cx.update(|cx| {
+        // a new process has no Undo on offer
+        cx.set_global(crate::delu_reader::state::UndoList::default());
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
         ));
@@ -387,7 +389,60 @@ fn a_draft_goes_when_it_is_sent_emptied_or_its_card_is_gone(cx: &mut TestAppCont
     assert!(on_disk(&dir).contains("again"), "setup");
     ws.update(cx, |w, cx| w.reader_delete(&card, cx));
     cx.run_until_parked();
+    assert!(
+        on_disk(&dir).contains("again"),
+        "kept while Undo is offered"
+    );
+    ws.update(cx, |w, cx| w.reader_undo(&card, cx));
+    assert_eq!(
+        draft(&ws, cx, &card).as_deref(),
+        Some("again"),
+        "back with it"
+    );
+    ws.update(cx, |w, cx| w.reader_delete(&card, cx));
+    cx.executor().advance_clock(Duration::from_secs(9));
+    cx.run_until_parked();
     assert_eq!(on_disk(&dir), "", "the card is gone");
+}
+
+/// A second window that opens the note while the card's Undo is on offer leaves the half-typed
+/// reply alone, dismissed or deleted; it goes only when no window can undo any more.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_window_opened_during_undo_keeps_the_half_typed_reply(cx: &mut TestAppContext) {
+    let Setup {
+        ws, cx, card, dir, ..
+    } = setup(cx);
+    front(cx);
+    for delete in [false, true] {
+        type_reply(&ws, cx, &card, if delete { "" } else { WORDS });
+        pause(cx);
+        assert_eq!(saved(&dir), WORDS, "setup");
+        ws.update(cx, |w, cx| {
+            if delete {
+                w.reader_delete(&card, cx)
+            } else {
+                w.reader_act(&card, crate::delu_reader::bridge::Action::Dismiss, cx)
+            }
+        });
+        let (b, mut bx) = second(cx);
+        b.update(&mut bx, |w, cx| w.reader_keep_replies(cx));
+        assert_eq!(saved(&dir), WORDS, "delete={delete}: the draft stays");
+        bx.update(|window, _| window.remove_window());
+        drop(b);
+        front(cx);
+        ws.update(cx, |w, cx| w.reader_undo(&card, cx));
+        assert_eq!(
+            draft(&ws, cx, &card).as_deref(),
+            Some(WORDS),
+            "delete={delete}"
+        );
+    }
+    // once no window can undo, it goes with the card
+    ws.update(cx, |w, cx| w.reader_delete(&card, cx));
+    cx.executor().advance_clock(Duration::from_secs(9));
+    cx.run_until_parked();
+    assert_eq!(saved(&dir), "");
 }
 
 /// Dismiss can be taken back, so the words wait through it; a card still dismissed when the app

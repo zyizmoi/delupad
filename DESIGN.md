@@ -101,7 +101,7 @@ Real examples from the mockups:
 | A single note | note — never document, page or subdocument |
 | The collection | library — except Obsidian's own "vault folder" |
 
-Other copy to reuse as a pattern: "Search or do anything…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to draw yet", "Added `supports` to this note's frontmatter · Undo", "The grey text is what lands in the file. Type it instead and skip the menu.", "Swipe right for fair point, left to dismiss. Undo for 8 seconds.", "You dismissed two fallacy notes. Fewer like this?"
+Other copy to reuse as a pattern: "Search or do anything…", "Nothing here yet", "Nothing matches. Try fewer letters.", "Nothing to draw yet", "Added `supports` to this note's frontmatter · Undo", "The grey text is what lands in the file. Type it instead and skip the menu.", "You dismissed two fallacy notes. Fewer like this?"
 
 Don't: say "AI" where "Delu" fits, write "Oops" or "Great job", use "issues" or "errors" for reader notes, or let the reader produce a sentence the writer could paste.
 
@@ -379,6 +379,7 @@ States:
 | Replying | Thread under the body. The writer in serif italic 15, the reader in sans 13.5. Input bordered `--rule-3` on `--raised`, in the prose face. |
 | Accepted | Closes to the kind row with a tick. Counts as an open point. |
 | Dismissed | "Dismissed · Undo" at 55 % opacity for 8 s, then gone. |
+| Deleted (your comment, or a Detached entry) | The same line as Dismissed, reading "Deleted · Undo": where the card or entry was, in the margin, the phone sheet or the in-flow card. Undo brings it back whole, replies and half-typed reply included. It is final after the 8 s, on leaving the note for any page (folder, list, Graph, Settings, Trash) or on quitting. After a crash or a closed tab inside the 8 s your comment is back. Every window on the note shows the line. |
 | Pinned | Pin icon in the kind row. Survives focus mode as a glyph. |
 | Stale / detached | Grey, labelled "text changed". Listed under "Detached (n)" with "Re-attach to selection" and "Delete". Never silently deleted. |
 
@@ -464,9 +465,9 @@ Do: use for a setting that applies at once. Don't: use pear or green for "on".
 
 ### Sheets (compact)
 
-Anatomy: `--raised`, top border `--rule-2`, top radius 22, pop shadow, padding 8 18, bottom safe-area inset added. Grab handle 36 × 5 in `--rule-2`. Glyph tabs (40 × 36, radius 10; inactive ones outlined) with "3 of 4" in mono. Then heading 15.5/700 in kind ink, body 15.5, thread, reply field (pill, `--rule-3`), and a four-column action row 48 high. A hint line closes it.
+Anatomy: `--raised`, top border `--rule-2`, top radius 22, pop shadow, padding 8 18, bottom safe-area inset added. Grab handle 36 × 5 in `--rule-2`. Glyph tabs (40 × 36, radius 10; inactive ones outlined) with "3 of 4" in mono. Then heading 15.5/700 in kind ink, body 15.5, thread, reply field (pill, `--rule-3`), and a four-column action row 48 high, which ends the sheet.
 
-States: content height (at most 60 % of the viewport), full height (when replying; the anchored sentence is pinned as the first line). Swipe down closes; from full height it first drops to content height.
+States: content height (at most 60 % of the viewport), full height (when replying; the anchored sentence is pinned as the first line). The close button, Back or Esc shuts it.
 
 Do: keep the sentence visible above the sheet. Don't: use a sheet on tablets; it hides the paragraph it is about.
 
@@ -583,7 +584,7 @@ Rules:
 - Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
 - **Three levels.** Settings › Motion is Off, Gentle or Playful, and the OS reduced-motion setting always means Off. Off is the static end state: nothing fades, travels or asks for a frame. Gentle is short ease-outs with at most an 8 px nudge, no springs, no stagger and no Delu moments. Playful plays everything: springs with a little overshoot, staggered entrances, Delu's reactions. At every level finger-following stays, and the Graph appears settled at Off and Gentle.
 - **On by default.** New GPU UI ideas ship on, in every build. Playful is the default level, and paragraph fog, the document outline and typewriter mode default on. Settings › Motion Off, the OS reduced-motion setting and each idea's own switch still turn it off, and a stored choice wins over the default.
-- Haptics: one light tick on block lift and swipe commit where the platform offers it. Never required.
+- Haptics: one light tick on block lift where the platform offers it. Never required.
 
 ---
 
@@ -640,7 +641,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 - Touch density applies whenever the primary pointer is coarse, at every width.
 - Hover is never the only way in.
 
-**Gestures.** Every gesture has a visible control that does the same thing. No edge swipes. Swipe right on an open note is Fair point, left is Dismiss with undo; it commits past 96 px or 35 % of the width. Long press is 500 ms with 8 px slop. Pinch is used only on the Graph canvas and the local graph. Full table: [design-notes §11.6](design/design-notes.md).
+**Gestures.** Every gesture has a visible control that does the same thing. No edge swipes. Long press is 500 ms with 8 px slop. Pinch is used only on the Graph canvas and the local graph. Full table: [design-notes §11.6](design/design-notes.md).
 
 **Selection by touch.** The app draws its own selection (neutral `--sel`), two handles in the caret colour, and a selection bar (48 high, radius 14, pop shadow) 22 px above the selection. Order: **Highlight**, **Note**, Copy, Copy all, then the rest. Copy all copies the whole note in Copy's formats, identical to Copy with everything selected (a Markdown note's `# Title` line is its first block, so it rides along there too), and leaves the selection where it was. At 360 px wide the bar holds Copy all by showing Highlight's pear tile without its word; every target stays 48.
 
@@ -1017,13 +1018,15 @@ All frames are in [design/voice/](design/voice/): desktop 1440 × 1100, phone 39
 | ⌘K | Palette (`>` commands, `#` tags) |
 | ⌘↵ | Check me |
 | ⌥] / ⌥[ | Next / previous margin note; the caret stays put |
-| A, D, R, P | Fair point, Dismiss, Argue back, pin (while a note is open) |
+| A, D, R, P | Fair point, Dismiss, Argue back, pin (while a note is open and has the keys) |
 | E, D | Edit, delete your own note |
 | Esc | Close the top layer, then return to the caret. In Settings, the Graph or Trash with nothing open on top: go back (§10b). System back does the same. |
 | ⌘[ / ⌘] | Back and Forward through the window's history |
 | ⌘W | In Settings, the Graph or Trash: close the view and go back. Again, or in a note: close the window |
 | ⌘. , ⌘\ , ⌘, | Focus mode, sidebar, settings |
 | ⌥↑ / ⌥↓, ⇥ / ⇧⇥ | Move block, nest and un-nest |
+
+**Card keys.** A card that shows key chips has the keys; while the text or a field has them, no chip shows. A press in the text, underlined and highlighted words included, keeps the keys in the text: the card opens, shows no chips, and what is typed goes into the note at the caret. Delu's comments and your own behave the same, and so does a card opened from the bar's button or the comments pill. Only a press on the card itself (its glyph in the phone's gutter included) or ⌥] / ⌥[ gives the card the keys and shows the chips; a press beside the cards does not. A press into the text or Esc gives them back. When the card that has the keys goes away (deleted, dismissed, fair point, closed by another window, the offer ends, the note's comments reload), they go back to the text with the caret where it was. Typing is never swallowed and never acts on a comment by surprise.
 
 **Screen reader equivalents**
 

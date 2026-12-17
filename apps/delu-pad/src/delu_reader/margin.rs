@@ -11,7 +11,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::layout::{Want, stack_around};
-use super::state::{COLUMN_GAP, Card, CommentsTrouble, ago};
+use super::state::{COLUMN_GAP, Card, CommentsTrouble, UndoList, ago, say};
 
 /// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
 fn margin_w() -> f32 {
@@ -118,6 +118,14 @@ fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
+/// Whether the open card's keys are heard: the margin holds the focus and no field on a card
+/// does. A key chip is drawn only then; while the text or a field has the keys, none is.
+pub(super) fn card_keys(r: &super::state::DeluReader, window: &Window, cx: &App) -> bool {
+    r.focus.contains_focused(window, cx)
+        && !r.reply_field.focus_handle(cx).is_focused(window)
+        && !r.note_field.focus_handle(cx).is_focused(window)
+}
+
 impl Render for MarginView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(ws) = self.ws.upgrade() else {
@@ -126,7 +134,13 @@ impl Render for MarginView {
         let r = &ws.read(cx).reader;
         let (cards, selected, replying) = (r.cards.clone(), r.selected.clone(), r.replying.clone());
         let drafts = r.reply_drafts.clone();
-        let undo: Vec<(String, web_time::Instant)> = r.undo.clone();
+        // the comments hidden with their Undo on offer: when the offer ends, and if it was a deletion
+        let undo: Vec<(String, web_time::Instant, bool)> = cx
+            .try_global::<UndoList>()
+            .into_iter()
+            .flat_map(UndoList::running)
+            .map(|(id, _, g)| (id.to_owned(), g.until, g.deleted))
+            .collect();
         let (fewer, focus, field, heights) = (
             r.fewer,
             r.focus.clone(),
@@ -134,7 +148,7 @@ impl Render for MarginView {
             r.heights.clone(),
         );
         let (detached, detached_open, sheet_alone, editing, note_field) = (
-            r.detached.clone(),
+            r.detached_rows(),
             r.detached_open,
             r.sheet_alone,
             r.editing.clone(),
@@ -142,6 +156,7 @@ impl Render for MarginView {
         );
         // The note whose save failed: its card carries the retry line.
         let failed_note = r.comment_failed.as_ref().map(|(id, _, _)| id.clone());
+        let keys = card_keys(r, window, cx);
         let comments_trouble = r.comments_trouble;
         let card_failed = r.card_failed.clone();
         let composed = r.beside.get();
@@ -359,6 +374,8 @@ impl Render for MarginView {
             .overflow_hidden()
             .font_family(theme::UI_FONT)
             .track_focus(&focus)
+            // only a card takes the keys: a press beside the cards leaves them in the text
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let m = ev.keystroke.modifiers;
                 if m.platform || m.control || m.alt {
@@ -366,16 +383,25 @@ impl Render for MarginView {
                 }
                 let Some(ws) = this.ws.upgrade() else { return };
                 let id = ws.read(cx).reader.selected.clone();
-                // typing in a note or reply field is not a command
-                if ws.read(cx).reader.editing.is_some() || ws.read(cx).reader.replying.is_some() {
+                // typing in a note or reply field is not a command, and a card that is its
+                // comment's field shows no chips
+                if !card_keys(&ws.read(cx).reader, window, cx)
+                    || (id.is_some() && ws.read(cx).reader.editing == id)
+                {
                     return;
                 }
                 let key = ev.keystroke.key.as_str();
                 let Some(id) = id else {
                     // No card open: the Detached-only sheet (the pill put the
                     // keys here) still hears its Esc.
-                    if key == "escape" && ws.read(cx).reader.sheet_alone {
-                        ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
+                    if key == "escape" {
+                        ws.update(cx, |w, cx| {
+                            if w.reader.sheet_alone {
+                                w.reader_close_detached_sheet(window, cx);
+                            } else {
+                                w.reader_select(None, window, cx);
+                            }
+                        });
                         cx.stop_propagation();
                     }
                     return;
@@ -436,9 +462,14 @@ impl Render for MarginView {
             .iter()
             .zip(tops)
             .map(|((c, _, open), top)| {
-                let open = *open;
-                let strip_end = undo.iter().find(|(i, _)| *i == c.id).map(|(_, end)| *end);
-                let dismissed = strip_end.is_some() && c.state == State::Dismissed;
+                let strip = undo.iter().find(|(i, ..)| *i == c.id);
+                let strip_end = strip.map(|(_, end, _)| *end);
+                let deleted = strip.is_some_and(|(.., d)| *d);
+                // a note field open on it (in another window) keeps its words on screen
+                let dismissed = strip.is_some()
+                    && c.state == State::Dismissed
+                    && editing.as_deref() != Some(c.id.as_str());
+                let open = *open && !dismissed;
                 if c.state != State::Dismissed {
                     seen_live += 1;
                 }
@@ -475,20 +506,7 @@ impl Render for MarginView {
                         .child(glyph(c))
                         .into_any_element();
                 }
-                let body = if c.is_own() {
-                    own_card(
-                        c,
-                        open,
-                        editing.as_deref() == Some(c.id.as_str()),
-                        failed_note.as_deref() == Some(c.id.as_str()),
-                        card_failed_text(&card_failed, &c.id),
-                        hls.iter().any(|h| h.quote == c.quote),
-                        note_field.clone(),
-                        now,
-                        cx,
-                    )
-                    .into_any_element()
-                } else if dismissed {
+                let body = if dismissed {
                     // the strip fades in as the card fades out (the ghost below), and fades out over
                     // its last EXIT before the 8 s undo window ends (one timer, glue.rs)
                     let exit = crate::design::motion::EXIT;
@@ -498,15 +516,32 @@ impl Render for MarginView {
                     });
                     crate::design::motion::arrive(
                         format!("mn-dismissed-{}", c.id),
-                        dismissed_strip(c, cx),
+                        gone_strip(&c.id, deleted, cx)
+                            .ml(px(INSET))
+                            .w(px(margin_w() - 2. * INSET)),
                     )
                     .over(exit)
                     .leave_if(tail.filter(|p| *p > 0.))
+                    .into_any_element()
+                } else if c.is_own() {
+                    own_card(
+                        c,
+                        open,
+                        keys,
+                        editing.as_deref() == Some(c.id.as_str()),
+                        failed_note.as_deref() == Some(c.id.as_str()),
+                        card_failed_text(&card_failed, &c.id),
+                        hls.iter().any(|h| h.quote == c.quote),
+                        note_field.clone(),
+                        now,
+                        cx,
+                    )
                     .into_any_element()
                 } else {
                     card(
                         c,
                         open,
+                        keys,
                         replying.as_deref() == Some(c.id.as_str()),
                         drafts.get(&c.id).cloned(),
                         card_failed_text(&card_failed, &c.id),
@@ -586,6 +621,7 @@ impl Render for MarginView {
                             c,
                             true,
                             false,
+                            false,
                             drafts.get(&c.id).cloned(),
                             None,
                             field.clone(),
@@ -604,19 +640,33 @@ impl Render for MarginView {
                                     .leave(p),
                             )
                     });
-                // Dismiss: the card does not vanish, it fades out over EXIT while the strip fades in (design/motion.md, "Margin cards")
-                let ghost = (!c.is_own())
-                    .then(|| {
-                        use std::hash::{Hash, Hasher};
-                        let mut h = std::hash::DefaultHasher::new();
-                        c.id.hash(&mut h);
-                        crate::design::motion::presence("dismiss", h.finish(), !dismissed, window)
-                            .leaving()
-                    })
-                    .flatten()
-                    .map(|p| {
-                        let old = card(
+                // Dismiss or Delete: the card does not vanish, it fades out over EXIT while the strip fades in (design/motion.md, "Margin cards")
+                let ghost = {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::hash::DefaultHasher::new();
+                    c.id.hash(&mut h);
+                    crate::design::motion::presence("dismiss", h.finish(), !dismissed, window)
+                        .leaving()
+                }
+                .map(|p| {
+                    let old = if c.is_own() {
+                        own_card(
                             c,
+                            false,
+                            false,
+                            false,
+                            false,
+                            None,
+                            hls.iter().any(|h| h.quote == c.quote),
+                            note_field.clone(),
+                            now,
+                            cx,
+                        )
+                        .into_any_element()
+                    } else {
+                        card(
+                            c,
+                            false,
                             false,
                             false,
                             drafts.get(&c.id).cloned(),
@@ -626,12 +676,13 @@ impl Render for MarginView {
                             now,
                             false,
                             cx,
-                        );
-                        div().absolute().top_0().left_0().w_full().child(
-                            crate::design::motion::arrive(format!("mn-ghost-{}", c.id), old)
-                                .leave(p),
                         )
-                    });
+                        .into_any_element()
+                    };
+                    div().absolute().top_0().left_0().w_full().child(
+                        crate::design::motion::arrive(format!("mn-ghost-{}", c.id), old).leave(p),
+                    )
+                });
                 div()
                     .debug_selector({
                         let id = c.id.clone();
@@ -745,6 +796,7 @@ impl Render for MarginView {
                 &detached,
                 detached_open,
                 selected.clone(),
+                keys,
                 has_selection,
                 flashing,
                 hint_id.clone(),
@@ -985,7 +1037,7 @@ impl MarginView {
                 let first = first_card.clone();
                 let _ = ws.update(cx, |w, cx| match first {
                     // the card opened on the marker shows the line itself
-                    Some(id) => w.reader_select(Some(id), window, cx),
+                    Some(id) => w.reader_show(id, window, cx),
                     None => w.reader_toggle_notes(window, cx),
                 });
             }
@@ -1003,6 +1055,7 @@ impl MarginView {
             // the margin's keys (Esc above all) hang off this focus on the
             // phone shapes too, as they do on the desktop column
             .track_focus(&focus)
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
             .child(
                 div()
                     .absolute()
@@ -1387,6 +1440,7 @@ fn card_failed_text(failed: &Option<(String, bool)>, id: &str) -> Option<String>
 fn card(
     c: &Card,
     open: bool,
+    keys: bool,
     replying: bool,
     draft: Option<String>,
     failed_line: Option<String>,
@@ -1426,16 +1480,12 @@ fn card(
                 .ws
                 .update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
         }))
+        // a press here must not reach the editor underneath: the caret stays where it was
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
-            let id = id.clone();
-            let _ = this.ws.update(cx, |w, cx| {
-                let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
-                    None
-                } else {
-                    Some(id)
-                };
-                w.reader_select(next, window, cx)
-            });
+            let _ = this
+                .ws
+                .update(cx, |w, cx| w.reader_press_card(&id, window, cx));
         }))
         .child(label_row(c, open, pos));
     // A half-typed reply waits in its card, in the field's own box; a press opens the field on it.
@@ -1635,7 +1685,7 @@ fn card(
                     .sized(ButtonSize::Xs)
                     .h(px(26.))
                     .label("Fair point")
-                    .kbd("A")
+                    .when(keys, |b| b.kbd("A"))
                     .on_click(act(Action::Accept, a)),
             )
             .child(
@@ -1643,7 +1693,7 @@ fn card(
                     .sized(ButtonSize::Xs)
                     .h(px(26.))
                     .label("Dismiss")
-                    .kbd("D")
+                    .when(keys, |b| b.kbd("D"))
                     .on_click(act(Action::Dismiss, d)),
             )
             .child(
@@ -1651,7 +1701,7 @@ fn card(
                     .sized(ButtonSize::Xs)
                     .h(px(26.))
                     .label("Argue back")
-                    .kbd("R")
+                    .when(keys, |b| b.kbd("R"))
                     .debug_selector(|| "note-argue".into())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Argue back opens the reply field; the card must stay open for it.
@@ -1688,6 +1738,7 @@ fn card(
 fn own_card(
     c: &Card,
     open: bool,
+    keys: bool,
     editing: bool,
     failed: bool,
     card_failed_line: Option<String>,
@@ -1813,7 +1864,7 @@ fn own_card(
                     Button::outline("own-edit")
                         .sized(ButtonSize::Xs)
                         .label("Edit")
-                        .kbd("E")
+                        .when(keys, |b| b.kbd("E"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let id = e.clone();
@@ -1824,9 +1875,10 @@ fn own_card(
                 )
                 .child(
                     Button::outline("own-delete")
+                        .when(cfg!(test), |b| b.debug_selector(|| "own-delete".into()))
                         .sized(ButtonSize::Xs)
                         .label("Delete")
-                        .kbd("D")
+                        .when(keys, |b| b.kbd("D"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             let id = d.clone();
@@ -1846,16 +1898,12 @@ fn own_card(
                 .ws
                 .update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
         }))
+        // a press here must not reach the editor underneath: the caret stays where it was
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
-            let id = id.clone();
-            let _ = this.ws.update(cx, |w, cx| {
-                let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
-                    None
-                } else {
-                    Some(id)
-                };
-                w.reader_select(next, window, cx)
-            });
+            let _ = this
+                .ws
+                .update(cx, |w, cx| w.reader_press_card(&id, window, cx));
         }));
     if open {
         base.py(px(12.))
@@ -1902,6 +1950,7 @@ fn detached_section(
     items: &[super::state::Detached],
     open: bool,
     selected: Option<String>,
+    keys: bool,
     has_selection: bool,
     flashing: bool,
     hint_id: Option<String>,
@@ -1921,6 +1970,7 @@ fn detached_section(
             items,
             open,
             selected,
+            keys,
             has_selection,
             flashing,
             hint_id,
@@ -1937,6 +1987,7 @@ pub(super) fn detached_group(
     items: &[super::state::Detached],
     open: bool,
     selected: Option<String>,
+    keys: bool,
     has_selection: bool,
     flashing: bool,
     hint_id: Option<String>,
@@ -1968,7 +2019,10 @@ pub(super) fn detached_group(
                 .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink(Token::Ink2))
-                .child(format!("Detached ({})", items.len())),
+                .child(format!(
+                    "Detached ({})",
+                    items.iter().filter(|d| !d.gone).count()
+                )),
         );
     let mut sec = div()
         .id("detached")
@@ -1981,7 +2035,7 @@ pub(super) fn detached_group(
         .flex_col()
         .gap(px(6.))
         .child(head);
-    if open {
+    if open && items.iter().any(|d| !d.gone) {
         sec = sec.child(
             div()
                 .id("detached-select-words")
@@ -1992,7 +2046,17 @@ pub(super) fn detached_group(
                 .text_color(ink(if flashing { Token::Ink } else { Token::Ink3 }))
                 .child("Their text is gone. Select new words in the note to re-attach, or delete them."),
         );
+    }
+    if open {
         for d in items {
+            if d.gone {
+                let deleted = cx
+                    .try_global::<UndoList>()
+                    .and_then(|l| l.of(&d.id))
+                    .is_some_and(|g| g.deleted);
+                sec = sec.child(gone_strip(&d.id, deleted, cx).px(px(6.)));
+                continue;
+            }
             let (r, x) = (d.all_ids(), d.all_ids());
             let s = d.id.clone();
             let picked = selected.as_deref() == Some(d.id.as_str());
@@ -2003,6 +2067,10 @@ pub(super) fn detached_group(
             // bottom edge.
             let mut item = div()
                 .id(SharedString::from(format!("detached-{}", d.id)))
+                .when(cfg!(test), |i| {
+                    let id = d.id.clone();
+                    i.debug_selector(move || format!("detached-item-{id}"))
+                })
                 .relative()
                 .flex()
                 .flex_col()
@@ -2025,15 +2093,9 @@ pub(super) fn detached_group(
                         })
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let id = s.clone();
-                    let _ = this.ws.update(cx, |w, cx| {
-                        let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
-                            None
-                        } else {
-                            Some(id)
-                        };
-                        w.reader_select(next, window, cx)
-                    });
+                    let _ = this
+                        .ws
+                        .update(cx, |w, cx| w.reader_press_card(&s, window, cx));
                 }))
                 .child(
                     div()
@@ -2114,7 +2176,7 @@ pub(super) fn detached_group(
                                         b.debug_selector(|| "detached-reattach".into())
                                     })
                                     .label("Re-attach to selection")
-                                    .when(picked, |b| b.kbd("R"))
+                                    .when(picked && keys, |b| b.kbd("R"))
                                     .when(dim, |b| b.disabled(true))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
@@ -2136,7 +2198,7 @@ pub(super) fn detached_group(
                                     b.debug_selector(|| "detached-delete".into())
                                 })
                                 .label("Delete")
-                                .when(picked, |b| b.kbd("D"))
+                                .when(picked && keys, |b| b.kbd("D"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     let ids = x.clone();
@@ -2209,11 +2271,19 @@ fn source_block(
         )
 }
 
-fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
-    let id = c.id.clone();
+/// What a dismissed or deleted comment leaves for [`super::state::UNDO_SECS`]: the word and Undo.
+/// The margin, the phone sheet, the in-flow card and the Detached list all draw this one line.
+pub(super) fn gone_strip(id: &str, deleted: bool, cx: &mut Context<MarginView>) -> Div {
+    let (press, tid) = (id.to_owned(), id.to_owned());
     div()
-        .ml(px(INSET))
-        .w(px(margin_w() - 2. * INSET))
+        .when(cfg!(test), |d| {
+            d.debug_selector(move || {
+                let word = if deleted { "deleted" } else { "dismissed" };
+                format!("{word}-line-{tid}")
+            })
+        })
+        // Undo is no press into the text: the caret stays where it was
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .opacity(0.55)
         .flex()
         .items_center()
@@ -2223,14 +2293,24 @@ fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
             div()
                 .text_size(px(13.))
                 .text_color(ink(Token::Ink3))
-                .child("Dismissed"),
+                .child(if deleted {
+                    say::DELETED
+                } else {
+                    say::DISMISSED
+                }),
         )
         .child(
-            Button::link("note-undo")
-                .sized(ButtonSize::Xs)
+            Button::link(SharedString::from(format!("note-undo-{id}")))
+                .sized(if crate::delu_mobile::touch_targets() {
+                    ButtonSize::Touch
+                } else {
+                    ButtonSize::Xs
+                })
+                .when(cfg!(test), |b| b.debug_selector(|| "note-undo".into()))
                 .label("Undo")
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let id = id.clone();
+                    cx.stop_propagation();
+                    let id = press.clone();
                     let _ = this.ws.update(cx, |w, cx| w.reader_undo(&id, cx));
                 })),
         )
