@@ -3,7 +3,7 @@
 
 use delu_graph::{
     Actor, AppliedNoteChange, Card, CardSource, CardWord, EdgeId, EdgeType, Find, IdeaRef, LogPick,
-    NoteChange, NoteKey, Pick, PickEffect, RelationEvent, Seen,
+    NoteChange, NoteKey, Pick, PickEffect, RelationEvent,
 };
 use delu_ports::Vault;
 
@@ -67,29 +67,13 @@ fn word_of(pick: Pick) -> Option<CardWord> {
 }
 
 impl GraphCore {
-    /// One card per note connected to the note at `path`, under the switches as they stand.
+    /// One card per note connected to the note at `path`, as the last change of the graph left them.
     /// `writable` is false for a note that cannot be changed.
     pub(crate) fn cards(&self, path: &str, writable: bool) -> Vec<Card> {
-        let (Some(engine), Ok(open)) = (&self.engine, NoteKey::new(path)) else {
+        let (Some(_), Ok(open)) = (&self.engine, NoteKey::new(path)) else {
             return Vec::new();
         };
-        delu_graph::cards_seen(
-            &open,
-            engine.data(),
-            engine.decisions(),
-            self.rules.left_out(),
-            self.seen(writable),
-        )
-    }
-
-    /// The switches and hidden lines the cards are read under.
-    pub(super) fn seen(&self, writable: bool) -> Seen<'_> {
-        Seen {
-            open_writable: writable,
-            finds: self.rules.finds(),
-            saved_finds: self.rules.similar(),
-            hidden: Some(&self.hidden),
-        }
+        self.cards.of(&open, writable)
     }
 
     /// Carries out one choice of a card's menu.

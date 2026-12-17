@@ -66,19 +66,33 @@ fn grid_graph(
 /// A scene of `n` notes laid on a jittered grid with `2n` lines between near neighbours.
 pub(super) fn grid_scene(n: usize) -> Scene {
     let (g, pos) = grid_graph(n, 1, 3);
-    Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
+    Scene::build(
+        &g,
+        &super::scene::cards_of(&g),
+        &pos,
+        &[],
+        |_| None,
+        &std::collections::HashMap::new(),
+    )
 }
 
 /// The same grid, at its places and moved (a layout landing), for the settle bench.
 fn moved_grid_scene(n: usize, down_every: usize, diag_every: usize) -> (Scene, Scene) {
     let (g, pos) = grid_graph(n, down_every, diag_every);
     let empty = std::collections::HashMap::new();
-    let at = Scene::build(&g, &pos, &[], |_| None, &empty);
+    let at = Scene::build(&g, &super::scene::cards_of(&g), &pos, &[], |_| None, &empty);
     let moved: Vec<_> = pos
         .iter()
         .map(|(k, p)| (k.clone(), [p[0] * 0.94 + 12., p[1] * 1.06 + 8.]))
         .collect();
-    let to = Scene::build(&g, &moved, &[], |_| None, &empty);
+    let to = Scene::build(
+        &g,
+        &super::scene::cards_of(&g),
+        &moved,
+        &[],
+        |_| None,
+        &empty,
+    );
     (at, to)
 }
 
@@ -1097,7 +1111,14 @@ fn frame_cost_for_2000_notes(cx: &mut TestAppContext) {
             prev_idea = Some(node);
         }
     }
-    let with_ideas = Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new());
+    let with_ideas = Scene::build(
+        &g,
+        &super::scene::cards_of(&g),
+        &pos,
+        &[],
+        |_| None,
+        &std::collections::HashMap::new(),
+    );
     let sel_ix = pos
         .iter()
         .enumerate()

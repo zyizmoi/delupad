@@ -14,7 +14,7 @@ use crate::{
 };
 use delu_md::{FrontmatterEdit, RelationKey};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use thiserror::Error;
 
 /// The word above a card's title: how the two notes are related (§5.1, §5.5).
@@ -186,9 +186,43 @@ pub struct Card {
     change: ChangeHere,
     question: Option<Reason>,
     find: Option<Find>,
+    line: Vec<(EdgeType, EdgeId)>,
+    check: Option<Weight>,
 }
 
 impl Card {
+    /// The edges the Graph draws as the pair's one line: the one that says the word first
+    /// (none for a card that only says Linked), then the links and citations.
+    #[must_use]
+    pub fn line(&self) -> &[(EdgeType, EdgeId)] {
+        &self.line
+    }
+
+    /// Whether the device found the two alike, as far as the card says it.
+    fn is_alike(&self) -> bool {
+        self.sources
+            .iter()
+            .any(|s| matches!(s, CardSource::SimilarTopic | CardSource::SameQuestion))
+    }
+
+    /// The same card as `open`, one of its two notes, sees it.
+    fn seen_from(&self, open: &NoteKey, open_writable: bool) -> Self {
+        let mut c = self.clone();
+        if *open != c.open {
+            std::mem::swap(&mut c.open, &mut c.other);
+        }
+        // The open note's links and marks come first; the order is otherwise the same.
+        c.sources.sort_by_key(|s| match s {
+            CardSource::Link { from, .. } => (0, from != open),
+            CardSource::SimilarTopic => (1, false),
+            CardSource::SameQuestion => (2, false),
+            CardSource::Found(_) => (3, false),
+            CardSource::Marked { note, .. } => (4, note != open),
+        });
+        c.change = change_here(&c.sources, &c.open, &c.other, open_writable);
+        c
+    }
+
     /// The note the list is for.
     #[must_use]
     pub fn open(&self) -> &NoteKey {
@@ -637,13 +671,38 @@ enum Authority {
 }
 
 #[derive(Debug, Default)]
+// Reason: four facts read independently from a pair's edges and records, not states of one thing.
+#[allow(clippy::struct_excessive_bools)]
 struct PairFacts {
     links: Vec<(NoteKey, LinkKind)>,
     similar: bool,
     same_question: bool,
     finds: Vec<Find>,
-    marks: Vec<(NoteKey, MarkKey)>,
+    marks: Vec<(NoteKey, MarkKey, EdgeId)>,
     answered: Option<Answered>,
+    /// The note-to-note edges of the pair's links and citations.
+    linked: Vec<(EdgeType, EdgeId)>,
+    /// The edge that draws what the device found, note to note before idea to idea.
+    alike: Option<EdgeId>,
+    alike_of_ideas: bool,
+    /// The device's best score.
+    score: Option<Weight>,
+    /// A find that still stands says how the two are related, shown or not.
+    found: bool,
+}
+
+impl PairFacts {
+    fn alike(&mut self, e: &Edge, of_ideas: bool) {
+        self.score = self.score.max(Some(e.weight));
+        let better = match &self.alike {
+            None => true,
+            Some(id) => (of_ideas, &e.id) < (self.alike_of_ideas, id),
+        };
+        if better {
+            self.alike = Some(e.id.clone());
+            self.alike_of_ideas = of_ideas;
+        }
+    }
 }
 
 /// An answer already given about a pair, the stronger last.
@@ -656,55 +715,125 @@ enum Answered {
     NotRelated,
 }
 
-/// What the person's switches and the app's one-find-per-pair rule leave of the graph, for
-/// [`cards_seen`].
+/// What the person's switches leave of the graph, for [`Cards`].
 #[derive(Debug, Clone, Copy)]
-pub struct Seen<'a> {
-    /// Whether the open note can be written: false gives every card [`ChangeHere::CannotChange`].
-    pub open_writable: bool,
+pub struct Seen {
     /// Whether what Delu found is shown at all (the agree row).
     pub finds: bool,
     /// Whether the finds saved from comparing notes are shown (it needs similar notes).
     pub saved_finds: bool,
-    /// The edges whose status the app changed for drawing ([`hidden_edges`], and finds
-    /// drawn like any line), with the status each had. Their cards go by that one.
-    pub hidden: Option<&'a HashMap<EdgeId, Status>>,
 }
 
-impl Seen<'_> {
-    /// Everything shown, for a note that can be written or not.
+impl Seen {
+    /// Everything shown.
     #[must_use]
-    pub fn all(open_writable: bool) -> Self {
+    pub fn all() -> Self {
         Self {
-            open_writable,
             finds: true,
             saved_finds: true,
-            hidden: None,
         }
-    }
-
-    fn status(&self, e: &Edge) -> Status {
-        // Only an edge still as it was drawn: a later answer on it stands.
-        if matches!(e.status, Status::Stale | Status::Live)
-            && let Some(was) = self.hidden.and_then(|h| h.get(&e.id))
-        {
-            return *was;
-        }
-        e.status
     }
 }
 
-/// One card per pair of notes for `open`, from the graph's links, similar topics,
-/// same questions, finds and the person's marks in either note (§5.5).
+/// One card per pair of notes, from the graph's links, similar topics, same questions, finds
+/// and the person's marks in either note (§5.5). Made once when the graph changes; every
+/// list, line and count reads it, so no two of them can differ about a pair.
 ///
 /// The word is the strongest source: a person's mark, then a find, then a link, then
 /// what the device found. Within one rank a tension comes first, then an agreement,
-/// then the other relations, then the neutral words. Cards are ordered tension first,
-/// then by the other note's path, so the result is deterministic.
+/// then the other relations, then the neutral words.
 ///
 /// Notes in `skipped_folders` keep their links and the person's marks, but no similar
-/// topic, same question or find is shown for or from them (§4.2). When `open_writable` is
-/// false every card is [`ChangeHere::CannotChange`] with no menu.
+/// topic, same question or find is shown for or from them (§4.2).
+#[derive(Debug, Clone, Default)]
+pub struct Cards {
+    /// Seen from the smaller path, in path order.
+    all: Vec<Card>,
+    /// Where each note's cards are in `all`.
+    of_note: HashMap<NoteKey, Vec<u32>>,
+}
+
+impl Cards {
+    /// The cards of every pair in `data`, under the switches of `seen`. Edges must have
+    /// their own status, not the one [`hidden_edges`] is drawn with.
+    #[must_use]
+    pub fn new(
+        data: &GraphData,
+        decisions: &Decisions,
+        skipped_folders: &[String],
+        seen: Seen,
+    ) -> Self {
+        let there = |k: &NoteKey| data.note_id(k).is_some();
+        let all: Vec<Card> = gather(data, decisions, skipped_folders, seen)
+            .into_iter()
+            .filter(|((a, b), _)| there(a) && there(b))
+            .filter_map(|((a, b), p)| card(a, b, p))
+            .collect();
+        let mut of_note: HashMap<NoteKey, Vec<u32>> = HashMap::new();
+        for (i, c) in all.iter().enumerate() {
+            let i = u32::try_from(i).unwrap_or(u32::MAX);
+            of_note.entry(c.open.clone()).or_default().push(i);
+            of_note.entry(c.other.clone()).or_default().push(i);
+        }
+        Self { all, of_note }
+    }
+
+    /// Every pair's card, seen from the smaller path, in path order.
+    #[must_use]
+    pub fn all(&self) -> &[Card] {
+        &self.all
+    }
+
+    /// The cards of `open`, tension first, then by the other note's path. When
+    /// `open_writable` is false every card is [`ChangeHere::CannotChange`].
+    #[must_use]
+    pub fn of(&self, open: &NoteKey, open_writable: bool) -> Vec<Card> {
+        let mut out: Vec<Card> = self
+            .of_note
+            .get(open)
+            .into_iter()
+            .flatten()
+            .filter_map(|&i| self.all.get(i as usize))
+            .map(|c| c.seen_from(open, open_writable))
+            .collect();
+        out.sort_by(|x, y| {
+            y.word
+                .rank()
+                .cmp(&x.word.rank())
+                .then_with(|| x.other.cmp(&y.other))
+        });
+        out
+    }
+
+    /// The pairs worth a check (§3, §4.2, §5.1): similar-topic and same-question pairs, from
+    /// either note, that are not marked, not in a skipped folder, and not already answered from
+    /// the same passages. A find whose passage changed no longer answers its pair, so the pair
+    /// is offered again. A linked pair is compared too. Best score first.
+    #[must_use]
+    pub fn check_candidates(&self) -> Vec<Candidate> {
+        let mut out: Vec<Candidate> = self
+            .all
+            .iter()
+            .filter_map(|c| {
+                Some(Candidate {
+                    a: c.open.clone(),
+                    b: c.other.clone(),
+                    score: c.check?,
+                })
+            })
+            .collect();
+        // `all` is in path order, which a stable sort keeps among equal scores.
+        out.sort_by_key(|c| std::cmp::Reverse(c.score));
+        out
+    }
+
+    /// The pairs that say Disagrees: the one rule for a tension in every list and count.
+    pub fn tensions(&self) -> impl Iterator<Item = &Card> {
+        self.all.iter().filter(|c| c.word == CardWord::Disagrees)
+    }
+}
+
+/// The cards of `open`, for one question of a graph nothing is kept for (§5.5).
 #[must_use]
 pub fn cards(
     open: &NoteKey,
@@ -713,105 +842,39 @@ pub fn cards(
     skipped_folders: &[String],
     open_writable: bool,
 ) -> Vec<Card> {
-    cards_seen(
-        open,
-        data,
-        decisions,
-        skipped_folders,
-        Seen::all(open_writable),
-    )
-}
-
-/// [`cards`], under the switches and hidden edges of `seen`.
-#[must_use]
-pub fn cards_seen(
-    open: &NoteKey,
-    data: &GraphData,
-    decisions: &Decisions,
-    skipped_folders: &[String],
-    seen: Seen<'_>,
-) -> Vec<Card> {
-    if data.note_id(open).is_none() {
-        return Vec::new();
-    }
-    let mut out: Vec<Card> = gather(Some(open), data, decisions, skipped_folders, seen)
-        .into_iter()
-        .filter_map(|((_, other), p)| card(open, other, p, seen.open_writable))
-        .collect();
-    out.sort_by(|x, y| {
-        y.word
-            .rank()
-            .cmp(&x.word.rank())
-            .then_with(|| x.other.cmp(&y.other))
-    });
-    out
+    Cards::new(data, decisions, skipped_folders, Seen::all()).of(open, open_writable)
 }
 
 /// The edges that are not drawn or counted, so two notes have one line, one entry and
-/// one in every count (§3): under a person's mark, after an answer, a find whose passage
-/// changed or that was not sure enough, every mark of a pair but the one that says its
-/// card's word, and every find of a pair but the one its card shows
-/// (tension first, then the surest). With `finds` off, every find is left out. `data`
-/// holds each edge's own status.
+/// one in every count (§3): a mark or a find that is not on its card's line (under a
+/// person's mark, after an answer, a find whose passage changed or that was not sure
+/// enough or is switched off), and what the device found between two notes that are
+/// "Not related". `data` holds each edge's own status, as `cards` was made from.
 #[must_use]
-pub fn hidden_edges(
-    data: &GraphData,
-    decisions: &Decisions,
-    skipped_folders: &[String],
-    finds: bool,
-) -> Vec<EdgeId> {
-    let pairs = gather(None, data, decisions, skipped_folders, Seen::all(true));
-    let not_related = |a: &NoteKey, b: &NoteKey| {
-        pairs
-            .get(&ordered(a, b))
-            .is_some_and(|p| p.answered == Some(Answered::NotRelated))
-    };
-    let mut shown: HashSet<&EdgeId> = HashSet::new();
-    for p in pairs.values() {
-        if !finds || p.answered.is_some() || !p.marks.is_empty() {
-            continue;
-        }
-        let best = p.finds.iter().filter(|f| f.is_relation()).max_by(|x, y| {
-            let rank = |f: &Find| CardWord::of_relation(f.relation).map(CardWord::rank);
-            rank(x)
-                .cmp(&rank(y))
-                .then_with(|| x.confidence.cmp(&y.confidence))
-                .then_with(|| y.edge.as_str().cmp(x.edge.as_str()))
-        });
-        shown.extend(best.map(|f| &f.edge));
-    }
-    // Two marks of a pair are one line too: the one that says the card's word, the first
-    // by id.
-    let ends = |e: &Edge| {
-        let (a, b) = (note_of(data, e.from)?, note_of(data, e.to)?);
-        Some(if a <= b { (a, b) } else { (b, a) })
-    };
-    let is_mark = |e: &Edge| e.origin == Origin::Authored && CardWord::of_relation(e.ty).is_some();
-    let rank = |e: &Edge| CardWord::of_relation(e.ty).map(CardWord::rank);
-    let mut mark_line: HashMap<(&NoteKey, &NoteKey), &Edge> = HashMap::new();
-    for e in data.edges().iter().filter(|e| is_mark(e)) {
-        let Some(pair) = ends(e) else {
-            continue;
-        };
-        let kept = mark_line.entry(pair).or_insert(e);
-        if (rank(e), kept.id.as_str()) > (rank(kept), e.id.as_str()) {
-            *kept = e;
-        }
-    }
+pub fn hidden_edges(data: &GraphData, cards: &Cards) -> Vec<EdgeId> {
+    let drawn: HashSet<&EdgeId> = cards
+        .all
+        .iter()
+        .flat_map(|c| c.line.iter().map(|(_, id)| id))
+        .collect();
+    let alike: HashSet<(&NoteKey, &NoteKey)> = cards
+        .all
+        .iter()
+        .filter(|c| c.is_alike())
+        .map(|c| (&c.open, &c.other))
+        .collect();
     data.edges()
         .iter()
         .filter(|e| {
-            let find = is_find_edge(e, e.status) && !shown.contains(&e.id);
-            let mark = is_mark(e)
-                && ends(e)
-                    .and_then(|pair| mark_line.get(&pair))
-                    .is_some_and(|kept| kept.id != e.id);
-            // Not related also takes the line the device drew.
-            let device = e.origin == Origin::Computed
+            let is_mark = e.origin == Origin::Authored && CardWord::of_relation(e.ty).is_some();
+            let said = (is_mark || is_find_edge(e, e.status)) && !drawn.contains(&e.id);
+            let not_related = e.origin == Origin::Computed
                 && matches!(e.ty, EdgeType::SimilarTo | EdgeType::SameQuestion)
                 && e.status == Status::Live
-                && ends(e).is_some_and(|(a, b)| not_related(a, b));
-            find || mark || device
+                && note_of(data, e.from)
+                    .zip(note_of(data, e.to))
+                    .is_some_and(|(a, b)| !alike.contains(&if a <= b { (a, b) } else { (b, a) }));
+            said || not_related
         })
         .map(|e| e.id.clone())
         .collect()
@@ -830,44 +893,14 @@ fn is_find_edge(e: &Edge, status: Status) -> bool {
         && matches!(status, Status::Live | Status::Proposed | Status::Confirmed)
 }
 
-/// Every pair of notes whose card says Disagrees, one card for each, seen from the smaller
-/// path: the one rule for a tension in every list and count (§3, §5.5). `seen` is read as
-/// by [`cards_seen`].
-#[must_use]
-pub fn tension_cards(
-    data: &GraphData,
-    decisions: &Decisions,
-    skipped_folders: &[String],
-    seen: Seen<'_>,
-) -> Vec<Card> {
-    let there = |k: &NoteKey| data.note_id(k).is_some();
-    gather(None, data, decisions, skipped_folders, seen)
-        .into_iter()
-        .filter(|((a, b), _)| there(a) && there(b))
-        .filter_map(|((a, b), p)| card(&a, b, p, true))
-        .filter(|c| c.word == CardWord::Disagrees)
-        .collect()
-}
-
-/// What is known about each pair: for `open`'s pairs as (open, other), else by both paths.
+/// What is known about each pair, by both paths, the smaller first.
 fn gather(
-    open: Option<&NoteKey>,
     data: &GraphData,
     decisions: &Decisions,
     skipped_folders: &[String],
-    seen: Seen<'_>,
+    seen: Seen,
 ) -> BTreeMap<(NoteKey, NoteKey), PairFacts> {
     let mut pairs: BTreeMap<(NoteKey, NoteKey), PairFacts> = BTreeMap::new();
-    let pair_of = |a: &NoteKey, b: &NoteKey| match open {
-        Some(open) if a == open => Some((a.clone(), b.clone())),
-        Some(open) if b == open => Some((b.clone(), a.clone())),
-        Some(_) => None,
-        None => Some(if a <= b {
-            (a.clone(), b.clone())
-        } else {
-            (b.clone(), a.clone())
-        }),
-    };
     for e in data.edges() {
         let (Some(na), Some(nb)) = (note_of(data, e.from), note_of(data, e.to)) else {
             continue;
@@ -875,12 +908,10 @@ fn gather(
         if na == nb {
             continue;
         }
-        let Some(key) = pair_of(na, nb) else {
-            continue;
-        };
-        let p = pairs.entry(key).or_default();
-        let status = seen.status(e);
+        let p = pairs.entry(ordered(na, nb)).or_default();
+        let status = e.status;
         let skipped = is_skipped(na, skipped_folders) || is_skipped(nb, skipped_folders);
+        let of_ideas = data.note(e.from).is_none() || data.note(e.to).is_none();
         match (e.ty, e.origin) {
             (EdgeType::LinksTo | EdgeType::Embeds | EdgeType::RelatesTo, _) => {
                 // `related:` and `up:` are links the person wrote (§5.5, L8).
@@ -890,10 +921,18 @@ fn gather(
                     LinkKind::Link
                 };
                 p.links.push((na.clone(), kind));
+                if !of_ideas {
+                    p.linked.push((e.ty, e.id.clone()));
+                }
             }
-            (EdgeType::SimilarTo, _) if !skipped && status == Status::Live => p.similar = true,
+            (EdgeType::Cites, _) if !of_ideas => p.linked.push((e.ty, e.id.clone())),
+            (EdgeType::SimilarTo, _) if !skipped && status == Status::Live => {
+                p.similar = true;
+                p.alike(e, of_ideas);
+            }
             (EdgeType::SameQuestion, Origin::Computed) if !skipped && status == Status::Live => {
                 p.same_question = true;
+                p.alike(e, of_ideas);
             }
             (
                 EdgeType::Supports
@@ -903,7 +942,7 @@ fn gather(
                 Origin::Authored,
             ) => p.marks.extend(e.stated.iter().filter_map(|s| {
                 let note = note_of(data, s.note)?.clone();
-                Some((note, MarkKey::new(&s.key, e.ty)))
+                Some((note, MarkKey::new(&s.key, e.ty), e.id.clone()))
             })),
             (
                 EdgeType::Supports
@@ -913,13 +952,16 @@ fn gather(
                 Origin::Reader,
             ) => match status {
                 Status::Live | Status::Proposed | Status::Confirmed => {
-                    if seen.finds
-                        && (status != Status::Proposed || seen.saved_finds)
-                        && !skipped
-                        && let Some(f) = Find::from_edge(e, data)
+                    if let Some(f) = Find::from_edge(e, data)
                         && f.is_current(data)
                     {
-                        p.finds.push(f);
+                        p.found |= f.is_relation();
+                        if seen.finds
+                            && (status != Status::Proposed || seen.saved_finds)
+                            && !skipped
+                        {
+                            p.finds.push(f);
+                        }
                     }
                 }
                 // A margin note dismissed, or a find taken away: the find is answered. Only
@@ -935,15 +977,12 @@ fn gather(
         }
     }
     for d in decisions.records() {
-        let Some(key) = pair_of(&d.a, &d.b) else {
-            continue;
-        };
-        let p = pairs.entry(key).or_default();
+        let p = pairs.entry(ordered(&d.a, &d.b)).or_default();
         // An older build's Confirm wrote a line into a note and logged it. The line is the
         // person's mark, read above like any other, so the record alone marks nothing; once
         // the note no longer says it, the relation counts as taken back.
         let line_gone =
-            d.status == Status::Confirmed && !p.marks.iter().any(|(_, k)| k.ty() == d.ty);
+            d.status == Status::Confirmed && !p.marks.iter().any(|(_, k, _)| k.ty() == d.ty);
         if (matches!(d.status, Status::Dismissed | Status::Removed) || line_gone)
             && basis_is_current(
                 &d.basis,
@@ -960,24 +999,28 @@ fn gather(
                 p.answered = p.answered.max(Some(Answered::FindGone));
             }
         }
-        if seen.finds
-            && seen.saved_finds
-            && let Some(f) = Find::from_decision(d)
+        if let Some(f) = Find::from_decision(d)
             && !matches!(
                 d.status,
                 Status::Dismissed | Status::Removed | Status::Stale
             )
-            && !is_skipped(&d.a, skipped_folders)
-            && !is_skipped(&d.b, skipped_folders)
             && f.is_current(data)
         {
-            p.finds.push(f);
+            p.found |= f.is_relation();
+            if seen.finds
+                && seen.saved_finds
+                && !is_skipped(&d.a, skipped_folders)
+                && !is_skipped(&d.b, skipped_folders)
+            {
+                p.finds.push(f);
+            }
         }
     }
     pairs
 }
 
-fn card(open: &NoteKey, other: NoteKey, p: PairFacts, open_writable: bool) -> Option<Card> {
+/// The card of a pair as `open` sees it; `None` when nothing is left to say.
+fn card(open: NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
     let not_related = p.answered == Some(Answered::NotRelated);
     let mut finds = p.finds;
     finds.sort_by(|x, y| x.edge.as_str().cmp(y.edge.as_str()));
@@ -994,14 +1037,13 @@ fn card(open: &NoteKey, other: NoteKey, p: PairFacts, open_writable: bool) -> Op
     let same_question = p.same_question && !not_related;
     let mut marks = p.marks;
     marks.sort_by(|x, y| {
-        (x.0 != *open)
-            .cmp(&(y.0 != *open))
+        (x.0 != open)
+            .cmp(&(y.0 != open))
             .then_with(|| x.0.cmp(&y.0))
             .then_with(|| x.1.as_str().cmp(y.1.as_str()))
     });
-    marks.dedup();
     let mut links = p.links;
-    links.sort_by(|x, y| (x.0 != *open).cmp(&(y.0 != *open)).then_with(|| x.cmp(y)));
+    links.sort_by(|x, y| (x.0 != open).cmp(&(y.0 != open)).then_with(|| x.cmp(y)));
     links.dedup();
 
     let mut best: Option<(Authority, CardWord)> = None;
@@ -1010,7 +1052,7 @@ fn card(open: &NoteKey, other: NoteKey, p: PairFacts, open_writable: bool) -> Op
             best = Some((authority, word));
         }
     };
-    for (_, key) in &marks {
+    for (_, key, _) in &marks {
         if let Some(w) = key.word() {
             consider(Authority::Mark, w);
         }
@@ -1030,17 +1072,31 @@ fn card(open: &NoteKey, other: NoteKey, p: PairFacts, open_writable: bool) -> Op
     }
     let (_, word) = best?;
 
-    let marks_open = marks.iter().filter(|(n, _)| n == open).count();
-    let marks_other = marks.len() - marks_open;
-    let change = if !open_writable {
-        ChangeHere::CannotChange
-    } else if marks_other > 0 && marks_open == 0 {
-        ChangeHere::OnlyInOtherNote(other.clone())
-    } else {
-        ChangeHere::Yes
-    };
     let find = shown_find(&finds, word).cloned();
     let question = find.as_ref().and_then(|f| f.reason.clone());
+    // The Graph's line: what says the word (the mark, else the find, else the device),
+    // then the links and citations of the pair.
+    let says = if marks.is_empty() {
+        match &find {
+            Some(f) => Some((f.relation, f.edge.clone())),
+            None if word == CardWord::SimilarTopic => p.alike.map(|id| (EdgeType::SimilarTo, id)),
+            None => None,
+        }
+    } else {
+        marks
+            .iter()
+            .filter(|(_, key, _)| key.word() == Some(word))
+            .map(|(_, key, id)| (key.ty(), id))
+            .min_by(|x, y| x.1.cmp(y.1))
+            .map(|(ty, id)| (ty, id.clone()))
+    };
+    let mut linked = p.linked;
+    linked.sort_by(|x, y| x.1.cmp(&y.1));
+    linked.dedup();
+    let line: Vec<(EdgeType, EdgeId)> = says.into_iter().chain(linked).collect();
+    let check =
+        ((p.similar || p.same_question) && marks.is_empty() && p.answered.is_none() && !p.found)
+            .then(|| p.score.unwrap_or(Weight::ZERO));
 
     let mut sources: Vec<CardSource> = links
         .into_iter()
@@ -1053,20 +1109,45 @@ fn card(open: &NoteKey, other: NoteKey, p: PairFacts, open_writable: bool) -> Op
         sources.push(CardSource::SameQuestion);
     }
     sources.extend(finds.into_iter().map(CardSource::Found));
-    sources.extend(
-        marks
-            .into_iter()
-            .map(|(note, key)| CardSource::Marked { note, key }),
-    );
+    let mut marks: Vec<CardSource> = marks
+        .into_iter()
+        .map(|(note, key, _)| CardSource::Marked { note, key })
+        .collect();
+    marks.dedup();
+    sources.extend(marks);
+    let change = change_here(&sources, &open, &other, true);
     Some(Card {
-        open: open.clone(),
+        open,
         other,
         word,
         sources,
         change,
         question,
         find,
+        line,
+        check,
     })
+}
+
+/// Who can change the relation of a card seen from `open`.
+fn change_here(
+    sources: &[CardSource],
+    open: &NoteKey,
+    other: &NoteKey,
+    open_writable: bool,
+) -> ChangeHere {
+    let holds = |note: &NoteKey| {
+        sources
+            .iter()
+            .any(|s| matches!(s, CardSource::Marked { note: at, .. } if at == note))
+    };
+    if !open_writable {
+        ChangeHere::CannotChange
+    } else if holds(other) && !holds(open) {
+        ChangeHere::OnlyInOtherNote(other.clone())
+    } else {
+        ChangeHere::Yes
+    }
 }
 
 /// True when `note` is in one of the folders Delu skips (§4.2). An empty name is no folder.
@@ -1083,8 +1164,8 @@ fn shown_find(finds: &[Find], word: CardWord) -> Option<&Find> {
         .iter()
         .filter(|f| f.is_relation() && CardWord::of_relation(f.relation) == Some(word))
         .max_by(|x, y| {
-            y.confidence
-                .cmp(&x.confidence)
+            x.confidence
+                .cmp(&y.confidence)
                 .then_with(|| y.edge.as_str().cmp(x.edge.as_str()))
         })
 }
@@ -1645,111 +1726,14 @@ pub struct Candidate {
     pub score: Weight,
 }
 
-/// The pairs worth a check (§3, §4.2, §5.1): similar-topic and same-question pairs, from
-/// either note, that are not marked, not in a skipped folder, and not already answered from
-/// the same passages. A find whose passage changed no longer answers its pair, so the pair
-/// is offered again. Best score first.
+/// The pairs worth a check of a graph nothing is kept for: [`Cards::check_candidates`].
 #[must_use]
 pub fn check_candidates(
     data: &GraphData,
     decisions: &Decisions,
     skipped_folders: &[String],
 ) -> Vec<Candidate> {
-    let mut pairs: BTreeMap<(NoteKey, NoteKey), Weight> = BTreeMap::new();
-    for e in data.edges() {
-        if !matches!(e.ty, EdgeType::SimilarTo | EdgeType::SameQuestion) || e.status != Status::Live
-        {
-            continue;
-        }
-        let (Some(na), Some(nb)) = (note_of(data, e.from), note_of(data, e.to)) else {
-            continue;
-        };
-        if na == nb {
-            continue;
-        }
-        let key = if na <= nb {
-            (na.clone(), nb.clone())
-        } else {
-            (nb.clone(), na.clone())
-        };
-        let slot = pairs.entry(key).or_insert(Weight::ZERO);
-        if e.weight > *slot {
-            *slot = e.weight;
-        }
-    }
-    let mut marked: BTreeSet<(NoteKey, NoteKey)> = BTreeSet::new();
-    let mut answered: BTreeSet<(NoteKey, NoteKey)> = BTreeSet::new();
-    for e in data.edges() {
-        if !matches!(
-            e.ty,
-            EdgeType::Supports
-                | EdgeType::ExpandsOn
-                | EdgeType::PullsAgainst
-                | EdgeType::SameQuestion
-        ) {
-            continue;
-        }
-        let (Some(na), Some(nb)) = (note_of(data, e.from), note_of(data, e.to)) else {
-            continue;
-        };
-        let key = ordered(na, nb);
-        match e.origin {
-            Origin::Authored => {
-                marked.insert(key);
-            }
-            Origin::Reader if e.status != Status::Stale => {
-                let current = basis_is_current(&e.basis, na, nb, None, None, data);
-                // An explicit answer counts whatever its confidence; only a standing find
-                // is gated on being a relation (§3, H3).
-                let counts = match e.status {
-                    Status::Dismissed | Status::Removed => true,
-                    _ => FindConfidence::from_weight(e.weight).is_relation(),
-                };
-                if current && counts {
-                    answered.insert(key);
-                }
-            }
-            _ => {}
-        }
-    }
-    for d in decisions.records() {
-        let key = ordered(&d.a, &d.b);
-        // An older build's Confirm is answered too: its note's line, if it still stands,
-        // already marks the pair above.
-        let counts = match d.status {
-            Status::Dismissed | Status::Removed | Status::Confirmed => true,
-            Status::Proposed => d
-                .proposal
-                .as_ref()
-                .is_some_and(|p| FindConfidence::from_weight(p.confidence).is_relation()),
-            _ => false,
-        };
-        if counts
-            && basis_is_current(
-                &d.basis,
-                &d.a,
-                &d.b,
-                d.a_idea.as_ref(),
-                d.b_idea.as_ref(),
-                data,
-            )
-        {
-            answered.insert(key);
-        }
-    }
-    let mut out: Vec<Candidate> = pairs
-        .into_iter()
-        .filter(|((a, b), _)| !is_skipped(a, skipped_folders) && !is_skipped(b, skipped_folders))
-        .filter(|(pair, _)| !marked.contains(pair) && !answered.contains(pair))
-        .map(|((a, b), score)| Candidate { a, b, score })
-        .collect();
-    out.sort_by(|x, y| {
-        y.score
-            .cmp(&x.score)
-            .then_with(|| x.a.cmp(&y.a))
-            .then_with(|| x.b.cmp(&y.b))
-    });
-    out
+    Cards::new(data, decisions, skipped_folders, Seen::all()).check_candidates()
 }
 
 fn ordered(a: &NoteKey, b: &NoteKey) -> (NoteKey, NoteKey) {

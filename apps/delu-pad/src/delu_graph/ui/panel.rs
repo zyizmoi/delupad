@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::atoms::{btn, btn_primary, c, icon_btn, mono, num, sample};
 use super::compass;
 use super::note_cards::{Group, in_filter};
-use super::scene::{ALL_ON, Filter, hidden_words};
+use super::scene::{ALL_ON, Filter, hidden_words, rank};
 use super::{ExpandedRow, PanelCounts, PanelFilter, PanelPreview, UndoToast, day_month};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -2037,8 +2037,22 @@ impl Workspace {
         axis: bool,
         cx: &mut Context<Self>,
     ) -> Div {
-        let hops = self.gx_neighbours1(me, cx);
-        let nodes = compass::build(&hops, me, 72.);
+        // The notes the list has under these line types, one node per card.
+        let neighbours: Vec<compass::Neighbour> = self
+            .gx_cards(me, cx)
+            .iter()
+            .filter(|card| in_filter(card, self.gx.mask))
+            .filter_map(|card| {
+                let (ty, edge) = card.line().iter().min_by_key(|(ty, _)| rank(*ty))?.clone();
+                Some(compass::Neighbour {
+                    path: card.other().as_str().to_owned(),
+                    title: self.gx_note_title(card.other(), cx),
+                    ty,
+                    edge,
+                })
+            })
+            .collect();
+        let nodes = compass::build(&neighbours, 72.);
         let hits = nodes.clone();
         let mut host = div()
             .relative()
@@ -2050,18 +2064,12 @@ impl Workspace {
             .child(compass::element(nodes, w, h, axis, false));
         for (i, n) in hits.into_iter().enumerate().filter(|(_, n)| n.fold == 0) {
             let rel = n.path.clone();
-            // The neighbour's first edge names its preview row; a node with no edge
-            // (a folded centre is filtered out above) selects on the Graph and does
-            // nothing in the editor, but never navigates from the panel either way.
-            let rel_for_edge = rel.clone();
-            let edge_id = hops
+            // Its line's edge names its preview row; a node with none selects on the
+            // Graph and does nothing in the editor, but never navigates from the panel.
+            let edge_id = neighbours
                 .iter()
-                .find(|h| {
-                    h.other
-                        .note()
-                        .is_some_and(|k| k.as_str().eq_ignore_ascii_case(&rel_for_edge))
-                })
-                .map(|h| h.edge.id.clone());
+                .find(|n| n.path == rel)
+                .map(|n| n.edge.clone());
             host = host.child(
                 div()
                     .id(SharedString::from(format!("cn-{i}")))

@@ -750,31 +750,6 @@ pub(crate) fn paint_frame_cached(
                     false,
                 );
             }
-        } else if e.src.is_some() && e.count > 1 {
-            let at = [
-                e.a[0] + (e.b[0] - e.a[0]) * 0.3,
-                e.a[1] + (e.b[1] - e.a[1]) * 0.3,
-            ];
-            let b = Bounds::new(pt([at[0] - 9., at[1] - 7.], o), size(px(18.), px(14.)));
-            let pill_r = [at[0] - 9., at[1] - 7., at[0] + 9., at[1] + 7.];
-            if clash(&placed, pill_r) {
-                continue;
-            }
-            placed.push(pill_r);
-            window.paint_quad(fill(b, tok(Token::Paper3)).corner_radii(px(7.)));
-            text(
-                window,
-                cx,
-                o,
-                at,
-                &e.count.to_string(),
-                10.,
-                500.,
-                true,
-                tok(Token::Ink2),
-                true,
-                false,
-            );
         }
     }
     // labels

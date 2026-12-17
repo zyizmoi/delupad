@@ -70,8 +70,14 @@ impl Render for Loose {
                 false,
             );
         }
-        let scene =
-            super::scene::Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
+        let scene = super::scene::Scene::build(
+            &g,
+            &super::scene::cards_of(&g),
+            &[],
+            &[],
+            |_| None,
+            &std::collections::HashMap::new(),
+        );
         let (row, panel) = self.0.update(cx, |w, cx| {
             (
                 w.gx_loose_row(&scene, cx),
@@ -277,7 +283,14 @@ impl Render for Sheet {
                 [(keys[0].clone(), today), (keys[1].clone(), 1)]
                     .into_iter()
                     .collect();
-            let scene = super::scene::Scene::build(&g, &[], &[], |_| None, &days);
+            let scene = super::scene::Scene::build(
+                &g,
+                &super::scene::cards_of(&g),
+                &[],
+                &[],
+                |_| None,
+                &days,
+            );
             w.gx.scene = Some(std::rc::Rc::new(scene));
             w.gx.scope.scope = super::scope::Scope::All;
             w.gx.sheet_scope = None;

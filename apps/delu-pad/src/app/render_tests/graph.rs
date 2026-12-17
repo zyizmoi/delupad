@@ -5329,8 +5329,9 @@ fn the_keyboard_presses_check_the_whole_library(cx: &mut TestAppContext) {
     assert!(asked.get(), "Enter presses it");
 }
 
-/// Four alike notes on the Graph, with the device's similar notes read: three pairs that
-/// could be compared.
+/// Four alike notes on the Graph, with the device's similar notes read: four pairs with a
+/// "Similar topic" card (three by the whole notes, one by a paragraph of each) that could be
+/// compared.
 fn open_with_pairs(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     let files: Vec<(String, String)> = (0..4)
         .map(|i| {
@@ -5375,7 +5376,7 @@ fn open_with_pairs(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTe
 fn the_library_check_counts_pairs(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_pairs(cx);
     let (pairs, _) = ws.read_with(cx, |w, cx| w.graph.read(cx).library_estimate());
-    assert_eq!(pairs, 3, "three pairs, which one call carries");
+    assert_eq!(pairs, 4, "four pairs, which one call carries");
 }
 
 /// A note the writer links to that the device also finds alike: one "Linked" card under

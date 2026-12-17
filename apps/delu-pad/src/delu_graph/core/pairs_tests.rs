@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use delu_graph::{
-    Actor, Card, CardSource, CardWord, EdgeId, EdgeType, NoteKey, Pick, RelationEvent,
+    Actor, Card, CardSource, CardWord, EdgeId, EdgeType, NoteKey, Origin, Pick, RelationEvent,
 };
 
 use super::tests::build;
@@ -272,12 +272,33 @@ impl Walk {
     }
 
     fn check(&self, step: &str) {
-        let tensions = delu_graph::tension_cards(
-            self.core.petgraph().unwrap().data(),
-            self.core.petgraph().unwrap().decisions(),
-            self.core.rules().left_out(),
-            self.core.seen(true),
-        );
+        let table = self.core.card_table();
+        let data = self.core.petgraph().unwrap().data();
+        // The Graph draws one line a card, and no relation off it.
+        let mut lines = BTreeSet::new();
+        for card in table.all() {
+            assert!(!card.line().is_empty(), "{step}: {card:?} has a line");
+            for (_, id) in card.line() {
+                let drawn = data.edge(id).is_some_and(|e| e.status.is_visible());
+                assert!(drawn, "{step}: the line of {card:?} is in the graph");
+                lines.insert(id);
+            }
+        }
+        for e in data.edges() {
+            if e.status.is_visible()
+                && e.origin != Origin::Computed
+                && matches!(
+                    e.ty,
+                    EdgeType::Supports
+                        | EdgeType::ExpandsOn
+                        | EdgeType::PullsAgainst
+                        | EdgeType::SameQuestion
+                )
+            {
+                assert!(lines.contains(&e.id), "{step}: {e:?} is on no card's line");
+            }
+        }
+        let tensions: Vec<&Card> = table.tensions().collect();
         for a in 0..3 {
             for b in (0..3).filter(|&b| b != a) {
                 let card = self.card(a, b);

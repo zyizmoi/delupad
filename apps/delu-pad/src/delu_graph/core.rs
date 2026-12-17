@@ -11,10 +11,10 @@ use std::sync::Arc;
 use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaView, CACHE_FORMAT, Decisions, EdgeId, EdgeType, EmbeddedNote, GraphCache, GraphEngine,
-    GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath, PathQuery,
-    PetGraphEngine, Places, Point, RelationEvent, SimilarPassage, Status, StemResolver, Tension,
-    content_hash,
+    AreaView, CACHE_FORMAT, Cards, Decisions, EdgeId, EdgeType, EmbeddedNote, GraphCache,
+    GraphEngine, GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath, PathQuery,
+    PetGraphEngine, Places, Point, RelationEvent, Seen, SimilarPassage, Status, StemResolver,
+    Tension, content_hash,
 };
 use delu_ports::IdGen;
 
@@ -126,8 +126,10 @@ pub(crate) struct GraphCore {
     pending: Vec<delu_graph::RelationEvent>,
     /// The switches the installed graph is cut to.
     rules: LinkRules,
-    /// The find edges the last cut took out of the drawing, with the status each had.
+    /// The edges the last cut took out of the drawing, with the status each had.
     hidden: HashMap<EdgeId, Status>,
+    /// One card per pair of the installed graph, made by the last cut.
+    cards: Cards,
 }
 
 impl GraphCore {
@@ -157,6 +159,7 @@ impl GraphCore {
             pending: Vec::new(),
             rules: LinkRules::default(),
             hidden: HashMap::new(),
+            cards: Cards::default(),
         }
     }
 
@@ -205,17 +208,23 @@ impl GraphCore {
         if index_goes {
             engine.drop_similarity();
         }
-        // Two notes have one line and one in every count (§3): the other finds stay in the
-        // log and in the data, only out of the drawing.
+        // One card per pair, from each edge's own status: every list, line and count reads
+        // this table until the graph changes again.
         let data = engine.data();
-        let hide: HashSet<EdgeId> = delu_graph::hidden_edges(
+        self.cards = Cards::new(
             data,
             engine.decisions(),
             self.rules.left_out(),
-            self.rules.finds(),
-        )
-        .into_iter()
-        .collect();
+            Seen {
+                finds: self.rules.finds(),
+                saved_finds: self.rules.similar(),
+            },
+        );
+        // Two notes have one line (§3): the other finds and marks stay in the log and in
+        // the data, only out of the drawing.
+        let hide: HashSet<EdgeId> = delu_graph::hidden_edges(data, &self.cards)
+            .into_iter()
+            .collect();
         // What Delu found counts at once (§5.1): an unanswered find from an earlier
         // build's log is drawn like any other.
         let changed: Vec<(EdgeId, Status, Status)> = data
@@ -509,6 +518,8 @@ impl GraphCore {
             return Vec::new();
         };
         let known = engine.rename_notes(&pairs);
+        // The card table names notes by path.
+        self.cut();
         let to: HashMap<&NoteKey, &NoteKey> = known.iter().map(|(a, b)| (a, b)).collect();
         for k in &mut self.keys {
             if let Some(n) = to.get(k) {
@@ -736,15 +747,9 @@ impl GraphCore {
         out
     }
 
-    /// Neighbours up to `depth` steps out.
-    pub(crate) fn neighbours(&self, path: &str, depth: u8) -> Vec<Hop> {
-        let (Some(key), Some(engine)) = (self.key(path), self.engine()) else {
-            return Vec::new();
-        };
-        let mut q = NeighbourQuery::new(key);
-        q.depth = depth.clamp(1, 3);
-        q.limit = 500;
-        engine.neighbours(&q).unwrap_or_default()
+    /// One card per pair of notes, as the last change of the graph left them.
+    pub(crate) fn card_table(&self) -> &Cards {
+        &self.cards
     }
 
     /// Tensions of a note, or of the library: the pairs whose card says Disagrees, so the
@@ -757,15 +762,15 @@ impl GraphCore {
         if path.is_some() && note.is_none() {
             return Vec::new();
         }
-        let mut cards = delu_graph::tension_cards(
-            engine.data(),
-            engine.decisions(),
-            self.rules.left_out(),
-            self.seen(true),
-        );
-        if let Some(note) = note {
-            cards.retain(|c| *c.open() == note || *c.other() == note);
-        }
+        let cards: Vec<_> = self
+            .cards
+            .tensions()
+            .filter(|c| {
+                note.as_ref()
+                    .is_none_or(|n| c.open() == n || c.other() == n)
+            })
+            .cloned()
+            .collect();
         engine.tensions_of_cards(&cards)
     }
 
