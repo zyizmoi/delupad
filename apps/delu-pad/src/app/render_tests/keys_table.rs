@@ -32,6 +32,9 @@ enum Do {
     FocusMode,
     Width((f32, f32)),
     OtherWindowDeletes,
+    OtherWindowFairPoint,
+    /// The reply field opened on the card, as its "Argue back" does.
+    Reply,
     Reload,
     /// The next frame leaves every card out, whatever the reason.
     LeftOut,
@@ -124,6 +127,12 @@ const TABLE: &[Row] = rows![
         [PressEnd, PressCard, Keys("r"), Type("ab"), OtherWindowDeletes] => END;
     "a reload without the card being replied to", Delus, DESKTOP,
         [PressEnd, PressCard, Keys("r"), Type("ab"), Reload] => END;
+    "Fair point elsewhere while replying", Delus, DESKTOP,
+        [PressCard, Keys("r"), Type("ab "), OtherWindowFairPoint] => To::Reply("ab zq");
+    "Fair point elsewhere while replying, narrow", Delus, NARROW,
+        [PressEnd, Press("glyph-hit"), Reply, Type("ab "), OtherWindowFairPoint] => To::Reply("ab zq");
+    "Fair point elsewhere while replying, phone", Delus, PHONE,
+        [PressEnd, Press("glyph-hit"), Reply, Type("ab "), OtherWindowFairPoint] => To::Reply("ab zq");
     "the Delete button", Yours, DESKTOP,
         [Select("second"), PressCard, Press("own-delete")] => SECOND;
     "another window deletes it", Yours, DESKTOP,
@@ -293,6 +302,19 @@ impl Run {
                 other
                     .ws
                     .update(&mut other.cx, |ws, cx| ws.reader_delete(&id, cx));
+            }
+            Do::OtherWindowFairPoint => {
+                let other = self.other.get_or_insert_with(|| second(w));
+                let id = w.id.clone();
+                other.ws.update(&mut other.cx, |ws, cx| {
+                    ws.reader_act(&id, Action::Accept, cx)
+                });
+            }
+            Do::Reply => {
+                let id = w.id.clone();
+                w.cx.update(|window, cx| {
+                    w.ws.update(cx, |ws, cx| ws.reader_begin_reply(&id, window, cx))
+                });
             }
             Do::Reload => {
                 let id = w.id.clone();
