@@ -185,7 +185,8 @@ pub struct Card {
     sources: Vec<CardSource>,
     change: ChangeHere,
     question: Option<Reason>,
-    find: Option<Find>,
+    /// Boxed: most cards have none, and the table holds a card for every pair.
+    find: Option<Box<Find>>,
     line: Vec<(EdgeType, EdgeId)>,
     check: Option<Weight>,
 }
@@ -262,7 +263,7 @@ impl Card {
     /// The find the menu ticks: the one that says the card's word, when one does.
     #[must_use]
     pub fn find(&self) -> Option<&Find> {
-        self.find.as_ref()
+        self.find.as_deref()
     }
 
     /// The same card where its own note is not the open one, as on a line of the Graph:
@@ -1123,7 +1124,7 @@ fn card(open: NoteKey, other: NoteKey, p: PairFacts) -> Option<Card> {
         sources,
         change,
         question,
-        find,
+        find: find.map(Box::new),
         line,
         check,
     })
