@@ -133,7 +133,7 @@ pub(crate) fn num(s: impl Into<SharedString>) -> Div {
 }
 
 /// The line sample of a relation (the chips double as the legend): w px wide, 16 high, drawn flat.
-pub(crate) fn sample(f: Filter, proposed: bool, w: f32, bg: Hsla) -> impl IntoElement {
+pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, window, cx| {
@@ -153,7 +153,6 @@ pub(crate) fn sample(f: Filter, proposed: bool, w: f32, bg: Hsla) -> impl IntoEl
                 a: [0., mid],
                 b: [w, mid],
                 style,
-                proposed,
                 arrow,
                 tile: None,
                 count: 1,

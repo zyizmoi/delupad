@@ -24,7 +24,7 @@ pub enum EdgeType {
     SimilarTo,
     /// Two notes ask the same question.
     SameQuestion,
-    /// Two passages cannot both be true ("pulls against").
+    /// Two passages cannot both be true ("disagrees").
     PullsAgainst,
     /// One note backs up another.
     Supports,
@@ -74,15 +74,15 @@ impl EdgeType {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::LinksTo => "links to",
+            Self::LinksTo => "linked",
             Self::Embeds => "embeds",
             Self::Tagged => "shares tag",
             Self::Cites => "cites",
             Self::RelatesTo => "related",
-            Self::SimilarTo => "similar",
-            Self::SameQuestion => "asks the same question",
-            Self::PullsAgainst => "pulls against",
-            Self::Supports => "backs up",
+            Self::SimilarTo => "similar topic",
+            Self::SameQuestion => "same question",
+            Self::PullsAgainst => "disagrees",
+            Self::Supports => "agrees",
             Self::ExpandsOn => "expands on",
         }
     }

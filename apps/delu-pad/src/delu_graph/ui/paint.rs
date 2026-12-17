@@ -225,7 +225,7 @@ impl Stroke {
     }
 }
 
-pub(crate) fn stroke_of(s: EdgeStyle, proposed: bool, count: u16) -> Stroke {
+pub(crate) fn stroke_of(s: EdgeStyle, count: u16) -> Stroke {
     let (color, width, dash) = match s {
         EdgeStyle::Link => (tok(Token::Rule2), 1., None),
         EdgeStyle::LinkFocus => (tok(Token::Ink3), 1.5, None),
@@ -244,11 +244,7 @@ pub(crate) fn stroke_of(s: EdgeStyle, proposed: bool, count: u16) -> Stroke {
         ),
         EdgeStyle::Dim | EdgeStyle::All => (tok(Token::Rule), 1., None),
     };
-    Stroke {
-        color: if proposed { tok(Token::Ink4) } else { color },
-        width,
-        dash,
-    }
+    Stroke { color, width, dash }
 }
 
 pub(crate) fn line_path(
@@ -300,15 +296,6 @@ fn add_arrow(b: &mut PathBuilder, o: Point<Pixels>, e: &DrawEdge) -> bool {
     b.line_to(pt([base[0] - px_, base[1] - py_], o));
     b.close();
     true
-}
-
-fn arrow(window: &mut Window, o: Point<Pixels>, e: &DrawEdge, color: Hsla) {
-    let mut b = PathBuilder::fill();
-    if add_arrow(&mut b, o, e)
-        && let Ok(p) = b.build()
-    {
-        window.paint_path(p, color);
-    }
 }
 
 /// How much of the frame to draw. The picture at rest is always [Detail::Full]; while the view moves (a drag, a wheel or
@@ -385,7 +372,7 @@ struct Built {
 /// because lines past the margin were never collected.
 #[derive(Default)]
 pub(crate) struct PathCache {
-    groups: HashMap<(u8, bool, u16, bool, u32), Built>,
+    groups: HashMap<(u8, u16, bool, u32), Built>,
     /// Groups stroked, and groups moved or reused, since the cache was made (for tests and the probe).
     pub(crate) built: usize,
     pub(crate) reused: usize,
@@ -401,7 +388,7 @@ impl PathCache {
 
     fn get(
         &mut self,
-        key: (u8, bool, u16, bool, u32),
+        key: (u8, u16, bool, u32),
         view: View,
         visible_only: bool,
         make: impl FnOnce() -> Vec<Path>,
@@ -437,7 +424,7 @@ impl PathCache {
 
     /// Keeps a group this frame leaves out (dashed lines while moving), so the settle frame moves it into place
     /// instead of stroking it again.
-    fn keep(&mut self, key: (u8, bool, u16, bool, u32)) {
+    fn keep(&mut self, key: (u8, u16, bool, u32)) {
         if let Some(b) = self.groups.get_mut(&key) {
             b.used = true;
         }
@@ -487,24 +474,15 @@ pub(crate) fn paint_frame_cached(
         stats.quads += 1;
     }
     // lines: one path per style
-    let mut groups: HashMap<(u8, bool, u16, bool), Vec<&DrawEdge>> = HashMap::new();
+    let mut groups: HashMap<(u8, u16, bool), Vec<&DrawEdge>> = HashMap::new();
     for (i, e) in f.edges.iter().enumerate() {
-        // a relation being confirmed is drawn below, dashed first and solid along it
-        if f.drawn.iter().any(|(d, _)| *d == i) {
-            continue;
-        }
         let w = if e.style == EdgeStyle::Agg {
             e.count.min(36) / 4
         } else {
             0
         };
         groups
-            .entry((
-                e.style as u8,
-                e.proposed,
-                w,
-                f.faded.binary_search(&i).is_ok(),
-            ))
+            .entry((e.style as u8, w, f.faded.binary_search(&i).is_ok()))
             .or_default()
             .push(e);
     }
@@ -512,13 +490,13 @@ pub(crate) fn paint_frame_cached(
     keys.sort_unstable();
     for k in keys {
         let es = &groups[&k];
-        let mut st = stroke_of(es[0].style, k.1, es[0].count);
-        if k.3 {
+        let mut st = stroke_of(es[0].style, es[0].count);
+        if k.2 {
             // the lines of notes that are not hovered fade towards 35 % with the note labels (--dur-micro)
             st.color = st.color.opacity(1. - 0.65 * f.dim_t);
         }
-        let key = (k.0, k.1, k.2, k.3, st.width.to_bits());
-        let akey = (k.0, k.1, k.2, k.3, u32::MAX);
+        let key = (k.0, k.1, k.2, st.width.to_bits());
+        let akey = (k.0, k.1, k.2, u32::MAX);
         if detail.moving() && st.dash.is_some() {
             // dashed lines wait for the settle (kept, so it moves them rather than stroking them again)
             cache.keep(key);
@@ -564,34 +542,6 @@ pub(crate) fn paint_frame_cached(
         }
     }
     cache.sweep();
-    for (i, t) in &f.drawn {
-        let Some(e) = f.edges.get(*i) else { continue };
-        let base = Stroke {
-            color: tok(Token::Ink4),
-            width: stroke_of(e.style, false, e.count).width,
-            dash: Some([4., 3.]),
-        };
-        if let Some(p) = line_path(&[e], o, &base, 0.) {
-            window.paint_path(p, base.color);
-            stats.paths += 1;
-        }
-        let mut solid = stroke_of(e.style, false, e.count);
-        solid.dash = None;
-        let part = DrawEdge {
-            b: [
-                e.a[0] + (e.b[0] - e.a[0]) * t,
-                e.a[1] + (e.b[1] - e.a[1]) * t,
-            ],
-            ..e.clone()
-        };
-        if let Some(p) = line_path(&[&part], o, &solid, 0.) {
-            window.paint_path(p, solid.color);
-            stats.paths += 1;
-        }
-        if *t >= 1. {
-            arrow(window, o, e, solid.color);
-        }
-    }
     // notes
     for n in &f.nodes {
         // The zoom card's note is drawn as the card below, not as a dot.
@@ -651,7 +601,7 @@ pub(crate) fn paint_frame_cached(
     // Idea rings (slice 6): lines behind the discs, then the discs in the mockup's
     // treatments (paper + ink-3, pear when selected, ink on a path, hollow when loose).
     for e in &f.idea_edges {
-        let solid = stroke_of(e.style, e.proposed, e.count);
+        let solid = stroke_of(e.style, e.count);
         if let Some(path) = line_path(&[e], o, &solid, 0.) {
             window.paint_path(path, solid.color);
             stats.paths += 1;
@@ -751,7 +701,6 @@ pub(crate) fn paint_frame_cached(
                 Tile::Quote => (16., "\u{201d}", tok(Token::Ink2)),
                 Tile::Hash => (16., "#", tok(Token::Ink2)),
                 Tile::NotEqual => (20., "\u{2260}", plum().ink),
-                Tile::Plus => (16., "+", tok(Token::Ink3)),
             };
             let b = Bounds::new(pt([m[0] - s / 2., m[1] - s / 2.], o), size(px(s), px(s)));
             let tile_r = [m[0] - s / 2., m[1] - s / 2., m[0] + s / 2., m[1] + s / 2.];
@@ -761,14 +710,6 @@ pub(crate) fn paint_frame_cached(
             placed.push(tile_r);
             let q = match t {
                 Tile::NotEqual => fill(b, plum().tint).corner_radii(px(5.)),
-                Tile::Plus => quad(
-                    b,
-                    px(4.),
-                    tok(Token::Paper),
-                    px(1.),
-                    tok(Token::Ink4),
-                    BorderStyle::Dashed,
-                ),
                 _ => quad(
                     b,
                     px(4.),

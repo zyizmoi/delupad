@@ -2222,12 +2222,12 @@ fn the_phone_tensions_card_fits_the_window(cx: &mut TestAppContext) {
             && card.size.width >= px(300.),
         "the card fills the phone page with its margins: {card:?}"
     );
-    let dismiss = cx
-        .debug_bounds("tn-dis-0")
-        .expect("the Dismiss action is drawn");
+    let line = cx
+        .debug_bounds("tn-line-0")
+        .expect("the card's line, which opens its menu");
     assert!(
-        dismiss.right() <= px(382.) + px(0.5) && f32::from(dismiss.size.height) >= 44.,
-        "Dismiss stays inside and is a touch target: {dismiss:?}"
+        line.right() <= px(382.) + px(0.5) && f32::from(line.size.height) >= 48.,
+        "the line stays inside and is a touch target: {line:?}"
     );
 }
 

@@ -208,7 +208,7 @@ fn shown(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> Shown {
         Shown {
             similar,
             question,
-            found: !graph.proposals(None).is_empty(),
+            found: !graph.found_edges(None).is_empty(),
             linked: listed.contains(&EdgeType::LinksTo),
         }
     })
@@ -749,7 +749,7 @@ fn a_check_on_its_way_stops_or_is_dropped(cx: &mut TestAppContext) {
             write(cx, &ws, "Late/Doors.md", &body);
             let finds = shown(cx, &ws).found;
             let count = |cx: &mut VisualTestContext| {
-                ws.read_with(cx, |w, cx| w.graph.read(cx).proposals(None).len())
+                ws.read_with(cx, |w, cx| w.graph.read(cx).found_edges(None).len())
             };
             let had = count(cx);
             plug(cx, &ws, &wire, false);
@@ -844,7 +844,7 @@ fn a_left_out_folder_leaves_at_once(cx: &mut TestAppContext) {
             let graph = w.graph.read(cx);
             (
                 graph.connections("Work/Newsletter.md").len(),
-                graph.proposals(Some("Work/Newsletter.md")).len(),
+                graph.found_edges(Some("Work/Newsletter.md")).len(),
             )
         })
     };

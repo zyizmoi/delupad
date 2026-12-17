@@ -4706,7 +4706,7 @@ impl Workspace {
 
     /// M3 (web): this tab lost the library Web Lock, so its editors are
     /// read-only and saving is off (the web saver refuses to write).
-    fn tab_follower_read_only(&self) -> bool {
+    pub(crate) fn tab_follower_read_only(&self) -> bool {
         #[cfg(target_family = "wasm")]
         {
             crate::web::storage::tab_read_only()
@@ -6417,6 +6417,14 @@ impl Workspace {
         crate::design::focus::root(div().id("workspace").key_context(key_ctx))
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Undo, window, cx| {
+                    // ⌘Z takes back the pick its message names, unless a text has the caret.
+                    if w.gx.toast.as_ref().is_some_and(|t| t.pick.is_some())
+                        && !crate::design::focus::typing(window)
+                    {
+                        w.gx_undo(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     w.capture_file_history(false, window, cx)
                 }),
             )

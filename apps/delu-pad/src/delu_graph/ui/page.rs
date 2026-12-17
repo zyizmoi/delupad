@@ -19,7 +19,7 @@ use crate::app::Workspace;
 use crate::shell::region::Build;
 
 crate::shell::region::region_view!(
-    /// The Graph's top bar: breadcrumb, find, layout, Tensions and Proposed chips.
+    /// The Graph's top bar: breadcrumb, find, layout, Tensions chip.
     GxTop
 );
 crate::shell::region::region_view!(
@@ -107,7 +107,7 @@ impl Workspace {
                     GxTop::new(
                         &ws,
                         |w, window, cx| {
-                            let (props, tens) = w.gx_counts(cx);
+                            let tens = w.gx_counts(cx);
                             let f = w.gx_find_ensure(window, cx);
                             let on = f.read(cx).is_focused(window);
                             let pane = crate::delu_mobile::pane_width(
@@ -116,8 +116,7 @@ impl Workspace {
                                 w.sidebar_open,
                                 w.sidebar_w(window),
                             );
-                            w.gx_top_bar(props, tens, on, pane, window, cx)
-                                .into_any_element()
+                            w.gx_top_bar(tens, on, pane, window, cx).into_any_element()
                         },
                         cx,
                     )

@@ -892,18 +892,29 @@ pub(crate) mod tests {
             .to_string();
         let out = apply_reply(&mut core, &plan, &reply_text, "test-model", 99).unwrap();
         assert_eq!(out.proposed, 1, "dropped: {:?}", out.dropped);
-        let cards = core.proposals(None);
-        assert_eq!(cards.len(), 1);
-        let c = &cards[0];
-        assert!(c.reason.chars().count() <= 140 && reason_ok(&c.reason));
-        assert!(!c.left_quote.is_empty() && !c.right_quote.is_empty());
-        let before = std::fs::read_to_string(dir.join(c.will_write.0.as_str())).unwrap();
-        let done = core.confirm(&c.edge.clone(), None, 100).unwrap();
-        let after = std::fs::read_to_string(dir.join(done.note.as_str())).unwrap();
-        assert!(after.contains(&format!("{}:", done.key)) && after.contains("[["));
+        let finds = core.found_edges(None);
+        assert_eq!(finds.len(), 1);
+        let from = finds[0].from.note().unwrap().clone();
+        let card = core
+            .cards(from.as_str(), true)
+            .into_iter()
+            .find(|c| c.find().is_some())
+            .expect("the find has a card");
+        let asked = card.question().expect("Delu asks").as_str().to_owned();
+        assert!(asked.chars().count() <= 140 && reason_ok(&asked));
+        assert_eq!(card.find().unwrap().passages().len(), 2);
+        let before = std::fs::read_to_string(dir.join(from.as_str())).unwrap();
+        let pick = if relation == "expands_on" {
+            delu_graph::Pick::KeepRelation(delu_graph::RelationKey::ExpandsOn)
+        } else {
+            delu_graph::Pick::Agrees
+        };
+        core.pick(&card, pick, 100).unwrap();
+        let after = std::fs::read_to_string(dir.join(from.as_str())).unwrap();
+        assert!(after.contains("[["), "{after}");
         assert!(
-            !after.contains(&c.reason),
-            "Delu's reason is never written into a note"
+            !after.contains(&asked),
+            "Delu's question is never written into a note"
         );
         assert_ne!(before, after);
         // The answered pair is remembered and not asked again.
@@ -1024,7 +1035,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(o.proposed, 0);
-        assert!(core.proposals(None).is_empty());
+        assert!(core.found_edges(None).is_empty());
         assert!(apply_reply(&mut core, &plan, "not json", "m", 1).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1054,40 +1065,38 @@ pub(crate) mod tests {
             let reply = serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":"Parking mandates are a hidden tax","quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string();
             let o = apply_reply(&mut core, &plan, &reply, "m", 1).unwrap();
             build(&mut core, None);
-            let cards = core.proposals(None);
+            let reasons: Vec<String> = core
+                .found_edges(None)
+                .into_iter()
+                .map(|e| e.reason.unwrap_or_default())
+                .collect();
             let _ = std::fs::remove_dir_all(dir);
-            (o.proposed, cards)
+            (o.proposed, reasons)
         };
         let (proposed, cards) =
             run("Does a listing everyday gains make b's walk-home claim more convincing?");
         assert_eq!(proposed, 1, "the card stands");
         assert_eq!(cards.len(), 1);
-        assert!(cards[0].reason.trim().is_empty(), "the line is dropped");
+        assert!(cards[0].trim().is_empty(), "the line is dropped");
         let (proposed, cards) = run("Does the second note rest on the first?");
         assert_eq!(proposed, 1);
-        assert_eq!(cards[0].reason, "Does the second note rest on the first?");
+        assert_eq!(cards[0], "Does the second note rest on the first?");
         let (proposed, cards) = run("Does a bus depot make the walk viable?");
         assert_eq!(proposed, 1);
-        assert_eq!(cards[0].reason, "Does a bus depot make the walk viable?");
+        assert_eq!(cards[0], "Does a bus depot make the walk viable?");
         // Review Low possessives: the person's own English keeps its line.
         let (proposed, cards) = run("Does vitamin a's evidence settle plan b's second step?");
         assert_eq!(proposed, 1);
         assert_eq!(
-            cards[0].reason,
+            cards[0],
             "Does vitamin a's evidence settle plan b's second step?"
         );
         let (proposed, cards) = run("Does a support b here?");
         assert_eq!(proposed, 1);
-        assert!(
-            cards[0].reason.trim().is_empty(),
-            "internal a/b lose the line"
-        );
+        assert!(cards[0].trim().is_empty(), "internal a/b lose the line");
         let (proposed, cards) = run("Either a or b, the claim stands.");
         assert_eq!(proposed, 1);
-        assert!(
-            cards[0].reason.trim().is_empty(),
-            "\"a or b\" loses the line"
-        );
+        assert!(cards[0].trim().is_empty(), "\"a or b\" loses the line");
     }
 
     #[test]

@@ -2335,6 +2335,48 @@ impl Bridge {
         (out, keys)
     }
 
+    /// Puts away the margin notes that say the notes at `a` and `b` disagree, as a pick on their
+    /// card does: no feedback to the model and no id line in any note. Returns what each was,
+    /// for [`Self::restore_states`].
+    pub(crate) fn dismiss_between(
+        &mut self,
+        a: &str,
+        b: &str,
+    ) -> Vec<(String, AnnotationId, State)> {
+        let mut found = Vec::new();
+        for (own, other) in [(a, b), (b, a)] {
+            let Ok(vp) = Self::path(own) else { continue };
+            let Some(Ok(list)) = drive(self.ws.annotations(&vp)) else {
+                continue;
+            };
+            for ann in list {
+                let names_other = ann
+                    .sources
+                    .first()
+                    .and_then(|s| self.note_path(&s.note_id))
+                    .is_some_and(|p| p == other);
+                if ann.kind == delu_annot::Kind::Contradiction
+                    && ann.state != State::Dismissed
+                    && names_other
+                    && drive(self.ws.set_state(&vp, &ann.id, State::Dismissed))
+                        .is_some_and(|r| r.is_ok())
+                {
+                    found.push((own.to_owned(), ann.id, ann.state));
+                }
+            }
+        }
+        found
+    }
+
+    /// Gives margin notes back the state each had.
+    pub(crate) fn restore_states(&mut self, was: &[(String, AnnotationId, State)]) {
+        for (path, id, state) in was {
+            if let Ok(vp) = Self::path(path) {
+                drive(self.ws.set_state(&vp, id, *state));
+            }
+        }
+    }
+
     /// The note a source id names: by frontmatter id, or — for a note that
     /// has none yet, whose earlier blocks are keyed by path — by that path.
     fn source_note(&self, id: &delu_annot::NoteId) -> Option<&delu_core::NoteMeta> {

@@ -84,8 +84,6 @@ pub(crate) enum Act {
     Tensions,
     /// The list of loose notes in the Graph's side panel.
     Loose,
-    /// The Graph's Proposed relations view.
-    Proposed,
     #[cfg_attr(
         not(feature = "voice"),
         allow(dead_code, reason = "the Speak command exists only in voice builds")
@@ -330,14 +328,6 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         icon: "dl-graph",
         keys: &[],
         act: Act::Tensions,
-        action: None,
-    },
-    Cmd {
-        title: "Proposed relations",
-        sub: None,
-        icon: "dl-graph",
-        keys: &[],
-        act: Act::Proposed,
         action: None,
     },
     Cmd {
@@ -1321,7 +1311,6 @@ impl Workspace {
                         self.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
                         self.gx_open_loose(cx);
                     }
-                    Act::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
                     Act::Connections => self.gx_show_connections(window, cx),
                     Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),
                     Act::TextBigger => self.zoom_text(Some(true), cx),
@@ -2309,7 +2298,7 @@ mod tests {
         );
         assert_eq!(found("connections"), ["Connections of this note"]);
         assert_eq!(found("tension"), ["Tensions in Graph"]);
-        assert_eq!(found("proposed"), ["Proposed relations"]);
+        assert!(found("proposed").is_empty());
     }
 
     #[test]

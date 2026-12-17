@@ -436,7 +436,7 @@ impl Workspace {
                         .text_size(px(13.))
                         .font_weight(FontWeight(650.))
                         .text_color(c(Token::Ink3))
-                        .child(format!("Linked here \u{b7} {}", self.shell.linked.len())),
+                        .child(format!("Linked \u{b7} {}", self.shell.linked.len())),
                 )
                 .child(rows)
                 .into_any_element(),

@@ -669,8 +669,8 @@ pub struct Seen<'a> {
     pub finds: bool,
     /// Whether the finds saved from comparing notes are shown (it needs similar notes).
     pub saved_finds: bool,
-    /// The edges [`hidden_edges`] took out of the graph's drawing, with the status each had.
-    /// Their cards still know what they stood on.
+    /// The edges whose status the app changed for drawing ([`hidden_edges`], and finds
+    /// drawn like any line), with the status each had. Their cards go by that one.
     pub hidden: Option<&'a HashMap<EdgeId, Status>>,
 }
 
@@ -687,8 +687,8 @@ impl Seen<'_> {
     }
 
     fn status(&self, e: &Edge) -> Status {
-        // Only an edge still out of the drawing: a later answer on it stands.
-        if e.status == Status::Stale
+        // Only an edge still as it was drawn: a later answer on it stands.
+        if matches!(e.status, Status::Stale | Status::Live)
             && let Some(was) = self.hidden.and_then(|h| h.get(&e.id))
         {
             return *was;

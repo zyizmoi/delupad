@@ -15,7 +15,6 @@ pub(crate) struct CNode {
     pub(crate) path: String,
     pub(crate) title: String,
     pub(crate) ty: EdgeType,
-    pub(crate) proposed: bool,
     pub(crate) side: Compass,
     /// Offset from the centre, px.
     pub(crate) p: [f32; 2],
@@ -79,7 +78,6 @@ pub(crate) fn build(hops: &[Hop], me: &str, ring: f32) -> Vec<CNode> {
                 path: k.as_str().to_owned(),
                 title,
                 ty: h.edge.ty,
-                proposed: h.edge.status == delu_graph::Status::Proposed,
                 side,
                 p: [0., 0.],
                 fold: 0,
@@ -103,7 +101,6 @@ pub(crate) fn build(hops: &[Hop], me: &str, ring: f32) -> Vec<CNode> {
                 path: String::new(),
                 title: format!("+{extra}"),
                 ty: EdgeType::LinksTo,
-                proposed: false,
                 side,
                 p: [0., 0.],
                 fold: extra,
@@ -118,12 +115,11 @@ pub(crate) fn build(hops: &[Hop], me: &str, ring: f32) -> Vec<CNode> {
     out
 }
 
-fn style_of(ty: EdgeType, proposed: bool) -> (EdgeStyle, Option<Tile>, bool) {
+fn style_of(ty: EdgeType) -> (EdgeStyle, Option<Tile>, bool) {
     let tile = match ty {
         EdgeType::PullsAgainst => Some(Tile::NotEqual),
         EdgeType::SameQuestion => Some(Tile::Question),
         EdgeType::Cites => Some(Tile::Quote),
-        EdgeType::Supports | EdgeType::ExpandsOn if proposed => Some(Tile::Plus),
         _ => None,
     };
     let style = match ty {
@@ -242,7 +238,7 @@ fn side_word(
 
 /// Where a turned axis word may sit on its edge: centred at 0 unless a kept node label
 /// covers it there, in which case it slides along the edge to the first clear place
-/// (QA3/F11: "agrees" ran under the Corner shops label, "pulls against" against the
+/// (QA3/F11: "agrees" ran under the Corner shops label, "disagrees" against the
 /// lively-street label). `kept` rects and the limits are compass-relative, like the
 /// labels; `word_w` is the word's unturned width. None when no place is clear: the
 /// word is hidden rather than drawn over a label.
@@ -296,7 +292,7 @@ pub(crate) fn element(
             let cyp = h / 2. - if phone { 0. } else { 4. };
             let o = point(b.origin.x + px(cxp), b.origin.y + px(cyp));
             let mut f = Frame::default();
-            let mut labels: Vec<(String, [f32; 2], Compass, bool, bool)> = Vec::new();
+            let mut labels: Vec<(String, [f32; 2], Compass, bool)> = Vec::new();
             for n in &nodes {
                 if n.fold > 0 {
                     f.nodes.push(DrawNode {
@@ -305,16 +301,15 @@ pub(crate) fn element(
                         r: 9.,
                         style: NodeStyle::Fold,
                     });
-                    labels.push((n.title.clone(), n.p, Compass::South, true, false));
+                    labels.push((n.title.clone(), n.p, Compass::South, true));
                     continue;
                 }
-                let (style, tile, arrow) = style_of(n.ty, n.proposed);
+                let (style, tile, arrow) = style_of(n.ty);
                 let tile = tile.filter(|_| true);
                 f.edges.push(DrawEdge {
                     a: [0., 0.],
                     b: n.p,
                     style,
-                    proposed: n.proposed,
                     arrow,
                     tile,
                     count: 1,
@@ -327,7 +322,7 @@ pub(crate) fn element(
                     r: 5.,
                     style: NodeStyle::Normal,
                 });
-                labels.push((n.title.clone(), n.p, n.side, false, n.proposed));
+                labels.push((n.title.clone(), n.p, n.side, false));
             }
             f.nodes.push(DrawNode {
                 ix: 0,
@@ -340,7 +335,7 @@ pub(crate) fn element(
             // labels keep inside the canvas and never run into each other (nearest neighbours first)
             let bounds = [-cxp + 2., -cyp, w - cxp - 2., h - cyp];
             let mut kept: Vec<[f32; 4]> = Vec::new();
-            for (t, p, side, fold, _) in labels {
+            for (t, p, side, fold) in labels {
                 if fold {
                     let wd = f32::from(paint::shape(&t, 11., 500., true, ink2, window).width);
                     let r = [p[0] - wd / 2., p[1] - 8., p[0] + wd / 2., p[1] + 8.];
@@ -448,7 +443,7 @@ pub(crate) fn element(
                 );
                 // the side words slide along their edge clear of the node labels beside
                 // them, and hide rather than overprint one (QA3/F11)
-                for (word, x, deg) in [("agrees", -hw, -90.), ("pulls against", hw, 90.)] {
+                for (word, x, deg) in [("agrees", -hw, -90.), ("disagrees", hw, 90.)] {
                     let wd = f32::from(paint::shape(word, 10., 500., true, ink4, window).width);
                     let half = wd / 2. + 3.;
                     if let Some(cy) = side_word_at(wd, x, &kept, top + half, bottom - half) {

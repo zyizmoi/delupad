@@ -48,7 +48,6 @@ pub enum Place {
     Graph,
     /// The Graph's other views: each is a place of its own, so Back steps through them in order.
     Tensions,
-    Proposed,
     Table,
     Trash,
     /// All of Settings is one place; the page is the window's, so Forward reopens the page left.
@@ -60,10 +59,7 @@ pub enum Place {
 impl Place {
     /// Whether this is one of the Graph's views.
     pub fn is_graph(&self) -> bool {
-        matches!(
-            self,
-            Self::Graph | Self::Tensions | Self::Proposed | Self::Table
-        )
+        matches!(self, Self::Graph | Self::Tensions | Self::Table)
     }
 }
 
@@ -521,7 +517,6 @@ fn step_place(target: Option<Place>, dir: Dir, n: usize) -> Option<Place> {
 fn graph_place_mode(place: &Place) -> u8 {
     match place {
         Place::Tensions => 1,
-        Place::Proposed => 2,
         Place::Table => 3,
         _ => 0,
     }
@@ -540,7 +535,6 @@ mod mirror {
             Place::Default => json!(["d"]),
             Place::Graph => json!(["g"]),
             Place::Tensions => json!(["gt"]),
-            Place::Proposed => json!(["gp"]),
             Place::Table => json!(["gb"]),
             Place::Trash => json!(["t"]),
             Place::Settings => json!(["s"]),
@@ -556,8 +550,8 @@ mod mirror {
             "f" => Place::Folder(id()?),
             "d" => Place::Default,
             "g" => Place::Graph,
-            "gt" => Place::Tensions,
-            "gp" => Place::Proposed,
+            // "gp" was the queue of proposals: an old entry opens Tensions.
+            "gt" | "gp" => Place::Tensions,
             "gb" => Place::Table,
             "t" => Place::Trash,
             "s" => Place::Settings,
@@ -749,7 +743,7 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
         }
         (Some("n" | "f"), _) => Route::Missing,
         (Some("graph"), Some("tensions")) => Route::Open(Place::Tensions),
-        (Some("graph"), Some("proposed")) => Route::Open(Place::Proposed),
+        (Some("graph"), Some("proposed")) => Route::Open(Place::Tensions),
         (Some("graph"), Some("table")) => Route::Open(Place::Table),
         (Some("graph"), _) => Route::Open(Place::Graph),
         (Some("trash"), None) => Route::Open(Place::Trash),
@@ -774,7 +768,6 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
         Place::Default => "#/".to_string(),
         Place::Graph => "#/graph".to_string(),
         Place::Tensions => "#/graph/tensions".to_string(),
-        Place::Proposed => "#/graph/proposed".to_string(),
         Place::Table => "#/graph/table".to_string(),
         Place::Trash => "#/trash".to_string(),
         Place::Settings if settings_page.is_empty() => "#/settings".to_string(),
@@ -890,7 +883,6 @@ impl Workspace {
             View::Graph => Some(match self.gx.mode {
                 crate::delu_graph::ui::Mode::Graph => Place::Graph,
                 crate::delu_graph::ui::Mode::Tensions => Place::Tensions,
-                crate::delu_graph::ui::Mode::Proposed => Place::Proposed,
                 crate::delu_graph::ui::Mode::Table => Place::Table,
             }),
             View::Quick(kind) => Some(Place::Quick(kind)),
@@ -1113,7 +1105,6 @@ impl Workspace {
             Place::Default => "Notes".into(),
             Place::Graph => "Graph".into(),
             Place::Tensions => "Tensions".into(),
-            Place::Proposed => "Proposed".into(),
             Place::Table => "Table".into(),
             Place::Trash => "Trash".into(),
             Place::Settings => "Settings".into(),
@@ -1289,7 +1280,6 @@ impl Workspace {
             // the Graph's own opening readies the model; a step then restores where it was left
             Place::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
             Place::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
-            Place::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
             Place::Table => self.gx_open(crate::delu_graph::ui::Mode::Table, cx),
             Place::Trash => self.show_view(crate::app::View::Trash, cx),
             Place::Quick(kind) => self.show_view(crate::app::View::Quick(kind), cx),
