@@ -6276,6 +6276,8 @@ impl Workspace {
                                     ),
                             )
                             .children(self.gx_panel(pane_w, window, cx))
+                            // the card menu's message and Undo, as on the Graph
+                            .children(self.gx_toast(cx))
                             .children(self.render_shortcuts(cx)),
                     )
                 })

@@ -257,7 +257,11 @@ impl Workspace {
     }
 }
 
-fn overlay_build(w: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>) -> AnyElement {
+fn overlay_build(
+    w: &mut Workspace,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) -> AnyElement {
     let Some(scene) = w.gx.scene.clone() else {
         return div().into_any_element();
     };
@@ -265,7 +269,7 @@ fn overlay_build(w: &mut Workspace, _: &mut Window, cx: &mut Context<Workspace>)
     let mut host = div()
         .size_full()
         .children(w.gx_overlays(&scene, cx))
-        .children(w.gx_peek(&scene, cx));
+        .children(w.gx_peek(&scene, window, cx));
     if let Some(n) = w.gx_notice(cx) {
         host = host.child(n);
     }

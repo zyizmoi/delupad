@@ -1,0 +1,301 @@
+//! What Delu finds counts at once, and the card's menu changes it (ai-connections §5.1, §5.5).
+//! Library data is temporary; no model is connected.
+
+use super::{draw, open_files};
+use crate::app::{View, Workspace};
+use delu_graph::{CardWord, EdgeType};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+
+const DESKTOP: (f32, f32) = (1440., 900.);
+const HERE: &str = "---\ndelu-id: 01CARDSELF\n---\n# Dull tools\n\nPick the dull tool and keep it for ten years.\n";
+const THERE: &str =
+    "---\ndelu-id: 01CARDSRC\n---\n# New tools\n\nI replace every tool after six weeks.\n";
+const OTHER: &str = "New tools.md";
+
+/// The log as an older build left it: an answer waiting for a yes or a no.
+fn unanswered(relation: &str, ty: EdgeType) -> (String, String) {
+    let quote = |note: &str, text: &str, exact: &str| {
+        let start = text.find(exact).expect("the quote stands in its note");
+        serde_json::json!({
+            "note": note, "block": 1,
+            "anchor": {"exact": exact, "prefix": "", "suffix": "", "start": start, "end": start + exact.len()},
+            "cut": false,
+        })
+    };
+    let (mine, theirs) = (
+        "Pick the dull tool and keep it for ten years.",
+        "I replace every tool after six weeks.",
+    );
+    let line = serde_json::json!({
+        "ev": "proposed", "eid": "ev-card-1",
+        "edge": delu_graph::EdgeId::derive(ty, "Dull tools.md", OTHER, "").as_str(),
+        "type": relation, "a": "Dull tools.md", "b": OTHER,
+        "evidence": [quote("Dull tools.md", HERE, mine), quote(OTHER, THERE, theirs)],
+        "by": "ai", "model": "mock", "reason": "Can a tool kept ten years be replaced in six weeks?",
+        "confidence": 8000,
+        "basis": crate::delu_graph::build::passage_basis(
+            delu_graph::content_hash(mine), delu_graph::content_hash(theirs)),
+        "at": 2,
+    });
+    (
+        ".delu/graph/relations.jsonl".to_owned(),
+        format!("{line}\n"),
+    )
+}
+
+fn open<'a>(
+    cx: &'a mut TestAppContext,
+    here: &str,
+    there: &str,
+    log: Option<(String, String)>,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let mut files = vec![
+        ("Dull tools".to_owned(), here.to_owned()),
+        ("New tools".to_owned(), there.to_owned()),
+    ];
+    files.extend(log);
+    let (ws, cx) = open_files(cx, &files);
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == "Dull tools")
+            .map(|e| e.id.clone())
+            .expect("the open note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, DESKTOP);
+    (ws, cx)
+}
+
+fn found(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open(
+        cx,
+        HERE,
+        THERE,
+        Some(unanswered("pulls_against", EdgeType::PullsAgainst)),
+    )
+}
+
+fn bytes(ws: &Entity<Workspace>, cx: &mut VisualTestContext, title: &str) -> String {
+    let path = ws.read_with(cx, |w, _| {
+        let id = &w
+            .entries
+            .iter()
+            .find(|e| e.title == title)
+            .expect("the note")
+            .id;
+        w.store.file_path(id).expect("a file")
+    });
+    std::fs::read_to_string(path).expect("the note's text")
+}
+
+fn click(ws: &Entity<Workspace>, cx: &mut VisualTestContext, selector: &'static str) {
+    let at = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is not drawn"));
+    cx.simulate_click(at.center(), gpui::Modifiers::none());
+    draw(cx, ws, DESKTOP);
+}
+
+/// The open note's card for the other one: its word, and whether Delu's question stands.
+fn card(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<(CardWord, bool)> {
+    ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_card_with(&me, OTHER, cx)
+            .map(|c| (c.word(), c.question().is_some()))
+    })
+}
+
+fn message(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    ws.read_with(cx, |w, _| w.gx.toast.as_ref().map(|t| t.text.clone()))
+}
+
+const LINE: &str = "gx-card-line-New tools.md";
+
+/// An unanswered suggestion from an older build is simply there: listed, counted, with its
+/// line, and nothing is asked of the writer, written into a note, or left to confirm.
+#[gpui::test]
+fn an_old_unanswered_find_shows_at_once_and_writes_nothing(cx: &mut TestAppContext) {
+    let (ws, cx) = found(cx);
+    assert_eq!(card(&ws, cx), Some((CardWord::Disagrees, true)));
+    assert!(cx.debug_bounds("gx-group-tensions").is_some());
+    assert!(cx.debug_bounds(LINE).is_some(), "the card's line");
+    let counts = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        let c = w.gx_panel_counts(&me, cx);
+        (c.all, c.tensions, w.gx_counts(cx))
+    });
+    assert_eq!(
+        counts,
+        (1, 1, 1),
+        "in the list, under the filter and on the chip"
+    );
+    assert_eq!(bytes(&ws, cx, "Dull tools"), HERE);
+    assert_eq!(bytes(&ws, cx, "New tools"), THERE);
+    for gone in [
+        "gx-proposed",
+        "gx-confirm",
+        "gx-proposal-card",
+        "gx-compare-keep",
+    ] {
+        assert!(cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+}
+
+/// Picking writes one header line in the open note only; one Undo brings back the file,
+/// the word and Delu's question.
+#[gpui::test]
+fn picking_agrees_writes_one_line_and_undo_brings_everything_back(cx: &mut TestAppContext) {
+    let (ws, cx) = found(cx);
+    click(&ws, cx, LINE);
+    assert!(
+        cx.debug_bounds("gx-card-foot").is_some(),
+        "whose word it is"
+    );
+    click(&ws, cx, "gx-pick-0");
+    assert_eq!(message(&ws, cx).as_deref(), Some("Marked as agreeing"));
+    assert_eq!(card(&ws, cx).map(|c| c.0), Some(CardWord::Agrees));
+    let written = bytes(&ws, cx, "Dull tools");
+    assert!(
+        written.contains("supports:") && written.contains("[[New tools]]"),
+        "{written}"
+    );
+    assert_eq!(
+        bytes(&ws, cx, "New tools"),
+        THERE,
+        "the other note is not touched"
+    );
+    assert!(cx.debug_bounds("gx-pick-0").is_none(), "the menu closed");
+
+    click(&ws, cx, "gx-undo");
+    assert_eq!(bytes(&ws, cx, "Dull tools"), HERE);
+    assert_eq!(card(&ws, cx), Some((CardWord::Disagrees, true)));
+}
+
+/// Not related writes nothing into either note; the card leaves and Undo brings it back.
+#[gpui::test]
+fn not_related_writes_no_note_and_undo_brings_the_card_back(cx: &mut TestAppContext) {
+    let (ws, cx) = found(cx);
+    let before = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_card_with(&me, OTHER, cx).expect("the card")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.gx_pick(&before, delu_graph::Pick::NotRelated, window, cx);
+    });
+    draw(cx, &ws, DESKTOP);
+    assert_eq!(message(&ws, cx).as_deref(), Some("Marked as not related"));
+    assert_eq!(card(&ws, cx), None);
+    assert!(cx.debug_bounds(LINE).is_none());
+    assert_eq!(bytes(&ws, cx, "Dull tools"), HERE);
+    assert_eq!(bytes(&ws, cx, "New tools"), THERE);
+
+    click(&ws, cx, "gx-undo");
+    assert_eq!(card(&ws, cx), Some((CardWord::Disagrees, true)));
+    assert!(cx.debug_bounds(LINE).is_some());
+}
+
+/// A mark written in the other note shows the same word here, cannot be changed from here
+/// and opens that note.
+#[gpui::test]
+fn a_mark_in_the_other_note_is_changed_only_there(cx: &mut TestAppContext) {
+    let there = "---\ndelu-id: 01CARDSRC\nsupports: \"[[Dull tools]]\"\n---\n# New tools\n\nI replace every tool after six weeks.\n";
+    let (ws, cx) = open(cx, HERE, there, None);
+    assert_eq!(card(&ws, cx).map(|c| c.0), Some(CardWord::Agrees));
+    click(&ws, cx, LINE);
+    for row in ["gx-pick-0", "gx-pick-1", "gx-pick-2"] {
+        assert!(cx.debug_bounds(row).is_some(), "{row} is shown");
+    }
+    assert!(cx.debug_bounds("gx-card-foot").is_some());
+    let name = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        let card = w.gx_card_with(&me, OTHER, cx).expect("the card");
+        let foot = w.gx_card_foot(&card, cx);
+        (
+            crate::delu_graph::ui::note_cards::said(&card, "Dull tools", "New tools"),
+            foot.into_iter().map(|l| l.words).collect::<Vec<_>>(),
+        )
+    });
+    assert!(
+        name.0.starts_with("Agrees") && name.0.contains("marked in New tools"),
+        "{}",
+        name.0
+    );
+    assert_eq!(
+        name.1,
+        ["Marked in New tools. You can only change it in that note."]
+    );
+    click(&ws, cx, "gx-pick-1");
+    assert_eq!(
+        bytes(&ws, cx, "Dull tools"),
+        HERE,
+        "a disabled choice writes nothing"
+    );
+    assert_eq!(bytes(&ws, cx, "New tools"), there);
+    assert_eq!(message(&ws, cx), None);
+    if cx.debug_bounds("gx-open-that-note").is_none() {
+        click(&ws, cx, LINE);
+    }
+    click(&ws, cx, "gx-open-that-note");
+    let title = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| Some(&e.id) == w.current.as_ref())
+            .map(|e| e.title.clone())
+    });
+    assert_eq!(title.as_deref(), Some("New tools"));
+}
+
+/// The line is a button: Enter opens its menu, Esc closes it and nothing is written.
+#[gpui::test]
+fn the_cards_line_opens_and_closes_from_the_keyboard(cx: &mut TestAppContext) {
+    let (ws, cx) = found(cx);
+    let at = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        crate::delu_graph::ui::note_cards::card_key(
+            &w.gx_card_with(&me, OTHER, cx).expect("the card"),
+        )
+    });
+    ws.update_in(cx, |w, window, cx| {
+        let line = w.gx.card_focus.get(&at).expect("a focus handle").clone();
+        line.focus(window, cx);
+    });
+    draw(cx, &ws, DESKTOP);
+    cx.simulate_keystrokes("enter");
+    draw(cx, &ws, DESKTOP);
+    assert!(
+        cx.debug_bounds("gx-pick-0").is_some(),
+        "Enter opens the menu"
+    );
+    cx.simulate_keystrokes("escape");
+    draw(cx, &ws, DESKTOP);
+    assert!(cx.debug_bounds("gx-pick-0").is_none(), "Esc closes it");
+    assert!(cx.debug_bounds(LINE).is_some(), "and the panel stays");
+    assert_eq!(bytes(&ws, cx, "Dull tools"), HERE);
+}
+
+/// The Graph's card for a line carries the same menu as the list.
+#[gpui::test]
+fn the_graphs_line_card_carries_the_same_menu(cx: &mut TestAppContext) {
+    let (ws, cx) = found(cx);
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    super::draw_graph_until_ready(cx, &ws, DESKTOP);
+    assert_eq!(ws.read_with(cx, |w, _| w.view), View::Graph);
+    ws.update(cx, |w, cx| {
+        w.gx.peek = Some(0);
+        cx.notify();
+    });
+    draw(cx, &ws, DESKTOP);
+    click(&ws, cx, LINE);
+    assert!(cx.debug_bounds("gx-pick-0").is_some(), "the same choices");
+    assert!(
+        cx.debug_bounds("gx-card-foot").is_some(),
+        "and the same foot"
+    );
+}

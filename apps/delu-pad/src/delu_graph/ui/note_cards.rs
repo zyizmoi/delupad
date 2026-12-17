@@ -642,6 +642,7 @@ impl Workspace {
             let rel = card.other().as_str().to_owned();
             menu = menu.child(
                 MenuItem::new("card-open-other")
+                    .debug_selector(|| "gx-open-that-note".into())
                     .leading(div().w(px(22.)).flex_none())
                     .label("Open that note")
                     .when(touch, |d| d.min_h(px(48.)))

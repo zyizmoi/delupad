@@ -1600,11 +1600,15 @@ impl GraphModel {
     // ---- decisions: the person's actions
 
     fn after_decision(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        self.settle_decision(path, DECISION_DEBOUNCE, cx);
+    }
+
+    fn settle_decision(&mut self, path: Option<String>, wait: Duration, cx: &mut Context<Self>) {
         if let Some(p) = path {
             self.dirty.insert(p.clone());
             self.pending.insert(p);
         }
-        self.arm(DECISION_DEBOUNCE, true, cx);
+        self.arm(wait, true, cx);
         cx.emit(GraphEvent::Changed);
         cx.notify();
     }
@@ -1670,7 +1674,8 @@ impl GraphModel {
         }
         // A patch of one note drops the lines the margin notes drew from it: build whole.
         self.full_next |= path.is_some();
-        self.after_decision(path, cx);
+        // The person just pressed: the card and the counts follow at once.
+        self.settle_decision(path, Duration::ZERO, cx);
     }
 
     /// "Not related": nothing is written to any note.
