@@ -2694,9 +2694,9 @@ fn table_toolbar_widths(md: bool, whole: bool) -> Vec<f32> {
     use crate::design::toolbar::w;
     let mut v = vec![w::BUTTON, w::SEPARATOR];
     if !md {
-        v.extend([w::BUTTON, w::SEPARATOR])
+        v.extend([w::BUTTON, w::SEPARATOR, w::DROPDOWN, w::SEPARATOR])
     }
-    v.extend([w::DROPDOWN, w::SEPARATOR, w::DROPDOWN, w::SEPARATOR]);
+    v.extend([w::DROPDOWN, w::SEPARATOR]);
     v.extend([w::TOGGLE; 5]);
     if !md {
         v.push(w::SPLIT)
@@ -2790,8 +2790,12 @@ impl Editor {
     /// context menu, so this bar carries the cell operations.
     fn table_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let s = self.core.cell_sel?;
+        // A Markdown file keeps only inline text in a cell: no colours, vertical alignment or
+        // Turn into (the list Cmd+/ opens too), as the text toolbar leaves them out.
+        let md = self.markdown;
         let dropdown = match &self.menu {
             None => None,
+            Some(Menu::TurnInto) if md => None,
             Some(m @ (Menu::TurnInto | Menu::Align | Menu::Color | Menu::CellBg)) => {
                 Some(m.clone())
             }
@@ -2809,9 +2813,6 @@ impl Editor {
             (r.top, s.kind != CellSelKind::Range)
         };
         let (rect, table_top) = self.cell_sel_rect()?;
-        // A Markdown file keeps only a column's alignment, no colours or
-        // vertical alignment, so those are left out (as on the text toolbar).
-        let md = self.markdown;
         let (at_x, w) = toolbar_layout(&table_toolbar_widths(md, whole));
         let viewport = self.page.viewport_bounds();
         let pane_left = viewport.left() + px(12.);
@@ -2973,12 +2974,15 @@ impl Editor {
                         .on_mouse_down(MouseButton::Left, toggle(Menu::CellBg)),
                 )
             })
-            .child(sep())
-            .child(
-                trigger("ttb-turn", kind_icon(&head_kind), Menu::TurnInto)
-                    .on_hover(hover(Menu::TurnInto))
-                    .on_mouse_down(MouseButton::Left, open(Menu::TurnInto)),
-            )
+            .when(!md, |d| {
+                // a Markdown table cell keeps only inline text: no heading, list, quote or code
+                // block is written to the file, so offering Turn into would lose it on restart
+                d.child(sep()).child(
+                    trigger("ttb-turn", kind_icon(&head_kind), Menu::TurnInto)
+                        .on_hover(hover(Menu::TurnInto))
+                        .on_mouse_down(MouseButton::Left, open(Menu::TurnInto)),
+                )
+            })
             .child(sep())
             .child(
                 trigger("ttb-align", align_icon, Menu::Align)
@@ -3073,9 +3077,9 @@ impl Editor {
         }
 
         // merge, |, (palette, |,) T▾, |, ≡▾, |, five marks, (A▾)
-        let x_bg = at_x[2];
-        let x_turn = if md { at_x[2] } else { at_x[4] };
-        let x_align = if md { at_x[4] } else { at_x[6] };
+        let x_bg = if md { 0. } else { at_x[2] };
+        let x_turn = if md { 0. } else { at_x[4] };
+        let x_align = if md { at_x[2] } else { at_x[6] };
         let x_color = if md {
             0.
         } else {

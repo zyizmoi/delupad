@@ -199,3 +199,55 @@ fn return_opens_a_sidebar_row_menu_submenu(cx: &mut TestAppContext) {
         "↩ opens it as → does"
     );
 }
+
+/// A Markdown table cell keeps only inline text: the toolbar offers no Turn into (the file would
+/// not keep a heading, list, quote or code block), while a native note's table keeps it.
+#[gpui::test]
+fn a_markdown_table_toolbar_offers_no_turn_into(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# N\n\n| a | b |\n| - | - |\n| cell one | two |\n\nafter\n",
+    );
+    draw(cx, &ws, (1200., 800.));
+    let table = ws.read_with(cx, |w, cx| {
+        let e = w.editor.as_ref().expect("the note").read(cx);
+        let mut id = None;
+        e.core.doc.for_each_block(|b| {
+            if id.is_none() && matches!(b.kind, delu_doc::model::BlockKind::Table(_)) {
+                id = Some(b.id);
+            }
+        });
+        id.expect("a table")
+    });
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.core.select_cells(CellSel {
+                table,
+                anchor: (1, 0),
+                head: (1, 0),
+                kind: CellSelKind::Range,
+            });
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert!(cx.debug_bounds("ttb-align").is_some(), "the toolbar is up");
+    assert!(
+        cx.debug_bounds("ttb-turn").is_none(),
+        "a Markdown cell cannot hold a heading, list, quote or code block"
+    );
+    // the same table drawn as a native note keeps the list
+    ws.update(cx, |w, cx| {
+        let ed = w.editor.clone().expect("the note");
+        ed.update(cx, |e, cx| {
+            e.markdown = false;
+            cx.notify();
+        });
+    });
+    draw(cx, &ws, (1200., 800.));
+    assert!(
+        cx.debug_bounds("ttb-turn").is_some(),
+        "a native note's table keeps Turn into"
+    );
+}
