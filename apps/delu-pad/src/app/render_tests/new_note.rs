@@ -31,8 +31,7 @@ fn open_empty_folder(
     (ws, cx)
 }
 
-/// The top bar from 600 to 1600 wide with the longest status the bar can carry
-/// ("idle · paused until an AI is connected"): with the sidebar closed the search
+/// The top bar from 600 to 1600 wide with no AI: with the sidebar closed the search
 /// trigger (field or its icon), the New note pen and Check me are always there
 /// (owner, 2026-12-15 -- they never disappear); with the sidebar beside the
 /// page its search field and New note row are. No two right-hand controls

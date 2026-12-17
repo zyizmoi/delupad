@@ -295,14 +295,13 @@ impl Hold {
 
 /// Why automatic reads are paused, in the words the bar and the Connections
 /// panel share ("paused on battery"). `None` for holds with their own line
-/// (consent, a lost window) and for no hold.
+/// (consent, a lost window), with no AI and for no hold.
 pub(crate) fn held_phrase(held: Hold) -> Option<&'static str> {
     match held {
         Hold::Battery => Some("paused on battery"),
         Hold::LowPower => Some("paused in low-power mode"),
         Hold::DailyLimit => Some("paused at today's limit"),
         Hold::HourlyLimit => Some("paused at this hour's limit"),
-        Hold::NoProvider => Some("paused until an AI is connected"),
         _ => None,
     }
 }
@@ -1937,10 +1936,8 @@ mod tests {
             held_phrase(Hold::HourlyLimit),
             Some("paused at this hour's limit")
         );
-        assert_eq!(
-            held_phrase(Hold::NoProvider),
-            Some("paused until an AI is connected")
-        );
+        // With no AI nothing is paused: the bar shows the face alone.
+        assert_eq!(held_phrase(Hold::NoProvider), None);
         assert_eq!(held_phrase(Hold::Stopped), None);
     }
 

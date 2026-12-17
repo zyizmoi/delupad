@@ -1121,9 +1121,7 @@ impl Workspace {
                     (a, b)
                 };
                 let source = match v.origin {
-                    delu_graph::Origin::Authored if v.key.is_some() => "your key",
                     delu_graph::Origin::Authored => "you",
-                    delu_graph::Origin::Computed => "Delu",
                     _ => "Delu",
                 };
                 rows.push(lists::TableRow {

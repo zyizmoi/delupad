@@ -179,7 +179,11 @@ pub(crate) fn say_questions_off(cx: &mut Context<Workspace>) {
 impl Workspace {
     /// The row's facts, read now.
     pub(crate) fn similar_facts(&self) -> Similar {
-        let p = crate::settings::prefs();
+        self.similar_facts_in(&crate::settings::prefs())
+    }
+
+    /// [`Self::similar_facts`] for a caller that holds the preferences already.
+    pub(crate) fn similar_facts_in(&self, p: &Preferences) -> Similar {
         let sync = crate::delu_sync::prefs::get();
         Similar {
             wanted: sync.meaning_search && (p.graph.similar || p.graph.same_question),
