@@ -3706,6 +3706,10 @@ impl Workspace {
         {
             self.reader.replying = None;
         }
+        // the other windows on the note take it in as they do an Undo offer
+        if matches!(action, Action::Accept | Action::Pin | Action::KeepHere) {
+            cx.default_global::<UndoList>();
+        }
         // Fair point closes the card to its kind row and tick (DESIGN.md, "Accepted")
         if action == Action::Accept && self.reader.selected.as_deref() == Some(id) {
             self.reader.selected = None;
@@ -4362,69 +4366,31 @@ impl Workspace {
         self.reader_hover_span(ann, cx);
     }
 
-    /// Whether the margin draws cards that could take the keys: not in focus mode, and not
-    /// while a narrow window has the margin put away.
-    fn reader_cards_drawn(&self) -> bool {
-        use super::state::{MarginMode, margin_mode};
-        use crate::delu_mobile::metrics::{MarginShape, current_shape};
-        let shape = current_shape();
-        !self.reader.calm
-            && (shape == MarginShape::Gutter
-                || margin_mode(shape, self.reader.margin_open) != MarginMode::Hidden)
+    // Who has the keys (DESIGN.md, "Card keys"). The reader has three places for them: the card
+    // keys, the comment field and the reply field. Each is tracked only on what is drawn with its
+    // chips or its field, so the screen decides and nothing here guesses from state. A press on a
+    // card or ⌥] / ⌥[ asks for the keys; anything that shows no chips cannot keep them.
+
+    /// Whether the keys are on a card, in a comment field or in a reply field.
+    fn reader_holds_keys(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.reader.focus.is_focused(window)
+            || self.reader.note_field.focus_handle(cx).is_focused(window)
+            || self.reader.reply_field.focus_handle(cx).is_focused(window)
     }
 
-    /// Whether `id` is a comment on screen that can hold the keys: a card that is more than its
-    /// Undo line, or a Detached entry.
-    fn reader_keyed(&self, id: Option<&str>) -> bool {
-        id.is_some_and(|id| {
-            self.reader
-                .cards
-                .iter()
-                .any(|c| c.id == id && c.state != State::Dismissed)
-                || self.reader.detached.iter().any(|d| d.id == id)
-        })
-    }
-
-    // Who has the keys (DESIGN.md, "Card keys"). A card takes them from a press on it or ⌥] / ⌥[
-    // and from nothing else: `reader_press_card`, `reader_press_sheet`, `reader_step`. Opened any
-    // other way (`reader_show`) they stay in the text, and `reader_settle_keys` gives them back
-    // when what had them has gone.
-
-    /// Gives the keys back to the text, the caret where it was, when what had them has gone
-    /// (deleted, dismissed, fair point, another window, the end of the offer, a reload) or is
-    /// not drawn. Runs after every change of the workspace, before the next key.
-    pub(crate) fn reader_settle_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.view != crate::app::View::Doc {
-            return;
+    /// Gives the keys back to the text when the card or field that has them was not drawn. Called
+    /// by the window's focus-lost listener, inside the draw that left it out and so before the next
+    /// key. False when the keys were not the reader's to give back.
+    pub(crate) fn reader_settle_keys(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.view != crate::app::View::Doc || !self.reader_holds_keys(window, cx) {
+            return false;
         }
-        let r = &self.reader;
-        let gone = if r.focus.is_focused(window) {
-            // the phone's Detached-only sheet holds them for its Esc, with no card in it
-            let sheet = r.sheet_alone && self.layout_seen == crate::delu_mobile::Layout::Compact;
-            !self.reader_cards_drawn() || !(sheet || self.reader_keyed(r.selected.as_deref()))
-        } else if r.note_field.focus_handle(cx).is_focused(window) {
-            !self.reader_keyed(r.editing.as_deref())
-        } else if r.reply_field.focus_handle(cx).is_focused(window) {
-            !self.reader_keyed(r.replying.as_deref())
-        } else {
-            false
-        };
-        if gone {
-            self.reader_focus_editor(window, cx);
-        }
-    }
-
-    /// A press on the phone's sheet or a tablet's card in the flow gives the card the keys,
-    /// unless a field in it took the press.
-    pub(crate) fn reader_press_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !window.default_prevented()
-            && self.reader_keyed(self.reader.selected.as_deref())
-            && !self.reader.focus.contains_focused(window, cx)
-        {
-            window.focus(&self.reader.focus, cx);
-            self.reader_notify_margin(cx);
-            cx.notify();
-        }
+        self.reader_focus_editor(window, cx);
+        true
     }
 
     /// A press on a card or a Detached entry picks it. On the one already open it gives the
@@ -4437,7 +4403,10 @@ impl Workspace {
     ) {
         let shut = self.reader.selected.as_deref() == Some(id)
             && self.reader.focus.contains_focused(window, cx);
+        let sheet = self.reader.sheet_alone;
         self.reader_select((!shut).then(|| id.to_owned()), window, cx);
+        // unpicking an entry leaves the sheet it is listed in up
+        self.reader.sheet_alone |= shut && sheet;
     }
 
     /// Picks a note: opens it in the margin, highlights its span and gives its card the keys.
@@ -4464,11 +4433,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // leaving a note you are writing keeps what is written (an empty new note is dropped)
-        if self.reader.editing.is_some() && self.reader.editing != id {
-            self.reader_note_submit(cx);
+        // leaving a note you are writing keeps what is written (an empty new note is dropped);
+        // the caret stays where it is, which after a press in the text is where it was pressed
+        if self.reader.editing.is_some()
+            && self.reader.editing != id
+            && !self.reader_switched(cx)
+            && self.reader_submit_editing(cx)
+        {
+            self.reader_refresh(cx);
         }
-        self.reader.sheet_alone = false;
+        // A Detached entry picked in the phone's sheet shows its chips there: the sheet stays.
+        self.reader.sheet_alone = keys
+            && self.layout_seen == crate::delu_mobile::Layout::Compact
+            && (self.reader.sheet_alone || self.reader.selected.is_some())
+            && id
+                .as_deref()
+                .is_some_and(|id| self.reader.detached.iter().any(|d| d.id == id));
         let opened = id.is_some() && self.reader.selected != id;
         self.reader.selected = id;
         // a card or the phone sheet arriving is a playful moment: Delu perks up (its limiter decides)
@@ -4487,7 +4467,7 @@ impl Workspace {
                 self.reader.editing.is_some() && self.reader.editing == self.reader.selected;
             if !writing && !keys {
                 self.reader_focus_editor(window, cx);
-            } else if !writing && self.reader_cards_drawn() {
+            } else if !writing {
                 window.focus(&self.reader.focus, cx);
             }
         } else {
@@ -4611,24 +4591,21 @@ impl Workspace {
             crate::delu_consent::review(cx);
         } else {
             self.reader.sheet_alone = true;
-            // The keys go where Esc and the margin keys are heard, as a
-            // card opened by selecting it puts them there.
-            window.focus(&self.reader.focus, cx);
+            // The sheet shows no chips: the text has the keys (Esc and Back close it from there).
+            self.reader_focus_editor(window, cx);
             self.reader_notify_margin(cx);
             cx.notify();
         }
     }
 
-    /// Shuts the phone's Detached-only comments sheet: the keys return to
-    /// the pill that opened it.
-    pub(crate) fn reader_close_detached_sheet(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Shuts the phone's Detached-only comments sheet. An entry in it that had the keys is no
+    /// longer drawn, so the text has them.
+    pub(crate) fn reader_close_detached_sheet(&mut self, cx: &mut Context<Self>) {
         self.reader.sheet_alone = false;
+        if self.reader.selected.take().is_some() {
+            self.reader_sync_marks(cx);
+        }
         self.reader_notify_margin(cx);
-        window.focus(&self.reader.notes_pill_focus, cx);
         cx.notify();
     }
 
@@ -4924,17 +4901,21 @@ impl Workspace {
                 uncertain: a.state == State::Uncertain,
             })
             .collect();
+        // the comment whose field is open is drawn whatever became of its words
+        let editing = self.reader.editing.as_deref();
         let shown = |a: &delu_annot::Annotation| {
             if a.kind.is_user() {
                 a.kind == Kind::Comment
-                    && (matches!(
-                        a.state,
-                        State::Open
-                            | State::Stale
-                            | State::Uncertain
-                            | State::Accepted
-                            | State::Pinned
-                    ) || pending(a))
+                    && (editing == Some(a.id.as_str())
+                        || matches!(
+                            a.state,
+                            State::Open
+                                | State::Stale
+                                | State::Uncertain
+                                | State::Accepted
+                                | State::Pinned
+                        )
+                        || pending(a))
             } else {
                 // Stale stays visible (grey, "text changed"): BRIEF §4.3 and
                 // design-notes Anchoring. Hiding it made a typed edit inside
@@ -4962,9 +4943,13 @@ impl Workspace {
                 })
             })
             .collect();
-        // focus mode keeps pinned notes only
+        // focus mode keeps pinned notes only, and the one being written
         if self.reader.calm {
-            cards.retain(|c| c.state == State::Pinned);
+            cards.retain(|c| {
+                c.state == State::Pinned
+                    || self.reader.editing.as_ref() == Some(&c.id)
+                    || self.reader.replying.as_ref() == Some(&c.id)
+            });
         }
         for c in &mut cards {
             c.block = anchors
@@ -4990,6 +4975,17 @@ impl Workspace {
                 })
         };
         cards.sort_by_key(order);
+        // Fair point given in another window closes the open card here too, as it did there.
+        let accepted_elsewhere = self.reader.selected.as_ref().is_some_and(|s| {
+            let was = self.reader.cards.iter().find(|c| &c.id == s);
+            was.is_some_and(|c| c.state != State::Accepted)
+                && cards
+                    .iter()
+                    .any(|c| &c.id == s && c.state == State::Accepted)
+        });
+        if accepted_elsewhere {
+            self.reader.selected = None;
+        }
         self.reader.cards = cards;
         // "read to ¶N" from the session frontier (a text position, mapped
         // into the editor's blocks now); the furthest card is only a
@@ -5040,7 +5036,12 @@ impl Workspace {
                 .any(|c| c.id == id && c.state == State::Dismissed)
         };
         let replying_gone = self.reader.replying.as_deref().is_some_and(&gone);
+        let editing_gone = self.reader.editing.as_deref().is_some_and(&gone);
         let selected_gone = self.reader.selected.clone().filter(|s| gone(s));
+        // the words in its field are saved into the comment, so Undo brings them back with it
+        if editing_gone {
+            self.reader_submit_editing(cx);
+        }
         if replying_gone {
             self.reader_keep_replies(cx);
             self.reader.replying = None;
@@ -5214,11 +5215,26 @@ impl Workspace {
         });
     }
 
+    /// The keys go back to the text. Coming from a card or a field, a selection becomes a caret
+    /// at its end: a letter must never replace words the person is not just then replacing. A press
+    /// or a selection in the text has moved the keys there already, so it is left as it is.
     fn reader_focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(ed) = &self.editor {
-            let f = ed.read(cx).focus.clone();
-            window.focus(&f, cx);
+        let back = self.reader_holds_keys(window, cx);
+        let Some(ed) = &self.editor else {
+            return;
+        };
+        if back {
+            ed.update(cx, |e, cx| {
+                let end = e.core.ordered().1;
+                e.core.block_sel = None;
+                e.core.cell_sel = None;
+                e.core.clear_extras();
+                e.core.sel = crate::editor::core::Selection::caret(end);
+                cx.notify();
+            });
         }
+        let f = ed.read(cx).focus.clone();
+        window.focus(&f, cx);
     }
 
     /// Makes the mirror hold what is on screen now.
@@ -5357,13 +5373,13 @@ impl Workspace {
         let Some(path) = self.reader.path.clone() else {
             return Some("Open a note first".into());
         };
+        let spans = self.reader_selection(cx);
         if kind == Kind::Comment
-            && let Some((id, ..)) = self.reader_mark_at_caret(Kind::Comment, cx)
+            && let Some(id) = self.reader_own_comment_on(&spans, cx)
         {
             self.reader_edit_note(&id, window, cx);
             return None;
         }
-        let spans = self.reader_selection(cx);
         let mut targets = spans.clone();
         if kind == Kind::Comment && targets.iter().all(|(_, r, _)| r.is_empty()) {
             targets = self
@@ -5463,6 +5479,39 @@ impl Workspace {
         out
     }
 
+    /// Your comment on the words at the caret, or on exactly the selected words, whether or not
+    /// its card or underline is drawn (focus mode draws neither).
+    fn reader_own_comment_on(
+        &self,
+        spans: &[(u64, Range<usize>, String)],
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let [(block, sel, _)] = spans else {
+            return None;
+        };
+        let texts = self.reader_block_texts(cx);
+        let plain: Vec<&str> = texts.iter().map(|(_, t)| t.as_str()).collect();
+        let (path, b) = (self.reader.path.as_deref()?, self.reader.bridge.as_ref()?);
+        let on = |r: &Range<usize>| {
+            if sel.is_empty() {
+                r.start <= sel.start && sel.start <= r.end
+            } else {
+                r == sel
+            }
+        };
+        b.annotations(path)
+            .iter()
+            .filter(|a| a.kind == Kind::Comment && a.state != State::Dismissed)
+            .find(|a| {
+                anchor::locate_multi(&plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
+                    .is_some_and(|(_, segs)| {
+                        segs.iter()
+                            .any(|(i, r)| texts.get(*i).is_some_and(|(id, _)| id == block) && on(r))
+                    })
+            })
+            .map(|a| a.id.to_string())
+    }
+
     /// Opens a note of your own for rewriting.
     pub(crate) fn reader_edit_note(
         &mut self,
@@ -5470,12 +5519,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(body) = self
-            .reader
-            .cards
+        // from the stored comments: focus mode keeps no card for it until its field opens
+        let (Some(path), Some(b)) = (self.reader.path.as_deref(), self.reader.bridge.as_ref())
+        else {
+            return;
+        };
+        let Some(body) = b
+            .annotations(path)
             .iter()
-            .find(|c| c.id == id && c.is_own())
-            .map(|c| c.body.clone())
+            .find(|a| a.id.as_str() == id && a.kind == Kind::Comment && a.state != State::Dismissed)
+            .map(|a| a.body.clone())
         else {
             return;
         };
@@ -5917,6 +5970,16 @@ impl Workspace {
     /// Opens or closes the Detached list.
     pub(crate) fn reader_toggle_detached(&mut self, cx: &mut Context<Self>) {
         self.reader.detached_open = !self.reader.detached_open;
+        if !self.reader.detached_open
+            && self
+                .reader
+                .selected
+                .as_ref()
+                .is_some_and(|s| self.reader.detached.iter().any(|d| &d.id == s))
+        {
+            self.reader.selected = None;
+            self.reader_sync_marks(cx);
+        }
         self.reader_notify_margin(cx);
     }
 

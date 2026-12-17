@@ -1692,11 +1692,9 @@ impl Workspace {
             this.reader_undos_changed(cx)
         })
         .detach();
-        // Whatever changed: another page ends the note's Undo offers, and keys left on a card
-        // that has gone go back to the text.
-        cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
-            this.reader_end_undos_if_left(cx);
-            this.reader_settle_keys(window, cx)
+        // Whatever changed: another page ends the note's Undo offers.
+        cx.observe(&cx.entity(), |this, _, cx| {
+            this.reader_end_undos_if_left(cx)
         })
         .detach();
         cx.observe_global::<crate::font_downloads::Changed>(|_, cx| cx.notify())
@@ -1768,6 +1766,10 @@ impl Workspace {
             // What had the keys is gone (a menu closed under them): back to whoever had them before it,
             // else the nearest thing around it, else the window's own keys (`sidebar_keys`).
             cx.on_focus_lost(window, |this, window, cx| {
+                // a card or a comment field was not drawn: the text has the keys
+                if this.reader_settle_keys(window, cx) {
+                    return;
+                }
                 // the "…" menu shut (Esc, a click outside, an item run): the caret is the note's again
                 let to_note = (std::mem::take(&mut this.doc_menu_refocus)
                     || std::mem::take(&mut this.outline_refocus))
@@ -6649,7 +6651,7 @@ impl Workspace {
                         && w.reader.sheet_alone
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
-                        w.reader_close_detached_sheet(window, cx);
+                        w.reader_close_detached_sheet(cx);
                         w.esc_spend();
                         cx.stop_propagation();
                         return;
@@ -6849,7 +6851,7 @@ impl Workspace {
                         && w.reader.sheet_alone
                         && w.layout_seen == crate::delu_mobile::Layout::Compact
                     {
-                        w.reader_close_detached_sheet(window, cx);
+                        w.reader_close_detached_sheet(cx);
                         w.esc_spend();
                         cx.stop_propagation();
                         return;

@@ -984,7 +984,7 @@ impl MarginView {
                 cx.stop_propagation();
                 let _ = this.ws.update(cx, |w, cx| {
                     if alone {
-                        w.reader_close_detached_sheet(window, cx)
+                        w.reader_close_detached_sheet(cx)
                     } else {
                         w.reader_select(None, window, cx)
                     }
@@ -1016,6 +1016,11 @@ impl MarginView {
             .ws
             .upgrade()
             .is_some_and(|ws| super::margin::card_keys(&ws.read(cx).reader, window, cx));
+        // without a workspace nothing is drawn that could take the keys
+        let focus = self
+            .ws
+            .upgrade()
+            .map_or_else(|| cx.focus_handle(), |ws| ws.read(cx).reader.focus.clone());
         let (comments_trouble, card_failed_id) = self
             .ws
             .upgrade()
@@ -1119,6 +1124,7 @@ impl MarginView {
                             items,
                             open,
                             selected,
+                            &focus,
                             keys,
                             true,
                             false,
@@ -1141,7 +1147,6 @@ impl MarginView {
                             .id("touch-sheet")
                             .debug_selector(|| "touch-sheet".into())
                             .occlude()
-                            .on_mouse_down(MouseButton::Left, cx.listener(Self::press_sheet))
                             .child(inner),
                     )
                     .travel(crate::design::motion::Travel::OwnHeight)
@@ -1153,11 +1158,6 @@ impl MarginView {
         .with_priority(5)
         .into_any_element();
         Open { el, inflow: None }
-    }
-
-    /// A press on the sheet or the card in the flow is a press on the card.
-    fn press_sheet(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.ws.update(cx, |w, cx| w.reader_press_sheet(window, cx));
     }
 
     /// The open note on this layout: the sheet over the window (Compact) or the card in the flow.
@@ -1193,6 +1193,11 @@ impl MarginView {
             .ws
             .upgrade()
             .is_some_and(|ws| super::margin::card_keys(&ws.read(cx).reader, window, cx));
+        // without a workspace nothing is drawn that could take the keys
+        let focus = self
+            .ws
+            .upgrade()
+            .map_or_else(|| cx.focus_handle(), |ws| ws.read(cx).reader.focus.clone());
         // The detached entry hint flashes here too on touch widths where
         // R is a button press, not the phone sheet's arm-and-attach flow.
         let (hint_id, hint_flashing) = self.ws.upgrade().map_or((None, false), |ws| {
@@ -1295,9 +1300,8 @@ impl MarginView {
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     cx.stop_propagation();
                                     let id = id.clone();
-                                    let _ = this
-                                        .ws
-                                        .update(cx, |w, cx| w.reader_select(Some(id), window, cx));
+                                    let _ =
+                                        this.ws.update(cx, |w, cx| w.reader_show(id, window, cx));
                                 }))
                         })),
                 )
@@ -1415,6 +1419,7 @@ impl MarginView {
                                 detached_items,
                                 detached_open,
                                 selected,
+                                &focus,
                                 keys,
                                 true,
                                 hint_flashing,
@@ -1468,7 +1473,6 @@ impl MarginView {
                                 .id("touch-sheet")
                                 .debug_selector(|| "touch-sheet".into())
                                 .occlude()
-                                .on_mouse_down(MouseButton::Left, cx.listener(Self::press_sheet))
                                 .child(inner),
                         )
                         .travel(crate::design::motion::Travel::OwnHeight)
@@ -1482,20 +1486,28 @@ impl MarginView {
             return Open { el, inflow: None };
         }
         // in the flow: under the block that holds the anchor, across the text column and the gutter
-        let Some(block) = c.block else {
-            return Open {
-                el: div().into_any_element(),
-                inflow: None,
-            };
-        };
-        let Some(b) = bounds.get(&crate::model::BlockId(block)) else {
-            return Open {
-                el: div().into_any_element(),
-                inflow: None,
-            };
-        };
-        let (top, bottom) = (f32::from(b.top()) - oy, f32::from(b.bottom()) - oy);
         let h = heights.borrow().get(&c.id).copied().unwrap_or(260.);
+        let placed = c.block.and_then(|block| {
+            let b = bounds.get(&crate::model::BlockId(block))?;
+            Some((f32::from(b.top()) - oy, f32::from(b.bottom()) - oy))
+        });
+        // A card being written stays on screen when its words scroll away or are gone.
+        let pane_h = (f32::from(window.bounds().size.height) - 84.).max(120.);
+        let writing = replying || (editing && c.is_own());
+        let away =
+            writing && placed.is_none_or(|(_, bottom)| bottom < 0. || bottom + 12. > pane_h - 40.);
+        if placed.is_none() && !away {
+            return Open {
+                el: div().into_any_element(),
+                inflow: None,
+            };
+        }
+        let (top, bottom) = placed.unwrap_or_default();
+        let card_top = if away {
+            (pane_h - h - 8.).max(0.)
+        } else {
+            bottom + 12.
+        };
         let hue = kinds::style(c.kind).hue();
         let width = content + side;
         let card = self.touch_card(
@@ -1531,20 +1543,23 @@ impl MarginView {
         let el = div()
             .absolute()
             .inset_0()
-            .child(leader)
+            .children((!away).then_some(leader))
             .child(
                 div()
                     .id("inflow-card")
-                    .on_mouse_down(MouseButton::Left, cx.listener(Self::press_sheet))
+                    .debug_selector(|| "inflow-card".into())
+                    // a press on the card is not a press in the text under it
+                    .block_mouse_except_scroll()
                     .absolute()
                     .left(px(ml))
-                    .top(px(bottom + 12.))
+                    .top(px(card_top))
                     .child(body),
             )
             .into_any_element();
         Open {
             el,
-            inflow: Some((block, h + 12.)),
+            // the text keeps the card's room under its words, wherever the card is drawn
+            inflow: c.block.map(|block| (block, h + 12.)),
         }
     }
 }

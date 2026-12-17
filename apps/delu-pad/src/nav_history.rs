@@ -1401,7 +1401,7 @@ impl Workspace {
             // the Connections sheet is the top layer over a phone note; Esc closes it first too
             // (QA 52 F4)
         } else if self.view == crate::app::View::Doc && self.reader.sheet_alone {
-            self.reader_close_detached_sheet(window, cx);
+            self.reader_close_detached_sheet(cx);
         } else if self.view == crate::app::View::Doc && self.reader.selected.is_some() {
             self.reader_select(None, window, cx);
         } else if self.focus_mode.on() {

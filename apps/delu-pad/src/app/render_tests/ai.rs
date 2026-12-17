@@ -8192,9 +8192,7 @@ fn the_notes_pill_opens_the_detached_sheet_alone_on_a_phone(cx: &mut TestAppCont
         group.top() >= sheet.top() && group.bottom() <= sheet.bottom() + px(0.5),
         "the list sits inside the sheet: {group:?} in {sheet:?}"
     );
-    cx.update(|window, cx| {
-        ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
-    });
+    ws.update(cx, |w, cx| w.reader_close_detached_sheet(cx));
     assert!(
         ws.read_with(cx, |w, _| !w.reader.sheet_alone),
         "and its × shuts it"
@@ -8225,20 +8223,18 @@ fn phone_detached_sheet_open(ws: &Entity<Workspace>, cx: &mut VisualTestContext)
     lost
 }
 
-fn pill_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| ws.read(cx).reader.notes_pill_focus.is_focused(window))
-}
-
-fn margin_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
-    cx.update(|window, cx| ws.read(cx).reader.focus.is_focused(window))
+fn text_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
+    cx.update(|window, cx| {
+        let ed = ws.read(cx).editor.clone().expect("editor");
+        ed.read(cx).focus.is_focused(window)
+    })
 }
 
 /// Round 2: the Detached-only phone sheet is a layer like the card sheet:
 /// Android Back, Esc and its own × all close it (Back must not leave the
-/// note), opening puts the keys in the margin, and closing returns them
-/// to the pill that opened it.
+/// note). It shows no chips, so the text has the keys while it is up and after.
 #[gpui::test]
-fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestAppContext) {
+fn back_esc_and_close_close_the_detached_sheet_with_the_keys_in_the_text(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
@@ -8248,10 +8244,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
         ws.read_with(cx, |w, _| w.nav_layer_open()),
         "the detached sheet is a Back layer"
     );
-    assert!(
-        margin_focused(&ws, cx),
-        "opening puts the keys in the margin"
-    );
+    assert!(text_focused(&ws, cx), "opening leaves the keys in the text");
     // Android system Back closes it in place.
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.android_back(window, cx));
@@ -8262,7 +8255,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
         ws.read_with(cx, |w, _| !w.reader.sheet_alone && w.view == View::Doc),
         "Back closed the sheet and stayed on the note"
     );
-    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+    assert!(text_focused(&ws, cx), "and the text still has the keys");
     // Esc closes it too (reopen first).
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
@@ -8281,7 +8274,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
         ws.read_with(cx, |w, _| !w.reader.sheet_alone),
         "Esc closed the sheet"
     );
-    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+    assert!(text_focused(&ws, cx), "and the text still has the keys");
     // The × button closes it (reopen first).
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| w.reader_toggle_notes(window, cx));
@@ -8301,7 +8294,7 @@ fn back_esc_and_close_close_the_detached_sheet_and_focus_the_pill(cx: &mut TestA
         ws.read_with(cx, |w, _| !w.reader.sheet_alone),
         "the × closed the sheet"
     );
-    assert!(pill_focused(&ws, cx), "and the keys returned to the pill");
+    assert!(text_focused(&ws, cx), "and the text still has the keys");
 }
 
 /// PO-FINDINGS 80: R on a detached comment with nothing selected says

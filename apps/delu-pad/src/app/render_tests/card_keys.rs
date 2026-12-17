@@ -1,6 +1,6 @@
-//! A card that shows key chips has the keys, and only a press on it or ⌥] / ⌥[ gives it them.
-//! Opened any other way, and once it has gone, the text has them with the caret where it was, so
-//! typing is never swallowed and no card key ever writes into the note.
+//! Only what is drawn with its chips or its field has the keys, and only a press on it or ⌥] / ⌥[
+//! asks for them. Opened any other way, and once it is not drawn, the text has them, so typing is
+//! never swallowed and no card key ever writes into the note.
 
 use std::path::PathBuf;
 
@@ -15,6 +15,9 @@ use super::{a_card, draw, mock_bridge, open_files, select_words};
 use crate::app::Workspace;
 use crate::delu_reader::bridge::Action;
 use crate::shared_store::SharedStore;
+
+#[path = "keys_table.rs"]
+mod table;
 
 const DESKTOP: (f32, f32) = (1440., 900.);
 const NOTE: &str = "# Parking\n\nEveryone always loves this parking quota and nobody disagrees with it at all.\n\nA second paragraph to type in.\n";
@@ -957,24 +960,20 @@ fn the_phones_words_and_pill_leave_the_keys_in_the_text(cx: &mut TestAppContext)
     }
 }
 
+/// The sheet shows no chips, so neither the glyph nor a press on it takes the keys.
 #[gpui::test]
-fn the_phones_glyph_and_sheet_give_the_card_the_keys(cx: &mut TestAppContext) {
+fn the_phones_glyph_and_sheet_leave_the_keys_in_the_text(cx: &mut TestAppContext) {
     for kind in [Kind::Yours, Kind::Delus] {
         let mut w = phone(cx, kind);
+        let stored = comment(&mut w);
         phone_click(&mut w, "glyph-hit");
-        assert!(
-            margin_has_keys(&mut w),
-            "the glyph picks the card ({kind:?})"
-        );
-        phone_click(&mut w, "sheet-close");
-        assert!(text_has_keys(&mut w), "shut ({kind:?})");
-        let at = words(&mut w);
-        phone_click_at(&mut w, at);
-        assert!(text_has_keys(&mut w), "opened from the words ({kind:?})");
+        assert!(drawn(&mut w, "touch-sheet"), "the glyph opens the card");
+        phone_types(&mut w, "z", "after the glyph");
         // a press on the card itself, away from its buttons
         let sheet = w.cx.debug_bounds("touch-sheet").expect("the sheet");
         phone_click_at(&mut w, point(sheet.left() + px(8.), sheet.center().y));
-        assert!(margin_has_keys(&mut w), "a press on the sheet ({kind:?})");
+        phone_types(&mut w, "x", "after a press on the sheet");
+        kept(&mut w, stored, Keys::Text, "(phone)");
         phone_done(&mut w);
         w.cx.update(|window, _| window.remove_window());
     }
@@ -987,7 +986,6 @@ fn the_phones_gone_card_gives_the_keys_back(cx: &mut TestAppContext) {
     for (kind, button) in [(Kind::Yours, "own-delete"), (Kind::Delus, "act-dismiss")] {
         let mut w = phone(cx, kind);
         phone_click(&mut w, "glyph-hit");
-        assert!(margin_has_keys(&mut w), "setup: picked ({kind:?})");
         phone_click(&mut w, button);
         phone_types(&mut w, "zq", "(the line standing)");
         w.cx.executor()
