@@ -32,7 +32,7 @@ bundle=${1:-}
 if [ -z "$bundle" ]; then
   bundle=$(ls -t "$root"/target/dist/linux/*-personal-x86_64.flatpak 2>/dev/null | head -1 || true)
 fi
-[ -n "$bundle" ] && [ -f "$bundle" ] || die "no personal x86_64 bundle (build: scripts/linux-flatpak.sh)"
+[ -n "$bundle" ] && [ -f "$bundle" ] || die "no personal x86_64 bundle (build: scripts/linux-flatpak.sh --personal)"
 outdir="$root/target/flatpak-x86-proof"
 mkdir -p "$outdir"
 

@@ -5,6 +5,8 @@
 #
 #   scripts/linux-build.sh                     x86_64 tarball and AppImage (the release download)
 #   scripts/linux-build.sh --arch aarch64      the same for arm64 Linux (native on this Mac)
+# A numbered beta (X.Y.Z-beta.N) is built with the app's `beta` feature (sync greyed out) unless
+# DELU_APP_FEATURES says otherwise (scripts/lib/channel.sh).
 #   scripts/linux-build.sh --profile test      fast no-LTO build; artefacts carry -test, never release
 #   scripts/linux-build.sh --preflight         image, free space and a cargo check; no artefacts
 #   scripts/linux-build.sh --distro-matrix      after packaging, run the pinned cross-distro smoke matrix
@@ -38,6 +40,11 @@ fi
 export PATH="$HOME/.cargo/bin:$PATH"
 # shellcheck source=cargo-cache.sh
 . "$root/scripts/cargo-cache.sh"
+# shellcheck source=lib/channel.sh
+. "$root/scripts/lib/channel.sh"
+if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
+  export DELU_APP_FEATURES=beta
+fi
 
 arch=x86_64
 preflight=0
@@ -207,7 +214,10 @@ echo "linux-build: ${mode} $arch in the container"
 feature_args=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then
   feature_args=(-e "DELU_APP_FEATURES=$DELU_APP_FEATURES")
-  echo "linux-build: DELU_APP_FEATURES=$DELU_APP_FEATURES (a dev-feature variant, never a release artefact)"
+  case $DELU_APP_FEATURES in
+    beta) echo "linux-build: DELU_APP_FEATURES=beta (closed-beta package: sync greyed out)" ;;
+    *) echo "linux-build: DELU_APP_FEATURES=$DELU_APP_FEATURES (a dev-feature variant, never a release artefact)" ;;
+  esac
 fi
 set +e
 docker run --rm --platform "$platform" \
