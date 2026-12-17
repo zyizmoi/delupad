@@ -1108,7 +1108,8 @@ impl Workspace {
         let undo = t.pick.is_some();
         let failed = t.retry.clone();
         // The same bottom inset the strip takes: a phone's toast stays above the home indicator.
-        let safe_bottom = if crate::delu_mobile::touch_targets() {
+        let touch = crate::delu_mobile::touch_targets();
+        let safe_bottom = if touch {
             crate::delu_mobile::env(cx).safe.bottom
         } else {
             0.
@@ -1123,7 +1124,10 @@ impl Workspace {
                 .justify_center()
                 .child(
                     div()
-                        .h(px(44.))
+                        .debug_selector(|| "gx-toast".into())
+                        // A tap on the message never reaches what is under it.
+                        .occlude()
+                        .h(px(if touch { 56. } else { 44. }))
                         .min_w(px(356.))
                         .pl(px(14.))
                         .pr(px(8.))
@@ -1154,6 +1158,7 @@ impl Workspace {
                                 div().ml_auto().child(
                                     btn("gx-undo", "Undo")
                                         .debug_selector(|| "gx-undo".into())
+                                        .when(touch, |d| d.h(px(48.)))
                                         .on_click(
                                             cx.listener(|w, _, window, cx| w.gx_undo(window, cx)),
                                         ),

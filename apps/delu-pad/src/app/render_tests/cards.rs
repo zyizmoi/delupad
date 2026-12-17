@@ -176,6 +176,37 @@ fn picking_agrees_writes_one_line_and_undo_brings_everything_back(cx: &mut TestA
     assert_eq!(card(&ws, cx), Some((CardWord::Disagrees, true)));
 }
 
+/// On a phone the message's Undo is a touch target, and a tap on the message stays on it.
+#[gpui::test]
+fn the_phone_message_has_a_touch_sized_undo(cx: &mut TestAppContext) {
+    const PHONE: (f32, f32) = (390., 844.);
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = found(cx);
+    let before = ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        w.gx_card_with(&me, OTHER, cx).expect("the card")
+    });
+    ws.update_in(cx, |w, window, cx| {
+        w.gx_pick(&before, delu_graph::Pick::Agrees, window, cx);
+    });
+    draw(cx, &ws, PHONE);
+    draw(cx, &ws, PHONE);
+    let message = cx.debug_bounds("gx-toast").expect("the message");
+    let undo = cx.debug_bounds("gx-undo").expect("its Undo");
+    assert!(
+        f32::from(undo.size.height) >= 48.
+            && undo.top() >= message.top()
+            && undo.bottom() <= message.bottom()
+            && message.left() >= gpui::px(0.)
+            && message.right() <= gpui::px(PHONE.0),
+        "{message:?} {undo:?}"
+    );
+    cx.simulate_click(undo.center(), gpui::Modifiers::none());
+    draw(cx, &ws, PHONE);
+    assert_eq!(bytes(&ws, cx, "Dull tools"), HERE);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Not related writes nothing into either note; the card leaves and Undo brings it back.
 #[gpui::test]
 fn not_related_writes_no_note_and_undo_brings_the_card_back(cx: &mut TestAppContext) {
