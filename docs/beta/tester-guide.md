@@ -105,11 +105,9 @@ a folder that stays on the device, use **Add folder**.
 
 ## What this beta does not do yet
 
-- **No sync.** On Mac and Linux, **Settings → General → Sync** shows the sync
-  rows greyed out with a “Coming soon” tag, and this build cannot start a sync
-  round. The Android build does not lock these rows: sync is not part of this
-  test, so leave them off. There is no account, and your notes stay in the
-  folder on your device.
+- **No sync.** **Settings → General → Sync** shows the sync rows greyed out
+  with a “Coming soon” tag, and this build cannot start a sync round. There is
+  no account, and your notes stay in the folder on your device.
 - **No voice notes.** The voice buttons and the Voice settings page are gone for
   now. Your system's own dictation still types into a note.
 - **Delu does nothing until you connect an AI.** The beta ships with no AI
