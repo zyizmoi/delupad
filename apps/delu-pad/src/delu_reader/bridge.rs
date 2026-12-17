@@ -2507,12 +2507,31 @@ impl Bridge {
         Ok(())
     }
 
-    /// Takes a dismissal back (the 8 s undo).
-    pub(crate) fn reopen(&mut self, path: &str, id: &AnnotationId) -> Result<(), BridgeError> {
+    /// Takes in what another window wrote to this note's comments.
+    pub(crate) fn take_in_comments(&mut self, path: &str) {
+        if let Some(id) = self.note_id_at(path) {
+            self.vault.merge_disk_log(id.as_str());
+        }
+    }
+
+    /// Hides a deleted comment (`Dismissed`) while its Undo is on offer, and puts a taken-back
+    /// comment in the state it had. No `delu-id` line: neither is one of the owner's moments.
+    pub(crate) fn set_state(
+        &mut self,
+        path: &str,
+        id: &AnnotationId,
+        state: State,
+    ) -> Result<(), BridgeError> {
         let vp = Self::path(path)?;
-        drive(self.ws.set_state(&vp, id, State::Open)).ok_or(BridgeError::NotReady)??;
+        drive(self.ws.set_state(&vp, id, state)).ok_or(BridgeError::NotReady)??;
         self.ensure_home(path);
         Ok(())
+    }
+
+    /// Takes a dismissal back, as the tests of the bridge do it.
+    #[cfg(test)]
+    pub(crate) fn reopen(&mut self, path: &str, id: &AnnotationId) -> Result<(), BridgeError> {
+        self.set_state(path, id, State::Open)
     }
 
     /// Argue back, first half: stores the author's reply and builds the model request.

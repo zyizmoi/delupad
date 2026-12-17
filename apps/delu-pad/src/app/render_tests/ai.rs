@@ -7846,7 +7846,11 @@ fn the_bar_counts_your_own_comments_with_delus(cx: &mut TestAppContext) {
 /// BRIEF §4.3 for the author's own words: a comment whose quoted words are
 /// gone is never silently dropped. It leaves the margin cards and stands
 /// in the Detached list (with its words, for Re-attach or Delete).
-fn own_comment_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, quote: &str) -> String {
+pub(super) fn own_comment_on(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    quote: &str,
+) -> String {
     select_words(ws, cx, quote);
     cx.simulate_keystrokes("cmd-shift-k");
     cx.run_until_parked();
@@ -7868,7 +7872,7 @@ fn own_comment_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, quote: &st
     })
 }
 
-fn pump_sync(cx: &mut VisualTestContext) {
+pub(super) fn pump_sync(cx: &mut VisualTestContext) {
     for _ in 0..8 {
         cx.executor()
             .advance_clock(std::time::Duration::from_secs(2));

@@ -11,7 +11,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::layout::{Want, stack_around};
-use super::state::{COLUMN_GAP, Card, CommentsTrouble, ago};
+use super::state::{COLUMN_GAP, Card, CommentsTrouble, UndoList, ago, say};
 
 /// The margin column's width this frame (340 on the desktop, 280 to 340 when the window is narrower).
 fn margin_w() -> f32 {
@@ -126,7 +126,13 @@ impl Render for MarginView {
         let r = &ws.read(cx).reader;
         let (cards, selected, replying) = (r.cards.clone(), r.selected.clone(), r.replying.clone());
         let drafts = r.reply_drafts.clone();
-        let undo: Vec<(String, web_time::Instant)> = r.undo.clone();
+        // the comments hidden with their Undo on offer: when the offer ends, and if it was a deletion
+        let undo: Vec<(String, web_time::Instant, bool)> = cx
+            .try_global::<UndoList>()
+            .into_iter()
+            .flat_map(UndoList::running)
+            .map(|(id, _, g)| (id.to_owned(), g.until, g.deleted))
+            .collect();
         let (fewer, focus, field, heights) = (
             r.fewer,
             r.focus.clone(),
@@ -134,7 +140,7 @@ impl Render for MarginView {
             r.heights.clone(),
         );
         let (detached, detached_open, sheet_alone, editing, note_field) = (
-            r.detached.clone(),
+            r.detached_rows(),
             r.detached_open,
             r.sheet_alone,
             r.editing.clone(),
@@ -402,6 +408,20 @@ impl Render for MarginView {
                     cx.stop_propagation();
                     return;
                 }
+                // a card that is only its Undo line answers to Esc alone
+                if ws
+                    .read(cx)
+                    .reader
+                    .cards
+                    .iter()
+                    .any(|c| c.id == id && c.state == State::Dismissed)
+                {
+                    if key == "escape" {
+                        ws.update(cx, |w, cx| w.reader_select(None, window, cx));
+                        cx.stop_propagation();
+                    }
+                    return;
+                }
                 // a note of the author's: E rewrites it, D deletes it (A, P, R are for the reader's)
                 if ws
                     .read(cx)
@@ -436,9 +456,14 @@ impl Render for MarginView {
             .iter()
             .zip(tops)
             .map(|((c, _, open), top)| {
-                let open = *open;
-                let strip_end = undo.iter().find(|(i, _)| *i == c.id).map(|(_, end)| *end);
-                let dismissed = strip_end.is_some() && c.state == State::Dismissed;
+                let strip = undo.iter().find(|(i, ..)| *i == c.id);
+                let strip_end = strip.map(|(_, end, _)| *end);
+                let deleted = strip.is_some_and(|(.., d)| *d);
+                // a note field open on it (in another window) keeps its words on screen
+                let dismissed = strip.is_some()
+                    && c.state == State::Dismissed
+                    && editing.as_deref() != Some(c.id.as_str());
+                let open = *open && !dismissed;
                 if c.state != State::Dismissed {
                     seen_live += 1;
                 }
@@ -475,7 +500,24 @@ impl Render for MarginView {
                         .child(glyph(c))
                         .into_any_element();
                 }
-                let body = if c.is_own() {
+                let body = if dismissed {
+                    // the strip fades in as the card fades out (the ghost below), and fades out over
+                    // its last EXIT before the 8 s undo window ends (one timer, glue.rs)
+                    let exit = crate::design::motion::EXIT;
+                    let tail = strip_end.map(|end| {
+                        let left = end.saturating_duration_since(web_time::Instant::now());
+                        1. - (left.as_secs_f32() / exit.as_secs_f32()).min(1.)
+                    });
+                    crate::design::motion::arrive(
+                        format!("mn-dismissed-{}", c.id),
+                        gone_strip(&c.id, deleted, cx)
+                            .ml(px(INSET))
+                            .w(px(margin_w() - 2. * INSET)),
+                    )
+                    .over(exit)
+                    .leave_if(tail.filter(|p| *p > 0.))
+                    .into_any_element()
+                } else if c.is_own() {
                     own_card(
                         c,
                         open,
@@ -487,21 +529,6 @@ impl Render for MarginView {
                         now,
                         cx,
                     )
-                    .into_any_element()
-                } else if dismissed {
-                    // the strip fades in as the card fades out (the ghost below), and fades out over
-                    // its last EXIT before the 8 s undo window ends (one timer, glue.rs)
-                    let exit = crate::design::motion::EXIT;
-                    let tail = strip_end.map(|end| {
-                        let left = end.saturating_duration_since(web_time::Instant::now());
-                        1. - (left.as_secs_f32() / exit.as_secs_f32()).min(1.)
-                    });
-                    crate::design::motion::arrive(
-                        format!("mn-dismissed-{}", c.id),
-                        dismissed_strip(c, cx),
-                    )
-                    .over(exit)
-                    .leave_if(tail.filter(|p| *p > 0.))
                     .into_any_element()
                 } else {
                     card(
@@ -604,18 +631,30 @@ impl Render for MarginView {
                                     .leave(p),
                             )
                     });
-                // Dismiss: the card does not vanish, it fades out over EXIT while the strip fades in (design/motion.md, "Margin cards")
-                let ghost = (!c.is_own())
-                    .then(|| {
-                        use std::hash::{Hash, Hasher};
-                        let mut h = std::hash::DefaultHasher::new();
-                        c.id.hash(&mut h);
-                        crate::design::motion::presence("dismiss", h.finish(), !dismissed, window)
-                            .leaving()
-                    })
-                    .flatten()
-                    .map(|p| {
-                        let old = card(
+                // Dismiss or Delete: the card does not vanish, it fades out over EXIT while the strip fades in (design/motion.md, "Margin cards")
+                let ghost = {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::hash::DefaultHasher::new();
+                    c.id.hash(&mut h);
+                    crate::design::motion::presence("dismiss", h.finish(), !dismissed, window)
+                        .leaving()
+                }
+                .map(|p| {
+                    let old = if c.is_own() {
+                        own_card(
+                            c,
+                            false,
+                            false,
+                            false,
+                            None,
+                            hls.iter().any(|h| h.quote == c.quote),
+                            note_field.clone(),
+                            now,
+                            cx,
+                        )
+                        .into_any_element()
+                    } else {
+                        card(
                             c,
                             false,
                             false,
@@ -626,12 +665,13 @@ impl Render for MarginView {
                             now,
                             false,
                             cx,
-                        );
-                        div().absolute().top_0().left_0().w_full().child(
-                            crate::design::motion::arrive(format!("mn-ghost-{}", c.id), old)
-                                .leave(p),
                         )
-                    });
+                        .into_any_element()
+                    };
+                    div().absolute().top_0().left_0().w_full().child(
+                        crate::design::motion::arrive(format!("mn-ghost-{}", c.id), old).leave(p),
+                    )
+                });
                 div()
                     .debug_selector({
                         let id = c.id.clone();
@@ -1824,6 +1864,7 @@ fn own_card(
                 )
                 .child(
                     Button::outline("own-delete")
+                        .when(cfg!(test), |b| b.debug_selector(|| "own-delete".into()))
                         .sized(ButtonSize::Xs)
                         .label("Delete")
                         .kbd("D")
@@ -1968,7 +2009,10 @@ pub(super) fn detached_group(
                 .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink(Token::Ink2))
-                .child(format!("Detached ({})", items.len())),
+                .child(format!(
+                    "Detached ({})",
+                    items.iter().filter(|d| !d.gone).count()
+                )),
         );
     let mut sec = div()
         .id("detached")
@@ -1981,7 +2025,7 @@ pub(super) fn detached_group(
         .flex_col()
         .gap(px(6.))
         .child(head);
-    if open {
+    if open && items.iter().any(|d| !d.gone) {
         sec = sec.child(
             div()
                 .id("detached-select-words")
@@ -1992,7 +2036,17 @@ pub(super) fn detached_group(
                 .text_color(ink(if flashing { Token::Ink } else { Token::Ink3 }))
                 .child("Their text is gone. Select new words in the note to re-attach, or delete them."),
         );
+    }
+    if open {
         for d in items {
+            if d.gone {
+                let deleted = cx
+                    .try_global::<UndoList>()
+                    .and_then(|l| l.of(&d.id))
+                    .is_some_and(|g| g.deleted);
+                sec = sec.child(gone_strip(&d.id, deleted, cx).px(px(6.)));
+                continue;
+            }
             let (r, x) = (d.all_ids(), d.all_ids());
             let s = d.id.clone();
             let picked = selected.as_deref() == Some(d.id.as_str());
@@ -2209,11 +2263,17 @@ fn source_block(
         )
 }
 
-fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
-    let id = c.id.clone();
+/// What a dismissed or deleted comment leaves for [`super::state::UNDO_SECS`]: the word and Undo.
+/// The margin, the phone sheet, the in-flow card and the Detached list all draw this one line.
+pub(super) fn gone_strip(id: &str, deleted: bool, cx: &mut Context<MarginView>) -> Div {
+    let (press, tid) = (id.to_owned(), id.to_owned());
     div()
-        .ml(px(INSET))
-        .w(px(margin_w() - 2. * INSET))
+        .when(cfg!(test), |d| {
+            d.debug_selector(move || {
+                let word = if deleted { "deleted" } else { "dismissed" };
+                format!("{word}-line-{tid}")
+            })
+        })
         .opacity(0.55)
         .flex()
         .items_center()
@@ -2223,14 +2283,24 @@ fn dismissed_strip(c: &Card, cx: &mut Context<MarginView>) -> impl IntoElement {
             div()
                 .text_size(px(13.))
                 .text_color(ink(Token::Ink3))
-                .child("Dismissed"),
+                .child(if deleted {
+                    say::DELETED
+                } else {
+                    say::DISMISSED
+                }),
         )
         .child(
-            Button::link("note-undo")
-                .sized(ButtonSize::Xs)
+            Button::link(SharedString::from(format!("note-undo-{id}")))
+                .sized(if crate::delu_mobile::touch_targets() {
+                    ButtonSize::Touch
+                } else {
+                    ButtonSize::Xs
+                })
+                .when(cfg!(test), |b| b.debug_selector(|| "note-undo".into()))
                 .label("Undo")
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    let id = id.clone();
+                    cx.stop_propagation();
+                    let id = press.clone();
                     let _ = this.ws.update(cx, |w, cx| w.reader_undo(&id, cx));
                 })),
         )

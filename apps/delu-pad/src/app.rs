@@ -1687,6 +1687,11 @@ impl Workspace {
         crate::settings::check_fonts(cx);
         // 文档字体's download list shows progress and what arrived. (The Tick
         // observer is gone with the empty catalog's download pipeline, A06-06.)
+        // A comment dismissed, deleted or brought back in any window shows in every window.
+        cx.observe_global::<crate::delu_reader::state::UndoList>(|this, cx| {
+            this.reader_undos_changed(cx)
+        })
+        .detach();
         cx.observe_global::<crate::font_downloads::Changed>(|_, cx| cx.notify())
             .detach();
         if !cx.has_global::<SharedStore>() {
@@ -1860,7 +1865,7 @@ impl Workspace {
                     crate::quick_note::persist(cx);
                 }
                 this.flush_view_state(cx);
-                this.reader_keep_replies(cx);
+                this.reader_end_undos(cx);
                 #[cfg(not(target_family = "wasm"))]
                 {
                     // Drop the watcher task (V02-12): its executor clones
@@ -5083,6 +5088,7 @@ impl Workspace {
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
         if self.flush(cx) {
+            self.reader_end_undos(cx);
             self.close_agreed_at = Some(self.edits);
             return true;
         }
