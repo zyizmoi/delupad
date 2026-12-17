@@ -10,7 +10,7 @@ use std::rc::Rc;
 use super::atoms::{c, sample};
 use super::panel::{plain_evidence, shown_quote, title_of};
 use super::scene::{self, Filter};
-use super::{ExpandedRow, PanelFilter, UndoToast};
+use super::{ExpandedRow, UndoToast};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
 use crate::design::icon;
@@ -49,14 +49,27 @@ pub(crate) fn only_similar(card: &Card) -> bool {
         .all(|s| matches!(s, CardSource::SimilarTopic | CardSource::SameQuestion))
 }
 
-/// Whether the filter chip `f` holds this card.
-pub(crate) fn in_filter(card: &Card, f: PanelFilter) -> bool {
-    match f {
-        PanelFilter::All => true,
-        PanelFilter::Tensions => card.word() == CardWord::Disagrees,
-        PanelFilter::Links => is_linked(card),
-        PanelFilter::Similar => !matches!(card.word(), CardWord::Disagrees | CardWord::Linked),
+/// The line type of a card's word.
+fn word_filter(word: CardWord) -> Filter {
+    match word {
+        CardWord::SimilarTopic => Filter::Similar,
+        CardWord::Agrees => Filter::Backs,
+        CardWord::Disagrees => Filter::Pulls,
+        CardWord::ExpandsOn => Filter::Expands,
+        CardWord::SameQuestion => Filter::SameQuestion,
+        _ => Filter::Links,
     }
+}
+
+/// Whether the shown line types hold this card: the type of its word, or a link's when the
+/// note links.
+pub(crate) fn in_filter(card: &Card, mask: u16) -> bool {
+    let link = if is_linked(card) {
+        Filter::Links.bit()
+    } else {
+        0
+    };
+    mask & (word_filter(card.word()).bit() | link) != 0
 }
 
 fn word_label(word: CardWord) -> &'static str {
@@ -140,25 +153,17 @@ fn row_strength(enabled: bool, ticked: bool) -> f32 {
 
 /// The Graph's line for a relation, 22 wide, so the list explains the Graph.
 fn line_sample(word: CardWord) -> AnyElement {
-    let f = match word {
-        CardWord::Linked => {
-            return div()
-                .w(px(22.))
-                .h(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .child(div().w_full().h(px(1.)).bg(c(Token::Rule3)))
-                .into_any_element();
-        }
-        CardWord::SimilarTopic => Filter::Similar,
-        CardWord::Agrees => Filter::Backs,
-        CardWord::Disagrees => Filter::Pulls,
-        CardWord::ExpandsOn => Filter::Expands,
-        CardWord::SameQuestion => Filter::SameQuestion,
-        _ => Filter::Links,
-    };
-    sample(f, 22., c(Token::Raised)).into_any_element()
+    if word == CardWord::Linked {
+        return div()
+            .w(px(22.))
+            .h(px(16.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .child(div().w_full().h(px(1.)).bg(c(Token::Rule3)))
+            .into_any_element();
+    }
+    sample(word_filter(word), 22., c(Token::Raised)).into_any_element()
 }
 
 fn row_sample(card: &Card, pick: Pick) -> AnyElement {
@@ -817,18 +822,14 @@ impl Workspace {
 
     /// The cards on screen, top to bottom.
     fn gx_visible_order(&self, me: &str, cx: &gpui::App) -> Vec<NoteKey> {
-        let filter = if self.view == crate::app::View::Graph {
-            PanelFilter::All
-        } else {
-            self.gx.panel_filter
-        };
+        let mask = self.gx.mask;
         let listed = self.gx_listed(me, cx);
         [Group::Tensions, Group::Similar, Group::Links]
             .into_iter()
             .flat_map(|g| {
                 listed
                     .iter()
-                    .filter(move |(at, card)| *at == g && in_filter(card, filter))
+                    .filter(move |(at, card)| *at == g && in_filter(card, mask))
                     .map(|(_, card)| card.other().clone())
             })
             .collect()

@@ -324,8 +324,16 @@ row All / Tensions / Similar / Links with counts, selected on paper-3;
 groups with right counts; one kind of card for every relation (§5.1);
 Near this paragraph
 cards; Links rows; footer dot + status, action button when stopped.
-The Graph view uses the same filter row (same pref object, counts in
-both) and the same words; its side panel is this panel. Changes from
+The Graph keeps its own row, one chip per line type, which is also its
+legend. Both views share one set of hidden line types (kept while the app
+runs, not on disk): the list's four chips are ready-made sets over it
+(All: nothing hidden; Tensions: only Tensions; Links: only Links;
+Similar: everything but Links and Tensions), a choice in one view shows in
+the other, and a set made in the Graph that is none of the four leaves no
+list chip chosen. While something is hidden, each view says which in its
+status line ("Links and Tensions hidden", "Only Tensions shown"), and
+"Show all" there brings everything back. Same words in both: Links,
+Similar, Tensions. The Graph's side panel is this panel. Changes from
 landing, words only:
 
 - The raised tension card with its buttons goes; a tension is a card like
