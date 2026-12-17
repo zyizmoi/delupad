@@ -114,6 +114,20 @@ pub(crate) fn rank(ty: EdgeType) -> u8 {
     }
 }
 
+/// A note's connections for the status strip, from each hop's type and other note: the
+/// table's rule, a similar hop counts only when it is all that is known of the two.
+pub(crate) fn counted_hops<'a>(
+    hops: impl Iterator<Item = (EdgeType, Option<&'a str>)> + Clone,
+) -> usize {
+    let known: HashSet<&str> = hops
+        .clone()
+        .filter(|(ty, _)| says_more_than_similar(*ty))
+        .filter_map(|(_, note)| note)
+        .collect();
+    hops.filter(|(ty, note)| *ty != EdgeType::SimilarTo || note.is_none_or(|n| !known.contains(n)))
+        .count()
+}
+
 /// Whether a relation between two notes says how they stand, beyond what the device found.
 fn says_more_than_similar(ty: EdgeType) -> bool {
     matches!(
@@ -2760,6 +2774,18 @@ mod tests {
             );
             assert_eq!(g.edges().len(), 1 + usize::from(with.is_some()));
         }
+    }
+
+    #[test]
+    fn the_status_strip_counts_a_pair_once() {
+        let hops = [
+            (EdgeType::Supports, Some("a.md")),
+            (EdgeType::SimilarTo, Some("a.md")),
+            (EdgeType::SimilarTo, Some("b.md")),
+            (EdgeType::LinksTo, Some("c.md")),
+            (EdgeType::SimilarTo, Some("c.md")),
+        ];
+        assert_eq!(counted_hops(hops.iter().copied()), 3);
     }
 
     #[test]
