@@ -442,3 +442,91 @@ fn two_different_marks_are_one_entry_everywhere(cx: &mut TestAppContext) {
     });
     assert_eq!(lines, [EdgeType::PullsAgainst]);
 }
+
+/// The Graph's card for the one line, with `open` as the open note.
+fn graph_line<'a>(
+    cx: &'a mut TestAppContext,
+    open_title: &str,
+    there: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let third = (
+        "Elsewhere".to_owned(),
+        "---\ndelu-id: 01CARDELSE\n---\n# Elsewhere\n\nNothing to do with tools.\n".to_owned(),
+    );
+    let (ws, cx) = open(cx, HERE, there, Some(third));
+    let id = ws.read_with(cx, |w, _| {
+        w.entries
+            .iter()
+            .find(|e| e.title == open_title)
+            .map(|e| e.id.clone())
+            .expect("the note")
+    });
+    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+    draw(cx, &ws, DESKTOP);
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    super::draw_graph_until_ready(cx, &ws, DESKTOP);
+    ws.update(cx, |w, cx| {
+        w.gx.peek = Some(0);
+        cx.notify();
+    });
+    draw(cx, &ws, DESKTOP);
+    (ws, cx)
+}
+
+/// The mark "New tools" holds, met in the Graph while another note is open: it says where
+/// the mark is, offers that note, and changes no file.
+#[gpui::test]
+fn the_graph_changes_a_mark_only_in_the_open_note_that_holds_it(cx: &mut TestAppContext) {
+    let there = THERE.replace("SRC\n", "SRC\npulls_against: \"[[Dull tools]]\"\n");
+    for open_title in ["Elsewhere", "Dull tools"] {
+        let (ws, cx) = graph_line(cx, open_title, &there);
+        let line = cx.debug_bounds("gx-peek-line-New tools.md").map_or(
+            "gx-peek-line-Dull tools.md",
+            |_| "gx-peek-line-New tools.md",
+        );
+        click(&ws, cx, line);
+        assert!(cx.debug_bounds("gx-card-foot").is_some());
+        let foot = ws.read_with(cx, |w, cx| {
+            let card = w
+                .gx_card_between("Dull tools.md", OTHER, cx)
+                .expect("the line's card");
+            w.gx_card_foot(&card, cx)
+                .into_iter()
+                .map(|l| l.words)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            foot,
+            ["Marked in New tools. You can only change it in that note."],
+            "with {open_title} open"
+        );
+        click(&ws, cx, "gx-pick-0");
+        assert_eq!(bytes(&ws, cx, "New tools"), there);
+        assert_eq!(bytes(&ws, cx, "Dull tools"), HERE);
+        assert_eq!(message(&ws, cx), None);
+        if cx.debug_bounds("gx-open-that-note").is_none() {
+            click(&ws, cx, line);
+        }
+        click(&ws, cx, "gx-open-that-note");
+        let title = ws.read_with(cx, |w, _| {
+            w.entries
+                .iter()
+                .find(|e| Some(&e.id) == w.current.as_ref())
+                .map(|e| e.title.clone())
+        });
+        assert_eq!(title.as_deref(), Some("New tools"));
+    }
+}
+
+/// With the note that holds the mark open, the Graph's menu changes it there.
+#[gpui::test]
+fn the_graph_changes_the_open_notes_own_mark(cx: &mut TestAppContext) {
+    let there = THERE.replace("SRC\n", "SRC\npulls_against: \"[[Dull tools]]\"\n");
+    let (ws, cx) = graph_line(cx, "New tools", &there);
+    click(&ws, cx, "gx-peek-line-Dull tools.md");
+    click(&ws, cx, "gx-pick-0");
+    assert!(bytes(&ws, cx, "New tools").contains("supports:"));
+    assert_eq!(bytes(&ws, cx, "Dull tools"), HERE);
+}

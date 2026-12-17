@@ -168,6 +168,9 @@ pub enum ChangeHere {
     Yes,
     /// Only the other note holds a mark, and a mark can only be changed where it is.
     OnlyInOtherNote(NoteKey),
+    /// The card's own note is not the open one, so no note is written from it. The key is
+    /// the note to open: the one that holds the mark, else the other one.
+    NotOpen(NoteKey),
     /// This note cannot be written: the words stay, the menu does not (§5.1).
     CannotChange,
 }
@@ -227,6 +230,22 @@ impl Card {
         self.find.as_ref()
     }
 
+    /// The same card where its own note is not the open one, as on a line of the Graph:
+    /// only picks that write no note stay on, and only while neither note holds a mark.
+    #[must_use]
+    pub fn not_open(mut self) -> Self {
+        if self.change != ChangeHere::CannotChange {
+            let holds = |note: &NoteKey| !marks_in(&self.sources, note).is_empty();
+            let to = if holds(&self.open) && !holds(&self.other) {
+                &self.open
+            } else {
+                &self.other
+            };
+            self.change = ChangeHere::NotOpen(to.clone());
+        }
+        self
+    }
+
     /// The marks this note holds for the pair.
     #[must_use]
     pub fn marks_here(&self) -> Vec<MarkKey> {
@@ -259,7 +278,9 @@ impl Card {
             };
         }
         let enabled = there.is_empty() || !here.is_empty();
-        let open_other = matches!(self.change, ChangeHere::OnlyInOtherNote(_));
+        let not_open = matches!(self.change, ChangeHere::NotOpen(_));
+        let unmarked = there.is_empty() && here.is_empty();
+        let open_other = not_open || matches!(self.change, ChangeHere::OnlyInOtherNote(_));
         let shown_find = self.find().map(Find::relation);
         let has_find = self
             .sources
@@ -276,10 +297,19 @@ impl Card {
         let mut rows: Vec<PickRow> = Vec::new();
         let mut push = |pick: Pick, ticked: bool| {
             if !rows.iter().any(|r: &PickRow| r.pick == pick) {
+                // These leave only an event in `.delu/` when no note holds a mark.
+                let no_note = matches!(
+                    pick,
+                    Pick::JustSimilarTopic | Pick::JustLinked | Pick::TakeBack | Pick::NotRelated
+                );
                 rows.push(PickRow {
                     pick,
                     ticked,
-                    enabled,
+                    enabled: if not_open {
+                        unmarked && no_note
+                    } else {
+                        enabled
+                    },
                 });
             }
         };
