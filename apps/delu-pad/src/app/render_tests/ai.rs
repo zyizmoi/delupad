@@ -7404,6 +7404,36 @@ fn the_consent_sheet_leaves_the_saved_cadence_alone(cx: &mut TestAppContext) {
     assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
 }
 
+/// A toast never stands on the sheet: a press where the two meet is the sheet's, so the toast
+/// does not take the keys.
+#[gpui::test]
+fn a_toast_stays_under_the_consent_sheet(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_declined = false, cx)
+    });
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (360., 420.));
+    draw(cx, &ws, (360., 420.));
+    ws.update(cx, |w, cx| w.show_toast("Delu now uses a provider.", cx));
+    draw(cx, &ws, (360., 420.));
+    draw(cx, &ws, (360., 420.));
+    let toast = cx.debug_bounds("toaster").expect("the toast is drawn");
+    let sheet = cx.debug_bounds("consent-sheet").expect("the sheet is up");
+    let both = toast.intersect(&sheet);
+    assert!(
+        both.size.width > px(0.) && both.size.height > px(0.),
+        "the two meet here: {toast:?} {sheet:?}"
+    );
+    let before = cx.update(|window, cx| window.focused(cx));
+    cx.simulate_click(both.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|window, cx| window.focused(cx)), before);
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+}
+
 #[gpui::test]
 fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
