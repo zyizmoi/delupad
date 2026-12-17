@@ -11,10 +11,10 @@
 # SIGNING_IDENTITY must stay unset or "-": a real identity would notarize and publish-track a
 # package that is meant to stay an unsigned tester build.
 set -euo pipefail
-# DELU_PRERELEASE=beta (unless the caller set it, and only for a plain version: see
-# below) puts the beta marker in the stamp, so the artefacts
-# (delu-pad-0.1.0-beta+<stamp>-macos-<arch>-unsigned.dmg) and the About stamp can
-# never be mistaken for a plain ad-hoc CI package built from the same commit.
+# A plain version is stamped X.Y.Z-beta, so the artefacts
+# (delu-pad-0.1.0-beta+<stamp>-macos-<arch>-unsigned.dmg) and the About stamp can never be
+# mistaken for a plain ad-hoc CI package built from the same commit; a numbered beta keeps its
+# number. Same rule as beta-linux.sh (lib/channel.sh).
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 if [ -n "${SIGNING_IDENTITY:-}" ] && [ "$SIGNING_IDENTITY" != - ]; then
   echo "beta-mac.sh: SIGNING_IDENTITY is set to a real identity; the beta package is ad-hoc signed only (unset it, or set it to -)" >&2
@@ -29,25 +29,11 @@ if [ "${WITH_UPDATER:-0}" = 1 ]; then
 fi
 export WITH_UPDATER=0
 export DELU_APP_FEATURES=beta
-current=$(scripts/version.sh print)
-case $current in
-  *-beta.[0-9]* | *-alpha.[0-9]* | *-nightly.[0-9]*)
-    # The version already carries a numbered prerelease (0.2.0-beta.1 from the
-    # release tag): keep the caller's DELU_PRERELEASE exactly as set. Defaulting
-    # it to bare "beta" here would strip the number, because version.sh replaces
-    # the whole prerelease suffix (0.2.0-beta+<stamp> instead of 0.2.0-beta.1+<stamp>).
-    ;;
-  *)
-    export DELU_PRERELEASE="${DELU_PRERELEASE:-beta}"
-    ;;
-esac
-# The label names the cut on the one queued task release.sh creates: a numbered beta keeps its
-# number (`beta-mac 0.2.0-beta.1`), a plain version marked beta above reads `beta-mac 0.1.0-beta`.
-# A caller's DELU_QUEUE_LABEL wins. Priority is not set here: scripts/queue.sh takes
-# DELU_QUEUE_PRIORITY, then the per-worktree priority file, so the beta cut keeps its place.
-label_version=$current
-case $label_version in
-  *-*) ;;
-  *) label_version="$label_version-${DELU_PRERELEASE:-beta}" ;;
-esac
-exec env "DELU_QUEUE_LABEL=${DELU_QUEUE_LABEL:-beta-mac $label_version}" scripts/release.sh
+# shellcheck source=lib/channel.sh
+. scripts/lib/channel.sh
+mark_beta .
+# The label names the cut on the one queued task release.sh creates (`beta-mac 0.2.0-beta.1`,
+# or `beta-mac 0.1.0-beta` for a plain version). A caller's DELU_QUEUE_LABEL wins. Priority is not
+# set here: scripts/queue.sh takes DELU_QUEUE_PRIORITY, then the per-worktree priority file, so the
+# beta cut keeps its place.
+exec env "DELU_QUEUE_LABEL=${DELU_QUEUE_LABEL:-beta-mac $BETA_VERSION}" scripts/release.sh
