@@ -399,6 +399,7 @@ impl Workspace {
         let all = self.gx_tensions_of(None, cx).len();
         let count = (total > 0 && (phone || total != all)).then(|| {
             div()
+                .debug_selector(|| "gx-tension-count".into())
                 .font_family(mono())
                 .text_size(px(11.5))
                 .text_color(c(Token::Ink3))
