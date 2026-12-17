@@ -821,7 +821,9 @@ changed default can never override a choice.
 switches keep their positions.
 
 **The daily limit bounds the cost**: reads and pair checks share it, and
-pair checks keep their own 6 pairs an hour (§8).
+pair checks Delu starts by itself keep their own 6 pairs an hour (§8).
+Check the whole library is the person's own press: the hour neither holds it nor counts it,
+only the daily limit does; its cost is named before the press and Stop ends it.
 
 ### 6.1 The 30 MB download
 

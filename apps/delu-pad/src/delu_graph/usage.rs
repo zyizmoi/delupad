@@ -41,6 +41,10 @@ pub(crate) struct UsageRecord {
     /// `mock`; the alias still reads those lines.
     #[serde(alias = "mock")]
     pub(crate) test_double: bool,
+    /// Part of "Check the whole library", which the person pressed: not counted in the hour,
+    /// which paces only what Delu starts by itself.
+    #[serde(default)]
+    pub(crate) pressed: bool,
 }
 
 impl UsageRecord {
@@ -69,7 +73,14 @@ impl UsageRecord {
             pairs: u8::try_from(pairs).unwrap_or(u8::MAX),
             proposed: u8::try_from(proposed).unwrap_or(u8::MAX),
             test_double,
+            pressed: false,
         }
+    }
+
+    /// The same record, marked as part of a check the person pressed (see [`Self::pressed`]).
+    pub(crate) fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
     }
 }
 

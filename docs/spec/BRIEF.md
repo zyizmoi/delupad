@@ -498,7 +498,7 @@ On by default once a provider is connected and the consent sheet answered yes, s
 
 **Confirm is the user's action.** It writes the relation to the note's frontmatter (§4.5) and nothing else: the key and the wikilink, never the reason. "Not related" writes nothing, and the pair is not proposed again unless a passage changes.
 
-**Caps.** Relation checks pass the same gates as automatic reader runs (§5.2). They have **their own hourly cap, 6 checks by default**, so they never use up the reader's 12 runs. Both spend from **the one daily dollar cap**.
+**Caps.** Relation checks pass the same gates as automatic reader runs (§5.2). The ones Delu starts by itself have **their own hourly cap, 6 pairs by default**, so they never use up the reader's 12 runs; Check the whole library is the person's press and only the daily cap holds it. Both spend from **the one daily dollar cap**.
 
 **Tools.** During a check the model may call typed, read-only graph tools: neighbours, path, similar, tensions, history, and Cypher where the optional relate adapter is present. No tool writes anything, and tool results are treated as untrusted data like any note text.
 

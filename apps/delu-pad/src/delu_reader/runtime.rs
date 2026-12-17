@@ -203,6 +203,18 @@ impl Spend {
         )
     }
 
+    /// Starts one call of "Check the whole library", which the person pressed: only today's dollar
+    /// cap holds it, and it takes nothing from the hour that paces what Delu starts by itself.
+    pub(crate) fn start_pressed_check(&self, now_ms: u64) -> Result<(), delu_graph::Denied> {
+        let day = self.day(now_ms);
+        let estimate = self.dearest_today(day).max(MicroUsd(RELATION_ESTIMATE));
+        if self.local || self.budget.allows(day, estimate) {
+            Ok(())
+        } else {
+            Err(delu_graph::Denied::DailyBudget)
+        }
+    }
+
     /// True while another automatic run fits under today's cap, with the room already promised to
     /// runs still out counted against it.
     pub(crate) fn allows_auto(&self, now_ms: u64) -> bool {

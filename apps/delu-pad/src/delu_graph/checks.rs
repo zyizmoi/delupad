@@ -415,6 +415,9 @@ pub(crate) struct Plan {
     /// asked with at plan time, so a result is found again as checked. (The
     /// tier-substituted name the call ran under is for the proposal record.)
     pub(crate) model: String,
+    /// Part of a check of the whole library, which the person pressed: the hour's limit, which
+    /// paces what Delu starts by itself, neither holds it nor counts it.
+    pub(crate) pressed: bool,
 }
 
 /// Picks the next batch and builds its request; `None` when there is nothing worth a call.
@@ -436,6 +439,7 @@ pub(crate) fn plan(
         request: build_request(model.clone(), session, &pairs),
         pairs,
         model: model.to_string(),
+        pressed: false,
     })
 }
 
@@ -533,6 +537,20 @@ pub(crate) fn denied_reason(d: Denied) -> &'static str {
         // No control shows this limit, so the line doesn't name one.
         Denied::HourlyCap => "more comparisons later",
         _ => "daily limit reached",
+    }
+}
+
+/// What a check of the whole library that is not sending says it waits for, in the words the
+/// bar and the Connections panel use.
+pub(crate) fn waiting_words(held: &str) -> String {
+    use crate::delu_reader::state::{Hold, held_phrase};
+    let phrase = Hold::from_reason(held)
+        .and_then(held_phrase)
+        .unwrap_or("paused");
+    let mut c = phrase.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
     }
 }
 
@@ -967,6 +985,7 @@ pub(crate) mod tests {
             request: build_request(model(), None, std::slice::from_ref(&pair)),
             pairs: vec![pair],
             model: "m".into(),
+            pressed: false,
         };
         let reply = |q: &str, reason: &str| {
             serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":q,"quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string()
@@ -1030,6 +1049,7 @@ pub(crate) mod tests {
                 request: build_request(model(), None, std::slice::from_ref(&pair)),
                 pairs: vec![pair],
                 model: "m".into(),
+                pressed: false,
             };
             let reply = serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":"Parking mandates are a hidden tax","quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string();
             let o = apply_reply(&mut core, &plan, &reply, "m", 1).unwrap();
