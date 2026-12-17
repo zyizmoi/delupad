@@ -1811,7 +1811,7 @@ fn live_not_related_removes_the_hit(cx: &mut TestAppContext) {
 /// sheet is open they appear in place, no close-and-reopen needed.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn live_group_shows_the_download_and_arrives_in_place(cx: &mut TestAppContext) {
+fn the_download_is_counted_once_and_hits_arrive_in_place(cx: &mut TestAppContext) {
     use crate::delu_graph::ui::{LiveHit, LiveQuery};
     use crate::delu_sync::EmbedPhase;
     use crate::delu_sync::capability::{MeaningSearch, set_for_test};
@@ -1828,23 +1828,24 @@ fn live_group_shows_the_download_and_arrives_in_place(cx: &mut TestAppContext) {
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-live-downloading").is_some(),
-        "the downloading state heads the list, percent and all"
-    );
+    // Progress is said once: the footer counts it and no block above repeats it.
+    let line = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| w.download_line().map(|(line, _)| line))
+    };
+    assert_eq!(line(cx).as_deref(), Some("Downloading 15 of 30 MB"));
+    assert!(cx.debug_bounds("gx-foot-text").is_some());
+    assert!(cx.debug_bounds("gx-live-downloading").is_none(), "once");
     ws.update(cx, |w, cx| {
         w.sync.embed_verifying = true;
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-live-verifying").is_some(),
+    assert_eq!(
+        line(cx).as_deref(),
+        Some("Checking the files on this device\u{2026}"),
         "the check after the bytes is verifying"
     );
-    assert!(
-        cx.debug_bounds("gx-live-downloading").is_none(),
-        "downloading leaves with the bytes"
-    );
+    assert!(cx.debug_bounds("gx-live-verifying").is_none(), "once");
     ws.update(cx, |w, cx| {
         w.sync.embed = EmbedPhase::Loading;
         w.sync.embed_verifying = false;
