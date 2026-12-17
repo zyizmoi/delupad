@@ -5827,6 +5827,12 @@ impl Editor {
         max + 1. >= y
     }
 
+    /// Brings block `id` into view, the caret and any selection left where they are.
+    pub fn reveal_block(&mut self, id: BlockId, cx: &mut Context<Self>) {
+        self.reveal = Some((super::render::Reveal::Block(id), 0));
+        cx.notify();
+    }
+
     pub fn scroll_to_block(&mut self, id: BlockId, cx: &mut Context<Self>) {
         self.reveal = Some((super::render::Reveal::Block(id), 0));
         if let Some(u) = self.core.units().iter().find(|u| u.id == id) {

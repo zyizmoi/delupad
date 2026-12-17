@@ -464,9 +464,9 @@ fn held_backspace_on_a_comment_card_acts_once(cx: &mut TestAppContext) {
     }
     let own = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         ws.read_with(cx, |w, _| {
+            // standing comments: a deleted one is only its Undo line
             w.reader
-                .cards
-                .iter()
+                .comments()
                 .filter(|c| c.is_own())
                 .map(|c| c.id.clone())
                 .collect::<Vec<_>>()

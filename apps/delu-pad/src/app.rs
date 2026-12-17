@@ -1687,6 +1687,18 @@ impl Workspace {
         crate::settings::check_fonts(cx);
         // 文档字体's download list shows progress and what arrived. (The Tick
         // observer is gone with the empty catalog's download pipeline, A06-06.)
+        // A comment dismissed, deleted or brought back in any window shows in every window.
+        cx.observe_global::<crate::delu_reader::state::UndoList>(|this, cx| {
+            this.reader_undos_changed(cx)
+        })
+        .detach();
+        // Whatever changed: another page ends the note's Undo offers, and keys left on a card
+        // that has gone go back to the text.
+        cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+            this.reader_end_undos_if_left(cx);
+            this.reader_settle_keys(window, cx)
+        })
+        .detach();
         cx.observe_global::<crate::font_downloads::Changed>(|_, cx| cx.notify())
             .detach();
         if !cx.has_global::<SharedStore>() {
@@ -1860,7 +1872,7 @@ impl Workspace {
                     crate::quick_note::persist(cx);
                 }
                 this.flush_view_state(cx);
-                this.reader_keep_replies(cx);
+                this.reader_end_undos(cx);
                 #[cfg(not(target_family = "wasm"))]
                 {
                     // Drop the watcher task (V02-12): its executor clones
@@ -3159,12 +3171,14 @@ impl Workspace {
                     }
                 }
                 EditorEvent::MarginHover(h) => this.reader_hover_span(h.clone(), cx),
-                EditorEvent::MarginSelect(h) => {
-                    if h.is_some() {
-                        this.dismiss_soft_keyboard(window, cx);
-                    }
-                    this.reader_select(h.clone(), window, cx)
+                // a press on the words of the card already open is a press into the text:
+                // the caret lands there and the keys stay with it
+                EditorEvent::MarginSelect(h) if h.is_some() && *h == this.reader.selected => {}
+                EditorEvent::MarginSelect(Some(h)) => {
+                    this.dismiss_soft_keyboard(window, cx);
+                    this.reader_show(h.clone(), window, cx)
                 }
+                EditorEvent::MarginSelect(None) => this.reader_select(None, window, cx),
                 EditorEvent::Mode(reading) => this.set_mode(*reading, window, cx),
                 EditorEvent::Info(info) => this.set_info_row(*info),
                 EditorEvent::Save => {
@@ -5083,6 +5097,7 @@ impl Workspace {
         then: impl FnOnce(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> bool {
         if self.flush(cx) {
+            self.reader_end_undos(cx);
             self.close_agreed_at = Some(self.edits);
             return true;
         }

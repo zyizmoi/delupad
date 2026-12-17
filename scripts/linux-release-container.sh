@@ -7,7 +7,7 @@
 #
 # The architecture is the image's own: scripts/linux-build.sh builds linux/arm64 for aarch64 and
 # linux/amd64 for x86_64. Nothing personal or dev-only is enabled here: the release graph is the
-# default feature set (scripts/linux-build.sh runs cargo xtask guard no-dev-keys --no-build on the
+# default feature set, or `beta` for a numbered beta (scripts/linux-build.sh runs cargo xtask guard no-dev-keys --no-build on the
 # tarball's binaries on the host after this build). DELU_BUILD_PROFILE
 # (dist or linux-test) and DELU_PROFILE_NAME (dist or test) come from the host; a test build is
 # named -test and never overwrites the release checksum list.

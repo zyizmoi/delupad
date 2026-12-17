@@ -16,7 +16,7 @@ use super::marks::Mark;
 use super::own::{self, Existing, Portion};
 use super::provider;
 use super::runtime::Sensed;
-use super::state::{Card, CommentsTrouble, Detached, Hl, NOTHING_MS, UNDO_SECS};
+use super::state::{Card, CommentsTrouble, Detached, Hl, NOTHING_MS, UNDO_SECS, UndoList};
 use crate::app::Workspace;
 use crate::model::BlockKind;
 
@@ -579,9 +579,8 @@ impl Workspace {
         }
         self.reader_select(Some(id), window, cx);
         if let (Some(b), Some(ed)) = (block, self.editor.clone()) {
-            ed.update(cx, |e, cx| e.scroll_to_block(crate::model::BlockId(b), cx));
-            // the caret moved with the scroll; keys A / D / P / R still go to the margin
-            window.focus(&self.reader.focus, cx);
+            // the caret and a selection made for a re-attach stay put (DESIGN.md, ⌥] / ⌥[)
+            ed.update(cx, |e, cx| e.reveal_block(crate::model::BlockId(b), cx));
         }
     }
 
@@ -820,11 +819,14 @@ impl Workspace {
         for id in ids {
             let mine = self.reader.reply_drafts.get(&id);
             let mut kept = merge_draft(base.get(&id), mine, disk.get(&id));
-            // A card dismissed past its undo is gone for good, its draft with it.
+            // A card dismissed or deleted past its undo (in any window) is gone for good, its
+            // draft with it.
             if cards
                 .iter()
                 .any(|a| a.id.as_str() == id && a.state == State::Dismissed)
-                && !self.reader.undo.iter().any(|(u, _)| *u == id)
+                && cx
+                    .try_global::<UndoList>()
+                    .is_none_or(|l| l.running().all(|(i, ..)| i != id))
             {
                 kept = None;
             }
@@ -894,9 +896,11 @@ impl Workspace {
     /// own words never leave with it: an open note field is submitted by
     /// the caller first, and an open reply field is kept here.
     pub(crate) fn reader_reset_note(&mut self, cx: &mut gpui::App) {
-        self.reader_keep_replies(cx);
+        // Leaving the note closes the Undo offers made on it.
+        self.reader_end_undos(cx);
         self.reader.cards.clear();
         self.reader.detached.clear();
+        self.reader.detached_gone.clear();
         self.reader.sheet_alone = false;
         self.reader.reattach_pending.clear();
         self.reader.highlights.clear();
@@ -906,7 +910,6 @@ impl Workspace {
         self.reader.replying = None;
         self.reader.editing = None;
         self.reader.fresh = false;
-        self.reader.undo.clear();
         self.reader.caret_text = None;
         self.reader.caret_block = None;
         self.reader.pending_move = None;
@@ -1014,6 +1017,7 @@ impl Workspace {
         }
         self.reader.path = Some(path);
         self.reader.doc = self.current.clone();
+        self.reader_reopen_own(cx);
         self.reader.window_active = window.is_window_active();
         self.voice_count_unfiled();
         self.reader_attach(window, cx);
@@ -1842,9 +1846,10 @@ impl Workspace {
                     _ => {}
                 },
             ));
-            self.reader.subs.push(cx.subscribe(
+            self.reader.subs.push(cx.subscribe_in(
                 &field,
-                |w, _, ev: &crate::input::TextFieldEvent, cx| match ev {
+                window,
+                |w, _, ev: &crate::input::TextFieldEvent, window, cx| match ev {
                     crate::input::TextFieldEvent::Submit => w.reader_submit_reply(cx),
                     crate::input::TextFieldEvent::Changed => w.reader_reply_typed(cx),
                     crate::input::TextFieldEvent::Cancel => {
@@ -1853,6 +1858,8 @@ impl Workspace {
                             w.reader.reply_drafts.remove(&id);
                             w.reader_keep_replies(cx);
                         }
+                        // the field goes, its card stays open: the keys are the card's again
+                        window.focus(&w.reader.focus, cx);
                         w.reader_refresh(cx);
                     }
                     _ => {}
@@ -3654,6 +3661,15 @@ impl Workspace {
             return;
         };
         let ann = AnnotationId::new(id);
+        let was = b
+            .annotations(&path)
+            .iter()
+            .find(|a| a.id == ann)
+            .map_or(State::Open, |a| a.state);
+        // already gone (its Undo line is what is left of it): nothing to answer
+        if was == State::Dismissed {
+            return;
+        }
         let card = self.reader.cards.iter().find(|c| c.id == id);
         let kind = card.map(|c| c.kind);
         // the footer pin is a toggle: on a pinned note the same press takes the pin off (QA 55)
@@ -3695,45 +3711,160 @@ impl Workspace {
             self.reader.selected = None;
         }
         if action == Action::Dismiss {
-            self.reader.undo.push((
-                id.to_owned(),
-                Instant::now() + Duration::from_secs(UNDO_SECS),
-            ));
-            if self.reader.selected.as_deref() == Some(id) {
-                self.reader.selected = None;
-            }
             if let Some(k) = kind.filter(|k| b.suggest_fewer(*k)) {
                 self.reader.fewer = Some(k);
             }
-            // one callback starts the strip's fade-out, a second drops it (design/motion.md, "Margin cards")
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_secs(UNDO_SECS) - crate::design::motion::EXIT)
-                    .await;
-                let _ = this.update(cx, |w, cx| w.reader_refresh(cx));
-                cx.background_executor()
-                    .timer(crate::design::motion::EXIT + Duration::from_millis(300))
-                    .await;
-                let _ = this.update(cx, |w, cx| {
-                    w.reader_refresh(cx);
-                    w.reader_keep_replies(cx);
-                });
-            })
-            .detach();
+            self.reader_let_go(id);
+            self.reader_offer_undo(vec![(id.to_owned(), was)], false, cx);
         }
         self.reader_refresh(cx);
     }
 
-    /// Takes a dismissal back within the undo window.
+    /// The card that was just dismissed or deleted stops being the open one — except on a phone
+    /// or tablet, where its sheet or in-flow card is where the Undo line shows.
+    fn reader_let_go(&mut self, id: &str) {
+        let keeps_line = crate::delu_mobile::metrics::current_shape()
+            == crate::delu_mobile::metrics::MarginShape::Gutter
+            && self.reader.cards.iter().any(|c| c.id == id);
+        if !keeps_line && self.reader.selected.as_deref() == Some(id) {
+            self.reader.selected = None;
+        }
+    }
+
+    /// An Undo offer was made, used or closed, in this window or another: show what it left.
+    pub(crate) fn reader_undos_changed(&mut self, cx: &mut Context<Self>) {
+        if let (Some(path), Some(b)) = (self.reader.path.as_deref(), self.reader.bridge.as_mut()) {
+            b.take_in_comments(path);
+        }
+        self.reader_refresh(cx);
+    }
+
+    /// Offers Undo for one press's comments, for [`UNDO_SECS`].
+    fn reader_offer_undo(
+        &mut self,
+        was: Vec<(String, State)>,
+        deleted: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let serial = cx.default_global::<UndoList>().offer(was, deleted);
+        self.reader.offered.push(serial);
+        // one callback starts the line's fade-out, a second ends the offer (design/motion.md, "Margin cards")
+        cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_secs(UNDO_SECS) - crate::design::motion::EXIT)
+                .await;
+            let _ = this.update(cx, |w, cx| w.reader_refresh(cx));
+            cx.background_executor()
+                .timer(crate::design::motion::EXIT + Duration::from_millis(300))
+                .await;
+            let _ = this.update(cx, |w, cx| {
+                // the note left meanwhile has closed it already
+                if !w.reader_switched(cx) {
+                    w.reader_close_undos(&[serial], cx);
+                    w.reader_refresh(cx);
+                    w.reader_keep_replies(cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The offers are over: a dismissal simply stays, a deletion is written to the comments for
+    /// good, its draft gone with it. Nothing is written into the note.
+    fn reader_close_undos(&mut self, serials: &[u64], cx: &mut gpui::App) {
+        if !cx
+            .try_global::<UndoList>()
+            .is_some_and(|l| l.has_any(serials))
+        {
+            return;
+        }
+        let over = cx.global_mut::<UndoList>().take(serials);
+        let removed_data = cx.try_global::<crate::app::DataRemoved>().is_some();
+        for gone in over {
+            for (id, _) in &gone.was {
+                if self.reader.selected.as_deref() == Some(id.as_str()) {
+                    self.reader.selected = None;
+                }
+                // A write that fails leaves it hidden, which reads the same to the person.
+                if gone.deleted
+                    && !removed_data
+                    && let (Some(path), Some(b)) =
+                        (self.reader.path.as_deref(), self.reader.bridge.as_mut())
+                    && b.remove(path, &AnnotationId::new(id.as_str())).is_ok()
+                {
+                    self.reader.reply_drafts.remove(id);
+                }
+            }
+        }
+    }
+
+    /// Ends every Undo this window offered (leaving the note, closing, quitting). Half-typed
+    /// replies are kept first, those of the comments that go then leave with them.
+    pub(crate) fn reader_end_undos(&mut self, cx: &mut gpui::App) {
+        self.reader_keep_replies(cx);
+        let offered = std::mem::take(&mut self.reader.offered);
+        if !offered.is_empty() {
+            self.reader_close_undos(&offered, cx);
+            self.reader_keep_replies(cx);
+        }
+    }
+
+    /// A comment or highlight of yours still hidden with no Undo on offer for it (a crash or a
+    /// closed tab inside the offer: stored dismissed, never deleted) is open again: your words
+    /// are never kept out of reach.
+    fn reader_reopen_own(&mut self, cx: &gpui::App) {
+        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+            return;
+        }
+        let (Some(path), Some(b)) = (self.reader.path.as_deref(), self.reader.bridge.as_mut())
+        else {
+            return;
+        };
+        let offered = cx.try_global::<UndoList>();
+        for a in b.annotations(path) {
+            if a.state == State::Dismissed
+                && a.kind.is_user()
+                && offered.is_none_or(|l| l.of(a.id.as_str()).is_none())
+            {
+                // A write that fails leaves it for the next opening.
+                let _ = b.restore(path, &a.id, State::Open);
+            }
+        }
+    }
+
+    /// Ends the offers once their note is not the page any more (Settings, the Graph, a list,
+    /// the Trash): a deletion is final from there, as on opening another note.
+    pub(crate) fn reader_end_undos_if_left(&mut self, cx: &mut gpui::App) {
+        if !self.reader.offered.is_empty()
+            && (self.view != crate::app::View::Doc || self.reader.doc != self.current)
+        {
+            self.reader_end_undos(cx);
+        }
+    }
+
+    /// Takes a dismissal or a deletion back within the undo window.
     pub(crate) fn reader_undo(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.reader_switched(cx) {
             return;
         }
+        let Some(gone) = cx.try_global::<UndoList>().and_then(|l| l.of(id)).cloned() else {
+            return;
+        };
+        // the text the comments come back to, a pause in typing included
+        self.reader_sync_due(cx);
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
-        if b.reopen(&path, &AnnotationId::new(id)).is_ok() {
-            self.reader.undo.retain(|(i, _)| i != id);
+        let mut failed = None;
+        for (id, state) in &gone.was {
+            if let Err(e) = b.restore(&path, &AnnotationId::new(id.as_str()), *state) {
+                failed = Some((id.clone(), e.friendly()));
+            }
+        }
+        match failed {
+            // the offer stays, to be pressed again
+            Some((id, why)) => self.reader_card_failed(&id, false, why, cx),
+            None => cx.global_mut::<UndoList>().forget(id),
         }
         self.reader_refresh(cx);
     }
@@ -4231,10 +4362,105 @@ impl Workspace {
         self.reader_hover_span(ann, cx);
     }
 
-    /// Selects a note (opens it in the margin, highlights its span).
+    /// Whether the margin draws cards that could take the keys: not in focus mode, and not
+    /// while a narrow window has the margin put away.
+    fn reader_cards_drawn(&self) -> bool {
+        use super::state::{MarginMode, margin_mode};
+        use crate::delu_mobile::metrics::{MarginShape, current_shape};
+        let shape = current_shape();
+        !self.reader.calm
+            && (shape == MarginShape::Gutter
+                || margin_mode(shape, self.reader.margin_open) != MarginMode::Hidden)
+    }
+
+    /// Whether `id` is a comment on screen that can hold the keys: a card that is more than its
+    /// Undo line, or a Detached entry.
+    fn reader_keyed(&self, id: Option<&str>) -> bool {
+        id.is_some_and(|id| {
+            self.reader
+                .cards
+                .iter()
+                .any(|c| c.id == id && c.state != State::Dismissed)
+                || self.reader.detached.iter().any(|d| d.id == id)
+        })
+    }
+
+    // Who has the keys (DESIGN.md, "Card keys"). A card takes them from a press on it or ⌥] / ⌥[
+    // and from nothing else: `reader_press_card`, `reader_press_sheet`, `reader_step`. Opened any
+    // other way (`reader_show`) they stay in the text, and `reader_settle_keys` gives them back
+    // when what had them has gone.
+
+    /// Gives the keys back to the text, the caret where it was, when what had them has gone
+    /// (deleted, dismissed, fair point, another window, the end of the offer, a reload) or is
+    /// not drawn. Runs after every change of the workspace, before the next key.
+    pub(crate) fn reader_settle_keys(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view != crate::app::View::Doc {
+            return;
+        }
+        let r = &self.reader;
+        let gone = if r.focus.is_focused(window) {
+            // the phone's Detached-only sheet holds them for its Esc, with no card in it
+            let sheet = r.sheet_alone && self.layout_seen == crate::delu_mobile::Layout::Compact;
+            !self.reader_cards_drawn() || !(sheet || self.reader_keyed(r.selected.as_deref()))
+        } else if r.note_field.focus_handle(cx).is_focused(window) {
+            !self.reader_keyed(r.editing.as_deref())
+        } else if r.reply_field.focus_handle(cx).is_focused(window) {
+            !self.reader_keyed(r.replying.as_deref())
+        } else {
+            false
+        };
+        if gone {
+            self.reader_focus_editor(window, cx);
+        }
+    }
+
+    /// A press on the phone's sheet or a tablet's card in the flow gives the card the keys,
+    /// unless a field in it took the press.
+    pub(crate) fn reader_press_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.default_prevented()
+            && self.reader_keyed(self.reader.selected.as_deref())
+            && !self.reader.focus.contains_focused(window, cx)
+        {
+            window.focus(&self.reader.focus, cx);
+            self.reader_notify_margin(cx);
+            cx.notify();
+        }
+    }
+
+    /// A press on a card or a Detached entry picks it. On the one already open it gives the
+    /// card the keys back; with the keys already there it shuts it.
+    pub(crate) fn reader_press_card(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shut = self.reader.selected.as_deref() == Some(id)
+            && self.reader.focus.contains_focused(window, cx);
+        self.reader_select((!shut).then(|| id.to_owned()), window, cx);
+    }
+
+    /// Picks a note: opens it in the margin, highlights its span and gives its card the keys.
+    /// `None` shuts the open one, the keys back in the text.
     pub(crate) fn reader_select(
         &mut self,
         id: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.reader_open_card(id, true, window, cx);
+    }
+
+    /// Opens a note with the keys in the text: a press on its underlined or highlighted words,
+    /// the bar's button, the pill. Its card shows no key chips and typing goes into the note.
+    pub(crate) fn reader_show(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader_open_card(Some(id), false, window, cx);
+    }
+
+    fn reader_open_card(
+        &mut self,
+        id: Option<String>,
+        keys: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -4244,9 +4470,6 @@ impl Workspace {
         }
         self.reader.sheet_alone = false;
         let opened = id.is_some() && self.reader.selected != id;
-        let own = id
-            .as_ref()
-            .is_some_and(|i| self.reader.cards.iter().any(|c| &c.id == i && c.is_own()));
         self.reader.selected = id;
         // a card or the phone sheet arriving is a playful moment: Delu perks up (its limiter decides)
         if opened {
@@ -4258,13 +4481,17 @@ impl Workspace {
             self.reader_keep_replies(cx);
             self.reader.replying = None;
         }
-        if self.reader.selected.is_some() && own {
-            // your own note takes no keys of its own from the margin: selecting text on it must still work
-        } else if self.reader.selected.is_some() {
-            window.focus(&self.reader.focus, cx);
-        } else if let Some(ed) = &self.editor {
-            let f = ed.read(cx).focus.clone();
-            window.focus(&f, cx);
+        if self.reader.selected.is_some() {
+            // a comment being written keeps the keys in its field
+            let writing =
+                self.reader.editing.is_some() && self.reader.editing == self.reader.selected;
+            if !writing && !keys {
+                self.reader_focus_editor(window, cx);
+            } else if !writing && self.reader_cards_drawn() {
+                window.focus(&self.reader.focus, cx);
+            }
+        } else {
+            self.reader_focus_editor(window, cx);
         }
         self.reader_sync_marks(cx);
         self.reader_notify_margin(cx);
@@ -4345,12 +4572,12 @@ impl Workspace {
                 self.reader_select(None, window, cx);
             } else {
                 self.reader.margin_open = true;
-                self.reader_select(Some(first), window, cx);
+                self.reader_show(first, window, cx);
             }
         } else if self.reader.selected.as_deref() == Some(first.as_str()) {
             self.reader_select(None, window, cx);
         } else {
-            self.reader_select(Some(first), window, cx);
+            self.reader_show(first, window, cx);
         }
         cx.notify();
     }
@@ -4368,8 +4595,14 @@ impl Workspace {
         // top, the Detached list under it): every tap opens something.
         if self.reader.selected.is_some() || self.reader.sheet_alone {
             self.reader_select(None, window, cx);
-        } else if let Some(first) = self.reader.cards.first().map(|c| c.id.clone()) {
-            self.reader_select(Some(first), window, cx);
+        } else if let Some(first) = self
+            .reader
+            .cards
+            .iter()
+            .find(|c| c.state != State::Dismissed)
+            .map(|c| c.id.clone())
+        {
+            self.reader_show(first, window, cx);
         } else if self.reader.detached.is_empty()
             && self.reader.comments_trouble == CommentsTrouble::None
             && self.consent_banner_up(cx, cx.entity_id())
@@ -4591,13 +4824,20 @@ impl Workspace {
         if self.reader_switched(cx) {
             return;
         }
-        let now = Instant::now();
-        self.reader.undo.retain(|(_, until)| *until > now);
+        // The comments hidden with their Undo still on offer, and the state each had.
+        let offered: std::collections::HashMap<String, State> = cx
+            .try_global::<UndoList>()
+            .into_iter()
+            .flat_map(UndoList::running)
+            .map(|(id, was, _)| (id.to_owned(), was))
+            .collect();
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else {
             return;
         };
-        let undo: Vec<String> = self.reader.undo.iter().map(|(i, _)| i.clone()).collect();
         let anns = b.annotations(&path);
+        let pending = |a: &delu_annot::Annotation| {
+            a.state == State::Dismissed && offered.contains_key(a.id.as_str())
+        };
         // locate each quote in the editor's own text
         let texts = self.reader_block_texts(cx);
         let plain: Vec<&str> = texts.iter().map(|(_, t)| t.as_str()).collect();
@@ -4612,21 +4852,32 @@ impl Workspace {
             })
             .collect();
         // Detached: the log says so, or the text is no longer in the editor. Listed, never dropped.
+        // A hidden one is judged by the state Undo would give it back.
         let lost = |a: &delu_annot::Annotation| {
-            a.state != State::Dismissed
-                && (a.state == State::Detached || !anchors.contains_key(a.id.as_str()))
+            let state = offered
+                .get(a.id.as_str())
+                .copied()
+                .filter(|_| pending(a))
+                .unwrap_or(a.state);
+            state != State::Dismissed
+                && (state == State::Detached || !anchors.contains_key(a.id.as_str()))
         };
         // One entry per lost piece of text: the author's highlight on their
         // comment's words is the same entry (the comment under the quote),
         // its Re-attach and Delete acting on both notes.
         self.reader.detached = {
             let mut items: Vec<Detached> = Vec::new();
-            let mut keys: Vec<(String, usize, usize)> = Vec::new();
+            let mut keys: Vec<(String, usize, usize, bool)> = Vec::new();
             for a in anns
                 .iter()
                 .filter(|a| lost(a) && self.reader.editing.as_deref() != Some(a.id.as_str()))
             {
-                let key = (a.anchor.exact.clone(), a.anchor.start, a.anchor.end);
+                let key = (
+                    a.anchor.exact.clone(),
+                    a.anchor.start,
+                    a.anchor.end,
+                    pending(a),
+                );
                 let at = if a.kind == Kind::Highlight || a.kind == Kind::Comment {
                     keys.iter().position(|k| *k == key)
                 } else {
@@ -4638,21 +4889,34 @@ impl Workspace {
                     }
                     Some(i) if items[i].kind == Kind::Highlight && a.kind == Kind::Comment => {
                         let mut item = Detached::from_annotation(a);
+                        item.gone = pending(a);
                         item.also.push(items[i].id.clone());
                         item.also.append(&mut items[i].also);
                         items[i] = item;
                     }
                     _ => {
                         keys.push(key);
-                        items.push(Detached::from_annotation(a));
+                        let mut item = Detached::from_annotation(a);
+                        item.gone = pending(a);
+                        items.push(item);
                     }
                 }
             }
             items
         };
+        // The deleted ones leave the list (and its counts) and keep their places for their lines.
+        self.reader.detached_gone = self
+            .reader
+            .detached
+            .iter()
+            .enumerate()
+            .filter(|(_, d)| d.gone)
+            .map(|(at, d)| (at, d.clone()))
+            .collect();
+        self.reader.detached.retain(|d| !d.gone);
         self.reader.highlights = anns
             .iter()
-            .filter(|a| a.kind == Kind::Highlight && !lost(a))
+            .filter(|a| a.kind == Kind::Highlight && a.state != State::Dismissed && !lost(a))
             .map(|a| Hl {
                 id: a.id.to_string(),
                 quote: a.anchor.exact.clone(),
@@ -4663,14 +4927,14 @@ impl Workspace {
         let shown = |a: &delu_annot::Annotation| {
             if a.kind.is_user() {
                 a.kind == Kind::Comment
-                    && matches!(
+                    && (matches!(
                         a.state,
                         State::Open
                             | State::Stale
                             | State::Uncertain
                             | State::Accepted
                             | State::Pinned
-                    )
+                    ) || pending(a))
             } else {
                 // Stale stays visible (grey, "text changed"): BRIEF §4.3 and
                 // design-notes Anchoring. Hiding it made a typed edit inside
@@ -4678,7 +4942,7 @@ impl Workspace {
                 matches!(
                     a.state,
                     State::Open | State::Stale | State::Uncertain | State::Accepted | State::Pinned
-                ) || undo.contains(&a.id.to_string())
+                ) || pending(a)
             }
         };
         let mut cards: Vec<Card> = anns
@@ -4689,6 +4953,7 @@ impl Workspace {
                         .reader
                         .detached
                         .iter()
+                        .chain(self.reader.detached_gone.iter().map(|(_, d)| d))
                         .any(|d| d.all_ids().iter().any(|i| i == a.id.as_str()))
             })
             .map(|a| {
@@ -4759,13 +5024,29 @@ impl Workspace {
                 .max_by_key(|b| texts.iter().position(|(id, _)| id == b));
             last.and_then(|bl| self.reader_paragraph_number(bl, cx))
         });
-        if self
-            .reader
-            .selected
-            .as_ref()
-            .is_some_and(|s| !self.reader.cards.iter().any(|c| &c.id == s))
-        {
+        // A picked Detached entry stays picked (no sheet shows one on a phone).
+        if self.reader.selected.as_ref().is_some_and(|s| {
+            !self.reader.cards.iter().any(|c| &c.id == s)
+                && (self.layout_seen == crate::delu_mobile::Layout::Compact
+                    || !self.reader.detached.iter().any(|d| &d.id == s))
+        }) {
             self.reader.selected = None;
+        }
+        // Another window dismissed or deleted the card this one had open: it lets go of it too.
+        let gone = |id: &str| {
+            self.reader
+                .cards
+                .iter()
+                .any(|c| c.id == id && c.state == State::Dismissed)
+        };
+        let replying_gone = self.reader.replying.as_deref().is_some_and(&gone);
+        let selected_gone = self.reader.selected.clone().filter(|s| gone(s));
+        if replying_gone {
+            self.reader_keep_replies(cx);
+            self.reader.replying = None;
+        }
+        if let Some(id) = selected_gone {
+            self.reader_let_go(&id);
         }
         self.reader_sync_marks_with(&texts, &anchors, cx);
         self.reader_notify_margin(cx);
@@ -5423,11 +5704,20 @@ impl Workspace {
 
     /// Delete on a note of yours, a highlight, or a detached one.
     pub(crate) fn reader_delete(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.reader_delete_all(std::slice::from_ref(&id.to_owned()), cx);
+    }
+
+    /// Delete the notes one press takes (every note a Detached entry stands for). They are hidden
+    /// at once and Undo brings them back; the deletion is written when the offer closes
+    /// ([`Self::reader_close_undos`]).
+    pub(crate) fn reader_delete_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
         // A stale card from the note before must never delete from it (or
         // from this note) while another note is open.
         if self.reader_switched(cx) {
             return;
         }
+        // Undo brings a half-typed reply back: saved before the card goes.
+        self.reader_keep_replies(cx);
         let Some(path) = self.reader.path.clone() else {
             return;
         };
@@ -5435,57 +5725,68 @@ impl Workspace {
             .reader
             .detached
             .iter()
-            .any(|d| d.all_ids().iter().any(|x| x == id));
-        let removed = match self.reader.bridge.as_mut() {
-            Some(b) => b.remove(&path, &AnnotationId::new(id)),
-            None => return,
+            .any(|d| d.all_ids().iter().any(|x| ids.contains(x)));
+        let Some(b) = self.reader.bridge.as_mut() else {
+            return;
         };
-        match removed {
-            Err(e) => self.reader_card_failed(id, false, e.friendly(), cx),
-            Ok(()) => {
-                // The entry the failure was about is gone: its line goes
-                // with it instead of staying "failed" in the header.
-                if was_detached && let Some(key) = self.reader.note_key().map(str::to_owned) {
-                    self.reader.clear_trouble_at(&key);
-                }
-                if self
-                    .reader
-                    .card_failed
-                    .as_ref()
-                    .is_some_and(|(f, _)| f == id)
-                {
-                    self.reader.card_failed = None;
-                }
+        let anns = b.annotations(&path);
+        let (mut was, mut failed) = (Vec::new(), None);
+        for id in ids {
+            let ann = AnnotationId::new(id.as_str());
+            // gone already (another window, a second press): nothing to take
+            let Some(state) = anns
+                .iter()
+                .find(|a| a.id == ann)
+                .map(|a| a.state)
+                .filter(|s| *s != State::Dismissed)
+            else {
+                continue;
+            };
+            match b.set_state(&path, &ann, State::Dismissed) {
+                Ok(()) => was.push((id.clone(), state)),
+                Err(e) => failed = Some((id.clone(), e.friendly())),
             }
         }
-        if self.reader.editing.as_deref() == Some(id) {
-            self.reader.editing = None;
+        if let Some((id, why)) = failed {
+            self.reader_card_failed(&id, false, why, cx);
         }
-        if self
-            .reader
-            .comment_failed
-            .as_ref()
-            .is_some_and(|(failed, _, _)| failed == id)
+        // The entry the failure was about is gone: its line goes
+        // with it instead of staying "failed" in the header.
+        if was_detached
+            && !was.is_empty()
+            && let Some(key) = self.reader.note_key().map(str::to_owned)
         {
-            self.reader.comment_failed = None;
+            self.reader.clear_trouble_at(&key);
         }
-        if self.reader.selected.as_deref() == Some(id) {
-            self.reader.selected = None;
+        for (id, _) in &was {
+            if self
+                .reader
+                .card_failed
+                .as_ref()
+                .is_some_and(|(f, _)| f == id)
+            {
+                self.reader.card_failed = None;
+            }
+            if self.reader.editing.as_deref() == Some(id.as_str()) {
+                self.reader.editing = None;
+            }
+            if self
+                .reader
+                .comment_failed
+                .as_ref()
+                .is_some_and(|(failed, _, _)| failed == id)
+            {
+                self.reader.comment_failed = None;
+            }
+            if self.reader.replying.as_deref() == Some(id.as_str()) {
+                self.reader.replying = None;
+            }
+            self.reader_let_go(id);
         }
-        // The card is gone for good: its field closes, and its draft goes.
-        if self.reader.replying.as_deref() == Some(id) {
-            self.reader.replying = None;
+        if !was.is_empty() {
+            self.reader_offer_undo(was, true, cx);
         }
-        self.reader.reply_drafts.remove(id);
-        self.reader_keep_replies(cx);
         self.reader_refresh(cx);
-    }
-
-    /// Delete every note a Detached entry stands for.
-    pub(crate) fn reader_delete_all(&mut self, ids: &[String], cx: &mut Context<Self>) {
-        for id in ids {
-            self.reader_delete(id, cx);
-        }
     }
 
     /// Attach the armed Detached notes (`reattach_pending`, chosen on a
@@ -5693,7 +5994,7 @@ impl Workspace {
         serde_json::json!({
             "note": self.reader.path, "status": if self.reader.busy() { "reading" } else { "idle" },
             "statusText": self.reader.status_text(cx, cx.entity_id()), "reserve": self.reader.reserve.get(), "error": self.reader.error(), "notes": notes,
-                        "undo": self.reader.undo.iter().map(|(i, _)| i.clone()).collect::<Vec<_>>(),
+                        "undo": cx.try_global::<UndoList>().into_iter().flat_map(UndoList::running).map(|(id, ..)| id.to_owned()).collect::<Vec<_>>(),
             "fewer": self.reader.fewer.map(|k| format!("{k:?}")), "marginOpen": self.reader.margin_open,
             "highlights": self.reader.highlights.iter().map(|h| serde_json::json!({"id": h.id, "quote": h.quote})).collect::<Vec<_>>(),
             "detached": self.reader.detached.iter().map(|d| serde_json::json!({"id": d.id, "kind": format!("{:?}", d.kind), "quote": d.quote, "body": d.body})).collect::<Vec<_>>(),

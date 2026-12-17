@@ -5,6 +5,8 @@
 #
 #   scripts/linux-build.sh                     x86_64 tarball and AppImage (the release download)
 #   scripts/linux-build.sh --arch aarch64      the same for arm64 Linux (native on this Mac)
+# A numbered beta (X.Y.Z-beta.N) is built with the app's `beta` feature (sync greyed out) unless
+# DELU_APP_FEATURES says otherwise (scripts/lib/channel.sh).
 #   scripts/linux-build.sh --profile test      fast no-LTO build; artefacts carry -test, never release
 #   scripts/linux-build.sh --preflight         image, free space and a cargo check; no artefacts
 #   scripts/linux-build.sh --distro-matrix      after packaging, run the pinned cross-distro smoke matrix
@@ -38,6 +40,13 @@ fi
 export PATH="$HOME/.cargo/bin:$PATH"
 # shellcheck source=cargo-cache.sh
 . "$root/scripts/cargo-cache.sh"
+# shellcheck source=lib/channel.sh
+. "$root/scripts/lib/channel.sh"
+# shellcheck source=lib/no-key-scan.sh
+. "$root/scripts/lib/no-key-scan.sh"
+if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
+  export DELU_APP_FEATURES=beta
+fi
 
 arch=x86_64
 preflight=0
@@ -207,7 +216,10 @@ echo "linux-build: ${mode} $arch in the container"
 feature_args=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then
   feature_args=(-e "DELU_APP_FEATURES=$DELU_APP_FEATURES")
-  echo "linux-build: DELU_APP_FEATURES=$DELU_APP_FEATURES (a dev-feature variant, never a release artefact)"
+  case $DELU_APP_FEATURES in
+    beta) echo "linux-build: DELU_APP_FEATURES=beta (closed-beta package: sync greyed out)" ;;
+    *) echo "linux-build: DELU_APP_FEATURES=$DELU_APP_FEATURES (a dev-feature variant, never a release artefact)" ;;
+  esac
 fi
 set +e
 docker run --rm --platform "$platform" \
@@ -230,6 +242,8 @@ container_status=${PIPESTATUS[0]}
 set -e
 (( container_status == 0 )) || die "the container ${mode} failed (exit $container_status); its log is $log"
 
+# (The AppImage gets the same check inside the container, where it can be unpacked:
+# platforms/linux/package-appimage.sh.)
 # The packaged binaries, not the build tree: no dev-key reader, personal-build marker or dev-proxy entry
 # in what ships (cargo xtask guard no-dev-keys --no-build, as release-native.yaml does for the APK and
 # the .app). A DELU_APP_FEATURES variant is a dev build and is not scanned, except the allow-listed
@@ -244,9 +258,8 @@ if [ "$mode" = build ] && (( scan_ok )); then
   [ -f "$out/$tarball" ] || die "missing $out/$tarball after the build"
   scan=$(mktemp -d "${TMPDIR:-/tmp}/delu-linux-scan.XXXXXX")
   tar -xzf "$out/$tarball" -C "$scan"
-  [ -x "${CARGO_TARGET_DIR:-$root/target}/debug/xtask" ] || (cd "$root" && cargo build -p xtask --locked)
   scan_status=0
-  "$root/scripts/xtask.sh" guard no-dev-keys --no-build "$scan"/delu-pad-*/bin/* || scan_status=$?
+  no_keys "$root" "$scan"/delu-pad-*/bin/* || scan_status=$?
   rm -rf "$scan"
   (( scan_status == 0 )) || die "the packaged binaries in $out/$tarball carry dev-key or personal-build strings"
 fi
