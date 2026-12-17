@@ -9,6 +9,9 @@
 mod ai;
 
 mod check_nav;
+#[cfg(not(target_family = "wasm"))]
+#[path = "render_tests/comment_undo.rs"]
+mod comment_undo;
 
 mod drag;
 

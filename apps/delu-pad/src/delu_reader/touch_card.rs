@@ -10,7 +10,7 @@ use gpui::*;
 use super::bridge::Action;
 use super::kinds;
 use super::margin::MarginView;
-use super::state::{Card, CommentsTrouble};
+use super::state::{Card, CommentsTrouble, UndoList};
 use crate::delu_theme::{self as delu, Token};
 use crate::design::{Button, icon};
 use crate::theme;
@@ -79,6 +79,14 @@ impl MarginView {
         now: i64,
         cx: &mut Context<Self>,
     ) -> Div {
+        // dismissed or deleted: the Undo line stands where the card was
+        if c.state == State::Dismissed && !editing {
+            let deleted = cx
+                .try_global::<UndoList>()
+                .and_then(|l| l.of(&c.id))
+                .is_some_and(|g| g.deleted);
+            return super::margin::gone_strip(&c.id, deleted, cx).justify_center();
+        }
         let sheet = surface == Surface::Sheet;
         let s = kinds::style(c.kind);
         let hue = s.hue();
@@ -1219,6 +1227,7 @@ impl MarginView {
                 .max(200.);
             let (vw, vh) = (env.size.0, vis_bottom);
             let full = replying || (editing && c.is_own());
+            let gone = c.state == State::Dismissed;
             // Glyph tabs (design-notes §11.4/§11.5): 48 px hit height, and the strip scrolls
             // sideways when a note has more margin notes than fit (UI audit F08).
             let tabs = div()
@@ -1275,7 +1284,7 @@ impl MarginView {
                         .font_family(theme::MONO_FONT)
                         .text_size(px(12.))
                         .text_color(ink(Token::Ink3))
-                        .child(format!("{} of {}", pos.0, pos.1)),
+                        .when(!gone, |d| d.child(format!("{} of {}", pos.0, pos.1))),
                 );
             let quote = full.then(|| {
                 div()
@@ -1392,7 +1401,7 @@ impl MarginView {
                         }),
                 )
                 .child(measure)
-                .when(!full && !c.is_own(), |d| {
+                .when(!full && !gone && !c.is_own(), |d| {
                     d.child(
                         div()
                             .mt(px(10.))

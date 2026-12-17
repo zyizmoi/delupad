@@ -2527,7 +2527,7 @@ fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(
-            !w.reader.cards.iter().any(|c| c.id == own),
+            !w.reader.comments().any(|c| c.id == own),
             "Delete removed the own note"
         );
     });
@@ -2635,7 +2635,7 @@ fn phone_own_note_delete_tap_works_with_the_keyboard_up(cx: &mut TestAppContext)
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, _| {
         assert!(
-            !w.reader.cards.iter().any(|c| c.id == own),
+            !w.reader.comments().any(|c| c.id == own),
             "the tap on Delete removed the own note"
         );
     });
