@@ -2475,7 +2475,9 @@ impl Workspace {
                             .map(|e| crate::settings::display_title(&e.title))
                             .unwrap_or_else(|| sel.clone());
                         let groups = self.gx_connections(sel, cx);
-                        let conn: usize = groups.iter().map(|(_, h)| h.len()).sum();
+                        let conn = super::scene::counted_hops(groups.iter().flat_map(|(ty, h)| {
+                            h.iter().map(|h| (*ty, h.other.note().map(|k| k.as_str())))
+                        }));
                         let notes: std::collections::HashSet<String> = groups
                             .iter()
                             .flat_map(|(_, h)| h)
