@@ -14,13 +14,22 @@
 
 use delu_annot::Anchor;
 use delu_graph::{
-    Actor, AiFact, Card, CardSource, CardWord, ChangeHere, Decisions, Edge, EdgeId, EdgeType,
-    Evidence, ExtractConfig, FilesFact, FindAnswer, FindConfidence, GraphData, LastLineFacts,
-    LinePair, LogPick, MarkKey, NoteKey, NoteOp, NoteSource, Offer, Origin, PetGraphEngine, Pick,
-    PickEffect, RelationEvent, RelationKey, Seen, SimilarFact, Sitting, Status, StemResolver, Undo,
-    UndoRefused, Weight, Wrote, cards, cards_seen, check_candidates, hidden_edges, ingest,
-    last_line, pick_effect, saved_finds, tension_cards,
+    Actor, AiFact, Card, CardSource, CardWord, Cards, ChangeHere, Decisions, Edge, EdgeId,
+    EdgeType, Evidence, ExtractConfig, FilesFact, FindAnswer, FindConfidence, GraphData,
+    LastLineFacts, LinePair, LogPick, MarkKey, NoteKey, NoteOp, NoteSource, Offer, Origin,
+    PetGraphEngine, Pick, PickEffect, RelationEvent, RelationKey, Seen, SimilarFact, Sitting,
+    Status, StemResolver, Undo, UndoRefused, Weight, Wrote, cards, check_candidates, hidden_edges,
+    ingest, last_line, pick_effect, saved_finds,
 };
+
+/// The edges the drawing leaves out, as the app asks for them.
+fn hidden(data: &GraphData, log: &Decisions, finds: bool) -> Vec<EdgeId> {
+    let seen = Seen {
+        finds,
+        saved_finds: true,
+    };
+    hidden_edges(data, &Cards::new(data, log, &[], seen))
+}
 
 fn k(path: &str) -> NoteKey {
     NoteKey::new(path).unwrap()
@@ -783,7 +792,7 @@ fn shown(
 ) -> (Option<Card>, Vec<EdgeType>) {
     let mut graph = data.clone();
     log.apply(&mut graph);
-    let gone = hidden_edges(&graph, log, &[], true);
+    let gone = hidden(&graph, log, true);
     let lines = graph
         .edges()
         .iter()
@@ -1263,17 +1272,18 @@ fn a_tension_is_every_pair_whose_card_says_disagrees() {
         7,
     )]);
     log.apply(&mut data);
-    let found = tension_cards(&data, &log, &[], Seen::all(true));
+    let found = Cards::new(&data, &log, &[], Seen::all());
     let pairs: Vec<(&str, &str)> = found
-        .iter()
+        .tensions()
         .map(|c| (c.open().as_str(), c.other().as_str()))
         .collect();
     assert_eq!(
         pairs,
         [("a.md", "b.md"), ("c.md", "d.md"), ("e.md", "f.md")]
     );
+    let tensions: Vec<Card> = found.tensions().cloned().collect();
     let engine = PetGraphEngine::new(data).with_decisions(log);
-    let list = engine.tensions_of_cards(&found);
+    let list = engine.tensions_of_cards(&tensions);
     let quotes: Vec<usize> = list.iter().map(|t| t.edge.quotes.len()).collect();
     assert_eq!(quotes, [2, 0, 0], "newest first, and no quote is made up");
     assert_eq!(
@@ -1324,7 +1334,7 @@ fn not_related_about_one_passage_leaves_the_two_notes_alone() {
             card.sources().contains(&CardSource::SimilarTopic),
             "the two notes are still alike"
         );
-        assert!(!hidden_edges(&data, &decisions, &[], true).contains(&line));
+        assert!(!hidden(&data, &decisions, true).contains(&line));
     }
 }
 
@@ -2068,7 +2078,7 @@ fn two_finds_for_the_same_notes_leave_one_in_the_graph() {
             Status::Proposed,
             0.9,
         );
-        let hidden = hidden_edges(&data, &Decisions::default(), &[], true);
+        let hidden = hidden(&data, &Decisions::default(), true);
         assert_eq!(hidden, vec![pair], "the tension is the one shown");
         assert!(!hidden.contains(&margin));
         let all = cards(&a, &data, &Decisions::default(), &[], true);
@@ -2098,7 +2108,7 @@ fn a_low_find_is_not_drawn_and_a_medium_one_is() {
             Status::Live,
             weight,
         );
-        let hidden = hidden_edges(&data, &Decisions::default(), &[], true);
+        let hidden = hidden(&data, &Decisions::default(), true);
         assert_eq!(!hidden.contains(&id), drawn, "weight {weight}");
         assert_eq!(
             cards(&a, &data, &Decisions::default(), &[], true).len(),
@@ -2119,22 +2129,14 @@ fn switched_off_leaves_marks_and_no_finds() {
     let (a, b) = (k("a.md"), k("b.md"));
     let id = reader_edge(&mut data, EdgeType::PullsAgainst, &a, &b, Status::Live, 0.7);
     let log = Decisions::default();
-    assert_eq!(hidden_edges(&data, &log, &[], false), vec![id.clone()]);
+    assert_eq!(hidden(&data, &log, false), vec![id.clone()]);
     let off = Seen {
         finds: false,
-        ..Seen::all(true)
+        saved_finds: true,
     };
-    let shown = cards_seen(&a, &data, &log, &[], off);
+    let shown = Cards::new(&data, &log, &[], off).of(&a, true);
     assert_eq!(shown.len(), 1, "the mark alone");
     assert_eq!(shown[0].other(), &k("c.md"));
-
-    let was = std::collections::HashMap::from([(id.clone(), Status::Live)]);
-    data.edge_mut(&id).unwrap().status = Status::Stale;
-    let seen = Seen {
-        hidden: Some(&was),
-        ..Seen::all(true)
-    };
-    assert_eq!(cards_seen(&a, &data, &log, &[], seen).len(), 2);
 }
 
 /// A margin note dismissed answers the find, and leaves the similar topic where it was.
@@ -2164,7 +2166,7 @@ fn a_dismissed_margin_note_leaves_the_similar_topic() {
     let all = cards(&a, &data, &log, &[], true);
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].word(), CardWord::SimilarTopic);
-    assert_eq!(hidden_edges(&data, &log, &[], true), vec![pair]);
+    assert_eq!(hidden(&data, &log, true), vec![pair]);
 }
 
 /// Not related takes the device's line with the find.
@@ -2189,6 +2191,6 @@ fn not_related_takes_the_similar_line_too() {
         2,
     )]);
     log.apply(&mut data);
-    assert!(hidden_edges(&data, &log, &[], true).contains(&similar));
+    assert!(hidden(&data, &log, true).contains(&similar));
     assert!(cards(&a, &data, &log, &[], true).is_empty());
 }

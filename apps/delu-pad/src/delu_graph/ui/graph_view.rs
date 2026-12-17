@@ -8,6 +8,7 @@ use gpui::*;
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num, sample};
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
 use super::last_line::EndLine;
+use super::note_cards::in_filter;
 use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS, hidden_words};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
@@ -2463,9 +2464,8 @@ impl Workspace {
             if let Some((d, t)) = building {
                 left.push(format!("Reading notes for meaning \u{b7} {d} of {t}"));
             } else {
-                let total = scene.map_or(0, |s| s.connections);
-                let shown = scene.map_or(0, |s| s.connections_visible(self.gx.mask));
-                let lines = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
+                let total = scene.map_or(0, |s| s.edges.len());
+                let shown = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
                 let focus = if phone_focused || !self.gx_touch_phone() {
                     self.gx.selected.as_ref().map(|sel| {
                         let title = self
@@ -2474,16 +2474,12 @@ impl Workspace {
                             .find(|e| e.meta.rel.eq_ignore_ascii_case(sel))
                             .map(|e| crate::settings::display_title(&e.title))
                             .unwrap_or_else(|| sel.clone());
-                        let groups = self.gx_connections(sel, cx);
-                        let conn = super::scene::counted_hops(groups.iter().flat_map(|(ty, h)| {
-                            h.iter().map(|h| (*ty, h.other.note().map(|k| k.as_str())))
-                        }));
-                        let notes: std::collections::HashSet<String> = groups
+                        let connections = self
+                            .gx_cards(sel, cx)
                             .iter()
-                            .flat_map(|(_, h)| h)
-                            .filter_map(|h| h.other.note().map(|k| k.as_str().to_owned()))
-                            .collect();
-                        (title, self.gx.depth, conn, notes.len())
+                            .filter(|c| in_filter(c, self.gx.mask))
+                            .count();
+                        (title, self.gx.depth, connections)
                     })
                 } else {
                     None
@@ -2493,9 +2489,7 @@ impl Workspace {
                     areas: st.areas,
                     total,
                     shown,
-                    lines,
                     focus,
-                    small_no_areas: st.notes <= 10 && st.areas == 0,
                     short: self.gx_touch_phone(),
                 }));
                 if let Some(line) = self.gx_scope_line()
@@ -3149,22 +3143,20 @@ pub(crate) struct StatusLineState {
     pub(crate) areas: usize,
     pub(crate) total: usize,
     pub(crate) shown: usize,
-    pub(crate) lines: usize,
-    /// Title, depth, unique neighbours and connections at that depth.
-    pub(crate) focus: Option<(String, u8, usize, usize)>,
-    pub(crate) small_no_areas: bool,
-    /// Phone strip: the long forms (the focus title, "shown of", the lines-drawn
-    /// sentence, and the library counts beside a focus) are dropped so the whole
-    /// line fits a 360 px strip without an ellipsis.
+    /// Title, depth and connections of the focused note.
+    pub(crate) focus: Option<(String, u8, usize)>,
+    /// Phone strip: the long forms (the focus title, "shown of" and the library counts
+    /// beside a focus) are dropped so the whole line fits a 360 px strip without an
+    /// ellipsis.
     pub(crate) short: bool,
 }
 
 pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
     let mut left = Vec::new();
-    if let Some((title, depth, conn, notes)) = &s.focus {
-        // Items 8/21: the focused note's own counts replace the library's, in
-        // plain words ("1 step out", "12 connections to 9 notes") with no
-        // second, contradicting note count beside the library total.
+    if let Some((title, depth, conn)) = &s.focus {
+        // Items 8/21: the focused note's own count replaces the library's, in
+        // plain words ("1 step out", "9 connections") with no second, contradicting
+        // note count beside the library total.
         if !s.short {
             left.push(title.clone());
         }
@@ -3174,11 +3166,9 @@ pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
             if *depth == 1 { "" } else { "s" }
         ));
         left.push(format!(
-            "{} connection{} to {} note{}",
+            "{} connection{}",
             fmt_n(*conn),
-            if *conn == 1 { "" } else { "s" },
-            fmt_n(*notes),
-            if *notes == 1 { "" } else { "s" }
+            if *conn == 1 { "" } else { "s" }
         ));
         return left;
     }
@@ -3203,13 +3193,6 @@ pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
             if s.shown == 1 { "" } else { "s" }
         ));
     }
-    if s.small_no_areas && s.lines > 0 && !s.short {
-        left.push(format!(
-            "{} line{} drawn: notes connected in several ways share one line and a count",
-            fmt_n(s.lines),
-            if s.lines == 1 { "" } else { "s" }
-        ));
-    }
     left
 }
 
@@ -3218,59 +3201,35 @@ mod status_line_tests {
     use super::{StatusLineState, status_line};
 
     #[test]
-    fn a_library_with_areas_never_says_lines_drawn() {
+    fn a_library_says_its_notes_areas_and_connections() {
         let line = status_line(&StatusLineState {
             notes: 412,
             areas: 9,
             total: 12,
             shown: 12,
-            lines: 9,
             focus: None,
-            small_no_areas: false,
             short: false,
         })
         .join(" \u{b7} ");
         assert_eq!(line, "412 notes \u{b7} 9 areas \u{b7} 12 connections");
-        assert!(!line.contains("lines drawn"));
     }
 
     #[test]
-    fn the_ten_note_library_says_lines_drawn_in_full() {
-        let line = status_line(&StatusLineState {
-            notes: 10,
-            areas: 0,
-            total: 14,
-            shown: 14,
-            lines: 12,
-            focus: None,
-            small_no_areas: true,
-            short: false,
-        })
-        .join(" \u{b7} ");
-        assert_eq!(
-            line,
-            "10 notes \u{b7} 14 connections \u{b7} 12 lines drawn: notes connected in several ways share one line and a count"
-        );
-    }
-
-    #[test]
-    fn a_focus_names_the_focus_connection_and_note_counts() {
+    fn a_focus_names_the_focus_and_its_connections() {
         let line = status_line(&StatusLineState {
             notes: 2014,
             areas: 41,
             total: 6880,
             shown: 6880,
-            lines: 1234,
-            focus: Some(("Stop making cities build parking".into(), 1, 12, 9)),
-            small_no_areas: false,
+            focus: Some(("Stop making cities build parking".into(), 1, 12)),
             short: false,
         })
         .join(" \u{b7} ");
         // Item 8/21: no "focus:"/"depth" internal words, and no second note count
-        // beside the library's: the focused note's own counts say it plainly.
+        // beside the library's: the focused note's own count says it plainly.
         assert_eq!(
             line,
-            "Stop making cities build parking \u{b7} 1 step out \u{b7} 12 connections to 9 notes"
+            "Stop making cities build parking \u{b7} 1 step out \u{b7} 12 connections"
         );
     }
 
@@ -3281,9 +3240,7 @@ mod status_line_tests {
             areas: 41,
             total: 19210,
             shown: 6880,
-            lines: 1234,
             focus: None,
-            small_no_areas: false,
             short: false,
         })
         .join(" \u{b7} ");
@@ -3300,21 +3257,17 @@ mod status_line_tests {
             areas: 41,
             total: 19210,
             shown: 6880,
-            lines: 1234,
-            focus: Some(("Stop making cities build parking".into(), 1, 12, 9)),
-            small_no_areas: false,
+            focus: Some(("Stop making cities build parking".into(), 1, 12)),
             short: true,
         })
         .join(" \u{b7} ");
-        assert_eq!(line, "1 step out \u{b7} 12 connections to 9 notes");
+        assert_eq!(line, "1 step out \u{b7} 12 connections");
         let plain = status_line(&StatusLineState {
             notes: 2014,
             areas: 41,
             total: 6880,
             shown: 6880,
-            lines: 1234,
             focus: None,
-            small_no_areas: false,
             short: true,
         })
         .join(" \u{b7} ");

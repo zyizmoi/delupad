@@ -1855,14 +1855,6 @@ impl GraphModel {
             .unwrap_or_default()
     }
 
-    /// Neighbours up to `depth` steps out.
-    pub(crate) fn neighbours(&self, path: &str, depth: u8) -> Vec<Hop> {
-        self.core
-            .as_ref()
-            .map(|c| c.neighbours(path, depth))
-            .unwrap_or_default()
-    }
-
     /// Tensions of a note, or of the library.
     pub(crate) fn tensions(&self, path: Option<&str>) -> Vec<Tension> {
         self.core
@@ -1882,6 +1874,11 @@ impl GraphModel {
             .as_ref()
             .and_then(GraphCore::petgraph)
             .map(delu_graph::PetGraphEngine::data)
+    }
+
+    /// One card per pair of the graph [`Self::data`] gives.
+    pub(crate) fn card_table(&self) -> Option<&delu_graph::Cards> {
+        self.core.as_ref().map(GraphCore::card_table)
     }
 
     /// The area a note is in.

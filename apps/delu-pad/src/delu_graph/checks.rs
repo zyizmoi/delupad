@@ -12,8 +12,8 @@ use delu_ai::{CacheTtl, CompletionRequest, Message, ModelRef, Part, Role, Sessio
 #[cfg(test)]
 use delu_graph::Reason;
 use delu_graph::{
-    CheckOutcome, Denied, Dropped, EdgeId, EdgeType, NoteKey, NoteTexts, RawRelation,
-    RelationEvent, Status, check_relation,
+    CheckOutcome, Denied, Dropped, EdgeType, NoteKey, NoteTexts, RawRelation, RelationEvent,
+    Status, check_relation,
 };
 
 use super::build::basis;
@@ -243,28 +243,10 @@ fn hash_of(core: &GraphCore, k: &NoteKey) -> u64 {
     core.hash(k).unwrap_or(0)
 }
 
-fn already_related(core: &GraphCore, a: &NoteKey, b: &NoteKey) -> bool {
-    let Some(pg) = core.petgraph() else {
-        return false;
-    };
-    [
-        EdgeType::Supports,
-        EdgeType::ExpandsOn,
-        EdgeType::PullsAgainst,
-        EdgeType::SameQuestion,
-    ]
-    .into_iter()
-    .any(|ty| {
-        [(a, b), (b, a)].into_iter().any(|(x, y)| {
-            let id = EdgeId::derive(ty, x.as_str(), y.as_str(), "");
-            pg.data().edge(&id).is_some() || pg.decisions().get(&id).is_some()
-        })
-    })
-}
-
-/// The pairs worth a check: each note's similar edges and same-question edges (cheap and local), not
-/// in the ignored folders, not already related, decided or checked. Best score first. With `scope`,
-/// only pairs that include one of those notes ("when a block settles, only that note's candidates").
+/// The pairs worth a check: the cards Delu has an open question about (similar topic or same
+/// question, not marked, answered or found), without those already checked. Best score first.
+/// With `scope`, only pairs that include one of those notes ("when a block settles, only that
+/// note's candidates").
 pub(crate) fn candidates(
     core: &GraphCore,
     prefs: &GraphPrefs,
@@ -273,45 +255,17 @@ pub(crate) fn candidates(
     model: &str,
     limit: usize,
 ) -> Vec<(NoteKey, NoteKey)> {
-    let Some(pg) = core.petgraph() else {
-        return Vec::new();
-    };
-    let mut found: Vec<(f32, NoteKey, NoteKey)> = Vec::new();
-    for e in pg.data().edges() {
-        if !matches!(e.ty, EdgeType::SimilarTo | EdgeType::SameQuestion) || e.status != Status::Live
-        {
-            continue;
-        }
-        let (Some(a), Some(b)) = (
-            pg.data().note(e.from).map(|n| n.key.clone()),
-            pg.data().note(e.to).map(|n| n.key.clone()),
-        ) else {
-            continue;
-        };
-        if prefs.ignores(a.as_str()) || prefs.ignores(b.as_str()) {
-            continue;
-        }
-        if scope.is_some_and(|s| !s.contains(&a) && !s.contains(&b)) {
-            continue;
-        }
-        if checked.has(&Checked::key(hash_of(core, &a), hash_of(core, &b), model))
-            || already_related(core, &a, &b)
-        {
-            continue;
-        }
-        found.push((e.weight.get(), a, b));
-    }
-    found.sort_by(|x, y| {
-        y.0.total_cmp(&x.0)
-            .then_with(|| x.1.cmp(&y.1))
-            .then_with(|| x.2.cmp(&y.2))
-    });
-    let mut seen = HashSet::new();
-    found
+    core.card_table()
+        .check_candidates()
         .into_iter()
-        .filter(|(_, a, b)| seen.insert((a.clone(), b.clone())))
+        .map(|c| (c.a, c.b))
+        .filter(|(a, b)| {
+            !prefs.ignores(a.as_str())
+                && !prefs.ignores(b.as_str())
+                && scope.is_none_or(|s| s.contains(a) || s.contains(b))
+                && !checked.has(&Checked::key(hash_of(core, a), hash_of(core, b), model))
+        })
         .take(limit)
-        .map(|(_, a, b)| (a, b))
         .collect()
 }
 
@@ -872,7 +826,8 @@ pub(crate) mod tests {
         build(&mut core, Some(emb));
         let prefs = GraphPrefs::default();
         let checked = Checked::default();
-        let plan = plan(&core, &prefs, None, &checked, &model(), None, MAX_PAIRS)
+        // The best pair alone.
+        let plan = plan(&core, &prefs, None, &checked, &model(), None, 1)
             .expect("the two notes are similar candidates");
         assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
         let pair = &plan.pairs[0];
@@ -925,7 +880,12 @@ pub(crate) mod tests {
         for k in out.checked {
             checked.add(k);
         }
-        assert!(candidates(&core, &prefs, None, &checked, &model().to_string(), 5).is_empty());
+        let left = candidates(&core, &prefs, None, &checked, &model().to_string(), 5);
+        let answered = &plan.pairs[0];
+        assert!(
+            !left.contains(&(answered.a.clone(), answered.b.clone())),
+            "{left:?}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -972,7 +932,8 @@ pub(crate) mod tests {
         build(&mut core, Some(emb));
         let prefs = GraphPrefs::default();
         let checked = Checked::default();
-        let plan = plan(&core, &prefs, None, &checked, &model(), None, MAX_PAIRS)
+        // The best pair alone.
+        let plan = plan(&core, &prefs, None, &checked, &model(), None, 1)
             .expect("the two notes are similar candidates");
         assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
         let reply =
@@ -1157,7 +1118,9 @@ pub(crate) mod tests {
             .expect("the two notes are similar candidates");
         let out = apply_reply(&mut core, &plan, "{\"pairs\":[]}", "mock", 99).unwrap();
         assert_eq!(out.proposed, 0);
-        assert_eq!(out.checked.len(), 1, "the omitted pair is still checked");
+        // Two pairs have a "Similar topic" card: one by the whole notes, one by a paragraph of
+        // each. Both are asked.
+        assert_eq!(out.checked.len(), 2, "an omitted pair is still checked");
         let mut checked = Checked::default();
         for k in out.checked {
             checked.add(k);

@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use super::atoms::{c, sample};
 use super::panel::{plain_evidence, shown_quote, title_of};
-use super::scene::{self, Filter};
+use super::scene::{self, filter_bits, word_filter};
 use super::{ExpandedRow, UndoToast};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -49,27 +49,9 @@ pub(crate) fn only_similar(card: &Card) -> bool {
         .all(|s| matches!(s, CardSource::SimilarTopic | CardSource::SameQuestion))
 }
 
-/// The line type of a card's word.
-fn word_filter(word: CardWord) -> Filter {
-    match word {
-        CardWord::SimilarTopic => Filter::Similar,
-        CardWord::Agrees => Filter::Backs,
-        CardWord::Disagrees => Filter::Pulls,
-        CardWord::ExpandsOn => Filter::Expands,
-        CardWord::SameQuestion => Filter::SameQuestion,
-        _ => Filter::Links,
-    }
-}
-
-/// Whether the shown line types hold this card: the type of its word, or a link's when the
-/// note links.
+/// Whether the shown line types hold this card.
 pub(crate) fn in_filter(card: &Card, mask: u16) -> bool {
-    let link = if is_linked(card) {
-        Filter::Links.bit()
-    } else {
-        0
-    };
-    mask & (word_filter(card.word()).bit() | link) != 0
+    mask & filter_bits(card) != 0
 }
 
 fn word_label(word: CardWord) -> &'static str {

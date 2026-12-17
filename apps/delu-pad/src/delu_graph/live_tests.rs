@@ -109,17 +109,19 @@ fn run(
 
 fn totals_of(
     data: &delu_graph::GraphData,
+    cards: &delu_graph::Cards,
     areas: &[delu_graph::AreaView],
     area_of: &dyn Fn(&delu_graph::NoteKey) -> Option<u32>,
     tensions: usize,
     proposed: usize,
     mine: Vec<(String, usize)>,
 ) -> Totals {
-    let scene = Scene::build(data, &[], areas, area_of, &std::collections::HashMap::new());
+    let empty = std::collections::HashMap::new();
+    let scene = Scene::build(data, cards, &[], areas, area_of, &empty);
     Totals {
         notes: data.note_nodes().count(),
         areas: areas.len(),
-        connections: scene.connections,
+        connections: scene.edges.len(),
         tensions,
         proposed,
         mine,
@@ -143,6 +145,7 @@ fn live(cx: &mut VisualTestContext, ws: &Entity<Workspace>, watch: &str) -> Opti
         let areas = g.areas();
         Some(totals_of(
             data,
+            g.card_table()?,
             &areas,
             &|k| g.area_of(k),
             g.tensions(None).len(),
@@ -167,6 +170,7 @@ fn fresh(lib: &Path, watch: &str) -> Totals {
     let data = core.petgraph().unwrap().data();
     let t = totals_of(
         data,
+        core.card_table(),
         &core.areas(),
         &|k| core.area_of(k),
         core.tensions(None).len(),
@@ -444,6 +448,7 @@ fn laid_out(
     let areas = core.areas();
     let scene = Scene::build(
         data,
+        core.card_table(),
         &pos,
         &areas,
         |k: &delu_graph::NoteKey| core.area_of(k),

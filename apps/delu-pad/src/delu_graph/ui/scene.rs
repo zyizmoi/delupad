@@ -4,7 +4,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use delu_graph::{AreaView, EdgeId, EdgeType, GraphData, NoteKey, Point};
+use delu_graph::{AreaView, Card, CardWord, Cards, EdgeId, EdgeType, GraphData, NoteKey, Point};
+
+use super::note_cards::is_linked;
 
 /// The eight relation chips, in key order 1 to 8 (spec 6.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +74,34 @@ impl Filter {
     }
 }
 
+/// The line type of a card's word.
+pub(crate) fn word_filter(word: CardWord) -> Filter {
+    match word {
+        CardWord::SimilarTopic => Filter::Similar,
+        CardWord::Agrees => Filter::Backs,
+        CardWord::Disagrees => Filter::Pulls,
+        CardWord::ExpandsOn => Filter::Expands,
+        CardWord::SameQuestion => Filter::SameQuestion,
+        _ => Filter::Links,
+    }
+}
+
+/// The chips that hold a pair: the type of its card's word, and Links when a note links.
+pub(crate) fn filter_bits(card: &Card) -> u16 {
+    let linked = if is_linked(card) {
+        Filter::Links.bit()
+    } else {
+        0
+    };
+    word_filter(card.word()).bit() | linked
+}
+
+/// The cards of a graph built by hand, for tests that build a scene from one.
+#[cfg(test)]
+pub(crate) fn cards_of(data: &GraphData) -> Cards {
+    Cards::new(data, &Default::default(), &[], delu_graph::Seen::all())
+}
+
 /// Every chip on.
 pub(crate) const ALL_ON: u16 = 0xff;
 
@@ -114,34 +144,6 @@ pub(crate) fn rank(ty: EdgeType) -> u8 {
     }
 }
 
-/// A note's connections for the status strip, from each hop's type and other note: the
-/// table's rule, a similar hop counts only when it is all that is known of the two.
-pub(crate) fn counted_hops<'a>(
-    hops: impl Iterator<Item = (EdgeType, Option<&'a str>)> + Clone,
-) -> usize {
-    let known: HashSet<&str> = hops
-        .clone()
-        .filter(|(ty, _)| says_more_than_similar(*ty))
-        .filter_map(|(_, note)| note)
-        .collect();
-    hops.filter(|(ty, note)| *ty != EdgeType::SimilarTo || note.is_none_or(|n| !known.contains(n)))
-        .count()
-}
-
-/// Whether a relation between two notes says how they stand, beyond what the device found.
-fn says_more_than_similar(ty: EdgeType) -> bool {
-    matches!(
-        ty,
-        EdgeType::LinksTo
-            | EdgeType::Embeds
-            | EdgeType::RelatesTo
-            | EdgeType::SameQuestion
-            | EdgeType::PullsAgainst
-            | EdgeType::Supports
-            | EdgeType::ExpandsOn
-    )
-}
-
 /// A note.
 #[derive(Debug, Clone)]
 pub(crate) struct SNode {
@@ -179,12 +181,12 @@ pub(crate) struct SIdeaEdge {
     pub(crate) ty: delu_graph::EdgeType,
 }
 
-/// One line: every relation between two notes, merged.
+/// One line: a pair's card, as the canvas draws it.
 #[derive(Debug, Clone)]
 pub(crate) struct SEdge {
     pub(crate) a: u32,
     pub(crate) b: u32,
-    /// The relations on this line: type and id.
+    /// The edges the card's line is drawn from ([`delu_graph::Card::line`]), strongest style first.
     pub(crate) rels: Vec<(EdgeType, EdgeId)>,
     pub(crate) mask: u16,
 }
@@ -344,10 +346,8 @@ pub(crate) struct Scene {
     pub(crate) by_path: HashMap<String, u32>,
     pub(crate) adj: Vec<Vec<u32>>,
     pub(crate) bounds: [f32; 4],
-    /// Connections (relations) counted, against lines drawn (merged pairs).
-    pub(crate) connections: usize,
-    /// Relations per filter chip, counted once in the build pass above (round 5:
-    /// the chips read these instead of rescanning every edge per render).
+    /// Lines per filter chip, counted once in the build pass (round 5: the chips read these
+    /// instead of rescanning every line per render).
     pub(crate) filter_counts: [usize; 8],
     pub(crate) loose: Vec<u32>,
     /// The notes of each tag (the tag without `#`), for the scope's "A tag": one pass
@@ -435,6 +435,7 @@ impl Scene {
     /// Builds the scene from the graph data, the layout and the areas. Notes with no position yet sit at the origin.
     pub(crate) fn build(
         data: &GraphData,
+        cards: &Cards,
         positions: &[(NoteKey, Point)],
         areas: &[AreaView],
         area_of: impl Fn(&NoteKey) -> Option<u32>,
@@ -459,40 +460,35 @@ impl Scene {
                 ideas: Vec::new(),
             });
         }
-        let ends = |e: &delu_graph::Edge| {
-            let (&a, &b) = (node_ix.get(&e.from.index())?, node_ix.get(&e.to.index())?);
-            (e.status.is_visible() && a != b).then(|| (a.min(b), a.max(b)))
-        };
-        // A pair is counted once: its similar line stands only while similar is all that is
-        // known of the two notes, as their card says "Similar topic" only then (spec 5.5).
-        let known: HashSet<(u32, u32)> = data
-            .edges()
-            .iter()
-            .filter(|e| says_more_than_similar(e.ty))
-            .filter_map(&ends)
-            .collect();
-        let mut pair: HashMap<(u32, u32), usize> = HashMap::new();
-        for e in data.edges() {
-            let Some(key) = ends(e) else {
+        // A line is a card: one per pair, the word, the chips and the counts as the list has
+        // them (spec 5.5).
+        for card in cards.all() {
+            let (Some(&a), Some(&b)) = (
+                s.by_path.get(card.open().as_str()),
+                s.by_path.get(card.other().as_str()),
+            ) else {
                 continue;
             };
-            if e.ty == EdgeType::SimilarTo && known.contains(&key) {
+            let mut rels = card.line().to_vec();
+            if rels.is_empty() {
                 continue;
             }
-            s.connections += 1;
-            s.filter_counts[Filter::of(e.ty) as usize] += 1;
-            let at = *pair.entry(key).or_insert_with(|| {
-                s.edges.push(SEdge {
-                    a: key.0,
-                    b: key.1,
-                    rels: Vec::new(),
-                    mask: 0,
-                });
-                s.edges.len() - 1
+            rels.sort_by_key(|r| rank(r.0));
+            let cites = if rels.iter().any(|r| r.0 == EdgeType::Cites) {
+                Filter::Cites.bit()
+            } else {
+                0
+            };
+            let mask = filter_bits(card) | cites;
+            for f in Filter::ALL {
+                s.filter_counts[f as usize] += usize::from(mask & f.bit() != 0);
+            }
+            s.edges.push(SEdge {
+                a: a.min(b),
+                b: a.max(b),
+                rels,
+                mask,
             });
-            let edge = &mut s.edges[at];
-            edge.mask |= Filter::of(e.ty).bit();
-            edge.rels.push((e.ty, e.id.clone()));
         }
         // Tags as scope sets: a visible tag edge names a tag node and
         // a note; the relation filter mask does not narrow the scope.
@@ -520,8 +516,7 @@ impl Scene {
             notes.dedup();
         }
         s.adj = vec![Vec::new(); s.nodes.len()];
-        for (i, e) in s.edges.iter_mut().enumerate() {
-            e.rels.sort_by_key(|r| rank(r.0));
+        for (i, e) in s.edges.iter().enumerate() {
             s.adj[e.a as usize].push(i as u32);
             s.adj[e.b as usize].push(i as u32);
         }
@@ -632,15 +627,6 @@ impl Scene {
     /// Lines that pass the relation chips `mask`: the ones that are drawn.
     pub(crate) fn lines_visible(&self, mask: u16) -> usize {
         self.edges.iter().filter(|e| e.mask & mask != 0).count()
-    }
-
-    /// Relations that pass the relation chips, counted on the underlying edges (not the merged lines).
-    pub(crate) fn connections_visible(&self, mask: u16) -> usize {
-        self.edges
-            .iter()
-            .flat_map(|e| &e.rels)
-            .filter(|(ty, _)| Filter::of(*ty).bit() & mask != 0)
-            .count()
     }
 
     /// Notes that connect to something: the ones the canvas draws.
@@ -775,7 +761,7 @@ pub(crate) struct DrawEdge {
     pub(crate) style: EdgeStyle,
     pub(crate) arrow: bool,
     pub(crate) tile: Option<Tile>,
-    /// How many relations share the line (a pill shows when more than one), or the pair count between areas.
+    /// The pair count between areas; 1 for a line between two notes.
     pub(crate) count: u16,
     /// Index into the scene's edges (None for area links).
     pub(crate) src: Option<u32>,
@@ -1341,7 +1327,7 @@ impl Scene {
         // Lines.
         let mask = p.mask;
         let mut agg: HashMap<(u32, u32), (u16, bool, [f32; 2], [f32; 2])> = HashMap::new();
-        let mut cands: Vec<(u32, [f32; 2], [f32; 2], EdgeType, u16, bool)> = Vec::new();
+        let mut cands: Vec<(u32, [f32; 2], [f32; 2], EdgeType, bool)> = Vec::new();
         for (ei, e) in self.edges.iter().enumerate() {
             if e.mask & mask == 0 {
                 continue;
@@ -1373,8 +1359,12 @@ impl Scene {
             {
                 continue;
             }
-            let shown_rels = || e.rels.iter().filter(|r| Filter::of(r.0).bit() & mask != 0);
-            let ty = shown_rels().next().map_or(e.rels[0].0, |r| r.0);
+            // The style of the first edge the chips still show.
+            let ty = e
+                .rels
+                .iter()
+                .find(|r| Filter::of(r.0).bit() & mask != 0)
+                .map_or(e.rels[0].0, |r| r.0);
             if ca.is_some() || cb.is_some() {
                 if ca.is_some() && ca == cb {
                     continue;
@@ -1388,17 +1378,17 @@ impl Scene {
                 en.1 |= ty == EdgeType::PullsAgainst;
                 continue;
             }
-            cands.push((ei as u32, pa, pb, ty, shown_rels().count() as u16, vis));
+            cands.push((ei as u32, pa, pb, ty, vis));
         }
         let budget = (4 * shown.len().max(1)).min(MAX_EDGES);
-        f.guard = !p.show_all && cands.iter().filter(|c| c.5).count() > budget;
+        f.guard = !p.show_all && cands.iter().filter(|c| c.4).count() > budget;
         let touching = |ei: u32| {
             p.selected.is_some_and(|s| {
                 let e = &self.edges[ei as usize];
                 e.a == s || e.b == s
             })
         };
-        for (ei, pa, pb, ty, count, vis) in cands {
+        for (ei, pa, pb, ty, vis) in cands {
             let is_path = p.path.is_some_and(|m| m.edges.contains(&ei));
             let near = touching(ei);
             if f.guard && !near && !is_path && ty != EdgeType::PullsAgainst {
@@ -1466,7 +1456,7 @@ impl Scene {
                 style,
                 arrow,
                 tile,
-                count,
+                count: 1,
                 src: Some(ei),
                 vis,
             });
@@ -2352,6 +2342,30 @@ mod tests {
     }
     use delu_graph::{Edge, EdgeId, Origin};
 
+    fn build(g: &GraphData) -> Scene {
+        Scene::build(g, &cards_of(g), &[], &[], |_| None, &HashMap::new())
+    }
+
+    /// An edge as the graph holds it: what the person wrote, or what the device found.
+    fn said_by(ty: EdgeType, a: delu_graph::NodeId, b: delu_graph::NodeId) -> Edge {
+        let origin = if ty == EdgeType::SimilarTo {
+            Origin::Computed
+        } else {
+            Origin::Authored
+        };
+        let mut e = Edge::new(ty, a, b, origin, EdgeId::derive(ty, "a", "b", ""));
+        let key = match ty {
+            EdgeType::Supports => Some("supports"),
+            EdgeType::PullsAgainst => Some("pulls_against"),
+            _ => None,
+        };
+        e.stated.extend(key.map(|key| delu_graph::Stated {
+            note: a,
+            key: key.to_owned(),
+        }));
+        e
+    }
+
     /// A ring of n notes with chords, laid out on a circle.
     fn ring(n: usize, chords: usize) -> Scene {
         let mut g = GraphData::default();
@@ -2376,7 +2390,14 @@ mod tests {
                 g.add_edge(Edge::new(EdgeType::LinksTo, a, b, Origin::Authored, id));
             }
         }
-        Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
+        Scene::build(
+            &g,
+            &cards_of(&g),
+            &pos,
+            &[],
+            |_| None,
+            &std::collections::HashMap::new(),
+        )
     }
 
     fn params(zoom: f32) -> Params<'static> {
@@ -2746,46 +2767,31 @@ mod tests {
         assert_eq!(s.frame(&params(1.)).dim_t, 0.);
     }
 
-    /// The table and the chips read these rows: a similar line beside Linked or Agrees is
-    /// neither a row nor a count, and alone it is both. The graph itself keeps it.
+    /// A line is a card: a similar topic beside Linked or Agrees adds no line type and no
+    /// count, and alone it is the line.
     #[test]
-    fn a_similar_line_counts_only_when_it_is_all_that_is_known() {
-        for (with, kept) in [
-            (None, true),
-            (Some(EdgeType::LinksTo), false),
-            (Some(EdgeType::Supports), false),
-            (Some(EdgeType::PullsAgainst), false),
-            (Some(EdgeType::Cites), true),
+    fn a_line_says_what_its_card_says() {
+        for (with, chips) in [
+            (None, vec![Filter::Similar]),
+            (Some(EdgeType::LinksTo), vec![Filter::Links]),
+            (Some(EdgeType::Supports), vec![Filter::Backs]),
+            (Some(EdgeType::PullsAgainst), vec![Filter::Pulls]),
         ] {
             let mut g = GraphData::default();
             let a = g.add_note(NoteKey::new("a.md").unwrap(), "A", 1, 1, false);
             let b = g.add_note(NoteKey::new("b.md").unwrap(), "B", 1, 2, false);
             for ty in with.into_iter().chain([EdgeType::SimilarTo]) {
-                let id = EdgeId::derive(ty, "a", "b", "");
-                g.add_edge(Edge::new(ty, a, b, Origin::Authored, id));
+                g.add_edge(said_by(ty, a, b));
             }
-            let s = Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
-            let similar = s.edges[0].rels.iter().any(|r| r.0 == EdgeType::SimilarTo);
-            assert_eq!(similar, kept, "{with:?}");
-            assert_eq!(
-                s.filter_counts[Filter::Similar as usize],
-                usize::from(kept),
-                "{with:?}"
-            );
-            assert_eq!(g.edges().len(), 1 + usize::from(with.is_some()));
+            let s = build(&g);
+            assert_eq!(s.edges.len(), 1);
+            let counted: Vec<Filter> = Filter::ALL
+                .into_iter()
+                .filter(|f| s.filter_counts[*f as usize] == 1)
+                .collect();
+            assert_eq!(counted, chips, "{with:?}");
+            assert_eq!(s.edges[0].rels.len(), 1, "{with:?}");
         }
-    }
-
-    #[test]
-    fn the_status_strip_counts_a_pair_once() {
-        let hops = [
-            (EdgeType::Supports, Some("a.md")),
-            (EdgeType::SimilarTo, Some("a.md")),
-            (EdgeType::SimilarTo, Some("b.md")),
-            (EdgeType::LinksTo, Some("c.md")),
-            (EdgeType::SimilarTo, Some("c.md")),
-        ];
-        assert_eq!(counted_hops(hops.iter().copied()), 3);
     }
 
     #[test]
@@ -2798,19 +2804,12 @@ mod tests {
             EdgeType::PullsAgainst,
             EdgeType::SimilarTo,
         ] {
-            g.add_edge(Edge::new(
-                ty,
-                a,
-                b,
-                Origin::Authored,
-                EdgeId::derive(ty, "a", "b", ""),
-            ));
+            g.add_edge(said_by(ty, a, b));
         }
-        let s = Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
-        assert_eq!((s.edges.len(), s.connections), (1, 2));
-        // Round 5: per-filter counts are built once here, in the same pass.
+        let s = build(&g);
+        assert_eq!(s.edges.len(), 1);
+        // The pair is one of the tensions and one of the links, as the list has it.
         assert_eq!(s.filter_counts[Filter::Links as usize], 1);
-        // beside a link the similar line says nothing more, so the pair is not counted again
         assert_eq!(s.filter_counts[Filter::Similar as usize], 0);
         assert_eq!(s.filter_counts[Filter::Pulls as usize], 1);
         assert_eq!(s.filter_counts[Filter::Tags as usize], 0);
@@ -3115,7 +3114,14 @@ mod tests {
                 id,
             ));
         }
-        Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
+        Scene::build(
+            &g,
+            &cards_of(&g),
+            &pos,
+            &[],
+            |_| None,
+            &std::collections::HashMap::new(),
+        )
     }
 
     #[test]
@@ -3172,7 +3178,7 @@ mod tests {
         let days: HashMap<NoteKey, u32> = [(keys[0].clone(), 100), (keys[1].clone(), 90)]
             .into_iter()
             .collect();
-        let s = Scene::build(&g, &[], &[], |_| None, &days);
+        let s = Scene::build(&g, &cards_of(&g), &[], &[], |_| None, &days);
         assert_eq!(s.tag_notes.get("cities"), Some(&vec![0, 1]));
         assert!(
             !s.tag_notes.contains_key("parking"),
@@ -3190,7 +3196,14 @@ mod tests {
         for i in 0..3 {
             g.add_note(NoteKey::new(format!("n{i}.md")).unwrap(), "x", 1, i, false);
         }
-        let s = Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
+        let s = Scene::build(
+            &g,
+            &cards_of(&g),
+            &[],
+            &[],
+            |_| None,
+            &std::collections::HashMap::new(),
+        );
         assert_eq!((s.connected(), s.bounds), (0, [0.; 4]));
     }
 
@@ -3350,7 +3363,14 @@ mod tests {
                 id,
             ));
         }
-        Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
+        Scene::build(
+            &g,
+            &cards_of(&g),
+            &pos,
+            &[],
+            |_| None,
+            &std::collections::HashMap::new(),
+        )
     }
 
     /// G5: below its threshold nothing is named, then hubs arrive at HUB_ZOOM, then every note at NOTE_ZOOM; the
@@ -3835,7 +3855,14 @@ mod tests {
             EdgeId::derive(EdgeType::LinksTo, "n0", "n1", ""),
         ));
         (
-            Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new()),
+            Scene::build(
+                &g,
+                &cards_of(&g),
+                &pos,
+                &[],
+                |_| None,
+                &std::collections::HashMap::new(),
+            ),
             idea_ids,
         )
     }
@@ -3926,7 +3953,14 @@ mod tests {
             ));
             let pos = vec![(k0, [0., 0.]), (k1, [300., 0.])];
             (
-                Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new()),
+                Scene::build(
+                    &g,
+                    &cards_of(&g),
+                    &pos,
+                    &[],
+                    |_| None,
+                    &std::collections::HashMap::new(),
+                ),
                 vec![id],
             )
         };

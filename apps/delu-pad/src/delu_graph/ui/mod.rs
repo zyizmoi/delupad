@@ -290,8 +290,6 @@ pub(crate) struct Memo {
         String,
         Rc<Vec<(delu_graph::EdgeType, Vec<delu_graph::Hop>)>>,
     )>,
-    /// A note's direct neighbours, for the compass.
-    neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
     /// Each note's cards, and whether it could be written when they were made.
     cards: HashMap<String, (bool, Rc<Vec<delu_graph::Card>>)>,
     /// The opening paragraph of notes a card quotes.
@@ -788,7 +786,7 @@ impl Workspace {
             self.graph.update(cx, |g, cx| g.retry_pending_layout(cx));
             let g = self.graph.read(cx);
             // engine busy (a big library updating in the background): keep the last drawn state
-            let Some(data) = g.data() else {
+            let (Some(data), Some(cards)) = (g.data(), g.card_table()) else {
                 return self.gx.scene.clone();
             };
             // a layout is on its way for the graph that was built: the notes are not where it puts them yet
@@ -815,7 +813,7 @@ impl Workspace {
                 }
             };
             // a layout that moved the notes settles them from where they were (design/motion.md, "Graph")
-            let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k), &days)
+            let s = Scene::build(data, cards, g.positions(), &areas, |k| g.area_of(k), &days)
                 .settle_from(self.gx.scene.as_deref());
             // a camera Back restored follows a layout that came out at another scale or place
             if let Some((rel, cam)) = self.gx.restored
@@ -1106,42 +1104,41 @@ impl Workspace {
             let Some(engine) = g.engine() else {
                 return Rc::new(Vec::new());
             };
+            // One row per pair, as its line leads: the edge that says the card's word.
             for e in &scene.edges {
                 if e.mask & self.gx.mask == 0 {
                     continue;
                 }
-                for (ty, id) in &e.rels {
-                    if scene::Filter::of(*ty).bit() & self.gx.mask == 0 {
-                        continue;
-                    }
-                    let Some(v) = engine.edge(id) else { continue };
-                    let name = |ep: &delu_graph::Endpoint| match ep {
-                        delu_graph::Endpoint::Note { title, .. } => title.clone(),
-                        _ => String::new(),
-                    };
-                    let source = match v.origin {
-                        delu_graph::Origin::Authored if v.key.is_some() => "your key",
-                        delu_graph::Origin::Authored => "you",
-                        delu_graph::Origin::Computed => "Delu",
-                        _ => "Delu",
-                    };
-                    rows.push(lists::TableRow {
-                        id: id.clone(),
-                        from: name(&v.from),
-                        to: name(&v.to),
-                        to_path: v
-                            .to
-                            .note()
-                            .map_or_else(String::new, |k| k.as_str().to_owned()),
-                        ty: *ty,
-                        source,
-                        strength: matches!(
-                            ty,
-                            delu_graph::EdgeType::SimilarTo | delu_graph::EdgeType::SameQuestion
-                        )
-                        .then_some(v.weight),
-                    });
-                }
+                let Some((ty, id)) = e.rels.first() else {
+                    continue;
+                };
+                let Some(v) = engine.edge(id) else { continue };
+                let (a, b) = (&scene.nodes[e.a as usize], &scene.nodes[e.b as usize]);
+                // From the note the edge starts at.
+                let (from, to) = if v.from.note() == Some(&b.key) {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                let source = match v.origin {
+                    delu_graph::Origin::Authored if v.key.is_some() => "your key",
+                    delu_graph::Origin::Authored => "you",
+                    delu_graph::Origin::Computed => "Delu",
+                    _ => "Delu",
+                };
+                rows.push(lists::TableRow {
+                    id: id.clone(),
+                    from: from.title.clone(),
+                    to: to.title.clone(),
+                    to_path: to.key.as_str().to_owned(),
+                    ty: *ty,
+                    source,
+                    strength: matches!(
+                        ty,
+                        delu_graph::EdgeType::SimilarTo | delu_graph::EdgeType::SameQuestion
+                    )
+                    .then_some(v.weight),
+                });
             }
         }
         let (col, desc) = self.gx.sort;
@@ -1179,18 +1176,6 @@ impl Workspace {
         }
         let v = Rc::new(self.graph.read(cx).connections(me));
         self.gx.memo.borrow_mut().connections = Some((me.to_owned(), v.clone()));
-        v
-    }
-
-    /// A note's direct neighbours, asked once per model change.
-    pub(crate) fn gx_neighbours1(&self, me: &str, cx: &gpui::App) -> Rc<Vec<delu_graph::Hop>> {
-        if let Some((k, v)) = &self.gx.memo.borrow().neighbours
-            && k == me
-        {
-            return v.clone();
-        }
-        let v = Rc::new(self.graph.read(cx).neighbours(me, 1));
-        self.gx.memo.borrow_mut().neighbours = Some((me.to_owned(), v.clone()));
         v
     }
 

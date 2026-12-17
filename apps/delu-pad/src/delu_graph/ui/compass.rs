@@ -1,7 +1,7 @@
 //! The local graph, the compass (spec 6.3): the note in the centre, agreement to the west, tension to the east, questions
 //! to the north, context to the south. Deterministic, no physics, so it never moves on its own.
 
-use delu_graph::{Compass, EdgeType, Hop, compass_layout};
+use delu_graph::{Compass, EdgeId, EdgeType, compass_layout};
 use gpui::*;
 
 use super::paint;
@@ -36,55 +36,36 @@ fn side_rank(c: Compass) -> u8 {
     }
 }
 
-/// Places the direct neighbours on the compass. ring is 72 on a desktop panel and 108 on the phone.
-pub(crate) fn build(hops: &[Hop], me: &str, ring: f32) -> Vec<CNode> {
-    // One pass to find, per neighbour path, the hop with the best (lowest) rank —
-    // first wins a tie — then a second pass emitting those hops in order. The old
-    // scan-and-retain per hop was quadratic in a hub note's neighbours.
-    let mut best: std::collections::HashMap<&str, (u8, usize)> = std::collections::HashMap::new();
-    for (i, h) in hops.iter().enumerate() {
-        if h.depth != 1 {
-            continue;
-        }
-        let Some(k) = h.other.note() else { continue };
-        if k.as_str() == me || matches!(h.edge.ty, EdgeType::Tagged) {
-            continue;
-        }
-        let r = super::scene::rank(h.edge.ty);
-        match best.get(k.as_str()) {
-            Some(&(br, _)) if br <= r => {}
-            _ => {
-                best.insert(k.as_str(), (r, i));
-            }
-        }
-    }
-    let mut items: Vec<(Compass, CNode)> = Vec::new();
-    for (i, h) in hops.iter().enumerate() {
-        if h.depth != 1 {
-            continue;
-        }
-        let Some(k) = h.other.note() else { continue };
-        if best.get(k.as_str()).is_none_or(|&(_, at)| at != i) {
-            continue;
-        }
-        let title = match &h.other {
-            delu_graph::Endpoint::Note { title, .. } => title.clone(),
-            _ => k.as_str().to_owned(),
-        };
-        let side = h.edge.ty.compass();
-        items.push((
-            side,
-            CNode {
-                path: k.as_str().to_owned(),
-                title,
-                ty: h.edge.ty,
+/// One note beside this one, as its card says it.
+#[derive(Debug, Clone)]
+pub(crate) struct Neighbour {
+    /// The note's path.
+    pub(crate) path: String,
+    pub(crate) title: String,
+    /// The strongest style of the card's line.
+    pub(crate) ty: EdgeType,
+    /// That line's edge, which a press on the node previews.
+    pub(crate) edge: EdgeId,
+}
+
+/// Places the notes on the compass. ring is 72 on a desktop panel and 108 on the phone.
+pub(crate) fn build(neighbours: &[Neighbour], ring: f32) -> Vec<CNode> {
+    let mut items: Vec<(Compass, CNode)> = neighbours
+        .iter()
+        .map(|n| {
+            let side = n.ty.compass();
+            let node = CNode {
+                path: n.path.clone(),
+                title: n.title.clone(),
+                ty: n.ty,
                 side,
                 p: [0., 0.],
                 fold: 0,
-            },
-        ));
-    }
-    // strongest first within a side (the weight is not here: the order the engine gave is by strength)
+            };
+            (side, node)
+        })
+        .collect();
+    // each side keeps the list's order: tensions first, then by path
     items.sort_by_key(|(s, _)| side_rank(*s));
     let mut out: Vec<CNode> = Vec::new();
     for side in [Compass::West, Compass::East, Compass::North, Compass::South] {
