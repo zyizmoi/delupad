@@ -916,6 +916,10 @@ impl R<'_> {
                 })
                 .when_some(bg, |d, c| d.bg(c))
                 .when(selected && moving.is_some(), |d| d.opacity(0.8))
+                // under the words, as selected text elsewhere: a tint over them hides them
+                .when(selected && !danger, |d| {
+                    d.child(div().absolute().inset_0().bg(Theme::selection()))
+                })
                 .child(self.blocks(
                     &cell.blocks,
                     Env {
@@ -923,10 +927,7 @@ impl R<'_> {
                         ..env
                     },
                     cx,
-                ))
-                .when(selected && !danger, |d| {
-                    d.child(div().absolute().inset_0().bg(Theme::selection()))
-                });
+                ));
             if sticky && r == 0 {
                 head.push(pin_el(el.into_any_element(), head.is_empty()));
             } else {
