@@ -82,7 +82,7 @@ pub use connections::{
     FilesFact, Find, FindAnswer, FindConfidence, LastLineFacts, LinePair, LinkKind, LogPick,
     MarkKey, NoteChange, NoteOp, NothingWhy, Offer, Pick, PickEffect, PickRow, Picks, SavedFind,
     Seen, SimilarFact, Sitting, Undo, UndoRefused, cards, cards_seen, check_candidates,
-    hidden_finds, last_line, pick_effect, saved_finds,
+    hidden_edges, last_line, pick_effect, saved_finds,
 };
 pub use delu_md::RelationKey;
 pub use engine::{
