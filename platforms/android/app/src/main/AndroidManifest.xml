@@ -5,6 +5,8 @@
 
     <!-- The notes are local; the network is only for Delu once you connect a provider in it. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Whether the connection is limited: the 30 MB download for similar notes waits for Wi-Fi. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:label="@string/app_name"

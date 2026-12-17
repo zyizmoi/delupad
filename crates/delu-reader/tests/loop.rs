@@ -1828,3 +1828,89 @@ fn a_check_me_that_only_repeats_what_is_there_reports_empty_with_the_validated_c
         );
     });
 }
+
+/// §4.2: a skipped folder is never read by itself and never quoted; a check the person asks
+/// for on a note in it still reads it.
+#[test]
+fn a_skipped_folder_is_not_read_by_itself_and_not_quoted() {
+    block_on(async {
+        let secret =
+            "The bus by choice is something transit agencies never ask riders about in any city.";
+        let open_note =
+            "Transit agencies ask riders about the bus by choice in every city every year.";
+        let vault = vault_with(&[
+            ("essay.md", DRAFT),
+            ("Journal/today.md", DRAFT),
+            ("Journal/old.md", secret),
+            ("Journalism.md", open_note),
+        ]);
+        let mut ws = open_vault(vault);
+        let llm = Arc::new(MockLlm::new());
+        let settings = ReaderSettings {
+            on_save: true,
+            ..ReaderSettings::default()
+        };
+        let mut r = session(&llm, settings);
+        r.set_skipped_folders(vec!["Journal".to_owned()]);
+        let (inside, outside) = (p("Journal/today.md"), p("essay.md"));
+        assert!(r.skips(&inside));
+        assert!(
+            !r.skips(&p("Journalism.md")),
+            "a name that only starts alike"
+        );
+
+        r.open_note(&ws, &inside).unwrap();
+        write_block(&mut ws, &mut r, &inside, 1, P2, 1_000).await;
+        assert!(r.next_wake(2_000).is_none(), "nothing is waited for");
+        assert!(r.tick(&ws, 500_000, ENV).is_empty(), "no automatic read");
+        assert!(r.on_save(&ws, &inside, 500_000, ENV).unwrap().is_none());
+        assert!(r.blocks_for_remote(&inside, 500_000).is_empty());
+        assert!(matches!(
+            r.filed(&ws, &inside, &[BlockRef::Index(1)], 500_000, ENV),
+            Err(ReaderError::Skipped)
+        ));
+        assert_eq!(llm.calls(), 0);
+
+        // By hand it reads, and still quotes nothing from the folder.
+        let run = r
+            .check_me(&ws, &inside, &[BlockRef::Index(1)], 600_000)
+            .unwrap();
+        let sent = run
+            .request()
+            .messages
+            .iter()
+            .map(delu_ai::Message::joined_text)
+            .collect::<String>();
+        assert!(sent.contains(P2), "the note that was asked about");
+        assert!(!sent.contains(secret), "{sent}");
+
+        // A read of another note quotes the open one and never the skipped one.
+        r.open_note(&ws, &outside).unwrap();
+        write_block(&mut ws, &mut r, &outside, 1, P2, 700_000).await;
+        let run = r.tick(&ws, 900_000, ENV).remove(0);
+        assert_eq!(run.path(), &outside);
+        let sent = run
+            .request()
+            .messages
+            .iter()
+            .map(delu_ai::Message::joined_text)
+            .collect::<String>();
+        assert!(
+            sent.contains(open_note),
+            "the control: another note is quoted"
+        );
+        assert!(!sent.contains(secret), "{sent}");
+
+        // Off the list, the folder is read as any other.
+        let mut r = session(&llm, ReaderSettings::default());
+        r.set_skipped_folders(vec!["Journal".to_owned()]);
+        r.open_note(&ws, &inside).unwrap();
+        write_block(&mut ws, &mut r, &inside, 1, P1, 2_000_000).await;
+        assert!(r.tick(&ws, 2_100_000, ENV).is_empty());
+        r.set_skipped_folders(Vec::new());
+        assert!(
+            !r.tick(&ws, 2_100_000, ENV).is_empty(),
+            "waiting paragraphs are read"
+        );
+    });
+}

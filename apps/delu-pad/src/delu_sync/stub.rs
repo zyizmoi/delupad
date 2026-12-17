@@ -58,6 +58,7 @@ async fn load_web_model(
     let mut done: u64 = 0;
     let mut weights = None;
     let mut vocab = None;
+    let mut wrote: Vec<String> = Vec::new();
     for f in embed::MODEL_FILES {
         let kept = crate::web::storage::read_model_file(f.name)
             .await
@@ -98,7 +99,21 @@ async fn load_web_model(
                     f.url, f.bytes, progress, done, total_all,
                 )
                 .await
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| {
+                    let e = e.to_string();
+                    if e.contains("connection lost") {
+                        progress.set_broken();
+                    }
+                    e
+                });
+                if progress.cancelled() {
+                    // Stopped by the switch: only what this run wrote goes.
+                    for name in &wrote {
+                        let _ = crate::web::storage::remove_model_file(name).await;
+                    }
+                    return Err("stopped".to_owned());
+                }
+                let fetched = fetched?;
                 progress.set_verifying(true);
                 let ok = embed::verified(&f, &fetched);
                 progress.set_verifying(false);
@@ -113,6 +128,7 @@ async fn load_web_model(
                     .await
                     .map_err(|e| e.to_string())?;
                 let _ = crate::web::storage::write_model_file(&marker, pin.as_bytes()).await;
+                wrote.extend([f.name.to_owned(), marker]);
                 done = done.saturating_add(f.bytes);
                 progress.report(done, Some(total_all));
                 fetched
@@ -141,6 +157,11 @@ impl Workspace {
     /// (and by the storage saver's change tick, via `web::vfs_changed`).
     pub(crate) fn sync_start(cx: &mut Context<Self>) {
         super::ui::ensure_ui(cx);
+        // A download owed from an earlier visit starts, or says what it waits for.
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |w, cx| w.similar_drive(false, cx));
+        })
+        .detach();
         super::web::note_workspace(cx.weak_entity(), cx.to_async());
         crate::web::storage::note_workspace(cx.weak_entity(), cx.to_async());
         // Seed the "creation secret saved" mirror from the wrapped store, so
@@ -442,10 +463,7 @@ impl Workspace {
             self.sync.embed_verifying = false;
         }
         self.sync.embed_armed = on;
-        let _ = crate::delu_sync::prefs::update(|p| {
-            p.meaning_search = on;
-            p.similar_started |= on;
-        });
+        self.similar_pressed(on, cx);
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }
@@ -499,6 +517,7 @@ impl Workspace {
         self.sync.web_embedder = Some(model);
         self.sync.embed = EmbedPhase::Ready;
         self.sync.similar_files = super::SimilarFiles::Kept;
+        self.similar_settled();
     }
 
     /// Loads files already found in this browser, without the network.
@@ -519,6 +538,7 @@ impl Workspace {
         self.sync.embed_verifying = false;
         let ticket = WEB_MODEL_GEN.with(|g| g.get());
         let progress = embed::DownloadProgress::new();
+        self.sync.download = fetch.then(|| progress.clone());
         // The ticker, as native: copy the newest report into the sync state
         // while this download runs, repainting only on a percent change.
         let tick_progress = progress.clone();
@@ -568,8 +588,10 @@ impl Workspace {
                         w.sync.similar_files = super::SimilarFiles::Missing;
                         w.sync.embed = EmbedPhase::Off;
                     }
+                    Err(_) if progress.broken() => w.similar_broke(cx),
                     Err(e) => {
                         w.sync.embed_verifying = false;
+                        w.similar_settled();
                         let text = embed::failed_copy(&e);
                         w.sync.embed = EmbedPhase::Failed(e);
                         w.show_toast_kind(crate::ui::ToastKind::Error, &text, cx);

@@ -366,6 +366,7 @@ impl Workspace {
         {
             self.dsync_run(cx);
         }
+        self.similar_drive(false, cx);
         self.sync_embed(cx);
     }
 
@@ -873,6 +874,7 @@ impl Workspace {
         match (want, self.sync.embed.clone()) {
             (false, EmbedPhase::Off) => {}
             (false, _) => {
+                self.similar_stop_download();
                 self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
                 self.sync.embed = EmbedPhase::Off;
                 self.sync.embed_received = 0;
@@ -979,6 +981,7 @@ impl Workspace {
         self.sync.native.embedder = Some(model);
         self.sync.embed = EmbedPhase::Ready;
         self.sync.similar_files = SimilarFiles::Kept;
+        self.similar_settled();
         self.sync_embed_push();
     }
 
@@ -1028,6 +1031,7 @@ impl Workspace {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        self.sync.download = Some(progress.clone());
         // Tests never reach the network: the phase says what was asked for, and stops there.
         if cfg!(test) {
             return;
@@ -1064,10 +1068,11 @@ impl Workspace {
         .detach();
         let dir = embed::cache_dir();
         cx.spawn(async move |this, cx| {
+            let download = progress.clone();
             let r = cx
                 .background_executor()
                 .spawn(async move {
-                    embed::ensure_with_progress(&dir, &MODEL_FILES, &HttpFetch, &progress)
+                    embed::ensure_with_progress(&dir, &MODEL_FILES, &HttpFetch, &download)
                 })
                 .await;
             let _ = this.update(cx, |w, cx| {
@@ -1076,17 +1081,20 @@ impl Workspace {
                 }
                 match r {
                     Ok(()) if w.sync_embed_still(generation) => {
+                        w.similar_settled();
                         let dir = embed::cache_dir();
                         w.sync_spawn_load(dir, generation, cx);
                     }
                     Ok(()) => w.sync.embed = EmbedPhase::Off,
-                    Err(e) => {
-                        if w.sync_embed_still(generation) {
-                            w.sync_embed_failed(e, cx);
+                    Err(e) if w.sync_embed_still(generation) => {
+                        if progress.broken() {
+                            w.similar_broke(cx);
                         } else {
-                            w.sync.embed = EmbedPhase::Off;
+                            w.similar_settled();
+                            w.sync_embed_failed(e, cx);
                         }
                     }
+                    Err(_) => w.sync.embed = EmbedPhase::Off,
                 }
                 w.sync_poke();
                 cx.notify();
@@ -1133,10 +1141,7 @@ impl Workspace {
         if !on {
             super::similar_model::release(cx);
         }
-        let _ = prefs::update(|p| {
-            p.meaning_search = on;
-            p.similar_started |= on;
-        });
+        self.similar_pressed(on, cx);
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }

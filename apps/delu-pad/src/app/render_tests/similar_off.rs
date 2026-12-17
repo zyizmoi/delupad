@@ -400,6 +400,47 @@ fn every_combination_shows_sends_and_says_the_same(cx: &mut TestAppContext) {
     }
 }
 
+/// A note in a skipped folder is not compared and has no similar line, for it or from it
+/// (ai-connections.md §4.2). Taken off the list, the same pair is both.
+#[gpui::test]
+fn a_skipped_folder_is_neither_compared_nor_listed(cx: &mut TestAppContext) {
+    const BUSES: &str = "Night buses stop too early for the people who clean offices.";
+    let _device = Device::new(true, true, true);
+    let _model = Model::hand_in();
+    let wire = Arc::new(Wire::default());
+    let (ws, cx) = seeded(cx, "", &wire);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.ignore_folders = vec!["Journal".to_owned()], cx);
+    });
+    write(cx, &ws, "Journal/Buses.md", BUSES);
+    write(cx, &ws, "Trains.md", BUSES);
+    let similar_to_trains = |cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            w.graph
+                .read(cx)
+                .connections("Trains.md")
+                .iter()
+                .any(|(ty, _)| *ty == EdgeType::SimilarTo)
+        })
+    };
+    let before = wire.calls();
+    check_the_library(cx, &ws);
+    assert!(!wire.sent_since(before).contains(BUSES), "never compared");
+    assert!(!similar_to_trains(cx), "no similar line");
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.ignore_folders.clear(), cx);
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    settle(cx, &ws);
+    check_the_library(cx, &ws);
+    assert!(
+        similar_to_trains(cx),
+        "the control: listed once not skipped"
+    );
+    assert!(wire.sent_since(before).contains(BUSES), "and compared");
+}
+
 /// Off, a restart, and on again: the find stays stored, hidden while off, and comes back
 /// with no call. The same for a find that another device's sync puts in the library's log.
 #[gpui::test]

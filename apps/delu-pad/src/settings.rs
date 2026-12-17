@@ -3676,6 +3676,11 @@ impl Workspace {
         if uses(&old) && !uses(&p) {
             self.similar_unused(cx);
         }
+        // A folder put on the list is not read from here on; one taken off may be again.
+        if p.graph.ignore_folders != old.graph.ignore_folders {
+            self.reader_sync_client(cx);
+            self.reader_evaluate(cx);
+        }
         // The agree row gates the comparing of notes, which the graph holds.
         if p.graph != old.graph || p.reader.tensions_row != old.reader.tensions_row {
             crate::delu_graph::model::switches_changed(&self.graph, cx);

@@ -60,6 +60,8 @@ extern "C" {
     async fn opfs_read_model_file(name: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = writeModelFile, catch)]
     async fn opfs_write_model_file(name: &str, bytes: &Uint8Array) -> Result<JsValue, JsValue>;
+    #[wasm_bindgen(js_name = removeModelFile, catch)]
+    async fn opfs_remove_model_file(name: &str) -> Result<JsValue, JsValue>;
     #[wasm_bindgen(js_name = fetchModelFile, catch)]
     async fn opfs_fetch_model_file(
         url: &str,
@@ -99,6 +101,12 @@ pub(crate) async fn write_model_file(name: &str, bytes: &[u8]) -> Result<(), Sto
     Ok(())
 }
 
+/// Forgets one model file.
+pub(crate) async fn remove_model_file(name: &str) -> Result<(), StorageError> {
+    opfs_remove_model_file(name).await?;
+    Ok(())
+}
+
 /// Fetches one pinned model file through the page, reporting the whole
 /// download's progress (`base` bytes already in of `total_all`) as the chunks
 /// arrive. The bytes come back unverified; the caller checks size and SHA-256
@@ -111,12 +119,13 @@ pub(crate) async fn fetch_model_file(
     total_all: u64,
 ) -> Result<Vec<u8>, StorageError> {
     let progress = progress.clone();
-    let on_progress: Closure<dyn FnMut(f64, f64)> =
+    let on_progress: Closure<dyn FnMut(f64, f64) -> bool> =
         Closure::new(move |received: f64, _total: f64| {
             progress.report(
                 base.saturating_add(received.max(0.) as u64),
                 Some(total_all),
             );
+            !progress.cancelled()
         });
     let v =
         opfs_fetch_model_file(url, max_bytes as f64, on_progress.as_ref().unchecked_ref()).await?;

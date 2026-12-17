@@ -2122,6 +2122,16 @@ impl Bridge {
         runs
     }
 
+    /// The folders Delu skips (see [`delu_reader::ReaderSession::set_skipped_folders`]).
+    pub(crate) fn set_skipped_folders(&mut self, folders: Vec<String>) {
+        self.session.set_skipped_folders(folders);
+    }
+
+    /// Whether `path` is in a folder Delu skips: nothing of it is sent by itself.
+    pub(crate) fn skips(&self, path: &str) -> bool {
+        Self::path(path).is_ok_and(|p| self.session.skips(&p))
+    }
+
     /// When an automatic run could next start (see `ReaderEngine::next_wake`).
     pub(crate) fn next_wake(&self, now: u64) -> Option<u64> {
         self.session.next_wake(now)

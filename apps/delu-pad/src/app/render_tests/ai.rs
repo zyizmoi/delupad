@@ -3672,10 +3672,9 @@ fn held_return_on_the_consent_sheet_never_reaches_the_note(cx: &mut TestAppConte
     let snap0 = note_snapshot(&ws, cx);
     held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
     assert_eq!(note_snapshot(&ws, cx), snap0, "consent: note byte for byte");
-    assert!(
-        !consent_open(&ws, cx),
-        "consent: the fresh press took the sheet"
-    );
+    // Return never says yes by itself: the sheet waits for one of its buttons.
+    assert!(consent_open(&ws, cx), "consent: the sheet is still up");
+    assert!(!crate::settings::prefs().reader.consent_once);
 }
 
 #[gpui::test]
@@ -5206,46 +5205,35 @@ fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppCon
     }
 }
 
-/// At 390 the consent sheet stacks each fact label above its value, so the "Your key" row
-/// wraps full width and sits wholly inside the sheet; and the "Goes to" host stands on its
-/// own mono line under "OpenCode Go", with no separator glyph between them on one line.
+/// At 390 every line of the sheet, and both buttons, sit wholly inside it.
 #[gpui::test]
-fn the_consent_sheet_at_390_keeps_your_key_whole_and_the_host_on_its_own_line(
-    cx: &mut TestAppContext,
-) {
+fn the_consent_sheet_at_390_keeps_every_line_whole(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
     draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
     let sheet = cx
         .debug_bounds("consent-sheet")
         .expect("the sheet is drawn");
-    let key = cx
-        .debug_bounds("consent-your-key")
-        .expect("the Your key value is drawn");
-    assert!(
-        key.origin.x >= sheet.origin.x
-            && key.origin.y >= sheet.origin.y
-            && key.right() <= sheet.right()
-            && key.bottom() <= sheet.bottom(),
-        "the Your key row is fully visible inside the sheet at 390: {key:?} in {sheet:?}"
-    );
-    let name = cx
-        .debug_bounds("consent-goes-to-name")
-        .expect("the provider name is drawn");
-    let host = cx
-        .debug_bounds("consent-goes-to-host")
-        .expect("the host is drawn");
-    assert!(
-        host.origin.y >= name.bottom(),
-        "the host stands on its own line under OpenCode Go at 390: host {host:?}, name {name:?}"
-    );
-    assert!(
-        (f32::from(host.origin.x) - f32::from(name.origin.x)).abs() <= 0.5,
-        "the host aligns under the provider name, no separator glyph: host {host:?}, name {name:?}"
-    );
+    for name in [
+        "consent-title",
+        "consent-writing",
+        "consent-passages",
+        "consent-upstream",
+        "consent-limit",
+        "consent-switch-off",
+        "consent-turn-on",
+        "consent-not-now",
+    ] {
+        let line = cx.debug_bounds(name).expect(name);
+        assert!(
+            line.origin.x >= sheet.origin.x && line.right() <= sheet.right(),
+            "{name} is inside the sheet at 390: {line:?} in {sheet:?}"
+        );
+    }
 }
 
 /// The consent sheet closes like every other transient surface: it stays drawn for its exit (the
@@ -7117,20 +7105,10 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         assert_still_held(cx, at);
     }
 
-    // The sheet's own cadence rows save only with Turn on Delu (a dismiss writes nothing).
+    // The sheet's Not now writes nothing and leaves the hold.
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
     draw(cx, &ws, (1360., 1500.));
-    for (name, at) in [
-        ("consent-cadence-0", "sheet Paragraph"),
-        ("consent-cadence-1", "sheet Every 5 minutes"),
-    ] {
-        click(cx, name, at);
-        assert_eq!(stored(), cadence_before, "{at}: no write before the choice");
-        assert_eq!(consent_pending(&ws, cx), None, "{at}: no request queued");
-        assert_still_held(cx, at);
-    }
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (1360., 1500.));
+    click(cx, "consent-not-now", "sheet Not now");
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
     assert_still_held(cx, "sheet Not now");
     // The caps and battery rows live behind More now.
@@ -7264,11 +7242,9 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     );
 }
 
-/// The sheet preselects the saved cadence while the bar still describes the hold, and the
-/// consequence line under the control comes from the same Cadence table.
-#[cfg(not(target_family = "wasm"))]
+/// The sheet asks for one yes and changes no setting: the saved cadence stays as it was.
 #[gpui::test]
-fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &mut TestAppContext) {
+fn the_consent_sheet_leaves_the_saved_cadence_alone(cx: &mut TestAppContext) {
     use crate::delu_settings::Cadence;
 
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -7280,14 +7256,6 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
     draw(cx, &ws, (1360., 900.));
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
     draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("consent-cadence-2").is_some(),
-        "the saved On ask row is drawn"
-    );
-    assert!(
-        cx.debug_bounds("consent-cadence-note").is_some(),
-        "the consequence line is under the cadence control"
-    );
     assert!(
         ws.read_with(cx, |w, cx| w
             .reader
@@ -7301,9 +7269,6 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
     assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
 }
 
-/// PO-FINDINGS 35: on a phone the consent body scrolls under the pinned
-/// footer, and it says so: a chevron chip on the footer's edge while
-/// more is below, so "Your key" is never a heading with nothing under it.
 #[gpui::test]
 fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -7313,15 +7278,15 @@ fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) 
         w.set_pref(|p| p.reader.consent_declined = false, cx)
     });
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    draw(cx, &ws, (360., 640.));
-    draw(cx, &ws, (360., 640.));
+    draw(cx, &ws, (360., 420.));
+    draw(cx, &ws, (360., 420.));
     assert!(
         cx.debug_bounds("consent-more-below").is_some(),
         "the more-below chevron is drawn while the body overflows"
     );
     assert!(
-        cx.debug_bounds("consent-your-key").is_some(),
-        "the Your key fact is drawn (below the fold, reachable by scroll)"
+        cx.debug_bounds("consent-switch-off").is_some(),
+        "the last line is drawn (below the fold, reachable by scroll)"
     );
     assert!(
         cx.debug_bounds("consent-turn-on").is_some(),

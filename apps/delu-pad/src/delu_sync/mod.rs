@@ -21,6 +21,7 @@
 
 pub(crate) mod capability;
 pub(crate) mod gate;
+pub(crate) mod link;
 pub(crate) mod model;
 pub(crate) mod prefs;
 pub(crate) mod similar_model;
@@ -110,6 +111,14 @@ pub(crate) struct SyncState {
     /// preference defaults on (Option A), but the network waits for this:
     /// at startup an unarmed on-switch only loads an already-cached model.
     pub(crate) embed_armed: bool,
+    /// Why a download that is owed has not started.
+    pub(crate) hold: Option<link::Wait>,
+    /// This window listens for changes of the connection.
+    pub(crate) link_watching: bool,
+    /// When a download last broke off (ms), so it does not start again on every save.
+    pub(crate) broke_at_ms: u64,
+    /// The running download, to stop it when its row goes off.
+    pub(crate) download: Option<embed::DownloadProgress>,
     pub(crate) similar_files: SimilarFiles,
     /// Something needs similar notes and waits for the look at the files.
     pub(crate) similar_needed: bool,
