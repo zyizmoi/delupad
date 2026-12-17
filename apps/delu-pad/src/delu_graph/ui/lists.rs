@@ -252,7 +252,8 @@ impl Workspace {
     }
 
     /// "Check the whole library" and what it would cost: nothing is sent before the press.
-    /// None while nothing would be compared (no AI, or comparing is off).
+    /// While it runs, how much is left and Stop. None while nothing would be compared (no AI,
+    /// or comparing is off).
     fn gx_check_library(&self, phone: bool, cx: &mut Context<Self>) -> Option<Div> {
         let prefs = crate::settings::prefs();
         if prefs.reader.provider == crate::delu_settings::Provider::NotConnected
@@ -260,14 +261,28 @@ impl Workspace {
         {
             return None;
         }
-        let (pairs, cost) = self.graph.read(cx).library_estimate();
+        let graph = self.graph.read(cx);
+        let running = graph.library_pass_running();
+        let (pairs, cost) = graph.library_estimate();
+        let held = graph.status().held;
         let s = if pairs == 1 { "" } else { "s" };
-        let estimate = if pairs == 0 {
-            "No pairs to compare".to_owned()
+        let estimate = if running {
+            let now = match held {
+                "" => "Comparing".to_owned(),
+                held => crate::delu_graph::checks::waiting_words(held),
+            };
+            format!("{now} \u{b7} {pairs} left")
+        } else if pairs == 0 {
+            "Nothing to compare".to_owned()
         } else if prefs.reader.provider.is_local() {
-            format!("About {pairs} pair{s}, on this computer")
+            format!("About {pairs} comparison{s}, on this computer")
         } else {
-            format!("About {pairs} pair{s}, up to {cost}")
+            format!("About {pairs} comparison{s}, up to {cost}")
+        };
+        let (id, label): (&'static str, &'static str) = if running {
+            ("gx-pass-stop", "Stop")
+        } else {
+            ("gx-pass", "Check the whole library")
         };
         Some(
             div()
@@ -283,15 +298,20 @@ impl Workspace {
                 )
                 .child(
                     crate::design::focus::focusable(
-                        btn("gx-pass", "Check the whole library")
-                            .debug_selector(|| "gx-pass".into())
+                        btn(id, label)
+                            .debug_selector(move || id.into())
                             .when(phone, |d| d.h(px(44.))),
                         6.,
                     )
-                    .on_click(cx.listener(|w, _, _, cx| {
+                    .on_click(cx.listener(move |w, _, _, cx| {
                         let asked_by = cx.entity_id();
-                        w.graph
-                            .update(cx, |g, cx| g.start_library_pass(asked_by, cx))
+                        w.graph.update(cx, |g, cx| {
+                            if running {
+                                g.stop_library_pass(cx);
+                            } else {
+                                g.start_library_pass(asked_by, cx);
+                            }
+                        })
                     })),
                 ),
         )

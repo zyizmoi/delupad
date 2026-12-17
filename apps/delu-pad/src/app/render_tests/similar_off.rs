@@ -565,12 +565,20 @@ fn the_hourly_limit_counts_pairs_and_holds_over_a_restart(cx: &mut TestAppContex
     plug(cx, &ws, &wire, false);
     ws.update(cx, |w, cx| w.similar_need(true, cx));
     settle(cx, &ws);
+    // What Delu starts by itself waits for the next hour.
     let calls = wire.calls();
-    let me = ws.entity_id();
-    ws.update(cx, |w, cx| {
-        w.graph.update(cx, |g, cx| g.start_library_pass(me, cx));
-    });
-    settle(cx, &ws);
+    write(
+        cx,
+        &ws,
+        "Ferries.md",
+        "Ferries stop before the late shift ends.",
+    );
+    write(
+        cx,
+        &ws,
+        "Piers.md",
+        "Ferries stop before the late shift ends.",
+    );
     assert_eq!(
         status(cx).pairs_used,
         sent,
@@ -578,9 +586,85 @@ fn the_hourly_limit_counts_pairs_and_holds_over_a_restart(cx: &mut TestAppContex
     );
     assert_eq!(wire.calls(), calls, "the hour is used up");
     assert_eq!(status(cx).held, "more comparisons later");
-    // The control: with a fresh hour the same press sends.
-    check_the_library(cx, &ws);
-    assert!(wire.calls() > calls);
+    // The person's own press is not held by the hour, and takes nothing from it.
+    let me = ws.entity_id();
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.start_library_pass(me, cx));
+    });
+    settle(cx, &ws);
+    assert!(wire.calls() > calls, "the press sends");
+    assert!(wire.sent_since(calls).contains("late shift"));
+    assert_eq!(status(cx).pairs_used, sent, "not counted in the hour");
+    ws.read_with(cx, |w, cx| {
+        let g = w.graph.read(cx);
+        assert!(!g.library_pass_running(), "done");
+        assert_eq!(g.library_estimate().0, 0, "nothing left");
+    });
+}
+
+/// Stop ends a check of the whole library: what was already sent is answered, nothing more
+/// leaves, and only today's dollar limit would have held it before.
+#[gpui::test]
+fn stop_ends_a_check_of_the_whole_library(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, true);
+    let _model = Model::hand_in();
+    let wire = Arc::new(Wire::default());
+    let (ws, cx) = seeded(cx, "", &wire);
+    // Written with no AI connected, so more than one call's worth waits.
+    unplug(cx, &ws);
+    for (i, body) in [
+        "Ferry timetables ignore the night shift.",
+        "Bakeries deserve cheaper morning electricity.",
+        "Primary schools need shaded playgrounds.",
+        "Allotment waiting lists punish renters.",
+        "Swimming lessons belong inside the curriculum.",
+        "Cinema subtitles help far more than deaf viewers.",
+        "Pharmacy queues waste everybody's lunch hour.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        write(cx, &ws, &format!("A{i}.md"), body);
+        write(cx, &ws, &format!("B{i}.md"), body);
+    }
+    all_on(cx, &ws);
+    // An hour of one pair: what Delu starts by itself sends one and waits.
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.checks_per_hour = 1, cx);
+        w.graph.update(cx, |g, _| g.reset_gate_for_test());
+    });
+    plug(cx, &ws, &wire, false);
+    settle(cx, &ws);
+    ws.update(cx, |w, cx| w.gx_open(Mode::Tensions, cx));
+    settle(cx, &ws);
+    ws.read_with(cx, |w, cx| {
+        let g = w.graph.read(cx);
+        assert_eq!(g.status().held, "more comparisons later");
+        assert!(
+            g.library_estimate().0 > 5,
+            "more than one call's worth waits"
+        );
+    });
+    let from = wire.calls();
+    let release = wire.hold_next();
+    let me = ws.entity_id();
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.start_library_pass(me, cx));
+    });
+    settle(cx, &ws);
+    assert_eq!(wire.calls(), from + 1, "on its way");
+    ws.read_with(cx, |w, cx| {
+        let g = w.graph.read(cx);
+        assert!(g.library_pass_running());
+    });
+    assert!(on_screen(cx, "gx-pass-stop") && !on_screen(cx, "gx-pass"));
+    let at = cx.debug_bounds("gx-pass-stop").expect("Stop").center();
+    cx.simulate_click(at, gpui::Modifiers::default());
+    let _ = release.send(());
+    settle(cx, &ws);
+    assert_eq!(wire.calls(), from + 1, "nothing more leaves");
+    assert!(ws.read_with(cx, |w, cx| !w.graph.read(cx).library_pass_running()));
+    assert!(on_screen(cx, "gx-pass") && !on_screen(cx, "gx-pass-stop"));
 }
 
 /// A check that is planned but not yet sent is not sent, and the answer to one already sent

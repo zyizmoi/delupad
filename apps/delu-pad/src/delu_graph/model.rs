@@ -397,7 +397,7 @@ impl GraphModel {
         self.usage = UsageLedger::parse(&core.read_state("usage.jsonl"));
         // A restart does not open a fresh hour.
         let now = now_i64();
-        for r in self.usage.records() {
+        for r in self.usage.records().filter(|r| !r.pressed) {
             self.gate.restore(now, r.at, u32::from(r.pairs));
         }
         self.core = Some(core);
@@ -1156,8 +1156,13 @@ impl GraphModel {
             cx.notify();
         }
         // With Find similar notes off nothing is compared. What already waits is kept and
-        // planned again when it is on: the switch is not an answer about those notes.
-        if !LinkRules::of(&self.prefs).similar() {
+        // planned again when it is on: the switch is not an answer about those notes. A check
+        // of the whole library ends: the press must not come back with the switch.
+        let similar = LinkRules::of(&self.prefs).similar();
+        if !similar || held == "off" {
+            self.library_pass = false;
+        }
+        if !similar {
             return;
         }
         if self.checking
@@ -1185,8 +1190,13 @@ impl GraphModel {
         let scope = (!self.library_pass).then(|| self.check_scope.clone());
         // One call carries as many pairs as the hour's limit lets it, and is not split to
         // fill what is left of an hour: the rules it sends cost the same for one pair as for five.
-        let most = checks::MAX_PAIRS.min(self.gate.cap() as usize);
-        let Some(plan) = checks::plan(
+        // A pressed check is not held by the hour, so its calls are full.
+        let most = if self.library_pass {
+            checks::MAX_PAIRS
+        } else {
+            checks::MAX_PAIRS.min(self.gate.cap() as usize)
+        };
+        let Some(mut plan) = checks::plan(
             core,
             &self.prefs,
             scope.as_ref(),
@@ -1199,8 +1209,10 @@ impl GraphModel {
             self.library_pass = false;
             return;
         };
+        plan.pressed = self.library_pass;
         let now = now_ms();
         let allowed = match &self.spend {
+            Some(s) if plan.pressed => s.borrow().start_pressed_check(now),
             Some(s) => s.borrow().start_relation_check(
                 &mut self.gate,
                 now,
@@ -1288,7 +1300,7 @@ impl GraphModel {
     /// Writes a call into the ledger as it leaves: the hourly limit is filled from it after
     /// a restart, whatever the call comes to.
     fn note_sent(&mut self, at: i64, plan: &checks::Plan, model: &ModelRef, test_double: bool) {
-        self.usage.push(UsageRecord::new(
+        let record = UsageRecord::new(
             at,
             &model.to_string(),
             &delu_ai::Usage::default(),
@@ -1297,7 +1309,8 @@ impl GraphModel {
             plan.pairs.len(),
             0,
             test_double,
-        ));
+        );
+        self.usage.push(record.pressed(plan.pressed));
         if let Some(c) = &self.core {
             c.write_state("usage.jsonl", &self.usage.to_text());
         }
@@ -1399,7 +1412,7 @@ impl GraphModel {
                     }
                     None => 0,
                 };
-                self.usage.settle(UsageRecord::new(
+                let record = UsageRecord::new(
                     at,
                     &name,
                     &resp.usage,
@@ -1408,7 +1421,8 @@ impl GraphModel {
                     plan.pairs.len(),
                     proposed,
                     test_double,
-                ));
+                );
+                self.usage.settle(record.pressed(plan.pressed));
                 if let Some(c) = &self.core {
                     c.write_state("usage.jsonl", &self.usage.to_text());
                     c.write_state("checked.txt", &self.checked.to_text());
@@ -1481,7 +1495,7 @@ impl GraphModel {
             .unwrap_or_default();
         let pairs =
             checks::candidates(core, &self.prefs, None, &self.checked, &model, usize::MAX).len();
-        let calls = pairs.div_ceil(checks::MAX_PAIRS.min(self.gate.cap() as usize));
+        let calls = pairs.div_ceil(checks::MAX_PAIRS);
         // A model on this computer has no price to estimate with.
         let local = self
             .llm
@@ -1502,7 +1516,19 @@ impl GraphModel {
         (pairs, delu_ai::MicroUsd(per * calls as u64))
     }
 
-    /// Starts the first pass over the whole library, inside the same two caps.
+    /// Whether a check of the whole library is under way or waiting.
+    pub(crate) fn library_pass_running(&self) -> bool {
+        self.library_pass
+    }
+
+    /// Stop: no further call leaves. One already sent is paid for, so its answer is kept.
+    pub(crate) fn stop_library_pass(&mut self, cx: &mut Context<Self>) {
+        self.library_pass = false;
+        cx.emit(GraphEvent::Changed);
+        cx.notify();
+    }
+
+    /// Starts a check of the whole library, inside today's dollar cap.
     pub(crate) fn start_library_pass(&mut self, asked_by: EntityId, cx: &mut Context<Self>) {
         if self.llm.as_ref().is_some_and(|l| l.disclosure_held) || self.relations_consent_stale(cx)
         {
