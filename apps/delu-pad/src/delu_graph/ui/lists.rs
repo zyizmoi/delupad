@@ -595,11 +595,17 @@ impl Workspace {
                         .children(reason.map(|r| {
                             div()
                                 .flex()
-                                .items_baseline()
+                                .items_start()
                                 .gap(px(10.))
                                 .text_size(px(13.5))
+                                .line_height(px(20.))
                                 .text_color(c(Token::Ink2))
-                                .child(icon("delu-mark", 16., c(Token::Ink3)))
+                                // beside the question's first line, however many it takes
+                                .child(div().flex_none().pt(px(2.)).child(icon(
+                                    "delu-mark",
+                                    16.,
+                                    c(Token::Ink3),
+                                )))
                                 .child(
                                     div()
                                         .flex_1()
