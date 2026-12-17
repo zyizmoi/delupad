@@ -40,6 +40,7 @@ use super::usage::{UsageLedger, UsageRecord};
 use crate::delu_egress::Egress;
 use crate::delu_reader::clock::{UlidIds, now_ms};
 use crate::delu_reader::runtime::{Sensed, SharedSpend};
+use crate::delu_settings::Cadence;
 #[cfg(target_family = "wasm")]
 use delu_graph::LayoutProgress;
 
@@ -50,6 +51,8 @@ use delu_graph::LayoutProgress;
 const INLINE_UPDATE_NOTES: usize = 2_500;
 /// A save settles this long before the build starts, so a burst of saves is one build.
 const DEBOUNCE: Duration = Duration::from_secs(3);
+/// Every 5 minutes (When), for comparing: the reader's own sweep length.
+const SWEEP: Duration = Duration::from_secs(5 * 60);
 /// A decision (Confirm, Not related, Undo) refreshes the graph sooner.
 const DECISION_DEBOUNCE: Duration = Duration::from_millis(600);
 /// The vectors are written to the cache this long after the last build.
@@ -140,6 +143,13 @@ pub(crate) struct GraphStatus {
     pub(crate) pending_recheck: bool,
 }
 
+/// Every 5 minutes (When): what changed waits to be compared until its sweep is due.
+enum Sweep {
+    Idle,
+    Waiting { _task: Task<()> },
+    Due,
+}
+
 /// A kept library estimate and what it was counted for: the build, the billed checks, the model.
 type EstimateKept = ((u64, usize, String), (usize, delu_ai::MicroUsd));
 
@@ -188,6 +198,7 @@ pub(crate) struct GraphModel {
     checking: bool,
     check_scope: HashSet<NoteKey>,
     library_pass: bool,
+    sweep: Sweep,
     estimate: std::cell::RefCell<Option<EstimateKept>>,
     held: &'static str,
     saved: HashMap<NoteKey, Point>,
@@ -331,6 +342,7 @@ impl GraphModel {
             checking: false,
             check_scope: HashSet::new(),
             library_pass: false,
+            sweep: Sweep::Idle,
             estimate: std::cell::RefCell::default(),
             held: "",
             saved: HashMap::new(),
@@ -1165,11 +1177,11 @@ impl GraphModel {
         if !similar {
             return;
         }
-        if self.checking
-            || self.building
-            || !held.is_empty()
-            || (self.check_scope.is_empty() && !self.library_pass)
-        {
+        if self.check_scope.is_empty() && !self.library_pass {
+            self.sweep = Sweep::Idle;
+            return;
+        }
+        if self.checking || self.building || !held.is_empty() || !self.when_allows(cx) {
             return;
         }
         let (Some(core), Some(llm)) = (self.core.as_ref(), self.llm.clone()) else {
@@ -1280,6 +1292,34 @@ impl GraphModel {
             });
         })
         .detach();
+    }
+
+    /// Comparing Delu starts by itself runs inside When (ai-connections.md §4.1): after each
+    /// paragraph, at once; every 5 minutes, when the sweep comes due; only when I ask, never.
+    /// A check of the whole library is the person asking, so When does not hold it.
+    fn when_allows(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.library_pass {
+            return true;
+        }
+        match crate::settings::prefs().reader.cadence {
+            Cadence::Paragraph => true,
+            Cadence::OnAsk => false,
+            Cadence::FiveMinutes => match self.sweep {
+                Sweep::Due => true,
+                Sweep::Waiting { .. } => false,
+                Sweep::Idle => {
+                    let task = cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(SWEEP).await;
+                        let _ = this.update(cx, |m, cx| {
+                            m.sweep = Sweep::Due;
+                            m.evaluate_checks(cx);
+                        });
+                    });
+                    self.sweep = Sweep::Waiting { _task: task };
+                    false
+                }
+            },
+        }
     }
 
     /// Whether every pair of a planned check may still be compared. If not, nothing of it
@@ -1790,7 +1830,9 @@ impl GraphModel {
             checking: self.checking,
             provider: self.llm.is_some(),
             last_ms: self.last_ms,
-            pending_recheck: !self.checked.has_current_version(),
+            // Only when I ask, no edit brings a check, so none is promised.
+            pending_recheck: !self.checked.has_current_version()
+                && crate::settings::prefs().reader.cadence != Cadence::OnAsk,
         }
     }
 

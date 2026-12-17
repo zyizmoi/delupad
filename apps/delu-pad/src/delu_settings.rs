@@ -4923,11 +4923,13 @@ impl Workspace {
         let nothing = prefs.daily_cap_cents == 0;
         let notice = stopped.then(|| self.stopped_notice(nothing, cx));
         let rows_group = self.ai_rows(&shape, cx);
-        // Why the choice of when cannot be changed right now.
+        // Why the choice of when cannot be changed right now. It serves both AI rows, so
+        // either one being on keeps it usable.
+        let agree = crate::delu_ai_rows::agree_on(&crate::settings::prefs());
         let when_held = if in_use_p.is_none() {
             Some("Needs an AI. Find similar notes works without one.")
-        } else if !prefs.questions_enabled {
-            Some("Turn on Ask questions about my writing to choose when.")
+        } else if !prefs.questions_enabled && !agree {
+            Some("Turn on either choice above to choose when.")
         } else if stopped && nothing {
             Some("Paused until you raise the limit.")
         } else if stopped {
@@ -8679,10 +8681,12 @@ impl Workspace {
                 }))
             }));
         let seg = crate::design::focus::Roving::new("reader-cadence", segs);
+        // Saving only brings questions, so this row needs them on.
+        let off_save = off || !prefs.questions_enabled;
         let mut on_save = switch("reader-on-save", prefs.on_save_check)
             .debug_selector(|| "reader-on-save".into())
-            .disabled(off);
-        if !off {
+            .disabled(off_save);
+        if !off_save {
             on_save = on_save.on_click(cx.listener(|w, _, _, cx| {
                 w.set_pref(|p| p.reader.on_save_check = !p.reader.on_save_check, cx)
             }));
@@ -8693,14 +8697,18 @@ impl Workspace {
             .gap(px(8.))
             .child(crate::delu_ai_page::group_head("When Delu checks"))
             .child(div().when(off, |d| d.opacity(0.5)).child(seg))
-            .children(why.map(|why| {
+            .child({
+                let line = why.unwrap_or(
+                    "One choice for questions and for agreeing or disagreeing notes. \
+                     Check me always works.",
+                );
                 div()
-                    .debug_selector(move || why.to_owned())
+                    .debug_selector(move || line.to_owned())
                     .text_size(px(12.))
                     .line_height(px(17.))
                     .text_color(ink(Token::Ink3))
-                    .child(why)
-            }))
+                    .child(line)
+            })
             .child(
                 div()
                     .flex()
@@ -8712,7 +8720,7 @@ impl Workspace {
                     .child(
                         div()
                             .ml_auto()
-                            .when(off, |d| d.opacity(0.45))
+                            .when(off_save, |d| d.opacity(0.45))
                             .child(on_save),
                     ),
             )

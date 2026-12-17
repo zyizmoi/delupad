@@ -6,6 +6,7 @@ use super::{draw, open_library, open_with_note};
 use super::{fake_bridge_http, open_with_text, ready_remote};
 use crate::app::Workspace;
 use crate::delu_ai_rows::{AgreeRow, TENSION_KIND, agree_on, agree_row};
+use crate::delu_settings::Cadence;
 use crate::delu_sync::capability::set_similar_files_for_test;
 use crate::delu_sync::prefs::{
     Owed, set_meaning_for_test, set_owed_for_test, set_started_for_test,
@@ -385,6 +386,7 @@ fn all_off_keeps_the_sentences_and_holds_what_cannot_run(cx: &mut TestAppContext
     connect(&ws, cx);
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.reader.questions_enabled = false, cx);
+        w.set_pref(|p| p.reader.tensions_row = false, cx);
     });
     show(&ws, cx, WIDE);
     all(
@@ -394,7 +396,7 @@ fn all_off_keeps_the_sentences_and_holds_what_cannot_run(cx: &mut TestAppContext
             SIMILAR_NAMING_THE_OPTION,
             FIRST,
             // PO: what makes When usable again, not one of the three rows being off.
-            "Turn on Ask questions about my writing to choose when.",
+            "Turn on either choice above to choose when.",
         ],
     );
     assert!(!ws.read_with(cx, |w, _| w.similar_facts().row().on()));
@@ -403,6 +405,28 @@ fn all_off_keeps_the_sentences_and_holds_what_cannot_run(cx: &mut TestAppContext
         EmbedPhase::Off,
         "a saved off loads nothing"
     );
+}
+
+const ONE_WHEN: &str =
+    "One choice for questions and for agreeing or disagreeing notes. Check me always works.";
+
+/// When holds comparing too (§4.1), so it stays usable while either AI row is on.
+#[gpui::test]
+fn when_stays_usable_while_either_ai_row_is_on(cx: &mut TestAppContext) {
+    let _device = Device::new(false, true, true);
+    let (ws, cx) = open_with_note(cx);
+    connect(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.questions_enabled = false, cx);
+    });
+    show(&ws, cx, WIDE);
+    all(cx, &[ONE_WHEN]);
+    press(&ws, cx, "reader-cadence-ask");
+    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::OnAsk);
+    // Saving only brings questions.
+    let on_save = crate::settings::prefs().reader.on_save_check;
+    press(&ws, cx, "reader-on-save");
+    assert_eq!(crate::settings::prefs().reader.on_save_check, on_save);
 }
 
 /// Check me with questions off says so, with the way to switch them on; nothing is read
