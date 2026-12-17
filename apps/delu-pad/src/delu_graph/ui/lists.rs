@@ -18,16 +18,26 @@ fn serif() -> &'static str {
     "Newsreader"
 }
 
+/// One side of a tension: the passage with its note's name under it, or, with no passage
+/// to show, the name alone.
 fn well_quote(
     text: &str,
     title: &str,
     date: &str,
     rel: &str,
     id: String,
+    side: String,
     cx: &mut Context<Workspace>,
 ) -> Div {
     let rel = rel.to_owned();
+    let named = text.is_empty();
+    let selector = if named {
+        format!("gx-tension-note-{side}")
+    } else {
+        format!("gx-tension-quote-{side}")
+    };
     div()
+        .debug_selector(move || selector)
         .flex_1()
         .min_w_0()
         .flex()
@@ -38,15 +48,22 @@ fn well_quote(
         .p(px(14.))
         .px(px(18.))
         .min_h(px(80.))
-        .child(
+        .child(if named {
+            div()
+                .text_size(px(15.))
+                .line_height(px(21.))
+                .font_weight(FontWeight(650.))
+                .text_color(c(Token::Ink))
+                .child(title.to_owned())
+        } else {
             div()
                 .font_family(serif())
                 .text_size(px(18.5))
                 .line_height(px(25.))
                 .font_weight(FontWeight(if crate::theme::dark() { 370. } else { 400. }))
                 .text_color(c(Token::Ink))
-                .child(text.to_owned()),
-        )
+                .child(text.to_owned())
+        })
         .child(
             div()
                 .mt(px(8.))
@@ -63,7 +80,9 @@ fn well_quote(
                         .overflow_hidden()
                         .whitespace_nowrap()
                         .text_ellipsis()
-                        .child(if date.is_empty() {
+                        .child(if named {
+                            date.to_owned()
+                        } else if date.is_empty() {
                             title.to_owned()
                         } else {
                             format!("{title} \u{b7} {date}")
@@ -95,6 +114,9 @@ pub(crate) struct TableRow {
     pub(crate) source: &'static str,
     pub(crate) strength: Option<f32>,
 }
+
+/// The most tension cards the Tensions page draws at once.
+const TENSION_CARDS: usize = 200;
 
 const TABLE_WIDTHS: [f32; 5] = [160., 146., 166., 70., 82.];
 
@@ -332,14 +354,16 @@ impl Workspace {
     ) -> Div {
         self.gx.pairs.clear();
         let list = self.gx_tensions_of(scope, cx);
+        // Every count says all of them; the column draws the newest, as it has no virtual list.
+        let drawn = &list[..list.len().min(TENSION_CARDS)];
         let area_labels: std::collections::HashMap<u32, String> = self
             .gx
             .scene
             .as_ref()
             .map(|s| s.areas.iter().map(|a| (a.id, a.label.clone())).collect())
             .unwrap_or_default();
-        let groups = group_tensions(&list, &|id| area_labels.get(&id).cloned());
-        let total: usize = groups.iter().map(|g| g.items.len()).sum();
+        let groups = group_tensions(drawn, &|id| area_labels.get(&id).cloned());
+        let total = list.len();
         let mut col = div()
             .flex()
             .flex_col()
@@ -520,6 +544,7 @@ impl Workspace {
                                     &self.note_date(&fa),
                                     &fa,
                                     format!("tn-o1-{idx}"),
+                                    format!("{idx}a"),
                                     cx,
                                 ))
                                 .child(
@@ -539,6 +564,7 @@ impl Workspace {
                                     &self.note_date(&fb),
                                     &fb,
                                     format!("tn-o2-{idx}"),
+                                    format!("{idx}b"),
                                     cx,
                                 )),
                         )
@@ -576,6 +602,7 @@ impl Workspace {
                                         SharedString::from(format!("tn-both-{idx}")),
                                         "Open both",
                                     )
+                                    .debug_selector(move || format!("tn-both-{idx}"))
                                     .h(px(if phone { 44. } else { 28. }))
                                     .children((!phone).then(|| kbd_s("\u{21b5}", c(Token::Paper3))))
                                     .on_click(cx.listener(

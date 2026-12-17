@@ -14,7 +14,7 @@ use delu_graph::{
     AreaView, CACHE_FORMAT, Decisions, EdgeId, EdgeType, EmbeddedNote, GraphCache, GraphEngine,
     GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath, PathQuery,
     PetGraphEngine, Places, Point, RelationEvent, SimilarPassage, Status, StemResolver, Tension,
-    TensionQuery, content_hash,
+    content_hash,
 };
 use delu_ports::IdGen;
 
@@ -745,23 +745,26 @@ impl GraphCore {
         engine.neighbours(&q).unwrap_or_default()
     }
 
-    /// Tensions of a note, or of the library.
+    /// Tensions of a note, or of the library: the pairs whose card says Disagrees, so the
+    /// Graph counts what the list counts. Walks the library: asked once per model change.
     pub(crate) fn tensions(&self, path: Option<&str>) -> Vec<Tension> {
-        let Some(engine) = self.engine() else {
+        let Some(engine) = &self.engine else {
             return Vec::new();
         };
         let note = path.and_then(|p| self.key(p));
         if path.is_some() && note.is_none() {
             return Vec::new();
         }
-        engine
-            .tensions(&TensionQuery {
-                note,
-                include_dismissed: false,
-                include_proposed: false,
-                limit: 200,
-            })
-            .unwrap_or_default()
+        let mut cards = delu_graph::tension_cards(
+            engine.data(),
+            engine.decisions(),
+            self.rules.left_out(),
+            self.seen(true),
+        );
+        if let Some(note) = note {
+            cards.retain(|c| *c.open() == note || *c.other() == note);
+        }
+        engine.tensions_of_cards(&cards)
     }
 
     /// The cheapest chain of connections between two notes.

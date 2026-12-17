@@ -73,19 +73,23 @@ impl GraphCore {
         let (Some(engine), Ok(open)) = (&self.engine, NoteKey::new(path)) else {
             return Vec::new();
         };
-        let seen = Seen {
-            open_writable: writable,
-            finds: self.rules.finds(),
-            saved_finds: self.rules.similar(),
-            hidden: Some(&self.hidden),
-        };
         delu_graph::cards_seen(
             &open,
             engine.data(),
             engine.decisions(),
             self.rules.left_out(),
-            seen,
+            self.seen(writable),
         )
+    }
+
+    /// The switches and hidden lines the cards are read under.
+    pub(super) fn seen(&self, writable: bool) -> Seen<'_> {
+        Seen {
+            open_writable: writable,
+            finds: self.rules.finds(),
+            saved_finds: self.rules.similar(),
+            hidden: Some(&self.hidden),
+        }
     }
 
     /// Carries out one choice of a card's menu.

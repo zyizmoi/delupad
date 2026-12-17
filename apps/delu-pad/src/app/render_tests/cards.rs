@@ -358,3 +358,87 @@ fn the_graphs_line_card_carries_the_same_menu(cx: &mut TestAppContext) {
         Some(crate::delu_graph::ui::note_cards::Spot::Line)
     );
 }
+
+/// Every count of the pair's tensions on screen: the chip, the filter, the Graph's button,
+/// its page and its table.
+fn tension_counts(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> [usize; 5] {
+    ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        let scene = w.gx.scene.as_ref().expect("the drawn graph");
+        let rows = w
+            .gx_table_rows(scene, cx)
+            .iter()
+            .filter(|r| r.ty == EdgeType::PullsAgainst)
+            .count();
+        [
+            w.gx_chip(cx).map_or(0, |c| c.1),
+            w.gx_panel_counts(&me, cx).tensions,
+            w.gx_counts(cx),
+            w.gx_tensions_of(None, cx).len(),
+            rows,
+        ]
+    })
+}
+
+fn tensions_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Graph, cx)
+    });
+    super::draw_graph_until_ready(cx, ws, DESKTOP);
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Tensions, cx)
+    });
+    draw(cx, ws, DESKTOP);
+}
+
+/// The person's own "Disagrees" has no passages: the Tensions page names the two notes and
+/// opens both, with nothing quoted.
+#[gpui::test]
+fn the_persons_own_disagrees_is_a_tension_everywhere(cx: &mut TestAppContext) {
+    let here = HERE.replace("SELF\n", "SELF\npulls_against: \"[[New tools]]\"\n");
+    let (ws, cx) = open(cx, &here, THERE, None);
+    tensions_page(&ws, cx);
+    assert_eq!(tension_counts(&ws, cx), [1; 5]);
+    assert!(cx.debug_bounds("gx-tension-card-0").is_some());
+    for name in ["gx-tension-note-0a", "gx-tension-note-0b"] {
+        assert!(cx.debug_bounds(name).is_some(), "{name}");
+    }
+    assert!(cx.debug_bounds("gx-tension-quote-0a").is_none(), "no quote");
+    let both = ws.read_with(cx, |w, _| {
+        w.gx.pairs.first().map(|(a, b)| {
+            let side =
+                |s: &crate::delu_graph::ui::compare::Side| (s.title.clone(), s.quote.clone());
+            [side(a), side(b)]
+        })
+    });
+    let mut both = both.expect("a pair to open");
+    both.sort();
+    assert_eq!(
+        both,
+        [
+            ("Dull tools".to_owned(), String::new()),
+            ("New tools".to_owned(), String::new())
+        ]
+    );
+    click(&ws, cx, "tn-both-0");
+    assert!(ws.read_with(cx, |w, _| w.gx.compare.is_some()), "both open");
+}
+
+/// Two notes marked differently: one line, one entry, one in every count.
+#[gpui::test]
+fn two_different_marks_are_one_entry_everywhere(cx: &mut TestAppContext) {
+    let here = HERE.replace("SELF\n", "SELF\nsupports: \"[[New tools]]\"\n");
+    let there = THERE.replace("SRC\n", "SRC\npulls_against: \"[[Dull tools]]\"\n");
+    let (ws, cx) = open(cx, &here, &there, None);
+    tensions_page(&ws, cx);
+    assert_eq!(tension_counts(&ws, cx), [1; 5]);
+    let lines: Vec<EdgeType> = ws.read_with(cx, |w, _| {
+        let scene = w.gx.scene.as_ref().expect("the drawn graph");
+        scene
+            .edges
+            .iter()
+            .flat_map(|e| e.rels.iter().map(|r| r.0))
+            .collect()
+    });
+    assert_eq!(lines, [EdgeType::PullsAgainst]);
+}

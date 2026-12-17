@@ -702,8 +702,12 @@ impl Decisions {
     pub fn apply(&self, data: &mut GraphData) {
         for d in self.by_edge.values() {
             if let Some(e) = data.edge_mut(&d.edge) {
-                if d.status != Status::Live
-                    || matches!(e.status, Status::Dismissed | Status::Confirmed)
+                // A line in a note's header is the person's own: nothing the log once said
+                // of that relation hides it while the note says it.
+                let written = e.origin == Origin::Authored && e.mark_note.is_some();
+                if (d.status != Status::Live
+                    || matches!(e.status, Status::Dismissed | Status::Confirmed))
+                    && (d.status.is_visible() || !written)
                 {
                     e.status = d.status;
                 }

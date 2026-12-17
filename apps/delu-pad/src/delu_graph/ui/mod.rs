@@ -256,7 +256,8 @@ pub(crate) struct Memo {
     counts: Option<usize>,
     /// The tensions of the library (`None`) or of one note: the one list the chip, the page, its strip and
     /// the move keys all read.
-    tensions: Option<(Option<String>, Rc<Vec<delu_graph::Tension>>)>,
+    tensions: Option<Rc<Vec<delu_graph::Tension>>>,
+    note_tensions: Option<(String, Rc<Vec<delu_graph::Tension>>)>,
     /// Connections of a note, by relation.
     connections: Option<(
         String,
@@ -1014,13 +1015,27 @@ impl Workspace {
         scope: Option<&str>,
         cx: &gpui::App,
     ) -> Rc<Vec<delu_graph::Tension>> {
-        if let Some((k, v)) = &self.gx.memo.borrow().tensions
-            && k.as_deref() == scope
-        {
-            return v.clone();
+        // The library's list and one note's are both kept: a page cut to one note asks for
+        // both on each draw.
+        let memo = self.gx.memo.borrow();
+        let kept = match scope {
+            None => memo.tensions.clone(),
+            Some(s) => memo
+                .note_tensions
+                .as_ref()
+                .filter(|(k, _)| k == s)
+                .map(|(_, v)| v.clone()),
+        };
+        drop(memo);
+        if let Some(v) = kept {
+            return v;
         }
         let v = Rc::new(self.graph.read(cx).tensions(scope));
-        self.gx.memo.borrow_mut().tensions = Some((scope.map(str::to_owned), v.clone()));
+        let mut memo = self.gx.memo.borrow_mut();
+        match scope {
+            None => memo.tensions = Some(v.clone()),
+            Some(s) => memo.note_tensions = Some((s.to_owned(), v.clone())),
+        }
         v
     }
 
