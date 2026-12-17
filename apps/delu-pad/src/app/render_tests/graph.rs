@@ -2961,7 +2961,7 @@ fn open_panel_fixture(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut Visua
             "edge": delu_graph::EdgeId::derive(tyv, a, b, "").as_str(),
             "type": ty, "a": a, "b": b,
             "evidence": [quote(ta, qa, a), quote(tb, qb, b)],
-            "by": "ai", "model": "mock", "reason": reason, "confidence": 800,
+            "by": "ai", "model": "mock", "reason": reason, "confidence": 8000,
             "basis": crate::delu_graph::build::passage_basis(
                 delu_graph::content_hash(qa), delu_graph::content_hash(qb)),
             "at": 2,
@@ -3688,7 +3688,11 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
         counts.tensions, 2,
         "one confirmed tension + one proposed pulls-against: {counts:?}"
     );
-    assert_eq!(counts.proposed, 2, "two proposals: {counts:?}");
+    // The supports find is for the same two notes as the margin tension: they count once (§3).
+    assert_eq!(
+        counts.proposed, 1,
+        "one find beside the tension: {counts:?}"
+    );
     let (sims, prop_tys) = ws.update(cx, |w, cx| {
         let me = w.reader.path.clone().expect("the open note");
         let sims = w
@@ -3705,8 +3709,8 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
         (sims, prop_tys)
     });
     assert!(
-        counts.related >= 2,
-        "the proposed supports and the similar passage: {counts:?} (similar hops {sims}, proposal types {prop_tys:?})"
+        counts.related >= 1,
+        "the similar passage: {counts:?} (similar hops {sims}, proposal types {prop_tys:?})"
     );
     assert_eq!(counts.links, 1, "the one written link: {counts:?}");
     assert_eq!(
@@ -3716,7 +3720,6 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
     );
     for sel in [
         "gx-group-tensions",
-        "gx-group-related",
         "gx-group-links",
         "gx-group-elsewhere",
         "gx-proposal-meta",
@@ -3745,16 +3748,8 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gx-group-related").is_none(), "related out");
     click(cx, "cx-filter-Related");
     assert!(
-        cx.debug_bounds("gx-group-related").is_some(),
-        "related under Related"
-    );
-    assert!(
         cx.debug_bounds("gx-group-elsewhere").is_some(),
         "elsewhere passages under Related"
-    );
-    assert!(
-        cx.debug_bounds("gx-proposal-meta").is_some(),
-        "the proposed supports shows there"
     );
     assert!(
         cx.debug_bounds("gx-group-tensions").is_none(),
@@ -4089,7 +4084,7 @@ fn panel_text_stays_inside_its_card_at_every_width(cx: &mut TestAppContext) {
         ],
         "by": "ai", "model": "mock",
         "reason": "The long-named note says buses are a chore best avoided.",
-        "confidence": 800,
+        "confidence": 8000,
         "basis": crate::delu_graph::build::passage_basis(
             delu_graph::content_hash("The bus is ours and nobody should have to wait in the rain for it"),
             delu_graph::content_hash("A very long name for a short note about buses.")),

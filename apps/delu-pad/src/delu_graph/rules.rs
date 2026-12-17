@@ -16,6 +16,8 @@ pub(crate) struct LinkRules {
     question: bool,
     /// Folders Delu skips.
     left_out: Vec<String>,
+    /// The agree row: whether what Delu found is shown.
+    finds: bool,
 }
 
 impl Default for LinkRules {
@@ -24,6 +26,7 @@ impl Default for LinkRules {
             topic: true,
             question: true,
             left_out: Vec::new(),
+            finds: true,
         }
     }
 }
@@ -32,7 +35,10 @@ impl LinkRules {
     /// What `prefs` and the saved Find similar notes switch allow now.
     pub(crate) fn of(prefs: &GraphPrefs) -> Self {
         let row = crate::delu_sync::prefs::get().meaning_search;
+        let mut all = crate::settings::prefs();
+        all.graph = prefs.clone();
         Self {
+            finds: crate::delu_ai_rows::agree_on(&all),
             topic: row && prefs.similar,
             question: row && prefs.same_question,
             left_out: prefs.ignore_folders.clone(),
@@ -52,6 +58,16 @@ impl LinkRules {
     /// Whether Find similar notes is on: either single switch under it.
     pub(crate) fn similar(&self) -> bool {
         self.topic || self.question
+    }
+
+    /// Whether what Delu found is shown.
+    pub(crate) fn finds(&self) -> bool {
+        self.finds
+    }
+
+    /// The folders Delu skips.
+    pub(crate) fn left_out(&self) -> &[String] {
+        &self.left_out
     }
 
     /// Whether `path` is in a folder Delu skips.

@@ -195,6 +195,8 @@ pub(crate) struct GraphCore {
     pending: Vec<delu_graph::RelationEvent>,
     /// The switches the installed graph is cut to.
     rules: LinkRules,
+    /// The find edges the last cut took out of the drawing, with the status each had.
+    hidden: HashMap<EdgeId, Status>,
 }
 
 impl GraphCore {
@@ -224,6 +226,7 @@ impl GraphCore {
             places: None,
             pending: Vec::new(),
             rules: LinkRules::default(),
+            hidden: HashMap::new(),
         }
     }
 
@@ -249,6 +252,16 @@ impl GraphCore {
         let Some(engine) = self.engine.as_mut() else {
             return;
         };
+        // What the last cut took out of the drawing comes back first, so each cut judges the
+        // graph as it is, not as it was last drawn.
+        let back: Vec<(EdgeId, Status)> = engine
+            .data()
+            .edges()
+            .iter()
+            .filter(|e| e.status == Status::Stale)
+            .filter_map(|e| Some((e.id.clone(), *self.hidden.get(&e.id)?)))
+            .collect();
+        engine.set_statuses(&back);
         let data = engine.data();
         let gone: HashSet<EdgeId> = data
             .edges()
@@ -262,6 +275,25 @@ impl GraphCore {
         if index_goes {
             engine.drop_similarity();
         }
+        // Two notes have one line and one in every count (§3): the other finds stay in the
+        // log and in the data, only out of the drawing.
+        let data = engine.data();
+        let hide: HashSet<EdgeId> = delu_graph::hidden_finds(
+            data,
+            engine.decisions(),
+            self.rules.left_out(),
+            self.rules.finds(),
+        )
+        .into_iter()
+        .collect();
+        self.hidden = data
+            .edges()
+            .iter()
+            .filter(|e| hide.contains(&e.id))
+            .map(|e| (e.id.clone(), e.status))
+            .collect();
+        let stale: Vec<(EdgeId, Status)> = hide.into_iter().map(|id| (id, Status::Stale)).collect();
+        engine.set_statuses(&stale);
     }
 
     /// Where notes have moved, read from the library on first use.

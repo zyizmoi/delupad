@@ -81,8 +81,8 @@ pub use connections::{
     AiFact, AppliedNoteChange, Candidate, Card, CardSource, CardWord, ChangeHere, Chosen,
     FilesFact, Find, FindAnswer, FindConfidence, LastLineFacts, LinePair, LinkKind, LogPick,
     MarkKey, NoteChange, NoteOp, NothingWhy, Offer, Pick, PickEffect, PickRow, Picks, SavedFind,
-    SimilarFact, Sitting, Undo, UndoRefused, cards, check_candidates, last_line, pick_effect,
-    saved_finds,
+    Seen, SimilarFact, Sitting, Undo, UndoRefused, cards, cards_seen, check_candidates,
+    hidden_finds, last_line, pick_effect, saved_finds,
 };
 pub use delu_md::RelationKey;
 pub use engine::{

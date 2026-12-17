@@ -13,7 +13,7 @@ use crate::{
     Origin, Reason, Status, Weight,
 };
 use delu_md::{FrontmatterEdit, RelationKey};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use thiserror::Error;
 
 /// The word above a card's title: how the two notes are related (§5.1, §5.5).
@@ -646,7 +646,55 @@ struct PairFacts {
     same_question: bool,
     finds: Vec<Find>,
     marks: Vec<(NoteKey, MarkKey)>,
-    not_related: bool,
+    answered: Option<Answered>,
+}
+
+/// An answer already given about a pair, the stronger last.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Answered {
+    /// A find of the pair was taken away (a margin note dismissed, a pick that keeps the
+    /// card): no find comes back while the passages stand.
+    FindGone,
+    /// The person said the two are not related.
+    NotRelated,
+}
+
+/// What the person's switches and the app's one-find-per-pair rule leave of the graph, for
+/// [`cards_seen`].
+#[derive(Debug, Clone, Copy)]
+pub struct Seen<'a> {
+    /// Whether the open note can be written: false gives every card [`ChangeHere::CannotChange`].
+    pub open_writable: bool,
+    /// Whether what Delu found is shown at all (the agree row).
+    pub finds: bool,
+    /// Whether the finds saved from comparing notes are shown (it needs similar notes).
+    pub saved_finds: bool,
+    /// The edges [`hidden_finds`] took out of the graph's drawing, with the status each had.
+    /// Their cards still know what they stood on.
+    pub hidden: Option<&'a HashMap<EdgeId, Status>>,
+}
+
+impl Seen<'_> {
+    /// Everything shown, for a note that can be written or not.
+    #[must_use]
+    pub fn all(open_writable: bool) -> Self {
+        Self {
+            open_writable,
+            finds: true,
+            saved_finds: true,
+            hidden: None,
+        }
+    }
+
+    fn status(&self, e: &Edge) -> Status {
+        // Only an edge still out of the drawing: a later answer on it stands.
+        if e.status == Status::Stale
+            && let Some(was) = self.hidden.and_then(|h| h.get(&e.id))
+        {
+            return *was;
+        }
+        e.status
+    }
 }
 
 /// One card per pair of notes for `open`, from the graph's links, similar topics,
@@ -668,10 +716,120 @@ pub fn cards(
     skipped_folders: &[String],
     open_writable: bool,
 ) -> Vec<Card> {
+    cards_seen(
+        open,
+        data,
+        decisions,
+        skipped_folders,
+        Seen::all(open_writable),
+    )
+}
+
+/// [`cards`], under the switches and hidden edges of `seen`.
+#[must_use]
+pub fn cards_seen(
+    open: &NoteKey,
+    data: &GraphData,
+    decisions: &Decisions,
+    skipped_folders: &[String],
+    seen: Seen<'_>,
+) -> Vec<Card> {
     if data.note_id(open).is_none() {
         return Vec::new();
     }
-    let mut pairs: BTreeMap<NoteKey, PairFacts> = BTreeMap::new();
+    let mut out: Vec<Card> = gather(Some(open), data, decisions, skipped_folders, seen)
+        .into_iter()
+        .filter_map(|((_, other), p)| card(open, other, p, seen.open_writable))
+        .collect();
+    out.sort_by(|x, y| {
+        y.word
+            .rank()
+            .cmp(&x.word.rank())
+            .then_with(|| x.other.cmp(&y.other))
+    });
+    out
+}
+
+/// The find edges that are not drawn or counted, so two notes have one line, one entry and
+/// one in every count (§3): under a person's mark, after an answer, a find whose passage
+/// changed or that was not sure enough, and every find of a pair but the one its card shows
+/// (tension first, then the surest). With `finds` off, every find is left out. A find the
+/// person confirmed stays while no mark of theirs is drawn for those notes. `data` holds
+/// each edge's own status.
+#[must_use]
+pub fn hidden_finds(
+    data: &GraphData,
+    decisions: &Decisions,
+    skipped_folders: &[String],
+    finds: bool,
+) -> Vec<EdgeId> {
+    let pairs = gather(None, data, decisions, skipped_folders, Seen::all(true));
+    let mut shown: HashSet<&EdgeId> = HashSet::new();
+    for p in pairs.values() {
+        if !finds || p.answered.is_some() || !p.marks.is_empty() {
+            continue;
+        }
+        let best = p.finds.iter().filter(|f| f.is_relation()).max_by(|x, y| {
+            let rank = |f: &Find| CardWord::of_relation(f.relation).map(CardWord::rank);
+            rank(x)
+                .cmp(&rank(y))
+                .then_with(|| x.confidence.cmp(&y.confidence))
+                .then_with(|| y.edge.as_str().cmp(x.edge.as_str()))
+        });
+        shown.extend(best.map(|f| &f.edge));
+    }
+    let ordered = |e: &Edge| {
+        let (a, b) = (note_of(data, e.from)?, note_of(data, e.to)?);
+        Some(if a <= b { (a, b) } else { (b, a) })
+    };
+    let written: HashSet<(&NoteKey, &NoteKey)> = data
+        .edges()
+        .iter()
+        .filter(|e| e.origin == Origin::Authored && CardWord::of_relation(e.ty).is_some())
+        .filter_map(ordered)
+        .collect();
+    data.edges()
+        .iter()
+        .filter(|e| is_find_edge(e, e.status) && !shown.contains(&e.id))
+        .filter(|e| {
+            e.status != Status::Confirmed || ordered(e).is_some_and(|k| written.contains(&k))
+        })
+        .map(|e| e.id.clone())
+        .collect()
+}
+
+/// A standing find drawn in the graph.
+fn is_find_edge(e: &Edge, status: Status) -> bool {
+    e.origin == Origin::Reader
+        && matches!(
+            e.ty,
+            EdgeType::Supports
+                | EdgeType::ExpandsOn
+                | EdgeType::PullsAgainst
+                | EdgeType::SameQuestion
+        )
+        && matches!(status, Status::Live | Status::Proposed | Status::Confirmed)
+}
+
+/// What is known about each pair: for `open`'s pairs as (open, other), else by both paths.
+fn gather(
+    open: Option<&NoteKey>,
+    data: &GraphData,
+    decisions: &Decisions,
+    skipped_folders: &[String],
+    seen: Seen<'_>,
+) -> BTreeMap<(NoteKey, NoteKey), PairFacts> {
+    let mut pairs: BTreeMap<(NoteKey, NoteKey), PairFacts> = BTreeMap::new();
+    let pair_of = |a: &NoteKey, b: &NoteKey| match open {
+        Some(open) if a == open => Some((a.clone(), b.clone())),
+        Some(open) if b == open => Some((b.clone(), a.clone())),
+        Some(_) => None,
+        None => Some(if a <= b {
+            (a.clone(), b.clone())
+        } else {
+            (b.clone(), a.clone())
+        }),
+    };
     for e in data.edges() {
         let (Some(na), Some(nb)) = (note_of(data, e.from), note_of(data, e.to)) else {
             continue;
@@ -679,14 +837,11 @@ pub fn cards(
         if na == nb {
             continue;
         }
-        let other = if na == open {
-            nb.clone()
-        } else if nb == open {
-            na.clone()
-        } else {
+        let Some(key) = pair_of(na, nb) else {
             continue;
         };
-        let p = pairs.entry(other).or_default();
+        let p = pairs.entry(key).or_default();
+        let status = seen.status(e);
         let skipped = is_skipped(na, skipped_folders) || is_skipped(nb, skipped_folders);
         match (e.ty, e.origin) {
             (EdgeType::LinksTo | EdgeType::Embeds | EdgeType::RelatesTo, _) => {
@@ -698,8 +853,8 @@ pub fn cards(
                 };
                 p.links.push((na.clone(), kind));
             }
-            (EdgeType::SimilarTo, _) if !skipped && e.status == Status::Live => p.similar = true,
-            (EdgeType::SameQuestion, Origin::Computed) if !skipped && e.status == Status::Live => {
+            (EdgeType::SimilarTo, _) if !skipped && status == Status::Live => p.similar = true,
+            (EdgeType::SameQuestion, Origin::Computed) if !skipped && status == Status::Live => {
                 p.same_question = true;
             }
             (
@@ -721,19 +876,23 @@ pub fn cards(
                 | EdgeType::PullsAgainst
                 | EdgeType::SameQuestion,
                 Origin::Reader,
-            ) => match e.status {
+            ) => match status {
                 Status::Live | Status::Proposed | Status::Confirmed => {
-                    if !skipped
+                    if seen.finds
+                        && (status != Status::Proposed || seen.saved_finds)
+                        && !skipped
                         && let Some(f) = Find::from_edge(e, data)
                         && f.is_current(data)
                     {
                         p.finds.push(f);
                     }
                 }
+                // A margin note dismissed, or a find taken away: the find is answered. Only
+                // the person's "Not related", which is logged, also ends the similar topic.
                 Status::Dismissed | Status::Removed
                     if basis_is_current(&e.basis, na, nb, None, None, data) =>
                 {
-                    p.not_related = true;
+                    p.answered = p.answered.max(Some(Answered::FindGone));
                 }
                 _ => {}
             },
@@ -741,14 +900,10 @@ pub fn cards(
         }
     }
     for d in decisions.records() {
-        let other = if d.a == *open {
-            d.b.clone()
-        } else if d.b == *open {
-            d.a.clone()
-        } else {
+        let Some(key) = pair_of(&d.a, &d.b) else {
             continue;
         };
-        let p = pairs.entry(other).or_default();
+        let p = pairs.entry(key).or_default();
         if matches!(d.status, Status::Dismissed | Status::Removed)
             && basis_is_current(
                 &d.basis,
@@ -759,14 +914,20 @@ pub fn cards(
                 data,
             )
         {
-            p.not_related = true;
+            if d.status == Status::Dismissed {
+                p.answered = Some(Answered::NotRelated);
+            } else {
+                p.answered = p.answered.max(Some(Answered::FindGone));
+            }
         }
         if d.status == Status::Confirmed
             && let Some(w) = &d.written
         {
             p.marks.push((w.note.clone(), MarkKey::new(&w.key, d.ty)));
         }
-        if let Some(f) = Find::from_decision(d)
+        if seen.finds
+            && seen.saved_finds
+            && let Some(f) = Find::from_decision(d)
             && !matches!(
                 d.status,
                 Status::Dismissed | Status::Removed | Status::Stale
@@ -778,28 +939,18 @@ pub fn cards(
             p.finds.push(f);
         }
     }
-    let mut out: Vec<Card> = pairs
-        .into_iter()
-        .filter_map(|(other, p)| card(open, other, p, open_writable))
-        .collect();
-    out.sort_by(|x, y| {
-        y.word
-            .rank()
-            .cmp(&x.word.rank())
-            .then_with(|| x.other.cmp(&y.other))
-    });
-    out
+    pairs
 }
 
 fn card(open: &NoteKey, other: NoteKey, p: PairFacts, open_writable: bool) -> Option<Card> {
-    let not_related = p.not_related;
+    let not_related = p.answered == Some(Answered::NotRelated);
     let mut finds = p.finds;
     finds.sort_by(|x, y| x.edge.as_str().cmp(y.edge.as_str()));
     finds.dedup_by(|x, y| x.edge == y.edge && x.a_idea == y.a_idea && x.b_idea == y.b_idea);
     // A low answer is never a relation, so it is no source of a card (§3). It stays in the
     // log and can stay a margin note; it is simply not shown here.
     finds.retain(Find::is_relation);
-    if not_related {
+    if p.answered.is_some() {
         // Not related takes the find and the device's card and line too: only a link or a
         // mark the person wrote stays (§5.1, B2).
         finds.clear();
