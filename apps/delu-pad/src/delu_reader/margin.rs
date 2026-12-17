@@ -2,6 +2,7 @@
 //! of its quote, nudged down only where two would overlap (design/mockup.html, "marginalia, not
 //! cards"). The open note is the one bordered card, with a leader to its text and its actions.
 
+use crate::design::focus::HoldsFocus as _;
 use std::collections::HashMap;
 
 use delu_annot::State;
@@ -121,8 +122,7 @@ fn ink(t: Token) -> Hsla {
 /// Makes `d` the place the card keys are heard from. Only what shows its chips is made one, and
 /// a press gives it nothing by itself: `reader_press_card` does, so a second press can shut it.
 fn holds_keys<E: InteractiveElement>(d: E, focus: &gpui::FocusHandle) -> E {
-    d.track_focus(focus)
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+    d.holds(focus)
 }
 
 /// Whether `block`, not painted this frame, is further down the note than what is.

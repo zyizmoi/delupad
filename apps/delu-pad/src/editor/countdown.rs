@@ -7,6 +7,7 @@
 
 use super::render::R;
 use super::view::{Editor, Menu};
+use crate::design::focus::HoldsFocus as _;
 use crate::design::{
     self as design, Button, ButtonSize, Checkbox, Field, FieldSize, MenuItem, Popover, Radio,
     color, menu as dmenu,
@@ -1046,7 +1047,7 @@ impl Editor {
         let layer = div()
             .id("cd-mask")
             .key_context("CountdownDialog")
-            .track_focus(&self.cd.focus)
+            .holds(&self.cd.focus)
             .occlude()
             .w(vp.width)
             .h(vp.height)

@@ -13,6 +13,7 @@
 
 use super::base::{element, icon, label, under};
 use super::{G, color, geo, shadow};
+use crate::design::focus::HoldsFocus as _;
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::cell::{Cell, RefCell};
@@ -422,7 +423,7 @@ impl RenderOnce for Popover {
         let sub = self.sub;
         let d = match (keys, rows.clone()) {
             (Some((handle, close, k)), Some(rows)) => d
-                .track_focus(&handle)
+                .holds(&handle)
                 .key_context("Menu")
                 .on_key_down(move |ev, window, cx| {
                     menu_key(ev, &rows, &handle, sub, &close, &k, window, cx)
@@ -1374,7 +1375,8 @@ impl RenderOnce for MenuItem {
         });
         let sel = self.selected || focus.as_ref().is_some_and(|f| f.is_focused(window));
         if let Some(f) = &focus {
-            self.base = self.base.track_focus(f);
+            // the keys come to a row by the arrows, never by a press on it
+            self.base = self.base.holds(f);
         }
         let row_keys: RowKeys = (focus, self.opens.take(), self.label.clone());
         let lit = !off

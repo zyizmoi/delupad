@@ -2254,6 +2254,7 @@ impl Workspace {
                 crate::settings::tr("给这个版本起个名字", "Name this version"),
                 cx,
             );
+            f.ends_outside = true;
             f.set_text(&label, cx);
             f.select_all_text(cx);
             f
@@ -2265,13 +2266,17 @@ impl Workspace {
                 &field,
                 window,
                 |w, _, ev: &TextFieldEvent, window, cx| match ev {
-                    TextFieldEvent::Submit => w.finish_version_rename(true, window, cx),
+                    TextFieldEvent::Submit | TextFieldEvent::PressedOut => {
+                        w.finish_version_rename(true, window, cx)
+                    }
                     TextFieldEvent::Cancel => w.finish_version_rename(false, window, cx),
                     _ => {}
                 },
             ),
             cx.on_blur(&focus, window, |w, window, cx| {
-                w.finish_version_rename(true, window, cx)
+                if window.is_window_active() {
+                    w.finish_version_rename(true, window, cx)
+                }
             }),
         ];
         self.version_rename = Some(VersionRename {

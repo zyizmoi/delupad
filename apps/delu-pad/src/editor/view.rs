@@ -4981,6 +4981,14 @@ impl Editor {
         if clash_hit {
             return;
         }
+        // Beside the text column is the page's margin, the card column, the window's edge: a press
+        // there takes no keys from what is being typed in.
+        if !self.focus.is_focused(window)
+            && crate::design::focus::typing(window)
+            && self.beside_column(ev.position)
+        {
+            return window.prevent_default();
+        }
         window.focus(&self.focus, cx);
         // A new press lands the previous drop: its glide home ends and the
         // next frame paints the settled layout.

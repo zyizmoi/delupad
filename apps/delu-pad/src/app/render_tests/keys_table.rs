@@ -188,6 +188,9 @@ mod frames;
 #[path = "field_kept.rs"]
 mod kept_open;
 
+#[path = "keys_rule.rs"]
+mod rule;
+
 impl Run {
     fn start(cx: &mut TestAppContext, has: Has, size: (f32, f32)) -> Self {
         Self::start_as(cx, has, size, true)
@@ -446,20 +449,6 @@ fn leave_every_card_out(ws: &mut Workspace, cx: &mut gpui::Context<Workspace>) {
     ws.reader.cards.clear();
     let margin = ws.reader.margin.clone().expect("the margin");
     margin.update(cx, |_, cx| cx.notify());
-}
-
-#[gpui::test]
-fn after_every_change_the_next_letters_go_where_the_table_says(cx: &mut TestAppContext) {
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    for row in TABLE {
-        let mut run = Run::start(cx, row.has, row.size);
-        for step in row.steps {
-            run.step(*step);
-        }
-        run.check(row.to, row.what);
-        run.end();
-    }
-    crate::design::motion::freeze(None);
 }
 
 fn stored(run: &mut Run) -> Vec<(State, String)> {

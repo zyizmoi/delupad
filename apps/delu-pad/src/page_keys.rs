@@ -4,6 +4,7 @@
 //! cursor follows the items' list, not the cards drawn (the page draws only what shows), and
 //! scrolls the page to show its item. See the retired design notes.
 use crate::app::{RowMenu, Workspace};
+use crate::design::focus::HoldsFocus as _;
 use gpui::*;
 use std::cell::{Cell, RefCell};
 
@@ -70,7 +71,9 @@ impl Workspace {
         *self.page_nav.ids.borrow_mut() = ids;
         self.page_ring(window);
         // a click doesn't take the focus here (a part's: the window's keys stay as they were)
-        crate::regions::part(div().id("page-items"), &self.page_nav.handle, &self.focus)
+        div()
+            .id("page-items")
+            .holds(&self.page_nav.handle)
             .flex_1()
             .min_h_0()
             .flex()

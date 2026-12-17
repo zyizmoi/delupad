@@ -15,7 +15,7 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-/// The parts' focus handles, on their containers (`part`).
+/// The parts' focus handles, on their containers (`design::focus::HoldsFocus`).
 pub struct Parts {
     pub sidebar: FocusHandle,
     pub header: FocusHandle,
@@ -41,24 +41,6 @@ pub enum Part {
 /// The part after (or before) `at` among those shown, round the end; from none, the first (last).
 pub fn next_part(shown: &[Part], at: Option<Part>, forward: bool) -> Option<Part> {
     crate::design::focus::pick(shown, at.as_ref(), forward).map(|i| shown[i])
-}
-
-/// A part's container: its focus handle, never taken by a click (a press on its blank space does what
-/// the window's does: the caret stays in the document, else the window has the keys).
-pub fn part<E: InteractiveElement>(e: E, handle: &FocusHandle, root: &FocusHandle) -> E {
-    let root = root.clone();
-    e.track_focus(handle)
-        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
-            if window.default_prevented() {
-                return;
-            }
-            // the window's own press: it takes the keys unless a page has the caret (`Workspace::render`)
-            let typing = window.context_stack().iter().any(|c| c.contains("Editor"));
-            if !typing {
-                window.focus(&root, cx);
-            }
-            window.prevent_default();
-        })
 }
 
 impl Workspace {

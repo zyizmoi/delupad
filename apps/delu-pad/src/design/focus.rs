@@ -5,7 +5,7 @@
 //!
 //! ```ignore
 //! // the window's root: Tab / ⇧Tab, and when rings show
-//! focus::root(div().id("workspace").track_focus(&self.focus))
+//! focus::root(div().id("workspace").holds(&self.focus))
 //! // a layer that holds the keyboard while open, kept in the view
 //! self.layer.sync(open, window, cx);
 //! Dialog::new("x").keys(&self.layer, …)
@@ -158,11 +158,7 @@ pub fn control(
         self::autofocus(&h);
     }
     let shown = visible() && h.is_focused(window);
-    let mut e = e
-        .track_focus(&h)
-        .key_context("Button")
-        // runs before the element's own focus-on-press (same element, later listener, bubble phase)
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default());
+    let mut e = e.holds(&h).key_context("Button");
     if report {
         let positioned = e.style().position.is_some();
         e = e
@@ -224,6 +220,35 @@ pub fn typing_in(stack: &[KeyContext]) -> bool {
     stack
         .iter()
         .any(|c| c.contains("TextField") || c.contains("Editor") || c.contains("EditorVim"))
+}
+
+/// Tracks `handle` on an element that only holds things or is walked to with the keyboard: the
+/// window's root and its parts, a layer, a menu and its rows, a button. A press on it moves no
+/// keys, as on every Mac (a title bar never changes the first responder): only what was pressed
+/// may take them. Every focus handle not typed in by the pointer is tracked this way
+/// (`chrome_tests::only_what_takes_the_pointer_tracks_focus_itself`).
+pub trait HoldsFocus: InteractiveElement + Sized {
+    fn holds(self, handle: &FocusHandle) -> Self {
+        // runs after what was pressed and before this element's own focus-on-press
+        self.track_focus(handle).on_any_mouse_down(|_, window, _| {
+            if !lets_go(window) {
+                window.prevent_default();
+            }
+        })
+    }
+}
+
+impl<E: InteractiveElement> HoldsFocus for E {}
+
+/// By touch, a tap on empty space takes the keys off a field that is not the note's, so the
+/// on-screen keyboard goes down: a phone has no other way to put it away there.
+fn lets_go(window: &Window) -> bool {
+    if !crate::delu_mobile::touch_selection() {
+        return false;
+    }
+    let stack = window.context_stack();
+    let has = |name| stack.iter().any(|c| c.contains(name));
+    has("TextField") && !has("NoteField") && !has("Editor")
 }
 
 /// A window's root: Tab and ⇧Tab step through the tab stops when nothing inside took them (the
@@ -519,7 +544,7 @@ pub fn restore(window: &mut Window, cx: &mut App) -> bool {
 /// A layer's container: tracks `scope`'s handle and keeps Tab and ⇧Tab among the controls inside.
 pub fn trap<E: InteractiveElement>(e: E, scope: &FocusHandle) -> E {
     let s = scope.clone();
-    e.track_focus(scope).on_key_down(move |ev, window, cx| {
+    e.holds(scope).on_key_down(move |ev, window, cx| {
         if ev.keystroke.key != "tab"
             || ev.keystroke.modifiers.platform
             || ev.keystroke.modifiers.control
@@ -760,40 +785,39 @@ pub fn member(
     let e = touch_target(e);
     let shown = visible() && h.is_focused(window);
     let g2 = group.clone();
-    let mut e = e
-        .track_focus(&h)
-        .key_context("Button")
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
-        .on_key_down(move |ev: &KeyDownEvent, window, cx| {
-            let k = &ev.keystroke;
-            if k.modifiers.modified() {
-                return;
-            }
-            let Some(step) = rove(k.key.as_str()) else {
-                return;
-            };
-            let g = g2.borrow();
-            let on: Vec<bool> = g.now.iter().map(|m| !m.off).collect();
-            let at = g.now.iter().position(|m| m.handle.is_focused(window));
-            let Some(to) = super::menu::next_row(&on, at, step) else {
-                return;
-            };
-            // held, the arrows keep moving
-            crate::app::press_list_key(cx, window, &k.key);
-            let m = &g.now[to];
-            window.focus(&m.handle, cx);
-            show(window);
-            if g.picks
-                && let Some(p) = &m.pick
-            {
-                let ev = ClickEvent::Keyboard(KeyboardClickEvent {
-                    button: KeyboardButton::Enter,
-                    bounds: Bounds::default(),
-                });
-                p(&ev, window, cx);
-            }
-            cx.stop_propagation();
-        });
+    let mut e =
+        e.holds(&h)
+            .key_context("Button")
+            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let k = &ev.keystroke;
+                if k.modifiers.modified() {
+                    return;
+                }
+                let Some(step) = rove(k.key.as_str()) else {
+                    return;
+                };
+                let g = g2.borrow();
+                let on: Vec<bool> = g.now.iter().map(|m| !m.off).collect();
+                let at = g.now.iter().position(|m| m.handle.is_focused(window));
+                let Some(to) = super::menu::next_row(&on, at, step) else {
+                    return;
+                };
+                // held, the arrows keep moving
+                crate::app::press_list_key(cx, window, &k.key);
+                let m = &g.now[to];
+                window.focus(&m.handle, cx);
+                show(window);
+                if g.picks
+                    && let Some(p) = &m.pick
+                {
+                    let ev = ClickEvent::Keyboard(KeyboardClickEvent {
+                        button: KeyboardButton::Enter,
+                        bounds: Bounds::default(),
+                    });
+                    p(&ev, window, cx);
+                }
+                cx.stop_propagation();
+            });
     if report {
         let positioned = e.style().position.is_some();
         e = e

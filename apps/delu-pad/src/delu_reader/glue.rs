@@ -1826,6 +1826,15 @@ impl Workspace {
         if self.reader.subs.is_empty() {
             let field = self.reader.reply_field.clone();
             let note = self.reader.note_field.clone();
+            for held in [&note, &field] {
+                let handle = held.focus_handle(cx);
+                self.reader
+                    .subs
+                    .push(cx.on_focus(&handle, window, |_, window, cx| {
+                        // told during a draw, which would not draw the change
+                        cx.defer_in(window, |w, _, cx| w.reader_note_to_caret(cx));
+                    }));
+            }
             self.reader.subs.push(cx.subscribe_in(
                 &note,
                 window,
@@ -4582,6 +4591,14 @@ impl Workspace {
             return;
         };
         self.reader.status_open = false;
+        // All that is left of the press would shut the card being written in: it opens nothing,
+        // so the field stays open with its keys.
+        if self.reader.selected.as_deref() == Some(first.as_str())
+            && (self.reader.note_field.focus_handle(cx).is_focused(window)
+                || self.reader.reply_field.focus_handle(cx).is_focused(window))
+        {
+            return;
+        }
         let narrow = crate::delu_mobile::metrics::current_shape()
             != crate::delu_mobile::metrics::MarginShape::Column;
         if narrow {
@@ -5278,20 +5295,30 @@ impl Workspace {
         let Some(ed) = &self.editor else {
             return;
         };
-        if back {
-            ed.update(cx, |e, cx| {
-                let end = e.core.ordered().1;
-                e.core.block_sel = None;
-                e.core.cell_sel = None;
-                e.core.clear_extras();
-                e.core.sel = crate::editor::core::Selection::caret(end);
-                // Vim: a caret is not a Visual selection
-                e.vim_after_pointer();
-                cx.notify();
-            });
-        }
         let f = ed.read(cx).focus.clone();
+        if back {
+            self.reader_note_to_caret(cx);
+        }
         window.focus(&f, cx);
+    }
+
+    /// The note's selection becomes a caret at its end. Done as a comment or reply field takes
+    /// the keys, and as they come back from a card: what is typed next in the note can only be
+    /// put in, never over the words the comment is on (their mark still shows them).
+    fn reader_note_to_caret(&mut self, cx: &mut Context<Self>) {
+        let Some(ed) = &self.editor else {
+            return;
+        };
+        ed.update(cx, |e, cx| {
+            let end = e.core.ordered().1;
+            e.core.block_sel = None;
+            e.core.cell_sel = None;
+            e.core.clear_extras();
+            e.core.sel = crate::editor::core::Selection::caret(end);
+            // Vim: a caret is not a Visual selection
+            e.vim_after_pointer();
+            cx.notify();
+        });
     }
 
     /// Makes the mirror hold what is on screen now.

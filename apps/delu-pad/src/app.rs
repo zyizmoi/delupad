@@ -2,6 +2,7 @@
 //! (see `sidebar.rs`) and the editor on the right, with the
 //! 64px top bar (breadcrumb title + save status) above the page.
 
+use crate::design::focus::HoldsFocus as _;
 use crate::docmenu::DocSub;
 use crate::editor::view::{Editor, EditorEvent};
 use crate::input::{TextField, TextFieldEvent};
@@ -1518,7 +1519,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        crate::regions::part(div().flex_none(), &self.parts.header, &self.focus)
+        div()
+            .flex_none()
+            .holds(&self.parts.header)
             .child(self.delu_top_bar(
                 // the room the page has *now*, not the one it is moving to: the bar's layout must
                 // not change on the toggle's frame, only as the room lands (with the page)
@@ -3968,6 +3971,7 @@ impl Workspace {
         };
         let field = cx.new(|cx| {
             let mut f = TextField::new(crate::model::untitled(), cx);
+            f.ends_outside = true;
             f.set_text(&title, cx);
             f.select_all_text(cx);
             f
@@ -3979,13 +3983,18 @@ impl Workspace {
                 &field,
                 window,
                 |w, _, ev: &TextFieldEvent, window, cx| match ev {
-                    TextFieldEvent::Submit => w.finish_rename(true, window, cx),
+                    TextFieldEvent::Submit | TextFieldEvent::PressedOut => {
+                        w.finish_rename(true, window, cx)
+                    }
                     TextFieldEvent::Cancel => w.finish_rename(false, window, cx),
                     _ => {}
                 },
             ),
+            // switching away from the window is not leaving the field
             cx.on_blur(&focus, window, |w, window, cx| {
-                w.finish_rename(true, window, cx)
+                if window.is_window_active() {
+                    w.finish_rename(true, window, cx)
+                }
             }),
         ];
         self.rename = Some(Rename {
@@ -5969,7 +5978,10 @@ impl Workspace {
                     .h_full()
                     .child(s)
                     .children(bend);
-                crate::regions::part(div().flex_none().h_full(), &self.parts.sidebar, &self.focus)
+                div()
+                    .flex_none()
+                    .h_full()
+                    .holds(&self.parts.sidebar)
                     .when(!touch && inset_top + inset_bottom > 0., |d| {
                         d.pt(px(inset_top))
                             .pb(px(if keyboard > 0. { 0. } else { inset_bottom }))
@@ -6390,7 +6402,9 @@ impl Workspace {
                 }),
             )
         });
-        let note = crate::regions::part(div().id("note"), &self.parts.page, &self.focus)
+        let note = div()
+            .id("note")
+            .holds(&self.parts.page)
             .debug_selector(|| "page".into())
             .relative()
             .flex_1()
@@ -6409,6 +6423,8 @@ impl Workspace {
                 MouseButton::Left,
                 cx.listener(|w, _, window, cx| {
                     if w.view == View::Doc
+                        // not for a press on the header or on anything else that holds its own
+                        && !window.default_prevented()
                         && w.sidebar_keys(window, cx)
                         && let Some(ed) = &w.editor
                     {
@@ -6451,11 +6467,9 @@ impl Workspace {
                     w.capture_file_history(true, window, cx)
                 }),
             )
-            .track_focus(&self.focus)
-            // A click on what takes no input (title bar, page margins, the
-            // sidebar's blank space) leaves the caret in the document, also
-            // the click that brings the window back (#59). Runs before the
-            // root takes focus; anything inside that takes focus did so first.
+            // A press on what takes no input (title bar, page margins, the sidebar's blank
+            // space) moves no keys, also the one that brings the window back (#59).
+            .holds(&self.focus)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|w, ev: &MouseDownEvent, window, cx| {
@@ -6465,13 +6479,6 @@ impl Workspace {
                         ed.update(cx, |e, cx| {
                             e.dismiss_floating_toolbar(ev.position, window, cx)
                         });
-                    }
-                    if w.view == View::Doc
-                        && w.editor
-                            .as_ref()
-                            .is_some_and(|e| e.read(cx).focus.is_focused(window))
-                    {
-                        window.prevent_default();
                     }
                 }),
             )
