@@ -491,6 +491,20 @@ fn delus_open_cards_words_take_the_caret(cx: &mut TestAppContext) {
     the_open_cards_words_take_the_caret(cx, Kind::Delus);
 }
 
+/// Undo on a gone card is no press into the text.
+#[gpui::test]
+fn undo_leaves_the_caret_put(cx: &mut TestAppContext) {
+    let mut w = open(cx, Kind::Delus);
+    let at = elsewhere(&mut w);
+    click_at(&mut w, at);
+    let was = caret(&mut w);
+    pick(&mut w, Kind::Delus, Way::Click);
+    key(&mut w, "d");
+    click(&mut w, "note-undo");
+    assert_eq!(state(&mut w), Some(State::Open), "setup: undone");
+    assert_eq!(caret(&mut w), was, "the caret stays put");
+}
+
 /// Alt+] walks to a Detached entry over Delu's card without losing the words selected for it.
 #[gpui::test]
 fn alt_right_bracket_leaves_the_caret_put(cx: &mut TestAppContext) {
