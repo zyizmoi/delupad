@@ -4437,6 +4437,16 @@ impl Workspace {
         self.reader.sheet_alone |= shut && sheet;
     }
 
+    /// Shuts the open card for something that takes the keys over (the palette, the drawer).
+    /// A card that had them lets go without going through the text, so the person's own
+    /// selection stays as it was; from a comment or reply field the text still gets a caret.
+    pub(crate) fn reader_shut_card_under(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reader.focus.is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        self.reader_select(None, window, cx);
+    }
+
     /// Picks a note: opens it in the margin, highlights its span and gives its card the keys.
     /// `None` shuts the open one, the keys back in the text.
     pub(crate) fn reader_select(
