@@ -400,6 +400,8 @@ fn mobile_data_has_a_line_with_download_now(cx: &mut TestAppContext) {
         assert!(w.sync.embed_armed);
     });
     assert_eq!(shown(cx), [""; 0]);
+    let (at, last) = focused_card(cx, &ws).expect("a card has the keys");
+    assert_eq!(at, last);
 }
 
 /// On a phone the line's button and its × are a finger's size, as Undo is.
@@ -926,4 +928,59 @@ fn after_the_cross_the_last_card_has_the_keys(cx: &mut TestAppContext) {
     click(cx, &ws, "cx-line-hide");
     let (at, last) = focused_card(cx, &ws).expect("a card has the keys");
     assert_eq!(at, last);
+}
+
+/// In an empty list there is no card to take the keys: the chosen chip has them.
+#[gpui::test]
+fn in_an_empty_list_the_chosen_chip_has_the_keys(cx: &mut TestAppContext) {
+    let _device = device(true, true);
+    let (ws, cx) = library(cx, false);
+    settle(cx, &ws, WIDE);
+    click(cx, &ws, "cx-line-hide");
+    // the chip after the chosen one, All, is Tensions
+    cx.simulate_keystrokes("tab");
+    settle(cx, &ws, WIDE);
+    key(cx, "enter", true, false);
+    key(cx, "enter", false, false);
+    settle(cx, &ws, WIDE);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(
+            w.gx.mask,
+            crate::delu_graph::ui::PanelFilter::Tensions.mask()
+        );
+    });
+}
+
+/// Reached through Set up, the page stays after the yes or Not now, and Back to note has the
+/// keys: one Enter returns to the note.
+#[gpui::test]
+fn after_the_yes_or_not_now_back_to_note_has_the_keys(cx: &mut TestAppContext) {
+    use crate::delu_consent::{Action, Row};
+    use crate::delu_settings::{Provider, save_test_key};
+    for yes in [true, false] {
+        let _device = device(true, true);
+        let (ws, cx) = library(cx, true);
+        settle(cx, &ws, WIDE);
+        click(cx, &ws, "cx-line-go");
+        cx.update(|_, app| save_test_key(app, Provider::Google, "g-test-1"));
+        ws.update(cx, |w, cx| {
+            w.set_pref(|p| p.reader.provider = Provider::Google, cx);
+            crate::delu_consent::request(Action::TurnOn(Row::Agree), cx);
+        });
+        settle(cx, &ws, WIDE);
+        assert!(cx.debug_bounds("consent-title").is_some(), "the one yes");
+        if yes {
+            ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
+            settle(cx, &ws, WIDE);
+        } else {
+            click(cx, &ws, "consent-not-now");
+        }
+        ws.read_with(cx, |w, _| {
+            assert_eq!(w.view, View::Settings, "the page stays")
+        });
+        key(cx, "enter", true, false);
+        key(cx, "enter", false, false);
+        settle(cx, &ws, WIDE);
+        ws.read_with(cx, |w, _| assert_eq!(w.view, View::Doc, "yes={yes}"));
+    }
 }
