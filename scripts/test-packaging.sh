@@ -3,6 +3,7 @@
 # throwaway checkout with stand-ins for docker, cargo and the build steps: no build, no container,
 # no keychain.
 set -euo pipefail
+export PATH="$HOME/.cargo/bin:$PATH"
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/delu-packaging-test.XXXXXX")
@@ -18,7 +19,7 @@ mkdir -p "$repo/scripts/lib" "$repo/platforms/linux/flatpak" "$work/bin" "$work/
 cp "$root/rust-toolchain.toml" "$repo/"
 cp "$root/scripts/version.sh" "$root/scripts/linux-build.sh" "$root/scripts/linux-flatpak.sh" \
   "$root/scripts/beta-linux.sh" "$root/scripts/beta-mac.sh" "$repo/scripts/"
-cp "$root/scripts/lib/channel.sh" "$repo/scripts/lib/"
+cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/no-key-scan.sh" "$repo/scripts/lib/"
 cp "$root/platforms/linux/Dockerfile.release" "$root/platforms/linux/Dockerfile.flatpak" "$repo/platforms/linux/"
 cp "$root/platforms/linux/flatpak/app.delu.pad.yml" "$repo/platforms/linux/flatpak/"
 : > "$repo/scripts/cargo-cache.sh"
@@ -135,5 +136,67 @@ hasnt -features "a plain release APK"
 apk release DELU_APP_FEATURES=beta
 runs "--features beta" "a plain version asked for the beta feature"
 pass "android-build.sh takes the beta feature, and a numbered beta's release APK has it"
+
+# --- the AppImage's no-key check ------------------------------------------------------------------
+# The real package-appimage.sh and the real guard; stand-ins for the Linux tools around them.
+(cd "$root" && cargo build -q -p xtask --locked)
+img=$work/appimage
+mkdir -p "$img/platforms/linux" "$img/scripts/lib" "$img/target/debug" "$img/bin" "$img/apps"
+cp "$root/platforms/linux/package-appimage.sh" "$root/platforms/linux/app.delu.pad.desktop" \
+  "$root/platforms/linux/AppRun" "$img/platforms/linux/"
+cp "$root/scripts/lib/no-key-scan.sh" "$img/scripts/lib/"
+cp "$root/scripts/version.sh" "$img/scripts/"
+printf '[workspace.package]\nversion = "0.2.0-beta.3"\n' > "$img/Cargo.toml"
+: > "$img/LICENSE"; : > "$img/THIRD_PARTY_NOTICES.md"; : > "$img/THIRD_PARTY.md"
+printf '#!/bin/sh\nexec "%s" "$@"\n' "$root/scripts/xtask.sh" > "$img/scripts/xtask.sh"
+: > "$img/target/debug/xtask"
+chmod +x "$img/scripts/xtask.sh" "$img/target/debug/xtask"
+stand_in() { printf '#!/bin/sh\n%s\n' "$2" > "$img/bin/$1"; chmod +x "$img/bin/$1"; }
+stand_in uname 'case $1 in -s) echo Linux ;; *) echo x86_64 ;; esac'
+# cargo builds nothing here; the guard itself asks it for the workspace's metadata.
+stand_in cargo 'case $1 in metadata) exec "'"$(command -v cargo)"'" "$@" ;; esac'
+stand_in convert 'exit 0'
+stand_in install 'exit 0'
+stand_in sha256sum 'cat >/dev/null 2>&1; echo "0  $1"'
+stand_in readelf 'echo X86-64'
+stand_in ldd 'echo libc.so'
+stand_in objdump 'echo "x (GLIBC_2.34)"'
+stand_in cp 'case $* in *"/usr/share/X11/locale"*) exit 0 ;; esac; exec /bin/cp "$@"'
+# linuxdeploy: writes an "AppImage" that unpacks to the desktop entry and $PAYLOAD as the app.
+cat > "$img/linuxdeploy" <<'EOF'
+#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" != --desktop-file ] || desktop=$2; shift; done
+cp "$desktop" "$OUTPUT.desktop-entry"
+cat > "$OUTPUT" <<'IMAGE'
+#!/bin/sh
+case $1 in
+  --appimage-extract)
+    mkdir -p squashfs-root/usr/bin
+    cp "$0.desktop-entry" squashfs-root/app.delu.pad.desktop
+    printf '#!/bin/sh\n' > squashfs-root/AppRun
+    printf '#!/bin/sh\necho delu 0\n' > squashfs-root/usr/bin/delu
+    printf '%s\n' "$PAYLOAD" > squashfs-root/usr/bin/delu-pad
+    chmod +x squashfs-root/AppRun squashfs-root/usr/bin/*
+    ;;
+  *) echo 'delu 0' ;;
+esac
+IMAGE
+EOF
+stand_in curl 'while [ "$1" != -o ]; do shift; done; cp "'"$img"'/linuxdeploy" "$2"'
+# appimage PAYLOAD [VAR=value…]: package with PAYLOAD as the delu-pad binary inside.
+appimage() {
+  local payload=$1
+  shift
+  rm -rf "$img/out"
+  (cd "$img" && env -u CARGO_TARGET_DIR "$@" PAYLOAD="$payload" PATH="$img/bin:$PATH" DELU_DIST_DIR="$img/out" \
+    DELU_BUILD_ID=abc1234 DELU_BUILD_TIME=20260102T0304Z bash platforms/linux/package-appimage.sh >"$work/out.log" 2>&1)
+}
+packed() { compgen -G "$img/out/*.AppImage" >/dev/null; }
+appimage clean && packed || fail "a clean AppImage did not package: $(tail -5 "$work/out.log")"
+if appimage delu-personal-build-marker; then fail "an AppImage with a personal-build marker passed"; fi
+if packed; then fail "the AppImage that failed the check was left behind"; fi
+if appimage find-generic-password DELU_APP_FEATURES=beta; then fail "a beta AppImage with the dev-key reader passed"; fi
+appimage delu-personal-build-marker DELU_PERSONAL=1 && packed || fail "a personal AppImage was refused: $(tail -5 "$work/out.log")"
+pass "package-appimage.sh runs the no-key check on what is inside the AppImage"
 
 echo "test-packaging: all ok"

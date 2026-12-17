@@ -42,6 +42,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
 # shellcheck source=lib/channel.sh
 . "$root/scripts/lib/channel.sh"
+# shellcheck source=lib/no-key-scan.sh
+. "$root/scripts/lib/no-key-scan.sh"
 if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
   export DELU_APP_FEATURES=beta
 fi
@@ -240,6 +242,8 @@ container_status=${PIPESTATUS[0]}
 set -e
 (( container_status == 0 )) || die "the container ${mode} failed (exit $container_status); its log is $log"
 
+# (The AppImage gets the same check inside the container, where it can be unpacked:
+# platforms/linux/package-appimage.sh.)
 # The packaged binaries, not the build tree: no dev-key reader, personal-build marker or dev-proxy entry
 # in what ships (cargo xtask guard no-dev-keys --no-build, as release-native.yaml does for the APK and
 # the .app). A DELU_APP_FEATURES variant is a dev build and is not scanned, except the allow-listed
@@ -254,9 +258,8 @@ if [ "$mode" = build ] && (( scan_ok )); then
   [ -f "$out/$tarball" ] || die "missing $out/$tarball after the build"
   scan=$(mktemp -d "${TMPDIR:-/tmp}/delu-linux-scan.XXXXXX")
   tar -xzf "$out/$tarball" -C "$scan"
-  [ -x "${CARGO_TARGET_DIR:-$root/target}/debug/xtask" ] || (cd "$root" && cargo build -p xtask --locked)
   scan_status=0
-  "$root/scripts/xtask.sh" guard no-dev-keys --no-build "$scan"/delu-pad-*/bin/* || scan_status=$?
+  no_keys "$root" "$scan"/delu-pad-*/bin/* || scan_status=$?
   rm -rf "$scan"
   (( scan_status == 0 )) || die "the packaged binaries in $out/$tarball carry dev-key or personal-build strings"
 fi
