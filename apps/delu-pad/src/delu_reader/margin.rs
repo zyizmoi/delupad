@@ -2294,6 +2294,8 @@ pub(super) fn gone_strip(id: &str, deleted: bool, cx: &mut Context<MarginView>) 
                 format!("{word}-line-{tid}")
             })
         })
+        // Undo is no press into the text: the caret stays where it was
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .opacity(0.55)
         .flex()
         .items_center()
