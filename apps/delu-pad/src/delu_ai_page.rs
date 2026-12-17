@@ -693,9 +693,11 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The folders kept out of similar notes, as chips.
+    /// The folders Delu skips (§4.2), as chips, with what skipping stops. Phone widths take the
+    /// design's shorter line.
     pub(crate) fn skipped_folders(
         &self,
+        compact: bool,
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -809,20 +811,26 @@ impl Workspace {
             }
             chips.child(add)
         };
+        let line = if compact {
+            "Delu never reads a note in these folders by itself. Pressing Check me inside one \
+             still works for that note."
+        } else {
+            "Delu never reads a note in these folders by itself: no questions while you write, \
+             no similar notes, no quotes from them in a check of another note. Pressing Check me \
+             inside one still works for that note."
+        };
         div()
             .flex()
             .flex_col()
-            .child(group_head("Folders left out of similar notes"))
+            .child(group_head("Folders Delu skips"))
             .child(chips)
             .child(
                 div()
+                    .debug_selector(move || line.to_owned())
                     .text_size(px(12.))
                     .line_height(px(17.))
                     .text_color(color(Token::Ink3))
-                    .child(
-                        "Delu finds no similar notes in these folders. Links still show in the \
-                         Graph.",
-                    ),
+                    .child(line),
             )
             .into_any_element()
     }

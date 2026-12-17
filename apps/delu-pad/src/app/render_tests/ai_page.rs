@@ -121,7 +121,7 @@ fn with_no_ai_the_ai_rows_offer_set_up(cx: &mut TestAppContext) {
             SIMILAR_NAMING_THE_OPTION,
             "Needs an AI. Find similar notes works without one.",
             "Nothing sent today \u{b7} no AI connected",
-            "Folders left out of similar notes",
+            "Folders Delu skips",
         ],
     );
     none(cx, &["reader-ask", "reader-agree", "reader-stopped"]);
@@ -907,4 +907,22 @@ fn the_paragraph_is_read_when_the_row_says_so(cx: &mut TestAppContext) {
         );
     }
     crate::delu_reader::env::set_power_for_test(None);
+}
+
+/// The line under the folders says all that skipping now stops, in the design's two lengths.
+#[gpui::test]
+fn the_skipped_folders_say_delu_never_reads_them_by_itself(cx: &mut TestAppContext) {
+    const FULL: &str = "Delu never reads a note in these folders by itself: no questions while \
+        you write, no similar notes, no quotes from them in a check of another note. Pressing \
+        Check me inside one still works for that note.";
+    const SHORT: &str = "Delu never reads a note in these folders by itself. Pressing Check me \
+        inside one still works for that note.";
+    let _device = Device::new(true, false, true);
+    let (ws, cx) = open_with_note(cx);
+    show(&ws, cx, WIDE);
+    all(cx, &["Folders Delu skips", FULL]);
+    none(cx, &[SHORT]);
+    draw(cx, &ws, (390., 1600.));
+    all(cx, &[SHORT]);
+    none(cx, &[FULL]);
 }
