@@ -2273,9 +2273,14 @@ impl Workspace {
                     _ => {}
                 },
             ),
-            cx.on_blur(&focus, window, |w, window, cx| {
-                if window.is_window_active() {
-                    w.finish_version_rename(true, window, cx)
+            cx.on_blur(&focus, window, {
+                let field = focus.clone();
+                move |w, window, cx| {
+                    if window.is_window_active()
+                        && crate::design::focus::holder(window, cx).as_ref() != Some(&field)
+                    {
+                        w.finish_version_rename(true, window, cx)
+                    }
                 }
             }),
         ];

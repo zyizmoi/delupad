@@ -112,14 +112,9 @@ impl Editor {
     }
 
     /// Click on a trigger: open the picker, or close it if it is open there.
-    pub fn toggle_emoji_picker(
-        &mut self,
-        target: EmojiTarget,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn toggle_emoji_picker(&mut self, target: EmojiTarget, cx: &mut Context<Self>) {
         if matches!(self.menu, Some(Menu::Emoji { target: t, .. }) if t == target) {
-            return self.close_menu_focus(window, cx);
+            return self.close_menu(cx);
         }
         // A 13pt search field (it is made at 16pt).
         self.emoji_field.update(cx, |f, cx| {
@@ -133,10 +128,6 @@ impl Editor {
             target,
             selected: 0,
         });
-        // Keys go to the search box (typing must not reach the block), but it
-        // only looks focused once clicked or typed into.
-        let fh = self.emoji_field.read(cx).focus_handle(cx);
-        window.focus(&fh, cx);
         cx.notify();
     }
 
@@ -173,7 +164,7 @@ impl Editor {
                 }
                 return;
             }
-            TextFieldEvent::Cancel => return self.close_menu_focus(window, cx),
+            TextFieldEvent::Cancel => return self.close_menu(cx),
             _ => return,
         };
         if sel != selected {
@@ -215,7 +206,7 @@ impl Editor {
         if record {
             emoji::add_frequent(e.id);
         }
-        self.close_menu_focus(window, cx);
+        self.close_menu(cx);
         match target {
             EmojiTarget::Callout(block) => {
                 self.set_callout(block, |_, _, _, em| *em = e.char.to_string(), window, cx)
@@ -464,7 +455,10 @@ impl Editor {
             );
         }
 
-        let el = Popover::new("emoji-picker")
+        // The search box takes the keys (typing must not reach the block).
+        let el = self
+            .owned(Popover::new("emoji-picker"), cx)
+            .entry(self.emoji_field.read(cx).focus_handle(cx))
             .relative()
             .w(px(W))
             .h(px(h))
@@ -493,8 +487,8 @@ impl Editor {
                         .text_color(color::muted_foreground())
                         .label(crate::settings::text("移除"))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .on_click(cx.listener(|ed, _, window, cx| {
-                            ed.close_menu_focus(window, cx);
+                        .on_click(cx.listener(|ed, _, _, cx| {
+                            ed.close_menu(cx);
                             ed.pick_doc_icon(None, cx);
                         })),
                 )

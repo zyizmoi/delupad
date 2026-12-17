@@ -81,22 +81,23 @@ fn danger_row(
 fn fire<A: Action + Clone + 'static>(
     cx: &Context<Editor>,
     a: A,
-) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-    cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
-        cx.stop_propagation();
+) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |e: &mut Editor, _: &ClickEvent, window, cx| {
         e.menu = None;
+        // the note is what the action is about, and keeps the keys (Zed's `action_context`,
+        // crates/ui/src/components/context_menu.rs)
+        window.focus(&e.focus, cx);
         window.dispatch_action(Box::new(a.clone()), cx);
         cx.notify();
     })
 }
 
 /// A click that calls the editor directly, for the items with no action.
-fn act<F>(cx: &Context<Editor>, f: F) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static
+fn act<F>(cx: &Context<Editor>, f: F) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static
 where
     F: Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
 {
-    cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
-        cx.stop_propagation();
+    cx.listener(move |e: &mut Editor, _: &ClickEvent, window, cx| {
         e.menu = None;
         f(e, window, cx);
         cx.notify();
@@ -130,7 +131,7 @@ fn fire_row<A: Action + Clone + 'static>(
 ) -> MenuItem {
     item(id, icon_name, label)
         .on_mouse_move(hover(None, cx))
-        .on_mouse_down(MouseButton::Left, fire(cx, a))
+        .on_click(fire(cx, a))
 }
 
 /// A row that runs editor code.
@@ -146,7 +147,7 @@ where
 {
     item(id, icon_name, label)
         .on_mouse_move(hover(None, cx))
-        .on_mouse_down(MouseButton::Left, act(cx, f))
+        .on_click(act(cx, f))
 }
 
 /// A destructive row that runs editor code.
@@ -162,7 +163,7 @@ where
 {
     danger_row(id, icon_name, label)
         .on_mouse_move(hover(None, cx))
-        .on_mouse_down(MouseButton::Left, act(cx, f))
+        .on_click(act(cx, f))
 }
 
 /// A row that opens a submenu.
@@ -174,7 +175,17 @@ fn sub_row(
     s: CtxSub,
     open: bool,
 ) -> MenuItem {
-    row(id, icon_name, label, true, open).on_mouse_move(hover(Some(s), cx))
+    let editor = cx.entity().downgrade();
+    row(id, icon_name, label, true, open)
+        .on_mouse_move(hover(Some(s), cx))
+        .opens(move |_, cx| {
+            let _ = editor.update(cx, |e, cx| {
+                if let Some(Menu::Ctx { sub, .. }) = &mut e.menu {
+                    *sub = Some(s);
+                    cx.notify();
+                }
+            });
+        })
 }
 
 /// 转换为's rows: 正文 through 标题 3, lists, 引用, 代码块 (by kind, not label).
@@ -298,7 +309,7 @@ impl Editor {
                     .push(
                         danger_row("ctx-delete", "trash-2", crate::settings::text("删除"))
                             .on_mouse_move(hover(None, cx))
-                            .on_mouse_down(MouseButton::Left, fire(cx, k::Delete)),
+                            .on_click(fire(cx, k::Delete)),
                     );
             }
             CtxKind::ReadOnly { sel } => {
@@ -554,8 +565,8 @@ impl Editor {
         }
 
         // The open submenu, hung beside the row that opened it.
-        let sub_el: Option<AnyElement> = match (kind, sub) {
-            (CtxKind::Caret | CtxKind::Title, Some(CtxSub::Insert)) => Some(hang_sub(
+        let sub_el = match (kind, sub) {
+            (CtxKind::Caret | CtxKind::Title, Some(CtxSub::Insert)) => Some((
                 insert_y,
                 sub_menu("ctx-insert-sub")
                     .child(fire_row(
@@ -606,9 +617,9 @@ impl Editor {
                         },
                     ));
                 }
-                Some(hang_sub(turn_y, m))
+                Some((turn_y, m))
             }
-            (CtxKind::Caret, Some(CtxSub::Align)) => Some(hang_sub(
+            (CtxKind::Caret, Some(CtxSub::Align)) => Some((
                 align_y,
                 sub_menu("ctx-align-sub")
                     .child(fire_row(
@@ -635,11 +646,12 @@ impl Editor {
             )),
             _ => None,
         };
+        let sub_el = sub_el.map(|(top, m)| hang_sub(top, self.owned_sub(m, cx)));
 
         let el = div()
             .relative()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(p.div)
+            .child(self.owned(p.div, cx))
             .children(sub_el);
         Some(at(pos, Anchor::TopLeft, el))
     }

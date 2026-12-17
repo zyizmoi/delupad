@@ -848,7 +848,7 @@ fn escape_closes_the_connections_panel_at_1440(cx: &mut TestAppContext) {
 fn escape_on_the_block_menu_closes_it_and_deselects(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
-    ws.update_in(cx, |w, window, cx| {
+    ws.update_in(cx, |w, _, cx| {
         let ed = w.editor.clone().expect("the note is open");
         let block = ed.read_with(cx, |e, _| {
             let mut found = None;
@@ -859,7 +859,7 @@ fn escape_on_the_block_menu_closes_it_and_deselects(cx: &mut TestAppContext) {
             });
             found.expect("a text block")
         });
-        ed.update(cx, |e, cx| e.open_block_menu(block, false, window, cx));
+        ed.update(cx, |e, cx| e.open_block_menu(block, false, cx));
         cx.notify();
     });
     draw(cx, &ws, (1440., 900.));

@@ -1064,7 +1064,6 @@ impl DeluReader {
                 f.font = Some(crate::theme::PROSE_FONT);
                 f.size = 15.;
                 f.line_height = 21.;
-                f.on_note = true;
                 f
             }),
             runs: HashMap::new(),
@@ -1076,11 +1075,7 @@ impl DeluReader {
             selected: None,
             hover: None,
             replying: None,
-            reply_field: cx.new(|cx| {
-                let mut f = TextField::new("Argue back", cx);
-                f.on_note = true;
-                f
-            }),
+            reply_field: cx.new(|cx| TextField::new("Argue back", cx)),
             reply_drafts: HashMap::new(),
             drafts_saved: HashMap::new(),
             drafts_due: None,

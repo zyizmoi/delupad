@@ -1534,11 +1534,10 @@ impl R<'_> {
                             .child(emoji.clone())
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |e, _, window, cx| {
+                                cx.listener(move |e, _, _, cx| {
                                     cx.stop_propagation();
                                     e.toggle_emoji_picker(
                                         super::emoji_picker::EmojiTarget::Callout(id),
-                                        window,
                                         cx,
                                     );
                                 }),
@@ -2080,9 +2079,9 @@ impl R<'_> {
                 .child(sep(-8.))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |e, _, window, cx| {
+                    cx.listener(move |e, _, _, cx| {
                         cx.stop_propagation();
-                        e.open_lang_menu(id, window, cx);
+                        e.open_lang_menu(id, cx);
                     }),
                 )
                 .into_any_element()
@@ -3409,7 +3408,8 @@ impl Editor {
         if self.tick_grid_animations() {
             window.request_animation_frame();
         }
-        let focused = self.focus.is_focused(window);
+        // lent to one of the note's menus, the note is drawn as it was: nothing reflows under it
+        let focused = self.has_keys(window, cx);
         // The which-key card goes when the note or the window loses the focus: it does not wait to come back.
         let active = window.is_window_active();
         if (!focused || (self.which_key.2 && !active))
@@ -3929,14 +3929,17 @@ impl Render for Editor {
         let editing = self
             .captions
             .iter()
-            .find(|(_, (f, _))| f.read(cx).focus_handle(cx).is_focused(window))
+            // a menu over it has only borrowed the keys: it stays drawn as it was
+            .find(|(_, (f, _))| {
+                crate::design::focus::holder(window, cx) == Some(f.read(cx).focus_handle(cx))
+            })
             .map(|(id, _)| *id);
         self.caption_editing = (!self.read_only).then_some(editing).flatten();
         self.phone =
             f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX;
         self.refresh_clash_pairs();
         if let Some((ordinal, first)) = self.clash_open_request.take() {
-            self.toggle_clash_menu(ordinal, first, window, cx);
+            self.toggle_clash_menu(ordinal, first, cx);
         }
         let el = self.render_editor(window, cx).into_any_element();
         // Label bounds are rebuilt during this frame's paint (below); clear
@@ -4246,11 +4249,10 @@ impl R<'_> {
                             .child(SharedString::from(emoji.clone()))
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |e, _, window, cx| {
+                                cx.listener(move |e, _, _, cx| {
                                     cx.stop_propagation();
                                     e.toggle_emoji_picker(
                                         super::emoji_picker::EmojiTarget::Callout(id),
-                                        window,
                                         cx,
                                     );
                                 }),
@@ -4753,9 +4755,9 @@ impl R<'_> {
                 .child(sep(-8.))
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |e, _, window, cx| {
+                    cx.listener(move |e, _, _, cx| {
                         cx.stop_propagation();
-                        e.open_lang_menu(id, window, cx);
+                        e.open_lang_menu(id, cx);
                     }),
                 )
                 .into_any_element()

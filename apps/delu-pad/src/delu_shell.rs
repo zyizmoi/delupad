@@ -891,7 +891,7 @@ impl Workspace {
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |w, ev: &MouseDownEvent, window, cx| {
+                cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
                     // no row menu: every action in it would touch the file's name or bytes
                     if is_refused {
                         return;
@@ -910,18 +910,9 @@ impl Workspace {
                         batch: false,
                         from: None,
                     });
-                    w.keys_to_row_menu(window, cx);
                     cx.notify();
                 }),
             )
-    }
-
-    /// A row's menu is opening: the keys go to the sidebar, so its arrows work and they come back
-    /// there. What is being typed in keeps them, as under any menu opened by the pointer.
-    fn keys_to_row_menu(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if !crate::design::focus::typing(window) {
-            window.focus(&self.focus, cx);
-        }
     }
 
     /// The buttons a library row shows on hover (and while the keys are on it or its menu is open): a folder's
@@ -981,7 +972,7 @@ impl Workspace {
                     .child(record(add_slot.clone(), &self.more_bounds))
                     .tip("New", None)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         w.row_menu = None;
                         let Some(b) = lookup.borrow().get(&slot).copied() else {
@@ -995,7 +986,6 @@ impl Workspace {
                             } else {
                                 Some((Some(fid.clone()), pos, slot.clone().into()))
                             },
-                            window,
                             cx,
                         );
                     })),
@@ -1020,7 +1010,7 @@ impl Workspace {
                     .child(record(slot.clone(), &self.more_bounds))
                     .tip("More", None)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
+                    .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
                         cx.stop_propagation();
                         if more_open {
                             w.row_menu = None;
@@ -1044,7 +1034,6 @@ impl Workspace {
                             batch: false,
                             from: Some(mfrom.clone()),
                         });
-                        w.keys_to_row_menu(window, cx);
                         cx.notify();
                     })),
                 more_open,

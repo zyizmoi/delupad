@@ -246,7 +246,7 @@ impl Workspace {
                     )
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |w, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(move |w, _: &ClickEvent, _, cx| {
                     let Some(b) = w.folder_page.anchor("create-folder") else {
                         return;
                     };
@@ -261,7 +261,6 @@ impl Workspace {
                         } else {
                             Some((parent.clone(), pos, "create-folder".into()))
                         },
-                        window,
                         cx,
                     );
                 }))

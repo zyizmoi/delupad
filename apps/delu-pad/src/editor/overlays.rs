@@ -280,6 +280,19 @@ fn color_title(t: &'static str) -> Div {
 }
 
 /// 在下方添加 ›: hovering opens the insert panel next to the handle menu.
+/// → on a row of the handle's menu opens its submenu (`MenuItem::opens`).
+fn opens_sub(s: BlockSub, cx: &Context<Editor>) -> impl Fn(&mut Window, &mut App) + 'static {
+    let editor = cx.entity().downgrade();
+    move |_, cx| {
+        let _ = editor.update(cx, |e, cx| {
+            if let Some(Menu::Block { sub, .. }) = &mut e.menu {
+                *sub = Some(s);
+                cx.notify();
+            }
+        });
+    }
+}
+
 fn add_below_row(open: bool, cx: &Context<Editor>) -> MenuItem {
     row(
         "bm-add",
@@ -413,6 +426,58 @@ impl Editor {
         self.core.block(id).is_some_and(|b| {
             matches!(b.kind, BlockKind::Text) && b.text.is_empty() && b.children.is_empty()
         })
+    }
+
+    /// The note has the keys, or has lent them to one of its menus.
+    pub(crate) fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        crate::design::focus::holder(window, cx).as_ref() == Some(&self.focus)
+    }
+
+    /// `p` is one of the note's menus, and owns the keys while it is open (`Popover::keyboard`).
+    /// Dismissed (Esc, the keys gone elsewhere), it closes: the menu it was made for, not one that
+    /// has taken its place.
+    pub(super) fn owned(&self, p: Popover, cx: &Context<Self>) -> Popover {
+        let editor = cx.entity().downgrade();
+        let was = self.menu.as_ref().map(std::mem::discriminant);
+        p.keyboard(move |_, cx| {
+            let _ = editor.update(cx, |e, cx| {
+                if e.menu.as_ref().map(std::mem::discriminant) != was {
+                    return;
+                }
+                // the handle's block menu selected the block: it goes with the menu (QA 54 G)
+                if matches!(e.menu, Some(Menu::Block { .. })) {
+                    e.core.clear_block_sel();
+                }
+                e.close_menu(cx);
+            });
+        })
+    }
+
+    /// `p` hangs off the open menu: dismissed (← or Esc), only it goes.
+    pub(super) fn owned_sub(&self, p: Popover, cx: &Context<Self>) -> Popover {
+        let editor = cx.entity().downgrade();
+        p.keyboard(move |_, cx| {
+            let _ = editor.update(cx, |e, cx| {
+                match &mut e.menu {
+                    Some(Menu::Ctx { sub, .. }) => *sub = None,
+                    Some(Menu::Block { sub, .. }) => *sub = None,
+                    _ => {}
+                }
+                cx.notify();
+            });
+        })
+    }
+
+    /// A menu drawn as its own thing (a list with its own cursor, not menu rows): it owns the
+    /// keys all the same, and walks itself with them.
+    pub(super) fn owned_list(&self, el: impl IntoElement, cx: &Context<Self>) -> Popover {
+        let editor = cx.entity().downgrade();
+        self.owned(Popover::new("ed-list").bare().child(el), cx)
+            .handles(move |stroke, window, cx| {
+                editor
+                    .update(cx, |e, cx| e.list_stroke(stroke, window, cx))
+                    .unwrap_or(false)
+            })
     }
 
     pub(super) fn render_overlays(
@@ -612,7 +677,7 @@ impl Editor {
             })
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |e, ev: &MouseDownEvent, window, cx| {
+                cx.listener(move |e, ev: &MouseDownEvent, _, cx| {
                     cx.stop_propagation();
                     if !add {
                         e.press_handle(id, ev.position);
@@ -628,7 +693,7 @@ impl Editor {
                         e.core.clear_block_sel();
                         cx.notify();
                     } else {
-                        e.open_block_menu(id, add, window, cx);
+                        e.open_block_menu(id, add, cx);
                     }
                 }),
             );
@@ -645,9 +710,9 @@ impl Editor {
                 .occlude()
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |e, _: &MouseDownEvent, window, cx| {
+                    cx.listener(move |e, _: &MouseDownEvent, _, cx| {
                         cx.stop_propagation();
-                        e.open_block_menu(id, true, window, cx);
+                        e.open_block_menu(id, true, cx);
                     }),
                 )
         });
@@ -955,6 +1020,14 @@ impl Editor {
             .spring(0.72)
             .over(crate::design::motion::MEDIUM);
         let el = div().relative().child(menu);
+        // The "+" panel is a menu of its own. Typed "/", the list completes what is typed in the
+        // note, which keeps the keys; "Add below" hangs off the handle's menu, which has them.
+        let el = match &self.menu {
+            Some(Menu::Add { .. }) if self.slash.is_none() => {
+                self.owned_list(el, cx).into_any_element()
+            }
+            _ => el.into_any_element(),
+        };
         out.push(if phone {
             // docked: its bottom edge on the top of the keyboard toolbar (or the home indicator)
             let top = env.size.1
@@ -1078,9 +1151,9 @@ impl Editor {
             ]
         };
         let act = |choice: ClashChoice| {
-            cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
+            cx.listener(move |e: &mut Editor, _: &MouseDownEvent, _, cx| {
                 cx.stop_propagation();
-                e.clash_menu_choose(ordinal, choice, window, cx);
+                e.clash_menu_choose(ordinal, choice, cx);
             })
         };
         let make_close = || {
@@ -1241,7 +1314,7 @@ impl Editor {
                         .on_mouse_down(MouseButton::Left, make_close()),
                 )
                 .child(sheet);
-            return Some(el.into_any_element());
+            return Some(self.owned_list(el, cx).into_any_element());
         }
         let rect = self.clash_bounds.borrow().get(&ordinal).copied()?;
         let vw = f32::from(window.viewport_size().width);
@@ -1308,7 +1381,7 @@ impl Editor {
         Some(at(
             self.rel(point(px(lx), rect.bottom() + px(6.))),
             Anchor::TopLeft,
-            el,
+            self.owned_list(el, cx),
         ))
     }
 
@@ -1328,7 +1401,7 @@ impl Editor {
         }
         let shape = menus::MenuShape::of(&kind);
         let act = |a: BlockAct| {
-            cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
+            cx.listener(move |e: &mut Editor, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 e.block_menu_action(block, a.clone(), window, cx);
             })
@@ -1345,7 +1418,10 @@ impl Editor {
                 },
             ))
         };
-        let mut m = Popover::new("block-menu").menu().w(px(MENU_W));
+        let mut m = self
+            .owned(Popover::new("block-menu"), cx)
+            .menu()
+            .w(px(MENU_W));
         let turn = menus::visible_turn_items(shape, self.markdown);
         if !turn.is_empty() {
             // A callout's grid shows what its content is, next to 高亮块 itself.
@@ -1380,7 +1456,7 @@ impl Editor {
                         .child(
                             tool(("turn", i), it.icon, active)
                                 .tip_md(tip, keys, md)
-                                .on_mouse_down(MouseButton::Left, act(BlockAct::Turn(k))),
+                                .on_click(act(BlockAct::Turn(k))),
                         )
                         .when_some(keys, |d, keys| {
                             d.child(
@@ -1420,7 +1496,8 @@ impl Editor {
                 true,
                 sub == Some(BlockSub::Indent),
             )
-            .on_mouse_move(set_sub(Some(BlockSub::Indent))),
+            .on_mouse_move(set_sub(Some(BlockSub::Indent)))
+            .opens(opens_sub(BlockSub::Indent, cx)),
         );
         let colorable = shape == menus::MenuShape::Text && !self.markdown;
         if colorable {
@@ -1432,7 +1509,8 @@ impl Editor {
                     true,
                     sub == Some(BlockSub::Color),
                 )
-                .on_mouse_move(set_sub(Some(BlockSub::Color))),
+                .on_mouse_move(set_sub(Some(BlockSub::Color)))
+                .opens(opens_sub(BlockSub::Color, cx)),
             );
         }
         let adding = matches!(sub, Some(BlockSub::Add(_)));
@@ -1447,7 +1525,7 @@ impl Editor {
                     false,
                 )
                 .on_mouse_move(set_sub(None))
-                .on_mouse_down(MouseButton::Left, act(BlockAct::Cut)),
+                .on_click(act(BlockAct::Cut)),
             )
             .child(
                 row(
@@ -1458,7 +1536,7 @@ impl Editor {
                     false,
                 )
                 .on_mouse_move(set_sub(None))
-                .on_mouse_down(MouseButton::Left, act(BlockAct::Copy)),
+                .on_click(act(BlockAct::Copy)),
             )
             .child(
                 row(
@@ -1469,7 +1547,7 @@ impl Editor {
                     false,
                 )
                 .on_mouse_move(set_sub(None))
-                .on_mouse_down(MouseButton::Left, act(BlockAct::Delete)),
+                .on_click(act(BlockAct::Delete)),
             )
             .child(separator_h().on_mouse_move(set_sub(None)))
             .child(add_below_row(adding, cx));
@@ -1490,7 +1568,7 @@ impl Editor {
                     row(id, ic, label, false, false)
                         .checked(align == a)
                         .tip_right(label, Some(keys))
-                        .on_mouse_down(MouseButton::Left, act(BlockAct::Align(a)))
+                        .on_click(act(BlockAct::Align(a)))
                 };
                 let indent_row = |id: &'static str,
                                   ic: &'static str,
@@ -1499,8 +1577,7 @@ impl Editor {
                                   enabled: bool,
                                   a: BlockAct| {
                     if enabled {
-                        let r = row(id, ic, label, false, false)
-                            .on_mouse_down(MouseButton::Left, act(a));
+                        let r = row(id, ic, label, false, false).on_click(act(a));
                         match keys {
                             Some(k) => r.tip_right(label, Some(k)),
                             None => r,
@@ -1514,7 +1591,7 @@ impl Editor {
                     MENU_W,
                     indent_y - PAD,
                     4.,
-                    Popover::new("bm-indent-sub")
+                    self.owned_sub(Popover::new("bm-indent-sub"), cx)
                         .menu()
                         .submenu()
                         .w(px(MENU_W))
@@ -1619,11 +1696,7 @@ impl Editor {
     /// Text / background color panel (230×202) for the selection or selected
     /// blocks. From the handle menu (`block`) the background row is the
     /// block palette instead: pale swatches that fill the whole block.
-    fn color_panel(
-        &self,
-        block: Option<BlockId>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn color_panel(&self, block: Option<BlockId>, cx: &mut Context<Self>) -> Popover {
         let (cur_t, mut cur_b) = self.current_colors();
         if let Some(id) = block {
             cur_b = self.core.block(id).and_then(|b| b.bg.clone());
@@ -1756,7 +1829,7 @@ impl Editor {
                 .top(px(CALLOUT_BAR_H + 4.))
                 .left(px((CALLOUT_BAR_W - CALLOUT_PANEL_W) / 2.))
                 .child(
-                    self.callout_panel(block, cx)
+                    self.owned(self.callout_panel(block, cx), cx)
                         .relative()
                         .child(self.zone_probe()),
                 )
@@ -2032,7 +2105,9 @@ impl Editor {
                     .child(crate::settings::text("无匹配结果")),
             );
         }
-        let el = Popover::new("lang-menu")
+        let el = self
+            .owned(Popover::new("lang-menu"), cx)
+            .entry(self.lang_field.read(cx).focus_handle(cx))
             .menu()
             .w(px(240.) + crate::design::scroll::room("lang-list", PAD))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -2073,6 +2148,10 @@ impl Editor {
     ) {
         if !self.page.viewport_bounds().contains(&pos) {
             self.toolbar_hidden = true;
+            // the handle's block menu selected the block: it goes with the menu
+            if matches!(self.menu, Some(Menu::Block { .. })) {
+                self.core.clear_block_sel();
+            }
             self.menu = None;
             self.drop_reminder_panel();
             cx.notify();
@@ -2106,7 +2185,7 @@ impl Editor {
         {
             return None;
         }
-        if !self.focus.is_focused(window) {
+        if !self.has_keys(window, cx) {
             return None;
         }
         let (s, e) = self.core.ordered();
@@ -2523,7 +2602,8 @@ impl Editor {
 
         let drop_el: Option<AnyElement> = match dropdown {
             Some(Menu::TurnInto) => {
-                let mut list = Popover::new("tb-turn-menu")
+                let mut list = self
+                    .owned(Popover::new("tb-turn-menu"), cx)
                     .menu()
                     .w(px(crate::design::menu_w::SM))
                     .fit(f32::from(turn_height))
@@ -2537,14 +2617,11 @@ impl Editor {
                     list = list.child(
                         row(("tt", i), it.icon, it.label, false, false)
                             .checked(active)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, _, window, cx| {
-                                    cx.stop_propagation();
-                                    e.menu = None;
-                                    e.turn(k.clone(), false, window, cx);
-                                }),
-                            ),
+                            .on_click(cx.listener(move |e, _, window, cx| {
+                                cx.stop_propagation();
+                                e.menu = None;
+                                e.turn(k.clone(), false, window, cx);
+                            })),
                     );
                 }
                 Some(drop(Menu::TurnInto, x_turn).child(list).into_any_element())
@@ -2558,16 +2635,14 @@ impl Editor {
                     row(id, ic, label, false, false)
                         .checked(align == a)
                         .tip_above(label, Some(keys))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |e, _, window, cx| {
-                                cx.stop_propagation();
-                                e.menu = None;
-                                e.align(a, window, cx);
-                            }),
-                        )
+                        .on_click(cx.listener(move |e, _, window, cx| {
+                            cx.stop_propagation();
+                            e.menu = None;
+                            e.align(a, window, cx);
+                        }))
                 };
-                let list = Popover::new("tb-align-menu")
+                let list = self
+                    .owned(Popover::new("tb-align-menu"), cx)
                     .menu()
                     .w(px(crate::design::menu_w::SM))
                     .child(item(
@@ -2595,7 +2670,7 @@ impl Editor {
             }
             Some(Menu::Color) => Some(
                 drop(Menu::Color, x_color)
-                    .child(self.color_panel(None, cx))
+                    .child(self.owned(self.color_panel(None, cx), cx))
                     .into_any_element(),
             ),
             Some(Menu::TbMore) => Some(
@@ -2604,7 +2679,7 @@ impl Editor {
                     .when(more_up, |d| d.bottom(px(TOOLBAR_H + 4.)))
                     .when(!more_up, |d| d.top(px(TOOLBAR_H + 4.)))
                     .right_0()
-                    .child(self.tb_more_menu(cx))
+                    .child(self.owned(self.tb_more_menu(cx), cx))
                     .into_any_element(),
             ),
             _ => None,
@@ -2725,7 +2800,7 @@ impl Editor {
         if self.toolbar_hidden
             || self.selecting.is_some()
             || self.tables.drag.is_some()
-            || !self.focus.is_focused(window)
+            || !self.has_keys(window, cx)
         {
             return None;
         }
@@ -3007,7 +3082,8 @@ impl Editor {
         };
         let drop_el: Option<AnyElement> = match dropdown {
             Some(Menu::TurnInto) => {
-                let mut list = Popover::new("ttb-turn-menu")
+                let mut list = self
+                    .owned(Popover::new("ttb-turn-menu"), cx)
                     .menu()
                     .w(px(crate::design::menu_w::SM))
                     .fit(f32::from(turn_height))
@@ -3021,14 +3097,11 @@ impl Editor {
                     list = list.child(
                         row(("ttt", i), it.icon, it.label, false, false)
                             .checked(active)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |e, _, window, cx| {
-                                    cx.stop_propagation();
-                                    e.menu = None;
-                                    e.turn(k.clone(), false, window, cx);
-                                }),
-                            ),
+                            .on_click(cx.listener(move |e, _, window, cx| {
+                                cx.stop_propagation();
+                                e.menu = None;
+                                e.turn(k.clone(), false, window, cx);
+                            })),
                     );
                 }
                 Some(drop(Menu::TurnInto, x_turn).child(list).into_any_element())
@@ -3046,27 +3119,26 @@ impl Editor {
                     }
                 };
                 let h = |id, ic, label, keys, a: Align| {
-                    item(id, ic, label, align == a, Some(keys)).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |e, _, window, cx| {
+                    item(id, ic, label, align == a, Some(keys)).on_click(cx.listener(
+                        move |e, _, window, cx| {
                             cx.stop_propagation();
                             e.menu = None;
                             e.align(a, window, cx);
-                        }),
-                    )
+                        },
+                    ))
                 };
                 let v = |id, ic, label, value: Option<&'static str>| {
-                    item(id, ic, label, valign.as_deref() == value, None).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |e, _, window, cx| {
+                    item(id, ic, label, valign.as_deref() == value, None).on_click(cx.listener(
+                        move |e, _, window, cx| {
                             cx.stop_propagation();
                             e.menu = None;
                             e.core.table_set_valign(value);
                             e.changed_preserving_viewport(window, cx);
-                        }),
-                    )
+                        },
+                    ))
                 };
-                let list = Popover::new("ttb-align-menu")
+                let list = self
+                    .owned(Popover::new("ttb-align-menu"), cx)
                     .menu()
                     .w(px(crate::design::menu_w::SM))
                     .child(h(
@@ -3115,7 +3187,7 @@ impl Editor {
             }
             Some(Menu::Color) => Some(
                 drop(Menu::Color, x_color)
-                    .child(self.color_panel(None, cx))
+                    .child(self.owned(self.color_panel(None, cx), cx))
                     .into_any_element(),
             ),
             Some(Menu::CellBg) => Some(
@@ -3123,7 +3195,7 @@ impl Editor {
                     .absolute()
                     .top(px(TOOLBAR_H + 4.))
                     .left(px(x_bg))
-                    .child(self.cell_bg_panel(cur_bg, cx))
+                    .child(self.owned(self.cell_bg_panel(cur_bg, cx), cx))
                     .into_any_element(),
             ),
             _ => None,
@@ -3136,11 +3208,7 @@ impl Editor {
     }
 
     /// 单元格背景颜色 (230 × 142): 2 × 8 swatches and 恢复默认.
-    fn cell_bg_panel(
-        &self,
-        cur: Option<ColorName>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn cell_bg_panel(&self, cur: Option<ColorName>, cx: &mut Context<Self>) -> Popover {
         let set = |v: Option<ColorName>| {
             cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
@@ -3192,7 +3260,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let act = |a: BlockAct| {
-            cx.listener(move |e: &mut Editor, _: &MouseDownEvent, window, cx| {
+            cx.listener(move |e: &mut Editor, _: &ClickEvent, window, cx| {
                 cx.stop_propagation();
                 e.block_menu_action(block, a.clone(), window, cx);
             })
@@ -3212,13 +3280,14 @@ impl Editor {
         let plain = |id: &'static str, ic: &'static str, label: &'static str, a: BlockAct| {
             row(id, ic, label, false, false)
                 .on_mouse_move(set_sub(None))
-                .on_mouse_down(MouseButton::Left, act(a))
+                .on_click(act(a))
         };
         let toggle =
             |id: &'static str, ic: &'static str, label: &'static str, on: bool, a: BlockAct| {
                 plain(id, ic, label, a).switch(on)
             };
-        let m = Popover::new("block-menu")
+        let m = self
+            .owned(Popover::new("block-menu"), cx)
             .menu()
             .w(px(MENU_W))
             .child(
@@ -3229,7 +3298,8 @@ impl Editor {
                     true,
                     sub == Some(BlockSub::Indent),
                 )
-                .on_mouse_move(set_sub(Some(BlockSub::Indent))),
+                .on_mouse_move(set_sub(Some(BlockSub::Indent)))
+                .opens(opens_sub(BlockSub::Indent, cx)),
             )
             .child(separator_h().on_mouse_move(set_sub(None)))
             .child(plain(
@@ -3281,8 +3351,7 @@ impl Editor {
                               enabled: bool,
                               a: BlockAct| {
                 if enabled {
-                    let r =
-                        row(id, ic, label, false, false).on_mouse_down(MouseButton::Left, act(a));
+                    let r = row(id, ic, label, false, false).on_click(act(a));
                     match keys {
                         Some(k) => r.tip_right(label, Some(k)),
                         None => r,
@@ -3296,7 +3365,7 @@ impl Editor {
                 MENU_W,
                 0.,
                 4.,
-                Popover::new("bm-indent-sub")
+                self.owned_sub(Popover::new("bm-indent-sub"), cx)
                     .menu()
                     .submenu()
                     .w(px(MENU_W))

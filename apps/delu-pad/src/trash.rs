@@ -1299,7 +1299,8 @@ impl Workspace {
     pub(crate) fn sync_confirm_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match (self.confirm.is_some(), self.confirm_return.is_some()) {
             (true, false) => {
-                self.confirm_return = Some(window.focused(cx).map(|f| f.downgrade()));
+                self.confirm_return =
+                    Some(crate::design::focus::holder(window, cx).map(|f| f.downgrade()));
                 window.focus(&self.confirm_focus, cx);
                 // then the button ↩ answers (`autofocus`: 取消 on a delete, else the action)
                 crate::design::focus::enter_later(&self.confirm_focus, window);

@@ -169,20 +169,8 @@ pub(crate) fn on_ws(
     }
 }
 
-/// `on_ws` for a callback that needs the window too (a close that moves the focus).
-pub(crate) fn on_ws_in(
-    cx: &Context<Workspace>,
-    f: impl Fn(&mut Workspace, &mut Window, &mut Context<Workspace>) + 'static,
-) -> impl Fn(&mut Window, &mut App) + 'static {
-    let ws = cx.entity().downgrade();
-    move |window, cx| {
-        let _ = ws.update(cx, |w, cx| f(w, window, cx));
-    }
-}
-
 impl Workspace {
     fn close_doc_menu(&mut self, cx: &mut Context<Self>) {
-        self.doc_menu_refocus |= self.doc_menu;
         self.doc_menu = false;
         self.doc_sub = None;
         cx.notify();
@@ -205,6 +193,30 @@ impl Workspace {
             None => return false,
         }
         cx.notify();
+        true
+    }
+
+    /// ← → (↑ ↓) pick the width before or after, a radio group's arrows: the pick follows the keys.
+    fn page_width_key(&mut self, key: &str, window: &Window, cx: &mut Context<Self>) -> bool {
+        const ORDER: [PageWidth; 3] = [PageWidth::Standard, PageWidth::Wide, PageWidth::Full];
+        let Some(current) = self
+            .entries
+            .iter()
+            .find(|e| Some(&e.id) == self.current.as_ref())
+            .map(|e| e.meta.width)
+        else {
+            return false;
+        };
+        let at = ORDER.iter().position(|w| *w == current).unwrap_or(0);
+        let to = match key {
+            "left" | "up" => at.checked_sub(1),
+            "right" | "down" => (at + 1 < ORDER.len()).then_some(at + 1),
+            _ => return false,
+        };
+        crate::app::press_list_key(cx, window, key);
+        if let Some(i) = to {
+            self.set_page_width(ORDER[i], cx);
+        }
         true
     }
 
@@ -845,12 +857,20 @@ impl Workspace {
         let mut menu = Popover::new("doc-menu")
             .leaving(pres.leaving())
             .menu()
-            .keyboard(on_ws(cx, |w, cx| {
-                if !w.doc_sub_back(cx) {
-                    w.close_doc_menu(cx);
+            .keyboard(on_ws(cx, |w, cx| w.close_doc_menu(cx)))
+            // a phone drills into its submenus: Esc steps back a level before it shuts the menu
+            .handles({
+                let ws = cx.entity().downgrade();
+                move |stroke, window, cx| {
+                    ws.update(cx, |w, cx| {
+                        (stroke.key == "escape" && w.doc_sub_back(cx))
+                            || (crate::delu_mobile::metrics::current().phone()
+                                && w.doc_sub == Some(DocSub::ViewWidth)
+                                && w.page_width_key(&stroke.key, window, cx))
+                    })
+                    .unwrap_or(false)
                 }
-            }))
-            .take_focus()
+            })
             .w(px(MENU_W))
             // a press on the "…" button is its click's to toggle, one in a submenu is the menu's
             .dismiss(
@@ -1135,6 +1155,13 @@ impl Workspace {
                         self.width_panel(width, cx)
                             .submenu()
                             .keyboard(shut_width())
+                            .handles({
+                                let ws = cx.entity().downgrade();
+                                move |stroke, window, cx| {
+                                    ws.update(cx, |w, cx| w.page_width_key(&stroke.key, window, cx))
+                                        .unwrap_or(false)
+                                }
+                            })
                             .child(recorder())
                             .into_any_element(),
                     ),
@@ -1213,23 +1240,8 @@ impl Workspace {
                     )
                     .on_click(cx.listener(move |ws, _, _, cx| ws.set_page_width(w, cx)))
             };
-        // ← → pick the width before or after (a radio group's arrows: the pick follows the keys)
-        let order = [PageWidth::Standard, PageWidth::Wide, PageWidth::Full];
-        let at = order.iter().position(|w| *w == current).unwrap_or(0);
         Popover::new("dm-width-panel")
             .debug_selector("dm-width-panel")
-            .on_key_down(cx.listener(move |ws, ev: &KeyDownEvent, window, cx| {
-                let to = match ev.keystroke.key.as_str() {
-                    "left" | "up" => at.checked_sub(1),
-                    "right" | "down" => (at + 1 < order.len()).then_some(at + 1),
-                    _ => return,
-                };
-                crate::app::press_list_key(cx, window, &ev.keystroke.key);
-                if let Some(i) = to {
-                    ws.set_page_width(order[i], cx);
-                }
-                cx.stop_propagation();
-            }))
             .relative()
             .min_w(px(238.))
             .p(px(16.))

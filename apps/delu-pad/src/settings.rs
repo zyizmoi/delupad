@@ -2894,6 +2894,24 @@ impl Workspace {
             drop(list);
             let anchor = self.theme_anchor.clone();
             let menu = Popover::new("theme-menu")
+                .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
+                    w.theme_menu = None;
+                    cx.notify();
+                }))
+                // ↑ ↓ preview along the list, ↩ applies
+                .handles({
+                    let ws = cx.entity().downgrade();
+                    move |stroke, window, cx| {
+                        ws.update(cx, |w, cx| {
+                            let used = w.theme_menu_key(&stroke.key, cx);
+                            if used {
+                                crate::app::press_list_key(cx, window, &stroke.key);
+                            }
+                            used
+                        })
+                        .unwrap_or(false)
+                    }
+                })
                 // a press on the button itself: its click closes the menu
                 .dismiss(
                     &[anchor.get()],
@@ -3023,6 +3041,23 @@ impl Workspace {
             let id = m.id;
             let menu = Popover::new("pref-menu")
                 .menu()
+                .keyboard(crate::docmenu::on_ws(cx, |w, cx| {
+                    w.pref_menu = None;
+                    cx.notify();
+                }))
+                .handles({
+                    let ws = cx.entity().downgrade();
+                    move |stroke, window, cx| {
+                        ws.update(cx, |w, cx| {
+                            let used = w.pref_menu_key(&stroke.key, cx);
+                            if used {
+                                crate::app::press_list_key(cx, window, &stroke.key);
+                            }
+                            used
+                        })
+                        .unwrap_or(false)
+                    }
+                })
                 .w(px(crate::design::menu_w::SM))
                 .dismiss(
                     &[anchors.borrow().get(id).copied()],
@@ -3075,7 +3110,6 @@ impl Workspace {
         // while it is only fading, a press on its button opens it again rather than closing air
         if self.font_menu_open() {
             self.close_font_menu(cx);
-            window.focus(&self.focus, cx);
             return;
         }
         crate::font_classes::scan(cx);
@@ -3108,15 +3142,11 @@ impl Workspace {
                     w.move_font_focus(*ev == TextFieldEvent::Down, cx)
                 }
                 TextFieldEvent::Submit => w.pick_focused_font(window, cx),
-                TextFieldEvent::Cancel => {
-                    w.close_font_menu(cx);
-                    window.focus(&w.focus, cx);
-                }
+                TextFieldEvent::Cancel => w.close_font_menu(cx),
                 _ => {}
             }
             cx.notify();
         });
-        let focus = field.focus_handle(cx);
         // Open on the family in use.
         let scroll = UniformListScrollHandle::new();
         let current = target.current();
@@ -3133,7 +3163,6 @@ impl Workspace {
         });
         // opened again while the last one was fading: it is open now
         self.font_menu_closing = false;
-        window.focus(&focus, cx);
         cx.notify();
     }
 
@@ -3287,13 +3316,12 @@ impl Workspace {
                 .min(460.);
             let popup = Popover::new("font-menu")
                 .flex()
+                .keyboard(crate::docmenu::on_ws(cx, |w, cx| w.close_font_menu(cx)))
+                .entry(menu.field.read(cx).focus_handle(cx))
                 // a press on the button itself: its click closes the list
                 .dismiss(
                     &[anchors.borrow().get(key).copied()],
-                    crate::docmenu::on_ws_in(cx, |w, window, cx| {
-                        w.close_font_menu(cx);
-                        window.focus(&w.focus, cx);
-                    }),
+                    crate::docmenu::on_ws(cx, |w, cx| w.close_font_menu(cx)),
                 )
                 .child(
                     div()
@@ -3506,7 +3534,6 @@ impl Workspace {
             return false;
         };
         match key {
-            "escape" => self.pref_menu = None,
             "up" => m.focused = m.focused.saturating_sub(1),
             "down" => m.focused = (m.focused + 1).min(m.labels.len().saturating_sub(1)),
             "enter" | "space" => {
@@ -3529,7 +3556,6 @@ impl Workspace {
             .and_then(|p| ids.iter().position(|id| id == p))
             .unwrap_or(0);
         match key {
-            "escape" => self.theme_menu = None,
             "up" => self.theme_menu = Some(ids[at.saturating_sub(1)].clone()),
             "down" => {
                 self.theme_menu = Some(ids[(at + 1).min(ids.len().saturating_sub(1))].clone())

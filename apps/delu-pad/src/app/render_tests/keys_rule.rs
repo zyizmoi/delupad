@@ -16,7 +16,7 @@ use crate::input::TextField;
 /// The letter typed to find out where typing goes.
 const PROBE: &str = "ʘ";
 
-const RICH: &str = "# Parking\n\nEveryone always loves this parking quota and nobody disagrees with it at all.\n\n| a | b |\n| - | - |\n| cell one | two |\n\n```\nlet x = 1;\n```\n\n![cap](missing.png)\n\nA second paragraph to type in.\n";
+const RICH: &str = "# Parking\n\nEveryone always loves this parking quota and nobody disagrees with it at all.\n\n| a | b |\n| - | - |\n| cell one | two |\n\n```\nlet x = 1;\n```\n\n![cap](missing.png)\n\nA second paragraph to type in.\n\n1. one item\n2. two item\n\n> [!note]\n> aside\n";
 
 /// Where the keys are when an action starts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -140,6 +140,9 @@ fn shot(w: &mut Win, what: &str) -> Shot {
         ];
         if let Some(rename) = &ws.rename {
             fields.push(("rename".into(), rename.field.clone()));
+        }
+        if let Some(menu) = &ws.font_menu {
+            fields.push(("font".into(), menu.field.clone()));
         }
         let mut find = false;
         if let Some(editor) = &ws.editor {
@@ -568,18 +571,12 @@ impl Scene {
                     "{what}: a press on what takes no keys moved them: {before:?} {after:?}"
                 );
             }
-            // the row menu takes the sidebar's keys, never those of what is typed in (a press on
-            // the menu ends a one-line rename first, which takes its field away)
-            Act::RowMenuWindow => assert!(
-                !moved
-                    || (after.holder == "window"
-                        && (!before.typed_in() || !after.texts.contains_key(&before.holder))),
-                "{what}: the row menu took the keys"
-            ),
             _ => {
-                // the world, a save or a change of shape moves no keys, unless the place they
-                // were in left the screen with it
-                let reshaped = matches!(act, Act::FocusMode | Act::Narrow | Act::Phone);
+                // the world, a save, a change of shape or a row menu's pick moves no keys, unless
+                // the place they were in left the screen with it (the press on the sidebar's row
+                // is outside a one-line rename, which ends it)
+                let reshaped = matches!(act, Act::FocusMode | Act::Narrow | Act::Phone)
+                    || (matches!(act, Act::RowMenuWindow) && before.holder == "rename");
                 assert!(
                     !moved
                         || (reshaped
@@ -704,6 +701,506 @@ fn a_tap_on_empty_space_keeps_or_drops_the_keyboard_as_before(cx: &mut TestAppCo
         "a plain field lets the keyboard go"
     );
     run.end();
+}
+
+/// A button is a control: by touch it keeps the keyboard where it is, as it does under a mouse.
+/// Only the blank space beside a plain field lets it go.
+#[gpui::test]
+fn a_touch_on_a_button_beside_a_field_keeps_the_keyboard(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, ReaderUi};
+    let mut run = Run::start_as(cx, Has::Nothing, PHONE, false);
+    let w = &mut run.w;
+    w.cx.update(|window, _| window.activate_window());
+    // the key form of a provider, with its field focused
+    let open = |w: &mut Win| {
+        w.ws.update(&mut w.cx, |ws, cx| {
+            ws.open_settings(crate::settings::Page::Reader, cx)
+        });
+        asked(&mut w.cx);
+        w.cx.update(|_, app| {
+            let ui = app.global_mut::<ReaderUi>();
+            ui.viewed = Some(Provider::OpenAi);
+            ui.editing = true;
+            ui.key_provider = Some(Provider::OpenAi);
+        });
+        w.ws.update(&mut w.cx, |_, cx| cx.notify());
+        asked(&mut w.cx);
+        focus(w, |_, cx| cx.global::<ReaderUi>().field.focus_handle(cx));
+    };
+    // whether the field is still drawn, and whether it has the keys
+    let field = |w: &mut Win| {
+        w.cx.update(|window, cx| {
+            let h = cx.global::<ReaderUi>().field.focus_handle(cx);
+            (h.is_rendered(window), h.is_focused(window))
+        })
+    };
+    open(w);
+    assert_eq!(field(w), (true, true), "the field is open");
+    let drawn = w.cx.update(|window, _| window.debug_bounds_all().to_vec());
+    let buttons: std::collections::BTreeMap<_, _> = drawn
+        .into_iter()
+        .filter(|(name, b)| {
+            let y = f32::from(b.center().y);
+            name.starts_with("reader-")
+                && f32::from(b.size.height) <= 80.
+                && (40. ..840.).contains(&y)
+        })
+        .map(|(name, b)| (name, b.center()))
+        .collect();
+    let mut kept = std::collections::BTreeSet::new();
+    for (name, at) in buttons {
+        open(w);
+        // one scrolled or clipped out of sight cannot be touched
+        if !w
+            .cx
+            .update(|window, _| window.debug_hit(at))
+            .contains(&name)
+        {
+            continue;
+        }
+        w.cx.executor()
+            .advance_clock(std::time::Duration::from_secs(1));
+        w.cx.simulate_click(at, Modifiers::none());
+        asked(&mut w.cx);
+        let menu =
+            w.cx.update(|window, _| crate::design::menu::menu_has_focus(window));
+        let (there, has) = field(w);
+        // one that puts the form away, or opens a menu, takes the keys with it
+        assert!(
+            !there || has || menu,
+            "{name}: the touch dropped the keyboard"
+        );
+        if there && has {
+            kept.insert(name);
+        }
+    }
+    // the hand-built button the fault was seen on, beside the field it submits
+    assert!(kept.contains("reader-paste"), "touched and kept: {kept:?}");
+    open(w);
+    w.cx.simulate_click(point(px(8.), px(500.)), Modifiers::none());
+    asked(&mut w.cx);
+    assert_eq!(
+        field(w),
+        (true, false),
+        "blank space beside a plain field lets it go"
+    );
+    run.end();
+}
+
+/// Every menu there is that a place can have open above it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Menus {
+    Row,
+    FolderRow,
+    Library,
+    Doc,
+    Create,
+    Text,
+    Block,
+    Add,
+    TurnInto,
+    Align,
+    Color,
+    More,
+    Language,
+    Emoji,
+    Number,
+    Theme,
+    Font,
+}
+
+impl Menus {
+    /// Over the note, from whatever has the keys beside it.
+    const OVER_A_NOTE: &[Self] = &[
+        Self::Row,
+        Self::FolderRow,
+        Self::Library,
+        Self::Doc,
+        Self::Create,
+        Self::Text,
+        Self::Block,
+        Self::Add,
+        Self::Language,
+        Self::Emoji,
+        Self::Number,
+    ];
+    /// The selection bar's, which only the note's selection brings.
+    const OF_A_SELECTION: &[Self] = &[Self::TurnInto, Self::Align, Self::Color, Self::More];
+
+    /// ↩ picks what it opens on: a list that lights its current choice, or a field's submit.
+    fn enter_picks(self) -> bool {
+        matches!(
+            self,
+            Self::Theme | Self::Font | Self::Language | Self::Emoji
+        )
+    }
+}
+
+/// Every key, on a menu just opened; the arrows last, as they light a row.
+const MENU_KEYS: &[&str] = &[
+    "enter",
+    "space",
+    "enter",
+    "shift-enter",
+    "z",
+    "a",
+    "d",
+    "e",
+    "r",
+    "backspace",
+    "delete",
+    "tab",
+    "shift-tab",
+    "f6",
+    "shift-f6",
+    "cmd-a",
+    "cmd-k",
+    "cmd-p",
+    "cmd-f",
+    "cmd-n",
+    "cmd-s",
+    "cmd-z",
+    "cmd-,",
+    "cmd-.",
+    "cmd-\\",
+    "alt-]",
+    "alt-[",
+    "cmd-shift-k",
+    "left",
+    "right",
+    "up",
+    "down",
+    "home",
+    "end",
+];
+
+/// How a menu is closed without picking from it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Shuts {
+    Esc,
+    /// A press on the top bar, outside every menu.
+    Press,
+    /// Another window comes to the front, then this one again.
+    Away,
+}
+
+impl Scene {
+    /// The block whose words or kind `pick` says, and a point on its first line.
+    fn block(
+        &mut self,
+        pick: fn(&delu_doc::model::Block) -> bool,
+    ) -> Option<(delu_doc::model::BlockId, Point<Pixels>)> {
+        let w = &mut self.run.w;
+        w.ws.read_with(&w.cx, |ws, cx| {
+            let ed = ws.editor.as_ref().expect("editor").read(cx);
+            let mut found = None;
+            ed.core.doc.for_each_block(|b| {
+                if found.is_none() && pick(b) {
+                    found = Some(b.id);
+                }
+            });
+            let id = found?;
+            // one scrolled out of sight has no place to press
+            let at = ed.block_bounds.borrow().get(&id).copied();
+            let at = at.map_or_else(Point::default, |b| {
+                point(b.left() + px(20.), b.top() + px(8.))
+            });
+            Some((id, at))
+        })
+    }
+
+    /// Opens `menu`: by the pointer (its own press where the pointer is what opens it), or with the
+    /// keyboard in use, as its row or shortcut does.
+    /// False when the place's note has nothing the menu is about.
+    fn open_menu(&mut self, menu: Menus, by_keyboard: bool) -> bool {
+        use delu_doc::model::BlockKind;
+        // the note's second paragraph, or a card note's first
+        let para = self
+            .block(|b| b.text.text.starts_with("A second"))
+            .or_else(|| self.block(|b| matches!(b.kind, BlockKind::Text) && !b.text.is_empty()))
+            .expect("a paragraph");
+        let code = self.block(|b| matches!(b.kind, BlockKind::Code { .. }));
+        let numbered = self.block(|b| matches!(b.kind, BlockKind::Ordered { .. }));
+        let callout = self.block(|b| matches!(b.kind, BlockKind::Callout { .. }));
+        let folder = self.run.w.ws.read_with(&self.run.w.cx, |ws, _| {
+            let folder = ws.entries.iter().find(|e| e.title == "Sub");
+            folder.map(|e| e.id.clone())
+        });
+        if (menu == Menus::Language && code.is_none())
+            || (menu == Menus::Number && numbered.is_none())
+            || (menu == Menus::Emoji && callout.is_none())
+            || (matches!(menu, Menus::FolderRow | Menus::Create) && folder.is_none())
+        {
+            return false;
+        }
+        // the callout the emoji picker hangs from is at the note's end: a window tall enough to show it
+        if menu == Menus::Emoji {
+            draw(&mut self.run.w.cx, &self.run.w.ws, (DESKTOP.0, 2000.));
+        }
+        if by_keyboard {
+            self.run.w.cx.simulate_keystrokes("f13");
+        } else if self.place != Place::Rename {
+            // (any press would end a one-line rename)
+            // a press that means nothing: the pointer was used last
+            self.run.w.cx.simulate_mouse_down(
+                point(px(700.), px(2.)),
+                MouseButton::Middle,
+                Modifiers::none(),
+            );
+        }
+        asked(&mut self.run.w.cx);
+        let w = &mut self.run.w;
+        let right_press = |w: &mut Win, at: Point<Pixels>| {
+            w.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+            w.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        };
+        let note_row = w.ws.read_with(&w.cx, |ws, _| {
+            let id = ws.current.as_ref()?;
+            ws.title_labels.borrow().get(id).map(|l| l.0.center())
+        });
+        match menu {
+            Menus::Row if !by_keyboard => right_press(w, note_row.expect("the note's row")),
+            Menus::Text if !by_keyboard => right_press(w, para.1),
+            _ => {
+                let ws = w.ws.clone();
+                w.cx.update(|window, cx| {
+                    ws.update(cx, |ws, cx| {
+                        let at = point(px(300.), px(300.));
+                        let note = ws.current.clone();
+                        let row = |id: Option<String>| crate::app::RowMenu {
+                            id: id.expect("listed"),
+                            pos: at,
+                            corner: gpui::Anchor::TopLeft,
+                            sub: false,
+                            batch: false,
+                            from: None,
+                        };
+                        use crate::editor::view::{CtxKind, Menu};
+                        let editor = ws.editor.clone().expect("editor");
+                        match menu {
+                            Menus::Row => ws.row_menu = Some(row(note)),
+                            Menus::FolderRow => ws.row_menu = Some(row(folder.clone())),
+                            Menus::Library => ws.shell.lib_open = true,
+                            Menus::Doc => ws.doc_menu = true,
+                            Menus::Create => ws.set_create_menu(
+                                Some((folder.clone(), at, "create-folder".into())),
+                                cx,
+                            ),
+                            Menus::Theme => {
+                                ws.theme_menu = Some(crate::settings::prefs().theme_id())
+                            }
+                            Menus::Font => {
+                                ws.toggle_font_menu(crate::settings::FontTarget::Ui, window, cx)
+                            }
+                            _ => editor.update(cx, |e, cx| {
+                                match menu {
+                                    Menus::Text => {
+                                        e.menu = Some(Menu::Ctx {
+                                            pos: point(px(200.), px(200.)),
+                                            kind: CtxKind::Selection,
+                                            sub: None,
+                                        })
+                                    }
+                                    Menus::Block => e.open_block_menu(para.0, false, cx),
+                                    Menus::Add => e.open_block_menu(para.0, true, cx),
+                                    Menus::TurnInto => {
+                                        // the bar's "Aa" group, which its dropdowns hang from
+                                        e.tb_format = true;
+                                        e.tb_format_block = Some(e.core.ordered().0.block);
+                                        e.menu = Some(Menu::TurnInto)
+                                    }
+                                    Menus::Align | Menus::Color | Menus::More => {
+                                        e.tb_format = true;
+                                        e.tb_format_block = Some(e.core.ordered().0.block);
+                                        e.menu = Some(match menu {
+                                            Menus::Align => Menu::Align,
+                                            Menus::Color => Menu::Color,
+                                            _ => Menu::TbMore,
+                                        })
+                                    }
+                                    Menus::Language => e.open_lang_menu(code.expect("code").0, cx),
+                                    Menus::Emoji => e.toggle_emoji_picker(
+                                        crate::editor::EmojiTarget::Callout(
+                                            callout.expect("a callout").0,
+                                        ),
+                                        cx,
+                                    ),
+                                    Menus::Number => {
+                                        e.menu = Some(Menu::OrderedNumber {
+                                            block: numbered.expect("a list").0,
+                                            pos: point(px(200.), px(300.)),
+                                            edit: false,
+                                            depth: 0,
+                                        })
+                                    }
+                                    _ => unreachable!("not one of the note's"),
+                                }
+                                cx.notify();
+                            }),
+                        }
+                        cx.notify();
+                    })
+                });
+            }
+        }
+        asked(&mut self.run.w.cx);
+        true
+    }
+
+    /// `menu` over whatever has the keys: every key is the menu's and changes nothing anyone wrote,
+    /// and closing it gives the keys back to where they were.
+    fn under_a_menu(&mut self, menu: Menus, by_keyboard: bool, shuts: Shuts) {
+        let how = if by_keyboard { "keyboard" } else { "pointer" };
+        let what = format!("{:?}, {menu:?} by {how}, shut by {shuts:?}", self.place);
+        let before = shot(&mut self.run.w, &what);
+        if !self.open_menu(menu, by_keyboard) {
+            return;
+        }
+        let owns = |w: &mut Win| {
+            w.cx.update(|window, _| crate::design::menu::menu_has_focus(window))
+        };
+        assert!(
+            owns(&mut self.run.w),
+            "{what}: the menu has not got the keys"
+        );
+        let open = shot(&mut self.run.w, &what);
+        // a picker's own field is the one thing typed in
+        let theirs = |s: &Shot| {
+            let mut t = s.texts.clone();
+            for own in ["language", "emoji", "number", "font"] {
+                t.remove(own);
+            }
+            t
+        };
+        let keys = if shuts == Shuts::Esc { MENU_KEYS } else { &[] };
+        for key in keys {
+            // a row the keyboard lit is picked by ↩ and space: that is the person's own pick
+            let picks = matches!(*key, "enter" | "space" | "shift-enter");
+            if picks && (by_keyboard || menu.enter_picks()) {
+                continue;
+            }
+            self.run.w.cx.simulate_keystrokes(key);
+            asked(&mut self.run.w.cx);
+            let now = shot(&mut self.run.w, &what);
+            assert_eq!(
+                theirs(&now),
+                theirs(&open),
+                "{what}: {key} reached behind the menu"
+            );
+            if !owns(&mut self.run.w) {
+                // ↩ with nothing lit, and ← → past a list's edge, shut it: then as after Esc
+                assert!(
+                    matches!(*key, "enter" | "space" | "left" | "right"),
+                    "{what}: {key} took the keys from the menu: {now:?}"
+                );
+                break;
+            }
+        }
+        match shuts {
+            // a submenu shuts first
+            Shuts::Esc => {
+                for _ in 0..3 {
+                    if owns(&mut self.run.w) {
+                        self.run.w.cx.simulate_keystrokes("escape");
+                        asked(&mut self.run.w.cx);
+                    }
+                }
+            }
+            Shuts::Press => {
+                let w = &mut self.run.w;
+                w.cx.simulate_click(point(px(700.), px(2.)), Modifiers::none());
+                asked(&mut w.cx);
+            }
+            Shuts::Away => {
+                let w = &mut self.run.w;
+                w.cx.deactivate_window();
+                asked(&mut w.cx);
+                w.cx.update(|window, _| window.activate_window());
+                asked(&mut w.cx);
+            }
+        }
+        assert!(!owns(&mut self.run.w), "{what}: the menu is still open");
+        let after = shot(&mut self.run.w, &what);
+        assert_eq!(
+            after.holder, before.holder,
+            "{what}: the keys did not come back"
+        );
+        assert_eq!(
+            theirs(&after),
+            theirs(&open),
+            "{what}: closing changed what was written"
+        );
+        self.probe(&after, &what);
+    }
+}
+
+/// Each menu from `place`, by the pointer and by the keyboard, one app for all while it holds.
+fn menus_over(place: Place, menus: &'static [Menus]) {
+    apart(move || {
+        for menu in menus {
+            for (by_keyboard, shuts) in [
+                (false, Shuts::Esc),
+                (true, Shuts::Esc),
+                (false, Shuts::Press),
+                (false, Shuts::Away),
+            ] {
+                // a press outside a one-line rename ends it, whatever else it closes
+                if place == Place::Rename && shuts == Shuts::Press {
+                    continue;
+                }
+                // the other ways of closing differ by what the keys go back to: the note, a
+                // field drawn only while it is typed in, a comment, a field laid out early
+                let other_ways = matches!(
+                    place,
+                    Place::Body | Place::Caption | Place::NewComment | Place::Rename
+                );
+                if shuts != Shuts::Esc && !other_ways {
+                    continue;
+                }
+                // a right press is outside a one-line rename, which it ends (no menu over it then)
+                if place == Place::Rename
+                    && !by_keyboard
+                    && matches!(menu, Menus::Row | Menus::Text)
+                {
+                    continue;
+                }
+                let mut scene = Scene::new(place);
+                if place == Place::Settings {
+                    let w = &mut scene.run.w;
+                    w.ws.update(&mut w.cx, |ws, cx| {
+                        ws.open_settings(crate::settings::Page::Appearance, cx)
+                    });
+                    asked(&mut w.cx);
+                }
+                scene.under_a_menu(*menu, by_keyboard, shuts);
+                scene.close();
+            }
+        }
+    });
+}
+
+macro_rules! menus {
+    ($($name:ident: $place:ident, $menus:expr,)*) => {$(
+        #[test]
+        fn $name() {
+            menus_over(Place::$place, $menus);
+        }
+    )*};
+}
+
+menus! {
+    menus_over_the_body: Body, Menus::OVER_A_NOTE,
+    menus_of_a_selection: Body, Menus::OF_A_SELECTION,
+    menus_over_the_title: Title, Menus::OVER_A_NOTE,
+    menus_over_a_table_cell: Cell, Menus::OVER_A_NOTE,
+    menus_over_a_code_block: Code, Menus::OVER_A_NOTE,
+    menus_over_a_caption: Caption, Menus::OVER_A_NOTE,
+    menus_over_a_new_comment: NewComment, Menus::OVER_A_NOTE,
+    menus_over_an_older_comment: OwnComment, Menus::OVER_A_NOTE,
+    menus_over_a_reply: Reply, Menus::OVER_A_NOTE,
+    menus_over_find: Find, Menus::OVER_A_NOTE,
+    menus_over_a_rename: Rename, Menus::OVER_A_NOTE,
+    menus_of_settings: Settings, &[Menus::Font, Menus::Theme],
 }
 
 macro_rules! places {

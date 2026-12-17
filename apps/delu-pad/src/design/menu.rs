@@ -160,11 +160,15 @@ pub struct Popover {
     handle: Option<ScrollHandle>,
     inset: Option<f32>,
     sub: bool,
-    keys: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    keys: Option<Close>,
+    /// Only the keys: no surface of its own, the child draws it (`bare`).
+    bare: bool,
+    /// Keys the content walks itself (a grid, a list with its own cursor, a filter).
+    handles: Option<Handles>,
+    /// The field a picker is typed in: the keys go there instead of to the menu.
+    entry: Option<FocusHandle>,
     /// The first row is lit when it opens, whatever opened it (a list whose nearest entry Enter takes).
     first_row: bool,
-    /// Takes the focus even from a page or field with the caret (`take_focus`).
-    grab: bool,
     /// The caller's state says closed but it draws the menu for its exit (`motion::presence`);
     /// the menu's own presence decides how far along it is.
     leaving: Option<f32>,
@@ -172,6 +176,11 @@ pub struct Popover {
     debug: Option<&'static str>,
 }
 element!(Popover, parent);
+
+/// Shuts a menu (`Popover::keyboard`).
+type Close = Rc<dyn Fn(&mut Window, &mut App)>;
+/// A menu's own key handling (`Popover::handles`): true when the key was taken.
+type Handles = Rc<dyn Fn(&Keystroke, &mut Window, &mut App) -> bool>;
 
 thread_local! {
     /// A drawer or sheet is open: a menu over it is modal, and a press outside it only shuts it.
@@ -236,8 +245,10 @@ impl Popover {
             inset: None,
             sub: false,
             keys: None,
+            bare: false,
+            handles: None,
+            entry: None,
             first_row: false,
-            grab: false,
             leaving: EXITING.get(),
             debug: None,
         }
@@ -258,6 +269,12 @@ impl Popover {
     /// A column of menu rows, `PAD` above and below them (rows keep `PAD` from the sides), `min-w-32`.
     pub fn menu(mut self) -> Self {
         self.menu = true;
+        self
+    }
+    /// No surface, motion or styles of its own: for a menu drawn by its caller, which only has
+    /// to own the keys (`keyboard`).
+    pub(crate) fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
     /// A popover holding a form: padded 16 (p-4), a column with 16 between its fields (gap-4).
@@ -282,14 +299,31 @@ impl Popover {
         self.sub = true;
         self
     }
-    /// The keyboard's menu (Radix's DropdownMenu): opened from the keyboard the focus goes to its
-    /// first row, from the pointer to the menu (unless a page or a field has the caret); ↑ ↓ Home End
-    /// move it through the rows that aren't disabled, a letter to the next row starting with it, ↩
-    /// and space click the row, → opens a row's submenu (`MenuItem::opens`) with the focus on its
-    /// first row, ← and Esc on a submenu shut it (`close`) back to its row, Esc on a menu runs
-    /// `close`; Tab stays put. Once it is gone the focus goes back where it was (`focus::restore`).
+    /// An open menu owns the keyboard (Zed's `ContextMenu` and `right_click_menu`,
+    /// crates/ui/src/components/): however it was opened it takes the focus and remembers who had
+    /// it. From the keyboard its first row is lit; ↑ ↓ Home End move through the rows that aren't
+    /// disabled, a letter to the next row starting with it, ↩ and space click the row, → opens a
+    /// row's submenu (`MenuItem::opens`) with the focus on its first row, ← and Esc on a submenu
+    /// shut it (`close`) back to its row, Esc on a menu runs `close`; Tab, F6 and every bound
+    /// chord stop here. Closing gives the keys back (`focus::give_back`); losing them, or the
+    /// window going behind, closes it. A submenu takes them only when the keyboard opened it.
     pub fn keyboard(mut self, close: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.keys = Some(Rc::new(close));
+        self
+    }
+    /// Keys the menu's content walks itself (a grid, a list with its own cursor, a filter), asked
+    /// before the rows'; true when taken. For a menu that has `keyboard`.
+    pub fn handles(
+        mut self,
+        f: impl Fn(&Keystroke, &mut Window, &mut App) -> bool + 'static,
+    ) -> Self {
+        self.handles = Some(Rc::new(f));
+        self
+    }
+    /// A picker typed in: the keys go to `field`, inside it, and only Esc is the menu's. For a
+    /// menu that has `keyboard`.
+    pub fn entry(mut self, field: FocusHandle) -> Self {
+        self.entry = Some(field);
         self
     }
     /// A press outside the menu dismisses it (`close`), except one on its `trigger` (the button that
@@ -316,12 +350,6 @@ impl Popover {
                 }
             }
         })
-    }
-    /// The menu takes the focus from the note's caret when opened by the pointer, so ↑ ↓ work at once
-    /// (the ⋯ menu); the caret comes back when it shuts (`focus::restore`).
-    pub fn take_focus(mut self) -> Self {
-        self.grab = true;
-        self
     }
     /// Opened from the pointer too, its first row is lit and has the focus (the history list: the
     /// nearest place is the one Enter takes).
@@ -354,38 +382,32 @@ impl RenderOnce for Popover {
         let (keys, rows) = match self.keys.clone() {
             Some(close) => {
                 let k = window
-                    .use_keyed_state((self.id.clone(), "keys"), cx, |_, cx| Keys {
-                        handle: cx.focus_handle(),
-                        rows: Shared::default(),
-                        opened: false,
-                        back: None,
+                    .use_keyed_state((self.id.clone(), "keys"), cx, |window, cx| {
+                        Keys::new(window, cx)
                     })
                     .clone();
-                let first = !k.read(cx).opened;
-                if first {
-                    k.update(cx, |k, _| k.opened = true);
-                }
-                let (handle, rows) = {
-                    let k = k.read(cx);
-                    (k.handle.clone(), k.rows.clone())
-                };
+                let (first, handle, rows) = k.update(cx, |k, _| {
+                    (k.close, k.handles, k.entry) =
+                        (Some(close), self.handles.clone(), self.entry.clone());
+                    // a menu opened again while it fades takes the keys again
+                    let first = !leaving && !std::mem::replace(&mut k.opened, true);
+                    k.opened &= !leaving;
+                    (first, k.handle.clone(), k.rows.clone())
+                });
                 rows.borrow_mut().keys = true;
-                if first {
-                    open_keys(&k, self.sub, self.first_row, self.grab, window, cx);
-                }
                 // → on its row asked for it: the submenu takes the focus, though it was open already
-                if self.sub && FOCUS_SUB.with(|f| f.take()) {
-                    focus_first_later(&rows, &handle, window);
+                let asked =
+                    self.sub && FOCUS_SUB.with(|f| f.get()) && !handle.contains_focused(window, cx);
+                if first || asked {
+                    open_keys(&k, self.sub, self.first_row, window, cx);
                 }
                 // The menu is closed: the keys go back on the frame it closes, not when its last
                 // frame disappears (a fading menu must not hold the caret or answer a key).
-                if leaving && handle.is_focused(window) {
+                if leaving {
                     let back = k.read(cx).back.clone();
-                    if let Some(back) = back {
-                        window.focus(&back, cx);
-                    }
+                    super::focus::give_back(&handle, back.as_ref(), window, cx);
                 }
-                ((!leaving).then_some((handle, close, k)), Some(rows))
+                ((!leaving).then_some(handle), Some(rows))
             }
             None => (None, None),
         };
@@ -393,7 +415,11 @@ impl RenderOnce for Popover {
         let room = fit.as_ref().map_or(0., |(_, (_, bar))| bar.room(inset));
         let mut base = self.base;
         let own_right = super::scroll::widen(base.style(), room);
+        let bare = self.bare;
         let d = under(base, |d| {
+            if bare {
+                return d;
+            }
             d.occlude()
                 .bg(color::popover())
                 .rounded(px(g.menu_r))
@@ -420,16 +446,25 @@ impl RenderOnce for Popover {
                 })
                 .when(self.sub, |d| d.child(submenu_area()))
         });
-        let sub = self.sub;
-        let d = match (keys, rows.clone()) {
-            (Some((handle, close, k)), Some(rows)) => d
+        let d = match keys {
+            Some(handle) => d
                 .holds(&handle)
                 .key_context("Menu")
-                .on_key_down(move |ev, window, cx| {
-                    menu_key(ev, &rows, &handle, sub, &close, &k, window, cx)
+                // ↩ and space click the focused row on their release (GPUI); they go no further
+                .on_key_down(|ev, _, cx| {
+                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
+                        cx.stop_propagation();
+                    }
                 }),
-            _ => d,
+            None => d,
         };
+        if bare {
+            return MenuScope {
+                id: self.id,
+                child: d.into_any_element(),
+                rows,
+            };
+        }
         // Its own presence, keyed by the menu: it drops 4 px into place on the menu spring and
         // leaves back through them, turning around from wherever it is, so a close mid-open or an
         // open mid-close never jumps (design/motion.md, "Slash menu and menus"). Off is the end
@@ -489,46 +524,83 @@ struct Keys {
     handle: FocusHandle,
     rows: Shared,
     opened: bool,
+    sub: bool,
     back: Option<FocusHandle>,
+    close: Option<Close>,
+    handles: Option<Handles>,
+    entry: Option<FocusHandle>,
+    _subs: [Subscription; 2],
 }
 
-/// The menu just opened: it takes the focus (a submenu only for the keyboard; a menu from the pointer
-/// leaves it in a page or a field that has the caret), and gives it back once gone (`focus::restore`).
-fn open_keys(
-    k: &Entity<Keys>,
-    sub: bool,
-    first_row: bool,
-    grab: bool,
-    window: &mut Window,
-    cx: &mut App,
-) {
+impl Keys {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let handle = cx.focus_handle();
+        // ahead of every binding and element: the keys of an open menu are nobody else's
+        let (own, keys) = (window.window_handle(), cx.entity().downgrade());
+        let strokes = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() == own
+                && let Some(keys) = keys.upgrade()
+            {
+                menu_stroke(&keys, event, window, cx);
+            }
+        });
+        // the keys went elsewhere, or the window went behind: the menu is shut
+        let lost = cx.on_focus_out(&handle, window, |k, _, window, cx| {
+            if (!window.is_window_active() || !menu_has_focus(window))
+                && let Some(close) = k.close.clone()
+            {
+                window.defer(cx, move |window, cx| close(window, cx));
+            }
+        });
+        Keys {
+            handle,
+            rows: Shared::default(),
+            opened: false,
+            sub: false,
+            back: None,
+            close: None,
+            handles: None,
+            entry: None,
+            _subs: [strokes, lost],
+        }
+    }
+}
+
+/// The menu just opened: it takes the focus (a submenu only for the keyboard) and remembers whose
+/// it was.
+fn open_keys(k: &Entity<Keys>, sub: bool, first_row: bool, window: &mut Window, cx: &mut App) {
     let keyboard = first_row || super::focus::visible() || FOCUS_SUB.with(|f| f.get());
-    let typing = window
-        .context_stack()
-        .iter()
-        .any(|c| c.contains("Editor") || c.contains("TextField"));
     if !sub {
         FOCUS_SUB.with(|f| f.set(false));
+        SUB.with(|s| s.set(None));
     }
-    if sub && !keyboard || !keyboard && typing && !grab {
+    k.update(cx, |k, _| (k.sub, k.back) = (sub, None));
+    if sub && !keyboard {
         return;
     }
-    let (handle, rows) = {
+    let (handle, rows, entry, walks) = {
         let k = k.read(cx);
-        (k.handle.clone(), k.rows.clone())
+        (
+            k.handle.clone(),
+            k.rows.clone(),
+            k.entry.clone(),
+            k.handles.is_some(),
+        )
     };
-    let back = window.focused(cx);
-    k.update(cx, |k, _| k.back = back.clone());
-    super::focus::took(&handle, back, window);
-    window.focus(&handle, cx);
-    if keyboard {
+    let back = super::focus::borrow(&handle, sub, window, cx);
+    k.update(cx, |k, _| k.back = back);
+    if sub {
         FOCUS_SUB.with(|f| f.set(false));
+    }
+    if let Some(field) = entry {
+        window.focus(&field, cx);
+    } else if keyboard && !walks {
+        // content that walks itself keeps its own cursor: no row is lit for it
         focus_first_later(&rows, &handle, window);
     }
 }
 
-/// Whether a menu with the keys (`Popover::keyboard`) has the focus: its own Esc shuts it and gives
-/// the focus back, so the window's Esc leaves it alone.
+/// Whether a menu with the keys (`Popover::keyboard`) has the focus.
 pub fn menu_has_focus(window: &Window) -> bool {
     window.context_stack().iter().any(|c| c.contains("Menu"))
 }
@@ -537,10 +609,7 @@ pub fn menu_has_focus(window: &Window) -> bool {
 fn focus_first_later(rows: &Shared, handle: &FocusHandle, window: &mut Window) {
     let (rows, handle) = (rows.clone(), handle.clone());
     window.on_next_frame(move |window, cx| {
-        if !handle.contains_focused(window, cx)
-            && !FOCUS_SUB.with(|f| f.get())
-            && window.focused(cx).is_some_and(|f| f.is_rendered(window))
-        {
+        if !handle.contains_focused(window, cx) {
             return;
         }
         let first = rows
@@ -593,24 +662,99 @@ pub(crate) fn typed_row(labels: &[Option<&str>], at: Option<usize>, typed: &str)
         .find(|&i| labels[i].is_some_and(|l| l.to_lowercase().starts_with(&t)))
 }
 
-#[allow(
-    clippy::too_many_arguments,
-    reason = "one argument per key-handling input (event, rows, focus, submenu, callbacks)"
-)]
+/// A keystroke while the menu of `keys` has the focus (its own, a row's or its field's): the
+/// menu takes it, and nothing else hears of it.
+fn menu_stroke(keys: &Entity<Keys>, event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
+    let k = keys.read(cx);
+    let typed_in = k.entry.as_ref().is_some_and(|f| f.is_focused(window));
+    let row = k
+        .rows
+        .borrow()
+        .now
+        .iter()
+        .any(|x| x.focus.as_ref().is_some_and(|f| f.is_focused(window)));
+    let own = k.handle.is_focused(window);
+    if !(own || row || typed_in) {
+        return;
+    }
+    let (rows, handle, sub, back, handles) = (
+        k.rows.clone(),
+        k.handle.clone(),
+        k.sub,
+        k.back.clone(),
+        k.handles.clone(),
+    );
+    let Some(close) = k.close.clone() else { return };
+    let stroke = &event.keystroke;
+    let (key, m) = (stroke.key.as_str(), &stroke.modifiers);
+    let chord = m.platform || m.control || m.alt;
+    // held, the arrows keep moving; ↩, space and Esc act once
+    if event.is_held && matches!(key, "enter" | "space" | "escape") {
+        return cx.stop_propagation();
+    }
+    let shut = |window: &mut Window, cx: &mut App| {
+        // the focus goes back to where the menu took it from (the note's caret), at once
+        super::focus::give_back(&handle, back.as_ref(), window, cx);
+        close(window, cx);
+    };
+    if typed_in {
+        // the field types with its own keys; Tab, F6 and a window's command do not reach past
+        // the menu
+        if key == "escape" && !chord {
+            shut(window, cx);
+            cx.stop_propagation();
+        } else if matches!(key, "tab" | "f6")
+            || chord && bound(stroke, &event.context_stack, cx) == Some(false)
+        {
+            cx.stop_propagation();
+        }
+        return;
+    }
+    if chord {
+        if bound(stroke, &event.context_stack, cx).is_some() {
+            cx.stop_propagation();
+        }
+        return;
+    }
+    if handles.is_some_and(|f| f(stroke, window, cx)) {
+        // its release clicks nothing, though the menu may be gone by then
+        if matches!(key, "enter" | "space") {
+            super::focus::eat_key_up();
+        }
+        return cx.stop_propagation();
+    }
+    if matches!(key, "enter" | "space") {
+        return;
+    }
+    menu_key(stroke, &rows, sub, &shut, window, cx);
+    cx.stop_propagation();
+}
+
+/// Whether anything is bound to `stroke` here, and if so whether a text field's own.
+fn bound(stroke: &Keystroke, stack: &[KeyContext], cx: &App) -> Option<bool> {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let (bindings, pending) = keymap.bindings_for_input(std::slice::from_ref(stroke), stack);
+    if bindings.is_empty() && !pending {
+        return None;
+    }
+    let field = [KeyContext::parse("TextField").unwrap_or_default()];
+    Some(
+        bindings
+            .iter()
+            .any(|b| b.predicate().is_some_and(|p| p.eval(&field))),
+    )
+}
+
 fn menu_key(
-    ev: &KeyDownEvent,
+    stroke: &Keystroke,
     rows: &Shared,
-    handle: &FocusHandle,
     sub: bool,
-    close: &Rc<dyn Fn(&mut Window, &mut App)>,
-    k: &Entity<Keys>,
+    shut: &dyn Fn(&mut Window, &mut App),
     window: &mut Window,
     cx: &mut App,
 ) {
-    let (key, m) = (ev.keystroke.key.as_str(), &ev.keystroke.modifiers);
-    if m.platform || m.control || m.alt {
-        return;
-    }
+    let key = stroke.key.as_str();
     let (on, at, opens, labels): (
         Vec<bool>,
         Option<usize>,
@@ -643,11 +787,6 @@ fn menu_key(
             window.refresh();
         }
     };
-    let back = |window: &mut Window, cx: &mut App| {
-        if let Some(b) = k.read(cx).back.clone() {
-            window.focus(&b, cx);
-        }
-    };
     match key {
         // Arrows stepping the menu are a repeatable command: holding one
         // keeps stepping (the press record in app.rs).
@@ -667,8 +806,8 @@ fn menu_key(
             crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             go(next_row(&on, at, i32::MAX), window, cx)
         }
-        "right" => match opens {
-            Some(f) => {
+        "right" => {
+            if let Some(f) = opens {
                 crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
                 if let Some(i) = at {
                     go(Some(i), window, cx);
@@ -677,36 +816,17 @@ fn menu_key(
                 f(window, cx);
                 window.refresh();
             }
-            None => return,
-        },
+        }
         "left" if sub => {
             crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
-            back(window, cx);
-            close(window, cx);
+            shut(window, cx);
         }
-        "escape" => {
-            // the focus goes back to where the menu took it from (the note's caret), at once
-            back(window, cx);
-            close(window, cx);
-        }
-        // a row focused clicks on the key's release (GPUI); the key goes no further
-        "enter" | "space" => {
-            if !rows
-                .borrow()
-                .now
-                .iter()
-                .any(|x| x.focus.as_ref().is_some_and(|f| f.is_focused(window)))
-                && !handle.is_focused(window)
-            {
-                return;
-            }
-        }
-        "tab" => {}
+        "escape" => shut(window, cx),
         _ => {
-            let Some(ch) = ev
-                .keystroke
+            let Some(ch) = stroke
                 .key_char
                 .as_deref()
+                .or(Some(key))
                 .filter(|c| c.chars().count() == 1 && !c.trim().is_empty())
             else {
                 return;
@@ -725,13 +845,11 @@ fn menu_key(
                 .zip(&on)
                 .map(|(l, ok)| l.as_deref().filter(|_| *ok))
                 .collect();
-            match typed_row(&labels, at, &typed) {
-                Some(i) => go(Some(i), window, cx),
-                None => return,
+            if let Some(i) = typed_row(&labels, at, &typed) {
+                go(Some(i), window, cx)
             }
         }
     }
-    cx.stop_propagation();
 }
 
 // ---- one lit row per menu ----

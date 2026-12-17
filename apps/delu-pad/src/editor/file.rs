@@ -1190,7 +1190,7 @@ impl Editor {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let id = self.active_file(self.focus.is_focused(window))?;
+        let id = self.active_file(self.has_keys(window, cx))?;
         if self.read_only
             || self.menu.is_some()
             || self.slash.is_some()

@@ -287,17 +287,19 @@ const DRAG_REGIONS: &[(&str, usize)] = &[
     ("ui.rs", 1),
 ];
 
-/// The `.track_focus(` calls of each file that is meant to take the keys from a press: what the
-/// pointer types in, or a control with keys of its own. Everything else, every container above
-/// all, tracks its handle with `focus::HoldsFocus::holds`.
-const TAKES_THE_POINTER: &[(&str, usize)] = &[
-    ("delu_graph/ui/panel.rs", 5),    // cards, rows and chips with keys
-    ("delu_mobile/bottom_bar.rs", 1), // the notes pill
-    ("design/control.rs", 1),         // a slider
-    ("design/focus.rs", 1),           // `holds` itself
-    ("editor/render.rs", 1),          // the text
-    ("editor/view.rs", 1),            // a clash's version label, a button
-    ("input.rs", 1),                  // a field
+/// What gives an element the keys on a press of its own: `.track_focus(`, and `.tab_index(` or
+/// `.focusable()`, which make GPUI mint it a handle. Per file, the calls of the first two in what is
+/// meant to take the keys that way: what the pointer types in, or a control with keys of its own.
+/// Everything else, every container above all, tracks its handle with `focus::HoldsFocus::holds`.
+const TAKES_THE_POINTER: &[(&str, usize, usize)] = &[
+    // cards, rows and chips with keys; the sixth tab stop is the width strip, which holds
+    ("delu_graph/ui/panel.rs", 5, 6),
+    ("delu_mobile/bottom_bar.rs", 1, 0), // the notes pill
+    ("design/control.rs", 1, 0),         // a slider
+    ("design/focus.rs", 2, 0),           // `holds` and `holds_blank` themselves
+    ("editor/render.rs", 1, 0),          // the text
+    ("editor/view.rs", 1, 0),            // a clash's version label, a button
+    ("input.rs", 1, 0),                  // a field
 ];
 
 #[test]
@@ -321,18 +323,20 @@ fn only_what_takes_the_pointer_tracks_focus_itself() {
             if !rel.ends_with(".rs") || rel == "design/chrome_tests.rs" {
                 continue;
             }
-            let n = count_in(
-                &std::fs::read_to_string(&p).expect("source"),
-                ".track_focus(",
-            );
-            let known = TAKES_THE_POINTER
-                .iter()
-                .find(|(f, _)| *f == rel)
-                .map_or(0, |d| d.1);
-            assert_eq!(
-                n, known,
-                "{rel}: a press on whatever tracks a focus handle takes the keys. A container uses `.holds(&handle)`; only what the pointer types in is listed in TAKES_THE_POINTER"
-            );
+            let text = std::fs::read_to_string(&p).expect("source");
+            let known = TAKES_THE_POINTER.iter().find(|(f, ..)| *f == rel);
+            let (tracked, stops) = known.map_or((0, 0), |d| (d.1, d.2));
+            for (call, known) in [
+                (".track_focus(", tracked),
+                (".tab_index(", stops),
+                (".focusable()", 0),
+            ] {
+                assert_eq!(
+                    count_in(&text, call),
+                    known,
+                    "{rel}: {call} a press on such an element takes the keys. A container uses `.holds(&handle)`; only what the pointer types in is listed in TAKES_THE_POINTER"
+                );
+            }
         }
     }
 }

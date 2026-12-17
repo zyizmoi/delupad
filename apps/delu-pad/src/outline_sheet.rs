@@ -32,8 +32,7 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shut it without jumping (Back/Esc/scrim). Focus returns to the note, as after a
-    /// Back-close of the ⋯ menu (`doc_menu_refocus`).
+    /// Shut it without jumping (Back/Esc/scrim). Focus returns to the note.
     pub(crate) fn close_outline_sheet(&mut self, cx: &mut Context<Self>) {
         if self.outline_sheet {
             self.outline_sheet = false;

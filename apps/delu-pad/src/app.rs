@@ -1316,7 +1316,6 @@ pub struct Workspace {
     /// Header "…" menu and its open submenu.
     pub doc_menu: bool,
     /// The "…" menu was just shut: when the focus falls off, the caret goes back to the note.
-    pub(crate) doc_menu_refocus: bool,
     /// The phone's outline sheet (Compact only): the catalogue entries from the ⋯ menu.
     pub(crate) outline_sheet: bool,
     /// The outline sheet was just shut: when focus falls off, the caret goes back to the note.
@@ -1776,10 +1775,14 @@ impl Workspace {
                     cx.defer_in(window, |_, window, _| window.refresh());
                     return;
                 }
-                // the "…" menu shut (Esc, a click outside, an item run): the caret is the note's again
-                let to_note = (std::mem::take(&mut this.doc_menu_refocus)
-                    || std::mem::take(&mut this.outline_refocus))
-                    && this.view == View::Doc;
+                // keys given back while the frame was built (a menu closing) to what was already
+                // laid out, a rename in the sidebar: nothing is lost, one more frame shows them
+                if window.focused(cx).is_some_and(|f| f.is_rendered(window)) {
+                    cx.defer_in(window, |_, window, _| window.refresh());
+                    return;
+                }
+                // the outline sheet shut: the caret is the note's again
+                let to_note = std::mem::take(&mut this.outline_refocus) && this.view == View::Doc;
                 if to_note && let Some(e) = &this.editor {
                     let h = e.read(cx).focus.clone();
                     window.focus(&h, cx);
@@ -2084,7 +2087,6 @@ impl Workspace {
             nav_bounds: Default::default(),
             more_bounds: Default::default(),
             doc_menu: false,
-            doc_menu_refocus: false,
             outline_sheet: false,
             outline_refocus: false,
             outline_scroll: ScrollHandle::new(),
@@ -3990,10 +3992,15 @@ impl Workspace {
                     _ => {}
                 },
             ),
-            // switching away from the window is not leaving the field
-            cx.on_blur(&focus, window, |w, window, cx| {
-                if window.is_window_active() {
-                    w.finish_rename(true, window, cx)
+            // switching away from the window is not leaving the field, nor is a menu over it
+            cx.on_blur(&focus, window, {
+                let field = focus.clone();
+                move |w, window, cx| {
+                    if window.is_window_active()
+                        && crate::design::focus::holder(window, cx).as_ref() != Some(&field)
+                    {
+                        w.finish_rename(true, window, cx)
+                    }
                 }
             }),
         ];
@@ -5981,7 +5988,7 @@ impl Workspace {
                 div()
                     .flex_none()
                     .h_full()
-                    .holds(&self.parts.sidebar)
+                    .holds_blank(&self.parts.sidebar)
                     .when(!touch && inset_top + inset_bottom > 0., |d| {
                         d.pt(px(inset_top))
                             .pb(px(if keyboard > 0. { 0. } else { inset_bottom }))
@@ -6024,7 +6031,7 @@ impl Workspace {
         let panel_resize_overlay = self.gx_panel_resize_overlay(cx);
         let card_drag_overlay = self.render_card_drag_overlay(window, cx);
         let file_drop = self.render_file_drop(window, cx);
-        let create_menu = self.render_create_menu(window, cx);
+        let create_menu = self.render_create_menu(cx);
         let crumb_menu = self.render_crumb_menu(window, cx);
         let search = Some(self.cached_palette(cx));
         let doc_menu = self.render_doc_menu(window, cx);
@@ -6404,7 +6411,12 @@ impl Workspace {
         });
         let note = div()
             .id("note")
-            .holds(&self.parts.page)
+            // beside the note a press keeps the keys where they are; on a page that is not a note
+            // it is blank space
+            .map(|d| match self.view {
+                View::Doc => d.holds(&self.parts.page),
+                _ => d.holds_blank(&self.parts.page),
+            })
             .debug_selector(|| "page".into())
             .relative()
             .flex_1()
@@ -6693,19 +6705,6 @@ impl Workspace {
                         return;
                     }
                 }
-                // The theme dropdown: ↑ ↓ preview, ↩ applies, Esc closes it (not 设置).
-                if (w.theme_menu.is_some() && w.theme_menu_key(&ev.keystroke.key, cx))
-                    || (w.pref_menu.is_some() && w.pref_menu_key(&ev.keystroke.key, cx))
-                {
-                    press_list_key(cx, window, &ev.keystroke.key);
-                    // ↩ picked a row: its release doesn't click the focused trigger open again
-                    crate::design::focus::eat_key_up();
-                    if ev.keystroke.key == "escape" {
-                        w.esc_spend();
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
                 // the keys on the sidebar: its tree's cursor (`tree_keys`)
                 // ↩ in the Graph opens the note in focus there, not the sidebar cursor's row
                 let graph_enter =
@@ -6786,12 +6785,6 @@ impl Workspace {
                     cx.stop_propagation();
                     return;
                 }
-                // Esc on a phone's drilled-in submenu steps back one level, menu stays open
-                if ev.keystroke.key == "escape" && w.doc_menu && w.doc_sub_back(cx) {
-                    w.esc_spend();
-                    cx.stop_propagation();
-                    return;
-                }
                 // One layer at a time, as in the editor's capture handler below.
                 if ev.keystroke.key == "escape" && w.doc_sheet.is_some() {
                     w.close_note_sheet(cx);
@@ -6803,15 +6796,6 @@ impl Workspace {
                     w.close_history(cx);
                     w.esc_spend();
                     cx.stop_propagation();
-                    return;
-                }
-                if ev.keystroke.key == "escape" && w.doc_menu {
-                    w.doc_menu_refocus |= w.doc_menu;
-                    w.doc_menu = false;
-                    w.doc_sub = None;
-                    w.esc_spend();
-                    cx.stop_propagation();
-                    cx.notify();
                 }
             }))
             // Esc leaves 批量操作 (closing its menu or confirmation first), even from the editor.
@@ -6898,25 +6882,6 @@ impl Workspace {
                         cx.stop_propagation();
                         cx.notify();
                         return;
-                    }
-                    // a row's menu (sidebar, folder page, right-click) or the 新建 menu: Esc shuts it first
-                    if w.close_list_menus(window, cx) {
-                        w.esc_spend();
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if w.doc_menu && w.doc_sub_back(cx) {
-                        w.esc_spend();
-                        cx.stop_propagation();
-                        return;
-                    }
-                    if w.doc_menu {
-                        w.doc_menu_refocus |= w.doc_menu;
-                        w.doc_menu = false;
-                        w.doc_sub = None;
-                        w.esc_spend();
-                        cx.stop_propagation();
-                        cx.notify();
                     }
                     // Esc from a note landed from the Graph leaves the same
                     // way Back does (graph-zoom slice 4): the growth reverses.
@@ -7078,16 +7043,6 @@ impl Workspace {
                         .is_some_and(|e| e.read(cx).focus.is_focused(window))
                 {
                     w.leave_focus(window, cx);
-                    w.esc_spend();
-                    cx.stop_propagation();
-                    return;
-                }
-                // Esc shuts a row's menu or the 新建 menu (Radix's DropdownMenu), in 批量操作 or not
-                if ev.keystroke.key == "escape"
-                    && !w.search_open
-                    && w.rename.is_none()
-                    && w.close_list_menus(window, cx)
-                {
                     w.esc_spend();
                     cx.stop_propagation();
                     return;

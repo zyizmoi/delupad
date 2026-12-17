@@ -67,7 +67,7 @@ impl Editor {
             cx.background_executor()
                 .timer(Duration::from_millis(200))
                 .await;
-            let _ = this.update_in(cx, |e, window, cx| {
+            let _ = this.update_in(cx, |e, _, cx| {
                 if !matches!(
                     e.menu,
                     Some(Menu::Emoji {
@@ -75,7 +75,7 @@ impl Editor {
                         ..
                     })
                 ) {
-                    e.toggle_emoji_picker(EmojiTarget::DocIcon, window, cx);
+                    e.toggle_emoji_picker(EmojiTarget::DocIcon, cx);
                 }
             });
         }));
@@ -162,9 +162,9 @@ impl Editor {
                         .when(!open, |d| d.tip(crate::settings::text("更换图标"), None))
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(|e, _, window, cx| {
+                            cx.listener(|e, _, _, cx| {
                                 cx.stop_propagation();
-                                e.toggle_emoji_picker(EmojiTarget::DocIcon, window, cx);
+                                e.toggle_emoji_picker(EmojiTarget::DocIcon, cx);
                             }),
                         )
                 })
