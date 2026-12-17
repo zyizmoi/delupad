@@ -2165,14 +2165,13 @@ impl Editor {
         if self.tb_format && !self.tb_format_open() {
             self.tb_format = false;
             self.tb_format_block = None;
-        }
-        if !self.tb_format
-            && matches!(
+            // The group's dropdowns go with it: another toolbar's list (a table's) is not its.
+            if matches!(
                 self.menu,
                 Some(Menu::TurnInto | Menu::Align | Menu::Color | Menu::TbMore)
-            )
-        {
-            self.menu = None;
+            ) {
+                self.menu = None;
+            }
         }
         let dropdown = match &self.menu {
             None => None,
@@ -2890,6 +2889,7 @@ impl Editor {
         // A menu's trigger: its glyph and a chevron, `muted` while the menu is open.
         let trigger = |id: &'static str, ic: &str, m: Menu| {
             Button::ghost(id)
+                .debug_name(id)
                 .sized(ButtonSize::Sm)
                 .editor_icon(ic.to_string())
                 .icon_end("chevron-down")
