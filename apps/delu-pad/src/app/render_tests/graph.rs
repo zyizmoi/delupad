@@ -2567,6 +2567,14 @@ fn open_highlights_the_quote(cx: &mut TestAppContext) {
 fn open_with_a_similar_note(
     cx: &mut TestAppContext,
 ) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_with_a_similar_note_and(cx, "")
+}
+
+/// The same, with `more` at the end of the open note.
+fn open_with_a_similar_note_and<'a>(
+    cx: &'a mut TestAppContext,
+    more: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let exact = "on every renter in the city";
     let ann = format!(
         r#"{{"type":"created","event_id":"ev1","at":1,"annotation":{{"id":"01QA48CARD00000000000000001","note_id":"01QA48SELF","kind":"contradiction","by":"ai","anchor":{{"exact":"{exact}","prefix":"","suffix":"","start":40,"end":{}}},"title":"Contradicts an earlier note","body":"Both can be true.","severity":"medium","state":"open","at":1,"updated_at":1,"model":"mock","sources":[{{"note_id":"01QA48SRC","block_id":"b1","quote":"Tomato plants need sun and water in July."}}]}}}}"#,
@@ -2575,7 +2583,7 @@ fn open_with_a_similar_note(
     let mut files = vec![
         (
             "Essay".to_owned(),
-            "---\ndelu-id: 01QA48SELF\n---\n# Essay\n\n**Parking mandates are a hidden tax** on every renter in the city and they raise rents for housing today.\n".to_owned(),
+            format!("---\ndelu-id: 01QA48SELF\n---\n# Essay\n\n**Parking mandates are a hidden tax** on every renter in the city and they raise rents for housing today.\n{more}"),
         ),
         (
             "Lots".to_owned(),
@@ -2647,7 +2655,9 @@ fn index_the_similar_note(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
         cx.run_until_parked();
         let landed = ws.read_with(cx, |w, cx| {
             let me = w.reader.path.clone().expect("the open note");
-            w.gx_card_with(&me, "Lots.md", cx).is_some()
+            w.gx_connections(&me, cx)
+                .iter()
+                .any(|(t, hs)| *t == delu_graph::EdgeType::SimilarTo && !hs.is_empty())
         });
         if landed {
             break;
@@ -5416,4 +5426,36 @@ fn the_library_check_counts_pairs(cx: &mut TestAppContext) {
     }
     let (pairs, _) = ws.read_with(cx, |w, cx| w.graph.read(cx).library_estimate());
     assert_eq!(pairs, 3, "three pairs, which one call carries");
+}
+
+/// A note the writer links to that the device also finds alike: one "Linked" card under
+/// Links, counted once, and not listed again near the paragraph.
+#[gpui::test]
+fn a_linked_note_that_is_also_similar_is_one_linked_card(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::note_cards::Group;
+    let (ws, cx) = open_with_a_similar_note_and(cx, "\nSee [[Lots]].\n");
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    index_the_similar_note(&ws, cx);
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, cx| {
+        let me = w.reader.path.clone().expect("the open note");
+        let lots: Vec<_> = w
+            .gx_listed(&me, cx)
+            .into_iter()
+            .filter(|(_, c)| c.other().as_str() == "Lots.md")
+            .map(|(g, c)| (g, c.word()))
+            .collect();
+        assert_eq!(lots, [(Group::Links, delu_graph::CardWord::Linked)]);
+        assert!(
+            w.gx_near_hits(&me, cx)
+                .iter()
+                .all(|h| h.key.as_str() != "Lots.md"),
+            "not listed twice"
+        );
+    });
+    assert!(cx.debug_bounds("gx-group-similar").is_none());
 }

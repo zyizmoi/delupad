@@ -283,16 +283,6 @@ impl Card {
                 });
             }
         };
-        // The one find the card names gets its row, ticked, first (§5.1, L9).
-        if let Some(ty) = shown_find {
-            match ty {
-                EdgeType::Supports => push(Pick::Agrees, true),
-                EdgeType::PullsAgainst => push(Pick::Disagrees, true),
-                EdgeType::ExpandsOn => push(Pick::KeepRelation(RelationKey::ExpandsOn), true),
-                EdgeType::SameQuestion => push(Pick::KeepRelation(RelationKey::SameQuestion), true),
-                _ => {}
-            }
-        }
         let holds = |marks: &[MarkKey], ty: EdgeType| marks.iter().any(|m| m.ty() == ty);
         let ticked = |ty: EdgeType| {
             if !here.is_empty() {
@@ -303,6 +293,16 @@ impl Card {
                 shown_find == Some(ty)
             }
         };
+        // A find of Expands on or Same question has its row at the top (§5.1); Agrees and
+        // Disagrees keep their places, whatever Delu found.
+        if let Some(ty @ (EdgeType::ExpandsOn | EdgeType::SameQuestion)) = shown_find {
+            let key = if ty == EdgeType::ExpandsOn {
+                RelationKey::ExpandsOn
+            } else {
+                RelationKey::SameQuestion
+            };
+            push(Pick::KeepRelation(key), ticked(ty));
+        }
         push(Pick::Agrees, ticked(EdgeType::Supports));
         push(Pick::Disagrees, ticked(EdgeType::PullsAgainst));
         // A mark of Expands on or Same question is a row of its own (L2).

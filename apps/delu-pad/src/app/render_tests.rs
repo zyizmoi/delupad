@@ -9,6 +9,7 @@
 mod ai;
 
 mod ai_page;
+mod cards;
 
 mod check_nav;
 

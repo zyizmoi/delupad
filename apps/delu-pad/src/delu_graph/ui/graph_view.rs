@@ -1054,7 +1054,7 @@ impl Workspace {
                     .font_family(mono())
                     .text_color(c(Token::Ink3))
                     .pb(px(8.))
-                    .child("Show these relations"),
+                    .child("Show these lines"),
             )
             .child(
                 div()
@@ -1264,6 +1264,8 @@ impl Workspace {
     pub(crate) fn gx_canvas_out(&mut self, out: Out, cx: &mut Context<Self>) {
         match out {
             // the peek card is drawn by the overlay: the Workspace and the other regions stay as they are
+            // a line passing under an open menu does not take its card away
+            Out::Peek(Some(_)) if self.gx.card_menu.is_some() && self.gx.peek.is_some() => {}
             Out::Peek(Some(hit)) => {
                 self.gx.peek_close = None;
                 if self.gx.peek != Some(hit) {
@@ -1674,7 +1676,8 @@ impl Workspace {
     /// The pointer left the line or the card: the card closes after `wait`, unless the pointer is on it or on
     /// another line by then.
     fn gx_peek_leave(&mut self, wait: std::time::Duration, cx: &mut Context<Self>) {
-        if self.gx.peek.is_none() || self.gx.peek_hold {
+        // the card stays while its menu is open, which hangs outside it
+        if self.gx.peek.is_none() || self.gx.peek_hold || self.gx.card_menu.is_some() {
             return;
         }
         self.gx.peek_close = Some(cx.spawn(async move |this, cx| {
@@ -1702,9 +1705,11 @@ impl Workspace {
     }
 
     /// The peek card on a line (spec 6.9): the relation, the two quotes, where it comes from.
+    /// A line between two notes carries their card's line, which opens the same menu as in the list.
     pub(super) fn gx_peek(
-        &self,
+        &mut self,
         scene: &super::scene::Scene,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let e = scene.edges.get(self.gx.peek? as usize)?;
@@ -1712,11 +1717,19 @@ impl Workspace {
             scene.nodes.get(e.a as usize)?,
             scene.nodes.get(e.b as usize)?,
         );
+        let card = self.gx_card_between(a.key.as_str(), b.key.as_str(), cx);
+        let found = card
+            .as_ref()
+            .and_then(|c| c.find())
+            .map(|f| f.edge().clone());
         let g = self.graph.read(cx);
-        let view = e
-            .rels
-            .iter()
-            .find_map(|r| g.engine().and_then(|en| en.edge(&r.1)))?;
+        let view = found
+            .and_then(|id| g.engine().and_then(|en| en.edge(&id)))
+            .or_else(|| {
+                e.rels
+                    .iter()
+                    .find_map(|r| g.engine().and_then(|en| en.edge(&r.1)))
+            })?;
         let quotes: Vec<(String, String)> = view
             .quotes
             .iter()
@@ -1731,14 +1744,6 @@ impl Workspace {
                 )
             })
             .collect();
-        let src = match view.origin {
-            delu_graph::Origin::Authored => "from your link".to_owned(),
-            delu_graph::Origin::Computed => {
-                format!("found on this device \u{b7} {:.2}", view.weight)
-            }
-            _ => format!("from Delu, {}", super::day_month(view.at)),
-        };
-        let derived = !matches!(view.origin, delu_graph::Origin::Authored);
         let id = view.id.clone();
         let sz = self.gx.size.get();
         let open_rel = {
@@ -1749,6 +1754,36 @@ impl Workspace {
                 a
             };
             far.key.as_str().to_owned()
+        };
+        // Only a similar topic has its own "Not related" here; the rest is in the card's menu.
+        let similar = match &card {
+            Some(card) => super::note_cards::only_similar(card),
+            None => matches!(view.origin, delu_graph::Origin::Computed),
+        };
+        let source: Vec<String> = match &card {
+            Some(card) => self
+                .gx_card_foot(card, cx)
+                .into_iter()
+                .map(|l| l.words)
+                .filter(|words| !words.is_empty())
+                .collect(),
+            None => match view.origin {
+                delu_graph::Origin::Authored => Vec::new(),
+                delu_graph::Origin::Computed => vec!["Found on this device, no AI".into()],
+                _ => vec!["Found by Delu".into()],
+            },
+        };
+        let heading = match card {
+            Some(card) => self.gx_card_line(&card, window, cx),
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(14.))
+                .font_weight(FontWeight(700.))
+                .child(sample(Filter::of(view.ty), 28., c(Token::Raised)))
+                .child(super::panel::capitalise(&view.label))
+                .into_any_element(),
         };
         Some(
             div()
@@ -1770,41 +1805,31 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(14.))
-                        .font_weight(FontWeight(700.))
-                        .child(sample(Filter::of(view.ty), 28., c(Token::Raised)))
-                        .child(super::panel::capitalise(&view.label)),
-                )
+                .child(heading)
                 .children(
                     quotes
                         .into_iter()
                         .map(|(t, q)| super::panel::quote(&t, &q, 3).into_any_element()),
                 )
-                .child(
+                .children(source.into_iter().map(|words| {
                     div()
                         .mt(px(4.))
                         .font_family(mono())
                         .text_size(px(11.))
                         .text_color(c(Token::Ink3))
-                        .child(src),
-                )
+                        .child(words)
+                }))
                 .child(
                     div()
                         .flex()
                         .gap(px(6.))
                         .mt(px(6.))
-                        .when(derived, |d| {
+                        .when(similar, |d| {
                             d.child(
                                 btn("pk-no", "Not related")
                                     .h(px(26.))
                                     .px(px(8.))
                                     .text_size(px(12.))
-                                    .child(kbd_s("D", c(Token::Ink3)))
                                     .on_click(cx.listener(move |w, _, window, cx| {
                                         w.gx_dismiss(&id, window, cx);
                                         w.gx.peek = None;
@@ -3164,7 +3189,7 @@ pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
     }
     if s.small_no_areas && s.lines > 0 && !s.short {
         left.push(format!(
-            "{} line{} drawn: a pair with several relations shares one line and a count",
+            "{} line{} drawn: notes connected in several ways share one line and a count",
             fmt_n(s.lines),
             if s.lines == 1 { "" } else { "s" }
         ));
@@ -3208,7 +3233,7 @@ mod status_line_tests {
         .join(" \u{b7} ");
         assert_eq!(
             line,
-            "10 notes \u{b7} 14 connections \u{b7} 12 lines drawn: a pair with several relations shares one line and a count"
+            "10 notes \u{b7} 14 connections \u{b7} 12 lines drawn: notes connected in several ways share one line and a count"
         );
     }
 

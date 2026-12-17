@@ -8,7 +8,7 @@ use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
 
-use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, mono, num, sample};
+use super::atoms::{btn, btn_primary, c, icon_btn, mono, num, sample};
 use super::compass;
 use super::note_cards::{Group, in_filter};
 use super::scene::Filter;
@@ -1153,10 +1153,7 @@ impl Workspace {
                             d.child(
                                 div().ml_auto().child(
                                     btn("gx-undo", "Undo")
-                                        .child(kbd_s(
-                                            crate::shortcuts::keys("\u{2318}Z"),
-                                            c(Token::Ink3),
-                                        ))
+                                        .debug_selector(|| "gx-undo".into())
                                         .on_click(
                                             cx.listener(|w, _, window, cx| w.gx_undo(window, cx)),
                                         ),
@@ -2161,9 +2158,9 @@ impl Workspace {
                 ),
                 PanelFilter::Related => (
                     "Nothing related yet",
-                    "Passages near this paragraph, similar notes, same question, backs up, expands on and shared tags appear here.",
+                    "Passages near this paragraph, similar notes, agreements, same question, expands on and shared tags appear here.",
                 ),
-                PanelFilter::Links => ("No links here", "Type @ or [[ to link to a note."),
+                PanelFilter::Links => ("No links yet", "Type @ or [[ to link to a note."),
                 _ => (
                     "No connections yet",
                     "Link to a note: type @ or [[, or keep writing.",

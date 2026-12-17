@@ -208,7 +208,7 @@ impl Workspace {
                 .child(dd("Most recent first"))
         } else {
             row.child(div().w(px(10.)))
-                .child(plain("Relation"))
+                .child(plain("Connection"))
                 .child(dd("All"))
         };
         row.child(div().flex_1()).child(
@@ -675,7 +675,7 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .bg(c(Token::Paper2))
             .child(head(0, "From", cx))
-            .child(head(1, "Relation", cx))
+            .child(head(1, "Connection", cx))
             .child(head(2, "To", cx))
             .when(!compact, |d| d.child(head(3, "Source", cx)))
             .when(!compact, |d| d.child(head(4, "Strength", cx)))
@@ -695,7 +695,7 @@ impl Workspace {
                 ((at + height) / 28.).ceil() as usize,
             )
         };
-        let sort_label = ["From", "Relation", "To", "Source", "Strength"][self.gx.sort.0.min(4)];
+        let sort_label = ["From", "Connection", "To", "Source", "Strength"][self.gx.sort.0.min(4)];
         let keys = table_key_hints(!self.gx_touch());
         let foot = div()
             .h(px(28.))
@@ -1090,8 +1090,8 @@ mod table_foot_tests {
     #[test]
     fn the_foot_line_reads_as_the_design() {
         assert_eq!(
-            table_foot_line(1236, 23, 45, "Relation"),
-            "1,236 connections \u{b7} sorted by Relation \u{b7} 23\u{2013}45 of 1,236 in view"
+            table_foot_line(1236, 23, 45, "Connection"),
+            "1,236 connections \u{b7} sorted by Connection \u{b7} 23\u{2013}45 of 1,236 in view"
         );
     }
 

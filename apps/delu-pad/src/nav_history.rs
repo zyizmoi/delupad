@@ -2312,6 +2312,11 @@ mod tests {
         assert_eq!(route_from_hash("#/bogus", known), Route::Missing);
         assert_eq!(route_from_hash("", known), Route::None);
         assert_eq!(route_from_hash("#/graph", known), Route::Open(Place::Graph));
+        // the Proposed view is gone: its old address shows the tensions
+        assert_eq!(
+            route_from_hash("#/graph/proposed", known),
+            Route::Open(Place::Tensions)
+        );
         assert_eq!(hash_for(&n("abc"), "general"), "#/n/abc");
         assert_eq!(hash_for(&Place::Settings, "general"), "#/settings/general");
         assert_eq!(hash_for(&Place::Trash, "general"), "#/trash");
