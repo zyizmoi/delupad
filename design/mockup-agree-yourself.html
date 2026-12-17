@@ -277,7 +277,7 @@ function fold(bd,h){if(still()||!h)return;const d=document.createElement('div');
 
 const inF=(id,f)=>{const k=kind(id);return f==='all'||(f==='tensions'?k==='di':f==='links'?by(id).b==='link':k==='ag'||k==='similar')};
 function list(){const a=seen();
- return [['Tensions',a.filter(n=>S.top.includes(n.id))],['Similar topic',a.filter(n=>n.b==='similar'&&!S.top.includes(n.id))],['Links',a.filter(n=>n.b==='link'&&!S.top.includes(n.id))]].map(([h,l])=>{l=l.filter(n=>inF(n.id,S.filter));return l.length?'<div class="gh">'+h+'<span>'+l.length+'</span></div>'+l.map(card).join(''):''}).join('')||'<div class="none">'+(S.filter==='tensions'?'No tensions here yet.':'Nothing here yet.')+'</div>'}
+ return [['Tensions',a.filter(n=>S.top.includes(n.id))],['Similar',a.filter(n=>n.b==='similar'&&!S.top.includes(n.id))],['Links',a.filter(n=>n.b==='link'&&!S.top.includes(n.id))]].map(([h,l])=>{l=l.filter(n=>inF(n.id,S.filter));return l.length?'<div class="gh">'+h+'<span>'+l.length+'</span></div>'+l.map(card).join(''):''}).join('')||'<div class="none">'+(S.filter==='tensions'?'No tensions here yet.':'Nothing here yet.')+'</div>'}
 function toast(){const t=S.toast;if(!t)return '';return '<div class="toast" role="status">'+(t.bad?'':ic.ck)+'<span>'+t.m+'</span><button class="lk" data-do="'+(t.bad?'retry':'undo')+'">'+(t.bad?'Try again':'Undo')+'</button></div>'}
 
 /* Settings, Delu AI, as the app has it: the only place with the providers */
@@ -323,7 +323,7 @@ function sync(){if(S.page){put('#prov',prov());tell();return}
  if(key){const c=key[0]&&$('[data-id="'+key[0]+'"]',bd),q=key[2]?$('.hint .btn',bd):c&&($('[data-do="'+key[1]+'"]',c)||$('.rel',c)||$('.tt',c));q?.focus({preventScroll:true})}
  const m=$('.mn',bd);if(m){const r=m.getBoundingClientRect(),b=bd.getBoundingClientRect();if(r.bottom>b.bottom)m.classList.add('up')}
  const a=seen();$('#cnt').textContent=a.length;status();
- $('#fl').innerHTML=[['all','All'],['tensions','Tensions'],['related','Related'],['links','Links']].map(([f,w])=>'<button data-f="'+f+'" aria-pressed="'+(S.filter===f)+'">'+w+'<i>'+a.filter(n=>inF(n.id,f)).length+'</i></button>').join('');
+ $('#fl').innerHTML=[['all','All'],['tensions','Tensions'],['related','Similar'],['links','Links']].map(([f,w])=>'<button data-f="'+f+'" aria-pressed="'+(S.filter===f)+'">'+w+'<i>'+a.filter(n=>inF(n.id,f)).length+'</i></button>').join('');
  const dock=isPhone()||$('#stage').clientWidth<=1120,T=$(dock?'#toastDock':'#toastNote'),O=$(dock?'#toastNote':'#toastDock'),h=toast();O.innerHTML='';O.dataset.h='';if(T.dataset.h!==h){T.dataset.h=h;T.innerHTML=h}
  edges();tell()}
 /* the one place that says Delu is at work; read aloud when the word changes, not at every MB */

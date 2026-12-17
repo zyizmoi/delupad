@@ -68,14 +68,14 @@ impl Mode {
 
 /// What the Connections panel's filter chips keep on screen: one list, group
 /// headings, and only the matching group under a chip other than All. The
-/// while-you-write passages ("Near this paragraph") are Related items, not a
+/// while-you-write passages ("Near this paragraph") are Similar items, not a
 /// chip of their own (gallery redesign, 15 Dec 2026).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) enum PanelFilter {
     #[default]
     All,
     Tensions,
-    Related,
+    Similar,
     Links,
 }
 
@@ -85,7 +85,7 @@ impl PanelFilter {
         match self {
             Self::All => "All",
             Self::Tensions => "Tensions",
-            Self::Related => "Related",
+            Self::Similar => "Similar",
             Self::Links => "Links",
         }
     }
@@ -102,7 +102,7 @@ impl PanelFilter {
 pub(crate) struct PanelCounts {
     pub all: usize,
     pub tensions: usize,
-    pub related: usize,
+    pub similar: usize,
     pub links: usize,
 }
 
@@ -112,7 +112,7 @@ impl PanelCounts {
         match filter {
             PanelFilter::All => self.all,
             PanelFilter::Tensions => self.tensions,
-            PanelFilter::Related => self.related,
+            PanelFilter::Similar => self.similar,
             PanelFilter::Links => self.links,
         }
     }
@@ -1245,7 +1245,7 @@ impl Workspace {
     /// How many panel items each chip holds for `me` (see [`PanelCounts`]): the one
     /// function the header, the chips, the top bar's Links button and the Graph's
     /// side panel read, so every count on screen is the same count. A linked note that
-    /// agrees stands under Related and under Links; All counts it once.
+    /// agrees stands under Similar and under Links; All counts it once.
     pub(crate) fn gx_panel_counts(&self, me: &str, cx: &gpui::App) -> PanelCounts {
         let listed = self.gx_listed(me, cx);
         let in_chip = |f: PanelFilter| {
@@ -1259,7 +1259,7 @@ impl Workspace {
             + self.gx_cites(me, cx).len();
         PanelCounts {
             tensions: in_chip(PanelFilter::Tensions),
-            related: in_chip(PanelFilter::Related) + extra,
+            similar: in_chip(PanelFilter::Similar) + extra,
             links: in_chip(PanelFilter::Links),
             all: listed.len() + extra,
         }

@@ -1445,6 +1445,18 @@ impl Workspace {
             self.gx_group_head(slug, words, cards.len())
                 .into_any_element(),
         );
+        self.gx_card_stack(cards, row, out, window, cx);
+    }
+
+    /// The cards of a group, each with the preview of its line under it.
+    fn gx_card_stack(
+        &mut self,
+        cards: &[delu_graph::Card],
+        row: &str,
+        out: &mut Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for (i, card) in cards.iter().enumerate() {
             let line = self.gx_card_row(card, cx);
             out.push(self.gx_note_card(card, format!("{row}-{i}"), window, cx));
@@ -1460,8 +1472,8 @@ impl Workspace {
     }
 
     /// The groups of one note's connections, as the panel and the Graph's side panel show them:
-    /// Tensions, then the one similar list (Near this paragraph, then Elsewhere in this note),
-    /// then Related, then Links. A heading stands directly above its own items and only when
+    /// Tensions, then what is near the paragraph being written, then Similar (similar notes,
+    /// agreements, shared sources and tags: one heading), then Links. A heading stands directly above its own items and only when
     /// the group has some.
     pub(crate) fn gx_groups(
         &mut self,
@@ -1497,25 +1509,26 @@ impl Workspace {
         );
         // Passages near the paragraph being written come before the similar notes (the
         // live group, with its working states); no note stands in both.
-        if show(PanelFilter::Related)
+        if show(PanelFilter::Similar)
             && let Some(near) = self.gx_live_group(me, window, cx, false)
         {
             out.push(near);
         }
-        self.gx_card_group(
-            ("similar", "Similar topic", "gx-similar-row"),
-            &group(Group::Similar),
-            &mut out,
-            window,
-            cx,
-        );
         let cites = self.gx_cites(me, cx);
         let tags = self.gx_shared_tags(me, cx);
-        if show(PanelFilter::Related) && (!tags.is_empty() || !cites.is_empty()) {
+        let (cites, tags) = if show(PanelFilter::Similar) {
+            (cites, tags)
+        } else {
+            Default::default()
+        };
+        let similar = group(Group::Similar);
+        let count = similar.len() + cites.len() + tags.len();
+        if count > 0 {
             out.push(
-                self.gx_group_head("related", "Related", tags.len() + cites.len())
+                self.gx_group_head("similar", "Similar", count)
                     .into_any_element(),
             );
+            self.gx_card_stack(&similar, "gx-similar-row", &mut out, window, cx);
             // One "Same source" card per shared source (review, 15 Dec 2026):
             // counts as one item however many notes share it.
             for c in cites.iter() {
@@ -2058,7 +2071,7 @@ impl Workspace {
             .gap(px(2.))
             .child(one(PanelFilter::All, "All", window, cx))
             .child(one(PanelFilter::Tensions, "Tensions", window, cx))
-            .child(one(PanelFilter::Related, "Related", window, cx))
+            .child(one(PanelFilter::Similar, "Similar", window, cx))
             .child(one(PanelFilter::Links, "Links", window, cx))
     }
 
@@ -2161,8 +2174,8 @@ impl Workspace {
                     "No tensions in this note",
                     "When another note disagrees with this one, it shows here.",
                 ),
-                PanelFilter::Related => (
-                    "Nothing related yet",
+                PanelFilter::Similar => (
+                    "Nothing similar yet",
                     "Passages near this paragraph, similar notes, agreements, same question, expands on and shared tags appear here.",
                 ),
                 PanelFilter::Links => ("No links yet", "Type @ or [[ to link to a note."),

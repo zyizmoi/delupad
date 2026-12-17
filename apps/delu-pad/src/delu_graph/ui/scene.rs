@@ -44,6 +44,15 @@ impl Filter {
         }
     }
 
+    /// The word on a filter chip and in the hidden-types lines: the word of the list's chips.
+    /// Cards, lines and the table keep [Self::label].
+    pub(crate) fn chip(self) -> &'static str {
+        match self {
+            Self::Similar => "Similar",
+            _ => self.label(),
+        }
+    }
+
     pub(crate) fn of(ty: EdgeType) -> Self {
         match ty {
             EdgeType::SimilarTo => Self::Similar,

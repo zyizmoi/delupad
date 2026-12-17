@@ -76,7 +76,7 @@ impl Workspace {
                     .opacity(if on && available { 1. } else { 0.55 })
                     .child(sample(f, 28., bg)),
             )
-            .child(f.label())
+            .child(f.chip())
             .when_some(count, |d, n| {
                 d.child(
                     div()
@@ -549,7 +549,7 @@ impl Workspace {
                     + 2.
                     + 28.
                     + 6.
-                    + label_w(f.label())
+                    + label_w(f.chip())
                     + count_w(&self.gx_filter_count(*f).to_string())
             })
             .collect();
@@ -2573,7 +2573,7 @@ impl Workspace {
                             Filter::ALL
                                 .iter()
                                 .find(|f| self.gx.mask & f.bit() == 0)
-                                .map_or("", |f| f.label())
+                                .map_or("", |f| f.chip())
                         )
                     } else {
                         format!("{hidden} types hidden")
