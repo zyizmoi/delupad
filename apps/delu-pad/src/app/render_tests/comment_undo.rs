@@ -437,3 +437,45 @@ fn another_window_opening_the_note_leaves_the_offer(cx: &mut TestAppContext) {
         Some(State::Dismissed)
     );
 }
+
+/// Rewrites the commented sentence through the editor, outside the commented word.
+fn change_the_sentence(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    select_words(ws, cx, "ferry town");
+    cx.simulate_input("harbour city");
+    cx.run_until_parked();
+}
+
+/// Undo on changed words gives the "text changed" look of a comment that was never deleted.
+#[gpui::test]
+fn undo_after_an_edit_marks_the_comment_as_one_never_deleted(cx: &mut TestAppContext) {
+    // Undo after the mirror has taken the new words in, and inside the pause before it has
+    for (deleted, synced) in [(false, true), (true, true), (true, false)] {
+        let (ws, cx, _dir) = setup(cx);
+        let id = open_own_card(&ws, cx);
+        if deleted {
+            cx.simulate_keystrokes("d");
+            cx.run_until_parked();
+        }
+        cx.update(|window, cx| {
+            let ed = ws.read(cx).editor.clone().expect("editor");
+            let keys = ed.read(cx).focus.clone();
+            window.focus(&keys, cx);
+        });
+        change_the_sentence(&ws, cx);
+        if synced {
+            // within the offer's 8 s
+            cx.executor().advance_clock(Duration::from_secs(2));
+            cx.run_until_parked();
+        }
+        if deleted {
+            ws.update(cx, |w, cx| w.reader_undo(&id, cx));
+        }
+        pump_sync(cx);
+        assert_eq!(
+            stored(&ws, cx, &id).map(|a| a.state),
+            Some(State::Stale),
+            "deleted: {deleted}, synced: {synced}"
+        );
+        cx.update(|window, _| window.remove_window());
+    }
+}

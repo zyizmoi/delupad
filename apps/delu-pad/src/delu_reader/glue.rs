@@ -3850,12 +3850,14 @@ impl Workspace {
         let Some(gone) = cx.try_global::<UndoList>().and_then(|l| l.of(id)).cloned() else {
             return;
         };
+        // the text the comments come back to, a pause in typing included
+        self.reader_sync_due(cx);
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
         let mut failed = None;
         for (id, state) in &gone.was {
-            if let Err(e) = b.set_state(&path, &AnnotationId::new(id.as_str()), *state) {
+            if let Err(e) = b.restore(&path, &AnnotationId::new(id.as_str()), *state) {
                 failed = Some((id.clone(), e.friendly()));
             }
         }
