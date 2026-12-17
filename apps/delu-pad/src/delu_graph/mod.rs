@@ -8,6 +8,8 @@
 pub(crate) mod build;
 pub(crate) mod checks;
 pub(crate) mod core;
+#[cfg(test)]
+mod follow_tests;
 pub(crate) mod glue;
 pub(crate) mod library;
 #[cfg(test)]

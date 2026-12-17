@@ -72,6 +72,8 @@ pub(crate) struct Built {
     pub(crate) vectors_changed: bool,
     /// Where the notes are now; the caller saves it when it differs from what it had.
     pub(crate) places: Places,
+    /// Where they were when the build began.
+    pub(crate) places_from: Places,
     /// This build's hubness `r` per idea, for the next update.
     pub(crate) idea_r: HashMap<delu_graph::IdeaId, f32>,
     /// This build's idea refs per note, kept beside the vectors for the next build.
@@ -734,6 +736,7 @@ impl BuildJob {
             embedded,
             vectors_changed,
             places: std::mem::take(&mut self.places),
+            places_from: std::mem::take(&mut self.spec.places),
             idea_refs: std::mem::take(&mut self.spec.previous_ideas),
             idea_r: std::mem::take(&mut self.spec.previous_idea_r),
         }

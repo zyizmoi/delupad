@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 
 use delu_ports::{Meta, PortError, PortFuture, Vault, VaultPath};
 
+#[cfg(test)]
+thread_local! {
+    /// Files written on this thread, for the tests that say how often one is.
+    pub(crate) static WRITES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// A folder, as a [`Vault`].
 #[derive(Debug, Clone)]
 pub(crate) struct VfsVault {
@@ -117,6 +123,8 @@ impl Vault for VfsVault {
         bytes: &'a [u8],
     ) -> PortFuture<'a, Result<(), PortError>> {
         Box::pin(async move {
+            #[cfg(test)]
+            WRITES.set(WRITES.get() + 1);
             let disk = self.disk(path);
             Self::ensure_parent(&disk)?;
             // Atomic and durable on disk: write beside the target, sync the file,
