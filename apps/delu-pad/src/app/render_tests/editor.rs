@@ -11,8 +11,17 @@ use super::{
 use crate::app::{View, Workspace};
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
 
+/// Past the save delay, then a flush: what the file holds is what the app would keep.
+fn save_now(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(crate::app::SAVE_DELAY * 2);
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.flush(cx));
+    cx.run_until_parked();
+}
+
 /// Return held down in the title: the first press moves into the body (by
-/// design), and its text tail and held repeats must not split the body.
+/// design), and its text tail and held repeats must not split the body. The
+/// file is read after a save, not before one is due.
 #[gpui::test]
 fn held_return_in_the_title_never_splits_the_body(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
@@ -31,12 +40,29 @@ fn held_return_in_the_title_never_splits_the_body(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     let (plain0, _, bytes0) = note_snapshot(&ws, cx);
     full_return_press(&ws, cx, (1440., 900.));
+    save_now(&ws, cx);
     let (plain1, _, bytes1) = note_snapshot(&ws, cx);
     assert_eq!(
         plain1, plain0,
         "the title's Return left the body text alone"
     );
     assert_eq!(bytes1, bytes0, "the file is byte for byte the same");
+    // the phone's Return arrives as text
+    ws.update_in(cx, |w, window, cx| {
+        let ed = w.editor.clone().expect("the note is open");
+        ed.update(cx, |e, cx| {
+            e.core.sel = crate::editor::core::Selection::caret(crate::editor::core::Pos::new(
+                crate::editor::core::TITLE,
+                7,
+            ));
+            gpui::EntityInputHandler::replace_text_in_range(e, None, "\n", window, cx);
+        });
+    });
+    cx.run_until_parked();
+    save_now(&ws, cx);
+    let (plain2, _, bytes2) = note_snapshot(&ws, cx);
+    assert_eq!(plain2, plain0, "the phone's Return too");
+    assert_eq!(bytes2, bytes0, "and the file");
     ws.read_with(cx, |w, cx| {
         let ed = w.editor.as_ref().expect("the note is open").read(cx);
         assert_ne!(

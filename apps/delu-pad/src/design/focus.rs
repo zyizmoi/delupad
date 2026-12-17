@@ -203,6 +203,15 @@ pub fn on_button(window: &Window) -> bool {
     window.context_stack().iter().any(|c| c.contains("Button"))
 }
 
+/// The keyboard is in a `TextField` (the caret is there, not merely somewhere inside one's
+/// container).
+pub fn in_field(window: &Window) -> bool {
+    window
+        .context_stack()
+        .last()
+        .is_some_and(|c| c.contains("TextField"))
+}
+
 /// A text input has the caret (a `TextField`, or the note's editor): the page's single-key shortcuts
 /// (the Graph's T, P, A, D, 1-8, /) must not fire, the keys are the input's. One rule for every page,
 /// read from the key contexts as Zed scopes its bindings (`vendor/zed/crates/gpui/src/key_dispatch.rs`).
@@ -241,8 +250,8 @@ pub fn root<E: InteractiveElement>(e: E) -> E {
         {
             return;
         }
-        // held, Tab keeps walking
-        crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+        // held, Tab walks on as far as the next text
+        crate::app::press_took(cx, window, crate::app::PressTook::Walk);
         step(!ev.keystroke.modifiers.shift, None, window, cx);
         cx.stop_propagation();
     })
@@ -518,8 +527,8 @@ pub fn trap<E: InteractiveElement>(e: E, scope: &FocusHandle) -> E {
         {
             return;
         }
-        // held, Tab keeps walking
-        crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
+        // held, Tab walks on as far as the next text
+        crate::app::press_took(cx, window, crate::app::PressTook::Walk);
         step(!ev.keystroke.modifiers.shift, Some(&s), window, cx);
         cx.stop_propagation();
     })

@@ -1737,7 +1737,7 @@ impl VimState {
             if below {
                 let len = core.len_of(TITLE);
                 core.sel = Selection::caret(Pos::new(TITLE, len));
-                core.enter();
+                core.split_line(true);
             }
             return;
         }

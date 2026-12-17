@@ -6,7 +6,7 @@ Read `docs/spec/BRIEF.md` first. It is the spec. `design/design-notes.md` holds 
 
 ## Layout
 One Cargo workspace, one `Cargo.lock`, one `rust-toolchain.toml` (1.100.1).
-- `crates/` libraries (`delu-*`; `delu-doc` is the document engine). `apps/delu-pad` is the GPUI app, `apps/delu-cli` the `delu` CLI. `platforms/{web,android,macos,windows,linux,beta-host}` are shells and packaging, no Rust. `vendor/` holds GPUI (`zed`), `pele-rs` and `xim-ctext`; `xtask/` and `tools/` are developer code; `cicd/` the Dagu DAGs.
+- `crates/` libraries (`delu-*`; `delu-doc` is the document engine). `apps/delu-pad` is the GPUI app, `apps/delu-cli` the `delu` CLI. `platforms/{web,android,macos,windows,linux,beta-host}` are shells and packaging, no Rust. `vendor/` holds GPUI (`gpui`, the one that is built), `pele-rs` and `xim-ctext`, and `zed`, an old snapshot for reading only; `xtask/` and `tools/` are developer code; `cicd/` the Dagu DAGs.
 - A bare `cargo build`, `test` or `clippy` skips the GPUI app (`default-members`). Name it with `-p delu-pad`.
 - `cargo xtask guard <brand|network|no-dev-keys|no-hotpatch|no-perf-hud|no-mock|no-voice|no-trial-ledger|patches|secrets|version|size|screenshots|english|no-nucleo>`, `cargo xtask links`, `cargo xtask core-wasm <build|clippy>` and `cargo xtask vendor <check|save|sync>` are the repo gates (cicd/ci.yaml runs every guard and `vendor check`). `just --list` is the menu.
 

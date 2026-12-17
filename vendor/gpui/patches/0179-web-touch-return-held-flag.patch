@@ -1,0 +1,106 @@
+Web: a Return left to the browser keeps its repeat flag
+
+On a touch device with the software keyboard armed, keydown returns early and beforeinput turns Return into a synthesized press and release with is_held false, so a held Return from a hardware keyboard (or a software one that sends real key events) looked like a new press every time. The keydown's repeat flag is now kept for the beforeinput that follows, and the real keyup releases the press. A software keyboard that sends no usable key event is unchanged.
+
+diff --git a/crates/gpui_platform_web/src/events.rs b/crates/gpui_platform_web/src/events.rs
+index 275659c8908569b84f92403aaf3901f12b2949b9..84a2a2c020737618418a2c3bac40314f5bb60bea 100644
+--- a/crates/gpui_platform_web/src/events.rs
++++ b/crates/gpui_platform_web/src/events.rs
+@@ -553,6 +553,17 @@ impl WebWindowInner {
+     /// and express backspace/enter through `beforeinput` instead), so they
+     /// run through the same keybinding path as hardware keys.
+     fn dispatch_synthetic_keystroke(&self, key: &str, modifiers: Modifiers) {
++        let keystroke = self.dispatch_synthetic_key_down(key, modifiers, false);
++        self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
++    }
++
++    /// delu: the press alone, for a key whose real `keyup` follows.
++    fn dispatch_synthetic_key_down(
++        &self,
++        key: &str,
++        modifiers: Modifiers,
++        is_held: bool,
++    ) -> Keystroke {
+         let keystroke = Keystroke {
+             modifiers,
+             key: key.to_string(),
+@@ -560,10 +571,10 @@ impl WebWindowInner {
+         };
+         self.dispatch_input(PlatformInput::KeyDown(KeyDownEvent {
+             keystroke: keystroke.clone(),
+-            is_held: false,
++            is_held,
+             prefer_character_input: false,
+         }));
+-        self.dispatch_input(PlatformInput::KeyUp(KeyUpEvent { keystroke }));
++        keystroke
+     }
+ 
+     fn register_pointer_move(self: &Rc<Self>) -> EventListenerHandle {
+@@ -733,6 +744,7 @@ impl WebWindowInner {
+ 
+             let is_held = event.repeat();
+             let key_char = compute_key_char(&event, &key, &modifiers);
++            this.pending_enter.set(None);
+ 
+             // The software keyboard must edit the mirror itself: cancelling
+             // keydown prevents iOS from updating its autocorrect context and
+@@ -745,6 +757,10 @@ impl WebWindowInner {
+                 && !modifiers.alt
+                 && (key_char.is_some() || matches!(key.as_str(), "backspace" | "delete" | "enter"))
+             {
++                // delu: `beforeinput` carries no repeat flag; keep this one for it.
++                if key == "enter" {
++                    this.pending_enter.set(Some(is_held));
++                }
+                 return;
+             }
+ 
+@@ -809,6 +825,9 @@ impl WebWindowInner {
+             if is_modifier_only_key(&key) {
+                 return;
+             }
++            if key == "enter" {
++                this.pending_enter.set(None);
++            }
+ 
+             let key_char = compute_key_char(&event, &key, &modifiers);
+ 
+@@ -1039,7 +1058,14 @@ impl WebWindowInner {
+                 // letting it mutate the element.
+                 "insertLineBreak" | "insertParagraph" => {
+                     event.prevent_default();
+-                    this.dispatch_synthetic_keystroke("enter", Modifiers::default());
++                    match this.pending_enter.take() {
++                        // delu: the Return pressed on a keyboard is this same press:
++                        // it keeps its repeat flag, and its `keyup` releases it.
++                        Some(is_held) => {
++                            this.dispatch_synthetic_key_down("enter", Modifiers::default(), is_held);
++                        }
++                        None => this.dispatch_synthetic_keystroke("enter", Modifiers::default()),
++                    }
+                     this.schedule_ime_mirror_sync();
+                 }
+                 // Everything else (insertText, deleteContent*, autocorrect's
+diff --git a/crates/gpui_platform_web/src/window.rs b/crates/gpui_platform_web/src/window.rs
+index 7e0bc7e60ae5f3f52bb61cb177459295c4ce58c8..07c65f0746af10249f33084425882629e80c1934 100644
+--- a/crates/gpui_platform_web/src/window.rs
++++ b/crates/gpui_platform_web/src/window.rs
+@@ -68,6 +68,9 @@ pub(crate) struct WebWindowInner {
+     pub(crate) last_physical_size: Cell<(u32, u32)>,
+     pub(crate) notify_scale: Cell<bool>,
+     pub(crate) is_composing: Cell<bool>,
++    /// delu: a Return whose `keydown` was left to the browser (software keyboard
++    /// armed), with its repeat flag, for the `beforeinput` that follows.
++    pub(crate) pending_enter: Cell<Option<bool>>,
+     /// Set while the hidden input is refocused to show or hide the keyboard.
+     /// That is a keyboard-visibility hint, not a real activity change;
+     /// letting the focus/blur listeners report it would re-enter GPUI
+@@ -222,6 +225,7 @@ impl WebWindow {
+             last_physical_size: Cell::new((0, 0)),
+             notify_scale: Cell::new(false),
+             is_composing: Cell::new(false),
++            pending_enter: Cell::new(None),
+             suppress_focus_status_events: Cell::new(false),
+             gesture_start_visual_viewport_height: Cell::new(0.0),
+             touch_tap_candidate: Cell::new(None),

@@ -1484,6 +1484,10 @@ impl RenderOnce for MenuItem {
                                 .child(text)
                                 .child(
                                     div()
+                                        .debug_selector({
+                                            let desc = desc.clone();
+                                            move || format!("menu-desc-{desc}")
+                                        })
                                         .text_size(px(g.text_xs))
                                         .line_height(px(super::text::XS_LINE))
                                         .text_color(caption)

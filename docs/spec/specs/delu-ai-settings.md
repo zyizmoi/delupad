@@ -100,7 +100,7 @@ Meet Delu shares these rows, words and rules in its own layout.
 | More: daily limit | Daily limit + stepper, no line under it |
 | More: comments | At most 3 comments per check, one per paragraph |
 | What leaves this device (cloud) | The note you are writing, and up to five short passages from earlier notes, go to Anthropic (api.anthropic.com). When you Argue back, your reply and Delu's note go too. Graph checks send passages from the two notes being compared. Your key goes only to Anthropic. <per-provider facts: who bills, training, log retention> Your own comments, highlights, search index and graph stay on this device. |
-| What leaves this device (local) | Nothing. Ollama runs on this computer. |
+| What leaves this device (local) | Nothing. Ollama is on this computer. |
 
 Verified against the code (16 Dec 2026): a critique run sends the
 whole note, not only the paragraphs under review
