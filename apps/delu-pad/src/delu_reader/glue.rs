@@ -5009,7 +5009,12 @@ impl Workspace {
         };
         cards.sort_by_key(order);
         // Fair point given in another window closes the open card here too, as it did there.
+        // Not while it is being replied to: a narrow window and a phone draw the reply field on
+        // the open card alone, so the rest of the sentence would go into the note.
         let accepted_elsewhere = self.reader.selected.as_ref().is_some_and(|s| {
+            if self.reader.replying.as_ref() == Some(s) {
+                return false;
+            }
             let was = self.reader.cards.iter().find(|c| &c.id == s);
             was.is_some_and(|c| c.state != State::Accepted)
                 && cards
