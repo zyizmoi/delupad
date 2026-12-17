@@ -741,6 +741,12 @@ fn menu_stroke(keys: &Entity<Keys>, event: &KeystrokeEvent, window: &mut Window,
         return cx.stop_propagation();
     }
     if matches!(key, "enter" | "space") {
+        // ↩ and space click the focused row on their release (GPUI), unless it opens a submenu:
+        // then they do what → does, and the release must not click the row too.
+        if menu_key(stroke, &rows, sub, &shut, window, cx) {
+            super::focus::eat_key_up();
+            cx.stop_propagation();
+        }
         return;
     }
     menu_key(stroke, &rows, sub, &shut, window, cx);
@@ -770,7 +776,7 @@ fn menu_key(
     shut: &dyn Fn(&mut Window, &mut App),
     window: &mut Window,
     cx: &mut App,
-) {
+) -> bool {
     let key = stroke.key.as_str();
     let (on, at, opens, labels): (
         Vec<bool>,
@@ -804,6 +810,7 @@ fn menu_key(
             window.refresh();
         }
     };
+    let mut took = false;
     match key {
         // Arrows stepping the menu are a repeatable command: holding one
         // keeps stepping (the press record in app.rs).
@@ -823,7 +830,12 @@ fn menu_key(
             crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
             go(next_row(&on, at, i32::MAX), window, cx)
         }
-        "right" => {
+        // → opens the row's submenu; ↩ and space do the same (Zed's `confirm`), and on any
+        // other row they are its click on release, which the menu leaves to it.
+        "right" | "enter" | "space" => {
+            if matches!(key, "enter" | "space") && opens.is_none() {
+                return false;
+            }
             if let Some(f) = opens {
                 crate::app::press_took(cx, window, crate::app::PressTook::Repeatable);
                 if let Some(i) = at {
@@ -832,6 +844,7 @@ fn menu_key(
                 FOCUS_SUB.with(|s| s.set(true));
                 f(window, cx);
                 window.refresh();
+                took = true;
             }
         }
         "left" if sub => {
@@ -846,7 +859,7 @@ fn menu_key(
                 .or(Some(key))
                 .filter(|c| c.chars().count() == 1 && !c.trim().is_empty())
             else {
-                return;
+                return false;
             };
             let typed = TYPED.with(|t| {
                 let mut t = t.borrow_mut();
@@ -867,6 +880,7 @@ fn menu_key(
             }
         }
     }
+    took
 }
 
 // ---- one lit row per menu ----
