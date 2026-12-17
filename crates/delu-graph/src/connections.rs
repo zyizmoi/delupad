@@ -552,10 +552,10 @@ fn basis_is_current(
         return true;
     };
     if pair {
-        // `p:` is a pair basis with two meanings: idea hashes when the record carries both
-        // idea refs (a pair check), and passage hashes when it carries none (a live-passage
-        // dismissal). A passage basis lapses in the app's live filter, not here, so it is
-        // kept. Anything else is an unknown format, which the rule above keeps too.
+        // `p:` is a pair basis: idea hashes when the record carries both idea refs (a pair
+        // check). Without them it is an unknown format, which the rule above keeps too: a
+        // live-passage dismissal has this shape and never reaches a record (the fold leaves
+        // it out).
         let (Some(ra), Some(rb)) = (a_idea, b_idea) else {
             return true;
         };

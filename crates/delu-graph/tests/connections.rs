@@ -1003,9 +1003,54 @@ fn not_related_keeps_a_link() {
 
 // ---- basis and candidates (H2, H3, L4, L5, L6)
 
+/// "Not related" about one passage, as this build and older ones log it: a `p:` basis of
+/// two passage hashes, on the similar edge, with no ideas.
+fn passage_dismissal(a: &NoteKey, b: &NoteKey, at: i64) -> RelationEvent {
+    dismissed(
+        a,
+        b,
+        EdgeType::SimilarTo,
+        "p:0123456789abcdef0123456789abcdef",
+        at,
+    )
+}
+
 #[test]
-fn a_passage_basis_answer_stays() {
-    let mut data = vault(&[("a.md", "# A\n\n[[b]]\n"), ("b.md", "# B\n\nB\n")]);
+fn not_related_about_one_passage_leaves_the_two_notes_alone() {
+    let mut vault = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let line = add_edge(
+        &mut vault,
+        EdgeType::SimilarTo,
+        &a,
+        &b,
+        Origin::Computed,
+        Status::Live,
+        0.7,
+    );
+    let basis = pair_basis(&vault, &a, &b);
+    // The dismissal before the find, and after it.
+    for (passage_at, find_at) in [(1, 2), (2, 1)] {
+        let mut data = vault.clone();
+        let decisions = Decisions::fold(&[
+            passage_dismissal(&a, &b, passage_at),
+            proposed(&a, &b, EdgeType::PullsAgainst, 0.9, &basis, find_at),
+        ]);
+        decisions.apply(&mut data);
+        let card = card_of(&a, &b, &data, &decisions).expect("the card stays");
+        assert_eq!(card.word(), CardWord::Disagrees, "the find stands");
+        assert!(card.find().is_some());
+        assert!(
+            card.sources().contains(&CardSource::SimilarTopic),
+            "the two notes are still alike"
+        );
+        assert!(!hidden_edges(&data, &decisions, &[], true).contains(&line));
+    }
+}
+
+#[test]
+fn not_related_about_one_passage_leaves_the_pair_worth_a_check() {
+    let mut data = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
     let (a, b) = (k("a.md"), k("b.md"));
     add_edge(
         &mut data,
@@ -1016,33 +1061,18 @@ fn a_passage_basis_answer_stays() {
         Status::Live,
         0.7,
     );
-    let find = proposed(
-        &a,
-        &b,
-        EdgeType::Supports,
-        0.6,
-        &pair_basis(&data, &a, &b),
+    let decisions = Decisions::fold(&[passage_dismissal(&a, &b, 1)]);
+    decisions.apply(&mut data);
+    assert_eq!(check_candidates(&data, &decisions, &[]).len(), 1);
+    assert_eq!(
+        decisions.events().len(),
         1,
+        "the log keeps it: the passage stays hidden where passages are listed"
     );
-    // A live-passage dismissal: under `p:`, two passage hashes, no idea refs.
-    let passage = dismissed(
-        &a,
-        &b,
-        EdgeType::Supports,
-        "p:0123456789abcdef0123456789abcdef",
-        2,
-    );
-    let decisions = Decisions::fold(&[find, passage]);
-    let card = card_of(&a, &b, &data, &decisions).unwrap();
-    assert_eq!(card.word(), CardWord::Linked, "the link stays");
-    assert!(
-        card.find().is_none(),
-        "the passage dismissal still counts: the find does not come back"
-    );
-    assert!(
-        check_candidates(&data, &decisions, &[]).is_empty(),
-        "and the pair is not offered again"
-    );
+    // The same, told one event at a time, as a running app tells it.
+    let mut running = Decisions::default();
+    running.apply_event(passage_dismissal(&a, &b, 1));
+    assert_eq!(running, decisions);
 }
 
 #[test]
