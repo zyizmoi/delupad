@@ -6,7 +6,7 @@ use super::core::{Pos, TITLE};
 use super::menus::{self, SLASH_ITEMS, TURN_ITEMS};
 use super::table::CellSelKind;
 use super::view::{BlockAct, BlockSub, CtxKind, Editor, Mark, Menu};
-use crate::design::menu::{PAD, ROW_H, SEP_H};
+use crate::design::menu::{Opened, PAD, ROW_H, SEP_H};
 use crate::design::toolbar::{TOOLBAR_H, TOOLBAR_PAD, toolbar_layout};
 use crate::design::{
     Button, ButtonSize, Field, FieldSize, MenuItem, MenuSeparator, Popover, Textarea, color,
@@ -1792,6 +1792,10 @@ impl Editor {
             None => (self.handle_block()?, false),
             _ => return None,
         };
+        let opened = match &self.menu {
+            Some(Menu::CalloutColor { opened, .. }) => *opened,
+            _ => Opened::Press,
+        };
         if !matches!(self.core.kind_of(block), Some(BlockKind::Callout { .. })) {
             return None;
         }
@@ -1808,7 +1812,11 @@ impl Editor {
             .selected(open)
             .on_hover(cx.listener(move |e, hovered: &bool, _, cx| {
                 if *hovered && e.menu.is_none() {
-                    e.menu = Some(Menu::CalloutColor { block, section: 0 });
+                    e.menu = Some(Menu::CalloutColor {
+                        block,
+                        section: 0,
+                        opened: Opened::Hover,
+                    });
                     cx.notify();
                 }
             }))
@@ -1816,10 +1824,24 @@ impl Editor {
                 MouseButton::Left,
                 cx.listener(move |e, _, _, cx| {
                     cx.stop_propagation();
-                    e.menu = if open {
-                        None
-                    } else {
-                        Some(Menu::CalloutColor { block, section: 0 })
+                    // a press on the palette the pointer opened keeps it open and gives it the
+                    // keys; the next press shuts it
+                    e.menu = match &e.menu {
+                        Some(Menu::CalloutColor {
+                            block: b,
+                            section,
+                            opened: Opened::Hover,
+                        }) if *b == block => Some(Menu::CalloutColor {
+                            block,
+                            section: *section,
+                            opened: Opened::Press,
+                        }),
+                        Some(Menu::CalloutColor { block: b, .. }) if *b == block => None,
+                        _ => Some(Menu::CalloutColor {
+                            block,
+                            section: 0,
+                            opened: Opened::Press,
+                        }),
                     };
                     cx.notify();
                 }),
@@ -1830,7 +1852,7 @@ impl Editor {
                 .top(px(CALLOUT_BAR_H + 4.))
                 .left(px((CALLOUT_BAR_W - CALLOUT_PANEL_W) / 2.))
                 .child(
-                    self.owned(self.callout_panel(block, cx).hovered(), cx)
+                    self.owned(self.callout_panel(block, cx).opened(opened), cx)
                         .relative()
                         .child(self.zone_probe()),
                 )
