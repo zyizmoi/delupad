@@ -232,6 +232,16 @@ impl RelationEvent {
         )
     }
 
+    /// True for "Not related" said about one passage: a dismissal whose basis is two
+    /// passage hashes (`p:`) and that names no ideas. It hides that passage where passages
+    /// are listed, which reads the log itself, and answers nothing about the two notes.
+    fn is_about_one_passage(&self) -> bool {
+        matches!(
+            self,
+            Self::Dismissed { basis, a_idea: None, b_idea: None, .. } if basis.starts_with("p:")
+        )
+    }
+
     /// The status this event leaves the edge in, given whether it has a proposal.
     fn status(&self, has_proposal: bool) -> Status {
         match self {
@@ -392,7 +402,7 @@ impl Decisions {
         let mut by_edge: BTreeMap<EdgeId, Decision> = BTreeMap::new();
         let mut by_key: BTreeMap<(EdgeId, Option<IdeaId>, Option<IdeaId>), Decision> =
             BTreeMap::new();
-        for e in &ordered {
+        for e in ordered.iter().filter(|e| !e.is_about_one_passage()) {
             let (ty, a, b) = e.ends();
             let key = e.key();
             let d = by_key.entry(key).or_insert_with(|| Decision {
@@ -509,7 +519,11 @@ impl Decisions {
             BTreeMap::new();
         let mut last_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
         let mut last_confirmed_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
-        for e in self.events.iter().filter(|e| e.edge() == &edge) {
+        for e in self
+            .events
+            .iter()
+            .filter(|e| e.edge() == &edge && !e.is_about_one_passage())
+        {
             let (ty, a, b) = e.ends();
             let k = e.key();
             let d = records.entry(k.clone()).or_insert_with(|| Decision {
@@ -528,7 +542,11 @@ impl Decisions {
             Self::apply_to(d, e);
             last_key = Some(k);
         }
-        for e in self.events.iter().filter(|e| e.edge() == &edge) {
+        for e in self
+            .events
+            .iter()
+            .filter(|e| e.edge() == &edge && !e.is_about_one_passage())
+        {
             let k = e.key();
             if records
                 .get(&k)

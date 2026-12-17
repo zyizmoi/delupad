@@ -960,11 +960,11 @@ impl GraphCore {
 
     /// "Not related" for a live passage hit: writes nothing to any note. Records a
     /// passage-basis dismissal on the derived SimilarTo edge id (the id `add_edges`
-    /// mints for the pair), so if the pair later becomes a Similar edge the decision
-    /// already applies. `basis` is the caller's passage basis (hashes of the query
-    /// text and the hit block); the dismissal lapses only when a passage changes,
-    /// which the live-layer filter decides from the raw log. The pair need not be an
-    /// edge yet.
+    /// mints for the pair). It hides that passage and answers nothing about the two
+    /// notes: the fold leaves it out, and the live-layer filter reads it from the raw
+    /// log. `basis` is the caller's passage basis (hashes of the query text and the
+    /// hit block); the dismissal lapses only when a passage changes. The pair need
+    /// not be an edge yet.
     pub(crate) fn dismiss_passage(
         &mut self,
         a: &NoteKey,
@@ -1251,6 +1251,42 @@ pub(crate) mod tests {
         assert!(core.set_rules(LinkRules::default()));
         build(&mut core, None);
         assert_eq!(found(&core), 1, "and back, from the log");
+    }
+
+    /// The button under a passage in "Near this paragraph": it hides that passage and
+    /// leaves what Delu found about the two notes, whichever was logged first.
+    #[test]
+    fn delu_not_related_about_a_passage_keeps_what_was_found_between_the_notes() {
+        let passage = |core: &mut GraphCore| {
+            let (a, b) = (
+                NoteKey::new("Essay.md").unwrap(),
+                NoteKey::new("Lots.md").unwrap(),
+            );
+            let made = basis(content_hash("one passage"), content_hash("another"));
+            core.dismiss_passage(&a, &b, made, 25).unwrap();
+        };
+        for passage_first in [true, false] {
+            let (dir, mut core) = library();
+            if passage_first {
+                passage(&mut core);
+                propose(&mut core, EdgeType::Supports);
+            } else {
+                propose(&mut core, EdgeType::Supports);
+                passage(&mut core);
+            }
+            assert_eq!(card_of(&core).word(), CardWord::Agrees);
+            assert!(card_of(&core).find().is_some());
+            // A build reads the log again.
+            build(&mut core, None);
+            assert_eq!(card_of(&core).word(), CardWord::Agrees);
+            assert!(card_of(&core).find().is_some());
+            assert_eq!(
+                core.passage_dismissals().len(),
+                1,
+                "the passage stays hidden"
+            );
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 
     /// How many notes Delu has found something between the essay and.

@@ -147,8 +147,9 @@ pub(crate) fn basis(a: u64, b: u64) -> String {
 
 /// The basis of a live-passage dismissal: the two passage hashes under a `p:`
 /// prefix, marking it as a passage basis rather than a whole-note one. The prefix
-/// is what lets `live_decisions` tell the kinds apart (their hashes can never
-/// equal whole-note hashes), so a passage dismissal is never lapsed by a build.
+/// is what tells the kinds apart: the decisions fold leaves a passage dismissal out
+/// (it answers nothing about the two notes), and it stays in the log for the live
+/// filter, which lapses it when a passage changes.
 pub(crate) fn passage_basis(a: u64, b: u64) -> String {
     format!("p:{}", basis(a, b))
 }
@@ -235,7 +236,9 @@ pub(crate) fn live_decisions(
         let made_from = match d.status {
             Status::Proposed => d.proposal.as_ref().map(|p| p.basis.clone()),
             Status::Dismissed => decisions.events().iter().rev().find_map(|e| match e {
-                RelationEvent::Dismissed { edge, basis, .. } if *edge == d.edge => {
+                RelationEvent::Dismissed { edge, basis, .. }
+                    if *edge == d.edge && !is_passage_basis(basis) =>
+                {
                     Some(basis.clone())
                 }
                 _ => None,
@@ -1810,11 +1813,19 @@ pub(crate) mod tests {
         };
         let passage = Decisions::fold(&[dismissed("e1", passage_basis(999, 888))]);
         let kept = live_decisions(&passage, &hash_of, &|_| None);
+        assert_eq!(kept.events().len(), 1, "the passage dismissal stands");
         assert_eq!(
             kept.get(&edge).map(|d| d.status),
-            Some(Status::Dismissed),
-            "the passage dismissal stands"
+            None,
+            "and it dismisses no line between the two notes"
         );
+        // Beside one about the two notes, made from text that is gone: that one still lapses.
+        let both = Decisions::fold(&[
+            dismissed("e0", basis(999, 888)),
+            dismissed("e1", passage_basis(999, 888)),
+        ]);
+        let kept = live_decisions(&both, &hash_of, &|_| None);
+        assert_eq!(kept.get(&edge).map(|d| d.status), None);
         let whole = Decisions::fold(&[dismissed("e2", basis(999, 888))]);
         let lapsed = live_decisions(&whole, &hash_of, &|_| None);
         assert_eq!(
