@@ -146,7 +146,7 @@ fn live(cx: &mut VisualTestContext, ws: &Entity<Workspace>, watch: &str) -> Opti
             &areas,
             &|k| g.area_of(k),
             g.tensions(None).len(),
-            g.proposals(None).len(),
+            g.found_edges(None).len(),
             group_counts(g.connections(watch)),
         ))
     })
@@ -170,7 +170,7 @@ fn fresh(lib: &Path, watch: &str) -> Totals {
         &core.areas(),
         &|k| core.area_of(k),
         core.tensions(None).len(),
-        core.proposals(None).len(),
+        core.found_edges(None).len(),
         group_counts(core.connections(watch)),
     );
     let _ = std::fs::remove_dir_all(cache);

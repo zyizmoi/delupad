@@ -10,10 +10,9 @@ use gpui::{AnyElement, Bounds, Context, Pixels, anchored, canvas, deferred, px};
 use crate::app::{View, Workspace};
 use crate::delu_theme::{Token, color as c};
 use crate::design::focus::focusable;
-use crate::design::{MenuItem, MenuSeparator, Popover, menu_w};
+use crate::design::{MenuItem, Popover, menu_w};
 use crate::settings::Preferences;
 
-use super::Mode;
 use super::atoms::icon_btn;
 
 /// The menu's state in the Graph's UI.
@@ -22,8 +21,6 @@ pub(crate) struct MoreUi {
     /// The menu is open, and where its button is.
     pub(crate) open: bool,
     pub(crate) bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// The narrowest bar has no room for its Table toggle beside this button: the menu has it.
-    pub(crate) table_here: Cell<bool>,
 }
 
 /// One switch: its id, label, and how it is read and flipped.
@@ -104,21 +101,6 @@ impl Workspace {
             .w(px(menu_w::MD))
             .dismiss(&[Some(b)], crate::docmenu::on_ws(cx, close))
             .keyboard(crate::docmenu::on_ws(cx, close));
-        if self.gx.more.table_here.get() {
-            let table = self.gx.mode == Mode::Table;
-            menu = menu
-                .child(
-                    MenuItem::new("gx-more-table")
-                        .debug_selector(|| "gx-more-table".into())
-                        .label("Show as table")
-                        .checked(table)
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            w.gx.more.open = false;
-                            w.gx_set_mode(if table { Mode::Graph } else { Mode::Table }, cx);
-                        })),
-                )
-                .child(MenuSeparator::new());
-        }
         for (id, label, on, flip) in ROWS {
             menu = menu.child(
                 MenuItem::new(id)

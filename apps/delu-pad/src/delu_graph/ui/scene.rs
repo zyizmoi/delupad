@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use delu_graph::{AreaView, EdgeId, EdgeType, GraphData, NoteKey, Point, Status};
+use delu_graph::{AreaView, EdgeId, EdgeType, GraphData, NoteKey, Point};
 
 /// The eight relation chips, in key order 1 to 8 (spec 6.8).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,13 +34,13 @@ impl Filter {
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Links => "Links",
-            Self::Similar => "Similar",
+            Self::Similar => "Similar topic",
             Self::SameQuestion => "Same question",
             Self::Cites => "Cites",
             Self::Tags => "Tags",
-            Self::Backs => "Backs up",
+            Self::Backs => "Agrees",
             Self::Expands => "Expands on",
-            Self::Pulls => "Pulls against",
+            Self::Pulls => "Disagrees",
         }
     }
 
@@ -104,7 +104,7 @@ pub(crate) struct SIdea {
     pub(crate) bytes: std::ops::Range<u32>,
     pub(crate) heading_block: u32,
     pub(crate) list_item: bool,
-    /// No visible or proposed edge touches this idea.
+    /// No visible edge touches this idea.
     pub(crate) loose: bool,
 }
 
@@ -116,7 +116,6 @@ pub(crate) struct SIdeaEdge {
     pub(crate) b_note: u32,
     pub(crate) b_ix: usize,
     pub(crate) ty: delu_graph::EdgeType,
-    pub(crate) proposed: bool,
 }
 
 /// One line: every relation between two notes, merged.
@@ -124,8 +123,8 @@ pub(crate) struct SIdeaEdge {
 pub(crate) struct SEdge {
     pub(crate) a: u32,
     pub(crate) b: u32,
-    /// The relations on this line: type, id, proposed.
-    pub(crate) rels: Vec<(EdgeType, EdgeId, bool)>,
+    /// The relations on this line: type and id.
+    pub(crate) rels: Vec<(EdgeType, EdgeId)>,
     pub(crate) mask: u16,
 }
 
@@ -401,7 +400,7 @@ impl Scene {
         }
         let mut pair: HashMap<(u32, u32), usize> = HashMap::new();
         for e in data.edges() {
-            if !e.status.is_visible() && e.status != Status::Proposed {
+            if !e.status.is_visible() {
                 continue;
             }
             let (Some(&a), Some(&b)) = (node_ix.get(&e.from.index()), node_ix.get(&e.to.index()))
@@ -425,14 +424,12 @@ impl Scene {
             });
             let edge = &mut s.edges[at];
             edge.mask |= Filter::of(e.ty).bit();
-            edge.rels
-                .push((e.ty, e.id.clone(), e.status == Status::Proposed));
+            edge.rels.push((e.ty, e.id.clone()));
         }
-        // Tags as scope sets: a visible (or proposed) tag edge names a tag node and
+        // Tags as scope sets: a visible tag edge names a tag node and
         // a note; the relation filter mask does not narrow the scope.
         for e in data.edges() {
-            if e.ty != EdgeType::Tagged || (!e.status.is_visible() && e.status != Status::Proposed)
-            {
+            if e.ty != EdgeType::Tagged || !e.status.is_visible() {
                 continue;
             }
             let (note, tag) = match (node_ix.get(&e.from.index()), node_ix.get(&e.to.index())) {
@@ -468,10 +465,10 @@ impl Scene {
             .filter(|i| s.nodes[*i as usize].loose)
             .collect();
         // Ideas per note (slice 6): reading order from the graph; an idea is loose when
-        // no visible or proposed edge touches it.
+        // no visible edge touches it.
         let mut touched: std::collections::HashSet<usize> = std::collections::HashSet::new();
         for e in data.edges() {
-            if e.status.is_visible() || e.status == delu_graph::Status::Proposed {
+            if e.status.is_visible() {
                 touched.insert(e.from.index());
                 touched.insert(e.to.index());
             }
@@ -494,7 +491,7 @@ impl Scene {
             }
         }
         for e in data.edges() {
-            if !e.status.is_visible() && e.status != delu_graph::Status::Proposed {
+            if !e.status.is_visible() {
                 continue;
             }
             let (Some(ia), Some(ib)) = (data.idea(e.from), data.idea(e.to)) else {
@@ -511,7 +508,6 @@ impl Scene {
                 b_note,
                 b_ix,
                 ty: e.ty,
-                proposed: e.status == delu_graph::Status::Proposed,
             });
         }
         let mut sums: HashMap<u32, ([f32; 2], usize)> = HashMap::new();
@@ -575,7 +571,7 @@ impl Scene {
         self.edges
             .iter()
             .flat_map(|e| &e.rels)
-            .filter(|(ty, _, _)| Filter::of(*ty).bit() & mask != 0)
+            .filter(|(ty, _)| Filter::of(*ty).bit() & mask != 0)
             .count()
     }
 
@@ -699,8 +695,6 @@ pub(crate) enum Tile {
     Quote,
     Hash,
     NotEqual,
-    /// A dashed plus tile on a proposed Backs up or Expands on line.
-    Plus,
 }
 
 /// A line to draw, in screen pixels.
@@ -709,7 +703,6 @@ pub(crate) struct DrawEdge {
     pub(crate) a: [f32; 2],
     pub(crate) b: [f32; 2],
     pub(crate) style: EdgeStyle,
-    pub(crate) proposed: bool,
     pub(crate) arrow: bool,
     pub(crate) tile: Option<Tile>,
     /// How many relations share the line (a pill shows when more than one), or the pair count between areas.
@@ -849,8 +842,6 @@ pub(crate) struct Frame {
     pub(crate) dim_keep: HashSet<u32>,
     /// Indexes into `edges`, ascending, of the lines that fade while a note is hovered (neither end kept).
     pub(crate) faded: Vec<usize>,
-    /// Indexes into `edges` of a confirmed relation being drawn in, with how far along it is (0 to 1).
-    pub(crate) drawn: Vec<(usize, f32)>,
     pub(crate) edges: Vec<DrawEdge>,
     pub(crate) nodes: Vec<DrawNode>,
     /// Idea discs drawn this frame (slice 6), in expansion order.
@@ -909,8 +900,6 @@ pub(crate) struct Params<'a> {
     pub(crate) touch: bool,
     /// A note the pointer is on: its neighbours stay at full ink, the rest fade by this share (0 to 1).
     pub(crate) hover: Option<(&'a HashSet<u32>, f32)>,
-    /// A relation just confirmed and how far its line is drawn in (0 to 1): dashed becomes solid along the line.
-    pub(crate) draw: Option<(&'a EdgeId, f32)>,
     /// The depth planes while the camera moves (G5); zero at rest.
     pub(crate) depth: Depth,
     /// The first-open card's rect in canvas points, while it stands (F03): labels (counts
@@ -1065,13 +1054,12 @@ fn edge_style(ty: EdgeType, focus: bool) -> EdgeStyle {
     }
 }
 
-fn tile_of(ty: EdgeType, proposed: bool) -> Option<Tile> {
+fn tile_of(ty: EdgeType) -> Option<Tile> {
     match ty {
         EdgeType::PullsAgainst => Some(Tile::NotEqual),
         EdgeType::SameQuestion => Some(Tile::Question),
         EdgeType::Cites => Some(Tile::Quote),
         EdgeType::Tagged => Some(Tile::Hash),
-        EdgeType::Supports | EdgeType::ExpandsOn if proposed => Some(Tile::Plus),
         _ => None,
     }
 }
@@ -1282,7 +1270,7 @@ impl Scene {
         // Lines.
         let mask = p.mask;
         let mut agg: HashMap<(u32, u32), (u16, bool, [f32; 2], [f32; 2])> = HashMap::new();
-        let mut cands: Vec<(u32, [f32; 2], [f32; 2], EdgeType, bool, u16, bool)> = Vec::new();
+        let mut cands: Vec<(u32, [f32; 2], [f32; 2], EdgeType, u16, bool)> = Vec::new();
         for (ei, e) in self.edges.iter().enumerate() {
             if e.mask & mask == 0 {
                 continue;
@@ -1315,9 +1303,7 @@ impl Scene {
                 continue;
             }
             let shown_rels = || e.rels.iter().filter(|r| Filter::of(r.0).bit() & mask != 0);
-            let (ty, proposed) = shown_rels()
-                .next()
-                .map_or((e.rels[0].0, e.rels[0].2), |r| (r.0, r.2));
+            let ty = shown_rels().next().map_or(e.rels[0].0, |r| r.0);
             if ca.is_some() || cb.is_some() {
                 if ca.is_some() && ca == cb {
                     continue;
@@ -1331,25 +1317,17 @@ impl Scene {
                 en.1 |= ty == EdgeType::PullsAgainst;
                 continue;
             }
-            cands.push((
-                ei as u32,
-                pa,
-                pb,
-                ty,
-                proposed,
-                shown_rels().count() as u16,
-                vis,
-            ));
+            cands.push((ei as u32, pa, pb, ty, shown_rels().count() as u16, vis));
         }
         let budget = (4 * shown.len().max(1)).min(MAX_EDGES);
-        f.guard = !p.show_all && cands.iter().filter(|c| c.6).count() > budget;
+        f.guard = !p.show_all && cands.iter().filter(|c| c.5).count() > budget;
         let touching = |ei: u32| {
             p.selected.is_some_and(|s| {
                 let e = &self.edges[ei as usize];
                 e.a == s || e.b == s
             })
         };
-        for (ei, pa, pb, ty, proposed, count, vis) in cands {
+        for (ei, pa, pb, ty, count, vis) in cands {
             let is_path = p.path.is_some_and(|m| m.edges.contains(&ei));
             let near = touching(ei);
             if f.guard && !near && !is_path && ty != EdgeType::PullsAgainst {
@@ -1401,7 +1379,7 @@ impl Scene {
                 || ty == EdgeType::PullsAgainst
                 || (note_at >= 1. && p.cam.zoom > 1.2)
             {
-                tile_of(ty, proposed)
+                tile_of(ty)
             } else {
                 None
             };
@@ -1411,16 +1389,10 @@ impl Scene {
             {
                 f.faded.push(at);
             }
-            if let Some((id, t)) = p.draw
-                && self.edges[ei as usize].rels.iter().any(|(_, r, _)| r == id)
-            {
-                f.drawn.push((at, t));
-            }
             f.edges.push(DrawEdge {
                 a: pa,
                 b: pb,
                 style,
-                proposed,
                 arrow,
                 tile,
                 count,
@@ -1440,7 +1412,6 @@ impl Scene {
                 } else {
                     EdgeStyle::Agg
                 },
-                proposed: false,
                 arrow: false,
                 tile: tension.then_some(Tile::NotEqual),
                 count: n,
@@ -1915,7 +1886,6 @@ impl Scene {
                 a: pa,
                 b: pb,
                 style: edge_style(e.ty, false),
-                proposed: e.proposed,
                 arrow: e.ty.is_directed(),
                 tile: None,
                 count: 1,
@@ -2319,7 +2289,6 @@ mod tests {
             show_all: false,
             touch: false,
             hover: None,
-            draw: None,
             depth: Default::default(),
             card: None,
             excerpts: None,
@@ -2405,7 +2374,6 @@ mod tests {
             show_all: false,
             touch: false,
             hover: None,
-            draw: None,
             depth: Default::default(),
             card: None,
             excerpts: None,
@@ -3018,7 +2986,7 @@ mod tests {
         assert!(f.nodes.iter().all(|n| !s.nodes[n.ix as usize].loose));
     }
 
-    /// Tag edges make the scope's tag sets (visible and proposed only, never a dismissed
+    /// Tag edges make the scope's tag sets (visible only, never a dismissed
     /// one, deduped), and the edit-day map lands on the nodes.
     #[test]
     fn tag_edges_and_edit_days_feed_the_scope() {
@@ -3053,7 +3021,7 @@ mod tests {
             Origin::Authored,
             EdgeId::derive(EdgeType::Tagged, "c-parking", "parking", ""),
         );
-        dismissed.status = Status::Dismissed;
+        dismissed.status = delu_graph::Status::Dismissed;
         g.add_edge(dismissed);
         let days: HashMap<NoteKey, u32> = [(keys[0].clone(), 100), (keys[1].clone(), 90)]
             .into_iter()

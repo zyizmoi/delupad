@@ -1718,14 +1718,13 @@ fn paint_gs_graph(
             a,
             b,
             style,
-            proposed: false,
             arrow: false,
             tile: None,
             count: 1,
             src: None,
             vis: true,
         };
-        let st = paint::stroke_of(style, false, 1).faded(alpha);
+        let st = paint::stroke_of(style, 1).faded(alpha);
         if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {
             window.paint_path(p, st.color());
         }

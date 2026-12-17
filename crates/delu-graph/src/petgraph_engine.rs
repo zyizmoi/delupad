@@ -45,7 +45,7 @@ pub struct EngineParts {
 /// let engine = PetGraphEngine::new(g);
 /// let hops = engine.neighbours(&NeighbourQuery::new(NoteKey::new("b.md")?))?;
 /// assert_eq!(hops.len(), 1);
-/// assert_eq!(hops[0].edge.label, "links to");
+/// assert_eq!(hops[0].edge.label, "linked");
 /// # Ok::<(), delu_graph::GraphError>(())
 /// ```
 #[derive(Debug, Clone)]

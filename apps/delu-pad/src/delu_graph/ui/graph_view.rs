@@ -16,7 +16,7 @@ use crate::ui::TitleBarExt;
 
 impl Workspace {
     /// How many relations of one filter the scene holds, all of them (before the
-    /// chip mask): the chip's count is a count, like the Tensions and Proposed
+    /// chip mask): the chip's count is a count, like the Tensions
     /// chips beside the row (item 1; the 1-8 keys still work, unlabelled).
     fn gx_filter_count(&self, f: Filter) -> usize {
         // Round 5: counted once when the scene was built; a chip lookup is O(1).
@@ -74,7 +74,7 @@ impl Workspace {
             .child(
                 div()
                     .opacity(if on && available { 1. } else { 0.55 })
-                    .child(sample(f, false, 28., bg)),
+                    .child(sample(f, 28., bg)),
             )
             .child(f.label())
             .when_some(count, |d, n| {
@@ -97,7 +97,6 @@ impl Workspace {
 
     pub(super) fn gx_top_bar(
         &self,
-        props: usize,
         tens: usize,
         find_on: bool,
         pane_w: f32,
@@ -133,7 +132,6 @@ impl Workspace {
                      count: String,
                      show_count: bool,
                      on: bool,
-                     plum_tile: bool,
                      m: Mode,
                      cx: &mut Context<Self>| {
             div()
@@ -158,21 +156,7 @@ impl Workspace {
                 .font_weight(FontWeight(600.))
                 .text_size(px(12.5))
                 .cursor_pointer()
-                .child(if plum_tile {
-                    kg_plum(20.).into_any_element()
-                } else {
-                    div()
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_dashed()
-                        .border_color(c(Token::Ink4))
-                        .child(icon("dl-plus", 12., c(Token::Ink3)))
-                        .into_any_element()
-                })
+                .child(kg_plum(20.))
                 .child(label.to_owned())
                 .when(show_count, |d| d.child(num(count)))
                 .on_click(cx.listener(move |w, _, _, cx| {
@@ -339,12 +323,8 @@ impl Workspace {
                     .child("Graph")
                     .into_any_element(),
             ),
-            Mode::Tensions | Mode::Proposed => {
-                let label = if mode == Mode::Tensions {
-                    "Tensions"
-                } else {
-                    "Proposed"
-                };
+            Mode::Tensions => {
+                let label = "Tensions";
                 // back's px(4) padding and mx(-4) margin cancel; its text is 13 regular.
                 let w = text_w("Graph", 13., FontWeight(400.))
                     + 8.
@@ -398,22 +378,6 @@ impl Workspace {
             parts.push((220., find.into_any_element()));
             parts.push((layout_w, layout.into_any_element()));
             parts.push((0., div().flex_1().into_any_element()));
-            if props > 0 {
-                parts.push((
-                    tchip_w("Proposed", &props.to_string()),
-                    tchip(
-                        "tb-props",
-                        "Proposed",
-                        props.to_string(),
-                        true,
-                        mode == Mode::Proposed,
-                        false,
-                        Mode::Proposed,
-                        cx,
-                    )
-                    .into_any_element(),
-                ));
-            }
             parts.push((
                 tchip_w("Tensions", &tens_text),
                 tchip(
@@ -422,7 +386,6 @@ impl Workspace {
                     tens_text.clone(),
                     true,
                     mode == Mode::Tensions,
-                    true,
                     Mode::Tensions,
                     cx,
                 )
@@ -443,9 +406,6 @@ impl Workspace {
             + parts.iter().map(|(w, _)| *w).sum::<f32>()
             + 10. * parts.len().saturating_sub(1) as f32;
         let wide_bar = wide_candidate && pane_w >= wide_needed;
-        if wide_bar {
-            self.gx.more.table_here.set(false);
-        }
         if !wide_bar {
             let phone = layout_class.phone();
             // The bar carries the toggle while a docked sidebar's room moves, at the lights'
@@ -457,37 +417,17 @@ impl Workspace {
             let leading = crate::shell::chrome::leading(self, toggle, !phone, true, group_dx, cx);
             // the phone's view switch lives in its filter sheet, so its bar keeps the title
             // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
-            let tabs = div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .when(!phone && props > 0, |d| {
-                    d.child(tchip(
-                        "tb-props",
-                        "Proposed",
-                        props.to_string(),
-                        pane_w >= 760.,
-                        mode == Mode::Proposed,
-                        false,
-                        Mode::Proposed,
-                        cx,
-                    ))
-                })
-                .when(!phone, |d| {
-                    d.child(tchip(
-                        "tb-tens",
-                        "Tensions",
-                        tens_text.clone(),
-                        pane_w >= 760.,
-                        mode == Mode::Tensions,
-                        true,
-                        Mode::Tensions,
-                        cx,
-                    ))
-                });
-            // At the narrowest, with both chips shown, the Table toggle moves into the menu.
-            let tight = !phone && props > 0 && pane_w < 660.;
-            self.gx.more.table_here.set(tight);
+            let tabs = div().flex().items_center().gap(px(6.)).when(!phone, |d| {
+                d.child(tchip(
+                    "tb-tens",
+                    "Tensions",
+                    tens_text.clone(),
+                    pane_w >= 760.,
+                    mode == Mode::Tensions,
+                    Mode::Tensions,
+                    cx,
+                ))
+            });
             return div()
                 .id("gx-top")
                 .debug_selector(|| "gx-top".into())
@@ -521,7 +461,7 @@ impl Workspace {
                             })),
                     )
                 })
-                .when(!phone && !tight, |d| {
+                .when(!phone, |d| {
                     d.child(
                         div()
                             .id("gx-table-toggle")
@@ -1029,7 +969,7 @@ impl Workspace {
                     ))),
             )
             .child({
-                let (props, tens) = self.gx_counts(cx);
+                let tens = self.gx_counts(cx);
                 let mode = self.gx.mode;
                 let view = |id: &'static str,
                             label: String,
@@ -1040,7 +980,7 @@ impl Workspace {
                         .id(id)
                         .h(px(36.))
                         // Item 7 (follow-up): tighter pills so View (Links, Table,
-                        // Tensions, Proposed) fits one row at 390 and 360 alike.
+                        // Tensions) fits one row at 390 and 360 alike.
                         .px(px(8.))
                         .flex()
                         .items_center()
@@ -1097,16 +1037,6 @@ impl Workspace {
                         Mode::Tensions,
                         cx,
                     ));
-                // Item 42: the phone sheet always offers Proposed (count 0
-                // included), so the queue is reachable before anything is
-                // proposed, as Tensions already was.
-                row = row.child(view(
-                    "gx-view-props",
-                    format!("Proposed {props}"),
-                    mode == Mode::Proposed,
-                    Mode::Proposed,
-                    cx,
-                ));
                 if mode == Mode::Tensions {
                     row = row.child(
                         div()
@@ -1233,22 +1163,13 @@ impl Workspace {
                 .as_ref()
                 .and_then(|e| self.gx_edge_mark(&scene, e))
         });
-        // frames only while something moves: a path being drawn, a confirmed line drawing in (the canvas asks for its
-        // own: a layout settling, a hover fading)
-        let draw = self.gx.drawn.as_ref().and_then(|(id, at)| {
-            let t = crate::design::motion::since(*at).as_secs_f32()
-                / crate::design::motion::MEDIUM.as_secs_f32();
-            (t < 1. && crate::design::motion::playful())
-                .then(|| (id.clone(), crate::design::motion::ease_out(t)))
-        });
-        if draw.is_none() && self.gx.drawn.is_some() {
-            self.gx.drawn = None;
-        }
+        // frames only while something moves: a path being drawn (the canvas asks for its own:
+        // a layout settling, a hover fading)
         // Item 20: Show in graph asked for the focused note centred; the canvas
         // keeps it centred while the layout settles and the person has not moved
         // the camera (gx_open clears the flag on the next plain open).
         let centre_selected = self.gx.fit_next;
-        let animate = self.gx.revealing.get() || draw.is_some();
+        let animate = self.gx.revealing.get();
         let scope = self.gx.scope.set(
             &scene,
             self.reader.path.as_deref(),
@@ -1267,7 +1188,6 @@ impl Workspace {
             show_all: self.gx.show_all,
             touch: self.gx_touch(),
             path,
-            draw,
             scope,
             animate,
             hold: self.mobile.drawer,
@@ -1857,7 +1777,7 @@ impl Workspace {
                         .gap(px(8.))
                         .text_size(px(14.))
                         .font_weight(FontWeight(700.))
-                        .child(sample(Filter::of(view.ty), false, 28., c(Token::Raised)))
+                        .child(sample(Filter::of(view.ty), 28., c(Token::Raised)))
                         .child(super::panel::capitalise(&view.label)),
                 )
                 .children(
@@ -2546,17 +2466,6 @@ impl Workspace {
                 {
                     left.push(line);
                 }
-                if self.gx.mode == Mode::Proposed {
-                    left.push(format!(
-                        "{} of {} pairs compared this hour",
-                        st.pairs_used, st.pairs_cap
-                    ));
-                    left.push(format!(
-                        "${:.2} of ${:.2} spent today",
-                        st.spent_micro as f64 / 1_000_000.,
-                        st.cap_micro as f64 / 1_000_000.
-                    ));
-                }
             }
         }
         let guard = frame.as_ref().is_some_and(|f| f.guard);
@@ -2703,12 +2612,11 @@ impl Workspace {
                 // reserved empty strip that stopped the line at the panel's edge goes.
                 self.gx_cached_chips(cx)
             }
-            Mode::Tensions | Mode::Proposed if self.gx_touch_phone() => div().into_any_element(),
-            Mode::Tensions | Mode::Proposed => self.gx_view_row(cx).into_any_element(),
+            Mode::Tensions if self.gx_touch_phone() => div().into_any_element(),
+            Mode::Tensions => self.gx_view_row(cx).into_any_element(),
         };
         let body: AnyElement = match (mode, scene.clone()) {
-            (Mode::Tensions, _) => self.gx_tensions(cx),
-            (Mode::Proposed, _) => self.gx_proposed(cx),
+            (Mode::Tensions, _) => self.gx_tensions(window, cx),
             (Mode::Table, Some(s)) => {
                 // Item 40: the phone's filter button opens its sheet over the Table
                 // too (it was only wired over the canvas).
@@ -2918,7 +2826,7 @@ impl Workspace {
             ),
             None => (
                 "Your notes, grouped by how they connect".to_owned(),
-                "A dashed line is a relation Delu proposes; it counts only if you confirm it."
+                "Delu also finds notes that agree or disagree. Wrong? Change it on the line's card."
                     .to_owned(),
                 "Show tensions",
             ),
@@ -3162,7 +3070,6 @@ pub(crate) fn fmt_n(n: usize) -> String {
 fn crumb_touch(mode: Mode, cx: &mut Context<Workspace>) -> Div {
     let tail = match mode {
         Mode::Tensions => Some("Tensions"),
-        Mode::Proposed => Some("Proposed"),
         Mode::Graph | Mode::Table => None,
     };
     let crumb = crate::shell::chrome::crumb();

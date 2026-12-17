@@ -33,7 +33,7 @@ use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, 
 use super::build::Step;
 use super::build::{BuildJob, Built, UpdateOutcome};
 use super::checks::{self, Checked};
-use super::core::{ActionError, Confirmation, GraphCore, ProposalCard};
+use super::core::{ActionError, GraphCore, PickUndo, Picked};
 use super::prefs::GraphPrefs;
 use super::rules::LinkRules;
 use super::usage::{UsageLedger, UsageRecord};
@@ -295,6 +295,20 @@ fn layout_shape(n: usize, edges: &[(u32, u32, f32)], area_of: &[Option<u32>]) ->
     }
     area_of.hash(&mut h);
     h.finish()
+}
+
+/// The first paragraph of a note: past its header and headings, up to the next blank line.
+fn first_paragraph(text: &str) -> String {
+    let body = match text.strip_prefix("---\n") {
+        Some(rest) => rest.split_once("\n---").map_or("", |(_, after)| after),
+        None => text,
+    };
+    body.lines()
+        .map(str::trim)
+        .skip_while(|l| l.is_empty() || l.starts_with('#'))
+        .take_while(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn now_i64() -> i64 {
@@ -1595,23 +1609,68 @@ impl GraphModel {
         cx.notify();
     }
 
-    /// Confirm: writes the key to a note's frontmatter and logs it. The editor is told to reload that
-    /// note (`NoteWritten`). If the write cannot be made nothing changes and the error is one line.
-    pub(crate) fn confirm(
+    #[cfg(test)]
+    pub(crate) fn found_edges(&self, path: Option<&str>) -> Vec<delu_graph::EdgeView> {
+        self.core
+            .as_ref()
+            .map_or_else(Vec::new, |c| c.found_edges(path))
+    }
+
+    /// The first paragraph of the note at `rel`, as a card's passage.
+    pub(crate) fn opening(&self, rel: &str) -> String {
+        let Some(core) = &self.core else {
+            return String::new();
+        };
+        super::library::read_note_head(core.root(), rel, 4096)
+            .map_or_else(String::new, |text| first_paragraph(&text))
+    }
+
+    /// The cards of the note at `path`; `writable` is false for a note that cannot be changed.
+    pub(crate) fn cards(&self, path: &str, writable: bool) -> Vec<delu_graph::Card> {
+        self.core
+            .as_ref()
+            .map_or_else(Vec::new, |c| c.cards(path, writable))
+    }
+
+    /// One choice of a card's menu.
+    pub(crate) fn pick(
         &mut self,
-        edge: &EdgeId,
-        from_note: Option<&str>,
+        card: &delu_graph::Card,
+        pick: delu_graph::Pick,
         cx: &mut Context<Self>,
-    ) -> Result<Confirmation, ActionError> {
+    ) -> Result<Picked, ActionError> {
         let core = self
             .core
             .as_mut()
             .ok_or_else(|| ActionError("No library is open.".into()))?;
-        let done = core.confirm(edge, from_note, now_i64())?;
-        let path = done.note.as_str().to_owned();
-        cx.emit(GraphEvent::NoteWritten(path.clone()));
-        self.after_decision(Some(path), cx);
+        let done = core.pick(card, pick, now_i64())?;
+        self.after_pick(done.written.as_ref(), cx);
         Ok(done)
+    }
+
+    /// Puts one choice back.
+    pub(crate) fn undo_pick(
+        &mut self,
+        undo: &PickUndo,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ActionError> {
+        let core = self
+            .core
+            .as_mut()
+            .ok_or_else(|| ActionError("No library is open.".into()))?;
+        let written = core.undo_pick(undo, now_i64())?;
+        self.after_pick(written.as_ref(), cx);
+        Ok(())
+    }
+
+    fn after_pick(&mut self, written: Option<&NoteKey>, cx: &mut Context<Self>) {
+        let path = written.map(|n| n.as_str().to_owned());
+        if let Some(p) = &path {
+            cx.emit(GraphEvent::NoteWritten(p.clone()));
+        }
+        // A patch of one note drops the lines the margin notes drew from it: build whole.
+        self.full_next |= path.is_some();
+        self.after_decision(path, cx);
     }
 
     /// "Not related": nothing is written to any note.
@@ -1644,24 +1703,6 @@ impl GraphModel {
             .ok_or_else(|| ActionError("No library is open.".into()))?;
         core.dismiss_passage(a, b, basis, now_i64())?;
         self.after_decision(None, cx);
-        Ok(())
-    }
-
-    /// Undo from the toast or Cmd+Z (`undo`: proposed again) or "Remove relation" (`undo` false).
-    pub(crate) fn take_back(
-        &mut self,
-        edge: &EdgeId,
-        undo: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), ActionError> {
-        let core = self
-            .core
-            .as_mut()
-            .ok_or_else(|| ActionError("No library is open.".into()))?;
-        let note = core.take_back(edge, undo, now_i64())?;
-        let path = note.as_str().to_owned();
-        cx.emit(GraphEvent::NoteWritten(path.clone()));
-        self.after_decision(Some(path), cx);
         Ok(())
     }
 
@@ -1791,14 +1832,6 @@ impl GraphModel {
     /// Where each note is drawn, once a layout has run.
     pub(crate) fn positions(&self) -> &[(NoteKey, Point)] {
         &self.positions
-    }
-
-    /// Proposed relations as cards, for one note or the library.
-    pub(crate) fn proposals(&self, path: Option<&str>) -> Vec<ProposalCard> {
-        self.core
-            .as_ref()
-            .map(|c| c.proposals(path))
-            .unwrap_or_default()
     }
 
     /// Lazy explanations of computed relations, asked for by the Table and the panel.

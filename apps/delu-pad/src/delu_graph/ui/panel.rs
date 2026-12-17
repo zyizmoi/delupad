@@ -1,21 +1,19 @@
 //! The Connections panel (spec 6.2; gallery redesign, 15 Dec 2026): the typed relationships of one note as one
-//! filtered list in group order — Tensions (with an in-panel compare), Near this paragraph, Elsewhere in
-//! this note, Related and Links — each row previewing in place, with Show in graph as the exit to
-//! the whole-library Graph page (the panel's mini-graph is gone). Proposal Confirm, Not related and Undo too.
+//! filtered list in group order — Tensions (with an in-panel compare), Near this paragraph, Similar
+//! topic, Related and Links — each row previewing in place, with Show in graph as the exit to
+//! the whole-library Graph page (the panel's mini-graph is gone). Not related and Undo too.
 
-use delu_graph::{EdgeType, Endpoint, Hop, NoteKey, Status};
+use delu_graph::{EdgeType, Endpoint, Hop, NoteKey};
 use gpui::prelude::FluentBuilder;
 use gpui::*;
 use std::rc::Rc;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd_s, mono, num, sample};
 use super::compass;
+use super::note_cards::{Group, in_filter};
 use super::scene::Filter;
-use super::{
-    ExpandedRow, PanelCounts, PanelFilter, PanelPreview, UndoToast, day_month, panel_chip_of,
-};
+use super::{ExpandedRow, PanelCounts, PanelFilter, PanelPreview, UndoToast, day_month};
 use crate::app::Workspace;
-use crate::delu_graph::core::ProposalCard;
 use crate::delu_theme::Token;
 use crate::design::icon;
 use crate::ui::TipExt;
@@ -48,7 +46,6 @@ const LIVE_PASSAGE_CHARS: usize = 240;
 /// What a picked passage card's Open does: open the note, or open it at the
 /// hit passage (the near-this-paragraph hits carry their verbatim quote).
 pub(crate) enum PassageOpen {
-    Note(String),
     AtQuote {
         rel: String,
         block: usize,
@@ -56,7 +53,7 @@ pub(crate) enum PassageOpen {
     },
 }
 
-fn serif() -> &'static str {
+pub(crate) fn serif() -> &'static str {
     "Newsreader"
 }
 
@@ -342,7 +339,6 @@ pub(crate) struct LinkLine {
 /// sources merge here, deduplicated by text.
 pub(crate) struct LinkEntry {
     pub rel: String,
-    pub title: String,
     pub incoming: bool,
     pub outgoing: bool,
     pub lines: Vec<LinkLine>,
@@ -365,52 +361,6 @@ pub(crate) fn folder_of(path: &str) -> String {
 
 pub(crate) fn ago(at: i64) -> String {
     crate::ui::when_at(delu_doc::time::now(), (at.max(0) as u64) / 1000)
-}
-
-/// The reader's reason under the hairline, with its icon and mono footer. One builder for the
-/// inspector card and the Proposed queue (design: 13 px reason, 11 px mono footer, under).
-pub(crate) fn gx_reader_line(
-    reason: String,
-    footer: &str,
-    probe: String,
-    _cx: &mut Context<Workspace>,
-) -> Div {
-    let why = format!("{probe}-why");
-    let foot = format!("{probe}-why-foot");
-    div()
-        .mt(px(9.))
-        .pt(px(9.))
-        .border_t_1()
-        .border_color(c(Token::Rule))
-        .flex()
-        .gap(px(8.))
-        .items_start()
-        .text_size(px(13.))
-        .line_height(px(18.5))
-        .text_color(c(Token::Ink2))
-        .child(
-            div()
-                .mt(px(2.))
-                .child(icon("delu-mark", 16., c(Token::Ink3))),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .debug_selector(move || why.clone())
-                .child(reason)
-                .child(
-                    div()
-                        .font_family(mono())
-                        .text_size(px(11.))
-                        .mt(px(3.))
-                        .text_color(c(Token::Ink3))
-                        .debug_selector(move || foot.clone())
-                        .child(footer.to_owned()),
-                ),
-        )
 }
 
 /// What a preview card shows and where its Open lands, resolved from an [`ExpandedRow`]
@@ -971,9 +921,8 @@ impl Workspace {
         let reason = h.edge.reason.clone();
         let at = h.edge.at;
         let edge_open = edge.clone();
-        let (edge_keep, edge_no) = (edge.clone(), edge.clone());
         let (me_open, other_open) = (me.clone(), other_rel.clone());
-        let (me_keep, other_show) = (me.clone(), other_rel.clone());
+        let other_show = other_rel.clone();
         let (mine_needle, theirs_needle) = (mine.clone(), theirs.clone());
         div()
             .id("gx-compare-card")
@@ -1094,89 +1043,9 @@ impl Workspace {
                                     cx,
                                 )
                             })),
-                    )
-                    .child(
-                        btn(
-                            "gx-compare-keep-both",
-                            "Keep both \u{b7} link as Pulls against",
-                        )
-                        .h(px(28.))
-                        .px(px(10.))
-                        .text_size(px(12.5))
-                        .debug_selector(|| "gx-compare-keep-both".into())
-                        .on_click(cx.listener(move |w, _, window, cx| {
-                            w.gx.expanded = None;
-                            w.gx_confirm_id(&edge_keep, Some(&me_keep), window, cx);
-                        })),
-                    )
-                    .child(
-                        btn("gx-compare-not-contradiction", "Not a contradiction")
-                            .h(px(28.))
-                            .px(px(10.))
-                            .text_size(px(12.5))
-                            .debug_selector(|| "gx-compare-not-contradiction".into())
-                            .on_click(cx.listener(move |w, _, window, cx| {
-                                w.gx.expanded = None;
-                                w.gx_dismiss(&edge_no, window, cx);
-                            })),
                     ),
             )
             .into_any_element()
-    }
-
-    /// Confirm: the key goes into the note's frontmatter, and one toast offers Undo for 8 seconds.
-    pub(crate) fn gx_confirm(
-        &mut self,
-        card: &ProposalCard,
-        me: Option<&str>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let from = me.filter(|m| card.left.as_str() == *m || card.right.as_str() == *m);
-        let toast = match self.graph_confirm(&card.edge, from, window, cx) {
-            Ok(done) => {
-                crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx);
-                self.gx.drawn = Some((done.edge.clone(), web_time::Instant::now()));
-                UndoToast {
-                    text: done.toast(),
-                    edge: Some(done.edge.clone()),
-                }
-            }
-            Err(e) => UndoToast {
-                text: e.to_string(),
-                edge: None,
-            },
-        };
-        self.gx.toast = Some(toast);
-        self.gx_toast_timer(cx);
-        cx.notify();
-    }
-
-    /// Confirm a tension from its edge id (the Tensions card has no proposal card).
-    pub(crate) fn gx_confirm_id(
-        &mut self,
-        edge: &delu_graph::EdgeId,
-        from_note: Option<&str>,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let toast = match self.graph_confirm(edge, from_note, window, cx) {
-            Ok(done) => {
-                crate::delu_face::play(crate::delu_face::Moment::Wiggle, cx);
-                self.gx.drawn = Some((done.edge.clone(), web_time::Instant::now()));
-                UndoToast {
-                    text: done.toast(),
-                    edge: Some(done.edge.clone()),
-                }
-            }
-            Err(e) => UndoToast {
-                text: e.to_string(),
-                edge: None,
-            },
-        };
-        self.gx.toast = Some(toast);
-        self.gx_toast_timer(cx);
-        cx.notify();
     }
 
     pub(crate) fn gx_dismiss(
@@ -1189,7 +1058,8 @@ impl Workspace {
         if let Err(e) = self.graph_dismiss(edge, cx) {
             self.gx.toast = Some(UndoToast {
                 text: e.to_string(),
-                edge: None,
+                pick: None,
+                retry: None,
             });
             self.gx_toast_timer(cx);
         }
@@ -1198,13 +1068,18 @@ impl Workspace {
 
     /// Undo: the confirmation is taken back (proposed again), the frontmatter write undone.
     pub(crate) fn gx_undo(&mut self, window: &Window, cx: &mut Context<Self>) {
-        if let Some(t) = self.gx.toast.take()
-            && let Some(edge) = t.edge
-            && let Err(e) = self.graph_take_back(&edge, true, window, cx)
-        {
+        let Some(t) = self.gx.toast.take() else {
+            return;
+        };
+        let done = match &t.pick {
+            Some(picked) => self.graph_undo_pick(picked, window, cx),
+            None => Ok(()),
+        };
+        if let Err(e) = done {
             self.gx.toast = Some(UndoToast {
                 text: e.to_string(),
-                edge: None,
+                pick: None,
+                retry: None,
             });
             self.gx_toast_timer(cx);
         }
@@ -1214,7 +1089,7 @@ impl Workspace {
     /// One wake-up, 8 seconds after the toast appears, and nothing in between. The
     /// task is stored and replaced by the next toast, so a second toast always
     /// gets its full 8 seconds (and only one timer is ever armed).
-    fn gx_toast_timer(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn gx_toast_timer(&mut self, cx: &mut Context<Self>) {
         self.gx.toast_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(8))
@@ -1230,7 +1105,8 @@ impl Workspace {
     /// The toast: check icon, one line, Undo.
     pub(crate) fn gx_toast(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.gx.toast.clone()?;
-        let undo = t.edge.is_some();
+        let undo = t.pick.is_some();
+        let failed = t.retry.clone();
         // The same bottom inset the strip takes: a phone's toast stays above the home indicator.
         let safe_bottom = if crate::delu_mobile::touch_targets() {
             crate::delu_mobile::env(cx).safe.bottom
@@ -1261,8 +1137,18 @@ impl Workspace {
                         .shadow(crate::design::shadow::popover())
                         .text_size(px(13.))
                         .text_color(c(Token::Ink))
-                        .child(icon("dl-check", 16., c(Token::Ink3)))
+                        .when(failed.is_none(), |d| {
+                            d.child(icon("dl-check", 16., c(Token::Ink3)))
+                        })
                         .child(div().child(t.text.replace('\u{60}', "")))
+                        .when_some(failed, |d, again| {
+                            d.child(div().ml_auto().child(btn("gx-retry", "Try again").on_click(
+                                cx.listener(move |w, _, window, cx| {
+                                    w.gx.toast = None;
+                                    w.gx_pick(&again.0, again.1, window, cx);
+                                }),
+                            )))
+                        })
                         .when(undo, |d| {
                             d.child(
                                 div().ml_auto().child(
@@ -1280,156 +1166,6 @@ impl Workspace {
                 )
                 .into_any_element(),
         )
-    }
-
-    /// The proposal card (spec 6.20, gallery `.cd.tn`): the one shape a proposed
-    /// relation takes — its kind and "Suggested", the other note's name and its
-    /// passage, Delu's reason as the ask, and Confirm / Not related / Open. The
-    /// actions always show: a proposal is a decision waiting, not a row to pick.
-    pub(crate) fn gx_proposal_card(
-        &self,
-        p: &ProposalCard,
-        me: Option<&str>,
-        focused: bool,
-        id: &str,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let mine_left = me == Some(p.left.as_str());
-        let mine_right = me == Some(p.right.as_str());
-        let (kind_label, other, their_q) = if mine_left {
-            (
-                capitalise(p.label),
-                p.right_title.clone(),
-                p.right_quote.clone(),
-            )
-        } else if mine_right {
-            let l = match p.ty {
-                EdgeType::Supports | EdgeType::ExpandsOn => {
-                    format!("{} this note", capitalise(p.label))
-                }
-                _ => capitalise(p.label),
-            };
-            (l, p.left_title.clone(), p.left_quote.clone())
-        } else {
-            (
-                capitalise(p.label),
-                p.right_title.clone(),
-                p.right_quote.clone(),
-            )
-        };
-        let f = Filter::of(p.ty);
-        let (e1, e2) = (p.clone(), p.edge.clone());
-        let me1 = me.map(str::to_owned);
-        let rel_open = if mine_left {
-            p.right.as_str().to_owned()
-        } else {
-            p.left.as_str().to_owned()
-        };
-        let slug = format!("gx-proposal-card-{id}");
-        div()
-            .id(SharedString::from(id.to_owned()))
-            .debug_selector(move || slug.clone())
-            .flex()
-            .flex_col()
-            .p(px(8.))
-            .pt(px(10.))
-            .mb(px(8.))
-            .mx(px(-8.))
-            .rounded(px(10.))
-            .border_1()
-            .border_color(c(Token::Rule2))
-            .bg(c(Token::Raised))
-            .when(focused, |d| d.border_2().border_color(c(Token::Focus)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight(600.))
-                    .text_color(c(Token::Ink))
-                    .child(sample(f, true, 28., c(Token::Raised)))
-                    .child(div().min_w_0().child(kind_label))
-                    .child(
-                        div()
-                            .debug_selector(|| "gx-proposal-meta".into())
-                            .ml_auto()
-                            .flex_none()
-                            .font_weight(FontWeight(500.))
-                            .text_size(px(11.))
-                            .text_color(c(Token::Ink3))
-                            .child("Suggested"),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(px(6.))
-                    .text_size(px(14.))
-                    .font_weight(FontWeight(650.))
-                    .text_color(c(Token::Ink))
-                    .child(other),
-            )
-            .when(!plain_evidence(&their_q).trim().is_empty(), |d| {
-                d.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .mt(px(2.))
-                        .font_family(serif())
-                        .text_size(px(15.))
-                        .line_height(px(21.))
-                        .text_color(c(Token::Ink2))
-                        .line_clamp(3)
-                        .text_ellipsis()
-                        .child(plain_evidence(&their_q)),
-                )
-            })
-            .when(!p.reason.trim().is_empty(), |d| {
-                d.child(
-                    div()
-                        .mt(px(8.))
-                        .text_size(px(13.))
-                        .line_height(px(18.))
-                        .text_color(c(Token::Ink))
-                        .child(p.reason.clone()),
-                )
-            })
-            .child(
-                div()
-                    .mt(px(10.))
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(6.))
-                    .child(
-                        btn_primary(SharedString::from(format!("{id}-ok")), "Confirm")
-                            .h(px(26.))
-                            .px(px(8.))
-                            .text_size(px(12.))
-                            .on_click(cx.listener(move |w, _, window, cx| {
-                                w.gx_confirm(&e1, me1.as_deref(), window, cx)
-                            })),
-                    )
-                    .child(
-                        btn(SharedString::from(format!("{id}-no")), "Not related")
-                            .h(px(26.))
-                            .px(px(8.))
-                            .text_size(px(12.))
-                            .on_click(
-                                cx.listener(move |w, _, window, cx| w.gx_dismiss(&e2, window, cx)),
-                            ),
-                    )
-                    .child(
-                        btn(SharedString::from(format!("{id}-open")), "Open")
-                            .h(px(26.))
-                            .px(px(8.))
-                            .text_size(px(12.))
-                            .on_click(cx.listener(move |w, _, window, cx| {
-                                w.gx_open_note(&rel_open, window, cx)
-                            })),
-                    ),
-            )
-            .into_any_element()
     }
 
     /// The source in short: the site and page, the scheme stripped, one line
@@ -1542,7 +1278,7 @@ impl Workspace {
                     .text_size(px(12.5))
                     .font_weight(FontWeight(600.))
                     .text_color(c(Token::Ink))
-                    .child(sample(Filter::Cites, false, 28., c(Token::Raised)))
+                    .child(sample(Filter::Cites, 28., c(Token::Raised)))
                     .child(div().min_w_0().child("Same source")),
             );
         if cite.others.len() == 1 {
@@ -1691,6 +1427,36 @@ impl Workspace {
         head
     }
 
+    /// One group of cards under its heading, each with the preview of its line under it.
+    fn gx_card_group(
+        &mut self,
+        (slug, words, row): (&str, &str, &str),
+        cards: &[delu_graph::Card],
+        out: &mut Vec<AnyElement>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if cards.is_empty() {
+            return;
+        }
+        out.push(
+            self.gx_group_head(slug, words, cards.len())
+                .into_any_element(),
+        );
+        for (i, card) in cards.iter().enumerate() {
+            let line = self.gx_card_row(card, cx);
+            out.push(self.gx_note_card(card, format!("{row}-{i}"), window, cx));
+            if let Some(line) = line {
+                if let Some(preview) = self.gx_preview_under(&line, cx) {
+                    out.push(preview);
+                }
+                if let Some(compare) = self.gx_compare_under(&line, cx) {
+                    out.push(compare);
+                }
+            }
+        }
+    }
+
     /// The groups of one note's connections, as the panel and the Graph's side panel show them:
     /// Tensions, then the one similar list (Near this paragraph, then Elsewhere in this note),
     /// then Related, then Links. A heading stands directly above its own items and only when
@@ -1701,16 +1467,6 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        let groups = self.gx_connections(me, cx);
-        let props = self.gx_proposals_of(me, cx);
-        let hops = |tys: &[EdgeType]| -> Vec<Hop> {
-            groups
-                .iter()
-                .filter(|(t, _)| tys.contains(t))
-                .flat_map(|(_, h)| h.iter().cloned())
-                .filter(|h| h.edge.status != Status::Proposed)
-                .collect()
-        };
         // The Graph inspector shows every group; the panel and sheet obey the chip.
         let filter = if self.view == crate::app::View::Graph {
             PanelFilter::All
@@ -1718,278 +1474,48 @@ impl Workspace {
             self.gx.panel_filter
         };
         let show = |f: PanelFilter| filter == PanelFilter::All || filter == f;
-        // Proposals belong to their relation's chip, proposed or confirmed alike: a proposed
-        // pulls-against is a tension, the rest are related or links by type. Each renders as the
-        // proposal card (Confirm / Not related) wherever it shows.
-        let (pulls_prop, related_prop, links_prop): (
-            Vec<&ProposalCard>,
-            Vec<&ProposalCard>,
-            Vec<&ProposalCard>,
-        ) = props
-            .iter()
-            .fold((Vec::new(), Vec::new(), Vec::new()), |mut acc, p| {
-                match panel_chip_of(p.ty) {
-                    PanelFilter::Tensions => acc.0.push(p),
-                    PanelFilter::Links => acc.2.push(p),
-                    _ => acc.1.push(p),
-                }
-                acc
-            });
-        let tags = self.gx_shared_tags(me, cx);
-        let mut prop_id = 0usize;
+        if self.gx.kept.as_ref().is_some_and(|k| k.0 != me) {
+            self.gx.kept = None;
+        }
+        let listed = self.gx_listed(me, cx);
+        let group = |g: Group| -> Vec<delu_graph::Card> {
+            listed
+                .iter()
+                .filter(|(at, card)| *at == g && in_filter(card, filter))
+                .map(|(_, card)| card.clone())
+                .collect()
+        };
         let mut out: Vec<AnyElement> = Vec::new();
-        let pulls = hops(&[EdgeType::PullsAgainst]);
-        if show(PanelFilter::Tensions) && (!pulls.is_empty() || !pulls_prop.is_empty()) {
+        self.gx_card_group(
+            ("tensions", "Tensions", "gx-tension-row"),
+            &group(Group::Tensions),
+            &mut out,
+            window,
+            cx,
+        );
+        // Passages near the paragraph being written come before the similar notes (the
+        // live group, with its working states); no note stands in both.
+        if show(PanelFilter::Related)
+            && let Some(near) = self.gx_live_group(me, window, cx, false)
+        {
+            out.push(near);
+        }
+        self.gx_card_group(
+            ("similar", "Similar topic", "gx-similar-row"),
+            &group(Group::Similar),
+            &mut out,
+            window,
+            cx,
+        );
+        let cites = self.gx_cites(me, cx);
+        let tags = self.gx_shared_tags(me, cx);
+        if show(PanelFilter::Related) && (!tags.is_empty() || !cites.is_empty()) {
             out.push(
-                self.gx_group_head("tensions", "Tensions", pulls.len() + pulls_prop.len())
+                self.gx_group_head("related", "Related", tags.len() + cites.len())
                     .into_any_element(),
             );
-            for p in &pulls_prop {
-                let id = format!("pc-{prop_id}");
-                prop_id += 1;
-                out.push(self.gx_proposal_card(p, Some(me), false, &id, cx));
-            }
-            for (i, h) in pulls.iter().enumerate() {
-                let rel = h
-                    .other
-                    .note()
-                    .map(|k| k.as_str().to_owned())
-                    .unwrap_or_default();
-                let (mine, theirs) = quotes_of(h, me);
-                let row_ref = ExpandedRow::Edge {
-                    edge: h.edge.id.clone(),
-                    other: rel.clone(),
-                };
-                let pick = row_ref.clone();
-                out.push(
-                    div()
-                        .id(SharedString::from(format!("tc-{i}")))
-                        .debug_selector(move || format!("gx-tension-row-{i}"))
-                        .flex()
-                        .flex_col()
-                        .p(px(8.))
-                        .pt(px(9.))
-                        .pb(px(10.))
-                        .mb(px(8.))
-                        .mx(px(-8.))
-                        .rounded(px(10.))
-                        .bg(c(Token::Well))
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .flex()
-                                .items_baseline()
-                                .gap(px(8.))
-                                .text_size(px(13.))
-                                .font_weight(FontWeight(600.))
-                                .mb(px(6.))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .child(title_of(h)),
-                                )
-                                .child(
-                                    div()
-                                        .ml_auto()
-                                        .font_family(mono())
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_size(px(11.))
-                                        .text_color(c(Token::Ink3))
-                                        .child(day_month(h.edge.at)),
-                                ),
-                        )
-                        .child(quote("This note", &mine, 2))
-                        .when(
-                            !plain_evidence(&mine).trim().is_empty()
-                                && !plain_evidence(&theirs).trim().is_empty(),
-                            |d| d.child(div().h(px(6.))),
-                        )
-                        .child(quote("Theirs", &theirs, 2))
-                        .on_click(cx.listener(move |w, _, window, cx| {
-                            w.gx_pick_or_open(pick.clone(), window, cx)
-                        }))
-                        .into_any_element(),
-                );
-                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                    out.push(preview);
-                }
-                if let Some(compare) = self.gx_compare_under(&row_ref, cx) {
-                    out.push(compare);
-                }
-            }
-        }
-        // The one similar list, under All and Related: passages near the paragraph being
-        // written first (the live group, with its working states), then the similar
-        // passages elsewhere in the library — no note twice across the two.
-        if show(PanelFilter::Related) {
-            if let Some(near) = self.gx_live_group(me, window, cx, false) {
-                out.push(near);
-            }
-            let elsewhere = self.gx_elsewhere(me, cx);
-            if !elsewhere.is_empty() {
-                out.push(
-                    self.gx_group_head("elsewhere", "Elsewhere in this note", elsewhere.len())
-                        .into_any_element(),
-                );
-                for (i, h) in elsewhere.iter().enumerate() {
-                    let rel = h
-                        .other
-                        .note()
-                        .map(|k| k.as_str().to_owned())
-                        .unwrap_or_default();
-                    let row_ref = ExpandedRow::Edge {
-                        edge: h.edge.id.clone(),
-                        other: rel.clone(),
-                    };
-                    let evidence = self
-                        .gx_why(&h.edge.id, cx)
-                        .iter()
-                        .find(|q| q.note.as_str() != me)
-                        .map(|q| shown_quote(&q.exact, q.cut))
-                        .filter(|t| !t.is_empty())
-                        .unwrap_or_else(|| {
-                            shown_quote(
-                                &quotes_of(h, me).1,
-                                h.edge
-                                    .quotes
-                                    .iter()
-                                    .find(|q| q.note.as_str() != me)
-                                    .is_some_and(|q| q.cut),
-                            )
-                        });
-                    // Stable identity, not list position (review Medium): a result
-                    // landing above must not move the focus ring to another card.
-                    let stable = h.edge.id.as_str().to_owned();
-                    out.push(self.gx_passage_card(
-                        window,
-                        &format!("gx-similar-row-{stable}"),
-                        &format!("gx-similar-row-{i}"),
-                        &format!("gx-similar-open-{stable}"),
-                        None,
-                        None,
-                        &title_of(h),
-                        &plain_evidence(&evidence),
-                        &row_ref,
-                        PassageOpen::Note(rel),
-                        cx,
-                    ));
-                }
-            }
-        }
-        let cites = self.gx_cites(me, cx);
-        let qs = hops(&[EdgeType::SameQuestion]);
-        let agree = hops(&[EdgeType::Supports, EdgeType::ExpandsOn]);
-        if show(PanelFilter::Related)
-            && (!qs.is_empty()
-                || !agree.is_empty()
-                || !related_prop.is_empty()
-                || !tags.is_empty()
-                || !cites.is_empty())
-        {
-            out.push(
-                self.gx_group_head(
-                    "related",
-                    "Related",
-                    qs.len() + agree.len() + related_prop.len() + tags.len() + cites.len(),
-                )
-                .into_any_element(),
-            );
-            for p in &related_prop {
-                let id = format!("pc-{prop_id}");
-                prop_id += 1;
-                out.push(self.gx_proposal_card(p, Some(me), false, &id, cx));
-            }
-            for (i, h) in qs.iter().enumerate() {
-                let rel = h
-                    .other
-                    .note()
-                    .map(|k| k.as_str().to_owned())
-                    .unwrap_or_default();
-                let (mine, theirs) = quotes_of(h, me);
-                let row_ref = ExpandedRow::Edge {
-                    edge: h.edge.id.clone(),
-                    other: rel.clone(),
-                };
-                let pick = row_ref.clone();
-                out.push(
-                    div()
-                        .id(SharedString::from(format!("sq-{i}")))
-                        .debug_selector(move || format!("gx-sq-row-{i}"))
-                        .flex()
-                        .flex_col()
-                        .pb(px(6.))
-                        .cursor_pointer()
-                        .child(
-                            div()
-                                .h(px(32.))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .text_size(px(13.))
-                                .child(
-                                    div()
-                                        .font_weight(FontWeight(600.))
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .child(title_of(h)),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(mono())
-                                        .text_size(px(11.))
-                                        .text_color(c(Token::Ink3))
-                                        .child(folder_of(&rel)),
-                                ),
-                        )
-                        .child(q2(&mine, "this note"))
-                        .child(q2(&theirs, "theirs"))
-                        .on_click(cx.listener(move |w, _, window, cx| {
-                            w.gx_pick_or_open(pick.clone(), window, cx)
-                        }))
-                        .into_any_element(),
-                );
-                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                    out.push(preview);
-                }
-            }
-            for h in agree.iter() {
-                let rel = h
-                    .other
-                    .note()
-                    .map(|k| k.as_str().to_owned())
-                    .unwrap_or_default();
-                let arrow = if from_me(h, me) {
-                    "\u{2192}"
-                } else {
-                    "\u{2190}"
-                };
-                let (_, theirs) = quotes_of(h, me);
-                let row_ref = ExpandedRow::Edge {
-                    edge: h.edge.id.clone(),
-                    other: rel.clone(),
-                };
-                out.push(self.gx_row(
-                    window,
-                    &format!("ag-{}", h.edge.id.as_str()),
-                    arrow,
-                    &title_of(h),
-                    &format!("{} \u{b7} {}", h.edge.ty.label(), day_month(h.edge.at)),
-                    &theirs,
-                    &row_ref,
-                    cx,
-                ));
-                if let Some(preview) = self.gx_preview_under(&row_ref, cx) {
-                    out.push(preview);
-                }
-            }
             // One "Same source" card per shared source (review, 15 Dec 2026):
-            // counts as one item however many notes share it, and never hides
-            // a near passage from the same note (see `gx_related_entry_notes`).
+            // counts as one item however many notes share it.
             for c in cites.iter() {
                 out.push(self.gx_cite_card(c, window, cx));
             }
@@ -2023,112 +1549,13 @@ impl Workspace {
                 );
             }
         }
-        // One entry per other note (see `gx_link_entries`): the arrow, the title,
-        // the direction in plain words, and the linking lines under it.
-        let entries = self.gx_link_entries(me, cx);
-        if show(PanelFilter::Links) && (!entries.is_empty() || !links_prop.is_empty()) {
-            out.push(
-                self.gx_group_head("links", "Links", entries.len() + links_prop.len())
-                    .into_any_element(),
-            );
-            for p in &links_prop {
-                let id = format!("pc-{prop_id}");
-                prop_id += 1;
-                out.push(self.gx_proposal_card(p, Some(me), false, &id, cx));
-            }
-            if !entries.is_empty() {
-                let mut rows: Vec<AnyElement> = Vec::new();
-                for (ei, e) in entries.iter().enumerate() {
-                    let (arrow, meta) = match (e.incoming, e.outgoing) {
-                        (true, true) => ("\u{2190}\u{2192}", "You link to each other"),
-                        (true, false) => ("\u{2190}", "Linked here"),
-                        _ => ("\u{2192}", "You link to it here"),
-                    };
-                    let mut entry = div()
-                        .debug_selector(move || format!("gx-link-entry-{ei}"))
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .debug_selector(move || format!("gx-linked-title-{ei}"))
-                                .min_h(px(28.))
-                                .flex()
-                                .items_center()
-                                .gap(px(8.))
-                                .mx(px(-8.))
-                                .px(px(8.))
-                                .text_size(px(13.))
-                                .child(
-                                    div()
-                                        .w(px(14.))
-                                        .flex_none()
-                                        .text_center()
-                                        .font_family(mono())
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(c(Token::Ink3))
-                                        .child(arrow),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_weight(FontWeight(600.))
-                                        .overflow_hidden()
-                                        .text_ellipsis()
-                                        .child(e.title.clone()),
-                                )
-                                .child(
-                                    div()
-                                        .ml_auto()
-                                        .flex_none()
-                                        .font_family(mono())
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_size(px(11.))
-                                        .text_color(c(Token::Ink3))
-                                        .child(meta),
-                                ),
-                        );
-                    for (li, line) in e.lines.iter().enumerate() {
-                        let pick = line.pick.clone();
-                        entry = entry.child(
-                            div()
-                                .id(SharedString::from(format!("ll-{ei}-{li}")))
-                                .debug_selector(move || format!("gx-linked-line-{ei}-{li}"))
-                                .mx(px(-8.))
-                                .pl(px(30.))
-                                .pr(px(8.))
-                                .py(px(3.))
-                                .rounded(px(6.))
-                                .cursor_pointer()
-                                .hover(|s| s.bg(c(Token::Paper3)))
-                                .child(
-                                    div()
-                                        .text_size(px(13.))
-                                        .line_height(px(18.))
-                                        .text_color(c(Token::Ink2))
-                                        .child(line.text.clone()),
-                                )
-                                .on_click(cx.listener(move |w, _, window, cx| {
-                                    w.gx_pick_or_open(pick.clone(), window, cx)
-                                }))
-                                .into_any_element(),
-                        );
-                        if let Some(preview) = self.gx_preview_under(&line.pick, cx) {
-                            entry = entry.child(preview);
-                        }
-                    }
-                    rows.push(entry.into_any_element());
-                }
-                out.push(
-                    div()
-                        .debug_selector(|| "gx-linked-here".into())
-                        .flex()
-                        .flex_col()
-                        .children(rows)
-                        .into_any_element(),
-                );
-            }
-        }
+        self.gx_card_group(
+            ("links", "Links", "gx-link-entry"),
+            &group(Group::Links),
+            &mut out,
+            window,
+            cx,
+        );
         // The working states (off, needs-download, indexing, failed...) go last,
         // after every group, under All only — never between groups or against a card.
         if filter == PanelFilter::All
@@ -2237,16 +1664,6 @@ impl Workspace {
             let open_sel = open_sel.to_owned();
             let mut actions = div().flex().gap(px(6.)).mt(px(10.));
             actions = match open {
-                PassageOpen::Note(rel) => actions.child(
-                    btn(SharedString::from(open_sel.clone()), "Open")
-                        .h(px(26.))
-                        .px(px(8.))
-                        .text_size(px(12.))
-                        .debug_selector(move || open_sel.clone())
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| w.gx_open_note(&rel, window, cx)),
-                        ),
-                ),
                 PassageOpen::AtQuote { rel, block, quote } => actions.child(
                     btn(SharedString::from(open_sel.clone()), "Open")
                         .h(px(26.))
@@ -2274,112 +1691,6 @@ impl Workspace {
             card = card.child(actions);
         }
         card.into_any_element()
-    }
-
-    /// One row of the list: arrow, title and a meta line at the right (the verb, its
-    /// date, or the link's direction), with the other note's quoted passage under it
-    /// when the row has evidence. Its tap goes through [`Self::gx_pick_or_open`] with
-    /// the row it names: a preview in the editor panel and sheet, a selection on the
-    /// Graph. The expanded row stands shaded. The row is tabbable: Enter picks it.
-    fn gx_row(
-        &self,
-        window: &mut Window,
-        id: &str,
-        arrow: &str,
-        title: &str,
-        meta: &str,
-        evidence: &str,
-        row: &ExpandedRow,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let row = row.clone();
-        let sel = self.gx.expanded.as_ref().is_some_and(|p| p.row == row);
-        let name = id.to_owned();
-        let pick = row.clone();
-        let evidence = plain_evidence(evidence);
-        let bare = evidence.is_empty();
-        let el = gpui::ElementId::Name(SharedString::from(format!("{id}-row")));
-        let handle = crate::design::focus::handle(&el, window, cx);
-        let focused = crate::design::focus::showing(&el, window, cx);
-        div()
-            .id(el.clone())
-            .track_focus(&handle)
-            .tab_index(0)
-            .debug_selector(move || name.clone())
-            .mx(px(-8.))
-            .px(px(8.))
-            .flex()
-            .flex_col()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .when(sel || focused, |d| d.bg(c(Token::Paper3)))
-            .hover(|s| s.bg(c(Token::Paper3)))
-            .on_key_down(cx.listener({
-                let pick = row.clone();
-                move |w, ev: &KeyDownEvent, window, cx| {
-                    if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
-                        // held, it acts once
-                        crate::app::press_took(cx, window, crate::app::PressTook::Once);
-                        w.gx_pick_or_open(pick.clone(), window, cx);
-                    }
-                }
-            }))
-            .child(
-                div()
-                    .h(px(if bare { 36. } else { 24. }))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(13.))
-                    .whitespace_nowrap()
-                    .child(
-                        div()
-                            .w(px(14.))
-                            .flex_none()
-                            .text_center()
-                            .font_family(mono())
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(c(Token::Ink3))
-                            .child(arrow.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .font_weight(FontWeight(600.))
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .text_ellipsis()
-                            .child(title.to_owned()),
-                    )
-                    .child(
-                        div()
-                            .flex_none()
-                            .font_family(mono())
-                            .text_size(px(11.))
-                            .text_color(c(Token::Ink3))
-                            .child(meta.to_owned()),
-                    ),
-            )
-            .when(!bare, |d| {
-                d.child(
-                    div()
-                        .w_full()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .pb(px(5.))
-                        .font_family(serif())
-                        .text_size(px(13.5))
-                        .line_height(px(18.))
-                        .text_color(c(Token::Ink2))
-                        .line_clamp(3)
-                        .text_ellipsis()
-                        .child(evidence.to_owned()),
-                )
-            })
-            .on_click(
-                cx.listener(move |w, _, window, cx| w.gx_pick_or_open(pick.clone(), window, cx)),
-            )
-            .into_any_element()
     }
 
     /// The other note's library path for a row, for the Graph branch's selection: an
@@ -2571,13 +1882,12 @@ impl Workspace {
     /// a count is always the rows under it.
     pub(crate) fn gx_link_entries(&self, me: &str, cx: &gpui::App) -> Vec<LinkEntry> {
         let mut out: Vec<LinkEntry> = Vec::new();
-        let slot = |out: &mut Vec<LinkEntry>, rel: &str, title: String| -> usize {
+        let slot = |out: &mut Vec<LinkEntry>, rel: &str| -> usize {
             if let Some(i) = out.iter().position(|e| e.rel == rel) {
                 return i;
             }
             out.push(LinkEntry {
                 rel: rel.to_owned(),
-                title,
                 incoming: false,
                 outgoing: false,
                 lines: Vec::new(),
@@ -2604,14 +1914,11 @@ impl Workspace {
                 continue;
             }
             for h in hops {
-                if h.edge.status == Status::Proposed {
-                    continue;
-                }
                 let Some(key) = h.other.note() else {
                     continue;
                 };
                 let rel = key.as_str().to_owned();
-                let i = slot(&mut out, &rel, title_of(h));
+                let i = slot(&mut out, &rel);
                 let mine = from_me(h, me);
                 if mine {
                     out[i].outgoing = true;
@@ -2657,7 +1964,7 @@ impl Workspace {
                 continue;
             };
             let rel = entry.meta.rel.clone();
-            let i = slot(&mut out, &rel, entry.title.clone());
+            let i = slot(&mut out, &rel);
             out[i].incoming = true;
             for l in &b.lines {
                 let text = join(&l.line);
@@ -3552,37 +2859,6 @@ pub(crate) fn quotes_of(h: &Hop, me: &str) -> (String, String) {
     (mine, theirs)
 }
 
-/// One question and whose it is, on a line (.q2).
-fn q2(text: &str, who: &str) -> Div {
-    div()
-        .flex()
-        .items_baseline()
-        .gap(px(10.))
-        .min_h(px(22.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .font_family(serif())
-                .text_size(px(15.))
-                .line_height(px(20.4))
-                .font_weight(prose_weight())
-                .text_color(c(Token::Ink))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .child(plain_evidence(text)),
-        )
-        .child(
-            div()
-                .flex_none()
-                .font_family(mono())
-                .text_size(px(11.))
-                .text_color(c(Token::Ink3))
-                .child(who.to_owned()),
-        )
-}
-
 /// Which state the "Similar while you write" group is in (slice D): a pure read of
 /// the build's capability, the saved preference, the model phase, whether the
 /// similarity index exists yet, and whether hits stand.
@@ -4028,7 +3304,8 @@ impl Workspace {
             Err(e) => {
                 self.gx.toast = Some(UndoToast {
                     text: e.to_string(),
-                    edge: None,
+                    pick: None,
+                    retry: None,
                 });
                 self.gx_toast_timer(cx);
             }

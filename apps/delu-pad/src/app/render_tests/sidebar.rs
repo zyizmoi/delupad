@@ -1115,7 +1115,7 @@ fn links_is_whole_or_the_glyph_never_gone_from_700_up(cx: &mut TestAppContext) {
         for title in ["Parking", long_title] {
             let rel = format!("{folder}/{title}.md");
             open_links_sweep_note(&ws, cx, &rel);
-            let expected_all = ws.read_with(cx, |w, cx| w.gx_chip(cx).map(|(all, _, _)| all));
+            let expected_all = ws.read_with(cx, |w, cx| w.gx_chip(cx).map(|(all, _)| all));
             assert!(
                 expected_all.is_some_and(|all| all >= seeded),
                 "{rel}: panel counts at least the seeded links (got {expected_all:?})"
