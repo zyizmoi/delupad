@@ -300,9 +300,9 @@ so readers in Journal notes currently get automatic questions and
 their passages can be sent for tensions. Migration consequence: on
 first run after the update, a person with Journal notes (or any
 skipped folder with notes) and questions on sees one line in the app,
-once: "Delu now skips Journal completely, as you set. It will not read
-those notes on its own. [Keep the skip] [Let Delu read Journal]".
-Let Delu read Journal removes the Journal chip (the way back); Keep
+once: "Delu no longer reads your Journal by itself. [OK] [Let Delu read
+it]" (two folders are named, three or more are counted: "3 of your
+folders"). Let Delu read it removes the chip (the way back); OK
 dismisses. Remembered in a new pref (`skip_notice_seen`); never shown
 twice, never blocks writing. Nobody's provider, consent or cadence
 changes with it.
