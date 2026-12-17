@@ -341,6 +341,10 @@ impl Editor {
     /// "Turn into": the block menu of the block holding the caret.
     pub(crate) fn touch_turn_into(&mut self, cx: &mut Context<Self>) {
         let b = self.core.sel.head.block;
+        // A Markdown table cell keeps only inline text: nothing to turn into there.
+        if !self.can_turn(b) {
+            return;
+        }
         self.open_block_menu(b, false, cx);
     }
 }

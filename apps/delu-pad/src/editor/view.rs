@@ -2164,7 +2164,12 @@ impl Editor {
         } else {
             String::new()
         };
-        let all: Vec<usize> = (0..menus::SLASH_ITEMS.len()).collect();
+        // In a Markdown table cell only inline content is written: the rows whose result the
+        // file drops are not offered (the round trip in menus.rs decides which).
+        let cell = self.markdown && self.core.cell_of(self.core.sel.head.block).is_some();
+        let all: Vec<usize> = (0..menus::SLASH_ITEMS.len())
+            .filter(|&i| !cell || menus::markdown_cell_ok(menus::SLASH_ITEMS[i].kind))
+            .collect();
         menus::delu_filter(&q, &all)
     }
 
@@ -2475,6 +2480,14 @@ impl Editor {
         // Whatever asks (the slash menu lists only these), a Markdown file gets
         // only blocks it can keep.
         if self.markdown && !menus::markdown_ok(kind) {
+            return;
+        }
+        // A Markdown table cell writes only inline text: an item the file drops would change
+        // the screen and not the file.
+        if self.markdown
+            && self.core.cell_of(self.core.sel.head.block).is_some()
+            && !menus::markdown_cell_ok(kind)
+        {
             return;
         }
         if let Some(s) = self.slash.take() {
@@ -2962,6 +2975,13 @@ impl Editor {
         any
     }
 
+    /// Whether `block` can become another kind here: a Markdown file writes a table cell as
+    /// its blocks' inline text, so a block in one keeps what it is (the words are written, the
+    /// kind is not).
+    pub fn can_turn(&self, block: BlockId) -> bool {
+        !(self.markdown && self.core.cell_of(block).is_some())
+    }
+
     pub fn turn(
         &mut self,
         kind: BlockKind,
@@ -2970,6 +2990,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let ids = self.core.selected_blocks();
+        if !ids.iter().all(|&id| self.can_turn(id)) {
+            return;
+        }
         let kind = match kind {
             BlockKind::Code { .. } => menus::code_block(&self.last_lang),
             BlockKind::Callout { .. } => self.new_callout_kind(),
@@ -4347,7 +4370,7 @@ impl Editor {
     fn on_turn_into(&mut self, _: &k::TurnInto, _w: &mut Window, cx: &mut Context<Self>) {
         let b = self.core.sel.head.block;
         let len = self.core.text_of(b).map_or(0, |t| t.text.len());
-        if len == 0 {
+        if len == 0 || !self.can_turn(b) {
             return;
         }
         self.core.sel = Selection {
@@ -5762,6 +5785,11 @@ impl Editor {
             }
             BlockAct::Align(a) => self.core.set_align(&[block], a),
             BlockAct::Turn(kind) => {
+                // The menu leaves it out for a block a Markdown table cell cannot keep; a
+                // shortcut or a stale menu does nothing.
+                if !self.can_turn(block) {
+                    return;
+                }
                 let kind = match kind {
                     BlockKind::Code { .. } => menus::code_block(&self.last_lang),
                     BlockKind::Callout { .. } => self.new_callout_kind(),
