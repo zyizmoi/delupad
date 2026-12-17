@@ -6,9 +6,9 @@ use crate::engine::{
     Tension, TensionQuery,
 };
 use crate::{
-    Areas, Decisions, Edge, EdgeId, EdgeType, Evidence, GraphData, GraphError, NodeData, NodeId,
-    NoteKey, NoteTexts, Origin, RelationEvent, SimilarPassage, SimilarityIndex, Status, Weight,
-    passage_evidence, shared_keywords,
+    Areas, Card, Decisions, Edge, EdgeId, EdgeType, Evidence, Find, GraphData, GraphError,
+    NodeData, NodeId, NoteKey, NoteTexts, Origin, RelationEvent, SimilarPassage, SimilarityIndex,
+    Status, Weight, passage_evidence, shared_keywords,
 };
 use delu_embed::Embedder;
 use petgraph::algo::astar;
@@ -298,6 +298,65 @@ impl PetGraphEngine {
             exact: ev.anchor.exact.clone(),
             cut: ev.cut,
         }
+    }
+
+    /// The tensions of `cards` ([`crate::tension_cards`]), newest first: one entry a card,
+    /// with the two passages of its find when it has one, and none otherwise. A person's
+    /// own "Disagrees" quotes nothing.
+    #[must_use]
+    pub fn tensions_of_cards(&self, cards: &[Card]) -> Vec<Tension> {
+        let mut out: Vec<Tension> = cards
+            .iter()
+            .filter_map(|card| self.tension_of(card))
+            .collect();
+        out.sort_by(|a, b| {
+            b.edge
+                .at
+                .cmp(&a.edge.at)
+                .then_with(|| a.edge.id.cmp(&b.edge.id))
+        });
+        out
+    }
+
+    fn tension_of(&self, card: &Card) -> Option<Tension> {
+        let find = card.find();
+        let (a, b) = find.map_or_else(|| (card.open(), card.other()), Find::notes);
+        let (na, nb) = (self.data.note_id(a)?, self.data.note_id(b)?);
+        let quotes: Vec<QuoteView> = find
+            .map(Find::passages)
+            .filter(|p| p.len() == 2 && p.iter().all(|ev| !ev.quote().is_empty()))
+            .map_or_else(Vec::new, |p| p.iter().map(Self::quote).collect());
+        let keywords = match quotes.as_slice() {
+            [x, y] => shared_keywords(&x.exact, &y.exact, 4),
+            _ => Vec::new(),
+        };
+        let area = |n: NodeId| self.areas.of_note.get(&n).copied();
+        Some(Tension {
+            areas: area(na).zip(area(nb)),
+            keywords,
+            edge: EdgeView {
+                id: find.map_or_else(
+                    || EdgeId::derive(EdgeType::PullsAgainst, a.as_str(), b.as_str(), ""),
+                    |f| f.edge().clone(),
+                ),
+                ty: EdgeType::PullsAgainst,
+                label: EdgeType::PullsAgainst.label().to_owned(),
+                from: self.endpoint(na),
+                to: self.endpoint(nb),
+                origin: if find.is_some() {
+                    Origin::Reader
+                } else {
+                    Origin::Authored
+                },
+                status: Status::Live,
+                weight: find.map_or(1.0, |f| f.confidence().weight().get()),
+                quotes,
+                reason: card.question().map(|r| r.as_str().to_owned()),
+                model: find.and_then(Find::model).map(str::to_owned),
+                at: find.map_or(0, Find::at),
+                key: None,
+            },
+        })
     }
 
     fn view(&self, e: &Edge) -> EdgeView {

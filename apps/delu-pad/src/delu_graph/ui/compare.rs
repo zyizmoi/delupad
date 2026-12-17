@@ -461,11 +461,13 @@ impl Workspace {
                             cx.notify();
                         },
                     )))
-                    .child(
-                        div().text_size(px(13.)).text_color(c(Token::Ink3)).child(
-                            "Side by side. Read only; the passage each side quotes is marked.",
-                        ),
-                    )
+                    .child(div().text_size(px(13.)).text_color(c(Token::Ink3)).child(
+                        if cmp.left.quote.is_empty() && cmp.right.quote.is_empty() {
+                            "Side by side. Read only."
+                        } else {
+                            "Side by side. Read only; the passage each side quotes is marked."
+                        },
+                    ))
                     .child(div().flex_1())
                     .child(kbd_s("esc", c(Token::Ink3))),
             )

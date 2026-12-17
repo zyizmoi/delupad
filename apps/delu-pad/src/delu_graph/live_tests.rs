@@ -675,9 +675,10 @@ fn a_graph_loaded_again_from_its_saved_state_is_the_graph_the_first_load_made(
     let _ = std::fs::remove_dir_all(lib);
 }
 
-/// Every tension the page can show has the two passages its wells promise.
+/// A tension shows the two passages a find rests on, each as its note has it, or none: the
+/// person's own "Disagrees" is listed too, and nothing is quoted for it.
 #[gpui::test]
-fn the_tensions_page_lists_only_evidence(cx: &mut TestAppContext) {
+fn the_tensions_page_quotes_only_what_the_notes_say(cx: &mut TestAppContext) {
     let lib = demo_copy();
     let (ws, vcx) = graph_open(cx, &lib);
     let list = ws.read_with(vcx, |w, cx| {
@@ -687,9 +688,17 @@ fn the_tensions_page_lists_only_evidence(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
 
+    assert!(!list.is_empty(), "the demo library has tensions");
     for t in list {
-        assert_eq!(t.edge.quotes.len(), 2);
-        assert!(t.edge.quotes.iter().all(|q| !q.exact.is_empty()));
+        assert!(matches!(t.edge.quotes.len(), 0 | 2), "{:?}", t.edge.quotes);
+        for q in &t.edge.quotes {
+            let text = std::fs::read_to_string(lib.join(q.note.as_str())).expect("the note");
+            assert!(
+                !q.exact.is_empty() && text.contains(&q.exact),
+                "{}",
+                q.exact
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(lib);
 }

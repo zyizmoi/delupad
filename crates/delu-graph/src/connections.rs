@@ -752,7 +752,8 @@ pub fn cards_seen(
 
 /// The edges that are not drawn or counted, so two notes have one line, one entry and
 /// one in every count (§3): under a person's mark, after an answer, a find whose passage
-/// changed or that was not sure enough, and every find of a pair but the one its card shows
+/// changed or that was not sure enough, every mark of a pair but the one that says its
+/// card's word, and every find of a pair but the one its card shows
 /// (tension first, then the surest). With `finds` off, every find is left out. `data`
 /// holds each edge's own status.
 #[must_use]
@@ -763,7 +764,11 @@ pub fn hidden_edges(
     finds: bool,
 ) -> Vec<EdgeId> {
     let pairs = gather(None, data, decisions, skipped_folders, Seen::all(true));
-    let answered = |a: &NoteKey, b: &NoteKey| pairs.get(&ordered(a, b)).and_then(|p| p.answered);
+    let not_related = |a: &NoteKey, b: &NoteKey| {
+        pairs
+            .get(&ordered(a, b))
+            .is_some_and(|p| p.answered == Some(Answered::NotRelated))
+    };
     let mut shown: HashSet<&EdgeId> = HashSet::new();
     for p in pairs.values() {
         if !finds || p.answered.is_some() || !p.marks.is_empty() {
@@ -778,32 +783,38 @@ pub fn hidden_edges(
         });
         shown.extend(best.map(|f| &f.edge));
     }
-    let marked = |e: &Edge| {
-        let (Some(a), Some(b)) = (note_of(data, e.from), note_of(data, e.to)) else {
-            return false;
-        };
-        pairs
-            .get(&ordered(a, b))
-            .is_some_and(|p| !p.marks.is_empty())
+    // Two marks of a pair are one line too: the one that says the card's word, the first
+    // by id.
+    let ends = |e: &Edge| {
+        let (a, b) = (note_of(data, e.from)?, note_of(data, e.to)?);
+        Some(if a <= b { (a, b) } else { (b, a) })
     };
+    let is_mark = |e: &Edge| e.origin == Origin::Authored && CardWord::of_relation(e.ty).is_some();
+    let rank = |e: &Edge| CardWord::of_relation(e.ty).map(CardWord::rank);
+    let mut mark_line: HashMap<(&NoteKey, &NoteKey), &Edge> = HashMap::new();
+    for e in data.edges().iter().filter(|e| is_mark(e)) {
+        let Some(pair) = ends(e) else {
+            continue;
+        };
+        let kept = mark_line.entry(pair).or_insert(e);
+        if (rank(e), kept.id.as_str()) > (rank(kept), e.id.as_str()) {
+            *kept = e;
+        }
+    }
     data.edges()
         .iter()
         .filter(|e| {
-            let said = || {
-                let (a, b) = (note_of(data, e.from)?, note_of(data, e.to)?);
-                answered(a, b)
-            };
-            // A margin note the person accepted stays drawn while nothing else answers or
-            // marks its two notes.
-            let find = is_find_edge(e, e.status)
-                && !shown.contains(&e.id)
-                && (e.status != Status::Confirmed || said().is_some() || marked(e));
+            let find = is_find_edge(e, e.status) && !shown.contains(&e.id);
+            let mark = is_mark(e)
+                && ends(e)
+                    .and_then(|pair| mark_line.get(&pair))
+                    .is_some_and(|kept| kept.id != e.id);
             // Not related also takes the line the device drew.
             let device = e.origin == Origin::Computed
                 && matches!(e.ty, EdgeType::SimilarTo | EdgeType::SameQuestion)
                 && e.status == Status::Live
-                && said() == Some(Answered::NotRelated);
-            find || device
+                && ends(e).is_some_and(|(a, b)| not_related(a, b));
+            find || mark || device
         })
         .map(|e| e.id.clone())
         .collect()
@@ -820,6 +831,25 @@ fn is_find_edge(e: &Edge, status: Status) -> bool {
                 | EdgeType::SameQuestion
         )
         && matches!(status, Status::Live | Status::Proposed | Status::Confirmed)
+}
+
+/// Every pair of notes whose card says Disagrees, one card for each, seen from the smaller
+/// path: the one rule for a tension in every list and count (§3, §5.5). `seen` is read as
+/// by [`cards_seen`].
+#[must_use]
+pub fn tension_cards(
+    data: &GraphData,
+    decisions: &Decisions,
+    skipped_folders: &[String],
+    seen: Seen<'_>,
+) -> Vec<Card> {
+    let there = |k: &NoteKey| data.note_id(k).is_some();
+    gather(None, data, decisions, skipped_folders, seen)
+        .into_iter()
+        .filter(|((a, b), _)| there(a) && there(b))
+        .filter_map(|((a, b), p)| card(&a, b, p, true))
+        .filter(|c| c.word == CardWord::Disagrees)
+        .collect()
 }
 
 /// What is known about each pair: for `open`'s pairs as (open, other), else by both paths.

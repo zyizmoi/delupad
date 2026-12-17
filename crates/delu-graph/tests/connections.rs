@@ -16,10 +16,10 @@ use delu_annot::Anchor;
 use delu_graph::{
     Actor, AiFact, Card, CardSource, CardWord, ChangeHere, Decisions, Edge, EdgeId, EdgeType,
     Evidence, ExtractConfig, FilesFact, FindAnswer, FindConfidence, GraphData, LastLineFacts,
-    LinePair, LogPick, MarkKey, NoteKey, NoteOp, NoteSource, Offer, Origin, Pick, PickEffect,
-    RelationEvent, RelationKey, Seen, SimilarFact, Sitting, Status, StemResolver, Undo,
+    LinePair, LogPick, MarkKey, NoteKey, NoteOp, NoteSource, Offer, Origin, PetGraphEngine, Pick,
+    PickEffect, RelationEvent, RelationKey, Seen, SimilarFact, Sitting, Status, StemResolver, Undo,
     UndoRefused, Weight, Wrote, cards, cards_seen, check_candidates, hidden_edges, ingest,
-    last_line, pick_effect, saved_finds,
+    last_line, pick_effect, saved_finds, tension_cards,
 };
 
 fn k(path: &str) -> NoteKey {
@@ -1115,6 +1115,100 @@ fn not_related_keeps_a_link() {
 }
 
 // ---- basis and candidates (H2, H3, L4, L5, L6)
+
+#[test]
+fn a_line_written_again_is_drawn_whatever_the_old_log_said_of_it() {
+    let data = vault(&[
+        ("a.md", "---\npulls_against: \"[[b]]\"\n---\n# A\n\nA\n"),
+        ("b.md", "# B\n\nB\n"),
+    ]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let taken = RelationEvent::Removed {
+        eid: "r1".into(),
+        edge: EdgeId::derive(EdgeType::PullsAgainst, a.as_str(), b.as_str(), ""),
+        ty: EdgeType::PullsAgainst,
+        a: a.clone(),
+        b: b.clone(),
+        a_idea: None,
+        b_idea: None,
+        by: Actor::User,
+        undo: false,
+        at: 3,
+    };
+    let log = Decisions::fold(&[
+        confirmed(&a, &b, EdgeType::PullsAgainst, "pulls_against", 2),
+        taken,
+    ]);
+    let (card, lines) = shown(&a, &b, &data, &log);
+    assert_eq!(card.expect("a card").word(), CardWord::Disagrees);
+    assert_eq!(lines, [EdgeType::PullsAgainst]);
+}
+
+#[test]
+fn two_different_marks_are_one_line_and_one_tension() {
+    let data = vault(&[
+        ("a.md", "---\nsupports: \"[[b]]\"\n---\n# A\n\nA\n"),
+        ("b.md", "---\npulls_against: \"[[a]]\"\n---\n# B\n\nB\n"),
+    ]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let (card, lines) = shown(&a, &b, &data, &Decisions::default());
+    assert_eq!(card.expect("a card").word(), CardWord::Disagrees);
+    assert_eq!(lines, [EdgeType::PullsAgainst], "one line");
+}
+
+#[test]
+fn the_same_mark_in_both_notes_is_one_line() {
+    let data = vault(&[
+        ("a.md", "---\nsupports: \"[[b]]\"\n---\n# A\n\nA\n"),
+        ("b.md", "---\nsupports: \"[[a]]\"\n---\n# B\n\nB\n"),
+    ]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let (_, lines) = shown(&a, &b, &data, &Decisions::default());
+    assert_eq!(lines, [EdgeType::Supports]);
+}
+
+/// The one rule for a tension: a pair whose card says Disagrees, once.
+#[test]
+fn a_tension_is_every_pair_whose_card_says_disagrees() {
+    let mut data = vault(&[
+        ("a.md", "---\nsupports: \"[[b]]\"\n---\n# A\n\nA\n"),
+        ("b.md", "---\npulls_against: \"[[a]]\"\n---\n# B\n\nB\n"),
+        ("c.md", "---\npulls_against: \"[[d]]\"\n---\n# C\n\nC\n"),
+        ("d.md", "# D\n\nD\n"),
+        ("e.md", "# E\n\nA passage that says one thing.\n"),
+        ("f.md", "# F\n\nA passage that says another.\n"),
+        ("g.md", "---\nsupports: \"[[h]]\"\n---\n# G\n\nG\n"),
+        ("h.md", "# H\n\nH\n"),
+    ]);
+    let (e, f) = (k("e.md"), k("f.md"));
+    let log = Decisions::fold(&[proposed(
+        &e,
+        &f,
+        EdgeType::PullsAgainst,
+        0.9,
+        &pair_basis(&data, &e, &f),
+        7,
+    )]);
+    log.apply(&mut data);
+    let found = tension_cards(&data, &log, &[], Seen::all(true));
+    let pairs: Vec<(&str, &str)> = found
+        .iter()
+        .map(|c| (c.open().as_str(), c.other().as_str()))
+        .collect();
+    assert_eq!(
+        pairs,
+        [("a.md", "b.md"), ("c.md", "d.md"), ("e.md", "f.md")]
+    );
+    let engine = PetGraphEngine::new(data).with_decisions(log);
+    let list = engine.tensions_of_cards(&found);
+    let quotes: Vec<usize> = list.iter().map(|t| t.edge.quotes.len()).collect();
+    assert_eq!(quotes, [2, 0, 0], "newest first, and no quote is made up");
+    assert_eq!(
+        list[0].edge.quotes[0].exact,
+        "A passage that says one thing."
+    );
+    assert_eq!(list[0].edge.reason.as_deref(), Some("Do these agree?"));
+}
 
 /// "Not related" about one passage, as this build and older ones log it: a `p:` basis of
 /// two passage hashes, on the similar edge, with no ideas.
