@@ -266,67 +266,6 @@ fn plain_inline(text: &str) -> String {
     out
 }
 
-#[cfg(test)]
-mod plain_evidence_tests {
-    use super::plain_evidence;
-
-    #[test]
-    fn links_show_their_words_only() {
-        assert_eq!(
-            plain_evidence("See [The Lisbon trip](../../Projects/The%20Lisbon%20trip.md) now"),
-            "See The Lisbon trip now"
-        );
-        assert_eq!(plain_evidence("a [[Ines|Inês]] b"), "a Inês b");
-        assert_eq!(plain_evidence("a [[Ines]] b"), "a Ines b");
-        assert_eq!(plain_evidence("![alt text](img.png)"), "alt text");
-        assert_eq!(plain_evidence("![[Ines]]"), "Ines");
-        assert_eq!(plain_evidence("plain words only"), "plain words only");
-        assert_eq!(
-            plain_evidence("a [bracket with no link"),
-            "a [bracket with no link"
-        );
-        assert_eq!(plain_evidence("a [[unclosed"), "a [[unclosed");
-    }
-
-    #[test]
-    fn markdown_structure_shows_the_words_only() {
-        assert_eq!(
-            plain_evidence("The **bus is ours** because [[Walking is great|walking]] matters."),
-            "The bus is ours because walking matters."
-        );
-        assert_eq!(
-            plain_evidence("- first point\n- second point"),
-            "first point second point"
-        );
-        assert_eq!(
-            plain_evidence("* item one\n2. item two"),
-            "item one item two"
-        );
-        assert_eq!(
-            plain_evidence("> [!NOTE]\n> Mind the wet platform."),
-            "Mind the wet platform."
-        );
-        assert_eq!(
-            plain_evidence("> [!NOTE] Mind the wet platform."),
-            "Mind the wet platform."
-        );
-        assert_eq!(
-            plain_evidence("## A heading\n\nBody words."),
-            "A heading Body words."
-        );
-        assert_eq!(
-            plain_evidence("Use `code` and *soft* words here."),
-            "Use code and soft words here."
-        );
-        assert_eq!(plain_evidence("snake_case stays"), "snake_case stays");
-        assert_eq!(plain_evidence("2 * 3 = 6"), "2 * 3 = 6");
-        assert_eq!(
-            plain_evidence("| Name | Buses |\n|---|---|\n| ours | yes |"),
-            "Name Buses ours yes"
-        );
-    }
-}
-
 /// One line under a link entry: its plain text and the row a tap picks.
 pub(crate) struct LinkLine {
     pub text: String,
@@ -1514,12 +1453,16 @@ impl Workspace {
         {
             out.push(near);
         }
-        let cites = show(Filter::Cites)
-            .then(|| self.gx_cites(me, cx))
-            .unwrap_or_default();
-        let tags = show(Filter::Tags)
-            .then(|| self.gx_shared_tags(me, cx))
-            .unwrap_or_default();
+        let cites = if show(Filter::Cites) {
+            self.gx_cites(me, cx)
+        } else {
+            Default::default()
+        };
+        let tags = if show(Filter::Tags) {
+            self.gx_shared_tags(me, cx)
+        } else {
+            Default::default()
+        };
         let similar = group(Group::Similar);
         let count = similar.len() + cites.len() + tags.len();
         if count > 0 {
@@ -3326,5 +3269,66 @@ impl Workspace {
                 .children(out)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod plain_evidence_tests {
+    use super::plain_evidence;
+
+    #[test]
+    fn links_show_their_words_only() {
+        assert_eq!(
+            plain_evidence("See [The Lisbon trip](../../Projects/The%20Lisbon%20trip.md) now"),
+            "See The Lisbon trip now"
+        );
+        assert_eq!(plain_evidence("a [[Ines|Inês]] b"), "a Inês b");
+        assert_eq!(plain_evidence("a [[Ines]] b"), "a Ines b");
+        assert_eq!(plain_evidence("![alt text](img.png)"), "alt text");
+        assert_eq!(plain_evidence("![[Ines]]"), "Ines");
+        assert_eq!(plain_evidence("plain words only"), "plain words only");
+        assert_eq!(
+            plain_evidence("a [bracket with no link"),
+            "a [bracket with no link"
+        );
+        assert_eq!(plain_evidence("a [[unclosed"), "a [[unclosed");
+    }
+
+    #[test]
+    fn markdown_structure_shows_the_words_only() {
+        assert_eq!(
+            plain_evidence("The **bus is ours** because [[Walking is great|walking]] matters."),
+            "The bus is ours because walking matters."
+        );
+        assert_eq!(
+            plain_evidence("- first point\n- second point"),
+            "first point second point"
+        );
+        assert_eq!(
+            plain_evidence("* item one\n2. item two"),
+            "item one item two"
+        );
+        assert_eq!(
+            plain_evidence("> [!NOTE]\n> Mind the wet platform."),
+            "Mind the wet platform."
+        );
+        assert_eq!(
+            plain_evidence("> [!NOTE] Mind the wet platform."),
+            "Mind the wet platform."
+        );
+        assert_eq!(
+            plain_evidence("## A heading\n\nBody words."),
+            "A heading Body words."
+        );
+        assert_eq!(
+            plain_evidence("Use `code` and *soft* words here."),
+            "Use code and soft words here."
+        );
+        assert_eq!(plain_evidence("snake_case stays"), "snake_case stays");
+        assert_eq!(plain_evidence("2 * 3 = 6"), "2 * 3 = 6");
+        assert_eq!(
+            plain_evidence("| Name | Buses |\n|---|---|\n| ours | yes |"),
+            "Name Buses ours yes"
+        );
     }
 }
