@@ -391,9 +391,15 @@ impl RenderOnce for Button {
             })
             .when_some(icon_r, |d, n| d.child(icon(&n, sz.icon(square), fg)))
             .when_some(kbd, |d, k| {
+                let cap = id.clone();
                 d.child(
                     crate::design::badge::key_hint_style(
                         div()
+                            .when(cfg!(test), |d| {
+                                d.debug_selector(move || {
+                                    cap.map_or_else(String::new, |id| format!("kbd-{id}"))
+                                })
+                            })
                             .flex_none()
                             .h(px(18.))
                             .min_w(px(18.))

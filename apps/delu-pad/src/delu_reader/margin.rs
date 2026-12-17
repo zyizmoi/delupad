@@ -118,6 +118,14 @@ fn ink(t: Token) -> Hsla {
     delu::color(t)
 }
 
+/// Whether the open card's keys are heard: the margin holds the focus and no field on a card
+/// does. A key chip is drawn only then; while the text or a field has the keys, none is.
+pub(super) fn card_keys(r: &super::state::DeluReader, window: &Window, cx: &App) -> bool {
+    r.focus.contains_focused(window, cx)
+        && !r.reply_field.focus_handle(cx).is_focused(window)
+        && !r.note_field.focus_handle(cx).is_focused(window)
+}
+
 impl Render for MarginView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(ws) = self.ws.upgrade() else {
@@ -148,6 +156,7 @@ impl Render for MarginView {
         );
         // The note whose save failed: its card carries the retry line.
         let failed_note = r.comment_failed.as_ref().map(|(id, _, _)| id.clone());
+        let keys = card_keys(r, window, cx);
         let comments_trouble = r.comments_trouble;
         let card_failed = r.card_failed.clone();
         let composed = r.beside.get();
@@ -372,16 +381,26 @@ impl Render for MarginView {
                 }
                 let Some(ws) = this.ws.upgrade() else { return };
                 let id = ws.read(cx).reader.selected.clone();
-                // typing in a note or reply field is not a command
-                if ws.read(cx).reader.editing.is_some() || ws.read(cx).reader.replying.is_some() {
+                // typing in a note or reply field is not a command, and a card that is its
+                // comment's field shows no chips
+                if !card_keys(&ws.read(cx).reader, window, cx)
+                    || (id.is_some() && ws.read(cx).reader.editing == id)
+                {
                     return;
                 }
                 let key = ev.keystroke.key.as_str();
                 let Some(id) = id else {
                     // No card open: the Detached-only sheet (the pill put the
-                    // keys here) still hears its Esc.
-                    if key == "escape" && ws.read(cx).reader.sheet_alone {
-                        ws.update(cx, |w, cx| w.reader_close_detached_sheet(window, cx));
+                    // keys here) still hears its Esc, and after a card has gone
+                    // (Fair point, Dismiss, Delete) Esc gives the keys back.
+                    if key == "escape" {
+                        ws.update(cx, |w, cx| {
+                            if w.reader.sheet_alone {
+                                w.reader_close_detached_sheet(window, cx);
+                            } else {
+                                w.reader_select(None, window, cx);
+                            }
+                        });
                         cx.stop_propagation();
                     }
                     return;
@@ -521,6 +540,7 @@ impl Render for MarginView {
                     own_card(
                         c,
                         open,
+                        keys,
                         editing.as_deref() == Some(c.id.as_str()),
                         failed_note.as_deref() == Some(c.id.as_str()),
                         card_failed_text(&card_failed, &c.id),
@@ -534,6 +554,7 @@ impl Render for MarginView {
                     card(
                         c,
                         open,
+                        keys,
                         replying.as_deref() == Some(c.id.as_str()),
                         drafts.get(&c.id).cloned(),
                         card_failed_text(&card_failed, &c.id),
@@ -613,6 +634,7 @@ impl Render for MarginView {
                             c,
                             true,
                             false,
+                            false,
                             drafts.get(&c.id).cloned(),
                             None,
                             field.clone(),
@@ -646,6 +668,7 @@ impl Render for MarginView {
                             false,
                             false,
                             false,
+                            false,
                             None,
                             hls.iter().any(|h| h.quote == c.quote),
                             note_field.clone(),
@@ -656,6 +679,7 @@ impl Render for MarginView {
                     } else {
                         card(
                             c,
+                            false,
                             false,
                             false,
                             drafts.get(&c.id).cloned(),
@@ -785,6 +809,7 @@ impl Render for MarginView {
                 &detached,
                 detached_open,
                 selected.clone(),
+                keys,
                 has_selection,
                 flashing,
                 hint_id.clone(),
@@ -1427,6 +1452,7 @@ fn card_failed_text(failed: &Option<(String, bool)>, id: &str) -> Option<String>
 fn card(
     c: &Card,
     open: bool,
+    keys: bool,
     replying: bool,
     draft: Option<String>,
     failed_line: Option<String>,
@@ -1466,16 +1492,12 @@ fn card(
                 .ws
                 .update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
         }))
+        // a press here must not reach the editor underneath: the caret stays where it was
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
-            let id = id.clone();
-            let _ = this.ws.update(cx, |w, cx| {
-                let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
-                    None
-                } else {
-                    Some(id)
-                };
-                w.reader_select(next, window, cx)
-            });
+            let _ = this
+                .ws
+                .update(cx, |w, cx| w.reader_press_card(&id, window, cx));
         }))
         .child(label_row(c, open, pos));
     // A half-typed reply waits in its card, in the field's own box; a press opens the field on it.
@@ -1675,7 +1697,7 @@ fn card(
                     .sized(ButtonSize::Xs)
                     .h(px(26.))
                     .label("Fair point")
-                    .kbd("A")
+                    .when(keys, |b| b.kbd("A"))
                     .on_click(act(Action::Accept, a)),
             )
             .child(
@@ -1683,7 +1705,7 @@ fn card(
                     .sized(ButtonSize::Xs)
                     .h(px(26.))
                     .label("Dismiss")
-                    .kbd("D")
+                    .when(keys, |b| b.kbd("D"))
                     .on_click(act(Action::Dismiss, d)),
             )
             .child(
@@ -1691,7 +1713,7 @@ fn card(
                     .sized(ButtonSize::Xs)
                     .h(px(26.))
                     .label("Argue back")
-                    .kbd("R")
+                    .when(keys, |b| b.kbd("R"))
                     .debug_selector(|| "note-argue".into())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         // Argue back opens the reply field; the card must stay open for it.
@@ -1728,6 +1750,7 @@ fn card(
 fn own_card(
     c: &Card,
     open: bool,
+    keys: bool,
     editing: bool,
     failed: bool,
     card_failed_line: Option<String>,
@@ -1853,7 +1876,7 @@ fn own_card(
                     Button::outline("own-edit")
                         .sized(ButtonSize::Xs)
                         .label("Edit")
-                        .kbd("E")
+                        .when(keys, |b| b.kbd("E"))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             let id = e.clone();
@@ -1867,7 +1890,7 @@ fn own_card(
                         .when(cfg!(test), |b| b.debug_selector(|| "own-delete".into()))
                         .sized(ButtonSize::Xs)
                         .label("Delete")
-                        .kbd("D")
+                        .when(keys, |b| b.kbd("D"))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             let id = d.clone();
@@ -1887,16 +1910,12 @@ fn own_card(
                 .ws
                 .update(cx, |w, cx| w.reader_hover_card(over.then_some(id), cx));
         }))
+        // a press here must not reach the editor underneath: the caret stays where it was
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
-            let id = id.clone();
-            let _ = this.ws.update(cx, |w, cx| {
-                let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
-                    None
-                } else {
-                    Some(id)
-                };
-                w.reader_select(next, window, cx)
-            });
+            let _ = this
+                .ws
+                .update(cx, |w, cx| w.reader_press_card(&id, window, cx));
         }));
     if open {
         base.py(px(12.))
@@ -1943,6 +1962,7 @@ fn detached_section(
     items: &[super::state::Detached],
     open: bool,
     selected: Option<String>,
+    keys: bool,
     has_selection: bool,
     flashing: bool,
     hint_id: Option<String>,
@@ -1962,6 +1982,7 @@ fn detached_section(
             items,
             open,
             selected,
+            keys,
             has_selection,
             flashing,
             hint_id,
@@ -1978,6 +1999,7 @@ pub(super) fn detached_group(
     items: &[super::state::Detached],
     open: bool,
     selected: Option<String>,
+    keys: bool,
     has_selection: bool,
     flashing: bool,
     hint_id: Option<String>,
@@ -2057,6 +2079,10 @@ pub(super) fn detached_group(
             // bottom edge.
             let mut item = div()
                 .id(SharedString::from(format!("detached-{}", d.id)))
+                .when(cfg!(test), |i| {
+                    let id = d.id.clone();
+                    i.debug_selector(move || format!("detached-item-{id}"))
+                })
                 .relative()
                 .flex()
                 .flex_col()
@@ -2079,15 +2105,9 @@ pub(super) fn detached_group(
                         })
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
-                    let id = s.clone();
-                    let _ = this.ws.update(cx, |w, cx| {
-                        let next = if w.reader.selected.as_deref() == Some(id.as_str()) {
-                            None
-                        } else {
-                            Some(id)
-                        };
-                        w.reader_select(next, window, cx)
-                    });
+                    let _ = this
+                        .ws
+                        .update(cx, |w, cx| w.reader_press_card(&s, window, cx));
                 }))
                 .child(
                     div()
@@ -2168,7 +2188,7 @@ pub(super) fn detached_group(
                                         b.debug_selector(|| "detached-reattach".into())
                                     })
                                     .label("Re-attach to selection")
-                                    .when(picked, |b| b.kbd("R"))
+                                    .when(picked && keys, |b| b.kbd("R"))
                                     .when(dim, |b| b.disabled(true))
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
@@ -2190,7 +2210,7 @@ pub(super) fn detached_group(
                                     b.debug_selector(|| "detached-delete".into())
                                 })
                                 .label("Delete")
-                                .when(picked, |b| b.kbd("D"))
+                                .when(picked && keys, |b| b.kbd("D"))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     cx.stop_propagation();
                                     let ids = x.clone();

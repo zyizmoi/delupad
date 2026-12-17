@@ -1003,6 +1003,10 @@ impl MarginView {
             .upgrade()
             .map(|ws| ws.read(cx).reader.selected.clone())
             .unwrap_or_default();
+        let keys = self
+            .ws
+            .upgrade()
+            .is_some_and(|ws| super::margin::card_keys(&ws.read(cx).reader, window, cx));
         let (comments_trouble, card_failed_id) = self
             .ws
             .upgrade()
@@ -1106,6 +1110,7 @@ impl MarginView {
                             items,
                             open,
                             selected,
+                            keys,
                             true,
                             false,
                             None,
@@ -1169,6 +1174,10 @@ impl MarginView {
             .upgrade()
             .map(|ws| ws.read(cx).reader.selected.clone())
             .unwrap_or_default();
+        let keys = self
+            .ws
+            .upgrade()
+            .is_some_and(|ws| super::margin::card_keys(&ws.read(cx).reader, window, cx));
         // The detached entry hint flashes here too on touch widths where
         // R is a button press, not the phone sheet's arm-and-attach flow.
         let (hint_id, hint_flashing) = self.ws.upgrade().map_or((None, false), |ws| {
@@ -1391,6 +1400,7 @@ impl MarginView {
                                 detached_items,
                                 detached_open,
                                 selected,
+                                keys,
                                 true,
                                 hint_flashing,
                                 hint_id.clone(),

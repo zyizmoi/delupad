@@ -8,6 +8,10 @@
 
 mod ai;
 
+#[cfg(not(target_family = "wasm"))]
+#[path = "render_tests/card_keys.rs"]
+mod card_keys;
+
 mod check_nav;
 #[cfg(not(target_family = "wasm"))]
 #[path = "render_tests/comment_undo.rs"]

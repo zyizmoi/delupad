@@ -579,9 +579,8 @@ impl Workspace {
         }
         self.reader_select(Some(id), window, cx);
         if let (Some(b), Some(ed)) = (block, self.editor.clone()) {
-            ed.update(cx, |e, cx| e.scroll_to_block(crate::model::BlockId(b), cx));
-            // the caret moved with the scroll; keys A / D / P / R still go to the margin
-            window.focus(&self.reader.focus, cx);
+            // the caret and a selection made for a re-attach stay put (DESIGN.md, ⌥] / ⌥[)
+            ed.update(cx, |e, cx| e.reveal_block(crate::model::BlockId(b), cx));
         }
     }
 
@@ -1846,9 +1845,10 @@ impl Workspace {
                     _ => {}
                 },
             ));
-            self.reader.subs.push(cx.subscribe(
+            self.reader.subs.push(cx.subscribe_in(
                 &field,
-                |w, _, ev: &crate::input::TextFieldEvent, cx| match ev {
+                window,
+                |w, _, ev: &crate::input::TextFieldEvent, window, cx| match ev {
                     crate::input::TextFieldEvent::Submit => w.reader_submit_reply(cx),
                     crate::input::TextFieldEvent::Changed => w.reader_reply_typed(cx),
                     crate::input::TextFieldEvent::Cancel => {
@@ -1857,6 +1857,8 @@ impl Workspace {
                             w.reader.reply_drafts.remove(&id);
                             w.reader_keep_replies(cx);
                         }
+                        // the field goes, its card stays open: the keys are the card's again
+                        window.focus(&w.reader.focus, cx);
                         w.reader_refresh(cx);
                     }
                     _ => {}
@@ -4324,6 +4326,30 @@ impl Workspace {
         self.reader_hover_span(ann, cx);
     }
 
+    /// Whether the margin draws cards that could take the keys: not in focus mode, and not
+    /// while a narrow window has the margin put away.
+    fn reader_cards_drawn(&self) -> bool {
+        use super::state::{MarginMode, margin_mode};
+        use crate::delu_mobile::metrics::{MarginShape, current_shape};
+        let shape = current_shape();
+        !self.reader.calm
+            && (shape == MarginShape::Gutter
+                || margin_mode(shape, self.reader.margin_open) != MarginMode::Hidden)
+    }
+
+    /// A press on a card or a Detached entry picks it. On the one already open it gives the
+    /// card the keys back; with the keys already there it shuts it.
+    pub(crate) fn reader_press_card(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shut = self.reader.selected.as_deref() == Some(id)
+            && self.reader.focus.contains_focused(window, cx);
+        self.reader_select((!shut).then(|| id.to_owned()), window, cx);
+    }
+
     /// Selects a note (opens it in the margin, highlights its span).
     pub(crate) fn reader_select(
         &mut self,
@@ -4337,9 +4363,6 @@ impl Workspace {
         }
         self.reader.sheet_alone = false;
         let opened = id.is_some() && self.reader.selected != id;
-        let own = id
-            .as_ref()
-            .is_some_and(|i| self.reader.cards.iter().any(|c| &c.id == i && c.is_own()));
         self.reader.selected = id;
         // a card or the phone sheet arriving is a playful moment: Delu perks up (its limiter decides)
         if opened {
@@ -4351,10 +4374,13 @@ impl Workspace {
             self.reader_keep_replies(cx);
             self.reader.replying = None;
         }
-        if self.reader.selected.is_some() && own {
-            // your own note takes no keys of its own from the margin: selecting text on it must still work
-        } else if self.reader.selected.is_some() {
-            window.focus(&self.reader.focus, cx);
+        if self.reader.selected.is_some() {
+            // a comment being written keeps the keys in its field
+            let writing =
+                self.reader.editing.is_some() && self.reader.editing == self.reader.selected;
+            if !writing && self.reader_cards_drawn() {
+                window.focus(&self.reader.focus, cx);
+            }
         } else if let Some(ed) = &self.editor {
             let f = ed.read(cx).focus.clone();
             window.focus(&f, cx);

@@ -1018,13 +1018,15 @@ All frames are in [design/voice/](design/voice/): desktop 1440 × 1100, phone 39
 | ⌘K | Palette (`>` commands, `#` tags) |
 | ⌘↵ | Check me |
 | ⌥] / ⌥[ | Next / previous margin note; the caret stays put |
-| A, D, R, P | Fair point, Dismiss, Argue back, pin (while a note is open) |
+| A, D, R, P | Fair point, Dismiss, Argue back, pin (while a note is open and has the keys) |
 | E, D | Edit, delete your own note |
 | Esc | Close the top layer, then return to the caret. In Settings, the Graph or Trash with nothing open on top: go back (§10b). System back does the same. |
 | ⌘[ / ⌘] | Back and Forward through the window's history |
 | ⌘W | In Settings, the Graph or Trash: close the view and go back. Again, or in a note: close the window |
 | ⌘. , ⌘\ , ⌘, | Focus mode, sidebar, settings |
 | ⌥↑ / ⌥↓, ⇥ / ⇧⇥ | Move block, nest and un-nest |
+
+**Card keys.** A card that shows key chips has the keys; while the text or a field has them, no chip shows. Picking a card (a press on it, ⌥] / ⌥[, or a press on its underlined words) gives it the keys, your own comment included. A press into the text, the open card's own words included, or Esc gives them back with the caret where it was. A press on an open card that lost them gives them back to the card; only then does the next press shut it.
 
 **Screen reader equivalents**
 
