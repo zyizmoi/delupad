@@ -363,6 +363,11 @@ impl Workspace {
             move |prefs| {
                 prefs.reader.confirm();
                 prefs.reader.cadence = cadence;
+                // The yes turns comparing on for someone who never chose. Written down: what
+                // Delu then finds must not be read at the next start as an earlier switch-off.
+                if !prefs.graph.ai_relations_decided {
+                    prefs.graph.set_ai_relations(true);
+                }
             },
             cx,
         );
