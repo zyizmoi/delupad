@@ -124,10 +124,10 @@ apk release
 runs "--features beta" "a numbered beta's release APK"
 hasnt keychain "the preflight"
 apk debug
-runs "--features perf-hud" "a numbered beta's debug APK"
+hasnt beta "a numbered beta's debug APK"
 apk debug DELU_APP_FEATURES=beta
-runs "--features perf-hud,beta" "a debug APK asked for the beta feature"
-apk release DELU_APP_FEATURES=voice
+runs ",beta" "a debug APK asked for the beta feature, beside its own"
+apk release DELU_APP_FEATURES=nonsense
 hasnt ndk "a feature the APK does not take"
 version 0.2.0
 apk release
