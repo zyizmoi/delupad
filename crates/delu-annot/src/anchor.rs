@@ -590,6 +590,43 @@ fn rebuild_found(
     (found, stale)
 }
 
+/// The state `ann` has on `text`, where its anchor already points: for one whose state was set
+/// aside (hidden while an Undo was on offer) and is given back. The same rules as
+/// [`reanchor_all`]: [`State::Stale`] when its block changed meanwhile, [`State::Uncertain`] when
+/// two places read alike, [`State::Detached`] when the quote is gone, else [`State::Open`].
+/// Accepted, Dismissed and Pinned are returned as they are.
+///
+/// ```
+/// use delu_annot::{Anchor, Annotation, Author, Kind, State, state_on};
+/// let anchor = Anchor::from_range("Keep this.", 0, 4).with_block_hash("Keep this.");
+/// let a = Annotation::new("a", "n", Kind::Highlight, Author::User, anchor, 0);
+/// assert_eq!(state_on(&a, "Keep this."), State::Open);
+/// assert_eq!(state_on(&a, "Keep that."), State::Stale);
+/// assert_eq!(state_on(&a, "Gone."), State::Detached);
+/// ```
+#[must_use]
+pub fn state_on(ann: &Annotation, text: &str) -> State {
+    if !matches!(
+        ann.state,
+        State::Open | State::Stale | State::Uncertain | State::Detached
+    ) {
+        return ann.state;
+    }
+    let hay: Vec<char> = text.chars().collect();
+    let min_score = (ann.state != State::Detached).then_some(DEFAULT_MIN_SCORE);
+    match locate_in(&hay, &ann.anchor, min_score) {
+        Located::Exact { start, end } | Located::Fuzzy { start, end, .. } => {
+            let now = Anchor::from_range(text, start, end).with_block_hash(text);
+            match &ann.anchor.block_hash {
+                Some(then) if now.block_hash.as_ref() != Some(then) => State::Stale,
+                _ => State::Open,
+            }
+        }
+        Located::Uncertain { .. } => State::Uncertain,
+        Located::NotFound => State::Detached,
+    }
+}
+
 /// Re-anchors every annotation after the note changed from `old_text` to `new_text`.
 ///
 /// Never deletes: the output has the same annotations in the same order. For each one the

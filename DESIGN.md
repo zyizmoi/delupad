@@ -379,7 +379,7 @@ States:
 | Replying | Thread under the body. The writer in serif italic 15, the reader in sans 13.5. Input bordered `--rule-3` on `--raised`, in the prose face. |
 | Accepted | Closes to the kind row with a tick. Counts as an open point. |
 | Dismissed | "Dismissed · Undo" at 55 % opacity for 8 s, then gone. |
-| Deleted (your comment, or a Detached entry) | The same line as Dismissed, reading "Deleted · Undo": where the card or entry was, in the margin, the phone sheet or the in-flow card. Undo brings it back whole, replies and half-typed reply included. It is final after the 8 s, or on leaving the note or quitting. Every window on the note shows the line. |
+| Deleted (your comment, or a Detached entry) | The same line as Dismissed, reading "Deleted · Undo": where the card or entry was, in the margin, the phone sheet or the in-flow card. Undo brings it back whole, replies and half-typed reply included. It is final after the 8 s, on leaving the note for any page (folder, list, Graph, Settings, Trash) or on quitting. After a crash or a closed tab inside the 8 s your comment is back. Every window on the note shows the line. |
 | Pinned | Pin icon in the kind row. Survives focus mode as a glyph. |
 | Stale / detached | Grey, labelled "text changed". Listed under "Detached (n)" with "Re-attach to selection" and "Delete". Never silently deleted. |
 

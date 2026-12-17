@@ -1692,8 +1692,10 @@ impl Workspace {
             this.reader_undos_changed(cx)
         })
         .detach();
-        // Whatever changed, keys left on a card that has gone go back to the text.
+        // Whatever changed: another page ends the note's Undo offers, and keys left on a card
+        // that has gone go back to the text.
         cx.observe_in(&cx.entity(), window, |this, _, window, cx| {
+            this.reader_end_undos_if_left(cx);
             this.reader_settle_keys(window, cx)
         })
         .detach();
