@@ -4278,11 +4278,16 @@ impl Workspace {
     /// "Back to note" at the top left of the page bar. No Done button, no
     /// title-bar ✕ (that reads as closing the window); Esc does the same.
     /// Keeps the `settings-close` debug id the render tests drive.
-    pub(crate) fn settings_back_button(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn settings_back_button(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let t = td();
         let name = self.back_name();
-        div()
+        let back = div()
             .id("settings-close")
+            .debug_selector(|| "settings-close".into())
             .debug_selector(|| "settings-close".to_string())
             .no_drag()
             .h(px(crate::shell::chrome::target()))
@@ -4304,13 +4309,23 @@ impl Workspace {
                     .child("Back to note"),
             )
             .tip(&format!("Back to {name}"), Some("Esc"))
-            .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
-            .into_any_element()
+            .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)));
+        // after the yes, or Not now, on the way through Set up it takes the keys (§5.3)
+        let back = if self.gx.line.from_set_up() {
+            crate::design::focus::control(back, 10., false, false, false, window, cx)
+        } else {
+            back
+        };
+        if self.gx.line.focus_back.take() {
+            let handle = crate::design::focus::handle(&"settings-close".into(), window, cx);
+            window.on_next_frame(move |window, cx| window.focus(&handle, cx));
+        }
+        back.into_any_element()
     }
 
     /// The bar over a Settings page: the shared leading cluster, the crumb and the close, on
     /// every layout (DESIGN.md 10b, "One rule for every full-page view").
-    pub(crate) fn settings_bar(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn settings_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::shell::chrome::{self, Toggle};
         let env = delu_mobile::env(cx);
         let layout = env.layout;
@@ -4448,7 +4463,7 @@ impl Workspace {
                 .items_center()
                 .gap(chrome::gap())
                 .child(chrome::leading(self, toggle, false, false, group_dx, cx))
-                .child(self.settings_back_button(cx))
+                .child(self.settings_back_button(window, cx))
                 .into_any_element()
         } else {
             chrome::leading(self, toggle, !phone, true, group_dx, cx).into_any_element()
@@ -4481,10 +4496,15 @@ impl Workspace {
                     .title_bar()
                     .child(chrome::by(group_dx, leading))
                     .when(!phone, |d| {
-                        d.child(chrome::by(group_dx, self.settings_back_button(cx)))
+                        d.child(chrome::by(group_dx, self.settings_back_button(window, cx)))
                     })
                     .child(chrome::by(group_dx, title))
-                    .child(div().flex_1()),
+                    .child(div().flex_1())
+                    // from Set up, a phone's page has Back to note at the top as well (§5.3);
+                    // the list of pages has it beside the sidebar toggle already
+                    .when(phone && !list && self.gx.line.from_set_up(), |d| {
+                        d.child(self.settings_back_button(window, cx))
+                    }),
             )
             .into_any_element()
     }
@@ -4492,7 +4512,11 @@ impl Workspace {
     /// The phone's list of Settings pages: "‹ place", the title, one row per page with its chevron
     /// (design/navigation/phone-settings.png). A row opens the page; the chevron of the bar then
     /// reads "‹ Settings".
-    pub(crate) fn phone_settings_list(&self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn phone_settings_list(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         // The six pages, then About as the list's last row (the column
         // footer's phone shape; ux-simplify slice 10).
         let mut pages: Vec<_> = crate::settings::NAV.iter().flatten().copied().collect();
@@ -4522,7 +4546,7 @@ impl Workspace {
                 })
             })
             .collect();
-        let bar = self.settings_bar(cx);
+        let bar = self.settings_bar(window, cx);
         div()
             .flex_1()
             .min_w_0()
@@ -4961,6 +4985,15 @@ impl Workspace {
         if focus_leaves {
             let h = leaves_focus_handle(window, cx);
             window.on_next_frame(move |w, cx| w.focus(&h, cx));
+        }
+        // Set up from the Connections list lands on the first provider (§5.3).
+        if self.gx.line.focus_providers.take() {
+            let top = sentence_focus_handle(window, cx);
+            window.on_next_frame(move |window, cx| {
+                window.focus(&top, cx);
+                window.focus_next(cx);
+                crate::design::focus::show(window);
+            });
         }
         let reader_scroll = crate::design::scroll::handle("reader-page");
         // A Tab stop below the fold scrolls the page just enough to show it

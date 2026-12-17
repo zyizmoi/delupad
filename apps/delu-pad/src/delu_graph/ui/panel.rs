@@ -359,6 +359,15 @@ pub(crate) fn folder_of(path: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The foot's words as they are read aloud: without the counts, so a download or an indexing
+/// run is announced once and not at every step.
+fn said_status(text: &str) -> &str {
+    match text.find(|c: char| c.is_ascii_digit()) {
+        Some(at) => text[..at].trim_end_matches([' ', '\u{b7}']),
+        None => text,
+    }
+}
+
 pub(crate) fn ago(at: i64) -> String {
     crate::ui::when_at(delu_doc::time::now(), (at.max(0) as u64) / 1000)
 }
@@ -1507,7 +1516,7 @@ impl Workspace {
         // Passages near the paragraph being written come before the similar notes (the
         // live group, with its working states); no note stands in both.
         if show(Filter::Similar)
-            && let Some(near) = self.gx_live_group(me, window, cx, false)
+            && let Some(near) = self.gx_live_group(me, window, cx)
         {
             out.push(near);
         }
@@ -1567,13 +1576,23 @@ impl Workspace {
             window,
             cx,
         );
-        // The working states (off, needs-download, indexing, failed...) go last,
-        // after every group, only while nothing is hidden — never between groups or
-        // against a card.
+        // A build that cannot find similar notes says so, after every group, while nothing
+        // is hidden. Every other state of the files is the foot's and the last line's.
         if mask == ALL_ON
-            && let Some(state) = self.gx_live_group(me, window, cx, true)
+            && crate::delu_sync::capability::meaning_search(self)
+                == crate::delu_sync::capability::MeaningSearch::DesktopOnly
         {
-            out.push(state);
+            out.push(
+                div()
+                    .debug_selector(|| "gx-live-desktop-only".into())
+                    .pt(px(14.))
+                    .pb(px(10.))
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .text_color(c(Token::Ink2))
+                    .child("Similar notes work only in the desktop app and on Android.")
+                    .into_any_element(),
+            );
         }
         out
     }
@@ -2012,7 +2031,7 @@ impl Workspace {
                    cx: &mut Context<Self>| {
             let on = filter == Some(value);
             let count = counts.of(value);
-            let el = gpui::ElementId::Name(SharedString::from(format!("cx-chip-{name}")));
+            let el = value.id();
             let handle = crate::design::focus::handle(&el, window, cx);
             let focused = crate::design::focus::showing(&el, window, cx);
             let mut chip = div()
@@ -2183,7 +2202,7 @@ impl Workspace {
                     "Show all brings this note's connections back.",
                 ),
                 _ => (
-                    "No connections yet",
+                    "Nothing here yet",
                     "Link to a note: type @ or [[, or keep writing.",
                 ),
             };
@@ -2228,6 +2247,8 @@ impl Workspace {
                 .into_any_element()
         };
         let chips = self.gx_filter_chips(counts, window, cx);
+        // the last line scrolls with the list, so it never covers a card
+        let end = self.gx_end_of_list(&me, window, cx);
         let foot = self.gx_panel_foot(window, cx);
         let resize_handle = self.gx_panel_resize_handle(window, cx);
         let hidden_row = self.gx_hidden_row(window, cx);
@@ -2311,7 +2332,8 @@ impl Workspace {
                             .pl(px(18.))
                             .pr(px(16.))
                             .pt(px(2.))
-                            .child(body),
+                            .child(body)
+                            .children(end),
                     ),
             )
             .children(hidden_row)
@@ -2471,28 +2493,32 @@ impl Workspace {
     fn gx_panel_foot(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::delu_graph::model::Phase;
         let st = self.graph.read(cx).status();
-        let prefs = crate::settings::prefs();
-        let off_words = crate::delu_ai_rows::comparing_off_words(&prefs);
-        let ai_on = off_words.is_none();
-        // No AI is its own state: nothing is "off" there and nothing offers to turn it on.
-        let no_ai = self.reader.held == crate::delu_reader::state::Hold::NoProvider
-            || prefs.reader.provider == crate::delu_settings::Provider::NotConnected;
+        let ai = self.gx_ai_fact(cx);
+        // Nothing to compare with AI: no AI, or switched off. The list's last line says so and
+        // offers what there is; the foot only tells what the device is doing.
+        let ai_on = ai == delu_graph::AiFact::On;
         let meaning_on = crate::delu_sync::prefs::get().meaning_search;
-        let turn_on = !ai_on
-            && !no_ai
-            && st.error.is_none()
-            && !st.checking
-            && matches!(st.phase, Phase::Ready);
-        let search_missing = meaning_on
-            && crate::delu_sync::capability::meaning_search(self)
-                == crate::delu_sync::capability::MeaningSearch::NeedsDownload;
+        let download_failed = match (&self.similar_facts().row(), &self.sync.embed) {
+            (crate::delu_ai_rows::SimilarRow::Failed, crate::delu_sync::EmbedPhase::Failed(e)) => {
+                Some(crate::delu_sync::embed::failed_copy(e))
+            }
+            _ => None,
+        };
+        let up_to_date = || {
+            let when = if st.last_ms > 0 {
+                format!(" \u{b7} updated {}", ago(st.last_ms))
+            } else {
+                String::new()
+            };
+            (format!("Up to date{when}"), false, None)
+        };
         // Checking before an old error (review Medium): while a check runs, the
         // line says so; the failure shows again only if that check fails too.
         // Then the reader's own stopped/paused state in the bar's shared words
         // (`stopped_line`/`held_phrase`): the bar and the panel never say two
         // different things at once. Then this panel's own phases.
-        let (text, working, failed, off_line) = if st.checking {
-            ("Looking for tensions\u{2026}".to_owned(), true, None, false)
+        let (text, working, failed) = if st.checking {
+            ("Reading".to_owned(), true, None)
         } else if let Some(e) = st.error.as_ref().filter(|_| !self.reader.no_ai()) {
             // One plain line from the shared mapping (`delu_reader::plain_llm_failure`):
             // never the provider's raw body, which stays in the call log. A local
@@ -2502,7 +2528,6 @@ impl Workspace {
                 crate::delu_settings::local_panel_line(&crate::settings::prefs().reader, e),
                 false,
                 Some(e.action),
-                false,
             )
         } else if let Some(s) = self.reader.stopped.as_ref().filter(|_| {
             self.reader
@@ -2515,16 +2540,20 @@ impl Workspace {
                 ),
                 false,
                 None,
-                false,
             )
         } else if let Some((line, moving)) = self.gx_foot_download(cx) {
-            (line, moving, None, false)
-        } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held) {
+            (line, moving, None)
+        } else if let Some(line) = download_failed.clone() {
+            (line, false, None)
+        } else if let Some(phrase) = crate::delu_reader::state::held_phrase(self.reader.held)
+            // "paused until an AI is connected" is the last line's to say
+            .filter(|_| self.reader.held != crate::delu_reader::state::Hold::NoProvider)
+        {
             let mut line = phrase.to_owned();
             if let Some(f) = line.get_mut(0..1) {
                 f.make_ascii_uppercase();
             }
-            (line, false, None, false)
+            (line, false, None)
         } else {
             match st.phase {
                 Phase::Building { done, total } => (
@@ -2535,37 +2564,21 @@ impl Workspace {
                     },
                     true,
                     None,
-                    false,
                 ),
-                Phase::Loading => (
-                    "Reading your notes on this device".to_owned(),
-                    true,
-                    None,
-                    false,
-                ),
-                Phase::Off => ("No library index yet".to_owned(), false, None, false),
-                Phase::Ready if no_ai => (
-                    crate::delu_reader::state::say::CONNECT_IN_SETTINGS.to_owned(),
-                    false,
-                    None,
-                    false,
-                ),
-                Phase::Ready if !ai_on => {
-                    (off_words.unwrap_or_default().to_owned(), false, None, true)
-                }
+                Phase::Loading => ("Reading your notes on this device".to_owned(), true, None),
+                Phase::Off => ("No library index yet".to_owned(), false, None),
+                Phase::Ready if !ai_on => up_to_date(),
                 Phase::Ready if st.held == crate::delu_reader::state::say::PERMISSION => (
                     // Plain words where the person stands, with Review
                     // beside: no hold words, the sheet is one press away.
                     crate::delu_reader::state::say::PERMISSION.to_owned(),
                     false,
                     None,
-                    false,
                 ),
                 Phase::Ready if st.held == "no provider ready" => (
                     crate::delu_reader::state::say::CONNECT_IN_SETTINGS.to_owned(),
                     false,
                     None,
-                    false,
                 ),
                 Phase::Ready if !st.held.is_empty() => (
                     format!(
@@ -2588,34 +2601,14 @@ impl Workspace {
                     ),
                     false,
                     None,
-                    false,
                 ),
-                Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, None, false),
+                Phase::Ready if st.stale => ("Waiting to update".to_owned(), false, None),
                 Phase::Ready if st.pending_recheck => (
                     "Checks this note after your next edit".to_owned(),
                     false,
                     None,
-                    false,
                 ),
-                Phase::Ready => {
-                    if search_missing {
-                        // "Up to date" alone would lie while similar notes are
-                        // missing: say both, briefly (owner, 15 Dec 2026).
-                        (
-                            "Up to date \u{b7} similar notes not downloaded".to_owned(),
-                            false,
-                            None,
-                            false,
-                        )
-                    } else {
-                        let when = if st.last_ms > 0 {
-                            format!(" \u{b7} updated {}", ago(st.last_ms))
-                        } else {
-                            String::new()
-                        };
-                        (format!("Up to date{when}"), false, None, false)
-                    }
-                }
+                Phase::Ready => up_to_date(),
             }
         };
         let mut out: Vec<AnyElement> = Vec::new();
@@ -2641,6 +2634,10 @@ impl Workspace {
         }
         out.push(
             div()
+                // read aloud when the words change, never at every MB
+                .id("gx-foot-status")
+                .role(Role::Status)
+                .aria_label(SharedString::from(said_status(&text)))
                 .debug_selector(|| "gx-foot-text".into())
                 .flex_1()
                 .min_w_0()
@@ -2648,6 +2645,18 @@ impl Workspace {
                 .child(text)
                 .into_any_element(),
         );
+        if download_failed.is_some() && self.gx_foot_download(cx).is_none() {
+            out.push(
+                btn("gx-foot-retry-download", "Try again")
+                    .h(px(22.))
+                    .px(px(8.))
+                    .text_size(px(11.))
+                    .flex_none()
+                    .debug_selector(|| "gx-foot-retry-download".into())
+                    .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx)))
+                    .into_any_element(),
+            );
+        }
         match failed {
             Some(delu_reader::FailureAction::ChangeModel) => {
                 out.push(
@@ -2688,33 +2697,6 @@ impl Workspace {
                         .debug_selector(|| "gx-foot-choose".into())
                         .on_click(cx.listener(|_, _, _, cx| {
                             crate::delu_consent::request_relations(cx);
-                        }))
-                        .into_any_element(),
-                );
-            }
-            None if turn_on && off_line => {
-                // Leads to the existing consent, never around it: while consent is
-                // held the sheet opens; only when no consent is needed does the
-                // preference itself turn on.
-                out.push(
-                    btn("gx-foot-turn-on", "Turn on")
-                        .h(px(22.))
-                        .px(px(8.))
-                        .text_size(px(11.))
-                        .flex_none()
-                        .debug_selector(|| "gx-foot-turn-on".into())
-                        .on_click(cx.listener(|w, _, _, cx| {
-                            if crate::delu_consent::live_held(cx) {
-                                crate::delu_consent::review(cx);
-                            } else {
-                                w.set_pref(
-                                    |p| {
-                                        p.reader.tensions_row = true;
-                                        p.graph.set_ai_relations(true);
-                                    },
-                                    cx,
-                                );
-                            }
                         }))
                         .into_any_element(),
                 );
@@ -2910,85 +2892,6 @@ pub(crate) fn quotes_of(h: &Hop, me: &str) -> (String, String) {
         .map(|q| q.exact.clone())
         .unwrap_or_default();
     (mine, theirs)
-}
-
-/// Which state the "Similar while you write" group is in (slice D): a pure read of
-/// the build's capability, the saved preference, the model phase, whether the
-/// similarity index exists yet, and whether hits stand.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LiveState {
-    DesktopOnly,
-    Off,
-    Consent,
-    /// The model is arriving; `Some(p)` is its whole percent when known.
-    Downloading(Option<u8>),
-    Verifying,
-    Loading,
-    Failed(String),
-    /// Meaning search is on but the model was never downloaded (the preference defaults on;
-    /// the download waits for a tap). Nothing is running: the group offers the download
-    /// instead of claiming work (owner evidence, 15 Dec 2026: "Indexing…" for 30 minutes).
-    NeedsDownload,
-    /// No model is missing and no index is ready, but no build is running either (deferred
-    /// on battery, waiting its turn): the group waits honestly instead of claiming work.
-    Waiting,
-    Indexing,
-    Empty,
-    Hits,
-}
-
-/// The group's state from its inputs. The preference is the same one Settings
-/// drives (`delu_sync` prefs, off by default); there is no second switch.
-pub(crate) fn live_state(
-    cap: crate::delu_sync::capability::MeaningSearch,
-    pref_on: bool,
-    consent_open: bool,
-    phase: &crate::delu_sync::EmbedPhase,
-    download_pct: Option<u8>,
-    verifying: bool,
-    similar_ready: bool,
-    hits: usize,
-    building: bool,
-) -> LiveState {
-    use crate::delu_sync::EmbedPhase;
-    use crate::delu_sync::capability::MeaningSearch;
-    if cap == MeaningSearch::DesktopOnly {
-        return LiveState::DesktopOnly;
-    }
-    if !pref_on {
-        return if consent_open {
-            LiveState::Consent
-        } else {
-            LiveState::Off
-        };
-    }
-    match phase {
-        EmbedPhase::Downloading if verifying => return LiveState::Verifying,
-        EmbedPhase::Downloading => return LiveState::Downloading(download_pct),
-        EmbedPhase::Verifying => return LiveState::Verifying,
-        EmbedPhase::Loading => return LiveState::Loading,
-        EmbedPhase::Failed(e) => return LiveState::Failed(e.clone()),
-        _ => {}
-    }
-    if hits > 0 {
-        return LiveState::Hits;
-    }
-    if cap == MeaningSearch::NeedsDownload {
-        // On and wanted, but the model is not here and nothing is fetching it: say so and
-        // offer the download. (This read as Indexing for half an hour on a phone where the
-        // download was never tapped: a working state with no work behind it.)
-        return LiveState::NeedsDownload;
-    }
-    if !similar_ready {
-        // Indexing only while a build actually runs; a deferred build (battery, its turn)
-        // is waiting, and the group must not claim work nobody is doing.
-        return if building {
-            LiveState::Indexing
-        } else {
-            LiveState::Waiting
-        };
-    }
-    LiveState::Empty
 }
 
 /// Was this passage pair dismissed ("Not related", slice D)? The stored event is on
@@ -3368,344 +3271,64 @@ impl Workspace {
 }
 
 impl Workspace {
-    /// The "Near this paragraph" hits (slice D), or — with `at_end` — the working
-    /// states (off, consent, downloading, failed, indexing, needs-download) with no
-    /// heading. The hits stand in their own place at the head of the similar list;
-    /// the states go last in the panel, after every group, with the normal gap
-    /// (owner, 15 Dec 2026: the needs-download block sat against the last card
-    /// between groups). Ready with no hits is `None` either way.
+    /// The "Near this paragraph" hits (slice D), at the head of the similar list. None when
+    /// nothing is near: the panel's empty state or the other groups say it.
     pub(crate) fn gx_live_group(
         &mut self,
         me: &str,
         window: &mut Window,
         cx: &mut Context<Self>,
-        at_end: bool,
     ) -> Option<AnyElement> {
-        use crate::delu_sync::capability::meaning_search;
         let hits: Vec<super::LiveHit> = self.gx_near_hits(me, cx);
-        // Looked for but not read yet is loading, never "isn't downloaded".
-        let phase = match self.sync.embed {
-            crate::delu_sync::EmbedPhase::Off if self.similar_coming() => {
-                crate::delu_sync::EmbedPhase::Loading
-            }
-            ref phase => phase.clone(),
-        };
-        let state = live_state(
-            meaning_search(self),
-            crate::delu_sync::prefs::get().meaning_search,
-            self.gx.live_consent,
-            &phase,
-            crate::delu_sync::embed::percent_of(self.sync.embed_received, self.sync.embed_total),
-            self.sync.embed_verifying,
-            self.graph.read(cx).similar_ready(),
-            hits.len(),
-            matches!(
-                self.graph.read(cx).status().phase,
-                crate::delu_graph::model::Phase::Building { .. }
-            ),
-        );
-        // Ready and nothing near: no group at all — the panel's empty state (or the
-        // other groups) says it. A heading over nothing is the old bug. Hits render
-        // in place (`at_end == false`); the working states render only at the end.
-        let show_hits = !at_end && state == LiveState::Hits;
-        // Progress is said once: while the footer counts the download, the block above it
-        // says nothing.
-        let in_the_foot = matches!(state, LiveState::Downloading(_) | LiveState::Verifying)
-            && self.gx_foot_download(cx).is_some();
-        let show_state =
-            at_end && state != LiveState::Hits && state != LiveState::Empty && !in_the_foot;
-        if !show_hits && !show_state {
+        if hits.is_empty() {
             return None;
         }
-        // The heading stands only over actual hits; the working states (off,
-        // downloading, waiting, ...) are notes without a heading, directly in
-        // the list where the hits would be.
-        let mut out: Vec<AnyElement> = Vec::new();
-        if state == LiveState::Hits {
-            out.push(
-                self.gx_group_head("near", "Near this paragraph", hits.len())
-                    .into_any_element(),
-            );
-        }
-        let note = |sel: &'static str, text: String, mono_line: Option<&str>| {
-            let mut d = div()
-                .debug_selector(move || sel.to_owned())
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .pb(px(10.))
-                .text_size(px(13.))
-                .line_height(px(18.))
-                .text_color(c(Token::Ink2))
-                .child(text);
-            if let Some(m) = mono_line {
-                d = d.child(
-                    div()
-                        .font_family(mono())
-                        .text_size(px(11.))
-                        .text_color(c(Token::Ink3))
-                        .child(m.to_owned()),
-                );
-            }
-            d.into_any_element()
-        };
-        // The reader's stopped/paused state stands in the panel footer with
-        // the bar's shared lines (see `gx_panel_foot`), never here twice.
-        match state {
-            LiveState::DesktopOnly => {
-                out.push(note(
-                    "gx-live-desktop-only",
-                    "Similar notes work only in the desktop app and on Android.".to_owned(),
-                    None,
-                ));
-            }
-            LiveState::Off => {
-                out.push(
-                    div()
-                        .debug_selector(|| "gx-live-off".into())
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .pb(px(10.))
-                        .text_size(px(13.))
-                        .line_height(px(18.))
-                        .text_color(c(Token::Ink2))
-                        .child("Find similar notes is off. It lists the passages closest to this paragraph here, word for word, on this device without AI.")
-                        .child(
-                            div()
-                                .font_family(mono())
-                                .text_size(px(11.))
-                                .text_color(c(Token::Ink3))
-                                .child("0 MB while off \u{b7} under a millisecond per check at 5,000 notes \u{b7} silent at idle"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(6.))
-                                .mt(px(2.))
-                                .child(
-                                    btn("gx-live-turn-on", "Turn on")
-                                        .h(px(26.))
-                                        .px(px(8.))
-                                        .text_size(px(12.))
-                                        .debug_selector(|| "gx-live-turn-on".into())
-                                        .on_click(cx.listener(|w, _, _, cx| {
-                                            w.gx.live_consent = true;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                        .into_any_element(),
-                );
-            }
-            LiveState::Consent => {
-                out.push(
-                    div()
-                        .debug_selector(|| "gx-live-consent".into())
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.))
-                        .mb(px(10.))
-                        .p(px(12.))
-                        .rounded(px(10.))
-                        .border_1()
-                        .border_color(c(Token::Rule2))
-                        .bg(c(Token::Well))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .line_height(px(18.))
-                                .text_color(c(Token::Ink2))
-                                .child("On this device only. One 30 MB download, and it stays here. Your paragraphs never leave the device."),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(6.))
-                                .child(
-                                    btn_primary("gx-live-enable", "Turn on")
-                                        .h(px(26.))
-                                        .px(px(8.))
-                                        .text_size(px(12.))
-                                        .debug_selector(|| "gx-live-enable".into())
-                                        .on_click(cx.listener(|w, _, _, cx| {
-                                            w.gx.live_consent = false;
-                                            w.sync_set_meaning_search(true, cx);
-                                        })),
-                                )
-                                .child(
-                                    btn("gx-live-not-now", "Not now")
-                                        .h(px(26.))
-                                        .px(px(8.))
-                                        .text_size(px(12.))
-                                        .debug_selector(|| "gx-live-not-now".into())
-                                        .on_click(cx.listener(|w, _, _, cx| {
-                                            w.gx.live_consent = false;
-                                            cx.notify();
-                                        })),
-                                ),
-                        )
-                        .into_any_element(),
-                );
-            }
-            LiveState::Downloading(pct) => {
-                out.push(note(
-                    "gx-live-downloading",
-                    match pct {
-                        Some(p) => {
-                            format!("Downloading the files for similar notes\u{2026} {p}%")
-                        }
-                        None => "Downloading the files for similar notes\u{2026}".to_owned(),
-                    },
-                    Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
-                ));
-            }
-            LiveState::Verifying => {
-                out.push(note(
-                    "gx-live-verifying",
-                    "Checking the files on this device\u{2026}".to_owned(),
-                    Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
-                ));
-            }
-            LiveState::Loading => {
-                out.push(note(
-                    "gx-live-loading",
-                    "Loading similar notes on this device\u{2026}".to_owned(),
-                    Some("30 MB once \u{b7} stays here \u{b7} typing never waits"),
-                ));
-            }
-            LiveState::Failed(e) => {
-                out.push(
-                    div()
-                        .debug_selector(|| "gx-live-failed".into())
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .pb(px(10.))
-                        .text_size(px(13.))
-                        .line_height(px(18.))
-                        .text_color(c(Token::Ink2))
-                        .child(crate::delu_sync::embed::failed_copy(&e))
-                        .child(
-                            div().flex().gap(px(6.)).mt(px(2.)).child(
-                                btn("gx-live-retry", "Try again")
-                                    .h(px(26.))
-                                    .px(px(8.))
-                                    .text_size(px(12.))
-                                    .debug_selector(|| "gx-live-retry".into())
-                                    .on_click(cx.listener(|w, _, _, cx| {
-                                        w.sync_set_meaning_search(true, cx);
-                                    })),
-                            ),
-                        )
-                        .into_any_element(),
-                );
-            }
-            LiveState::NeedsDownload => {
-                out.push(
-                    div()
-                        .debug_selector(|| "gx-live-needs-download".into())
-                        .flex()
-                        .flex_col()
-                        .gap(px(6.))
-                        .pb(px(10.))
-                        .text_size(px(13.))
-                        .line_height(px(18.))
-                        .text_color(c(Token::Ink2))
-                        .child("Similar notes aren't downloaded yet. After one 30 MB download they are found on this device without AI.")
-                        .child(
-                            div()
-                                .font_family(mono())
-                                .text_size(px(11.))
-                                .text_color(c(Token::Ink3))
-                                .child("30 MB once \u{b7} stays here \u{b7} your paragraphs never leave the device"),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(6.))
-                                .mt(px(2.))
-                                .child(
-                                    btn_primary("gx-live-download", "Download (30 MB, once)")
-                                        .h(px(26.))
-                                        .px(px(8.))
-                                        .text_size(px(12.))
-                                        .debug_selector(|| "gx-live-download".into())
-                                        .on_click(cx.listener(|w, _, _, cx| {
-                                            w.sync_set_meaning_search(true, cx);
-                                        })),
-                                ),
-                        )
-                        .into_any_element(),
-                );
-            }
-            LiveState::Waiting => {
-                out.push(note(
-                    "gx-live-waiting",
-                    "Indexing is waiting to run on this device.".to_owned(),
-                    Some("it starts when the graph updates \u{b7} typing never waits"),
-                ));
-            }
-            LiveState::Indexing => {
-                out.push(note(
-                    "gx-live-indexing",
-                    "Indexing your notes on this device\u{2026}".to_owned(),
-                    Some("between keystrokes \u{b7} typing never waits"),
-                ));
-            }
-            LiveState::Empty => {
-                out.push(note(
-                    "gx-live-empty",
-                    "Nothing close yet. Write a paragraph, pause, and close passages from your notes appear here, word for word.".to_owned(),
-                    Some("checked on a pause, never per keystroke"),
-                ));
-            }
-            LiveState::Hits => {
-                for (j, hit) in hits.iter().enumerate() {
-                    let orig_idx = self
-                        .gx
-                        .live_hits
-                        .iter()
-                        .position(|h| h.key == hit.key)
-                        .unwrap_or(0);
-                    let rel = hit.key.as_str().to_owned();
-                    let title = entry_by_rel(&self.entries, &rel)
-                        .map(|e| e.title.clone())
-                        .unwrap_or_else(|| hit.key.title_hint().to_owned());
-                    let row_ref = ExpandedRow::Live {
-                        note: rel.clone(),
-                        block: hit.block,
-                        basis: delu_graph::content_hash(&hit.hit_text),
-                    };
-                    // Stable identity, not list position (review Medium): the
-                    // row a result lands above keeps its focus ring and actions.
-                    let stable = format!("{}-{}", hit.key.as_str(), hit.block);
-                    out.push(self.gx_passage_card(
-                        window,
-                        &format!("gx-live-hit-{stable}"),
-                        &format!("gx-live-hit-{j}"),
-                        &format!("gx-live-open-{stable}"),
-                        Some(&format!("gx-live-no-{stable}")),
-                        Some(orig_idx),
-                        &title,
-                        &plain_evidence(&shown_quote(&hit.quote, hit.cut)),
-                        &row_ref,
-                        PassageOpen::AtQuote {
-                            rel,
-                            block: hit.block as usize,
-                            quote: hit.quote.clone(),
-                        },
-                        cx,
-                    ));
-                }
-            }
+        let mut out: Vec<AnyElement> = vec![
+            self.gx_group_head("near", "Near this paragraph", hits.len())
+                .into_any_element(),
+        ];
+        for (j, hit) in hits.iter().enumerate() {
+            let orig_idx = self
+                .gx
+                .live_hits
+                .iter()
+                .position(|h| h.key == hit.key)
+                .unwrap_or(0);
+            let rel = hit.key.as_str().to_owned();
+            let title = entry_by_rel(&self.entries, &rel)
+                .map(|e| e.title.clone())
+                .unwrap_or_else(|| hit.key.title_hint().to_owned());
+            let row_ref = ExpandedRow::Live {
+                note: rel.clone(),
+                block: hit.block,
+                basis: delu_graph::content_hash(&hit.hit_text),
+            };
+            // Stable identity, not list position (review Medium): the
+            // row a result lands above keeps its focus ring and actions.
+            let stable = format!("{}-{}", hit.key.as_str(), hit.block);
+            out.push(self.gx_passage_card(
+                window,
+                &format!("gx-live-hit-{stable}"),
+                &format!("gx-live-hit-{j}"),
+                &format!("gx-live-open-{stable}"),
+                Some(&format!("gx-live-no-{stable}")),
+                Some(orig_idx),
+                &title,
+                &plain_evidence(&shown_quote(&hit.quote, hit.cut)),
+                &row_ref,
+                PassageOpen::AtQuote {
+                    rel,
+                    block: hit.block as usize,
+                    quote: hit.quote.clone(),
+                },
+                cx,
+            ));
         }
         Some(
             div()
                 .debug_selector(|| "gx-live-group".into())
                 .flex()
                 .flex_col()
-                .when(at_end, |d| d.pt(px(14.)))
                 .children(out)
                 .into_any_element(),
         )

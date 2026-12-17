@@ -961,13 +961,14 @@ fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppC
     );
 }
 
-/// The graph notice is a way to turn on earlier-note search, so it opens the Delu page where that
-/// row lives, not Vault and files. Today it opens the library page and this test catches it.
+/// The Graph's strip carries the list's last line: with similar notes on and no AI, Set up
+/// opens the Delu AI page, not Vault and files.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
-fn the_graph_meaning_notice_opens_the_delu_ai_page(cx: &mut TestAppContext) {
+fn the_graph_strips_set_up_opens_the_delu_ai_page(cx: &mut TestAppContext) {
+    let _device = super::last_line::device(true, true);
     let (ws, cx) = open_with_two_notes(cx);
-    // The strip speaks once the files are known to be missing.
+    // The strip speaks once it is known whether the files are here.
     ws.update(cx, |w, cx| w.similar_check(cx));
     cx.run_until_parked();
     let for_view = ws.clone();
@@ -976,14 +977,14 @@ fn the_graph_meaning_notice_opens_the_delu_ai_page(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let button = cx
         .debug_bounds("gx-notice-btn")
-        .expect("the notice is drawn while earlier-note search is off");
+        .expect("the strip says the list's last line");
     cx.simulate_click(button.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     ws.read_with(cx, |w, _| {
         assert_eq!(
             w.settings_page,
             Page::Reader,
-            "Turn on leads to the earlier-note search row"
+            "Set up leads to the providers"
         );
     });
 }
@@ -1486,98 +1487,6 @@ fn debounce_does_no_work_at_idle(cx: &mut TestAppContext) {
     set_for_test(None);
 }
 
-/// Slice D: opt-in is off by default. The group shows its off state, the consent card
-/// appears only on the Turn on tap, and declining leaves the preference false.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn opt_in_default_is_off(cx: &mut TestAppContext) {
-    use crate::delu_sync::capability::set_for_test;
-    crate::delu_sync::prefs::set_meaning_for_test(Some(false));
-    set_for_test(None);
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
-        w.gx.note_connections = true;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-live-off").is_some(),
-        "the off state heads the list at 1440"
-    );
-    assert!(
-        cx.debug_bounds("gx-live-consent").is_none(),
-        "no consent card until Turn on"
-    );
-    assert!(
-        cx.debug_bounds("tb-conn-live-dot").is_none(),
-        "no signal dot while off"
-    );
-    let turn_on = cx
-        .debug_bounds("gx-live-turn-on")
-        .expect("the Turn on button");
-    cx.simulate_click(turn_on.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-live-consent").is_some(),
-        "consent appears on the tap"
-    );
-    assert!(
-        !crate::delu_sync::prefs::get().meaning_search,
-        "showing consent does not turn it on"
-    );
-    let not_now = cx
-        .debug_bounds("gx-live-not-now")
-        .expect("the Not now button");
-    cx.simulate_click(not_now.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-live-consent").is_none(),
-        "declined: card gone"
-    );
-    assert!(
-        !crate::delu_sync::prefs::get().meaning_search,
-        "declining leaves the preference false"
-    );
-    draw(cx, &ws, (390., 844.));
-    assert!(
-        cx.debug_bounds("gx-live-off").is_some(),
-        "the off state heads the sheet at 390"
-    );
-    crate::delu_sync::prefs::set_meaning_for_test(None);
-}
-
-/// Slice D evidence (owner, 15 Dec 2026): meaning search on but the model never
-/// downloaded must not read as indexing — nothing is running. The group says
-/// what it needs and offers the download instead.
-#[cfg(not(target_family = "wasm"))]
-#[gpui::test]
-fn live_group_needs_download_offers_the_download(cx: &mut TestAppContext) {
-    use crate::delu_sync::capability::{MeaningSearch, set_for_test};
-    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
-    set_for_test(Some(MeaningSearch::NeedsDownload));
-    let (ws, cx) = open_with_note(cx);
-    ws.update(cx, |w, cx| {
-        w.gx.note_connections = true;
-        w.sync.embed = crate::delu_sync::EmbedPhase::Off;
-        cx.notify();
-    });
-    draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-live-needs-download").is_some(),
-        "the needs-download state heads the list"
-    );
-    assert!(
-        cx.debug_bounds("gx-live-indexing").is_none(),
-        "never indexing when nothing runs"
-    );
-    assert!(
-        cx.debug_bounds("gx-live-download").is_some(),
-        "the download is offered"
-    );
-    crate::delu_sync::prefs::set_meaning_for_test(None);
-    set_for_test(None);
-}
-
 /// Slice D: group states (indexing, hits, dot at both widths) and switch-off cleanup.
 #[cfg(not(target_family = "wasm"))]
 #[gpui::test]
@@ -1616,20 +1525,12 @@ fn live_group_states(cx: &mut TestAppContext) {
         w.gx.note_connections = true;
         cx.notify();
     });
-    // Model ready, nothing close yet. Which no-hits state renders (indexing vs
-    // empty) depends on the harness build's timing and the download spawn, so this
-    // asserts the group itself; every state's derivation is unit-tested beside the
-    // panel code (`live_state_covers_every_group_state`).
+    // Model ready, nothing close yet: no group, and no block says so.
     ws.update(cx, |w, _cx| {
         w.sync.embed = crate::delu_sync::EmbedPhase::Ready;
     });
     draw(cx, &ws, (1440., 900.));
-    assert!(
-        cx.debug_bounds("gx-live-group").is_some(),
-        "the live group heads the list at 1440"
-    );
-    // The live block stays inside the panel at desktop width.
-    assert_inside(cx, "gx-panel", "gx-live-group");
+    assert!(cx.debug_bounds("gx-live-group").is_none());
     let (note, other) = ws.read_with(cx, |w, _| {
         let note = w.reader.path.clone().expect("a note is open");
         let other = w
@@ -1670,10 +1571,8 @@ fn live_group_states(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-live-hit-0").is_some(),
         "hit row at 1440"
     );
-    assert!(
-        cx.debug_bounds("gx-live-hit-0").is_some(),
-        "the hit card shows the passage"
-    );
+    // The live block stays inside the panel at desktop width.
+    assert_inside(cx, "gx-panel", "gx-live-group");
     assert!(
         cx.debug_bounds("tb-conn-live-dot").is_some(),
         "desktop Links dot"
@@ -1830,7 +1729,6 @@ fn the_download_is_counted_once_and_hits_arrive_in_place(cx: &mut TestAppContext
     };
     assert_eq!(line(cx).as_deref(), Some("Downloading 15 of 30 MB"));
     assert!(cx.debug_bounds("gx-foot-text").is_some());
-    assert!(cx.debug_bounds("gx-live-downloading").is_none(), "once");
     ws.update(cx, |w, cx| {
         w.sync.embed_verifying = true;
         cx.notify();
@@ -1841,7 +1739,6 @@ fn the_download_is_counted_once_and_hits_arrive_in_place(cx: &mut TestAppContext
         Some("Checking the files on this device\u{2026}"),
         "the check after the bytes is verifying"
     );
-    assert!(cx.debug_bounds("gx-live-verifying").is_none(), "once");
     ws.update(cx, |w, cx| {
         w.sync.embed = EmbedPhase::Loading;
         w.sync.embed_verifying = false;
@@ -1849,8 +1746,8 @@ fn the_download_is_counted_once_and_hits_arrive_in_place(cx: &mut TestAppContext
     });
     draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("gx-live-loading").is_some(),
-        "loading the model is its own state"
+        cx.debug_bounds("gx-live-group").is_none(),
+        "loading has no block in the list; the foot says it"
     );
     // The arrival itself, sheet still open: hits land and paint in place.
     let (note, other) = ws.read_with(cx, |w, _| {
@@ -3685,37 +3582,6 @@ fn the_footer_says_checking_before_an_old_error_and_pending_first(cx: &mut TestA
         cx.debug_bounds("gx-foot-retry").is_some(),
         "the old error returns when nothing is checking"
     );
-}
-
-/// Three AI states in the footer: with no AI nothing is "off" and nothing offers to turn
-/// it on; with an AI and the row switched off, Turn on stands beside the words.
-#[gpui::test]
-fn the_footer_offers_turn_on_only_with_an_ai(cx: &mut TestAppContext) {
-    let (ws, cx) = open_panel_fixture(cx);
-    let set = |cx: &mut VisualTestContext, ai: bool| {
-        ws.update(cx, |w, cx| {
-            w.set_pref(
-                |p| {
-                    p.reader.provider = if ai {
-                        crate::delu_settings::Provider::OnThisComputer
-                    } else {
-                        crate::delu_settings::Provider::NotConnected
-                    };
-                    p.reader.tensions_row = false;
-                },
-                cx,
-            );
-            w.gx.note_connections = true;
-            cx.notify();
-        });
-        for _ in 0..24 {
-            draw(cx, &ws, (1440., 900.));
-            cx.run_until_parked();
-        }
-        cx.debug_bounds("gx-foot-turn-on").is_some()
-    };
-    assert!(set(cx, true), "an AI and the row off: Turn on");
-    assert!(!set(cx, false), "no AI: no Turn on");
 }
 
 /// Review Low: another note's panel starts at the top, not mid-list.

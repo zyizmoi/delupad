@@ -115,6 +115,7 @@ impl Workspace {
             }
             GraphEvent::NoteWritten(_) => {}
             GraphEvent::NeedSimilar => self.similar_need(false, cx),
+            GraphEvent::Looked(pairs) => self.gx_found(pairs, cx),
             GraphEvent::Consent(asked_by) => {
                 if *asked_by == cx.entity_id() {
                     let _ = crate::delu_consent::request_relations(cx);

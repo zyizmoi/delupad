@@ -7,6 +7,7 @@ use gpui::*;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num, sample};
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
+use super::last_line::EndLine;
 use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS, hidden_words};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
@@ -2732,38 +2733,27 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The notice strip when similar notes are off (spec 6.5).
+    /// The Graph's strip: the list's last line (ai-connections.md §5.2) in the same words, with
+    /// the same button and the same × state. A build that cannot find similar notes says so.
     pub(crate) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
-        let capability = meaning_search(self);
-        if !self.gx_notice_shows() {
+        if !self.gx_notice_shows(cx) {
             return None;
         }
         let touch = self.gx_touch();
-        let (line, turn_on) = match capability {
-            MeaningSearch::DesktopOnly => (
-                "Similar notes work only in the desktop app and on Android.",
-                false,
-            ),
-            MeaningSearch::NeedsDownload => (
-                "Similar notes need one 30 MB download, on this device.",
-                true,
-            ),
-            MeaningSearch::Ready => ("", false),
-        };
-        // The strip is as tall as its button and a margin; on a wide pane the line never wraps
-        // (it ends in an ellipsis when narrow). On a phone it wraps instead of cutting off
-        // mid-sentence (item 31), growing past that height as needed.
+        let line = self.gx_end_line(cx);
+        let words = line.map_or(
+            "Similar notes work only in the desktop app and on Android.",
+            |l| l.words(super::last_line::own_model()),
+        );
+        // As tall as its button and a margin, and taller where the words wrap: never cut.
         let mut strip = div()
             .debug_selector(|| "gx-notice".into())
             .absolute()
             .left_0()
             .right_0()
             .top_0()
-            .when(touch, |d| {
-                d.min_h(px(super::page::notice_h(touch))).py(px(6.))
-            })
-            .when(!touch, |d| d.h(px(super::page::notice_h(touch))))
+            .min_h(px(super::page::notice_h(touch)))
+            .py(px(if touch { 6. } else { 3. }))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -2774,50 +2764,58 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .text_size(px(12.5))
             .text_color(c(Token::Ink2))
-            .when(!touch, |d| d.whitespace_nowrap())
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .when(touch, |d| d.child(line))
-                    .when(!touch, |d| d.overflow_hidden().text_ellipsis().child(line)),
-            );
-        if turn_on {
+            .child(div().min_w_0().flex_1().child(words));
+        if let Some(line) = line {
             strip = strip.child(
-                btn("nt-on", "Turn on")
+                btn("nt-on", line.button())
                     .debug_selector(|| "gx-notice-btn".into())
                     .flex_none()
                     .h(px(super::page::notice_btn_h(touch)))
                     .text_size(px(12.))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.open_settings(crate::settings::Page::Reader, cx)
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.gx_press_line(line, cx);
+                        w.gx_line_not_in_list();
                     })),
             );
         }
-        Some(
-            strip
-                .child(
-                    div()
-                        .id("nt-x")
-                        .flex_none()
-                        .size(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .child(icon("dl-x", 16., c(Token::Ink3)))
-                        .on_click(cx.listener(|w, _, _, cx| {
+        // Download now is no offer to put away.
+        if !matches!(line, Some(EndLine::DownloadNow)) {
+            strip = strip.child(
+                div()
+                    .id("nt-x")
+                    .debug_selector(|| "gx-notice-x".into())
+                    .flex_none()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label("Hide this line")
+                    .child(icon("dl-x", 16., c(Token::Ink3)))
+                    .on_click(cx.listener(move |w, _, _, cx| match line {
+                        Some(line) => {
+                            w.gx_hide_line(line, cx);
+                            w.gx_line_not_in_list();
+                        }
+                        None => {
                             w.gx.notice_dismissed = true;
                             cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        )
+                        }
+                    })),
+            );
+        }
+        Some(strip.into_any_element())
     }
 
-    /// Whether the strip about missing similar notes is up.
-    fn gx_notice_shows(&self) -> bool {
-        !self.gx.notice_dismissed && !self.graph_embedder_on() && !self.similar_coming()
+    /// Whether the Graph's strip is up.
+    fn gx_notice_shows(&self, cx: &mut Context<Self>) -> bool {
+        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
+        if meaning_search(self) == MeaningSearch::DesktopOnly {
+            !self.gx.notice_dismissed
+        } else {
+            self.gx_end_line(cx).is_some()
+        }
     }
 
     /// First open with at least 12 notes (spec 6.16). Shown once: dismissing it is kept in the preferences.
@@ -2825,7 +2823,7 @@ impl Workspace {
         if self.gx.onboarding_dismissed || crate::settings::prefs().graph.onboarded || notes < 12 {
             return None;
         }
-        let top = if self.gx_notice_shows() {
+        let top = if self.gx_notice_shows(cx) {
             super::page::notice_h(self.gx_touch()) + 16.
         } else {
             16.
@@ -3000,6 +2998,8 @@ impl Workspace {
 
     /// Connections or the Graph is on screen: ask for similar notes, outside the draw.
     pub(crate) fn gx_need_similar(&mut self, cx: &mut Context<Self>) {
+        // whether the files are here decides the words of the last line; looked up once
+        self.similar_check(cx);
         if !self.similar_wants_load(cx) {
             return;
         }
@@ -3009,6 +3009,7 @@ impl Workspace {
         .detach();
     }
 
+    #[cfg(test)]
     pub(crate) fn graph_embedder_on(&self) -> bool {
         self.graph_embedder().is_some()
     }

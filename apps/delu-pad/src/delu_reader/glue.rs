@@ -1502,13 +1502,13 @@ impl Workspace {
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
+        let switched = self.reader.choice.is_some();
         #[cfg(not(target_family = "wasm"))]
         let bearer: Option<provider::Bearer> = Some(std::sync::Arc::new(
             super::chatgpt::Bearer::new(crate::delu_settings::secrets(cx)),
         ));
         #[cfg(target_family = "wasm")]
         let bearer: Option<provider::Bearer> = None;
-        let switched = self.reader.choice.is_some();
         let mut built = crate::delu_egress::build(
             &choice,
             bearer.as_ref(),
@@ -1571,6 +1571,10 @@ impl Workspace {
         self.reader.refusal = built.refusal;
         self.reader.test_double = built.test_double;
         self.reader.choice = Some(choice);
+        // another provider, or none: what × hid on the list may be over
+        if switched {
+            self.gx_line_settle(cx);
+        }
     }
 
     /// What the machine says right now: window focus, battery, low power.

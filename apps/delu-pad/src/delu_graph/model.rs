@@ -83,6 +83,8 @@ pub(crate) enum GraphEvent {
     Spend(u64, u64, u32),
     /// A changed note is due a comparison and the similar-notes files are not loaded.
     NeedSimilar,
+    /// The look a person asked for found something among these pairs (paths in the library).
+    Looked(Vec<(String, String)>),
 }
 
 /// Where the model is.
@@ -198,6 +200,8 @@ pub(crate) struct GraphModel {
     checking: bool,
     check_scope: HashSet<NoteKey>,
     library_pass: bool,
+    /// The note the person just asked Delu to look at, until its one call leaves.
+    asked: Option<NoteKey>,
     sweep: Sweep,
     estimate: std::cell::RefCell<Option<EstimateKept>>,
     held: &'static str,
@@ -377,6 +381,7 @@ impl GraphModel {
             checking: false,
             check_scope: HashSet::new(),
             library_pass: false,
+            asked: None,
             sweep: Sweep::Idle,
             estimate: std::cell::RefCell::default(),
             held: "",
@@ -1217,11 +1222,17 @@ impl GraphModel {
         if !similar {
             return;
         }
-        if self.check_scope.is_empty() && !self.library_pass {
+        // A note asked about goes first, also when comparing waits for a press.
+        let asked = self.asked.clone().filter(|_| !self.library_pass);
+        if self.check_scope.is_empty() && !self.library_pass && asked.is_none() {
             self.sweep = Sweep::Idle;
             return;
         }
-        if self.checking || self.building || !held.is_empty() || !self.when_allows(cx) {
+        if self.checking
+            || self.building
+            || !held.is_empty()
+            || (asked.is_none() && !self.when_allows(cx))
+        {
             return;
         }
         let (Some(core), Some(llm)) = (self.core.as_ref(), self.llm.clone()) else {
@@ -1239,11 +1250,16 @@ impl GraphModel {
             return;
         }
         let session = SessionKey::derive(&["delu-graph", core.vault_id()]);
-        let scope = (!self.library_pass).then(|| self.check_scope.clone());
+        let scope = match &asked {
+            Some(note) => Some(HashSet::from([note.clone()])),
+            None => (!self.library_pass).then(|| self.check_scope.clone()),
+        };
+        // what the person pressed is held by the day's limit alone
+        let pressed = self.library_pass || asked.is_some();
         // One call carries as many pairs as the hour's limit lets it, and is not split to
         // fill what is left of an hour: the rules it sends cost the same for one pair as for five.
         // A pressed check is not held by the hour, so its calls are full.
-        let most = if self.library_pass {
+        let most = if pressed {
             checks::MAX_PAIRS
         } else {
             checks::MAX_PAIRS.min(self.gate.cap() as usize)
@@ -1257,11 +1273,17 @@ impl GraphModel {
             Some(session),
             most,
         ) else {
+            // nothing of the asked note is left to compare: what else waits goes on
+            if asked.is_some() {
+                self.asked = None;
+                return self.evaluate_checks(cx);
+            }
             self.check_scope.clear();
             self.library_pass = false;
             return;
         };
-        plan.pressed = self.library_pass;
+        plan.pressed = pressed;
+        plan.asked = asked.is_some();
         let now = now_ms();
         let allowed = match &self.spend {
             Some(s) if plan.pressed => s.borrow().start_pressed_check(now),
@@ -1272,6 +1294,8 @@ impl GraphModel {
             ),
             None => Ok(()),
         };
+        // one call: asked or not, it is not tried again by itself
+        self.asked = None;
         if let Err(d) = allowed {
             self.held = checks::denied_reason(d);
             cx.emit(GraphEvent::Changed);
@@ -1332,6 +1356,18 @@ impl GraphModel {
             });
         })
         .detach();
+    }
+
+    /// One look at this note's pairs that were not compared yet, because the person just asked
+    /// (ai-connections.md §5.2): one call of at most 5 pairs, inside the day's limit, also
+    /// when comparing otherwise waits for a press. It waits for similar notes where they are
+    /// still on their way.
+    pub(crate) fn look_at(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Ok(key) = NoteKey::new(path) else {
+            return;
+        };
+        self.asked = Some(key);
+        self.evaluate_checks(cx);
     }
 
     /// Comparing Delu starts by itself runs inside When (ai-connections.md §4.1): after each
@@ -1506,6 +1542,14 @@ impl GraphModel {
                 if let Some(c) = &self.core {
                     c.write_state("usage.jsonl", &self.usage.to_text());
                     c.write_state("checked.txt", &self.checked.to_text());
+                }
+                if plan.asked && proposed > 0 {
+                    cx.emit(GraphEvent::Looked(
+                        plan.pairs
+                            .iter()
+                            .map(|p| (p.a.as_str().to_owned(), p.b.as_str().to_owned()))
+                            .collect(),
+                    ));
                 }
                 // What is left to compare changed; the ledger's length did not.
                 self.estimate.borrow_mut().take();

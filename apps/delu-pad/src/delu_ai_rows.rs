@@ -145,18 +145,6 @@ pub(crate) enum AgreeRow {
     },
 }
 
-/// What is off about comparing notes, where a surface says so: the whole row, or only the
-/// comparing under More. `None` while pairs of notes are compared.
-pub(crate) fn comparing_off_words(p: &Preferences) -> Option<&'static str> {
-    if comparing_on(p) {
-        None
-    } else if agree_on(p) {
-        Some(say::COMPARE_OFF)
-    } else {
-        Some(say::AGREE_OFF)
-    }
-}
-
 /// The agree row from the two things above it and the saved choices.
 pub(crate) fn agree_row(ai: bool, similar: SimilarRow, p: &Preferences) -> AgreeRow {
     let on = agree_on(p);
@@ -223,9 +211,11 @@ impl Workspace {
             let me = cx.entity().downgrade();
             cx.set_global(Fetcher(me));
             self.watch_link(cx);
+            self.gx_similar_switched_on(cx);
         } else {
             self.similar_stop_download();
         }
+        self.gx_line_settle(cx);
     }
 
     /// The consent sheet's yes. `named`: the sheet named the download, which then starts by
@@ -460,19 +450,6 @@ impl Workspace {
             _ => false,
         };
         waiting && self.similar_facts().wanted
-    }
-
-    /// Similar notes are wanted and on their way: being looked for, fetched or read. Nothing
-    /// says they are missing meanwhile.
-    pub(crate) fn similar_coming(&self) -> bool {
-        let facts = self.similar_facts();
-        facts.wanted
-            && facts.device != MeaningSearch::DesktopOnly
-            && match facts.phase {
-                EmbedPhase::Off => facts.files != SimilarFiles::Missing,
-                EmbedPhase::Failed(_) => false,
-                _ => true,
-            }
     }
 
     /// Both single switches are off: the model goes now, not at the next start.
@@ -765,16 +742,6 @@ mod tests {
             }
         }
         assert_eq!(swept, 1536);
-    }
-
-    #[test]
-    fn a_surface_names_what_is_off_about_comparing() {
-        let mut p = Preferences::default();
-        assert_eq!(comparing_off_words(&p), None);
-        p.graph.set_ai_relations(false);
-        assert_eq!(comparing_off_words(&p), Some(say::COMPARE_OFF));
-        set_agree(&mut p, false);
-        assert_eq!(comparing_off_words(&p), Some(say::AGREE_OFF));
     }
 
     #[test]

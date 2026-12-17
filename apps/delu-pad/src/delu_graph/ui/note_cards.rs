@@ -472,6 +472,7 @@ impl Workspace {
         let touch = crate::delu_mobile::touch_targets();
         let note_rel = other.as_str().to_owned();
         let line = self.gx_card_line(card, Spot::List, window, cx);
+        let light = self.gx_light(card, window);
         let mut body = div()
             .id(SharedString::from(format!("cb-{slug}")))
             .debug_selector({
@@ -525,6 +526,14 @@ impl Workspace {
             .flex()
             .flex_col()
             .pb(px(12.))
+            // lit where it stands; the padding is taken back, so nothing moves
+            .when(light > 0., |d| {
+                d.mx(px(-6.))
+                    .px(px(6.))
+                    .rounded(px(8.))
+                    .bg(c(Token::Paper3).opacity(light))
+                    .child(div().absolute().debug_selector(|| "gx-card-lit".into()))
+            })
             .child(line)
             .child(
                 div()
@@ -821,7 +830,7 @@ impl Workspace {
     }
 
     /// The cards on screen, top to bottom.
-    fn gx_visible_order(&self, me: &str, cx: &gpui::App) -> Vec<NoteKey> {
+    pub(crate) fn gx_visible_order(&self, me: &str, cx: &gpui::App) -> Vec<NoteKey> {
         let mask = self.gx.mask;
         let listed = self.gx_listed(me, cx);
         [Group::Tensions, Group::Similar, Group::Links]

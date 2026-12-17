@@ -585,6 +585,10 @@ pub struct Preferences {
     /// Delu settings that are not secret (delu_settings.rs).
     #[serde(default)]
     pub reader: crate::delu_settings::ReaderPrefs,
+    /// The pair of facts the list's last line was hidden in with ×, until either changes
+    /// (ai-connections.md §5.2). No counters, no note names.
+    #[serde(default)]
+    pub agree_hint: Option<delu_graph::LinePair>,
     /// What the idea graph saves (delu_graph/prefs.rs).
     #[serde(default)]
     pub graph: crate::delu_graph::prefs::GraphPrefs,
@@ -667,6 +671,7 @@ impl Default for Preferences {
             vim_ime: true,
             code_keys: false,
             reader: Default::default(),
+            agree_hint: None,
             graph: Default::default(),
             voice: Default::default(),
         }
@@ -3729,6 +3734,7 @@ impl Workspace {
         {
             refresh_all(self, cx);
         }
+        self.gx_line_settle(cx);
         cx.notify();
     }
 
@@ -4203,7 +4209,7 @@ impl Workspace {
         if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
             && crate::delu_settings::phone_list_open(cx)
         {
-            return self.phone_settings_list(cx);
+            return self.phone_settings_list(window, cx);
         }
         let page = self.settings_page;
         let content = if page == Page::Reader {
@@ -4308,7 +4314,7 @@ impl Workspace {
             .bg(Theme::bg_body())
             .text_color(Theme::text())
             .font_family(theme::ui_family())
-            .child(self.settings_bar(cx))
+            .child(self.settings_bar(window, cx))
             .child(
                 div()
                     .flex_1()

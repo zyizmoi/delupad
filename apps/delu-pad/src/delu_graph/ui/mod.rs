@@ -12,6 +12,7 @@ pub(crate) mod compare;
 pub(crate) mod compass;
 pub(crate) mod excerpts;
 pub(crate) mod graph_view;
+pub(crate) mod last_line;
 pub(crate) mod lists;
 pub(crate) mod loose;
 pub(crate) mod more;
@@ -94,6 +95,11 @@ impl PanelFilter {
     /// The chip that shows exactly these types, if one does.
     pub(crate) fn of_mask(mask: u16) -> Option<Self> {
         Self::CHIPS.into_iter().find(|f| f.mask() == mask)
+    }
+
+    /// The chip's element id in the list's row.
+    pub(crate) fn id(self) -> gpui::ElementId {
+        gpui::ElementId::Name(format!("cx-chip-{}", self.label()).into())
     }
 
     /// The chip's label (the mockup's filter chips).
@@ -486,7 +492,8 @@ pub(crate) struct GraphUi {
     pub(crate) live_for: Option<LiveQuery>,
     pub(crate) live_wake: Option<gpui::Task<()>>,
     pub(crate) live_queries_run: usize,
-    pub(crate) live_consent: bool,
+    /// The list's last line (§5.2), [last_line].
+    pub(crate) line: last_line::LineState,
     /// (note, paragraph hash) of the last query that actually ran: the same context
     /// text is never queried twice (owner, CPU first). Cleared on switch-off.
     pub(crate) live_queried: Option<(String, u64)>,
@@ -561,7 +568,7 @@ impl Default for GraphUi {
             live_for: None,
             live_wake: None,
             live_queries_run: 0,
-            live_consent: false,
+            line: Default::default(),
             live_queried: None,
         }
     }
@@ -1652,9 +1659,7 @@ mod find_tests {
 /// limit while expanding (the panel's view chains are the deepest in the crate).
 #[cfg(test)]
 mod live_panel_tests {
-    use crate::delu_graph::ui::panel::{LiveState, live_hit_dismissed, live_state, shown_quote};
-    use crate::delu_sync::EmbedPhase;
-    use crate::delu_sync::capability::MeaningSearch;
+    use crate::delu_graph::ui::panel::{live_hit_dismissed, shown_quote};
     use delu_graph::{EdgeType, NoteKey};
 
     #[test]
@@ -1668,206 +1673,6 @@ mod live_panel_tests {
             shown_quote("already marked\u{2026}", true),
             "already marked\u{2026}",
             "never two ellipses"
-        );
-    }
-
-    /// The group's state is a pure read of capability, preference, phase, index
-    /// readiness and hits — off by default, the browser build desktop-only.
-    #[test]
-    fn live_state_covers_every_group_state() {
-        let off = EmbedPhase::Off;
-        let state = |cap: MeaningSearch,
-                     pref: bool,
-                     consent: bool,
-                     phase: &EmbedPhase,
-                     pct: Option<u8>,
-                     verifying: bool,
-                     ready: bool,
-                     hits: usize| {
-            live_state(
-                cap, pref, consent, phase, pct, verifying, ready, hits, false,
-            )
-        };
-        let building = |cap: MeaningSearch, phase: &EmbedPhase, ready: bool, hits: usize| {
-            live_state(cap, true, false, phase, None, false, ready, hits, true)
-        };
-        assert_eq!(
-            state(
-                MeaningSearch::DesktopOnly,
-                true,
-                false,
-                &off,
-                None,
-                false,
-                true,
-                3
-            ),
-            LiveState::DesktopOnly
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                false,
-                false,
-                &off,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Off
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                false,
-                true,
-                &off,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Consent
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Downloading,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Downloading(None)
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Downloading,
-                Some(42),
-                false,
-                false,
-                0
-            ),
-            LiveState::Downloading(Some(42))
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Downloading,
-                Some(100),
-                true,
-                false,
-                0
-            ),
-            LiveState::Verifying,
-            "the check after the last byte is verifying, not downloading"
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Verifying,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Verifying
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::Ready,
-                true,
-                false,
-                &EmbedPhase::Loading,
-                None,
-                false,
-                true,
-                2
-            ),
-            LiveState::Loading,
-            "loading the model is its own state, never indexing"
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Failed("offline".into()),
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Failed("offline".into())
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::Ready,
-                true,
-                false,
-                &EmbedPhase::Ready,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Waiting,
-            "no index and no build running: waiting, never a working claim"
-        );
-        assert_eq!(
-            building(MeaningSearch::Ready, &EmbedPhase::Ready, false, 0),
-            LiveState::Indexing,
-            "a build actually running is indexing"
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &off,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::NeedsDownload,
-            "on, but the model was never downloaded and nothing is fetching it (the phone evidence: this read as Indexing for 30 minutes)"
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::Ready,
-                true,
-                false,
-                &EmbedPhase::Ready,
-                None,
-                false,
-                true,
-                0
-            ),
-            LiveState::Empty
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::Ready,
-                true,
-                false,
-                &EmbedPhase::Ready,
-                None,
-                false,
-                true,
-                2
-            ),
-            LiveState::Hits
         );
     }
 
