@@ -89,6 +89,100 @@ built DELU_PRERELEASE=nightly.20260102 -- scripts/linux-build.sh
 hasnt DELU_APP_FEATURES "a nightly from a beta tree"
 pass "linux-build.sh adds the beta feature to a numbered beta only, and keeps a caller's"
 
+# --- --reuse-binary: only a tarball of this build, and a numbered beta's with the beta feature ----
+# The real package-linux.sh makes the tarballs, with stand-ins for the Linux tools around it.
+pack=$work/pack
+mkdir -p "$pack/platforms/linux" "$pack/scripts" "$pack/target/dist" "$pack/bin" "$pack/apps/delu-pad/assets/branding"
+cp "$root/platforms/linux/package-linux.sh" "$root/platforms/linux/app.delu.pad.desktop" "$pack/platforms/linux/"
+cp "$root/scripts/version.sh" "$pack/scripts/"
+: >"$pack/LICENSE"; : >"$pack/THIRD_PARTY_NOTICES.md"; : >"$pack/THIRD_PARTY.md"
+: >"$pack/target/dist/delu-pad"; : >"$pack/target/dist/delu"
+tool() { printf '#!/bin/sh\n%s\n' "$2" >"$pack/bin/$1"; chmod +x "$pack/bin/$1"; }
+tool uname 'case $1 in -s) echo Linux ;; *) echo x86_64 ;; esac'
+tool cargo 'exit 0'
+# shellcheck disable=SC2016 # the stand-in's own variables
+tool magick 'for a in "$@"; do last=$a; done; : >"$last"'
+tool ldd 'echo libc.so'
+tool sha256sum 'echo "0  $1"'
+# tarball VERSION COMMIT [VAR=value…]: package a release tarball into the checkout's dist folder.
+tarball() {
+  local v=$1 id=$2
+  shift 2
+  printf '[workspace.package]\nversion = "%s"\n' "$v" >"$pack/Cargo.toml"
+  (cd "$pack" && env -u CARGO_TARGET_DIR "$@" PATH="$pack/bin:$PATH" DELU_DIST_DIR="$repo/target/dist/linux" \
+    DELU_BUILD_ID="$id" DELU_BUILD_TIME=20260101T0000Z bash platforms/linux/package-linux.sh >"$work/out.log" 2>&1) \
+    || fail "package-linux.sh did not pack: $(tail -5 "$work/out.log")"
+}
+reused() { grep -q "reusing binary tarball .*$1" "$work/out.log"; }
+refused() {
+  if reused ''; then fail "$1: it packed $(grep 'reusing binary' "$work/out.log")"; fi
+  grep -q -- "$2" "$work/out.log" || fail "$1: no '$2' in: $(tail -3 "$work/out.log")"
+}
+version 0.2.0-beta.3
+mkdir -p "$repo/target/dist/linux"
+tarball 0.2.0-beta.2 abc1234 DELU_APP_FEATURES=beta
+tarball 0.2.0-beta.3 0ld5678 DELU_APP_FEATURES=beta
+built -- scripts/linux-flatpak.sh --reuse-binary
+refused "a tarball of another version or commit" "no tarball of this build"
+tarball 0.2.0-beta.3 abc1234
+built -- scripts/linux-flatpak.sh --reuse-binary
+refused "a numbered beta's tarball without the beta feature" "without the beta feature"
+tarball 0.2.0-beta.3 abc1234 DELU_APP_FEATURES=beta
+built -- scripts/linux-flatpak.sh --reuse-binary
+reused '0.2.0-beta.3+20260101T0000Z.abc1234-x86_64' || fail "this build's beta tarball was not reused: $(tail -3 "$work/out.log")"
+rm -rf "$repo/target/dist/linux"
+mkdir -p "$repo/target/dist/linux"
+version 0.2.0
+tarball 0.2.0 abc1234
+built -- scripts/linux-flatpak.sh --reuse-binary
+reused '0.2.0+20260101T0000Z.abc1234-x86_64' || fail "a plain version's tarball was not reused: $(tail -3 "$work/out.log")"
+rm -rf "$repo/target/dist/linux"
+pass "linux-flatpak.sh --reuse-binary takes only this build's tarball, with the beta feature on a numbered beta"
+
+# --- the Mac package (scripts/release.sh) ---------------------------------------------------------
+# A checkout of its own, tagged, so the signed path runs too. cargo records the build and stops it.
+mac=$work/mac
+mkdir -p "$mac/scripts/lib" "$work/machome/.cargo/bin"
+cp "$root/scripts/release.sh" "$root/scripts/version.sh" "$mac/scripts/"
+cp "$root/scripts/lib/channel.sh" "$mac/scripts/lib/"
+: >"$mac/scripts/cargo-cache.sh"
+chmod +x "$mac"/scripts/*.sh
+printf '#!/bin/sh\necho "$*" >>"$CALLS"\nexit 1\n' >"$work/machome/.cargo/bin/cargo"
+chmod +x "$work/machome/.cargo/bin/cargo"
+# tagged VERSION: the checkout committed at that version and its tag.
+tagged() {
+  printf '[workspace.package]\nversion = "%s"\n' "$1" >"$mac/Cargo.toml"
+  git -C "$mac" add -A
+  git -C "$mac" -c user.name=t -c user.email=t@example.invalid commit -qm "$1"
+  git -C "$mac" tag "v$1"
+}
+# The person's git settings (signing, hooks) stay out of the throwaway checkout.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+git -C "$mac" init -q
+# release IDENTITY [VAR=value…]: run release.sh up to its cargo build.
+release() {
+  local identity=$1
+  shift
+  : >"$CALLS"
+  (cd "$mac" && env "$@" SIGNING_IDENTITY="$identity" NOTARY_PROFILE=none MACOS_TARGET=aarch64-apple-darwin \
+    HOME="$work/machome" DELU_NO_QUEUE=1 bash scripts/release.sh >"$work/out.log" 2>&1) || true
+  grep -q '^build --profile dist' "$CALLS" || fail "release.sh did not reach the build: $(tail -3 "$work/out.log")"
+}
+beta_build() { grep -q -- '--features beta$' "$CALLS" || fail "$1: no beta feature in: $(cat "$CALLS")"; }
+plain_build() { if grep -q -- '--features' "$CALLS"; then fail "$1: $(cat "$CALLS")"; fi; }
+tagged 0.2.0-beta.3
+release -
+beta_build "release.sh, ad-hoc, on a numbered beta"
+release "Developer ID Application: nobody"
+beta_build "release.sh, signed, on a numbered beta"
+release - DELU_PRERELEASE=nightly.20260102
+plain_build "a nightly from a beta tree"
+tagged 0.2.0
+release -
+plain_build "a plain version"
+pass "release.sh builds a numbered beta with the beta feature, sync greyed out"
+unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
+
 # --- beta packages keep the number ----------------------------------------------------------------
 for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
   read -r source named prerelease <<<"$pair"
