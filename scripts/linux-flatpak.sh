@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
-# Personal Flatpak bundle for the owner's Surface Go (Linux x86_64), packed
-# from the tarball scripts/linux-personal.sh built: same binary, same baked
-# opencode-go key, same stamp. The key never touches this script, a file or
-# a log: linux-personal.sh pipes it from the delu-pad-personal keychain
-# service into its build container's stdin, and only the finished tarball
-# (which carries the key by design, like every personal artefact) reaches
-# the packaging container on this host. Never run the personal bundle in a
-# VM guest: the guest would hold the key. VM behaviour tests use --test-arm64
-# (a non-personal aarch64 test bundle, no provider connected) instead.
+# Flatpak bundle (Linux x86_64 or aarch64), packed from the tarball a Linux build produced: same
+# binary, same stamp. With no flag it is the release bundle, with no key in it, like the other
+# packaging scripts; a numbered beta carries the `beta` feature (scripts/linux-build.sh).
+# A personal bundle (the owner's opencode-go key baked in) is built only with --personal, for the
+# owner's Surface Go: the key never touches this script, a file or a log. linux-personal.sh pipes
+# it from the delu-pad-personal keychain service into its build container's stdin, and only the
+# finished tarball (which carries the key by design, like every personal artefact) reaches the
+# packaging container on this host. Never run a personal bundle in a VM guest: the guest would
+# hold the key. VM behaviour tests use --test-arm64 (a non-personal aarch64 test bundle, no
+# provider connected) instead.
 #
-#   scripts/linux-flatpak.sh                 personal x86_64 bundle to target/dist/linux
-#   scripts/linux-flatpak.sh --release [--arch x86_64|aarch64]
-#                                            non-personal dist bundle (the Flathub-base proof;
-#                                            a fresh dist build, never a -test or personal tarball)
+#   scripts/linux-flatpak.sh [--release] [--arch x86_64|aarch64]
+#                                            release bundle to target/dist/linux (a fresh dist
+#                                            build, never a -test or personal tarball)
+#   scripts/linux-flatpak.sh --personal      personal x86_64 bundle, with the owner's key
 #   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for the Tart VM
-#   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest matching tarball
+#   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest tarball of this
+#                                            checkout's build (same version and commit, and for a
+#                                            numbered beta the beta feature)
 #
 # Packaging runs in the debian + flatpak-builder image
 # (platforms/linux/Dockerfile.flatpak, --privileged for bubblewrap) under
@@ -40,8 +43,10 @@ if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
+# shellcheck source=lib/channel.sh
+. "$root/scripts/lib/channel.sh"
 
-mode=personal
+mode=release
 reuse=0
 arch=x86_64
 platform=linux/amd64
@@ -49,6 +54,7 @@ while (( $# )); do
   case $1 in
     --test-arm64) mode="test"; platform="linux/arm64"; arch="aarch64" ;;
     --release) mode="release" ;;
+    --personal) mode="personal" ;;
     --arch)
       [ -n "${2:-}" ] || { echo "--arch needs a value (x86_64 or aarch64)" >&2; exit 2; }
       case $2 in
@@ -96,22 +102,22 @@ if (( reuse )); then
     release) want=$("$root/scripts/version.sh" artifact linux --format tar --arch "$arch") ;;
     *) want=$("$root/scripts/version.sh" artifact linux --format tar --profile test --arch "$arch") ;;
   esac
-  # Newest tarball of this kind: the stamp may predate a rebuild at the same minute.
-  # A release bundle refuses -test and personal artefacts outright (the old template path's rule).
-  # (pattern ifs, not case: macOS bash 3.2 misparses case inside $())
+  # The newest tarball of this very build: the name this checkout's would have (version, commit,
+  # personal or test marker, arch), whatever its build time. So a release bundle never takes a -test
+  # or personal artefact. (if, not case: macOS bash 3.2 misparses case inside $())
+  untimed() { printf '%s\n' "$1" | sed -E 's/[0-9]{8}T[0-9]{4}Z//'; }
   tarball=$(ls -t "$out"/*-"$arch".tar.gz 2>/dev/null | while read -r f; do
-    b=$(basename "$f")
-    keep=0
-    if [[ "$mode" == personal ]]; then
-      [[ "$b" == *personal* ]] && keep=1
-    elif [[ "$mode" == release ]]; then
-      if [[ "$b" != *personal* && "$b" != *-test-* ]]; then keep=1; fi
-    else
-      [[ "$b" == *-test-* ]] && keep=1
-    fi
-    [ "$keep" = 1 ] && echo "$f"
+    if [[ "$(untimed "${f##*/}")" == "$(untimed "$want")" ]]; then echo "$f"; fi
   done | head -1 || true)
-  [ -n "$tarball" ] && [ -f "$tarball" ] || die "no reusable $arch tarball under $out (run without --reuse-binary)"
+  [ -n "$tarball" ] && [ -f "$tarball" ] \
+    || die "no tarball of this build under $out, like $want (run without --reuse-binary)"
+  # A numbered beta ships with sync greyed out; package-linux.sh records the features it built with.
+  if [ "$mode" != personal ] && numbered_beta "$root"; then
+    name=${tarball##*/}
+    tar -xzOf "$tarball" "${name%.tar.gz}/share/applications/app.delu.pad.desktop" 2>/dev/null \
+      | grep -qx 'X-Delu-Features=beta' \
+      || die "$tarball was built without the beta feature, which a numbered beta ships with (run without --reuse-binary)"
+  fi
   echo "linux-flatpak: reusing binary tarball $tarball (expected $want)"
 else
   case "$mode" in
@@ -151,7 +157,9 @@ fi
 rm -rf "$stage/build" "$stage/repo" "$stage/appdir"
 mkdir -p "$stage/build"
 cp "$tarball" "$stage/build/delu-pad-src.tar.gz"
-cp "$root/platforms/linux/flatpak/app.delu.pad.metainfo.xml" "$stage/build/"
+for file in app.delu.pad.metainfo.xml delu-pad-start.sh keep-sandbox-notes.py; do
+  cp "$root/platforms/linux/flatpak/$file" "$stage/build/"
+done
 
 # Packing uses flatpak build-init/build-finish/build-export/build-bundle
 # directly, not flatpak-builder: in this nested OrbStack container the
@@ -168,7 +176,7 @@ case "$finish_args" in
   *--share=*|*--socket=*) ;;
   *) die "no finish-args read from $manifest" ;;
 esac
-if printf '%s' "$finish_args" | grep -q '[^-a-zA-Z0-9=.,_/: ]'; then die "unexpected characters in the finish-args of $manifest: $finish_args"; fi
+if printf '%s' "$finish_args" | grep -q '[^-a-zA-Z0-9=.,_/:~ ]'; then die "unexpected characters in the finish-args of $manifest: $finish_args"; fi
 echo "linux-flatpak: packing $bundle_name (runtime $runtime_version from Flathub on first run; finish-args: $finish_args)"
 docker run --rm --platform "$platform" --privileged \
   -v "$stage:/stage" \
@@ -185,7 +193,9 @@ docker run --rm --platform "$platform" --privileged \
     mkdir -p /tmp/src
     tar -xzf /stage/build/delu-pad-src.tar.gz -C /tmp/src --strip-components=1
     # build-init layout: payload lives under files/ (the /app of the manifest)
-    install -Dm755 /tmp/src/bin/delu-pad /stage/appdir/files/bin/delu-pad
+    install -Dm755 /tmp/src/bin/delu-pad /stage/appdir/files/bin/delu-pad-bin
+    install -Dm755 /stage/build/delu-pad-start.sh /stage/appdir/files/bin/delu-pad
+    install -Dm755 /stage/build/keep-sandbox-notes.py /stage/appdir/files/share/delu-pad/keep-sandbox-notes.py
     install -Dm755 /tmp/src/bin/delu /stage/appdir/files/bin/delu
     install -Dm644 /tmp/src/share/applications/app.delu.pad.desktop /stage/appdir/files/share/applications/app.delu.pad.desktop
     mkdir -p /stage/appdir/files/share/icons /stage/appdir/files/share/doc/delu-pad

@@ -44,6 +44,8 @@ cd "$root"
 export PATH="$HOME/.cargo/bin:$PATH"
 # shellcheck source=cargo-cache.sh
 . "$root/scripts/cargo-cache.sh"
+# shellcheck source=lib/channel.sh
+. "$root/scripts/lib/channel.sh"
 : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to your Developer ID Application identity}"
 if [ "$SIGNING_IDENTITY" != - ]; then
   : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
@@ -120,8 +122,16 @@ if [ -n "${DELU_APP_FEATURES:-}" ]; then
       exit 1
       ;;
   esac
-  feature_args=(--features "$DELU_APP_FEATURES")
   echo "release.sh: DELU_APP_FEATURES=$DELU_APP_FEATURES (beta tester package, ad-hoc signed)"
+fi
+# A numbered beta (X.Y.Z-beta.N) is the beta package whoever builds it, signed or not: sync is greyed
+# out (scripts/lib/channel.sh), as in the Linux and Android builds.
+if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
+  export DELU_APP_FEATURES=beta
+  echo "release.sh: DELU_APP_FEATURES=beta (numbered beta: sync greyed out)"
+fi
+if [ -n "${DELU_APP_FEATURES:-}" ]; then
+  feature_args=(--features "$DELU_APP_FEATURES")
 fi
 # The one other feature this script may add, and only through the WITH_UPDATER gate above
 # (ad-hoc dev builds with the local feed config): never through DELU_APP_FEATURES, which
