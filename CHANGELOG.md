@@ -44,7 +44,9 @@ time. Please include it in every bug report.*
   service and count toward your daily limit. Nothing is added to a note until
   you confirm. It needs the small search model, which is downloaded only when
   you ask. To stop it, turn off "Suggest how notes relate" in Settings →
-  Connections and graph. If you had already turned it off, it stays off.
+  Connections and graph. If you had turned it off in an earlier beta, check it
+  once: it stays off if Delu had already suggested relations between your notes,
+  and can come back on if it had not.
 - **A clearer Connections panel.** Filters for All, Tensions, Related and Links
   have counts that match what you see. Passages appear once, in short cards.
   Notes that cite the same source share one card. You can drag the panel wider
