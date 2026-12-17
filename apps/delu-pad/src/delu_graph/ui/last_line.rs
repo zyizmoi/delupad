@@ -452,6 +452,8 @@ impl Workspace {
         let height = self.gx.line.height.clone();
         let go = btn(BUTTON, line.button())
             .flex_none()
+            // a finger's target on a phone, as Undo in the same sheet is
+            .when(crate::delu_mobile::touch_targets(), |d| d.h(px(48.)))
             .debug_selector(|| BUTTON.into())
             .on_click(cx.listener(move |w, _, _, cx| w.gx_press_line(line, cx)));
         let go = focus::control(go, 6., true, false, false, window, cx);

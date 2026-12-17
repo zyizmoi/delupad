@@ -402,6 +402,20 @@ fn mobile_data_has_a_line_with_download_now(cx: &mut TestAppContext) {
     assert_eq!(shown(cx), [""; 0]);
 }
 
+/// On a phone the line's button and its × are a finger's size, as Undo is.
+#[gpui::test]
+fn the_line_is_a_fingers_size_on_a_phone(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let _device = device(true, true);
+    let (ws, cx) = library(cx, true);
+    settle(cx, &ws, PHONE);
+    for name in ["cx-line-go", "cx-line-hide"] {
+        let b = cx.debug_bounds(name).expect(name);
+        assert!(f32::from(b.size.height) >= 44., "{name} {b:?}");
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Set up opens Settings, Delu AI, at the providers; Back to note returns to the same note,
 /// and with nothing connected the line still says Set up.
 #[gpui::test]
