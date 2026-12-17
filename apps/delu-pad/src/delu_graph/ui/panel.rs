@@ -876,8 +876,8 @@ impl Workspace {
 
     /// The tension compare card (slice B): both quoted sides, the reader's one-line
     /// reason between them, and the decisions — Open this note / Open the other note
-    /// (highlighting each side's quote), Show in graph, Keep both (the frontmatter key
-    /// only) and Not a contradiction. Two columns where the panel is wide, stacked past
+    /// (highlighting each side's quote) and Show in graph. A wrong one is put right in the
+    /// card's menu. Two columns where the panel is wide, stacked past
     /// the wrap otherwise, with the ≠ divider either way. No contested span is marked:
     /// no stored span distinguishes the contested words, and inventing one would fake
     /// precision.
