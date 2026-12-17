@@ -55,7 +55,7 @@ pub(crate) fn in_filter(card: &Card, f: PanelFilter) -> bool {
         PanelFilter::All => true,
         PanelFilter::Tensions => card.word() == CardWord::Disagrees,
         PanelFilter::Links => is_linked(card),
-        PanelFilter::Related => !matches!(card.word(), CardWord::Disagrees | CardWord::Linked),
+        PanelFilter::Similar => !matches!(card.word(), CardWord::Disagrees | CardWord::Linked),
     }
 }
 

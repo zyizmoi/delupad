@@ -1142,7 +1142,7 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
     let chips_found = [
         "cx-filter-All",
         "cx-filter-Tensions",
-        "cx-filter-Related",
+        "cx-filter-Similar",
         "cx-filter-Links",
     ]
     .iter()
@@ -2913,7 +2913,7 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
     for chip in [
         "cx-filter-All",
         "cx-filter-Tensions",
-        "cx-filter-Related",
+        "cx-filter-Similar",
         "cx-filter-Links",
     ] {
         assert!(cx.debug_bounds(chip).is_some(), "the {chip} filter chip");
@@ -2942,10 +2942,10 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
         .expect("the Links heading");
     let similar = cx
         .debug_bounds("gx-group-similar")
-        .expect("the Similar topic heading");
+        .expect("the Similar heading");
     assert!(
         tensions.origin.y < similar.origin.y && similar.origin.y < links.origin.y,
-        "group order Tensions, Similar topic, Links: {tensions:?} {links:?} {similar:?}"
+        "group order Tensions, Similar, Links: {tensions:?} {links:?} {similar:?}"
     );
     let chip = cx
         .debug_bounds("cx-filter-Tensions")
@@ -2966,7 +2966,7 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
     );
     assert!(
         cx.debug_bounds("gx-group-similar").is_none(),
-        "Similar topic filtered out"
+        "Similar filtered out"
     );
     let chip = cx.debug_bounds("cx-filter-All").expect("the All chip");
     cx.simulate_click(chip.center(), gpui::Modifiers::none());
@@ -3314,7 +3314,7 @@ fn shared_citations_stand_under_related_and_never_hide_a_near_hit(cx: &mut TestA
         (w.gx_panel_counts(&me, cx), w.gx_cites(&me, cx).clone())
     });
     assert_eq!(cites.len(), 1, "one shared source");
-    assert_eq!(counts.related, 1, "the cite row counts: {counts:?}");
+    assert_eq!(counts.similar, 1, "the cite row counts: {counts:?}");
     assert_eq!(counts.all, 1, "and nowhere else: {counts:?}");
     let other_rel = cites[0].others[0].other.as_str().to_owned();
     let card = format!("gx-cite-card-{}", cites[0].source);
@@ -3412,7 +3412,7 @@ fn shared_citations_stand_under_related_and_never_hide_a_near_hit(cx: &mut TestA
         let me = w.reader.path.clone().expect("the open note");
         w.gx_panel_counts(&me, cx)
     });
-    assert_eq!(counts.related, 2, "cite row + near card: {counts:?}");
+    assert_eq!(counts.similar, 2, "cite row + near card: {counts:?}");
     crate::delu_sync::prefs::set_meaning_for_test(None);
     set_for_test(None);
 }
@@ -3454,7 +3454,7 @@ fn one_same_source_card_with_three_notes_counts_once(cx: &mut TestAppContext) {
             .filter(|(_, card)| {
                 crate::delu_graph::ui::note_cards::in_filter(
                     card,
-                    crate::delu_graph::ui::PanelFilter::Related,
+                    crate::delu_graph::ui::PanelFilter::Similar,
                 )
             })
             .count();
@@ -3470,11 +3470,15 @@ fn one_same_source_card_with_three_notes_counts_once(cx: &mut TestAppContext) {
     // chip, All, the top bar and the Graph — all read gx_panel_counts); any
     // similar cards are the only other Related rows here.
     assert_eq!(
-        counts.related - similar,
+        counts.similar - similar,
         1,
         "the card counts once: {counts:?} (similar cards: {similar})"
     );
-    assert_eq!(counts.all, counts.related, "in All too: {counts:?}");
+    assert_eq!(counts.all, counts.similar, "in All too: {counts:?}");
+    assert!(
+        bounds_of(cx, "gx-group-similar").is_some(),
+        "a shared source stands under the one Similar heading"
+    );
     assert_eq!(
         counts.tensions + counts.links,
         0,
@@ -3738,6 +3742,16 @@ fn another_note_starts_its_panel_at_the_top(cx: &mut TestAppContext) {
     assert_eq!(y, 0., "the other note's panel starts at the top");
 }
 
+/// One word for one thing (owner, 16 Dec 2026): the list's chip and the Graph's filter
+/// chip say "Similar"; the relation on a card and in the table stays "Similar topic".
+#[test]
+fn the_chip_the_heading_and_the_graph_filter_say_similar() {
+    use crate::delu_graph::ui::{PanelFilter, scene::Filter};
+    assert_eq!(PanelFilter::Similar.label(), "Similar");
+    assert_eq!(Filter::Similar.chip(), PanelFilter::Similar.label());
+    assert_eq!(Filter::Similar.label(), "Similar topic");
+}
+
 /// Filters tell the truth (owner, 15 Dec 2026): every card sits under its chips,
 /// All counts each note once, and the header, the chips and the top bar's chip
 /// read one count function and agree.
@@ -3774,7 +3788,7 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
     });
     // One card per note: the linked note that disagrees is one card, under both chips.
     assert_eq!(
-        (counts.all, counts.tensions, counts.related, counts.links),
+        (counts.all, counts.tensions, counts.similar, counts.links),
         (2, 2, 0, 1),
         "{counts:?}"
     );
@@ -3800,7 +3814,7 @@ fn panel_filters_union_and_counts_agree(cx: &mut TestAppContext) {
     let found = "gx-card-line-Essays/Heavy boots.md";
     click(cx, "cx-filter-Tensions");
     assert!(cx.debug_bounds(linked).is_some() && cx.debug_bounds(found).is_some());
-    click(cx, "cx-filter-Related");
+    click(cx, "cx-filter-Similar");
     assert!(cx.debug_bounds(linked).is_none() && cx.debug_bounds(found).is_none());
     click(cx, "cx-filter-Links");
     assert!(
@@ -3829,17 +3843,17 @@ fn an_empty_filter_says_what_is_empty(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1440., 900.));
     let chip = cx
-        .debug_bounds("cx-filter-Related")
-        .expect("the Related chip");
+        .debug_bounds("cx-filter-Similar")
+        .expect("the Similar chip");
     cx.simulate_click(chip.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert!(
         cx.debug_bounds("gx-panel-empty-head").is_some(),
-        "the empty Related state stands (the note has a tension and a link)"
+        "the empty Similar state stands (the note has a tension and a link)"
     );
     assert!(
-        cx.debug_bounds("gx-group-related").is_none(),
-        "no Related group"
+        cx.debug_bounds("gx-group-similar").is_none(),
+        "no Similar group"
     );
     let chip = cx
         .debug_bounds("cx-filter-Tensions")
@@ -4117,10 +4131,10 @@ fn panel_text_stays_inside_its_card_at_every_width(cx: &mut TestAppContext) {
         "gx-filter-chips",
         "cx-filter-All",
         "cx-filter-Tensions",
-        "cx-filter-Related",
+        "cx-filter-Similar",
         "cx-filter-Links",
         "gx-group-tensions",
-        "gx-group-related",
+        "gx-group-similar",
         "gx-card-line-Essays/Supercalifragilisticexpialidocious.md",
         "gx-card-title-Essays/Supercalifragilisticexpialidocious.md",
         "gx-tension-row-0",
@@ -4155,7 +4169,7 @@ fn panel_text_stays_inside_its_card_at_every_width(cx: &mut TestAppContext) {
         let chips: Vec<_> = [
             "cx-filter-All",
             "cx-filter-Tensions",
-            "cx-filter-Related",
+            "cx-filter-Similar",
             "cx-filter-Links",
         ]
         .iter()

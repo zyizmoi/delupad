@@ -138,7 +138,7 @@ need; "1 disagrees" and "1 pulls against" fail there.)
 | Supporting passages | Agrees, everywhere (card, menu, Graph line, legend, table) | This note agrees with it, It agrees with this note, Agrees with this note, Backs up (the arrow keeps the `supports:` direction) |
 | Developing a note | Expands on | (kept; no plainer word exists) |
 | A relation Delu found | "Found by Delu", at the foot of the open menu, nowhere else | Proposed, Suggested, Confirm, "not yet confirmed", "counts only if you confirm it" |
-| Same subject, found on the device | Similar topic (card line, group heading, Graph legend and table); Find similar notes (Settings row, last line); similar notes (every other sentence) | Find notes on a similar topic, Similar, Similar passages, Similar while you write, Find notes about the same thing, earlier-note search, search model, by meaning; Near this paragraph as a feature name (group heading may stay) |
+| Same subject, found on the device | Similar (filter chip, group heading, Graph filter); Similar topic (card line, table); Find similar notes (Settings row, last line); similar notes (every other sentence) | Find notes on a similar topic, Similar, Similar passages, Similar while you write, Find notes about the same thing, earlier-note search, search model, by meaning; Near this paragraph as a feature name (group heading may stay) |
 | Asked twice | Same question, only as the "?" line's legend word | (kept) |
 | A link the person made | Linked (card, Graph line, legend, table); Just linked in the menu; Links where it is counted (filter, group) | You link to it, It links here, Linked here, Just a link; Similar topic on a linked note |
 | Where a card comes from | One line at the foot of its open menu: Linked in this note / Linked in <title> / Found on this device, no AI / Found by Delu / Marked in <title> (§5.5) | From your link, a sign on the card, "found by meaning 0.62" |
@@ -320,7 +320,7 @@ full bar, When held), `s-off` (all rows off). Dark labelled dark.
 
 Anatomy is the landing branch's (gallery `connections.html`), kept:
 panel header "Connections" + count + graph/close buttons; one filter
-row All / Tensions / Related / Links with counts, selected on paper-3;
+row All / Tensions / Similar / Links with counts, selected on paper-3;
 groups with right counts; one kind of card for every relation (§5.1);
 Near this paragraph
 cards; Links rows; footer dot + status, action button when stopped.
@@ -424,7 +424,7 @@ to be written into a note to show a relation.
 
 - **The card is like every other**: the relation line in full colour with
   the same menu, the title that opens the note, the passage. It is counted
-  under Tensions or Related, and the Graph draws the full line, at once.
+  under Tensions or Similar, and the Graph draws the full line, at once.
 - **Delu's question stays** under the passage, as plain text: "Could the
   new homes keep a few spaces for people who cannot walk far?". Sans and
   ink, no button. It stays while the relation it asks about stands, also
@@ -611,7 +611,7 @@ Every place with Confirm, Suggested or Proposed today, read in code 16 Dec
 | Place | Today | After |
 |---|---|---|
 | List, proposal card (`delu_graph/ui/panel.rs::gx_proposal_card` :1093) | dashed card, "proposed · 2 min ago", Confirm (A), Not related (D), Open, "Confirm writes supports: in …" | gone; the card of §5.1 |
-| List, group "Proposed · by Delu" and rows "… · proposed" (`panel.rs` :1400, :1437) | own group, outside the counts (`core.rs` :627) | gone; finds stand in Tensions and Related, counted |
+| List, group "Proposed · by Delu" and rows "… · proposed" (`panel.rs` :1400, :1437) | own group, outside the counts (`core.rs` :627) | gone; finds stand in Tensions and Similar, counted |
 | Compare in the list (`panel.rs` :908) | "Keep both · link as Pulls against" | gone; the menu |
 | Graph, Tensions view (`ui/lists.rs` :477 to :498) | Open both, Confirm, Dismiss tension | the two passages, Delu's line and Open both stay; Confirm and Dismiss become the menu |
 | Graph, Proposed view (`ui/lists.rs::gx_proposed` :530, `Mode::Proposed` in `ui/mod.rs` :43) | queue with Confirm, Not related, Open both | gone |
@@ -679,8 +679,9 @@ ink-2 at weight 600 so that it reads as a name; a long title wraps.
   deleted the card becomes "Similar topic" at the next refresh.
 - A mark or a find on a linked note takes its place on the card, as on
   every card. Taken back, the card is "Linked" again.
-- Filters: Links counts every linked note, also a marked one. Related is
-  as before, similar notes and agreements.
+- Filters: Links counts every linked note, also a marked one. Similar
+  (called Related until 16 Dec) holds similar notes, agreements, shared
+  sources and tags, under one heading of the same word.
 - The sentence is read from the open notes and the link index, when the
   menu opens. Nothing is stored and nothing is sent.
 - "No AI" is meant literally: the 30 MB file is a fixed table of word
@@ -1142,7 +1143,7 @@ pictures checked against §4/§5 frames.
 | Pairs compared per hour (Graph page) | removed; internal throttle, 6/hour in a new library | a chosen number keeps working (`checks_per_hour`, up to 12) |
 | Check the whole library (Graph page) | Graph, beside the Tensions count | action unchanged |
 | Confirm fact paragraph (Graph page) | deleted; nothing to confirm (§5.1) | n/a |
-| Proposed view, count and palette entry (Graph) | deleted; finds count under Tensions and Related (§5.4) | unchanged events in `.delu/` |
+| Proposed view, count and palette entry (Graph) | deleted; finds count under Tensions and Similar (§5.4) | unchanged events in `.delu/` |
 | Show connections count (Graph page) | Graph menu | unchanged (`show_count`) |
 | First lines when zoomed in (Graph page) | Graph menu | unchanged (`excerpts`) |
 | Ideas in the Graph (Graph page) | Graph menu | unchanged (`idea_nodes`) |
@@ -1265,7 +1266,7 @@ Approved by the owner, 16 Dec 2026:
   neutral option that is not 'similar', since all we know is that the user
   linked those notes, but not how they are linked right?" "Linked"
   wins over what the device finds; "Similar" becomes "Similar topic"; the
-  open menu says where a card comes from. The filter Related stays.
+  open menu says where a card comes from. The filter Related stays (called Similar since 16 Dec).
 - **What Delu finds simply counts** (§5.1): "why is it still asking the
   user if AI is already connected and switched on?" No Suggested, no
   dashed card, no Confirm. Nothing is written into a note by a find; the
