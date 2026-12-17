@@ -91,7 +91,7 @@ impl GraphCore {
             .sources()
             .iter()
             .filter_map(|s| match s {
-                CardSource::Found(f) => Some(f.clone()),
+                CardSource::Found(f) => Some(Find::clone(f)),
                 _ => None,
             })
             .collect();
