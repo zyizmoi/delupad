@@ -49,6 +49,7 @@ impl Filter {
     pub(crate) fn chip(self) -> &'static str {
         match self {
             Self::Similar => "Similar",
+            Self::Pulls => "Tensions",
             _ => self.label(),
         }
     }
@@ -73,6 +74,29 @@ impl Filter {
 
 /// Every chip on.
 pub(crate) const ALL_ON: u16 = 0xff;
+
+/// What the shared set of shown line types hides, in the words of the chips; `None` while
+/// nothing is hidden. Whichever list is shorter is named: what is gone, or what is left.
+pub(crate) fn hidden_words(mask: u16) -> Option<String> {
+    let (shown, hidden): (Vec<Filter>, Vec<Filter>) =
+        Filter::ALL.into_iter().partition(|f| mask & f.bit() != 0);
+    let named = |types: &[Filter]| {
+        let words: Vec<&str> = types.iter().map(|f| f.chip()).collect();
+        match words.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => words.concat(),
+        }
+    };
+    if hidden.is_empty() {
+        None
+    } else if shown.is_empty() {
+        Some("Everything hidden".to_owned())
+    } else if hidden.len() <= shown.len() {
+        Some(format!("{} hidden", named(&hidden)))
+    } else {
+        Some(format!("Only {} shown", named(&shown)))
+    }
+}
 /// "Only tensions": Pulls against alone.
 pub(crate) const ONLY_TENSIONS: u16 = 1 << 7;
 
@@ -2259,6 +2283,30 @@ fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Agrees is told from a link without colour: it carries "=", as Disagrees carries "≠".
+    #[test]
+    fn what_is_hidden_is_named_in_the_chips_words() {
+        let bit = |f: Filter| f.bit();
+        assert_eq!(hidden_words(ALL_ON), None);
+        assert_eq!(
+            hidden_words(ALL_ON & !bit(Filter::Links)).as_deref(),
+            Some("Links hidden")
+        );
+        assert_eq!(
+            hidden_words(ALL_ON & !(bit(Filter::Links) | bit(Filter::Pulls))).as_deref(),
+            Some("Links and Tensions hidden")
+        );
+        assert_eq!(
+            hidden_words(ONLY_TENSIONS).as_deref(),
+            Some("Only Tensions shown")
+        );
+        assert_eq!(
+            hidden_words(bit(Filter::Links) | bit(Filter::Similar)).as_deref(),
+            Some("Only Links and Similar shown")
+        );
+        assert_eq!(hidden_words(0).as_deref(), Some("Everything hidden"));
+    }
 
     /// Agrees is told from a link without colour: it carries "=", as Disagrees carries "≠".
     #[test]

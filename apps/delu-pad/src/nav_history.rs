@@ -963,10 +963,10 @@ impl Workspace {
                 });
                 // The panel as it was left on this note, over whatever leaving the
                 // previous surface cleared (`show_view` drops `note_connections`):
-                // open, its filter, its scroll and its expanded preview row.
+                // open, its scroll and its expanded preview row. The shown line types are
+                // one set for both views and stay as they are.
                 if let Some(panel) = panel {
                     self.gx.note_connections = panel.open;
-                    self.gx.panel_filter = panel.filter;
                     self.gx.expanded = panel.expanded;
                     self.gx
                         .scroll
@@ -1055,7 +1055,6 @@ impl Workspace {
                     panel: Some(Box::new(crate::delu_graph::ui::PanelPos {
                         open: self.gx.note_connections,
                         expanded: self.gx.expanded.clone(),
-                        filter: self.gx.panel_filter,
                         scroll_y: f32::from(self.gx.scroll.offset().y),
                     })),
                 }));

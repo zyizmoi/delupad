@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::atoms::{btn, btn_primary, c, icon_btn, mono, num, sample};
 use super::compass;
 use super::note_cards::{Group, in_filter};
-use super::scene::Filter;
+use super::scene::{ALL_ON, Filter, hidden_words};
 use super::{ExpandedRow, PanelCounts, PanelFilter, PanelPreview, UndoToast, day_month};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -1481,13 +1481,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
-        // The Graph inspector shows every group; the panel and sheet obey the chip.
-        let filter = if self.view == crate::app::View::Graph {
-            PanelFilter::All
-        } else {
-            self.gx.panel_filter
-        };
-        let show = |f: PanelFilter| filter == PanelFilter::All || filter == f;
+        // The panel, the sheet and the Graph's side panel obey the one shared set of shown
+        // line types.
+        let mask = self.gx.mask;
+        let show = |kind: Filter| mask & kind.bit() != 0;
         if self.gx.kept.as_ref().is_some_and(|k| k.0 != me) {
             self.gx.kept = None;
         }
@@ -1495,7 +1492,7 @@ impl Workspace {
         let group = |g: Group| -> Vec<delu_graph::Card> {
             listed
                 .iter()
-                .filter(|(at, card)| *at == g && in_filter(card, filter))
+                .filter(|(at, card)| *at == g && in_filter(card, mask))
                 .map(|(_, card)| card.clone())
                 .collect()
         };
@@ -1509,18 +1506,17 @@ impl Workspace {
         );
         // Passages near the paragraph being written come before the similar notes (the
         // live group, with its working states); no note stands in both.
-        if show(PanelFilter::Similar)
+        if show(Filter::Similar)
             && let Some(near) = self.gx_live_group(me, window, cx, false)
         {
             out.push(near);
         }
-        let cites = self.gx_cites(me, cx);
-        let tags = self.gx_shared_tags(me, cx);
-        let (cites, tags) = if show(PanelFilter::Similar) {
-            (cites, tags)
-        } else {
-            Default::default()
-        };
+        let cites = show(Filter::Cites)
+            .then(|| self.gx_cites(me, cx))
+            .unwrap_or_default();
+        let tags = show(Filter::Tags)
+            .then(|| self.gx_shared_tags(me, cx))
+            .unwrap_or_default();
         let similar = group(Group::Similar);
         let count = similar.len() + cites.len() + tags.len();
         if count > 0 {
@@ -1572,8 +1568,9 @@ impl Workspace {
             cx,
         );
         // The working states (off, needs-download, indexing, failed...) go last,
-        // after every group, under All only — never between groups or against a card.
-        if filter == PanelFilter::All
+        // after every group, only while nothing is hidden — never between groups or
+        // against a card.
+        if mask == ALL_ON
             && let Some(state) = self.gx_live_group(me, window, cx, true)
         {
             out.push(state);
@@ -2008,12 +2005,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let filter = self.gx.panel_filter;
+        let filter = PanelFilter::of_mask(self.gx.mask);
         let one = |value: PanelFilter,
                    name: &'static str,
                    window: &mut Window,
                    cx: &mut Context<Self>| {
-            let on = filter == value;
+            let on = filter == Some(value);
             let count = counts.of(value);
             let el = gpui::ElementId::Name(SharedString::from(format!("cx-chip-{name}")));
             let handle = crate::design::focus::handle(&el, window, cx);
@@ -2041,14 +2038,14 @@ impl Workspace {
                 .when(on || focused, |d| d.bg(c(Token::Paper3)))
                 .hover(|s| s.bg(c(Token::Paper3)))
                 .on_click(cx.listener(move |w, _, _, cx| {
-                    w.gx.panel_filter = value;
+                    w.gx.mask = value.mask();
                     cx.notify();
                 }))
                 .on_key_down(cx.listener(move |w, ev: &KeyDownEvent, window, cx| {
                     if matches!(ev.keystroke.key.as_str(), "enter" | "space") {
                         // held, it acts once
                         crate::app::press_took(cx, window, crate::app::PressTook::Once);
-                        w.gx.panel_filter = value;
+                        w.gx.mask = value.mask();
                         cx.notify();
                     }
                 }))
@@ -2169,16 +2166,22 @@ impl Workspace {
         let groups = self.gx_groups(&me, window, cx);
         let body = if groups.is_empty() {
             // An empty filter says what is empty there, never that nothing exists anywhere.
-            let (head, line) = match self.gx.panel_filter {
-                PanelFilter::Tensions => (
+            // A set from the Graph's row that is no chip's can hide what the note has.
+            let chip = PanelFilter::of_mask(self.gx.mask);
+            let (head, line) = match chip.or((count == 0).then_some(PanelFilter::All)) {
+                Some(PanelFilter::Tensions) => (
                     "No tensions in this note",
                     "When another note disagrees with this one, it shows here.",
                 ),
-                PanelFilter::Similar => (
+                Some(PanelFilter::Similar) => (
                     "Nothing similar yet",
                     "Passages near this paragraph, similar notes, agreements, same question, expands on and shared tags appear here.",
                 ),
-                PanelFilter::Links => ("No links yet", "Type @ or [[ to link to a note."),
+                Some(PanelFilter::Links) => ("No links yet", "Type @ or [[ to link to a note."),
+                None if count > 0 => (
+                    "Nothing to show",
+                    "Show all brings this note's connections back.",
+                ),
                 _ => (
                     "No connections yet",
                     "Link to a note: type @ or [[, or keep writing.",
@@ -2227,6 +2230,7 @@ impl Workspace {
         let chips = self.gx_filter_chips(counts, window, cx);
         let foot = self.gx_panel_foot(window, cx);
         let resize_handle = self.gx_panel_resize_handle(window, cx);
+        let hidden_row = self.gx_hidden_row(window, cx);
         let inner = div()
             .flex()
             .flex_col()
@@ -2310,6 +2314,7 @@ impl Workspace {
                             .child(body),
                     ),
             )
+            .children(hidden_row)
             .child(
                 div()
                     .debug_selector(|| "gx-panel-foot".into())
@@ -2428,6 +2433,39 @@ impl Workspace {
             return None;
         }
         self.download_line()
+    }
+
+    /// The list's status line while a line type is hidden: which, and one press shows all.
+    fn gx_hidden_row(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let words = hidden_words(self.gx.mask)?;
+        let show = btn("cx-show-all", "Show all")
+            .h(px(22.))
+            .px(px(8.))
+            .text_size(px(11.))
+            .flex_none()
+            .debug_selector(|| "cx-show-all".into())
+            .on_click(cx.listener(|w, _, _, cx| {
+                w.gx.mask = ALL_ON;
+                cx.notify();
+            }));
+        let show = crate::design::focus::control(show, 6., true, false, false, window, cx);
+        Some(
+            div()
+                .debug_selector(|| "gx-panel-hidden".into())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .px(px(18.))
+                .py(px(4.))
+                .border_t_1()
+                .border_color(c(Token::Rule))
+                .font_family(mono())
+                .text_size(px(11.))
+                .text_color(c(Token::Ink2))
+                .child(div().flex_1().min_w_0().child(words))
+                .child(show),
+        )
     }
 
     fn gx_panel_foot(&self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {

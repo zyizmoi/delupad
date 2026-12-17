@@ -342,7 +342,7 @@ Anatomy: mono 500 10.5/1, padding 3 5, radius 4, 1 px `--rule-2` border, `--ink-
 |---|---|---|
 | Frontmatter ("draft", "#cities") | Mono 11.5, `--ink-2`, pill, 1 px `--rule`, padding 2 7 | Static |
 | Wikilink | In the prose face and size, `--paper-3` fill, radius 4, padding 1 5 | Hover as a link; long press on touch |
-| Relation filter (graph) | 24 high pill, `--paper-3`, 12/550, carries a sample of its line | Off: `--paper` with `--rule-2` outline, `--ink-3`, sample faded. Unavailable: `--rule` outline, `--ink-4`. |
+| Relation filter (graph) | 24 high pill, `--paper-3`, 12/550, carries a sample of its line. One set with the Connections list: its four chips are ready-made sets of this row. The words are Links, Similar, Same question, Cites, Tags, Agrees, Expands on, Tensions | Off: `--paper` with `--rule-2` outline, `--ink-3`, sample faded. Unavailable: `--rule` outline, `--ink-4`. |
 | Count pill (phone) | 36 high pill, `--paper-3`, Delu mark + number, 14/650 | Text changes to "reading ¶6" while working |
 | Focus chip | 36 high pill, 1 px `--rule-2`, "Focus ×" | Exit by tap |
 
@@ -835,7 +835,7 @@ Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc
 
 **Areas.** Notes are grouped into areas. A collapsed area is a `--paper-3` disc with a `--rule-2` ring, radius 3.3 × √notes (minimum 15), with the count inside in mono 11. An opened area is a 1 px `--rule` circle around its notes. An area is named after the folder most of its notes sit in, else its most connected note (sans 13/650) with up to three keywords from its notes (mono 11). Neither is generated text.
 
-**Tension marks.** Always the double plum line with the "≠" tile (20 high, radius 6, plum tint). Between areas the double line stays and gains a count. Tension cards reuse the margin card's wells: two passages in serif, the plum "≠" between them, Delu's question in sans beneath. "Only tensions" dims everything else in place and the strip says what is hidden ("7 types hidden · Show all types").
+**Tension marks.** Always the double plum line with the "≠" tile (20 high, radius 6, plum tint). Between areas the double line stays and gains a count. Tension cards reuse the margin card's wells: two passages in serif, the plum "≠" between them, Delu's question in sans beneath. "Only tensions" dims everything else in place and the strip says what is hidden in the chips' words ("Only Tensions shown · Show all"). The Connections list shares the same set and says the same words above its footer.
 
 <a href="design/ideas/desktop-tensions.png"><img src="design/ideas/desktop-tensions.png" width="420" alt="Tensions view"></a>
 

@@ -66,13 +66,12 @@ impl Mode {
     }
 }
 
-/// What the Connections panel's filter chips keep on screen: one list, group
-/// headings, and only the matching group under a chip other than All. The
-/// while-you-write passages ("Near this paragraph") are Similar items, not a
-/// chip of their own (gallery redesign, 15 Dec 2026).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// The list's four chips. There is one set of hidden line types, shared with the Graph's own
+/// row of chips ([GraphUi::mask]); each of these is a ready-made set of it, and a set made in
+/// the Graph that is none of the four leaves no chip chosen. The while-you-write passages
+/// ("Near this paragraph") are Similar items, not a chip of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PanelFilter {
-    #[default]
     All,
     Tensions,
     Similar,
@@ -80,6 +79,23 @@ pub(crate) enum PanelFilter {
 }
 
 impl PanelFilter {
+    const CHIPS: [Self; 4] = [Self::All, Self::Tensions, Self::Similar, Self::Links];
+
+    /// The line types this chip shows.
+    pub(crate) fn mask(self) -> u16 {
+        match self {
+            Self::All => ALL_ON,
+            Self::Tensions => ONLY_TENSIONS,
+            Self::Similar => ALL_ON & !(Filter::Links.bit() | Filter::Pulls.bit()),
+            Self::Links => Filter::Links.bit(),
+        }
+    }
+
+    /// The chip that shows exactly these types, if one does.
+    pub(crate) fn of_mask(mask: u16) -> Option<Self> {
+        Self::CHIPS.into_iter().find(|f| f.mask() == mask)
+    }
+
     /// The chip's label (the mockup's filter chips).
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -158,7 +174,6 @@ pub(crate) struct PanelPreview {
 pub(crate) struct PanelPos {
     pub(crate) open: bool,
     pub(crate) expanded: Option<PanelPreview>,
-    pub(crate) filter: PanelFilter,
     pub(crate) scroll_y: f32,
 }
 
@@ -357,7 +372,6 @@ pub(crate) struct GraphUi {
     /// The note's Connections sheet/column, only while its note is on screen.
     pub(crate) note_connections: bool,
     /// The panel's filter chip (`All` shows every group).
-    pub(crate) panel_filter: PanelFilter,
     /// The Connections row previewed in place, if any (slice A): a tap on a row or a
     /// mini-graph node expands it here instead of navigating. Session-only; the panel
     /// snapshot in the navigation history carries it across an Open and back.
@@ -487,7 +501,6 @@ impl Default for GraphUi {
             loose_sel: 0,
             mode: Mode::Graph,
             note_connections: false,
-            panel_filter: PanelFilter::All,
             focus_edge: None,
             expanded: None,
             mask: ALL_ON,
@@ -1248,20 +1261,25 @@ impl Workspace {
     /// agrees stands under Similar and under Links; All counts it once.
     pub(crate) fn gx_panel_counts(&self, me: &str, cx: &gpui::App) -> PanelCounts {
         let listed = self.gx_listed(me, cx);
+        let near = self.gx_near_hits(me, cx).len();
+        let tags = self.gx_shared_tags(me, cx).len();
+        let cites = self.gx_cites(me, cx).len();
         let in_chip = |f: PanelFilter| {
+            let mask = f.mask();
+            let of = |kind: Filter, n: usize| if mask & kind.bit() != 0 { n } else { 0 };
             listed
                 .iter()
-                .filter(|(_, card)| note_cards::in_filter(card, f))
+                .filter(|(_, card)| note_cards::in_filter(card, mask))
                 .count()
+                + of(Filter::Similar, near)
+                + of(Filter::Tags, tags)
+                + of(Filter::Cites, cites)
         };
-        let extra = self.gx_near_hits(me, cx).len()
-            + self.gx_shared_tags(me, cx).len()
-            + self.gx_cites(me, cx).len();
         PanelCounts {
+            all: in_chip(PanelFilter::All),
             tensions: in_chip(PanelFilter::Tensions),
-            similar: in_chip(PanelFilter::Similar) + extra,
+            similar: in_chip(PanelFilter::Similar),
             links: in_chip(PanelFilter::Links),
-            all: listed.len() + extra,
         }
     }
 

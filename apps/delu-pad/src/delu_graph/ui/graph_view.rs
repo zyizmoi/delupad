@@ -7,7 +7,7 @@ use gpui::*;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num, sample};
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
-use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS};
+use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS, hidden_words};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -915,21 +915,13 @@ impl Workspace {
     /// line, so it is also the legend), the "Only tensions" preset, what is
     /// hidden, and Done.
     pub(crate) fn gx_filter_sheet(&self, ready: bool, cx: &mut Context<Self>) -> AnyElement {
-        let hidden = Filter::ALL
-            .iter()
-            .filter(|f| self.gx.mask & f.bit() == 0)
-            .count();
         let only = self.gx.only_tensions();
         let scope_line = if self.gx.scope.scope == super::scope::Scope::All {
             None
         } else {
             self.gx_scope_line()
         };
-        let summary = match hidden {
-            0 => "Nothing hidden".to_owned(),
-            1 => "1 type hidden".to_owned(),
-            n => format!("{n} types hidden"),
-        };
+        let summary = hidden_words(self.gx.mask).unwrap_or_else(|| "Nothing hidden".to_owned());
         div()
             .id("gx-filters-sheet")
             .when(cfg!(test), |d| {
@@ -2436,10 +2428,7 @@ impl Workspace {
             left.push(crate::delu_reader::state::say::PERMISSION.to_owned());
         }
         let frame = self.gx.frame.borrow();
-        let hidden = Filter::ALL
-            .iter()
-            .filter(|f| self.gx.mask & f.bit() == 0)
-            .count();
+        let hidden = hidden_words(self.gx.mask);
 
         let (connected, loose) = scene.map_or((0, 0), |s| (s.connected(), s.loose.len()));
         let building = match st.phase {
@@ -2504,6 +2493,10 @@ impl Workspace {
         }
         let guard = frame.as_ref().is_some_and(|f| f.guard);
         let phone = self.gx_touch_phone();
+        // a phone's line is one run that ends in an ellipsis: what is hidden leads it
+        if phone && let Some(words) = &hidden {
+            left.insert(0, words.clone());
+        }
         // A phone or tablet draws edge to edge: the footer's line sits above the home indicator,
         // as the note's status bar and the library's footer do (design-notes 11.10). The bar
         // itself keeps its 28 px and adds the inset below the line.
@@ -2562,31 +2555,26 @@ impl Workspace {
                     .child(e.display_line()),
             );
         }
-        if hidden > 0 {
+        if let Some(words) = hidden {
             row = row
-                // a phone's line is short: the count goes, its action stays (the filters sheet
-                // names what is hidden)
                 .when(!phone, |d| {
-                    d.child(div().text_color(c(Token::Ink2)).child(if hidden == 1 {
-                        format!(
-                            "{} hidden",
-                            Filter::ALL
-                                .iter()
-                                .find(|f| self.gx.mask & f.bit() == 0)
-                                .map_or("", |f| f.chip())
-                        )
-                    } else {
-                        format!("{hidden} types hidden")
-                    }))
+                    d.child(
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "st-hidden".into())
+                            .text_color(c(Token::Ink2))
+                            .child(words),
+                    )
                 })
                 .child(
                     div()
                         .id("st-all")
                         .flex_none()
+                        .debug_selector(|| "st-all".into())
                         .text_color(c(Token::Ink2))
                         .underline()
                         .cursor_pointer()
-                        .child("Show all types")
+                        .child("Show all")
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.gx.mask = ALL_ON;
                             cx.notify();

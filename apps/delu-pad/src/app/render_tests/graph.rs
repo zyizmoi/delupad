@@ -1162,8 +1162,8 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
     cx.simulate_click(chip.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.gx.panel_filter),
-        crate::delu_graph::ui::PanelFilter::Tensions
+        ws.read_with(cx, |w, _| w.gx.mask),
+        crate::delu_graph::ui::PanelFilter::Tensions.mask()
     );
     assert!(
         cx.debug_bounds("gx-group-tensions").is_some(),
@@ -1177,8 +1177,8 @@ fn the_connections_panel_chips_filter_and_stand_beside_the_note(cx: &mut TestApp
     cx.simulate_click(chip.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.gx.panel_filter),
-        crate::delu_graph::ui::PanelFilter::All
+        ws.read_with(cx, |w, _| w.gx.mask),
+        crate::delu_graph::ui::PanelFilter::All.mask()
     );
     assert!(
         cx.debug_bounds("gx-tension-row-0").is_some(),
@@ -2236,9 +2236,9 @@ fn back_restores_panel_state(cx: &mut TestAppContext) {
         );
         assert!(w.gx.note_connections, "Back restored the open panel");
         assert_eq!(
-            w.gx.panel_filter,
-            crate::delu_graph::ui::PanelFilter::All,
-            "Back restored the panel filter"
+            w.gx.mask,
+            crate::delu_graph::ui::PanelFilter::All.mask(),
+            "Back leaves the shown types as they were"
         );
         assert_eq!(
             f32::from(w.gx.scroll.offset().y),
@@ -2953,8 +2953,8 @@ fn panel_order_and_chips(cx: &mut TestAppContext) {
     cx.simulate_click(chip.center(), gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
-        ws.read_with(cx, |w, _| w.gx.panel_filter),
-        crate::delu_graph::ui::PanelFilter::Tensions
+        ws.read_with(cx, |w, _| w.gx.mask),
+        crate::delu_graph::ui::PanelFilter::Tensions.mask()
     );
     assert!(
         cx.debug_bounds("gx-group-tensions").is_some(),
@@ -3454,7 +3454,7 @@ fn one_same_source_card_with_three_notes_counts_once(cx: &mut TestAppContext) {
             .filter(|(_, card)| {
                 crate::delu_graph::ui::note_cards::in_filter(
                     card,
-                    crate::delu_graph::ui::PanelFilter::Similar,
+                    crate::delu_graph::ui::PanelFilter::Similar.mask(),
                 )
             })
             .count();
@@ -3605,7 +3605,7 @@ fn focus_stays_on_the_card_when_a_result_lands_above_it(cx: &mut TestAppContext)
             break;
         }
         ws.update(cx, |w, cx| {
-            w.gx.panel_filter = crate::delu_graph::ui::PanelFilter::All;
+            w.gx.mask = crate::delu_graph::ui::PanelFilter::All.mask();
             w.gx.note_connections = true;
             cx.notify();
         });
@@ -3868,6 +3868,69 @@ fn an_empty_filter_says_what_is_empty(cx: &mut TestAppContext) {
         cx.debug_bounds("gx-panel-empty-head").is_none(),
         "no empty state where the tension stands"
     );
+}
+
+/// One set of shown line types for both views (slice 5): a list chip is a ready-made set of the
+/// Graph's row, a set made in the Graph that is none of the four leaves no list chip chosen, and
+/// each view says in its status line that something is hidden, with one press to show all.
+#[gpui::test]
+fn the_list_and_the_graph_share_what_is_hidden(cx: &mut TestAppContext) {
+    use crate::delu_graph::ui::{PanelFilter, scene::ALL_ON};
+    let (ws, cx) = open_with_a_tension(cx);
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let press = |cx: &mut VisualTestContext, id: &'static str| {
+        let b = cx.debug_bounds(id).expect(id);
+        cx.simulate_click(b.center(), gpui::Modifiers::none());
+        draw(cx, &ws, (1440., 900.));
+    };
+    let mask = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.gx.mask);
+    assert!(
+        cx.debug_bounds("gx-panel-hidden").is_none(),
+        "nothing hidden: no line"
+    );
+    press(cx, "cx-filter-Tensions");
+    assert!(cx.debug_bounds("gx-panel-hidden").is_some());
+
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    assert_eq!(
+        mask(cx),
+        PanelFilter::Tensions.mask(),
+        "the Graph shows the same set"
+    );
+    assert!(cx.debug_bounds("st-hidden").is_some() && cx.debug_bounds("st-all").is_some());
+    // Links as well: a set that is none of the list's four
+    press(cx, "gx-chip-1");
+    ws.update_in(cx, |w, window, cx| w.gx_close(window, cx));
+    ws.update(cx, |w, cx| {
+        w.gx.note_connections = true;
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        PanelFilter::of_mask(mask(cx)),
+        None,
+        "no list chip is chosen"
+    );
+    assert!(
+        cx.debug_bounds("gx-link-entry-0").is_some()
+            || cx.debug_bounds("gx-tension-row-0").is_some()
+    );
+    press(cx, "cx-show-all");
+    assert_eq!(mask(cx), ALL_ON);
+    assert!(cx.debug_bounds("gx-panel-hidden").is_none());
+
+    ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    draw_graph_until_ready(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("st-hidden").is_none() && cx.debug_bounds("st-all").is_none());
+    press(cx, "gx-chip-1");
+    assert!(cx.debug_bounds("st-hidden").is_some());
+    press(cx, "st-all");
+    assert_eq!(mask(cx), ALL_ON, "one press in the Graph shows all too");
 }
 
 /// A landed result redraws the open panel with no input event (owner, 15 Dec
