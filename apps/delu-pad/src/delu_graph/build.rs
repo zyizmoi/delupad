@@ -1626,7 +1626,8 @@ pub(crate) mod tests {
         let write = |p: &str, t: &str| std::fs::write(dir.join(p), t).unwrap();
         write(
             "Essays/Talent.md",
-            "---\nid: t1\n---\n# Talent\n\nTalent is a rumour. See [[Edwards]].\n",
+            // With the line Confirm wrote: the log's event below is its record.
+            "---\nid: t1\nsupports: \"[[Edwards]]\"\n---\n# Talent\n\nTalent is a rumour. See [[Edwards]].\n",
         );
         write(
             "Edwards.md",

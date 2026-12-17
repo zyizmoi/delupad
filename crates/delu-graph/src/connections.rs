@@ -753,9 +753,8 @@ pub fn cards_seen(
 /// The edges that are not drawn or counted, so two notes have one line, one entry and
 /// one in every count (§3): under a person's mark, after an answer, a find whose passage
 /// changed or that was not sure enough, and every find of a pair but the one its card shows
-/// (tension first, then the surest). With `finds` off, every find is left out. A find the
-/// person confirmed stays while no mark of theirs is drawn for those notes. `data` holds
-/// each edge's own status.
+/// (tension first, then the surest). With `finds` off, every find is left out. `data`
+/// holds each edge's own status.
 #[must_use]
 pub fn hidden_edges(
     data: &GraphData,
@@ -764,12 +763,7 @@ pub fn hidden_edges(
     finds: bool,
 ) -> Vec<EdgeId> {
     let pairs = gather(None, data, decisions, skipped_folders, Seen::all(true));
-    let not_related = |a: &NoteKey, b: &NoteKey| {
-        let key = if a <= b { (a, b) } else { (b, a) };
-        pairs
-            .get(&(key.0.clone(), key.1.clone()))
-            .is_some_and(|p| p.answered == Some(Answered::NotRelated))
-    };
+    let answered = |a: &NoteKey, b: &NoteKey| pairs.get(&ordered(a, b)).and_then(|p| p.answered);
     let mut shown: HashSet<&EdgeId> = HashSet::new();
     for p in pairs.values() {
         if !finds || p.answered.is_some() || !p.marks.is_empty() {
@@ -784,28 +778,31 @@ pub fn hidden_edges(
         });
         shown.extend(best.map(|f| &f.edge));
     }
-    let ordered = |e: &Edge| {
-        let (a, b) = (note_of(data, e.from)?, note_of(data, e.to)?);
-        Some(if a <= b { (a, b) } else { (b, a) })
+    let marked = |e: &Edge| {
+        let (Some(a), Some(b)) = (note_of(data, e.from), note_of(data, e.to)) else {
+            return false;
+        };
+        pairs
+            .get(&ordered(a, b))
+            .is_some_and(|p| !p.marks.is_empty())
     };
-    let written: HashSet<(&NoteKey, &NoteKey)> = data
-        .edges()
-        .iter()
-        .filter(|e| e.origin == Origin::Authored && CardWord::of_relation(e.ty).is_some())
-        .filter_map(ordered)
-        .collect();
     data.edges()
         .iter()
         .filter(|e| {
+            let said = || {
+                let (a, b) = (note_of(data, e.from)?, note_of(data, e.to)?);
+                answered(a, b)
+            };
+            // A margin note the person accepted stays drawn while nothing else answers or
+            // marks its two notes.
             let find = is_find_edge(e, e.status)
                 && !shown.contains(&e.id)
-                && (e.status != Status::Confirmed
-                    || ordered(e).is_some_and(|k| written.contains(&k)));
+                && (e.status != Status::Confirmed || said().is_some() || marked(e));
             // Not related also takes the line the device drew.
             let device = e.origin == Origin::Computed
                 && matches!(e.ty, EdgeType::SimilarTo | EdgeType::SameQuestion)
                 && e.status == Status::Live
-                && ordered(e).is_some_and(|(a, b)| not_related(a, b));
+                && said() == Some(Answered::NotRelated);
             find || device
         })
         .map(|e| e.id.clone())
@@ -918,7 +915,12 @@ fn gather(
             continue;
         };
         let p = pairs.entry(key).or_default();
-        if matches!(d.status, Status::Dismissed | Status::Removed)
+        // An older build's Confirm wrote a line into a note and logged it. The line is the
+        // person's mark, read above like any other, so the record alone marks nothing; once
+        // the note no longer says it, the relation counts as taken back.
+        let line_gone =
+            d.status == Status::Confirmed && !p.marks.iter().any(|(_, k)| k.ty() == d.ty);
+        if (matches!(d.status, Status::Dismissed | Status::Removed) || line_gone)
             && basis_is_current(
                 &d.basis,
                 &d.a,
@@ -933,11 +935,6 @@ fn gather(
             } else {
                 p.answered = p.answered.max(Some(Answered::FindGone));
             }
-        }
-        if d.status == Status::Confirmed
-            && let Some(w) = &d.written
-        {
-            p.marks.push((w.note.clone(), MarkKey::new(&w.key, d.ty)));
         }
         if seen.finds
             && seen.saved_finds
@@ -1693,11 +1690,10 @@ pub fn check_candidates(
     }
     for d in decisions.records() {
         let key = ordered(&d.a, &d.b);
-        if d.written.is_some() && d.status == Status::Confirmed {
-            marked.insert(key.clone());
-        }
+        // An older build's Confirm is answered too: its note's line, if it still stands,
+        // already marks the pair above.
         let counts = match d.status {
-            Status::Dismissed | Status::Removed => true,
+            Status::Dismissed | Status::Removed | Status::Confirmed => true,
             Status::Proposed => d
                 .proposal
                 .as_ref()

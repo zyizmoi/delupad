@@ -696,8 +696,9 @@ impl Decisions {
     }
 
     /// Writes the decisions into the graph: sets the status of known edges and adds the edges the
-    /// log knows about that the notes do not show (a reader proposal, a confirmation whose
-    /// frontmatter key was removed by hand). Edges whose notes are gone are skipped.
+    /// log knows about that the notes do not show (a reader proposal, a dismissal). A
+    /// confirmation adds none: what it wrote is in a note, and the note is read. Edges whose
+    /// notes are gone are skipped.
     pub fn apply(&self, data: &mut GraphData) {
         for d in self.by_edge.values() {
             if let Some(e) = data.edge_mut(&d.edge) {
@@ -723,6 +724,11 @@ impl Decisions {
                         }
                     }
                 }
+                continue;
+            }
+            // A confirmation is an older build's record of a line it wrote in a note. The
+            // note is read for it: a line that is gone is not brought back from the log.
+            if d.status == Status::Confirmed {
                 continue;
             }
             let (Some(from), Some(to)) = (data.note_id(&d.a), data.note_id(&d.b)) else {

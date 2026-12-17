@@ -1289,6 +1289,78 @@ pub(crate) mod tests {
         }
     }
 
+    /// An older build's Confirm: the line it wrote in the note, and its two events.
+    fn confirmed_by_an_older_build(dir: &Path, core: &mut GraphCore) {
+        let edge = propose(core, EdgeType::PullsAgainst);
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
+        std::fs::write(
+            dir.join("Essay.md"),
+            ESSAY.replace("draft\n", "draft\npulls_against: \"[[Lots]]\"\n"),
+        )
+        .unwrap();
+        core.record(RelationEvent::Confirmed {
+            eid: core.new_id(),
+            edge,
+            ty: EdgeType::PullsAgainst,
+            a: a.clone(),
+            b,
+            a_idea: None,
+            b_idea: None,
+            wrote: delu_graph::Wrote {
+                note: a,
+                key: "pulls_against".into(),
+                target: "Lots".into(),
+            },
+            by: delu_graph::Actor::User,
+            at: 25,
+        })
+        .unwrap();
+        build(core, None);
+    }
+
+    /// The relations the graph draws between the two notes.
+    fn drawn(core: &GraphCore) -> Vec<EdgeType> {
+        core.petgraph().map_or_else(Vec::new, |e| {
+            e.data()
+                .edges()
+                .iter()
+                .filter(|e| e.status.is_visible())
+                .map(|e| e.ty)
+                .collect()
+        })
+    }
+
+    #[test]
+    fn delu_an_old_confirm_follows_the_header_after_a_pick_and_a_hand_edit() {
+        let (dir, mut core) = library();
+        confirmed_by_an_older_build(&dir, &mut core);
+        assert_eq!(card_of(&core).word(), CardWord::Disagrees);
+        assert_eq!(drawn(&core), [EdgeType::PullsAgainst]);
+        core.pick(&card_of(&core), Pick::Agrees, 30).unwrap();
+        build(&mut core, None);
+        let card = card_of(&core);
+        assert_eq!(card.word(), CardWord::Agrees);
+        let ticked: Vec<Pick> = card
+            .picks()
+            .rows()
+            .iter()
+            .filter(|r| r.is_ticked())
+            .map(|r| r.pick())
+            .collect();
+        assert_eq!(ticked, [Pick::Agrees], "one tick");
+        assert_eq!(drawn(&core), [EdgeType::Supports]);
+        // The person deletes the line themselves.
+        std::fs::write(dir.join("Essay.md"), ESSAY).unwrap();
+        build(&mut core, None);
+        assert_eq!(core.cards("Essay.md", true), []);
+        assert_eq!(drawn(&core), [] as [EdgeType; 0]);
+        assert_eq!(essay(&dir), ESSAY, "the old record writes no note");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     /// How many notes Delu has found something between the essay and.
     fn found(core: &GraphCore) -> usize {
         core.cards("Essay.md", true)

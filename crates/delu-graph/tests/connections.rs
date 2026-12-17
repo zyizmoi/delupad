@@ -739,24 +739,137 @@ fn an_idea_level_similar_edge_is_a_note_pair_candidate() {
     assert_eq!((&found[0].a, &found[0].b), (&a, &b));
 }
 
+/// An older build's log after Confirm: the proposal, then what it wrote.
+fn confirmed_log(data: &GraphData, a: &NoteKey, b: &NoteKey, ty: EdgeType) -> Decisions {
+    let basis = pair_basis(data, a, b);
+    let key = ty.to_string();
+    Decisions::fold(&[
+        proposed(a, b, ty, 0.6, &basis, 1),
+        confirmed(a, b, ty, &key, 2),
+    ])
+}
+
+/// The card, and the lines the graph draws for the pair with their relation.
+fn shown(
+    a: &NoteKey,
+    b: &NoteKey,
+    data: &GraphData,
+    log: &Decisions,
+) -> (Option<Card>, Vec<EdgeType>) {
+    let mut graph = data.clone();
+    log.apply(&mut graph);
+    let gone = hidden_edges(&graph, log, &[], true);
+    let lines = graph
+        .edges()
+        .iter()
+        .filter(|e| e.status.is_visible() && !gone.contains(&e.id))
+        .map(|e| e.ty)
+        .collect();
+    (card_of(a, b, &graph, log), lines)
+}
+
 #[test]
-fn a_confirmed_decision_is_a_mark_card() {
-    let data = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
+fn an_old_confirm_counts_while_the_header_says_it() {
+    let data = vault(&[
+        ("a.md", "---\npulls_against: \"[[b]]\"\n---\n# A\n\nA\n"),
+        ("b.md", "# B\n\nB\n"),
+    ]);
     let (a, b) = (k("a.md"), k("b.md"));
-    let p = proposed(
+    let log = confirmed_log(&data, &a, &b, EdgeType::PullsAgainst);
+    let (card, lines) = shown(&a, &b, &data, &log);
+    let card = card.expect("a card");
+    assert_eq!(card.word(), CardWord::Disagrees);
+    assert_eq!(card.marks_here().len(), 1);
+    assert_eq!(card.marks_here()[0].as_str(), "pulls_against");
+    assert_eq!(card.change(), &ChangeHere::Yes);
+    assert!(card.question().is_some(), "Delu's question stays with it");
+    assert_eq!(lines, [EdgeType::PullsAgainst]);
+}
+
+#[test]
+fn after_a_pick_the_header_is_the_word_and_the_old_confirm_has_no_tick() {
+    // What the note holds after "Agrees" on a card an older build had confirmed.
+    let data = vault(&[
+        ("a.md", "---\nsupports: \"[[b]]\"\n---\n# A\n\nA\n"),
+        ("b.md", "# B\n\nB\n"),
+    ]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let log = confirmed_log(&data, &a, &b, EdgeType::PullsAgainst);
+    let (card, lines) = shown(&a, &b, &data, &log);
+    let card = card.expect("a card");
+    assert_eq!(card.word(), CardWord::Agrees);
+    let ticked: Vec<Pick> = card
+        .picks()
+        .rows()
+        .iter()
+        .filter(|r| r.is_ticked())
+        .map(|r| r.pick())
+        .collect();
+    assert_eq!(ticked, [Pick::Agrees]);
+    assert_eq!(card.marks_here().len(), 1);
+    assert!(
+        card.question().is_none(),
+        "the relation it asked about is gone"
+    );
+    assert_eq!(lines, [EdgeType::Supports]);
+}
+
+#[test]
+fn a_header_line_deleted_by_hand_takes_the_old_confirm_with_it() {
+    let mut data = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let basis = pair_basis(&data, &a, &b);
+    let with_find = confirmed_log(&data, &a, &b, EdgeType::PullsAgainst);
+    // A log that lost its proposal keeps only what was written.
+    let alone = Decisions::fold(&[confirmed(
         &a,
         &b,
-        EdgeType::Supports,
-        0.6,
-        &pair_basis(&data, &a, &b),
-        1,
+        EdgeType::PullsAgainst,
+        "pulls_against",
+        2,
+    )]);
+    for log in [&with_find, &alone] {
+        let (card, lines) = shown(&a, &b, &data, log);
+        assert!(card.is_none(), "{card:?}");
+        assert!(lines.is_empty(), "{lines:?}");
+    }
+    // A later build reads the same log again after the edge was applied once.
+    let mut graph = data.clone();
+    with_find.apply(&mut graph);
+    with_find.apply(&mut graph);
+    assert!(card_of(&a, &b, &graph, &with_find).is_none());
+    // The similar line is not the person's word, and stays.
+    add_edge(
+        &mut data,
+        EdgeType::SimilarTo,
+        &a,
+        &b,
+        Origin::Computed,
+        Status::Live,
+        0.7,
     );
-    let c = confirmed(&a, &b, EdgeType::Supports, "supports", 2);
-    let card = card_of(&a, &b, &data, &Decisions::fold(&[p, c])).unwrap();
-    assert_eq!(card.word(), CardWord::Agrees);
-    assert_eq!(card.marks_here().len(), 1);
-    assert_eq!(card.marks_here()[0].as_str(), "supports");
-    assert_eq!(card.change(), &ChangeHere::Yes);
+    let (card, lines) = shown(&a, &b, &data, &with_find);
+    assert_eq!(card.expect("a card").word(), CardWord::SimilarTopic);
+    assert_eq!(lines, [EdgeType::SimilarTo]);
+    // Taken back, so not checked again from the same passages.
+    assert!(check_candidates(&data, &with_find, &[]).is_empty());
+    let other = Decisions::fold(&[
+        proposed(
+            &a,
+            &b,
+            EdgeType::PullsAgainst,
+            0.6,
+            "00000000000000000000000000000000",
+            1,
+        ),
+        confirmed(&a, &b, EdgeType::PullsAgainst, "pulls_against", 2),
+    ]);
+    assert_ne!(basis, "00000000000000000000000000000000");
+    assert_eq!(
+        check_candidates(&data, &other, &[]).len(),
+        1,
+        "the passages changed"
+    );
 }
 
 #[test]
