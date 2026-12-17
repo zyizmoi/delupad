@@ -700,6 +700,7 @@ pub(crate) fn paint_frame_cached(
                 Tile::Question => (16., "?", tok(Token::Ink2)),
                 Tile::Quote => (16., "\u{201d}", tok(Token::Ink2)),
                 Tile::Hash => (16., "#", tok(Token::Ink2)),
+                Tile::Equal => (16., "=", tok(Token::Ink2)),
                 Tile::NotEqual => (20., "\u{2260}", plum().ink),
             };
             let b = Bounds::new(pt([m[0] - s / 2., m[1] - s / 2.], o), size(px(s), px(s)));

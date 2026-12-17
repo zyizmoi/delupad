@@ -703,6 +703,8 @@ pub(crate) enum Tile {
     Question,
     Quote,
     Hash,
+    /// Agrees: the partner of [Self::NotEqual].
+    Equal,
     NotEqual,
 }
 
@@ -1066,6 +1068,7 @@ fn edge_style(ty: EdgeType, focus: bool) -> EdgeStyle {
 fn tile_of(ty: EdgeType) -> Option<Tile> {
     match ty {
         EdgeType::PullsAgainst => Some(Tile::NotEqual),
+        EdgeType::Supports => Some(Tile::Equal),
         EdgeType::SameQuestion => Some(Tile::Question),
         EdgeType::Cites => Some(Tile::Quote),
         EdgeType::Tagged => Some(Tile::Hash),
@@ -2256,6 +2259,14 @@ fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Agrees is told from a link without colour: it carries "=", as Disagrees carries "≠".
+    #[test]
+    fn agrees_has_a_sign_of_its_own_and_a_link_has_none() {
+        assert_eq!(tile_of(EdgeType::Supports), Some(Tile::Equal));
+        assert_eq!(tile_of(EdgeType::PullsAgainst), Some(Tile::NotEqual));
+        assert_eq!(tile_of(EdgeType::LinksTo), None);
+    }
     use delu_graph::{Edge, EdgeId, Origin};
 
     /// A ring of n notes with chords, laid out on a circle.

@@ -118,6 +118,7 @@ pub(crate) fn build(hops: &[Hop], me: &str, ring: f32) -> Vec<CNode> {
 fn style_of(ty: EdgeType) -> (EdgeStyle, Option<Tile>, bool) {
     let tile = match ty {
         EdgeType::PullsAgainst => Some(Tile::NotEqual),
+        EdgeType::Supports => Some(Tile::Equal),
         EdgeType::SameQuestion => Some(Tile::Question),
         EdgeType::Cites => Some(Tile::Quote),
         _ => None,
