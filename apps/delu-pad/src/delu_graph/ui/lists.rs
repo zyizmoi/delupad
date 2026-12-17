@@ -556,12 +556,14 @@ impl Workspace {
                                 ))
                                 .child(
                                     div()
+                                        .debug_selector(move || format!("gx-tension-sign-{idx}"))
                                         .w(px(70.))
-                                        .when(phone, |d| d.h(px(16.)).w_full())
+                                        .when(phone, |d| d.w_full())
                                         .flex_none()
                                         .flex()
                                         .justify_center()
                                         .text_size(px(24.))
+                                        .line_height(px(28.))
                                         .text_color(c(Token::Ink2))
                                         .child("\u{2260}"),
                                 )

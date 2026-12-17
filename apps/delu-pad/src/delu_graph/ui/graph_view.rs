@@ -415,7 +415,10 @@ impl Workspace {
             let toggle = crate::shell::chrome::bar_owns_toggle()
                 .then_some(crate::shell::chrome::Toggle::Library);
             let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
-            let leading = crate::shell::chrome::leading(self, toggle, !phone, true, group_dx, cx);
+            // a phone's bar gives the view's name the air before it, so the name stays whole
+            let title_gap = !(phone && mode == Mode::Tensions);
+            let leading =
+                crate::shell::chrome::leading(self, toggle, !phone, title_gap, group_dx, cx);
             // the phone's view switch lives in its filter sheet, so its bar keeps the title
             // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
             let tabs = div().flex().items_center().gap(px(6.)).when(!phone, |d| {
@@ -444,8 +447,16 @@ impl Workspace {
                 .border_color(c(Token::Rule))
                 .title_bar()
                 .child(crate::shell::chrome::by(group_dx, leading))
-                .child(crate::shell::chrome::by(group_dx, crumb_touch(mode, cx)))
-                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(crate::shell::chrome::by(
+                            group_dx,
+                            crumb_touch(mode, phone, cx),
+                        )),
+                )
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
                 // in its filter sheet (design/ideas/phone-graph-filters.png)
                 .when(!phone, |d| d.child(make_scope(cx)))
@@ -3090,7 +3101,9 @@ pub(crate) fn fmt_n(n: usize) -> String {
 }
 
 /// The breadcrumb of the touch top bar: "Graph", then the view when it is not the graph itself.
-fn crumb_touch(mode: Mode, cx: &mut Context<Workspace>) -> Div {
+/// A phone's bar has room for one word, so it shows the view's name alone, whole; the arrow
+/// beside it goes back.
+fn crumb_touch(mode: Mode, phone: bool, cx: &mut Context<Workspace>) -> Div {
     let tail = match mode {
         Mode::Tensions => Some("Tensions"),
         Mode::Graph | Mode::Table => None,
@@ -3098,6 +3111,9 @@ fn crumb_touch(mode: Mode, cx: &mut Context<Workspace>) -> Div {
     let crumb = crate::shell::chrome::crumb();
     match tail {
         None => crumb.child(crate::shell::chrome::crumb_title("Graph")),
+        Some(t) if phone => {
+            crumb.child(crate::shell::chrome::crumb_title_named(t, "gx-crumb-view"))
+        }
         Some(t) => crumb
             .child(
                 crate::shell::chrome::crumb_word("Graph")
