@@ -93,6 +93,11 @@ pub(crate) struct MobileUi {
     /// The editor and its selection when the drawer opened over a note; closing gives them back,
     /// with the focus (and on Android the IME).
     pub(crate) kept: Option<(gpui::EntityId, crate::editor::core::Selection)>,
+    /// The drawer's own focus handle, made on its first open: the layer that borrows the
+    /// keyboard, so closing gives it back to whoever had it (as a menu does).
+    pub(crate) drawer_focus: Option<gpui::FocusHandle>,
+    /// Whoever had the keys when the drawer opened: what `focus::give_back` returns them to.
+    pub(crate) drawer_back: Option<gpui::FocusHandle>,
     /// Top of the current note's row in the notes list, from the last list built.
     pub(crate) active_y: Option<f32>,
     /// The phone library's notes list: only the rows in view are built (the sidebar's model

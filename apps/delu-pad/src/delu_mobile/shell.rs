@@ -1863,8 +1863,10 @@ impl Workspace {
         self.mobile.opening = open && !was;
         if self.mobile.opening {
             // The drawer takes the keys as it arrives, in this frame: the note cannot be typed
-            // into under it. `blur` drops the focused text handler on every platform (on
-            // Android `reconcile_keyboard` in
+            // into under it. It borrows them as a menu does (`focus::borrow`), so closing gives
+            // them back to whoever had them (`focus::give_back`), never to nowhere. Focusing
+            // the drawer drops the note's focused text handler on every platform (on Android
+            // `reconcile_keyboard` in
             // vendor/gpui/crates/gpui_platform_android/src/android/window.rs hides the IME
             // for a window with none). `dismiss_virtual_keyboard` is the platform's own hide
             // request, the path the keyboard toolbar's Done takes
@@ -1873,9 +1875,12 @@ impl Workspace {
             // (`gpui_ios/src/ios/window.rs`) answer it too. On Android the hide itself is
             // deferred to the post-frame reconcile (vendor patch 0144): the synchronous
             // cold Binder call used to sleep inside this frame's render.
-            if window.focused(cx).is_some() {
-                window.blur(cx);
-            }
+            let focus = self
+                .mobile
+                .drawer_focus
+                .get_or_insert_with(|| cx.focus_handle())
+                .clone();
+            self.mobile.drawer_back = crate::design::focus::borrow(&focus, false, window, cx);
             window.dismiss_virtual_keyboard();
             #[cfg(test)]
             {
@@ -1917,6 +1922,15 @@ impl Workspace {
             // The caret and selection are back in the document, but the keyboard is not: it
             // returns only with a tap in the text (`Editor::on_mouse_down` focuses the editor
             // and requests it), so closing the drawer leaves the page still.
+        }
+        if was && !open {
+            // The keys go back to whoever had them when the drawer opened: the note's editor
+            // (or a field), if it is still drawn. What opened in between (a note picked in the
+            // drawer) took them already and keeps them.
+            if let Some(focus) = self.mobile.drawer_focus.clone() {
+                let back = self.mobile.drawer_back.take();
+                crate::design::focus::give_back(&focus, back.as_ref(), window, cx);
+            }
         }
     }
 
@@ -2057,7 +2071,7 @@ impl Workspace {
         // `current_view()` with an empty stack and panic (Android's swipe-close crash). The
         // workspace's own id is stable; notifying it asks for the same next frame without a paint.
         let me = cx.entity().downgrade();
-        let drawer = div()
+        let mut drawer = div()
             .id("drawer")
             .debug_selector(|| "mobile-drawer".into())
             .absolute()
@@ -2074,7 +2088,11 @@ impl Workspace {
                 cx.listener(|w, _, _, _| {
                     w.mobile.drawer_flow.let_go();
                 }),
-            )
+            );
+        if let Some(focus) = self.mobile.drawer_focus.clone() {
+            drawer = drawer.track_focus(&focus);
+        }
+        let drawer = drawer
             .child(self.drawer_long_press(cx))
             .child(side)
             .children(edge)
