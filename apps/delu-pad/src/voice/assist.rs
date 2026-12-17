@@ -445,7 +445,6 @@ impl Workspace {
                 let mut f = TextField::new("Title", cx);
                 f.size = 15.;
                 f.line_height = 22.;
-                f.color = color(Token::Ink);
                 f.placeholder_color = color(Token::Ink3);
                 f.max_len = Some(delu_voice::MAX_TITLE_CHARS);
                 f.set_text(&text, cx);
@@ -472,7 +471,6 @@ impl Workspace {
                     let mut f = TextField::new("Search your notes", cx);
                     f.size = 14.;
                     f.line_height = 20.;
-                    f.color = color(Token::Ink);
                     f.placeholder_color = color(Token::Ink3);
                     f
                 });

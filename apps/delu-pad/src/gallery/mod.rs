@@ -560,7 +560,7 @@ impl Render for Gallery {
         // the inputs' colours follow the theme
         for e in self.inputs.all() {
             e.update(cx, |t, _| {
-                t.color = color::foreground();
+                t.color = color::foreground;
                 t.placeholder_color = color::placeholder();
             });
         }

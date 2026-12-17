@@ -247,7 +247,7 @@ impl Editor {
                 let mut f = TextField::new(caption_placeholder(kind), cx);
                 // The caption: 13pt in the caption grey (its weight 300 needs
                 // a weight on TextField; the field draws regular).
-                f.color = Theme::caption();
+                f.color = Theme::caption;
                 f.size = 13.;
                 f.line_height = if kind == CaptionKind::Code { 30. } else { 20. };
                 // Image descriptions and table captions are centred and wrap.
