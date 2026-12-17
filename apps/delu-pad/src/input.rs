@@ -122,7 +122,9 @@ pub struct TextField {
     pub size: f32,
     pub line_height: f32,
     pub placeholder_color: Hsla,
-    pub color: Hsla,
+    /// The words' colour, asked for at each draw, so a field built before a theme change
+    /// follows it.
+    pub color: fn() -> Hsla,
     pub align: Align,
     /// Wrap long text onto more lines instead of scrolling it.
     pub wrap: bool,
@@ -279,7 +281,7 @@ impl TextField {
             size: 13.,
             line_height: 20.,
             placeholder_color: Theme::text_placeholder(),
-            color: Theme::text(),
+            color: Theme::text,
             align: Align::Left,
             wrap: false,
             multiline: false,
@@ -302,6 +304,11 @@ impl TextField {
             masked: false,
             on_masked_paste: None,
         }
+    }
+
+    /// The colour the words are drawn in, under the theme in front now.
+    pub(crate) fn ink(&self) -> Hsla {
+        (self.color)()
     }
 
     pub fn set_placeholder(&mut self, s: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -1080,7 +1087,7 @@ impl Render for TextField {
         spec.doc_font = false;
         spec.size = self.size;
         spec.line_height = self.line_height;
-        spec.color = self.color;
+        spec.color = self.ink();
         spec.wrap = self.wrap;
         spec.mono = self.mono;
         spec.font_runs = self.font_runs.clone();
@@ -1204,7 +1211,7 @@ impl Render for TextField {
             .on_mouse_move(cx.listener(Self::on_move))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_up))
-            .text_color(self.color)
+            .text_color(self.ink())
             .child(el)
             .child(
                 canvas(

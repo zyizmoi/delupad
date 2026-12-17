@@ -156,6 +156,28 @@ fn a_comment_gone_from_the_store_while_being_edited_hands_the_keys_to_the_text(
     run.end();
 }
 
+/// A field built before a theme change draws its words in the new theme's text colour.
+#[gpui::test]
+fn an_open_comment_field_takes_the_new_themes_text_colour(cx: &mut TestAppContext) {
+    let mut run = Run::start(cx, Has::Yours, DESKTOP);
+    run.step(Do::PressCard);
+    run.step(Do::Keys("e"));
+    let was = crate::theme::dark();
+    crate::theme::set_dark(!was);
+    run.w.ws.update(&mut run.w.cx, crate::settings::refresh_all);
+    run.frame();
+    let (drawn, text) = run.w.ws.read_with(&run.w.cx, |ws, cx| {
+        let r = &ws.reader;
+        (
+            [r.note_field.read(cx).ink(), r.reply_field.read(cx).ink()],
+            crate::theme::Theme::text(),
+        )
+    });
+    crate::theme::set_dark(was);
+    assert_eq!(drawn, [text, text]);
+    run.end();
+}
+
 /// One way out of a half typed comment, new or your own: its words are kept. Each in an app of
 /// its own, as a test's keys never come up again.
 fn way_out(cx: &mut TestAppContext, steps: &[Do], edit: bool) {
