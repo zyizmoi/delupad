@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# Personal Flatpak bundle for the owner's Surface Go (Linux x86_64), packed
-# from the tarball scripts/linux-personal.sh built: same binary, same baked
-# opencode-go key, same stamp. The key never touches this script, a file or
-# a log: linux-personal.sh pipes it from the delu-pad-personal keychain
-# service into its build container's stdin, and only the finished tarball
-# (which carries the key by design, like every personal artefact) reaches
-# the packaging container on this host. Never run the personal bundle in a
-# VM guest: the guest would hold the key. VM behaviour tests use --test-arm64
-# (a non-personal aarch64 test bundle, no provider connected) instead.
+# Flatpak bundle (Linux x86_64 or aarch64), packed from the tarball a Linux build produced: same
+# binary, same stamp. With no flag it is the release bundle, with no key in it, like the other
+# packaging scripts; a numbered beta carries the `beta` feature (scripts/linux-build.sh).
+# A personal bundle (the owner's opencode-go key baked in) is built only with --personal, for the
+# owner's Surface Go: the key never touches this script, a file or a log. linux-personal.sh pipes
+# it from the delu-pad-personal keychain service into its build container's stdin, and only the
+# finished tarball (which carries the key by design, like every personal artefact) reaches the
+# packaging container on this host. Never run a personal bundle in a VM guest: the guest would
+# hold the key. VM behaviour tests use --test-arm64 (a non-personal aarch64 test bundle, no
+# provider connected) instead.
 #
-#   scripts/linux-flatpak.sh                 personal x86_64 bundle to target/dist/linux
-#   scripts/linux-flatpak.sh --release [--arch x86_64|aarch64]
-#                                            non-personal dist bundle (the Flathub-base proof;
-#                                            a fresh dist build, never a -test or personal tarball)
+#   scripts/linux-flatpak.sh [--release] [--arch x86_64|aarch64]
+#                                            release bundle to target/dist/linux (a fresh dist
+#                                            build, never a -test or personal tarball)
+#   scripts/linux-flatpak.sh --personal      personal x86_64 bundle, with the owner's key
 #   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for the Tart VM
 #   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest matching tarball
 #
@@ -41,7 +42,7 @@ fi
 export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
 
-mode=personal
+mode=release
 reuse=0
 arch=x86_64
 platform=linux/amd64
@@ -49,6 +50,7 @@ while (( $# )); do
   case $1 in
     --test-arm64) mode="test"; platform="linux/arm64"; arch="aarch64" ;;
     --release) mode="release" ;;
+    --personal) mode="personal" ;;
     --arch)
       [ -n "${2:-}" ] || { echo "--arch needs a value (x86_64 or aarch64)" >&2; exit 2; }
       case $2 in
