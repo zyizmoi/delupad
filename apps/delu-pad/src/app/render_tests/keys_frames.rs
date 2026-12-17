@@ -156,6 +156,30 @@ fn a_comment_gone_from_the_store_while_being_edited_hands_the_keys_to_the_text(
     run.end();
 }
 
+/// The phone's drawer takes the keys off a card without moving the selection in the note.
+#[gpui::test]
+fn the_phones_drawer_over_a_card_leaves_the_selection_as_it_was(cx: &mut TestAppContext) {
+    let mut run = Run::start_as(cx, Has::Lost, PHONE, false);
+    let selection = |run: &mut Run| {
+        run.w.ws.read_with(&run.w.cx, |ws, cx| {
+            let ed = ws.editor.as_ref().expect("editor").read(cx);
+            format!("{:?}", ed.core.sel)
+        })
+    };
+    for step in [Do::Select("second"), Do::Pill, Do::PressCard] {
+        run.step(step);
+    }
+    assert!(margin_has_keys(&mut run.w), "setup: the entry has the keys");
+    let before = selection(&mut run);
+    run.step(Do::Drawer);
+    run.step(Do::Drawer);
+    assert_eq!(selection(&mut run), before);
+    run.w
+        .cx
+        .update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    run.end();
+}
+
 /// A field built before a theme change draws its words in the new theme's text colour.
 #[gpui::test]
 fn an_open_comment_field_takes_the_new_themes_text_colour(cx: &mut TestAppContext) {

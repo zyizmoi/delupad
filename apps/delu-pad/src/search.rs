@@ -426,7 +426,7 @@ impl Workspace {
         // one transient layer at a time (UI audit F14): the palette replaces an open
         // margin sheet instead of stacking over it
         if self.reader.selected.is_some() {
-            self.reader_select(None, window, cx);
+            self.reader_shut_card_under(window, cx);
         }
         self.search_open = true;
         // a folder row says how many notes it holds, and the sheet may never have built the counts

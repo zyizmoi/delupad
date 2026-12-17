@@ -2237,7 +2237,7 @@ impl Workspace {
             }
         }
         if self.mobile.drawer && self.reader.selected.is_some() {
-            self.reader_select(None, window, cx);
+            self.reader_shut_card_under(window, cx);
         }
         self.mobile.notify_layer(cx);
         if self.mobile.drawer {

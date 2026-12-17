@@ -35,6 +35,8 @@ enum Do {
     OtherWindowFairPoint,
     /// The reply field opened on the card, as its "Argue back" does.
     Reply,
+    /// The phone's library drawer, opened or shut.
+    Drawer,
     Reload,
     /// The next frame leaves every card out, whatever the reason.
     LeftOut,
@@ -45,6 +47,8 @@ enum Do {
 enum To {
     /// Into the note right after these words.
     Note(&'static str),
+    /// Into the note in place of these words: they are still selected.
+    Instead(&'static str),
     /// Nowhere in the note or a field: the card that shows chips has them.
     Card,
     /// The comment's field, which then reads this.
@@ -81,6 +85,12 @@ const TABLE: &[Row] = rows![
     "⌥] in focus mode", Delus, DESKTOP, [PressEnd, FocusMode, Keys("alt-]")] => END;
     "⌥] in a narrow window", Delus, NARROW, [Select("second"), Keys("alt-]")] => SECOND;
     "the comments pill", Yours, DESKTOP, [PressEnd, Pill] => END;
+    "⌘K and Esc over a card", Yours, DESKTOP,
+        [Select("second"), PressCard, Keys("cmd-k"), Keys("escape")] => To::Instead("second");
+    "⌘K and Esc over an entry", Lost, DESKTOP,
+        [Select("second"), PressCard, Keys("cmd-k"), Keys("escape")] => To::Instead("second");
+    "⌘K and Esc from the comment field", Nothing, DESKTOP,
+        [Select("second"), Keys("cmd-shift-k"), Type("ab"), Keys("cmd-k"), Keys("escape")] => SECOND;
     "narrow: a glyph", Yours, NARROW, [PressEnd, Press("glyph-hit")] => END;
     "narrow: a press on the card in the flow", Yours, NARROW,
         [PressEnd, Press("glyph-hit"), Press("inflow-card")] => END;
@@ -285,7 +295,17 @@ impl Run {
         match step {
             Do::PressEnd | Do::PressCard | Do::Press(_) => unreachable!("done by `step`"),
             Do::Select(words) => select_words(&w.ws, &mut w.cx, words),
-            Do::Keys(keys) => w.cx.simulate_keystrokes(keys),
+            Do::Keys(keys) => {
+                w.cx.simulate_keystrokes(keys);
+                // and up again, or a later ⌘⇧K reads as the repeat of a ⌘K still held
+                for key in keys.split(' ') {
+                    let keystroke = gpui::Keystroke::parse(key).expect("a key");
+                    w.cx.simulate_event(gpui::KeyUpEvent { keystroke });
+                }
+            }
+            Do::Drawer => {
+                w.cx.update(|window, cx| w.ws.update(cx, |ws, cx| ws.toggle_drawer(window, cx)))
+            }
             Do::Type(words) => w.cx.simulate_input(words),
             Do::Pill => {
                 w.cx.update(|window, cx| {
@@ -346,7 +366,7 @@ impl Run {
 
     fn check(&mut self, to: To, what: &str) {
         // a flush would save the comment being written and close its field
-        if matches!(to, To::Note(_)) {
+        if matches!(to, To::Note(_) | To::Instead(_)) {
             self.flush();
         }
         let before = self.note();
@@ -369,6 +389,11 @@ impl Run {
                 self.flush();
                 assert!(before.contains(after), "{what}: {before}");
                 before.replacen(after, &format!("{after}zq"), 1)
+            }
+            To::Instead(words) => {
+                self.flush();
+                assert!(before.contains(words), "{what}: {before}");
+                before.replacen(words, "zq", 1)
             }
             To::Card => {
                 assert!(
