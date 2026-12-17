@@ -518,6 +518,49 @@ fn a_check_on_its_way_stops_or_is_dropped(cx: &mut TestAppContext) {
     }
 }
 
+/// Comparisons that were waiting when similar notes went off are planned again when they
+/// are on, with no note edited and no library check: by the row, and by both single switches.
+#[gpui::test]
+fn waiting_comparisons_survive_off_and_on(cx: &mut TestAppContext) {
+    let _device = Device::new(true, true, true);
+    let _model = Model::hand_in();
+    let wire = Arc::new(Wire::default());
+    let (ws, cx) = seeded(cx, "", &wire);
+    let offs: [(&str, fn(&mut VisualTestContext, &Entity<Workspace>)); 2] = [
+        ("the row", |cx, ws| press_row(cx, ws, false)),
+        ("both singles", |cx, ws| {
+            ws.update(cx, |w, cx| {
+                w.set_pref(|p| p.graph.similar = false, cx);
+                w.set_pref(|p| p.graph.same_question = false, cx);
+            });
+        }),
+    ];
+    for (i, (what, off)) in offs.into_iter().enumerate() {
+        // Written with no AI connected, so they wait.
+        unplug(cx, &ws);
+        let body = format!("Ferry timetables ignore the night shift, number{i}.");
+        write(cx, &ws, &format!("Ferry{i}.md"), &body);
+        write(cx, &ws, &format!("Pier{i}.md"), &body);
+        off(cx, &ws);
+        settle(cx, &ws);
+        let from = wire.calls();
+        plug(cx, &ws, &wire, false);
+        ws.update(cx, |w, cx| {
+            w.graph.update(cx, |g, _| g.reset_gate_for_test());
+        });
+        check_the_library(cx, &ws);
+        assert_eq!(wire.calls(), from, "{what}: off, nothing is sent");
+        unplug(cx, &ws);
+        all_on(cx, &ws);
+        plug(cx, &ws, &wire, false);
+        settle(cx, &ws);
+        assert!(
+            wire.sent_since(from).contains(&format!("number{i}")),
+            "{what}: the waiting pair is planned again"
+        );
+    }
+}
+
 /// A folder added to the left-out list loses its links and finds at once, is never sent,
 /// and gets them back when it is taken off the list.
 #[gpui::test]

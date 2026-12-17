@@ -1150,10 +1150,9 @@ impl GraphModel {
             cx.emit(GraphEvent::Changed);
             cx.notify();
         }
-        // With Find similar notes off nothing is compared, and nothing waits to be.
+        // With Find similar notes off nothing is compared. What already waits is kept and
+        // planned again when it is on: the switch is not an answer about those notes.
         if !LinkRules::of(&self.prefs).similar() {
-            self.check_scope.clear();
-            self.library_pass = false;
             return;
         }
         if self.checking
@@ -1465,6 +1464,10 @@ impl GraphModel {
         if self.llm.as_ref().is_some_and(|l| l.disclosure_held) || self.relations_consent_stale(cx)
         {
             cx.emit(GraphEvent::Consent(asked_by));
+            return;
+        }
+        // Off, a press asks for nothing: it must not wait and leave when the switch comes back.
+        if !LinkRules::of(&self.prefs).similar() {
             return;
         }
         self.library_pass = true;
