@@ -215,7 +215,7 @@ Other fixed sizes: keyboard toolbar 48; docked slash list 226 (four and a half r
 | --- | --- | --- | --- |
 | Sidebar: vault, New note, Today, Inbox, Pinned, Graph, folders | Library screen, 48 px rows, note rows show "edited" and note counts | Drawer, 44 px rows | Pinned, 28 px rows |
 | Sidebar search field | Field at the top of the library; search button in the dock | In the drawer | In the sidebar |
-| "Linked here" | A section at the end of the note | End of the note, and in the drawer | In the sidebar when pinned, otherwise at the end of the note |
+| "Links" (linked notes) | A short strip at the end of the note | End of the note, and in the drawer | In the Connections list |
 | Settings gear | Library header | Drawer foot | Sidebar foot |
 | New note | Labelled pill in the library foot; pen in the open note's dock | First quick row in the drawer (44 px rows); pen and words (ghost) in the top bar when the drawer is shut, folding to the pen | First quick row under the search field (28 px rows); pen and words (ghost) in the top bar when the sidebar is shut, folding to the pen |
 | Breadcrumb | Back chevron and folder name | Note title | Folder and title |
@@ -399,11 +399,11 @@ The graph adds no colour. The `--g-*` names only say which existing token a part
 | Line at rest | `--g-edge` | `--rule-2` | `oklch(80% 0.014 85)` | `oklch(36% 0.012 80)` |
 | Line in focus | `--g-edge-focus` | `--ink-3` | `oklch(49.5% 0.012 75)` | `oklch(66% 0.010 85)` |
 | Line, dimmed | `--g-edge-dim` | `--rule` | `oklch(89% 0.012 85)` | `oklch(26.5% 0.010 80)` |
-| Similar, Tags | `--g-similar`, `--g-tag` | `--rule-3` | `oklch(62.5% 0.014 82)` | `oklch(52% 0.012 80)` |
+| Similar topic, Tags | `--g-similar`, `--g-tag` | `--rule-3` | `oklch(62.5% 0.014 82)` | `oklch(52% 0.012 80)` |
 | Same question, Expands on | `--g-question`, `--g-expands` | `--ink-3` | as above | as above |
 | Cites | `--g-cites` | `--ink-4` | `oklch(68% 0.012 80)` | `oklch(48% 0.010 85)` |
-| Backs up | `--g-backs` | `--ink-2` | `oklch(37% 0.012 70)` | `oklch(80% 0.008 85)` |
-| Pulls against | `--g-tension` | `--k-contra` | `oklch(54% 0.18 330)` | `oklch(73% 0.15 330)` |
+| Agrees | `--g-backs` | `--ink-2` | `oklch(37% 0.012 70)` | `oklch(80% 0.008 85)` |
+| Disagrees | `--g-tension` | `--k-contra` | `oklch(54% 0.18 330)` | `oklch(73% 0.15 330)` |
 | Tension tile | `--g-tension-tint` | `--k-contra-tint` | `oklch(94.5% 0.03 330)` | `oklch(27% 0.055 330)` |
 | Tension glyph and label | `--g-tension-ink` | `--k-contra-ink` | `oklch(39% 0.14 330)` | `oklch(86% 0.08 330)` |
 | Collapsed area disc | `--g-area`, `--g-area-ring` | `--paper-3`, `--rule-2` | `oklch(91.6% 0.013 85)` | `oklch(24% 0.010 80)` |
@@ -417,19 +417,18 @@ A relation is told apart by shape first, so the graph reads in greyscale. Colour
 
 | Relation (label) | Line | Mark | Token |
 | --- | --- | --- | --- |
-| Links | 1 px solid; 1.5 px in focus | arrowhead at the target, in focus only | `--g-edge` / `--g-edge-focus` |
-| Similar | 1 px, dash 2 3 | none | `--g-similar` |
+| Linked | 1 px solid; 1.5 px in focus | arrowhead at the target, in focus only | `--g-edge` / `--g-edge-focus` |
+| Similar topic | 1 px, dash 2 3 | none | `--g-similar` |
 | Same question | 1 px solid | "?" tile at the midpoint | `--g-question` |
 | Cites | 1 px solid | quote tile near the cited note | `--g-cites` |
 | Tags | 1 px, round dots 1 4 | "#" tile | `--g-tag` |
-| Backs up | 1.5 px solid | filled arrowhead | `--g-backs` |
+| Agrees | 1.5 px solid | filled arrowhead | `--g-backs` |
 | Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--g-expands` |
-| Pulls against | two parallel 1.5 px lines, 3.5 px apart | "≠" on a plum tint tile | `--g-tension` |
-| Proposed, not yet confirmed | the relation's line in `--ink-4` | its tile with a dashed outline; a relation with no tile (Backs up, Expands on) gets a dashed "+" tile | `--ink-4` |
+| Disagrees | two parallel 1.5 px lines, 3.5 px apart | "≠" on a plum tint tile | `--g-tension` |
 | Path | 2 px solid | arrowhead per step | `--g-path` |
 | Between collapsed areas | 1 to 3 px by count | none; tensions keep the double line and a count | `--g-edge` |
 
-Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
+Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar-topic lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
 
 ### 12.3 Notes, areas and labels
 
@@ -450,16 +449,16 @@ Excerpts are the note's own first lines, read on this device and kept in memory 
 
 ### 12.4 The compass
 
-The small graph around one note sorts neighbours by what they do to it: west agrees (backs up, expands on), east pulls against, north asks the same question, south is context (links, similar, cites). Ring 1 is 72 px from the centre on desktop and tablet and 108 px on the phone, where 72 px would put the southern notes 23 px apart. South folds into a "+n" disc after five notes; the other sectors hold up to seven. The compass is 340 × 260 in the Connections panel, 340 × 250 in the Graph side panel and 358 × 372 on the phone. A proposed neighbour sits in its relation's sector in the proposed style. The four sector names are mono 10 in `--ink-4` and show only where there is room (the docked Connections panel and the phone screen).
+The small graph around one note sorts neighbours by what they do to it: west agrees (agrees, expands on), east disagrees, north asks the same question, south is context (linked, similar topic, cites). Ring 1 is 72 px from the centre on desktop and tablet and 108 px on the phone, where 72 px would put the southern notes 23 px apart. South folds into a "+n" disc after five notes; the other sectors hold up to seven. The compass is 340 × 260 in the Connections panel, 340 × 250 in the Graph side panel and 358 × 372 on the phone. The four sector names are mono 10 in `--ink-4` and show only where there is room (the docked Connections panel and the phone screen).
 
 Tension sits east. That keeps "for" and "against" facing each other across the note, which is the comparison the feature exists for.
 
 ### 12.5 Chrome
 
-- The Graph has two bars: the 44 px top bar (scope, find, the layout switch "Links · Table", then "Proposed n" and "Tensions n" at the right) and a 36 px row of relation chips. Each chip carries a sample of its line, so the row is also the legend. Chips are 24 px high on desktop. An off chip is outlined and its sample fades; an unavailable chip (still indexing, empty library) is fainter still. In Tensions and in the Proposed queue a view row (Show, Sorted or Relation, move keys) takes the chip row's place.
+- The Graph has two bars: the 44 px top bar (scope, find, the layout switch "Links · Table", then "Tensions n" at the right) and a 36 px row of relation chips. Each chip carries a sample of its line, so the row is also the legend. Chips are 24 px high on desktop. An off chip is outlined and its sample fades; an unavailable chip (still indexing, empty library) is fainter still. In Tensions a view row (Show, Sorted or Relation, move keys) takes the chip row's place.
 - The side panel is 340 px. It holds the note head, a compass about 250 px high and the grouped list. On tablet portrait it is a drawer over the flat scrim.
 - Tension cards reuse the margin card's wells: two passages in Newsreader, the plum "≠" between them, Delu's question in sans beneath.
-- Backs up and Expands on rows carry the same mono arrow as Links rows (← into this note, → out of it), so a row says which note backs up which.
+- Agrees and Expands on rows carry the same mono arrow as Linked rows (← into this note, → out of it), so a row says which note holds it.
 - Loose notes do not float in the graph, at any library size. The canvas draws connected notes only and "fit" fits those (72 px margins, never past 100 %). A library with areas keeps them in the "Loose notes n" pill at the bottom left. A library with no areas keeps them in one row along the bottom (title "Loose notes · n" in mono 11, 250 px a note, most recently edited first) that ends in "+n more" when they do not all fit; compact and medium windows use the pill. With no connections at all there is only the empty state.
 - The pill, the row's title, "+n more" (24 high, radius 6, `--raised`, 1 px `--rule-2`, 12/600 `--ink-2`) and the palette command "Loose notes" open one list in the 340 side panel: the ring, "Loose notes" and the count in the 44 px head; one line of help in 12.5 `--ink-2` over a hairline; rows 36 high (ring, title 13/500, folder in mono 11) grouped by when they were last edited, newest first; a 28 px mono foot. Frames: `desktop-graph-loose`, `-dark`, `-first` (the first-open card for a library with no areas) and `-list`.
 - Why a row and not dots: 400 dots with no lines say nothing, cost a draw each, and hide the seven notes that do connect. A row of real titles says what "loose" means, and a count says how many. Nothing in it asks the writer to do anything.
@@ -469,30 +468,18 @@ Tension sits east. That keeps "for" and "against" facing each other across the n
 
 Rows are 48 px, chips 36 px, the zoom control three 48 px buttons (32 px on desktop). The phone peek sheet is 308 px: a title row, three 44 px actions and three 48 px rows. Pinch-to-zoom is allowed on the Graph canvas and the local graph and nowhere else (owner decision, 4 Dec 2026; the one exception to §11.6). The zoom buttons stay visible on the Graph and "Make centre" sits beside the double tap on the compass, so nothing depends on a gesture.
 
-### 12.7 Proposed relations and Confirm
+### 12.7 What Delu finds, and the card's menu
 
-When relation checks are on, Delu may propose a relation between two notes. One mark means "proposed, not yet yours" everywhere: a **dashed outline in `--ink-4`**, on the line's tile, on the card and on the "Proposed" chip glyph. No new colour.
+With comparing on, a relation Delu finds counts at once and is written into no note ([ai-connections §5](../docs/spec/specs/ai-connections.md)). It draws like any other line: there is no Confirm, no queue and no dashed mark. The frames in `ideas/` that show a proposal are superseded; the approved mock-up is [`mockup-agree-yourself.html`](mockup-agree-yourself.html).
 
-**The proposal card** (Connections list, peek card on a proposed line at 340 wide, queue card, phone sheet). `--raised`, 1 px dashed `--ink-4`, radius 10, padding 10 12, no shadow in the list (the peek card and the sheet keep the one popover shadow).
+**The card's line.** Above the title, the Graph's line sample and one or two words (Linked, Similar topic, Agrees, Disagrees, Expands on, Same question) with a small arrow: Bricolage 12/600 `--ink-2`, 28 high (48 on touch), `--paper-3` on hover and while open. The menu under it is the app's menu; its foot says where the card comes from, in mono.
 
-| Part | Type | Voice |
-| --- | --- | --- |
-| Relation label with the dashed line sample: "This note backs up"; "proposed · 2 min ago" at the right | Bricolage 12.5/650 `--ink-2`; mono 11 `--ink-3` | the app |
-| The other note's title | Bricolage 13.5/650 | the writer's title, in sans |
-| Two quotes under "This note" and "Theirs" | Newsreader 15, up to 3 lines; labels mono 11 | the writer, word for word |
-| Check line: check icon, "both passages found word for word" | mono 11 `--ink-3` | the app |
-| The reader's reason, one line, above a hairline, with the Delu mark icon; under it "Delu · shown here only" | Bricolage 13/1.42 `--ink-2`; mono 11 | Delu. A question or an observation, at most 140 characters. Never serif, never inserted into a note |
-| Actions: Confirm (primary, A), Not related (D), Open (↵) | buttons 26 high (48 on touch) | |
-| What Confirm will do: "Confirm adds `supports:` to this note's frontmatter" | mono 11 `--ink-3`, the key in `--ink-2` | the file |
+**Picking writes.** Agrees or disagrees writes the relation into the open note's frontmatter, and that is the writer's own edit. The key is the relation type in snake_case, the value a list of `"[[Note]]"` wikilinks; only that key changes.
 
-**Confirm writes the relation into the note's frontmatter, and that is the writer's own edit.** The key is the relation type in snake_case, the value a list of `"[[Note]]"` wikilinks; only that key changes. Two things show it:
-
-- **Toast**, the one place this feature uses a toast, because it reports the user's own action and offers undo (§6): `--raised`, 1 px `--rule-2`, radius 10, the popover shadow, 44 high, at least 356 wide, bottom centre of the editor (full width less 16 px margins above the dock on the phone, 52 high). Check icon, "Added `supports` to this note's frontmatter", an "Undo" button with ⌘Z. It stays 8 seconds.
+- **Message**: `--raised`, 1 px `--rule-2`, radius 10, the popover shadow, 44 high, at least 356 wide, bottom centre (full width less 16 px margins above the dock on the phone). Check icon, "Marked as agreeing", an "Undo" button with no key name. It stays 8 seconds.
 - **The frontmatter**, when shown as source: mono 12.5/1.65 on `--paper-2` with a `--rule` border; the added lines sit on `--paper-3` with a 2 px `--ink-3` bar at the left. Not pear: pear is the writer's highlighter, and this is a file diff.
 
-**The Proposed queue** is the Tensions layout with the proposed mark: two wells side by side, an arrow between them for a directed relation or the "≠" glyph in `--ink-3` for Pulls against (plum only once it is confirmed), the check line, the reader's line, and on the focused card the actions plus what Confirm will write. The left note gets the key. The status strip shows the two caps: "relation checks: 2 of 6 this hour" and "$0.03 of $1.00 today, shared with Delu".
-
-Proposals arrive as a count ("12 connections · 1 tension · 2 proposed", "Proposed 3"). No sound, no badge, no toast on arrival.
+Finds arrive as counts. No sound, no badge, no message on arrival.
 
 ### 12.8 Rendering the frames
 

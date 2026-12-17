@@ -23,7 +23,7 @@ Sources, in the order to trust them for detail:
 
 **The page is the user's.** The text column is the product. The measure (620 px) never shrinks to make room for chrome. Notes are plain `.md` files in a folder the user owns. Annotations live in sidecar files and never touch the Markdown. Serif belongs to the writer and to nothing else.
 
-**The AI is a reader in the margin, never an author.** Delu underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/spec/BRIEF.md)). Accepting a note inserts nothing. One action does edit a note on the reader's prompting, and it is the writer's: confirming a proposed relation writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
+**The AI is a reader in the margin, never an author.** Delu underlines, asks and objects. It has no write path: the annotation schema has no field for replacement text ([BRIEF §2, §5](docs/spec/BRIEF.md)). Accepting a note inserts nothing, and what Delu finds between two notes is never written into either. Only the writer's own pick of agrees or disagrees writes a frontmatter key (the relation type and a wikilink), never a word the reader wrote (§11). There is no chat panel, because a chat panel invites the AI to write. Every AI word is set in the sans face so it cannot be mistaken for prose, even in a screenshot.
 
 **Earns its pixels.** Every element must be cheap to draw and worth its space. Surfaces are opaque. No blur, translucency, gradients or glows. Shadows only on transient layers. Idle frames are flat quads and text, and idle CPU is 0 %. If a mark does not carry meaning, remove it.
 
@@ -94,9 +94,9 @@ Real examples from the mockups:
 | Accepted notes | open points |
 | The writer in the margin | You, "on your highlight", "on your note" |
 | Notes that lost their text | Detached |
-| Graph relations | Links, Similar, Same question, Cites, Tags, Backs up, Expands on, Pulls against |
-| Graph views | Connections, Graph, Tensions, Proposed. The whole-library view is "Graph" everywhere (sidebar row "Graph ⇧⌘G"); never "Map" |
-| On a proposed relation | Confirm, Not related, Open |
+| Graph relations | Linked, Similar topic, Same question, Cites, Tags, Agrees, Expands on, Disagrees |
+| Graph views | Connections, Graph, Tensions. The whole-library view is "Graph" everywhere (sidebar row "Graph ⇧⌘G"); never "Map" |
+| On a card's line | Agrees, Disagrees, Just a similar topic, Just linked, Not related |
 | On-device work | "On this device, no network" |
 | A single note | note — never document, page or subdocument |
 | The collection | library — except Obsidian's own "vault folder" |
@@ -214,7 +214,7 @@ All three are SIL OFL and bundled as static Latin instances ([apps/delu-pad/src/
 | Margin note | 13.5 / 1.42 | 400 | 0 | Sans | Reader's words |
 | UI | 13 / 1.4 | 400 to 650 | 0 | Sans | Sidebar, top bar, menus |
 | Kind label, button | 12.5 | 600 to 650 | 0 | Sans | |
-| Section label | 12 | 600 | 0 | Sans | "Notes", "Linked here", "Commands" |
+| Section label | 12 | 600 | 0 | Sans | "Notes", "Links", "Commands" |
 | Chip | 11.5 | 400 | 0 | Mono | Frontmatter chips, Markdown hints |
 | Micro | 11 | 400 to 500 | 0 | Mono | Status bar, counts, citations |
 | Key cap | 10.5 / 1 | 500 | 0 | Mono | |
@@ -484,7 +484,7 @@ A banner is a single strip at the top of the surface it concerns, not a floating
 
 Toasts are for the result of the user's own action, and mostly for undo: "Moved · Undo", "Dismissed · Undo" (8 s). The `design::Toast` component (356 wide, icon + title + optional description and action) is available.
 
-The Confirm toast is the reference: `--raised`, 1 px `--rule-2`, radius 10, pop shadow, 44 high, bottom centre of the editor (above the dock on phones). Check icon, "Added `supports` to this note's frontmatter", an "Undo" button with its key cap. 8 seconds.
+The card menu's message is the reference: `--raised`, 1 px `--rule-2`, radius 10, pop shadow, 44 high, bottom centre of the editor (above the dock on phones). Check icon, "Marked as agreeing", an "Undo" button with no key name. 8 seconds.
 
 - Do: one line, one action, plain words.
 - Don't: toast when the reader finishes, when a note arrives, or on save. The status bar already says "saved".
@@ -782,15 +782,14 @@ Source: [design-notes §12](design/design-notes.md), [docs/spec/specs/idea-visua
 
 | Relation | Line | Mark | Token |
 |---|---|---|---|
-| Links | 1 px solid; 1.5 in focus | arrowhead at the target, in focus only | `--rule-2` / `--ink-3` |
-| Similar | 1 px, dash 2 3 | none | `--rule-3` |
+| Linked | 1 px solid; 1.5 in focus | arrowhead at the target, in focus only | `--rule-2` / `--ink-3` |
+| Similar topic | 1 px, dash 2 3 | none | `--rule-3` |
 | Same question | 1 px solid | "?" tile at the midpoint | `--ink-3` |
 | Cites | 1 px solid | quote tile near the cited note | `--ink-4` |
 | Tags | 1 px, round dots 1 4 | "#" tile | `--rule-3` |
-| Backs up | 1.5 px solid | filled arrowhead | `--ink-2` |
+| Agrees | 1.5 px solid | filled arrowhead | `--ink-2` |
 | Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--ink-3` |
-| Pulls against | two parallel 1.5 px lines, 3.5 apart | "≠" on a plum tint tile | `--k-contra` |
-| Proposed, not confirmed | the relation's line in `--ink-4` | its tile with a dashed outline; a dashed "+" tile where the relation has none | `--ink-4` |
+| Disagrees | two parallel 1.5 px lines, 3.5 apart | "≠" on a plum tint tile | `--k-contra` |
 | Path | 2 px solid | arrowhead per step | `--ink` |
 | Between collapsed areas | 1 to 3 px by count | none | `--rule-2` |
 
@@ -825,10 +824,10 @@ Frames: [desktop-graph-loose](design/ideas/desktop-graph-loose.png), [desktop-gr
 
 | Direction | Label | Holds |
 |---|---|---|
-| West | agrees | Backs up, Expands on |
-| East | pulls against | Tensions |
+| West | agrees | Agrees, Expands on |
+| East | disagrees | Tensions |
 | North | asks | Same question |
-| South | context | Links, Similar, Cites |
+| South | context | Linked, Similar topic, Cites |
 
 Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc after five notes, the other sectors after seven. Tension east is settled. Sector names are mono 10 in `--ink-4` and show only where there is room. "For" and "against" face each other across the note.
 
@@ -854,19 +853,17 @@ At most 80 labels a frame. If drawn edges would exceed 4 × the drawn notes, or 
 
 Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with the same paper halo labels carry; the label itself stays sans 12/500 `--ink-2`.
 
-**Chrome.** Top bar 44 (scope, find, the layout switch "Links · Table" (a "Meaning" layout between them is later work and is not drawn until it works), then "Proposed n" and "Tensions n") plus a 36 px chip row. Side panel 380 by default (the Connections panel's dragged width, 300–560). Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
+**Chrome.** Top bar 44 (scope, find, the layout switch "Links · Table" (a "Meaning" layout between them is later work and is not drawn until it works), then "Tensions n") plus a 36 px chip row. Side panel 380 by default (the Connections panel's dragged width, 300–560). Zoom control: three stacked 32 px buttons (48 on touch). The Table layout shows the same graph as rows; it is the keyboard and screen-reader path. Pinch zooms the Graph and the local graph, and nothing else in the app.
 
-**Proposed relations.** With relation checks on, Delu may propose a relation. Everything proposed wears one mark, a dashed `--ink-4` outline: the line's tile, the card, the chip glyph. The **proposal card** reads top to bottom: the relation label ("This note backs up"), the other note's title, two quotes in serif, a mono check line ("both passages found word for word"), then one line from the reader in sans with the Delu mark icon (a question or an observation, at most 140 characters, "Delu · shown here only"), then Confirm (A), Not related (D), Open, and in mono what Confirm will write.
+**What Delu finds.** With comparing on, a relation Delu finds counts at once: it is drawn like any other line, stands in the list and in the counts, and is written into no note. There is no Confirm, no queue and no dashed mark. Who says it stands at the foot of the card's menu: "Found by Delu" and the two passages.
+
+**The card's line.** One card per note. Above its title one or two words say how the two notes are related, with the Graph's line as sample: **Linked**, **Similar topic**, **Agrees**, **Disagrees**, **Expands on**, **Same question**. It is a button with a small arrow, 28 high (48 on touch), and the Graph's line card and Tensions cards carry the same one. Its menu ([ai-connections §5.1](docs/spec/specs/ai-connections.md)) offers Agrees, Disagrees, Just a similar topic or Just linked, and Not related for what Delu found, with a ticked row for Expands on or Same question at the top. A mark written in the other note ticks its row, disables the three choices and ends with "Open that note". Mockup: [`design/mockup-agree-yourself.html`](design/mockup-agree-yourself.html).
 
 - Do: keep the reader's line in sans and in the app. It has no insert or copy-to-note action.
-- Do: say what Confirm will do before it does it ("Confirm adds `supports:` to this note's frontmatter").
-- Don't: draw a proposed relation in plum or in full ink. Plum arrives when a tension is confirmed.
-- Don't: announce proposals. They arrive as a count ("2 proposed").
+- Don't: announce finds. They arrive as counts.
+- Don't: say "mark" for what the writer did, or name a key in a message.
 
-**Confirm.** Confirming writes the relation to the note's frontmatter as the writer's own edit: the key is the relation type in snake_case, the value a list of `"[[Note]]"` wikilinks, and only that key changes. The Confirm toast (§7, Toasts) offers Undo for 8 seconds. In source view the added lines sit on `--paper-3` with a 2 px `--ink-3` bar, not pear. The Proposed queue reuses the Tensions layout, with the two spending caps in the status strip.
-
-<a href="design/ideas/desktop-connections-proposed.png"><img src="design/ideas/desktop-connections-proposed.png" width="460" alt="A proposed relation in the Connections panel"></a>
-<a href="design/ideas/desktop-connections-confirmed.png"><img src="design/ideas/desktop-connections-confirmed.png" width="460" alt="After Confirm: the frontmatter and the undo toast"></a>
+**Picking writes.** Agrees or disagrees writes the relation to the open note's frontmatter as the writer's own edit: the key is the relation type in snake_case, the value a list of `"[[Note]]"` wikilinks, and only that key changes. The message (§7, Toasts) offers Undo for 8 seconds, and Cmd+Z does the same. The other choices write to no note.
 
 **Still at rest.** The layout settles once and stays put. The Graph requests frames only during a drag, pan, zoom or a 160 ms camera move. At rest it uses no CPU. On battery there is no re-layout until the user presses Tidy. One addition: an excerpt whose text arrives late after a zoom fades in over 160 ms, then the Graph is at rest again. Leaving a note entered by zoom plays the growth in reverse on Back, Esc or the Back swipe (none of it at rest; Motion Off cuts at once).
 
