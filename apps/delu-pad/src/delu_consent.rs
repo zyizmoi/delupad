@@ -37,6 +37,8 @@ pub(crate) enum Action {
     Relations(EntityId),
     /// A row's switch on the Delu AI page, pressed before the yes.
     TurnOn(Row),
+    /// Turn on at the end of the Connections list, pressed before the yes.
+    LineTurnOn,
     #[cfg(feature = "voice")]
     /// A voice filing's "Ask your model which note".
     VoiceRoute,
@@ -432,6 +434,7 @@ impl Workspace {
         // request runs.
         self.reader_sync_client(cx);
         let held_a_run = matches!(&pending, Some(Action::CheckMe | Action::Reply { .. }));
+        self.gx_answered_in_set_up();
         match pending {
             Some(Action::CheckMe) => {
                 self.dismiss_soft_keyboard(window, cx);
@@ -447,6 +450,12 @@ impl Workspace {
             Some(Action::Relations(asked_by)) => {
                 self.graph
                     .update(cx, |g, cx| g.start_library_pass(asked_by, cx));
+            }
+            Some(Action::LineTurnOn) => {
+                self.gx_line_turn_on(cx);
+                if let Some(line) = self.gx.line.pressed.take() {
+                    self.gx_line_done(line, cx);
+                }
             }
             #[cfg(feature = "voice")]
             Some(Action::VoiceRoute) => self.voice_route_ai(cx),
@@ -489,6 +498,7 @@ impl Workspace {
         if was_open {
             self.set_pref(|prefs| prefs.reader.decline(), cx);
             self.end_switch_offer(cx);
+            self.gx_answered_in_set_up();
         }
         cx.notify();
     }

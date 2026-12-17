@@ -2955,6 +2955,8 @@ impl Workspace {
         if self.history.is_some() {
             self.close_history(cx);
         }
+        // the list's last line may come with this opening (the same note again too)
+        self.gx_note_opened();
         // 阅读位置: remember where the document being left was, before the
         // editor is swapped out.
         self.remember_scroll(cx);
@@ -2986,8 +2988,13 @@ impl Workspace {
             return false;
         }
         if self.view != View::Doc {
+            // Back from Settings reopens the note here (the list's Set up, §5.3).
+            let back = self.view == View::Settings && self.current.as_deref() == Some(id);
             self.nav_capture(cx);
             self.view = View::Doc;
+            if back {
+                self.gx_back_from_settings(cx);
+            }
             cx.notify();
         }
         if self.current.as_deref() == Some(id) {
@@ -3875,7 +3882,11 @@ impl Workspace {
             self.quick_scroll
                 .scroll_to_item(0, gpui::ScrollStrategy::Top);
         }
+        let from_settings = self.view == View::Settings && view == View::Doc;
         self.view = view;
+        if from_settings {
+            self.gx_back_from_settings(cx);
+        }
         // A list page has no editor to take the keys, so the workspace root takes them:
         // otherwise a key pressed on the page reaches no handler. Deferred: the frame that draws
         // the page is still on this window's stack. Trash is a list page too, and the Graph's

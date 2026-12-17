@@ -491,6 +491,9 @@ than one.
 - In a build before 0.3.0, and on a device that cannot run a local model
   (phones), the Set up line says "Needs your own API key." The rest of the
   table is the same on phones.
+- **The Graph's strip** says the same words with the same button and ×,
+  and ×'s one stored choice covers both. A press there looks at no note.
+  A build that cannot find similar notes keeps its own sentence there.
 - **An empty list** ("Nothing here yet.") has the same line under it, in each
   of the six cases.
 

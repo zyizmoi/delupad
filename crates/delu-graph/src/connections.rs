@@ -13,6 +13,7 @@ use crate::{
     Origin, Reason, Status, Weight,
 };
 use delu_md::{FrontmatterEdit, RelationKey};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use thiserror::Error;
 
@@ -1797,7 +1798,7 @@ fn ordered(a: &NoteKey, b: &NoteKey) -> (NoteKey, NoteKey) {
 }
 
 /// Whether an AI is connected, for the last line of the list (§5.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum AiFact {
     /// No AI is connected.
@@ -1809,7 +1810,7 @@ pub enum AiFact {
 }
 
 /// Whether similar notes are available, for the last line (§5.2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum SimilarFact {
     /// The row is on, or a download runs or waits (it counts as on).
@@ -1842,7 +1843,7 @@ pub enum Sitting {
 
 /// A pair of facts the last line was dismissed in (§5.2). Files there or missing is no part
 /// of it; a change in either fact brings the line back.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LinePair {
     ai: AiFact,
     similar: SimilarFact,

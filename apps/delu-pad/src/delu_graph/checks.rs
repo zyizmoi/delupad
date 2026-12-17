@@ -418,6 +418,8 @@ pub(crate) struct Plan {
     /// Part of a check of the whole library, which the person pressed: the hour's limit, which
     /// paces what Delu starts by itself, neither holds it nor counts it.
     pub(crate) pressed: bool,
+    /// The look at one note the person asked for: what it finds is lit where it stands.
+    pub(crate) asked: bool,
 }
 
 /// Picks the next batch and builds its request; `None` when there is nothing worth a call.
@@ -440,6 +442,7 @@ pub(crate) fn plan(
         pairs,
         model: model.to_string(),
         pressed: false,
+        asked: false,
     })
 }
 
@@ -997,6 +1000,7 @@ pub(crate) mod tests {
             pairs: vec![pair],
             model: "m".into(),
             pressed: false,
+            asked: false,
         };
         let reply = |q: &str, reason: &str| {
             serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":q,"quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string()
@@ -1061,6 +1065,7 @@ pub(crate) mod tests {
                 pairs: vec![pair],
                 model: "m".into(),
                 pressed: false,
+                asked: false,
             };
             let reply = serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":"Parking mandates are a hidden tax","quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string();
             let o = apply_reply(&mut core, &plan, &reply, "m", 1).unwrap();

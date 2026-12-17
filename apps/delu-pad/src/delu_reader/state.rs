@@ -331,9 +331,7 @@ pub(crate) mod say {
     pub(crate) const UNREADABLE: &str = "Delu couldn't read the answer.";
     /// "Ask questions about my writing" is switched off.
     pub(crate) const QUESTIONS_OFF: &str = "Ask questions about my writing is off.";
-    /// "Spot where notes agree or disagree" is switched off.
-    pub(crate) const AGREE_OFF: &str = "Spot where notes agree or disagree is off";
-    /// That row is on, but comparing pairs of notes is switched off.
+    /// "Spot where notes agree or disagree" is on, but comparing pairs of notes is off.
     pub(crate) const COMPARE_OFF: &str = "Comparing notes is switched off in More";
 
     /// The waiting state: what it waits for, and when.

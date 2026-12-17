@@ -221,16 +221,24 @@ fn nothing_says_missing_while_they_load(cx: &mut TestAppContext) {
     // No load handed in: the phase stays at loading.
     let (ws, cx) = open_with_two_notes(cx);
     ws.update(cx, |w, cx| w.gx_open(Mode::Graph, cx));
+    // With no AI the strip may offer Set up; it never offers what is on its way.
+    let offers = |cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| w.gx_end_line(cx).map(|line| line.name()))
+    };
     draw(cx, &ws, SIZE);
-    assert!(cx.debug_bounds("gx-notice").is_none(), "before the look");
+    assert!(
+        matches!(offers(cx), None | Some("set-up")),
+        "before the look"
+    );
     settle(cx, &ws);
     assert_eq!(phase(cx, &ws), EmbedPhase::Loading);
-    assert!(cx.debug_bounds("gx-notice").is_none(), "while loading");
+    assert!(matches!(offers(cx), None | Some("set-up")), "while loading");
     cx.update(|window, app| ws.update(app, |w, cx| w.gx_toggle_panel(window, cx)));
     ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
     cx.update(|window, app| ws.update(app, |w, cx| w.gx_toggle_panel(window, cx)));
     settle(cx, &ws);
-    assert!(cx.debug_bounds("gx-live-needs-download").is_none());
+    // files on the device and loading: no line offers a download
+    assert!(cx.debug_bounds("cx-line-similar").is_none());
 }
 
 /// The files really missing still say so.

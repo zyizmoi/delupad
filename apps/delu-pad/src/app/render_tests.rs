@@ -34,6 +34,8 @@ mod formatting;
 mod getting_started;
 mod graph;
 
+mod last_line;
+
 mod held_keys;
 mod held_outside;
 #[path = "render_tests/held_platforms.rs"]
