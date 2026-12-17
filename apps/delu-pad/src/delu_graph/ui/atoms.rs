@@ -132,11 +132,11 @@ pub(crate) fn num(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
-/// Where a sample's line is drawn, from and to: the unequal sign stands in a gap, so it needs
-/// no box of its own behind it and sits on any ground.
+/// Where a sample's line is drawn, from and to: the equals and unequal signs stand in a gap, so
+/// they need no box of their own behind them and sit on any ground.
 fn sample_spans(f: Filter, w: f32) -> Vec<[f32; 2]> {
     match f {
-        Filter::Pulls => vec![[0., w / 2. - 7.], [w / 2. + 7., w]],
+        Filter::Backs | Filter::Pulls => vec![[0., w / 2. - 7.], [w / 2. + 7., w]],
         _ => vec![[0., w]],
     }
 }
@@ -154,7 +154,8 @@ pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
                 Filter::SameQuestion => (EdgeStyle::Question, Some(Tile::Question), false),
                 Filter::Cites => (EdgeStyle::Cites, Some(Tile::Quote), false),
                 Filter::Tags => (EdgeStyle::Tag, Some(Tile::Hash), false),
-                Filter::Backs => (EdgeStyle::Supports, None, true),
+                // no arrowhead: the sign alone tells it from a link's arrow line, without colour
+                Filter::Backs => (EdgeStyle::Supports, None, false),
                 Filter::Expands => (EdgeStyle::Expands, None, true),
                 Filter::Pulls => (EdgeStyle::Tension, None, false),
             };
@@ -204,8 +205,12 @@ pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
                     cx,
                 );
             }
-            if f == Filter::Pulls {
-                let line = shape("\u{2260}", 11., 700., false, plum().ink, window);
+            if let Some((sign, ink)) = match f {
+                Filter::Backs => Some(("=", c(Token::Ink2))),
+                Filter::Pulls => Some(("\u{2260}", plum().ink)),
+                _ => None,
+            } {
+                let line = shape(sign, 11., 700., false, ink, window);
                 let _ = line.paint(
                     point(o.x + px(w / 2.) - line.width / 2., o.y + px(mid - 7.)),
                     px(14.),
@@ -227,12 +232,16 @@ mod sample_tests {
     use super::{Filter, sample_spans};
 
     #[test]
-    fn the_unequal_sign_stands_in_a_gap_of_its_line() {
-        for w in [22., 28.] {
-            let spans = sample_spans(Filter::Pulls, w);
-            assert_eq!(spans.len(), 2, "{spans:?}");
+    fn the_agrees_and_disagrees_signs_stand_in_a_gap_of_their_line() {
+        for (f, w) in [Filter::Backs, Filter::Pulls]
+            .into_iter()
+            .flat_map(|f| [(f, 22.), (f, 28.)])
+        {
+            let spans = sample_spans(f, w);
+            assert_eq!(spans.len(), 2, "{f:?} {spans:?}");
             assert!(spans[0][1] <= w / 2. - 4. && spans[1][0] >= w / 2. + 4.);
         }
-        assert_eq!(sample_spans(Filter::Backs, 22.), [[0., 22.]]);
+        // a link keeps one unbroken line
+        assert_eq!(sample_spans(Filter::Links, 22.), [[0., 22.]]);
     }
 }

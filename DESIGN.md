@@ -787,13 +787,13 @@ Source: [design-notes §12](design/design-notes.md), [docs/spec/specs/idea-visua
 | Same question | 1 px solid | "?" tile at the midpoint | `--ink-3` |
 | Cites | 1 px solid | quote tile near the cited note | `--ink-4` |
 | Tags | 1 px, round dots 1 4 | "#" tile | `--rule-3` |
-| Agrees | 1.5 px solid | filled arrowhead | `--ink-2` |
+| Agrees | 1.5 px solid | "=" tile at the midpoint, filled arrowhead on the Graph | `--ink-2` |
 | Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--ink-3` |
 | Disagrees | two parallel 1.5 px lines, 3.5 apart | "≠" on a plum tint tile | `--k-contra` |
 | Path | 2 px solid | arrowhead per step | `--ink` |
 | Between collapsed areas | 1 to 3 px by count | none | `--rule-2` |
 
-Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
+Tiles are 16 px squares, radius 5, filled with the canvas colour so the line seems to pass behind. A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Two notes with several relations share one line in the strongest style, tension first, with a count pill. The relation chips above the Graph carry a sample of each line, so the filter row is also the legend.
 
 **Notes and labels.** Note radius 3 to 9 px by connection count. The current note is 12 px, pear with a 1.5 px ring. Loose notes are rings with no fill, and they are listed, never drawn on the canvas (see "Loose notes" below). Labels are sans 12/500 `--ink-2` with a 4 px canvas-coloured stroke, so a line never runs through a letter.
 

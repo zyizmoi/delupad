@@ -422,13 +422,13 @@ A relation is told apart by shape first, so the graph reads in greyscale. Colour
 | Same question | 1 px solid | "?" tile at the midpoint | `--g-question` |
 | Cites | 1 px solid | quote tile near the cited note | `--g-cites` |
 | Tags | 1 px, round dots 1 4 | "#" tile | `--g-tag` |
-| Agrees | 1.5 px solid | filled arrowhead | `--g-backs` |
+| Agrees | 1.5 px solid | "=" tile at the midpoint, filled arrowhead on the Graph | `--g-backs` |
 | Expands on | 1.5 px, dash 4 3 | filled arrowhead | `--g-expands` |
 | Disagrees | two parallel 1.5 px lines, 3.5 px apart | "≠" on a plum tint tile | `--g-tension` |
 | Path | 2 px solid | arrowhead per step | `--g-path` |
 | Between collapsed areas | 1 to 3 px by count | none; tensions keep the double line and a count | `--g-edge` |
 
-Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar-topic lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
+A sample (chip, card, menu, table) draws "=" and "≠" in a gap of the line, without an arrowhead, so Agrees never reads as the Links arrow, with or without colour. Tiles are 16 px squares, radius 5, filled with the canvas colour so the line appears to pass behind them; the tension tile is 20 px high, radius 6, on the plum tint. When two notes share several relations, one line is drawn in the strongest style, tension first, with a small count pill. Similar-topic lines are never drawn for the whole library, only around a focused note. Tags draw as round dots with a "#" tile.
 
 ### 12.3 Notes, areas and labels
 
