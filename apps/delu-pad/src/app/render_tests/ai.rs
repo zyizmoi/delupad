@@ -16,7 +16,7 @@ use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
 use crate::delu_reader::state::CommentsTrouble;
 use crate::settings::Page;
-use gpui::{Entity, TestAppContext, VisualTestContext, px};
+use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px};
 
 /// The Delu state word is readable wherever the comment count is (owner,
 /// 2026-12-16): from 700 px up, reading, waiting, failed and stopped all draw
@@ -5672,26 +5672,135 @@ fn the_held_panel_line_offers_choose_where_it_stands(cx: &mut TestAppContext) {
     );
 }
 
-/// Review H2: a stored off with no choice marker, in a library holding
-/// earlier comparison results, is a person who switched comparisons off
-/// before the marker existed: they stay off, marker written.
+/// The graph model started again over the same library, as at the next launch.
+fn restart_graph(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    ws.update(cx, |w, cx| {
+        w.graph_sub = None;
+        w.graph = cx.new(|_| crate::delu_graph::GraphModel::new());
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.graph_open(cx));
+    draw(cx, ws, (1280., 900.));
+}
+
+/// Earlier comparison results in the open library: Delu's own, or synced from another device.
+fn leave_results(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    let root = ws.read_with(cx, |w, cx| {
+        w.graph.read(cx).library().expect("a library").to_path_buf()
+    });
+    std::fs::create_dir_all(root.join(".delu/graph")).expect("folder");
+    std::fs::write(root.join(".delu/graph/relations.jsonl"), "{}\n").expect("a result");
+}
+
+/// A remote provider with its key saved and no yes yet, sending only to fakes.
+fn keyed_without_a_yes(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+) -> (std::sync::Arc<delu_ai::MockLlm>, delu_ports::ReplayHttp) {
+    draw(cx, ws, (1360., 900.));
+    ready_remote(ws, cx);
+    draw(cx, ws, (1360., 900.));
+    fake_bridge_http(ws, cx)
+}
+
+/// The yes on the sheet, after checking that nothing left before it.
+fn yes_after_silence(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    (mock, http): &(std::sync::Arc<delu_ai::MockLlm>, delu_ports::ReplayHttp),
+) {
+    assert_eq!(mock.calls(), 0, "nothing is sent before the yes");
+    assert!(http.seen().is_empty(), "nothing is sent before the yes");
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    assert!(consent_open(ws, cx));
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
+    cx.run_until_parked();
+    assert!(crate::settings::prefs().reader.consent_once);
+}
+
+/// The yes turns comparing on for someone who never chose, and writes that down: what Delu
+/// then finds is not read at the next start as a sign they had switched comparing off.
+#[gpui::test]
+fn comparing_stays_on_after_a_start_that_finds_results(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let fakes = keyed_without_a_yes(cx, &ws);
+    yes_after_silence(cx, &ws, &fakes);
+    leave_results(cx, &ws);
+    restart_graph(cx, &ws);
+    let g = crate::settings::prefs().graph;
+    assert!(g.ai_relations_decided && g.ai_relations_on(), "still on");
+}
+
+/// Switched off by hand, it stays off through a restart, a new key and a second yes.
+#[gpui::test]
+fn comparing_switched_off_stays_off_through_a_new_key(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    let fakes = keyed_without_a_yes(cx, &ws);
+    yes_after_silence(cx, &ws, &fakes);
+    leave_results(cx, &ws);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.graph.set_ai_relations(false), cx)
+    });
+    restart_graph(cx, &ws);
+    assert!(!crate::settings::prefs().graph.ai_relations_on());
+    // The key goes (the yes goes with it) and a new one is saved.
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.forget(), cx));
+    let fakes = keyed_without_a_yes(cx, &ws);
+    yes_after_silence(cx, &ws, &fakes);
+    restart_graph(cx, &ws);
+    let g = crate::settings::prefs().graph;
+    assert!(g.ai_relations_decided && !g.ai_relations_on(), "still off");
+}
+
+/// A yes from before the choice had a marker, with nothing compared yet: the start records
+/// comparing as on, before there are results to mistake.
+#[gpui::test]
+fn an_earlier_yes_with_nothing_compared_records_comparing_as_on(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.consent_once = true, cx));
+    restart_graph(cx, &ws);
+    let g = crate::settings::prefs().graph;
+    assert!(g.ai_relations_decided && g.ai_relations_on());
+}
+
+/// Review H2: a stored off with no choice marker beside an earlier yes, in a library holding
+/// earlier comparison results, is a person who switched comparisons off before the marker
+/// existed: they stay off, marker written.
 #[gpui::test]
 fn relations_choice_migrates_from_library_traces(cx: &mut TestAppContext) {
-    let (ws, cx) = super::open_files_with(
-        cx,
-        &[
-            ("Parking".to_owned(), "# Parking\n\nx\n".to_owned()),
-            (".delu/graph/relations.jsonl".to_owned(), "{}\n".to_owned()),
-        ],
-        true,
-    );
-    draw(cx, &ws, (1280., 900.));
-    draw(cx, &ws, (1280., 900.));
+    let (ws, cx) = open_with_note(cx);
+    leave_results(cx, &ws);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.graph = serde_json::from_str(r#"{"ai_relations":false}"#).expect("old settings");
+                p.reader.consent_once = true;
+            },
+            cx,
+        );
+    });
+    restart_graph(cx, &ws);
     let g = crate::settings::prefs().graph;
     assert!(
         g.ai_relations_decided && !g.ai_relations_on(),
         "traces on disk: the pre-marker off was a choice, marker written"
     );
+}
+
+/// A new person whose synced library already holds results never switched anything off:
+/// nothing is written before the yes, and after it comparing is on.
+#[gpui::test]
+fn synced_results_do_not_switch_comparing_off_for_a_new_person(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    leave_results(cx, &ws);
+    let fakes = keyed_without_a_yes(cx, &ws);
+    restart_graph(cx, &ws);
+    let g = crate::settings::prefs().graph;
+    assert!(!g.ai_relations_decided, "no choice to migrate");
+    yes_after_silence(cx, &ws, &fakes);
+    restart_graph(cx, &ws);
+    let g = crate::settings::prefs().graph;
+    assert!(g.ai_relations_decided && g.ai_relations_on(), "on");
 }
 
 /// Review H2, other side: no traces in the library means never chosen,

@@ -157,9 +157,7 @@ fi
 rm -rf "$stage/build" "$stage/repo" "$stage/appdir"
 mkdir -p "$stage/build"
 cp "$tarball" "$stage/build/delu-pad-src.tar.gz"
-for file in app.delu.pad.metainfo.xml delu-pad-start.sh keep-sandbox-notes.py; do
-  cp "$root/platforms/linux/flatpak/$file" "$stage/build/"
-done
+cp "$root/platforms/linux/flatpak/app.delu.pad.metainfo.xml" "$stage/build/"
 
 # Packing uses flatpak build-init/build-finish/build-export/build-bundle
 # directly, not flatpak-builder: in this nested OrbStack container the
@@ -193,9 +191,7 @@ docker run --rm --platform "$platform" --privileged \
     mkdir -p /tmp/src
     tar -xzf /stage/build/delu-pad-src.tar.gz -C /tmp/src --strip-components=1
     # build-init layout: payload lives under files/ (the /app of the manifest)
-    install -Dm755 /tmp/src/bin/delu-pad /stage/appdir/files/bin/delu-pad-bin
-    install -Dm755 /stage/build/delu-pad-start.sh /stage/appdir/files/bin/delu-pad
-    install -Dm755 /stage/build/keep-sandbox-notes.py /stage/appdir/files/share/delu-pad/keep-sandbox-notes.py
+    install -Dm755 /tmp/src/bin/delu-pad /stage/appdir/files/bin/delu-pad
     install -Dm755 /tmp/src/bin/delu /stage/appdir/files/bin/delu
     install -Dm644 /tmp/src/share/applications/app.delu.pad.desktop /stage/appdir/files/share/applications/app.delu.pad.desktop
     mkdir -p /stage/appdir/files/share/icons /stage/appdir/files/share/doc/delu-pad
