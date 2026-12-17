@@ -3681,8 +3681,12 @@ impl Workspace {
             self.reader_sync_client(cx);
             self.reader_evaluate(cx);
         }
-        // The agree row gates the comparing of notes, which the graph holds.
-        if p.graph != old.graph || p.reader.tensions_row != old.reader.tensions_row {
+        // The agree row gates the comparing of notes, which the graph holds, and whether what
+        // Delu found is shown.
+        if p.graph != old.graph
+            || p.reader.tensions_row != old.reader.tensions_row
+            || crate::delu_ai_rows::agree_on(&p) != crate::delu_ai_rows::agree_on(&old)
+        {
             crate::delu_graph::model::switches_changed(&self.graph, cx);
         }
         if p.appearance != old.appearance {

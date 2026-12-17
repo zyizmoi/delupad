@@ -17,8 +17,9 @@ use delu_graph::{
     Actor, AiFact, Card, CardSource, CardWord, ChangeHere, Decisions, Edge, EdgeId, EdgeType,
     Evidence, ExtractConfig, FilesFact, FindAnswer, FindConfidence, GraphData, LastLineFacts,
     LinePair, LogPick, MarkKey, NoteKey, NoteOp, NoteSource, Offer, Origin, Pick, PickEffect,
-    RelationEvent, RelationKey, SimilarFact, Sitting, Status, StemResolver, Undo, UndoRefused,
-    Weight, Wrote, cards, check_candidates, ingest, last_line, pick_effect, saved_finds,
+    RelationEvent, RelationKey, Seen, SimilarFact, Sitting, Status, StemResolver, Undo,
+    UndoRefused, Weight, Wrote, cards, cards_seen, check_candidates, hidden_finds, ingest,
+    last_line, pick_effect, saved_finds,
 };
 
 fn k(path: &str) -> NoteKey {
@@ -1739,4 +1740,119 @@ fn a_find_of_another_kind_gets_its_own_ticked_row() {
         change.ops(),
         [NoteOp::Add { key: RelationKey::ExpandsOn, target }] if target == &b
     ));
+}
+
+/// Two notes have one find drawn and counted, whichever way round each path named them: the
+/// tension, then the surest (§3).
+#[test]
+fn two_finds_for_the_same_notes_leave_one_in_the_graph() {
+    for (from, to) in [("a.md", "b.md"), ("b.md", "a.md")] {
+        let mut data = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
+        let (a, b) = (k("a.md"), k("b.md"));
+        let margin = reader_edge(&mut data, EdgeType::PullsAgainst, &a, &b, Status::Live, 0.7);
+        let pair = reader_edge(
+            &mut data,
+            EdgeType::Supports,
+            &k(from),
+            &k(to),
+            Status::Proposed,
+            0.9,
+        );
+        let hidden = hidden_finds(&data, &Decisions::default(), &[], true);
+        assert_eq!(hidden, vec![pair], "the tension is the one shown");
+        assert!(!hidden.contains(&margin));
+        let all = cards(&a, &data, &Decisions::default(), &[], true);
+        assert_eq!(all.len(), 1, "one card");
+    }
+}
+
+/// A low answer is never a relation: below the medium band it is drawn nowhere.
+#[test]
+fn a_low_find_is_not_drawn_and_a_medium_one_is() {
+    assert_eq!(
+        FindConfidence::from_weight(Weight::new(0.49)),
+        FindConfidence::Low
+    );
+    assert_eq!(
+        FindConfidence::from_weight(Weight::new(0.5)),
+        FindConfidence::Medium
+    );
+    for (weight, drawn) in [(0.4, false), (0.6, true)] {
+        let mut data = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
+        let (a, b) = (k("a.md"), k("b.md"));
+        let id = reader_edge(
+            &mut data,
+            EdgeType::PullsAgainst,
+            &a,
+            &b,
+            Status::Live,
+            weight,
+        );
+        let hidden = hidden_finds(&data, &Decisions::default(), &[], true);
+        assert_eq!(!hidden.contains(&id), drawn, "weight {weight}");
+        assert_eq!(
+            cards(&a, &data, &Decisions::default(), &[], true).len(),
+            usize::from(drawn)
+        );
+    }
+}
+
+/// With what Delu finds switched off, no find is drawn or on a card; the person's mark stays.
+/// An edge already out of the drawing is still what its card stood on.
+#[test]
+fn switched_off_leaves_marks_and_no_finds() {
+    let mut data = vault(&[
+        ("a.md", "---\nsupports: [[c]]\n---\n\nA\n"),
+        ("b.md", "# B\n\nB\n"),
+        ("c.md", "# C\n\nC\n"),
+    ]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    let id = reader_edge(&mut data, EdgeType::PullsAgainst, &a, &b, Status::Live, 0.7);
+    let log = Decisions::default();
+    assert_eq!(hidden_finds(&data, &log, &[], false), vec![id.clone()]);
+    let off = Seen {
+        finds: false,
+        ..Seen::all(true)
+    };
+    let shown = cards_seen(&a, &data, &log, &[], off);
+    assert_eq!(shown.len(), 1, "the mark alone");
+    assert_eq!(shown[0].other(), &k("c.md"));
+
+    let was = std::collections::HashMap::from([(id.clone(), Status::Live)]);
+    data.edge_mut(&id).unwrap().status = Status::Stale;
+    let seen = Seen {
+        hidden: Some(&was),
+        ..Seen::all(true)
+    };
+    assert_eq!(cards_seen(&a, &data, &log, &[], seen).len(), 2);
+}
+
+/// A margin note dismissed answers the find, and leaves the similar topic where it was.
+#[test]
+fn a_dismissed_margin_note_leaves_the_similar_topic() {
+    let mut data = vault(&[("a.md", "# A\n\nA\n"), ("b.md", "# B\n\nB\n")]);
+    let (a, b) = (k("a.md"), k("b.md"));
+    add_edge(
+        &mut data,
+        EdgeType::SimilarTo,
+        &a,
+        &b,
+        Origin::Computed,
+        Status::Live,
+        0.9,
+    );
+    reader_edge(
+        &mut data,
+        EdgeType::PullsAgainst,
+        &a,
+        &b,
+        Status::Dismissed,
+        0.7,
+    );
+    let pair = reader_edge(&mut data, EdgeType::Supports, &a, &b, Status::Proposed, 0.9);
+    let log = Decisions::default();
+    let all = cards(&a, &data, &log, &[], true);
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].word(), CardWord::SimilarTopic);
+    assert_eq!(hidden_finds(&data, &log, &[], true), vec![pair]);
 }

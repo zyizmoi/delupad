@@ -182,6 +182,23 @@ impl PetGraphEngine {
         }
     }
 
+    /// Gives each edge named the status with it: an edge out of `Live`, `Confirmed` and
+    /// `Proposed` is neither drawn nor listed. Unknown ids are left alone.
+    pub fn set_statuses(&mut self, statuses: &[(EdgeId, Status)]) {
+        let mut changed = false;
+        for (id, status) in statuses {
+            if let Some(e) = self.data.edge_mut(id)
+                && e.status != *status
+            {
+                e.status = *status;
+                changed = true;
+            }
+        }
+        if changed {
+            self.reindex();
+        }
+    }
+
     /// Drops the similarity index, and with it every answer about alike passages.
     pub fn drop_similarity(&mut self) {
         self.similarity = None;
