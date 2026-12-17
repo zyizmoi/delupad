@@ -242,6 +242,39 @@ fn a_picked_card_moves_when_the_message_goes(cx: &mut TestAppContext) {
     );
 }
 
+/// The Tensions view on a phone: the view's name is whole, the sign between the stacked quotes
+/// is whole, and the question has the card's width.
+#[gpui::test]
+fn the_phone_tensions_view_cuts_nothing(cx: &mut TestAppContext) {
+    const PHONE: (f32, f32) = (390., 844.);
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = found(cx);
+    ws.update(cx, |w, cx| {
+        w.gx_open(crate::delu_graph::ui::Mode::Tensions, cx)
+    });
+    for _ in 0..3 {
+        draw(cx, &ws, PHONE);
+        cx.run_until_parked();
+    }
+    let title = cx.debug_bounds("gx-crumb-view").expect("the view's name");
+    let natural = cx.update(|window, _| {
+        crate::delu_shell::bar_text_w(window, "Tensions", 14.5, gpui::FontWeight(600.))
+    });
+    assert!(
+        f32::from(title.size.width) >= natural - 0.5,
+        "{title:?} {natural}"
+    );
+    let sign = cx.debug_bounds("gx-tension-sign-0").expect("the sign");
+    assert!(f32::from(sign.size.height) >= 28., "{sign:?}");
+    let card = cx.debug_bounds("gx-tension-card-0").expect("the card");
+    let why = cx.debug_bounds("gx-tension-why-0").expect("the question");
+    assert!(
+        f32::from(card.right() - why.right()) <= 16.,
+        "the question runs to the card's edge: {why:?} in {card:?}"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// Not related writes nothing into either note; the card leaves and Undo brings it back.
 #[gpui::test]
 fn not_related_writes_no_note_and_undo_brings_the_card_back(cx: &mut TestAppContext) {
