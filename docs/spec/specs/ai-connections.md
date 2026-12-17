@@ -692,6 +692,9 @@ ink-2 at weight 600 so that it reads as a name; a long title wraps.
   deleted the card becomes "Similar topic" at the next refresh.
 - A mark or a find on a linked note takes its place on the card, as on
   every card. Taken back, the card is "Linked" again.
+- The Graph and its table follow the card: two notes with a link or a relation
+  (Agrees, Disagrees, Expands on, Same question) have no similar line, no
+  Similar topic row and no count under Similar.
 - Filters: Links counts every linked note, also a marked one. Similar
   (called Related until 16 Dec) holds similar notes, agreements, shared
   sources and tags, under one heading of the same word.

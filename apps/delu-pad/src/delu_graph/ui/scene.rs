@@ -114,6 +114,20 @@ pub(crate) fn rank(ty: EdgeType) -> u8 {
     }
 }
 
+/// Whether a relation between two notes says how they stand, beyond what the device found.
+fn says_more_than_similar(ty: EdgeType) -> bool {
+    matches!(
+        ty,
+        EdgeType::LinksTo
+            | EdgeType::Embeds
+            | EdgeType::RelatesTo
+            | EdgeType::SameQuestion
+            | EdgeType::PullsAgainst
+            | EdgeType::Supports
+            | EdgeType::ExpandsOn
+    )
+}
+
 /// A note.
 #[derive(Debug, Clone)]
 pub(crate) struct SNode {
@@ -431,21 +445,28 @@ impl Scene {
                 ideas: Vec::new(),
             });
         }
+        let ends = |e: &delu_graph::Edge| {
+            let (&a, &b) = (node_ix.get(&e.from.index())?, node_ix.get(&e.to.index())?);
+            (e.status.is_visible() && a != b).then(|| (a.min(b), a.max(b)))
+        };
+        // A pair is counted once: its similar line stands only while similar is all that is
+        // known of the two notes, as their card says "Similar topic" only then (spec 5.5).
+        let known: HashSet<(u32, u32)> = data
+            .edges()
+            .iter()
+            .filter(|e| says_more_than_similar(e.ty))
+            .filter_map(&ends)
+            .collect();
         let mut pair: HashMap<(u32, u32), usize> = HashMap::new();
         for e in data.edges() {
-            if !e.status.is_visible() {
-                continue;
-            }
-            let (Some(&a), Some(&b)) = (node_ix.get(&e.from.index()), node_ix.get(&e.to.index()))
-            else {
+            let Some(key) = ends(e) else {
                 continue;
             };
-            if a == b {
+            if e.ty == EdgeType::SimilarTo && known.contains(&key) {
                 continue;
             }
             s.connections += 1;
             s.filter_counts[Filter::of(e.ty) as usize] += 1;
-            let key = (a.min(b), a.max(b));
             let at = *pair.entry(key).or_insert_with(|| {
                 s.edges.push(SEdge {
                     a: key.0,
@@ -2711,6 +2732,36 @@ mod tests {
         assert_eq!(s.frame(&params(1.)).dim_t, 0.);
     }
 
+    /// The table and the chips read these rows: a similar line beside Linked or Agrees is
+    /// neither a row nor a count, and alone it is both. The graph itself keeps it.
+    #[test]
+    fn a_similar_line_counts_only_when_it_is_all_that_is_known() {
+        for (with, kept) in [
+            (None, true),
+            (Some(EdgeType::LinksTo), false),
+            (Some(EdgeType::Supports), false),
+            (Some(EdgeType::PullsAgainst), false),
+            (Some(EdgeType::Cites), true),
+        ] {
+            let mut g = GraphData::default();
+            let a = g.add_note(NoteKey::new("a.md").unwrap(), "A", 1, 1, false);
+            let b = g.add_note(NoteKey::new("b.md").unwrap(), "B", 1, 2, false);
+            for ty in with.into_iter().chain([EdgeType::SimilarTo]) {
+                let id = EdgeId::derive(ty, "a", "b", "");
+                g.add_edge(Edge::new(ty, a, b, Origin::Authored, id));
+            }
+            let s = Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
+            let similar = s.edges[0].rels.iter().any(|r| r.0 == EdgeType::SimilarTo);
+            assert_eq!(similar, kept, "{with:?}");
+            assert_eq!(
+                s.filter_counts[Filter::Similar as usize],
+                usize::from(kept),
+                "{with:?}"
+            );
+            assert_eq!(g.edges().len(), 1 + usize::from(with.is_some()));
+        }
+    }
+
     #[test]
     fn merges_relations_between_two_notes_into_one_line() {
         let mut g = GraphData::default();
@@ -2730,10 +2781,11 @@ mod tests {
             ));
         }
         let s = Scene::build(&g, &[], &[], |_| None, &std::collections::HashMap::new());
-        assert_eq!((s.edges.len(), s.connections), (1, 3));
+        assert_eq!((s.edges.len(), s.connections), (1, 2));
         // Round 5: per-filter counts are built once here, in the same pass.
         assert_eq!(s.filter_counts[Filter::Links as usize], 1);
-        assert_eq!(s.filter_counts[Filter::Similar as usize], 1);
+        // beside a link the similar line says nothing more, so the pair is not counted again
+        assert_eq!(s.filter_counts[Filter::Similar as usize], 0);
         assert_eq!(s.filter_counts[Filter::Pulls as usize], 1);
         assert_eq!(s.filter_counts[Filter::Tags as usize], 0);
         assert_eq!(
