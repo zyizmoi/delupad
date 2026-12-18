@@ -51,7 +51,7 @@ fn fixture_files(build: &str) -> Vec<(String, String)> {
 
 #[gpui::test]
 fn every_shipped_builds_library_opens_whole_and_unchanged(cx: &mut TestAppContext) {
-    for build in ["beta-1", "beta-2", "beta-3"] {
+    for build in ["beta-1", "beta-2", "beta-3", "beta-4"] {
         let files = fixture_files(build);
         let notes: Vec<&(String, String)> =
             files.iter().filter(|(k, _)| !k.starts_with('.')).collect();
