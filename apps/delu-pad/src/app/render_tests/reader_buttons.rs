@@ -348,11 +348,13 @@ fn the_crumb_sidebar_row_and_active_folder_follow_the_listing(cx: &mut TestAppCo
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A listing that lands while the open note's row is missing from the window's rows binds the
-/// note's row, and nothing else: a reply being typed on one of its cards keeps the keys and its
-/// words. The late bind fills what the row gives; it never rebuilds the reader.
-#[gpui::test]
-fn a_listing_landing_while_a_reply_is_open_leaves_the_reply_alone(cx: &mut TestAppContext) {
+/// A reply half-typed on one of Delu's cards: the words, the card and the keys are the writer's
+/// own, and no rebind of the panels (an open of the same note, a late listing, focus mode, a new
+/// window size) takes them back. The draft belongs to the note's card, not to the field or the
+/// panel that is rebuilt around it.
+fn with_half_typed_reply(
+    cx: &mut TestAppContext,
+) -> (Entity<Workspace>, &mut VisualTestContext, String) {
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nEveryone always loves this parking quota and nobody disagrees with it at all.\n\nA second paragraph to type in.\n",
@@ -363,31 +365,162 @@ fn a_listing_landing_while_a_reply_is_open_leaves_the_reply_alone(cx: &mut TestA
     cx.update(|window, app| ws.update(app, |w, cx| w.reader_begin_reply(&card, window, cx)));
     cx.simulate_input("half ");
     plain_frame(cx);
-    let reply = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
-        cx.update(|window, app| {
-            ws.update(app, |w, cx| {
-                (
-                    w.reader.replying.clone(),
-                    w.reader.reply_field.focus_handle(cx).is_focused(window),
-                    w.reader.reply_field.read(cx).text.to_string(),
-                )
-            })
-        })
-    };
     assert_eq!(
-        reply(&ws, cx),
+        reply_state(&ws, cx),
         (Some(card.clone()), true, "half ".to_owned()),
         "setup: the reply is open with its words"
     );
-    // the listing, as it lands after the window's rows lost the open note's
-    let listing = ws.update(cx, |w, _| w.store.list());
-    ws.update(cx, |w, _| w.entries.set(Vec::new()));
-    cx.update(|window, app| ws.update(app, |w, cx| w.loaded(listing, window, cx)));
+    (ws, cx, card)
+}
+
+/// The open reply's card, whether its field has the keys, and its words.
+fn reply_state(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (Option<String>, bool, String) {
+    cx.update(|window, app| {
+        ws.update(app, |w, cx| {
+            (
+                w.reader.replying.clone(),
+                w.reader.reply_field.focus_handle(cx).is_focused(window),
+                w.reader.reply_field.read(cx).text.to_string(),
+            )
+        })
+    })
+}
+
+/// Runs `rebind`, lets everything it started settle, and checks the reply is as it was.
+fn the_reply_survives(
+    cx: &mut TestAppContext,
+    what: &str,
+    rebind: fn(&Entity<Workspace>, &mut VisualTestContext),
+) {
+    let (ws, cx, card) = with_half_typed_reply(cx);
+    rebind(&ws, cx);
     cx.run_until_parked();
     plain_frame(cx);
+    plain_frame(cx);
     assert_eq!(
-        reply(&ws, cx),
+        reply_state(&ws, cx),
         (Some(card), true, "half ".to_owned()),
-        "the reply keeps the keys, its card and its words"
+        "{what}: the reply keeps its card, the keys and its words"
+    );
+}
+
+#[gpui::test]
+fn a_reply_survives_the_note_being_opened_again(cx: &mut TestAppContext) {
+    the_reply_survives(cx, "the same note opened again", |ws, cx| {
+        cx.update(|window, app| {
+            ws.update(app, |w, cx| {
+                let id = w.current.clone().expect("a note");
+                w.open(&id, window, cx);
+            })
+        });
+    });
+}
+
+#[gpui::test]
+fn a_reply_survives_the_readers_open(cx: &mut TestAppContext) {
+    the_reply_survives(cx, "the reader's open (retry)", |ws, cx| {
+        cx.update(|window, app| ws.update(app, |w, cx| w.reader_open(window, cx)));
+    });
+}
+
+#[gpui::test]
+fn a_reply_survives_the_open_notes_bind(cx: &mut TestAppContext) {
+    the_reply_survives(cx, "the open note's bind", |ws, cx| {
+        cx.update(|window, app| ws.update(app, |w, cx| w.bind_open_note(window, cx)));
+    });
+}
+
+#[gpui::test]
+fn a_reply_survives_a_listing_that_holds_the_notes_row(cx: &mut TestAppContext) {
+    the_reply_survives(cx, "a listing with the row", |ws, cx| {
+        let listing = ws.update(cx, |w, _| w.store.list());
+        cx.update(|window, app| ws.update(app, |w, cx| w.loaded(listing, window, cx)));
+    });
+}
+
+/// A listing that lands while the open note's row is missing from the window's rows binds the
+/// note's row, and nothing else.
+#[gpui::test]
+fn a_reply_survives_a_listing_landing_while_the_row_is_missing(cx: &mut TestAppContext) {
+    the_reply_survives(cx, "a listing landing late", |ws, cx| {
+        let listing = ws.update(cx, |w, _| w.store.list());
+        ws.update(cx, |w, _| w.entries.set(Vec::new()));
+        cx.update(|window, app| ws.update(app, |w, cx| w.loaded(listing, window, cx)));
+    });
+}
+
+#[gpui::test]
+fn a_reply_survives_focus_mode_in_and_out(cx: &mut TestAppContext) {
+    the_reply_survives(cx, "focus mode in and out", |ws, cx| {
+        cx.update(|window, app| ws.update(app, |w, cx| w.toggle_focus(window, cx)));
+        cx.run_until_parked();
+        plain_frame(cx);
+        cx.update(|window, app| ws.update(app, |w, cx| w.toggle_focus(window, cx)));
+    });
+}
+
+/// A window too narrow to draw the card has no field to hold the keys, so the reply closes; its
+/// words stay the card's draft, and opening the reply again shows them.
+#[gpui::test]
+fn a_reply_closed_by_a_narrow_window_keeps_its_words(cx: &mut TestAppContext) {
+    let (ws, cx, card) = with_half_typed_reply(cx);
+    for size in [(390., 800.), (1440., 900.)] {
+        cx.simulate_resize(gpui::size(gpui::px(size.0), gpui::px(size.1)));
+        draw(cx, &ws, size);
+        cx.run_until_parked();
+    }
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.reply_drafts.get(&card).cloned()),
+        Some("half ".to_owned()),
+        "the card's draft is still its words"
+    );
+    cx.update(|window, app| ws.update(app, |w, cx| w.reader_begin_reply(&card, window, cx)));
+    assert_eq!(
+        reply_state(&ws, cx),
+        (Some(card), true, "half ".to_owned()),
+        "opening the reply again reads them back"
+    );
+}
+
+/// A window a little narrower still draws the card: the reply stays open with its keys.
+#[gpui::test]
+fn a_reply_survives_a_window_that_changes_size(cx: &mut TestAppContext) {
+    the_reply_survives(cx, "a window a little narrower and back", |ws, cx| {
+        for size in [(1240., 900.), (1440., 900.)] {
+            cx.simulate_resize(gpui::size(gpui::px(size.0), gpui::px(size.1)));
+            draw(cx, ws, size);
+        }
+    });
+}
+
+#[gpui::test]
+fn a_reply_survives_the_panel_being_refreshed_and_the_draft_saved(cx: &mut TestAppContext) {
+    the_reply_survives(cx, "a refresh and a save of the drafts", |ws, cx| {
+        ws.update(cx, |w, cx| {
+            w.reader_refresh(cx);
+            w.reader_keep_replies(cx);
+            w.reader_refresh(cx);
+        });
+    });
+}
+
+/// The words are the card's draft as they are typed, with no pause and no save between: the
+/// field only shows them, so whatever is rebuilt around it has them to read back.
+#[gpui::test]
+fn typed_words_are_the_cards_draft_at_once(cx: &mut TestAppContext) {
+    let (ws, cx, card) = with_half_typed_reply(cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.reply_drafts.get(&card).cloned()),
+        Some("half ".to_owned()),
+        "the draft holds the words before any timer ran"
+    );
+    cx.simulate_input("more");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.reply_drafts.get(&card).cloned()),
+        Some("half more".to_owned()),
+        "and follows every key"
     );
 }
