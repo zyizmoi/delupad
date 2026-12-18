@@ -56,7 +56,7 @@ impl Store {
             log_homes: self.log_homes.clone(),
             log_quotes: self.log_quotes.clone(),
             evidence: self.evidence.clone(),
-            parsed: hash(&self.parsed, only),
+            parsed: self.parsed.copy(only),
             checked: if only.is_some() {
                 Default::default()
             } else {

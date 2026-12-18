@@ -780,3 +780,68 @@ fn a_rename_with_only_front_matter_links_leaves_an_open_linking_note_saving_clea
         "---\nrelated: \"[[Renamed]]\"\n---\n# Today\n\nNo link in the text. more\n"
     );
 }
+
+/// "Linked here" reads the link index as it is on disk now: a link another program added or took out since
+/// the last listing counts at once, and a link in a note's front matter counts like one in its text.
+#[test]
+fn linked_here_follows_an_outside_edit_without_a_listing() {
+    let mut lib = Lib::new(
+        "linked-here",
+        &[
+            ("Essays/Note.md", NOTE),
+            ("Journal/Text.md", "# Text\n\nsee [[Note]]\n"),
+            (
+                "Journal/Front.md",
+                "---\nrelated: \"[[Note|the note]]\"\n---\n# Front\n\nno link here\n",
+            ),
+            ("Journal/Later.md", "# Later\n\nnothing yet\n"),
+            ("Journal/Gone.md", "# Gone\n\nsee [[Note]]\n"),
+        ],
+    );
+    let ids: Vec<String> = ["Text", "Front", "Later", "Gone"]
+        .iter()
+        .map(|n| lib.id(&format!("Journal/{n}.md")))
+        .collect();
+    let [text, front, later, gone] = [&ids[0], &ids[1], &ids[2], &ids[3]];
+    let linked = |lib: &Lib| {
+        let mut got: Vec<String> = lib
+            .s
+            .wiki_backlinks("Note")
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        got.sort();
+        got
+    };
+    let sorted = |mut v: Vec<&String>| -> Vec<String> {
+        v.sort();
+        v.into_iter().cloned().collect()
+    };
+    assert_eq!(linked(&lib), sorted(vec![text, front, gone]));
+    // another program adds a link to one note, takes it out of another, and moves the one in front matter
+    std::fs::write(
+        lib.dir.join("Journal/Later.md"),
+        "# Later\n\nnow [[Note]] is here, and more\n",
+    )
+    .expect("outside edit");
+    std::fs::write(
+        lib.dir.join("Journal/Gone.md"),
+        "# Gone\n\nno link any more, and more\n",
+    )
+    .expect("outside edit");
+    std::fs::write(
+        lib.dir.join("Journal/Front.md"),
+        "---\nrelated: \"[[Elsewhere]]\"\n---\n# Front\n\nno link here\n",
+    )
+    .expect("outside edit");
+    assert_eq!(linked(&lib), sorted(vec![text, later]));
+    // and a link only in a front matter counts, once the library lists it
+    std::fs::write(
+        lib.dir.join("Journal/Gone.md"),
+        "---\nsupports:\n  - \"[[Note]]\"\n---\n# Gone\n",
+    )
+    .expect("outside edit");
+    assert_eq!(linked(&lib), sorted(vec![text, later, gone]));
+    lib.s.list();
+    assert_eq!(linked(&lib), sorted(vec![text, later, gone]));
+}
