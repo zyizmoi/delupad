@@ -1,0 +1,184 @@
+//! The top bar's reader buttons (the Delu mark, Connections, Check me) belong to the open
+//! note, whichever way it became open: no note switch is needed to bring them.
+//!
+//! The reader's path and bridge, which decide those buttons, are bound by `Workspace::bind_note_panels`.
+//! A note opened before its listing came back (a folder just added opens its first note at
+//! once, and the listing is off the main thread) found no row to bind to; the listing landing
+//! binds it (`Workspace::loaded`).
+
+use super::{draw, mock_bridge, open, open_with_note, plain_frame};
+use crate::app::Workspace;
+use crate::delu_reader::state::{Hold, StatusAction};
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+
+/// The three buttons the bar shows for an open note, drawn on this frame.
+fn buttons(cx: &mut VisualTestContext) -> [bool; 3] {
+    ["reader-status", "tb-conn", "reader-check"].map(|s| cx.debug_bounds(s).is_some())
+}
+
+fn assert_buttons(cx: &mut VisualTestContext, when: &str) {
+    assert_eq!(
+        buttons(cx),
+        [true; 3],
+        "the Delu mark, Connections and Check me are drawn {when}"
+    );
+}
+
+/// What the Delu mark's popover would offer on the open note.
+fn popover_action(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<StatusAction> {
+    let id = ws.entity_id();
+    ws.read_with(cx, |w, app| w.reader.status_popover(app, id).1)
+}
+
+/// A library holding only the tour, listed apart from the window: what the app's own listing
+/// hands back after the window already opened the tour.
+fn tour_and_its_listing(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+) -> (String, Vec<crate::store::Entry>, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!(
+        "delu-reader-buttons-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).expect("library folder");
+    let id = crate::welcome::seed_tutorial(&dir)
+        .expect("seeded")
+        .expect("the tour's id");
+    let entries = ws.update(cx, |w, _| {
+        w.store.add_folder(&dir).expect("added");
+        w.store.list()
+    });
+    (id, entries, dir)
+}
+
+/// Opens the tour before the listing that holds it, as a first run does, then lets the listing
+/// land. `state` sets one of the three AI states once the note is bound.
+fn listing_lands_after_the_note_opened(
+    cx: &mut TestAppContext,
+    state: fn(&Entity<Workspace>, &mut VisualTestContext),
+    offers: StatusAction,
+) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (1440., 900.));
+    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
+    cx.run_until_parked();
+    plain_frame(cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(id.clone()),
+        "the tour is the open note"
+    );
+    cx.update(|window, app| ws.update(app, |w, cx| w.loaded(entries, window, cx)));
+    cx.run_until_parked();
+    plain_frame(cx);
+    plain_frame(cx);
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.current.clone()),
+        Some(id),
+        "no note switch: the same note stays open"
+    );
+    state(&ws, cx);
+    plain_frame(cx);
+    assert_buttons(cx, "for the first note once its listing landed");
+    assert_eq!(popover_action(&ws, cx), Some(offers));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn first_note_opened_before_its_listing_has_the_buttons_with_no_ai(cx: &mut TestAppContext) {
+    listing_lands_after_the_note_opened(
+        cx,
+        |ws, cx| ws.update(cx, |w, _| w.reader.held = Hold::NoProvider),
+        StatusAction::OpenAiSettings,
+    );
+}
+
+#[gpui::test]
+fn first_note_opened_before_its_listing_has_the_buttons_with_ai_on(cx: &mut TestAppContext) {
+    listing_lands_after_the_note_opened(
+        cx,
+        |ws, cx| {
+            mock_bridge(ws, cx);
+            ws.update(cx, |w, _| w.reader.held = Hold::None);
+        },
+        StatusAction::CheckMe,
+    );
+}
+
+#[gpui::test]
+fn first_note_opened_before_its_listing_has_the_buttons_with_ai_off(cx: &mut TestAppContext) {
+    listing_lands_after_the_note_opened(
+        cx,
+        |ws, cx| {
+            mock_bridge(ws, cx);
+            ws.update(cx, |w, _| {
+                w.reader.held = Hold::None;
+                w.reader.consent_held = true;
+            });
+        },
+        StatusAction::ReviewConsent,
+    );
+}
+
+/// A beta first run on a window with no library: Getting started makes one, opens the tour, and
+/// every screen after it keeps the buttons, with no note switch.
+#[gpui::test]
+fn walking_the_getting_started_tour_keeps_the_buttons_on_the_first_note(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    crate::buildinfo::set_ships_demo_for_test(Some(false));
+    let (ws, cx) = open(cx);
+    let parent = std::env::temp_dir().join(format!(
+        "delu-reader-buttons-gs-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&parent).expect("parent");
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.getting_started_seen = false, cx);
+        w.gs_open_at(0, true, cx);
+        w.getting_started.awaiting_create = true;
+        w.getting_started.pending_parent = Some(parent.clone());
+        w.gs_refresh_folder_line();
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let mut tour = None;
+    for step in 0..8 {
+        let b = cx.debug_bounds("gs-next").expect("the primary is drawn");
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        plain_frame(cx);
+        let (open_flow, current) =
+            ws.read_with(cx, |w, _| (w.getting_started.open, w.current.clone()));
+        if let Some(id) = current {
+            // the first note stays the one open from the moment it opens
+            assert_eq!(
+                tour.get_or_insert(id.clone()),
+                &id,
+                "no note switch at step {step}"
+            );
+            assert_buttons(cx, &format!("on the tour note at step {step}"));
+        }
+        if !open_flow {
+            break;
+        }
+    }
+    assert!(tour.is_some(), "Getting started opened the tour");
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "the flow ended"
+    );
+    assert_buttons(cx, "after the tour ended");
+    crate::buildinfo::set_ships_demo_for_test(None);
+    let _ = std::fs::remove_dir_all(parent);
+    crate::design::motion::set_test_level(None);
+}
+
+/// App start with a library that already has a note open (no switch since).
+#[gpui::test]
+fn a_library_that_starts_on_a_note_has_the_buttons(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1440., 900.));
+    assert!(ws.read_with(cx, |w, _| w.current.is_some()));
+    assert_buttons(cx, "for the note the window started on");
+}
