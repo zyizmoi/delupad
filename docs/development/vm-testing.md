@@ -76,6 +76,10 @@ host-built `devtools` binary (no `dev-keys`, no `perf-hud`) with
 `FDL_SCRIPT` (`scripts/vm/macos-steps.txt`: home, graph, settings, search)
 for in-app screenshots at the default size.
 
+## Keychain prompts
+
+The recipe for counting macOS keychain prompts across an update is in [QA recipe: keychain prompts](qa-keychain-prompts.md).
+
 ## Disk
 
 Tart data lives in the main checkout: `TART_HOME` defaults to

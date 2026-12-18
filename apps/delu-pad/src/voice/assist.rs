@@ -33,7 +33,7 @@ enum How {
     Jev(
         crate::delu_egress::SharedClient,
         String,
-        delu_ports::SecretValue,
+        crate::delu_reader::decide::GateKey,
     ),
     /// The user's own model, thinking off.
     Model(crate::delu_egress::SharedClient, ModelRef),
@@ -128,10 +128,34 @@ impl Workspace {
         };
         cx.spawn(async move |this, cx| {
             let t0 = crate::delu_reader::clock::now_ms();
+            // Set when the key store did not answer: the same stop a request would raise.
+            let key_unreachable = std::cell::Cell::new(false);
+            let background = cx.background_executor().clone();
             let ask = async {
                 match how {
                     How::Jev(egress, url, key) => {
                         let q = delu_voice::choice_question(&local, &t);
+                        // The key is read here, when the question goes out, off the UI thread.
+                        let key = match key.get_in_background(&background).await {
+                            Ok(Some(key)) => key,
+                            Ok(None) => {
+                                return (
+                                    Err("no key for the decision model".to_owned()),
+                                    Usage::default(),
+                                    None,
+                                    delu_ai::GO_DECISION_MODEL.to_owned(),
+                                );
+                            }
+                            Err(_) => {
+                                key_unreachable.set(true);
+                                return (
+                                    Err("couldn't open the saved key".to_owned()),
+                                    Usage::default(),
+                                    None,
+                                    delu_ai::GO_DECISION_MODEL.to_owned(),
+                                );
+                            }
+                        };
                         let (r, u) = delu_ai::JevChoice::ask_at(&*egress, &url, &key, &q).await;
                         let usage = u
                             .as_ref()
@@ -163,7 +187,13 @@ impl Workspace {
                 ),
             };
             let ms = crate::delu_reader::clock::now_ms().saturating_sub(t0);
-            let _ = this.update(cx, |w, cx| w.voice_routed(id, out, ms, cx));
+            let unreachable = key_unreachable.get();
+            let _ = this.update(cx, |w, cx| {
+                if unreachable {
+                    w.reader_gate_key_unreachable(cx);
+                }
+                w.voice_routed(id, out, ms, cx)
+            });
         })
         .detach();
     }

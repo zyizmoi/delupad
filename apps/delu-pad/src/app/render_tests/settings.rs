@@ -3606,9 +3606,13 @@ fn undo_offer_dies_when_chatgpt_signs_out(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (1280., 1200.));
     // ReaderUi exists once the settings page has rendered.
-    cx.update(|_, app| {
-        app.global_mut::<crate::delu_settings::ReaderUi>().account =
-            Some("tester@example.com".into());
+    cx.update(|_, _| {
+        let mut prefs = crate::settings::prefs();
+        prefs.reader.chatgpt_signin = Some(crate::delu_settings::ChatGptSignIn {
+            account: "tester@example.com".into(),
+            free: false,
+        });
+        crate::settings::set_prefs_for_test(prefs);
     });
     draw(cx, &ws, (1280., 1200.));
     cx.update(|_, app| {
@@ -3795,7 +3799,7 @@ fn retry_after_a_failed_remove_removes_and_empty_is_never_saved(cx: &mut TestApp
     assert!(
         cx.update(|_, app| {
             let ui = app.global::<crate::delu_settings::ReaderUi>();
-            crate::delu_settings::has_key(&ui.secrets, Provider::Anthropic)
+            crate::delu_settings::resolve_key(&ui.secrets, Provider::Anthropic).is_some()
         }),
         "an empty text never saves (and so never deletes) the key"
     );
@@ -3814,7 +3818,7 @@ fn retry_after_a_failed_remove_removes_and_empty_is_never_saved(cx: &mut TestApp
     assert!(
         !cx.update(|_, app| {
             let ui = app.global::<crate::delu_settings::ReaderUi>();
-            crate::delu_settings::has_key(&ui.secrets, Provider::Anthropic)
+            crate::delu_settings::resolve_key(&ui.secrets, Provider::Anthropic).is_some()
         }),
         "retry after a failed remove removed the key"
     );
