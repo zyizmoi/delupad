@@ -9,7 +9,7 @@
 //!
 //! - the preferences load, keep the person's choices and are not rewritten again once current;
 //! - a key saved by an earlier build is read, moved to the current service, and asked for once;
-//! - opening the stores and loading preferences read no key (the zero-reads-at-start case);
+//! - (a start, the tour and Settings read no key: `render_tests/build_keychains.rs`, in a real window);
 //! - every service any build wrote is one "Remove Delupad's data" clears;
 //! - a bump of `PREFS_SCHEMA` or `store::FORMAT` fails here until a build fixture for the bump exists.
 //!
@@ -24,15 +24,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 /// A shipped build and the files it left. The version is the `seen_version` its preferences carry.
-struct Build {
-    name: &'static str,
-    version: &'static str,
-    preferences: &'static str,
-    keychain: &'static str,
+pub(crate) struct Build {
+    pub(crate) name: &'static str,
+    pub(crate) version: &'static str,
+    pub(crate) preferences: &'static str,
+    pub(crate) keychain: &'static str,
 }
 
 /// Oldest first. The next build adds its row (and its directory) here: see the README beside the fixtures.
-const BUILDS: [Build; 3] = [
+pub(crate) const BUILDS: [Build; 4] = [
     Build {
         name: "beta-1",
         version: "0.2.0-beta.1",
@@ -51,20 +51,27 @@ const BUILDS: [Build; 3] = [
         preferences: include_str!("../tests/fixtures/builds/beta-3/preferences.json"),
         keychain: include_str!("../tests/fixtures/builds/beta-3/keychain.json"),
     },
+    // The first build with the record of saved keys (`key_state.rs`): its number is a guess until it ships.
+    Build {
+        name: "beta-4",
+        version: "0.2.0-beta.4",
+        preferences: include_str!("../tests/fixtures/builds/beta-4/preferences.json"),
+        keychain: include_str!("../tests/fixtures/builds/beta-4/keychain.json"),
+    },
 ];
 
 /// The made-up key every fixture saves for Anthropic.
-const FIXTURE_KEY: &str = "sk-ant-fake-fixture-example-0000";
+pub(crate) const FIXTURE_KEY: &str = "sk-ant-fake-fixture-example-0000";
 
 /// An item of the fake keychain: the value and the attributes the store keeps with it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Item {
-    secret: String,
-    attributes: BTreeMap<String, String>,
+pub(crate) struct Item {
+    pub(crate) secret: String,
+    pub(crate) attributes: BTreeMap<String, String>,
 }
 
 #[derive(Default)]
-struct State {
+pub(crate) struct State {
     items: BTreeMap<(String, String), Item>,
     /// Every read, (service, account), in order.
     reads: Vec<(String, String)>,
@@ -72,10 +79,10 @@ struct State {
 
 /// An in-memory OS keychain: items by (service, account), a log of every read. Clones share it.
 #[derive(Clone, Default)]
-struct Keychain(Arc<Mutex<State>>);
+pub(crate) struct Keychain(Arc<Mutex<State>>);
 
 /// One service of the fake keychain, as the app's store sees it.
-struct Service {
+pub(crate) struct Service {
     keychain: Keychain,
     name: String,
 }
@@ -86,7 +93,7 @@ impl Keychain {
     }
 
     /// The items a build's `keychain.json` lists, with the attributes it records.
-    fn of(build: &Build) -> Self {
+    pub(crate) fn of(build: &Build) -> Self {
         let json: serde_json::Value =
             serde_json::from_str(build.keychain).expect("the fixture is JSON");
         let kc = Self::default();
@@ -109,25 +116,25 @@ impl Keychain {
         kc
     }
 
-    fn service(&self, name: &str) -> Service {
+    pub(crate) fn service(&self, name: &str) -> Service {
         Service {
             keychain: self.clone(),
             name: name.to_owned(),
         }
     }
 
-    fn item(&self, service: &str, account: &str) -> Option<Item> {
+    pub(crate) fn item(&self, service: &str, account: &str) -> Option<Item> {
         self.state()
             .items
             .get(&(service.to_owned(), account.to_owned()))
             .cloned()
     }
 
-    fn reads(&self) -> usize {
+    pub(crate) fn reads(&self) -> usize {
         self.state().reads.len()
     }
 
-    fn reads_of(&self, service: &str) -> usize {
+    pub(crate) fn reads_of(&self, service: &str) -> usize {
         self.state()
             .reads
             .iter()
@@ -182,6 +189,15 @@ impl SecretStore for Service {
 
 /// The app's keychain store as this build opens it: the current service, the legacy one migrated on first
 /// read, and the per-name memory in front of both.
+/// The store the app's `Secrets` sits over (it adds its own session cache): the current service and the
+/// legacy one migrated on first read.
+pub(crate) fn migrating(kc: &Keychain) -> MigratingSecretStore<Service, Service> {
+    MigratingSecretStore::new(
+        kc.service(AI_KEYS_SERVICE),
+        Some(kc.service(AI_KEYS_LEGACY_SERVICE)),
+    )
+}
+
 fn app_store(kc: &Keychain) -> Cached<MigratingSecretStore<Service, Service>> {
     Cached::new(MigratingSecretStore::new(
         kc.service(AI_KEYS_SERVICE),
@@ -213,25 +229,6 @@ fn no_fixture_holds_a_real_secret_and_every_item_names_itself() {
                 b.name
             );
         }
-    }
-}
-
-/// Opening the stores and loading the preferences of any build read no key: nothing is asked of the keychain
-/// until a key is about to be used (the zero-reads-at-start case; the app-level start is the keychain
-/// work's test, see the README's list).
-#[gpui::test]
-fn opening_the_stores_and_loading_preferences_reads_no_key(cx: &mut gpui::TestAppContext) {
-    for b in &BUILDS {
-        crate::test_state::fresh(cx);
-        let kc = Keychain::of(b);
-        let _store = app_store(&kc);
-        std::fs::write(
-            crate::store::Store::settings_dir().join("preferences.json"),
-            b.preferences,
-        )
-        .expect("the preferences fixture");
-        crate::settings::load();
-        assert_eq!(kc.reads(), 0, "{}: a read at start", b.name);
     }
 }
 
@@ -373,6 +370,13 @@ fn every_builds_preferences_open_and_keep_their_choices(cx: &mut gpui::TestAppCo
             "{}",
             why("the build that last opened it")
         );
+        // the record of who is signed in with ChatGPT came with the first build that keeps one
+        assert_eq!(
+            p.reader.chatgpt_signin.as_ref().map(|s| s.account.as_str()),
+            (b.name == "beta-4").then_some("fixture@example.com"),
+            "{}",
+            why("the ChatGPT sign-in record")
+        );
         assert_eq!(p.theme, "craft", "{}", why("the theme"));
         assert_eq!(p.appearance, "dark", "{}", why("the look"));
         assert_eq!(p.motion, "low", "{}", why("the motion level"));
@@ -444,7 +448,7 @@ fn a_schema_or_format_bump_needs_a_new_build_fixture() {
          and the migrate_prefs step's test on the old file"
     );
     let format: serde_json::Value = serde_json::from_str(include_str!(
-        "../tests/fixtures/builds/beta-3/library/.delu/library/format.json"
+        "../tests/fixtures/builds/beta-4/library/.delu/library/format.json"
     ))
     .expect("JSON");
     assert_eq!(
