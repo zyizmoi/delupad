@@ -1309,6 +1309,27 @@ impl Editor {
         true
     }
 
+    /// What the note's listed row says about it: its page width, whether it is a Markdown file,
+    /// its dates, its info row, whether its outline is pinned and whether it is in reading mode
+    /// (`follower_read_only`: another window of this tab group holds the keys). The one place a
+    /// row reaches an editor: `Workspace::bind_open_note`, on open and again when the listing
+    /// that holds the row lands after the note was opened.
+    pub fn apply_row(
+        &mut self,
+        row: &crate::store::Meta,
+        follower_read_only: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.page_width = row.width;
+        self.modified = row.modified;
+        self.created = row.created;
+        self.info = row.info;
+        self.markdown = row.markdown;
+        self.cat_pinned = !row.catalogue_closed;
+        self.set_read_only(row.reading || follower_read_only, cx);
+        cx.notify();
+    }
+
     pub fn new(
         doc: Document,
         modified: u64,
