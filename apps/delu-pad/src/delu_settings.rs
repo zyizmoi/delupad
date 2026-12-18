@@ -3808,8 +3808,8 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
                 return;
             }
             // The hint is stored at save time, from the pasted key itself;
-            // the secret is never read back to show it later (task E).
-            // Activation waits for the check to accept the key.
+            // the secret is never read back to show it later (task E). With nothing in use the
+            // key comes into use at once; over a provider in use it waits for its check.
             w.reader_save_key(p, &text, cx);
         }
         TextFieldEvent::Cancel => {
