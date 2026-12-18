@@ -2490,6 +2490,13 @@ fn a_touch_that_wanders_off_and_ends_home_still_taps(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The once-ever consent answered yes, before a test saves its first key.
+fn confirm_consent() {
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.confirm();
+    crate::settings::set_prefs_for_test(prefs);
+}
+
 fn click_and_draw(
     cx: &mut VisualTestContext,
     ws: &Entity<Workspace>,
@@ -3024,14 +3031,16 @@ fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAp
         Provider::Anthropic,
         "opening the refused row's field switched nothing"
     );
-    // Unchecked: Try again rechecks, switches nothing.
+    // A saved key whose check never ran is ready, as its row says (Connected): the button is
+    // Use, which needs nothing but the record, and it switches (Try again belongs to a check
+    // that ran and could not finish).
     click_and_draw(cx, &ws, "reader-right-OpenCode", (1440., 1200.));
     cx.run_until_parked();
     draw(cx, &ws, (1440., 1200.));
     assert_eq!(
         crate::settings::prefs().reader.provider,
-        Provider::Anthropic,
-        "Try again on the unchecked row switched nothing"
+        Provider::OpenCode,
+        "Use on the unchecked saved key switched to it"
     );
 }
 
@@ -3044,6 +3053,9 @@ fn pasted_key_saves_at_once_and_is_never_shown(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
     const KEY: &str = "sk-pasted-secret-9999";
     let (ws, cx) = open_with_text(cx, &long_note());
+    // Consent given: a first key comes into use at once and then asks for it in a sheet, whose
+    // scrim would take the click this test makes on the field.
+    confirm_consent();
     draw(cx, &ws, (1440., 1200.));
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1440., 1200.));
@@ -3842,6 +3854,9 @@ fn retry_after_a_failed_remove_removes_and_empty_is_never_saved(cx: &mut TestApp
 fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
+    // Consent given: a first key comes into use at once and then asks for it in a sheet, whose
+    // scrim would take the click this test makes on the button.
+    confirm_consent();
     draw(cx, &ws, (1280., 1200.));
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1280., 1200.));

@@ -1646,11 +1646,18 @@ pub(crate) fn use_counting_secrets(
     saved: &[(&str, &str)],
 ) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
     let (store, reads) = Secrets::counting(saved);
+    use_secrets_for_test(cx, store);
+    reads
+}
+
+/// A secret store the test built (a fake keychain that counts reads, refuses or lacks a key),
+/// in place of the app's, for the page too.
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(crate) fn use_secrets_for_test(cx: &mut App, store: Secrets) {
     if cx.has_global::<ReaderUi>() {
         cx.global_mut::<ReaderUi>().secrets = store.clone();
     }
     cx.set_global(SharedSecrets(store));
-    reads
 }
 
 /// A key in that store, for the tests that need a provider ready to send.
@@ -3801,8 +3808,8 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
                 return;
             }
             // The hint is stored at save time, from the pasted key itself;
-            // the secret is never read back to show it later (task E).
-            // Activation waits for the check to accept the key.
+            // the secret is never read back to show it later (task E). With nothing in use the
+            // key comes into use at once; over a provider in use it waits for its check.
             w.reader_save_key(p, &text, cx);
         }
         TextFieldEvent::Cancel => {
@@ -4342,10 +4349,12 @@ fn provider_tile_copy(
                 | KeyCheck::Unchecked
                 | KeyCheck::TimedOut
                 | KeyCheck::Unavailable
-                | KeyCheck::Unreachable
                 | KeyCheck::Failed
         )
     ) && !builtin::present(q);
+    // (Not Unreachable: a key store that did not answer says nothing about the key. The record
+    // stands, the row keeps its hint and Connected, and the sentence under the open row says
+    // what to do.)
     let refused = matches!(check, Some(KeyCheck::Refused)) && !builtin::present(q);
     let shown_label = q.label_for(shown);
     let connected = |label: &str| -> String {
@@ -4435,13 +4444,15 @@ fn provider_tile_copy(
             Provider::Ollama | Provider::LmStudio => RowRight::None,
             Provider::ChatGpt if signed_in => RowRight::Use,
             Provider::ChatGpt => RowRight::SignIn,
-            // A refused or merely unchecked key has no Use: Replace key,
-            // or Try again to recheck. Only an accepted (Works) key, or a
-            // built-in one, may switch by Use.
+            // A refused key has no Use: Replace key. A key whose check could not
+            // finish says Try again. Every other saved key is ready, as its row
+            // says (Connected), and Use needs nothing more than the record: a
+            // check that never ran (the key store is read only when a key is
+            // about to be used) must not leave a Connected row with Try again.
             _ if refused => RowRight::Replace,
             _ if builtin::present(q) => RowRight::Use,
-            _ if keyed && matches!(check, Some(KeyCheck::Works(_))) => RowRight::Use,
-            _ if keyed => RowRight::TryAgain,
+            _ if keyed && failed => RowRight::TryAgain,
+            _ if keyed => RowRight::Use,
             _ => RowRight::AddKey,
         }
     };
@@ -7249,10 +7260,17 @@ impl Workspace {
         clear_opencode_unavailable(self, cx);
         // The store took the key and told the key state: the hint reaches the record.
         self.reader_settle_saved_keys(cx);
-        // A first connect is "Connect and use": pending until the check
-        // accepts the key. A replace never switches by itself (the
-        // nothing-in-use rule still applies when the check accepts).
-        if deliberate {
+        // With nothing in use a saved key comes into use at once, on the record alone: "is AI
+        // set up" is the key on record and the consent, so it cannot wait for a read of the
+        // secret and a round trip to the provider (an offline start, a locked keychain, a
+        // refused prompt left a saved key that was never in use). The check below only says
+        // how the key fares (Key refused, Try again). A first connect while another provider
+        // is in use is "Connect and use": that switch is the person's, and waits for the
+        // check to accept the key so a mistyped key never takes the place of one that works.
+        // A replace never switches by itself.
+        if nothing_connected_in_use(cx, &crate::settings::prefs().reader) {
+            self.reader_activate(p, cx);
+        } else if deliberate {
             cx.global_mut::<ReaderUi>().pending_activate.insert(p);
         }
         crate::delu_consent::key_saved(self, cx, p);
@@ -7422,11 +7440,10 @@ impl Workspace {
                         }
                     }
                 };
-                // Accepted (Works) only: a deliberate connect, or a save
-                // while nothing connected was in use, comes into use now.
-                // Any other answer (refused, failed, offline) clears the
-                // pending switch: it must not fire on a later retry's
-                // Works without a fresh deliberate press (review L3).
+                // Accepted (Works) only: a deliberate "Connect and use" while another
+                // provider is in use switches now. Any other answer (refused, failed,
+                // offline) clears the pending switch: it must not fire on a later
+                // retry's Works without a fresh deliberate press (review L3).
                 if accepted && w.reader_take_pending_activation(provider, cx) {
                     w.reader_activate(provider, cx);
                 } else if !accepted {
@@ -10445,9 +10462,12 @@ mod tests {
         );
     }
 
-    /// A key saved for a row that is not in use reads Connected there:
-    /// with a Works answer its right side is Use, without one (unchecked)
-    /// it is Try again - never Use. Connected means ready, not in use.
+    /// A key saved for a row that is not in use reads Connected there, and a
+    /// Connected row offers Use: the record is all "ready" needs, so a check that
+    /// never ran (the key store is read only when a key is about to be used) is
+    /// no reason for Try again. Try again belongs to a check that ran and could
+    /// not finish, and that row reads Saved key, never Connected. Connected means
+    /// ready, not in use.
     #[test]
     fn tile_copy_connected_reads_connected_and_use_when_not_in_use() {
         let prefs = ReaderPrefs::default();
@@ -10464,8 +10484,46 @@ mod tests {
             false,
             None,
         );
-        assert_eq!(right, RowRight::TryAgain);
+        assert_eq!(
+            right,
+            RowRight::Use,
+            "an unchecked saved key is ready to use"
+        );
         assert_eq!(sub, "Connected \u{b7} GPT-6.1 Terra");
+        let (sub, right) = provider_tile_copy(
+            Provider::OpenAi,
+            &prefs,
+            LocalProbe::Idle,
+            None,
+            true,
+            false,
+            false,
+            false,
+            "gpt-6.1-terra",
+            false,
+            Some(&KeyCheck::NoNetwork),
+        );
+        assert_eq!(right, RowRight::TryAgain, "a check that could not finish");
+        assert_ne!(
+            sub, "Connected \u{b7} GPT-6.1 Terra",
+            "and the row does not claim Connected"
+        );
+        // A key store that did not answer (a denied prompt) changes nothing about the row.
+        let (sub, right) = provider_tile_copy(
+            Provider::OpenAi,
+            &prefs,
+            LocalProbe::Idle,
+            None,
+            true,
+            false,
+            false,
+            false,
+            "gpt-6.1-terra",
+            false,
+            Some(&KeyCheck::Unreachable),
+        );
+        assert_eq!(sub, "Connected \u{b7} GPT-6.1 Terra");
+        assert_eq!(right, RowRight::Use);
         let (_, right) = provider_tile_copy(
             Provider::OpenAi,
             &prefs,
@@ -10734,9 +10792,10 @@ mod tests {
         );
         assert_eq!(sub, "Your own API key");
         assert_eq!(right, RowRight::AddKey);
-        // A failed check must not look connected: the Connected sub and
-        // the Use button are earned only by a Works answer. A refused key
-        // gets Replace key, every other unaccepted one Try again.
+        // A failed check must not look connected: the Connected sub is for a key
+        // with no failed answer. A refused key gets Replace key, every other
+        // failed answer Try again; a check still running (or never run) is
+        // neither, and the row offers Use.
         for failed in [
             KeyCheck::Refused,
             KeyCheck::Unconfirmed,
@@ -10761,7 +10820,7 @@ mod tests {
                 Some(&failed),
             );
             if failed == KeyCheck::Checking {
-                assert_eq!(right, RowRight::TryAgain, "{failed:?}");
+                assert_eq!(right, RowRight::Use, "{failed:?}");
                 continue;
             }
             if failed == KeyCheck::Refused {
