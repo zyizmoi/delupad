@@ -71,7 +71,7 @@ fn a_rename_rewrites_every_form_of_link_in_other_folders() {
     let note = lib.id("Essays/Note.md");
     lib.s.rename(&note, "Renamed").expect("rename");
     assert!(lib.dir.join("Essays/Renamed.md").is_file());
-    let want = "---\ntags: [daily]\nrelated: \"[[Note]]\"\n---\n# Today\n\n- plain [[Renamed]]\n- alias [[Renamed|the note]]\n- heading [[Renamed#Goals]]\n- both [[Renamed#Goals|see goals]]\n- embed ![[Renamed]]\n- section ![[Renamed#Goals]]\n- path [[Essays/Renamed]]\n- path alias [[Essays/Renamed|essay]]\n- path heading [[Essays/Renamed#Goals]]\n- shouted [[Renamed|x]] and [[Renamed]]\n- extension [[Renamed.md]]\n- other [[Notebook]] and [[Elsewhere]]\n- `[[Note]]` in code\n\n```\n[[Note]]\n```\n";
+    let want = "---\ntags: [daily]\nrelated: \"[[Renamed]]\"\n---\n# Today\n\n- plain [[Renamed]]\n- alias [[Renamed|the note]]\n- heading [[Renamed#Goals]]\n- both [[Renamed#Goals|see goals]]\n- embed ![[Renamed]]\n- section ![[Renamed#Goals]]\n- path [[Essays/Renamed]]\n- path alias [[Essays/Renamed|essay]]\n- path heading [[Essays/Renamed#Goals]]\n- shouted [[Renamed|x]] and [[Renamed]]\n- extension [[Renamed.md]]\n- other [[Notebook]] and [[Elsewhere]]\n- `[[Note]]` in code\n\n```\n[[Note]]\n```\n";
     assert_eq!(lib.text("Journal/Today.md"), want);
 }
 
@@ -86,7 +86,7 @@ fn line_endings_front_matter_and_a_missing_final_newline_stay() {
     lib.s.rename(&note, "Renamed").expect("rename");
     assert_eq!(
         lib.text("Journal/Log.md"),
-        "---\r\ntitle: Daily log\r\naliases: [\"[[Note]]\"]\r\n---\r\nSee [[Renamed|n]]\r\nand ![[Renamed]]\r\nend [[Essays/Renamed]]"
+        "---\r\ntitle: Daily log\r\naliases: [\"[[Renamed]]\"]\r\n---\r\nSee [[Renamed|n]]\r\nand ![[Renamed]]\r\nend [[Essays/Renamed]]"
     );
 }
 
@@ -422,11 +422,11 @@ fn a_late_background_save_does_not_make_the_next_save_write_the_old_link_back() 
 }
 
 /// A file of every kind of Markdown a link can be near: only the targets of the links that are links
-/// are rewritten. Code (indented, fenced, tilde, inline), math and HTML comments are not links, and the
+/// (in the front matter's properties too) are rewritten. Code (indented, fenced, tilde, inline), math and HTML comments are not links, and the
 /// lists, blank lines and spacing around them are the user's.
 const MIXED: &str = "---\ntitle: Mixed\nrelated: \"[[Note]]\"\n---\n# Mixed\n\n- plain [[Note]]\n- spaced [[ Note ]]\n- lower [[note]]\n- extension [[Note.MD]]\n- alias [[Note|the note]] and ![[Note#Goals]]\n\nA paragraph.\n\n    code [[Note]]\n\n<!-- [[Note]] -->\n\n+ plus bullet [[Note]]\n1) paren list [[Note]]\n\n```\n[[Note]]\n```\n\n~~~\n[[Note]]\n~~~\n\nInline `[[Note]]` and math $[[Note]]$ here\n\n$$\n[[Note]]\n$$\n\n| a | b |\n| - | - |\n| [[Note\\|alias]] | [[Note]] |\n\n> quote [[Note]]\n";
 
-const MIXED_RENAMED: &str = "---\ntitle: Mixed\nrelated: \"[[Note]]\"\n---\n# Mixed\n\n- plain [[Renamed]]\n- spaced [[ Renamed ]]\n- lower [[Renamed]]\n- extension [[Renamed.MD]]\n- alias [[Renamed|the note]] and ![[Renamed#Goals]]\n\nA paragraph.\n\n    code [[Note]]\n\n<!-- [[Note]] -->\n\n+ plus bullet [[Renamed]]\n1) paren list [[Renamed]]\n\n```\n[[Note]]\n```\n\n~~~\n[[Note]]\n~~~\n\nInline `[[Note]]` and math $[[Note]]$ here\n\n$$\n[[Note]]\n$$\n\n| a | b |\n| - | - |\n| [[Renamed\\|alias]] | [[Renamed]] |\n\n> quote [[Renamed]]\n";
+const MIXED_RENAMED: &str = "---\ntitle: Mixed\nrelated: \"[[Renamed]]\"\n---\n# Mixed\n\n- plain [[Renamed]]\n- spaced [[ Renamed ]]\n- lower [[Renamed]]\n- extension [[Renamed.MD]]\n- alias [[Renamed|the note]] and ![[Renamed#Goals]]\n\nA paragraph.\n\n    code [[Note]]\n\n<!-- [[Note]] -->\n\n+ plus bullet [[Renamed]]\n1) paren list [[Renamed]]\n\n```\n[[Note]]\n```\n\n~~~\n[[Note]]\n~~~\n\nInline `[[Note]]` and math $[[Note]]$ here\n\n$$\n[[Note]]\n$$\n\n| a | b |\n| - | - |\n| [[Renamed\\|alias]] | [[Renamed]] |\n\n> quote [[Renamed]]\n";
 
 #[test]
 fn a_rename_edits_only_the_targets_of_real_links_in_mixed_markdown() {
@@ -492,10 +492,9 @@ fn a_rename_by_a_copy_that_was_never_adopted_is_still_followed_by_the_editor() {
     );
 }
 
-/// A BOM before `---` is still front matter: `delu_md::links` must not see the link in it, or a
-/// rename rewrites bytes the author wrote by hand.
+/// A BOM before `---` is still front matter: its links follow like any other, and the BOM stays.
 #[test]
-fn a_bom_does_not_make_front_matter_links_writable() {
+fn a_bom_before_the_front_matter_stays_and_its_links_follow() {
     let bom = "\u{feff}";
     let text = format!("{bom}---\nrelated: \"[[Note]]\"\n---\n# Today\n\nsee [[Note]]\n");
     let mut lib = Lib::new(
@@ -506,8 +505,8 @@ fn a_bom_does_not_make_front_matter_links_writable() {
     lib.s.rename(&note, "Renamed").expect("rename");
     assert_eq!(
         lib.bytes("Journal/Today.md"),
-        format!("{bom}---\nrelated: \"[[Note]]\"\n---\n# Today\n\nsee [[Renamed]]\n"),
-        "only the body link changes, the BOM and front matter stay"
+        format!("{bom}---\nrelated: \"[[Renamed]]\"\n---\n# Today\n\nsee [[Renamed]]\n"),
+        "only the link names change, the BOM and every other byte stay"
     );
 }
 
@@ -587,5 +586,197 @@ fn undoing_a_non_ascii_rename_leaves_the_editors_link_case_alone() {
         lib.bytes("Journal/Today.md"),
         "# Today\n\nsee [[ärger]]\n",
         "undo restored the bytes; the editor must not re-case a non-ASCII link"
+    );
+}
+
+/// What a note's front matter holds besides its links: every key, comment, quote and gap stays byte for byte.
+const PROPERTIES: &str = "---\ntitle:   Daily log  \ntags: [daily,  'x']\n# related: [[Note]]\nrelated: \"[[Note]]\"   # see [[Note]]\nsupports:\n  - \"[[Note|the note]]\"\n  - '[[Essays/Note#Goals]]'\n  - \"[[Elsewhere]]\"\nbare: [[Note]]\nembed: \"![[Note]]\"\nnote: [[Notebook]] is another\n---\n# Today\n\nsee [[Note]]\n";
+
+#[test]
+fn the_links_in_front_matter_follow_a_rename_and_nothing_else_there_changes() {
+    let mut lib = Lib::new(
+        "front-matter",
+        &[("Essays/Note.md", NOTE), ("Journal/Today.md", PROPERTIES)],
+    );
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    assert_eq!(
+        lib.bytes("Journal/Today.md"),
+        "---\ntitle:   Daily log  \ntags: [daily,  'x']\n# related: [[Note]]\nrelated: \"[[Renamed]]\"   # see [[Note]]\nsupports:\n  - \"[[Renamed|the note]]\"\n  - '[[Essays/Renamed#Goals]]'\n  - \"[[Elsewhere]]\"\nbare: [[Renamed]]\nembed: \"![[Renamed]]\"\nnote: [[Notebook]] is another\n---\n# Today\n\nsee [[Renamed]]\n",
+        "a link in a comment, and one to another note, stay"
+    );
+}
+
+#[test]
+fn a_note_with_a_link_only_in_its_front_matter_is_found() {
+    let only = "---\nrelated: \"[[Note]]\"\n---\n# Today\n\nNo link in the text.\n";
+    let mut lib = Lib::new(
+        "front-only",
+        &[("Essays/Note.md", NOTE), ("Journal/Today.md", only)],
+    );
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    assert_eq!(
+        lib.bytes("Journal/Today.md"),
+        only.replace("[[Note]]", "[[Renamed]]")
+    );
+    // and a library listed again (the link index is read from what the file says now) follows it too
+    lib.s.list();
+    let again = lib.id("Essays/Renamed.md");
+    lib.s.rename(&again, "Third").expect("rename again");
+    assert_eq!(
+        lib.bytes("Journal/Today.md"),
+        only.replace("[[Note]]", "[[Third]]")
+    );
+}
+
+#[test]
+fn front_matter_links_follow_a_move_into_another_folder_by_path_only() {
+    let text = "---\nby_name: \"[[Note]]\"\nby_path: \"[[Essays/Note]]\"\n---\n# Today\n\nsee [[Essays/Note|n]]\n";
+    let mut lib = Lib::new(
+        "front-move",
+        &[("Essays/Note.md", NOTE), ("Journal/Today.md", text)],
+    );
+    let note = lib.id("Essays/Note.md");
+    let archive = lib.s.create_folder("Archive", None).expect("folder");
+    lib.s.set_parent(&note, Some(&archive)).expect("move");
+    assert_eq!(
+        lib.bytes("Journal/Today.md"),
+        "---\nby_name: \"[[Note]]\"\nby_path: \"[[Archive/Note]]\"\n---\n# Today\n\nsee [[Archive/Note|n]]\n"
+    );
+}
+
+/// The links of every note follow each rename of the note, however many and by whichever copy of the library
+/// made them: the window's own, or the copies that write off its thread (`tree_writer`), none of which
+/// tells the others what it rewrote.
+fn rename_chain(by_copy: bool) {
+    let linking = "---\nrelated: \"[[Note]]\"\n---\n# Today\n\nsee [[Note|n]] and ![[note]]\n";
+    let mut lib = Lib::new(
+        if by_copy { "chain-copies" } else { "chain-own" },
+        &[
+            ("Essays/Note.md", NOTE),
+            ("Journal/Today.md", linking),
+            ("Journal/Other.md", "# Other\n\n[[Essays/Note]]\n"),
+        ],
+    );
+    let note = lib.id("Essays/Note.md");
+    let rename = |lib: &mut Lib, to: &str| {
+        if by_copy {
+            let mut w = lib.s.tree_writer();
+            w.rename(&note, to).expect("rename by a copy");
+        } else {
+            lib.s.rename(&note, to).expect("rename");
+        }
+    };
+    for (to, link) in [("B", "B"), ("C", "C"), ("Note", "Note"), ("D", "D")] {
+        rename(&mut lib, to);
+        assert_eq!(
+            lib.bytes("Journal/Today.md"),
+            linking
+                .replace("[[Note", &format!("[[{link}"))
+                .replace("![[note]]", &format!("![[{link}]]")),
+            "after the rename to {to}"
+        );
+        assert_eq!(
+            lib.bytes("Journal/Other.md"),
+            format!("# Other\n\n[[Essays/{link}]]\n"),
+            "after the rename to {to}"
+        );
+    }
+}
+
+#[test]
+fn every_rename_of_the_same_note_takes_its_links_along() {
+    rename_chain(false);
+}
+
+#[test]
+fn every_rename_of_the_same_note_by_a_library_copy_takes_its_links_along() {
+    rename_chain(true);
+}
+
+#[test]
+fn a_note_changed_from_outside_since_the_last_listing_is_followed_too() {
+    let mut lib = Lib::new(
+        "outside-edit",
+        &[
+            ("Essays/Note.md", NOTE),
+            ("Journal/Today.md", "# Today\n\nsee nothing\n"),
+        ],
+    );
+    let note = lib.id("Essays/Note.md");
+    // another program adds a link; the library has not listed since
+    std::fs::write(
+        lib.dir.join("Journal/Today.md"),
+        "# Today\n\nsee [[Note]] now, and more\n",
+    )
+    .expect("outside edit");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "# Today\n\nsee [[Renamed]] now, and more\n"
+    );
+}
+
+/// The note renamed is the one open in the window: its title typed there renames its file (`save_editor`),
+/// time after time, and every rename takes the links along.
+#[test]
+fn the_target_open_in_a_window_does_not_stop_its_links_following_each_rename() {
+    let linking = "---\nrelated: \"[[Note]]\"\n---\n# Today\n\nsee [[Note]]\n";
+    let mut lib = Lib::new(
+        "target-open",
+        &[("Essays/Note.md", NOTE), ("Journal/Today.md", linking)],
+    );
+    let (note, mut doc) = open_in_a_window(&mut lib, "Essays/Note.md");
+    for to in ["One", "Two", "Note"] {
+        doc.title = delu_doc::model::RichText::plain(to);
+        lib.s.save_editor(&note, &doc).expect("the open note saves");
+        assert!(
+            lib.dir.join(format!("Essays/{to}.md")).is_file(),
+            "the file takes the title {to}"
+        );
+        assert_eq!(
+            lib.text("Journal/Today.md"),
+            linking.replace("[[Note]]", &format!("[[{to}]]")),
+            "after the rename to {to}"
+        );
+    }
+}
+
+#[test]
+fn an_open_linking_note_saves_without_writing_its_old_front_matter_link_back() {
+    let linking = "---\nrelated: \"[[Note]]\"\n---\n# Today\n\nsee [[Note]]\n";
+    let mut lib = Lib::new(
+        "front-open",
+        &[("Essays/Note.md", NOTE), ("Journal/Today.md", linking)],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    lib.s
+        .save_editor(&today, &typed(&doc, " more"))
+        .expect("save");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "---\nrelated: \"[[Renamed]]\"\n---\n# Today\n\nsee [[Renamed]] more\n"
+    );
+}
+
+#[test]
+fn a_rename_with_only_front_matter_links_leaves_an_open_linking_note_saving_cleanly() {
+    let linking = "---\nrelated: \"[[Note]]\"\n---\n# Today\n\nNo link in the text.\n";
+    let mut lib = Lib::new(
+        "front-open-only",
+        &[("Essays/Note.md", NOTE), ("Journal/Today.md", linking)],
+    );
+    let (today, doc) = open_in_a_window(&mut lib, "Journal/Today.md");
+    let note = lib.id("Essays/Note.md");
+    lib.s.rename(&note, "Renamed").expect("rename");
+    lib.s
+        .save_editor(&today, &typed(&doc, " more"))
+        .expect("save");
+    assert_eq!(
+        lib.text("Journal/Today.md"),
+        "---\nrelated: \"[[Renamed]]\"\n---\n# Today\n\nNo link in the text. more\n"
     );
 }

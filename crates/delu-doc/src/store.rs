@@ -706,6 +706,9 @@ struct Parsed {
     /// Plain links to files, as written (`layout::file_link`), and the pictures and attachments
     /// a move can break, as paths from the file (`Store::file_refs`): what a move may have to rewrite.
     files: Vec<String>,
+    /// The pages the `[[…]]` links in a Markdown file's front matter name, as written (a document has no
+    /// place for front matter, so `files` has none of them): a move rewrites those too.
+    front: Vec<String>,
 }
 
 /// `Store::parsed` kept between launches (#170): reading every document again
@@ -714,7 +717,7 @@ struct Parsed {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 10;
+const PARSED_CACHE: u32 = 11;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -733,6 +736,8 @@ struct CachedDoc {
     links: Vec<(String, usize, Vec<(String, Option<String>)>)>,
     #[serde(default)]
     files: Vec<String>,
+    #[serde(default)]
+    front: Vec<String>,
     #[serde(default)]
     delu_id: Option<String>,
     #[serde(default)]
@@ -771,6 +776,7 @@ impl Serialize for DocsRef<'_> {
                         .map(|l| (l.target.as_str(), l.block, l.line.as_slice()))
                         .collect(),
                     files: &p.files,
+                    front: &p.front,
                     delu_id: p.delu_id.as_deref(),
                     fingerprint: &p.fingerprint,
                 },
@@ -790,6 +796,7 @@ struct CachedDocRef<'a> {
     reminders: Vec<(i64, i64, bool, bool)>,
     links: Vec<(&'a str, usize, &'a [(String, Option<String>)])>,
     files: &'a [String],
+    front: &'a [String],
     delu_id: Option<&'a str>,
     fingerprint: &'a str,
 }
@@ -3903,6 +3910,15 @@ impl Store {
         out
     }
 
+    /// The pages the `[[…]]` links in the front matter of `text` (the file of `id`) name, each once.
+    fn front_links(&self, id: &str, text: &str) -> Vec<String> {
+        if self.is_markdown(id) {
+            relink::front_names(text)
+        } else {
+            vec![]
+        }
+    }
+
     /// `text` (a file's contents) as a document.
     fn parse_doc(&self, id: &str, text: &str) -> Result<Document> {
         if !self.is_markdown(id) {
@@ -4687,6 +4703,7 @@ impl Store {
                         reminders: doc.reminders(),
                         links: doc.doc_links(),
                         files: self.file_refs(&id, &doc),
+                        front: self.front_links(&id, &text),
                     };
                     if let Some((t, len)) = stamp {
                         self.parsed.insert(id.clone(), (t, len, parsed.clone()));
@@ -4766,6 +4783,16 @@ impl Store {
             let _ = self.save_index();
         }
         out
+    }
+
+    /// What `list` parsed of `id`'s file, while the file is still the one it parsed (the same modified
+    /// time and size `list` keeps it by), else None: the file is read. A copy of the library that
+    /// rewrote the file (a rename's links, `relink_files`) drops its own entry only, and a file changed
+    /// from outside is not seen by any, so what a move decides from the cache must ask the file, as `list` does.
+    fn parsed_as_on_disk(&self, id: &str) -> Option<&Parsed> {
+        let (modified, len, parsed) = self.parsed.get(id)?;
+        let md = crate::vfs::metadata(self.path(id)).ok()?;
+        (md.modified().ok()? == *modified && md.len() == *len).then_some(parsed)
     }
 
     /// Rename or move entries (`id`, new relative path): the files on disk
@@ -4900,10 +4927,8 @@ impl Store {
             let (here, dir, parsed) = (
                 affected.contains(k.as_str()),
                 parent_rel(&m.rel),
-                self.parsed
-                    .get(k)
-                    .filter(|_| !unread.contains(k.as_str()))
-                    .map(|p| &p.2),
+                self.parsed_as_on_disk(k)
+                    .filter(|_| !unread.contains(k.as_str())),
             );
             let to = new_rel.get(k).map_or(dir, |r| parent_rel(r));
             let after = |id: &str| {
@@ -4938,6 +4963,7 @@ impl Store {
                         .iter()
                         .filter_map(|h| h.strip_prefix("delu-wiki:"))
                         .any(|raw| job.hit(&target_of(raw), here))
+                        || p.front.iter().any(|name| job.hit(name, here))
                 })
                 && updates(k);
             if !mentions && !files && !wikis {
@@ -5826,6 +5852,7 @@ impl Store {
                         reminders: doc.reminders(),
                         links: doc.doc_links(),
                         files: self.file_refs(&id, &doc),
+                        front: self.front_links(&id, &text),
                     };
                     if let Some((t, len)) = stamp {
                         self.parsed.insert(id.clone(), (t, len, parsed.clone()));
@@ -6178,6 +6205,7 @@ impl Store {
                         reminders,
                         links,
                         files: d.files,
+                        front: d.front,
                     },
                 ),
             );
