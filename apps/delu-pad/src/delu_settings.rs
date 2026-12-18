@@ -1653,6 +1653,20 @@ pub(crate) fn use_counting_secrets(
     reads
 }
 
+/// `store` as the app's key store under the session cache, unread: the compatibility tests of what
+/// each shipped build left in the keychain (`build_compat.rs`).
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(crate) fn use_secret_store_for_test(
+    cx: &mut App,
+    store: std::sync::Arc<dyn SecretStore + Send + Sync>,
+) {
+    let store = Secrets::over(store);
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().secrets = store.clone();
+    }
+    cx.set_global(SharedSecrets(store));
+}
+
 /// A key in that store, for the tests that need a provider ready to send.
 #[cfg(test)]
 pub(crate) fn save_test_key(cx: &mut App, p: Provider, key: &str) {
