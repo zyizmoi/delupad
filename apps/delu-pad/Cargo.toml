@@ -228,6 +228,8 @@ objc = "0.2"
 [dev-dependencies]
 gpui = { path = "../../vendor/gpui/crates/gpui", features = ["test-support", "debug-selectors"] }
 delu-doc = { workspace = true, features = ["test-state-root"] }
+# Tests only: the seeded `StdRng` that `#[gpui::test(iterations = N)]` passes (render_tests/notes_kept.rs).
+rand.workspace = true
 # Tests only: the offline stand-in client behind the test bridges. A dev-dependency, so no app
 # build (default, beta, release web, Android) enables it; `cargo xtask guard no-mock` proves it.
 delu-ai = { workspace = true, features = ["mock"] }
