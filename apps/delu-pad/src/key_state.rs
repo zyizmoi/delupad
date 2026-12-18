@@ -336,6 +336,11 @@ pub(crate) const UNVERIFIED_ACCOUNT: &str = "ChatGPT account";
 /// * A beta 2 file has no sign-in record. ChatGPT in use with none counts as signed in; the
 ///   first request reads the tokens and writes the record, or finds none and moves to the
 ///   signed-out state ([`RecordChange::SignIn`]). Never silently off.
+/// * AI is on once a provider is set up (owner rule): a record with exactly one provider set
+///   up (a saved key or a sign-in) and nothing in use puts that provider in use. A file from
+///   an older build can hold that when the check that used to come first never finished. It
+///   is a change of the record alone, so nothing reads the key store. With two or more set
+///   up Delu never picks between them: the rows offer Use.
 pub(crate) fn at_load(reader: &mut ReaderPrefs, session_only: bool) {
     if session_only {
         reader.key_hints.clear();
@@ -346,6 +351,24 @@ pub(crate) fn at_load(reader: &mut ReaderPrefs, session_only: bool) {
             free: false,
         });
     }
+    if crate::delu_settings::in_use_provider(reader).is_none()
+        && let Some(only) = lone_provider_set_up(reader)
+    {
+        reader.pick_provider(only);
+    }
+}
+
+/// The one remote provider the record says is set up (a saved key of the person's own, or a
+/// ChatGPT sign-in), when there is exactly one.
+fn lone_provider_set_up(reader: &ReaderPrefs) -> Option<Provider> {
+    let mut set_up = Provider::ALL.into_iter().filter(|p| {
+        p.is_remote()
+            && !p.is_dev_proxy()
+            && p.available()
+            && crate::delu_settings::user_connected(reader, *p)
+    });
+    let only = set_up.next()?;
+    set_up.next().is_none().then_some(only)
 }
 
 /// Whether the store of this run keeps nothing across launches, as known at load.
@@ -660,6 +683,52 @@ mod tests {
         let mut reader = recorded();
         at_load(&mut reader, false);
         assert!(reader.key_saved(Provider::OpenAi));
+    }
+
+    /// A record from an older build with exactly one key and nothing in use: that provider is in
+    /// use at load, on the record alone (no store is opened here).
+    #[test]
+    fn one_saved_key_and_nothing_in_use_is_adopted_at_load() {
+        let mut reader = recorded();
+        assert_eq!(reader.provider, Provider::NotConnected);
+        at_load(&mut reader, false);
+        assert_eq!(reader.provider, Provider::OpenAi);
+        assert_eq!(
+            crate::delu_settings::in_use_provider(&reader),
+            Some(Provider::OpenAi)
+        );
+        // a lone ChatGPT sign-in is set up too
+        let mut reader = ReaderPrefs::default();
+        reader.chatgpt_signin = Some(ChatGptSignIn {
+            account: "ada@example.test".into(),
+            free: false,
+        });
+        at_load(&mut reader, false);
+        assert_eq!(reader.provider, Provider::ChatGpt);
+        // what is in use is never replaced
+        let mut reader = recorded();
+        reader.set_key_hint(Provider::Anthropic, Some(key_hint_for("sk-ant-0000")));
+        reader.pick_provider(Provider::Anthropic);
+        at_load(&mut reader, false);
+        assert_eq!(reader.provider, Provider::Anthropic);
+    }
+
+    /// Two set up and none in use: Delu never picks between providers itself.
+    #[test]
+    fn two_saved_keys_and_nothing_in_use_are_left_for_the_person_at_load() {
+        let mut reader = recorded();
+        reader.set_key_hint(Provider::Anthropic, Some(key_hint_for("sk-ant-0000")));
+        at_load(&mut reader, false);
+        assert_eq!(reader.provider, Provider::NotConnected);
+        assert_eq!(crate::delu_settings::in_use_provider(&reader), None);
+        // a key and a sign-in are two as well
+        let mut reader = recorded();
+        reader.chatgpt_signin = Some(ChatGptSignIn {
+            account: "ada@example.test".into(),
+            free: false,
+        });
+        at_load(&mut reader, false);
+        assert_eq!(reader.provider, Provider::NotConnected);
     }
 
     #[test]

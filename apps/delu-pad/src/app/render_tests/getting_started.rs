@@ -4464,11 +4464,10 @@ fn step5_typed_key_saves_under_openai_and_activates(cx: &mut TestAppContext) {
     );
     assert_eq!(
         crate::settings::prefs().reader.provider,
-        Provider::NotConnected,
-        "the check has not accepted the key yet: nothing is in use"
+        Provider::OpenAi,
+        "nothing was in use: the saved key is in use at once, before its check answers"
     );
-    // The provider accepts the key: with nothing connected in use it
-    // comes into use.
+    // The provider accepts the key: nothing changes, it was already in use.
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
             app,
@@ -4479,7 +4478,7 @@ fn step5_typed_key_saves_under_openai_and_activates(cx: &mut TestAppContext) {
     assert_eq!(
         crate::settings::prefs().reader.provider,
         Provider::OpenAi,
-        "nothing was in use: the accepted provider becomes active"
+        "the accepted answer leaves it in use"
     );
     let checked = cx.update(|_, app| {
         app.global::<crate::delu_settings::ReaderUi>()
