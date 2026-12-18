@@ -41,9 +41,10 @@ enum Place {
 }
 
 /// Grid of window points: the title bar, the sidebar, both sides of the text column, the card
-/// column and the window's edges are all on it.
+/// column and the window's edges are all on it. The rows of points come in bands, one test each
+/// (see [`Part`]).
 const XS: &[f32] = &[8., 130., 300., 420., 700., 1000., 1130., 1250., 1432.];
-const YS: &[f32] = &[8., 60., 130., 200., 400., 560., 890.];
+const BANDS: &[&[f32]] = &[&[8., 60., 130.], &[200., 400.], &[560., 890.]];
 
 const KEYS: &[&str] = &[
     "escape",
@@ -95,6 +96,35 @@ enum Act {
     Narrow,
     Phone,
     Nothing,
+}
+
+/// One slice of a place's grid. A test is the unit the runner spreads over its threads (libtest and
+/// nextest both), so one test per place meant 17 long tests that set the length of the whole run;
+/// one test per slice makes five short ones, with the same actions in the same order (nextest
+/// runs each test as its own process, <https://nexte.st/docs/design/how-it-works/>).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Part {
+    /// The presses of one band of rows of points.
+    Presses(usize),
+    /// Every key.
+    Keys,
+    /// What the world does (a save, a reload, a second window, a new shape), after the place as it
+    /// is entered.
+    World,
+}
+
+impl Part {
+    /// The actions of this slice.
+    fn actions(self) -> Vec<Act> {
+        match self {
+            Self::Presses(band) => BANDS[band]
+                .iter()
+                .flat_map(|y| XS.iter().map(move |x| Act::Press(*x, *y)))
+                .collect(),
+            Self::Keys => KEYS.iter().map(|k| Act::Keys(k)).collect(),
+            Self::World => WORLD.to_vec(),
+        }
+    }
 }
 
 const WORLD: &[Act] = &[
@@ -304,6 +334,7 @@ impl Scene {
                 id: String::new(),
             };
             Run {
+                held: Held::new(),
                 w,
                 other: None,
                 size: DESKTOP,
@@ -467,9 +498,7 @@ impl Scene {
             Act::FocusMode => run.other_step(Do::FocusMode),
             Act::Narrow => run.size = NARROW,
             Act::Phone => {
-                run.w
-                    .cx
-                    .update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+                run.held.set_touch(&mut run.w.cx);
                 run.size = PHONE;
             }
             Act::Nothing => {}
@@ -533,11 +562,7 @@ impl Scene {
         }
     }
 
-    fn close(mut self) {
-        self.run
-            .w
-            .cx
-            .update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    fn close(self) {
         self.run.w.cx.run_until_parked();
         self.app.quit();
     }
@@ -630,7 +655,7 @@ fn apart(f: impl FnOnce() + Send) {
             .stack_size(16 << 20)
             .spawn_scoped(s, move || {
                 // a press never lands on something still sliding in
-                crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+                let _held = Held::new().frozen(std::time::Duration::from_millis(500));
                 f();
             })
             .expect("a thread");
@@ -640,23 +665,17 @@ fn apart(f: impl FnOnce() + Send) {
     });
 }
 
-fn every_action(place: Place) {
-    // the place as it is, typed in
-    apart(move || {
-        let mut scene = Scene::new(place);
-        let at = shot(&mut scene.run.w, "as entered");
-        scene.probe(&at, &format!("{place:?} as entered"));
-        scene.close();
-    });
-    let presses = YS
-        .iter()
-        .flat_map(|y| XS.iter().map(move |x| Act::Press(*x, *y)));
-    let mut actions = presses
-        .chain(KEYS.iter().map(|k| Act::Keys(k)))
-        .chain(WORLD.iter().copied())
-        .collect::<Vec<_>>()
-        .into_iter()
-        .peekable();
+fn every_action(place: Place, part: Part) {
+    if part == Part::World {
+        // the place as it is, typed in
+        apart(move || {
+            let mut scene = Scene::new(place);
+            let at = shot(&mut scene.run.w, "as entered");
+            scene.probe(&at, &format!("{place:?} as entered"));
+            scene.close();
+        });
+    }
+    let mut actions = part.actions().into_iter().peekable();
     // one app serves every action that leaves it as it was
     while actions.peek().is_some() {
         apart(|| {
@@ -810,20 +829,17 @@ enum Menus {
 }
 
 impl Menus {
-    /// Over the note, from whatever has the keys beside it.
-    const OVER_A_NOTE: &[Self] = &[
+    // Over the note, from whatever has the keys beside it, in three slices (one test each, see
+    // [`Part`]): the app's menus, the note's, and the pickers a block hangs.
+    const APP: &[Self] = &[
         Self::Row,
         Self::FolderRow,
         Self::Library,
         Self::Doc,
         Self::Create,
-        Self::Text,
-        Self::Block,
-        Self::Add,
-        Self::Language,
-        Self::Emoji,
-        Self::Number,
     ];
+    const NOTE: &[Self] = &[Self::Text, Self::Block, Self::Add];
+    const PICKERS: &[Self] = &[Self::Language, Self::Emoji, Self::Number];
     /// The selection bar's, which only the note's selection brings.
     const OF_A_SELECTION: &[Self] = &[Self::TurnInto, Self::Align, Self::Color, Self::More];
 
@@ -1179,35 +1195,84 @@ fn menus_over(place: Place, menus: &'static [Menus]) {
     });
 }
 
-macro_rules! menus {
-    ($($name:ident: $place:ident, $menus:expr,)*) => {$(
-        #[test]
-        fn $name() {
-            menus_over(Place::$place, $menus);
+/// The menus over a place that holds the note's words or a field beside it: one module per place, one
+/// test per kind of menu.
+macro_rules! over_a_note {
+    ($($name:ident: $place:ident,)*) => {$(
+        mod $name {
+            use super::*;
+
+            #[test]
+            fn the_apps_menus() {
+                menus_over(Place::$place, Menus::APP);
+            }
+
+            #[test]
+            fn the_notes_menus() {
+                menus_over(Place::$place, Menus::NOTE);
+            }
+
+            #[test]
+            fn the_pickers() {
+                menus_over(Place::$place, Menus::PICKERS);
+            }
         }
     )*};
 }
 
-menus! {
-    menus_over_the_body: Body, Menus::OVER_A_NOTE,
-    menus_of_a_selection: Body, Menus::OF_A_SELECTION,
-    menus_over_the_title: Title, Menus::OVER_A_NOTE,
-    menus_over_a_table_cell: Cell, Menus::OVER_A_NOTE,
-    menus_over_a_code_block: Code, Menus::OVER_A_NOTE,
-    menus_over_a_caption: Caption, Menus::OVER_A_NOTE,
-    menus_over_a_new_comment: NewComment, Menus::OVER_A_NOTE,
-    menus_over_an_older_comment: OwnComment, Menus::OVER_A_NOTE,
-    menus_over_a_reply: Reply, Menus::OVER_A_NOTE,
-    menus_over_find: Find, Menus::OVER_A_NOTE,
-    menus_over_a_rename: Rename, Menus::OVER_A_NOTE,
-    menus_of_settings: Settings, &[Menus::Font, Menus::Theme],
+over_a_note! {
+    menus_over_the_body: Body,
+    menus_over_the_title: Title,
+    menus_over_a_table_cell: Cell,
+    menus_over_a_code_block: Code,
+    menus_over_a_caption: Caption,
+    menus_over_a_new_comment: NewComment,
+    menus_over_an_older_comment: OwnComment,
+    menus_over_a_reply: Reply,
+    menus_over_find: Find,
+    menus_over_a_rename: Rename,
 }
 
+#[test]
+fn menus_of_a_selection() {
+    menus_over(Place::Body, Menus::OF_A_SELECTION);
+}
+
+#[test]
+fn menus_of_settings() {
+    menus_over(Place::Settings, &[Menus::Font, Menus::Theme]);
+}
+
+/// Every place: one module, one test per slice of its grid (the presses by band, the keys, the world).
 macro_rules! places {
     ($($name:ident: $place:ident,)*) => {$(
-        #[test]
-        fn $name() {
-            every_action(Place::$place);
+        mod $name {
+            use super::*;
+
+            #[test]
+            fn presses_at_the_top() {
+                every_action(Place::$place, Part::Presses(0));
+            }
+
+            #[test]
+            fn presses_in_the_middle() {
+                every_action(Place::$place, Part::Presses(1));
+            }
+
+            #[test]
+            fn presses_at_the_bottom() {
+                every_action(Place::$place, Part::Presses(2));
+            }
+
+            #[test]
+            fn keys() {
+                every_action(Place::$place, Part::Keys);
+            }
+
+            #[test]
+            fn the_world() {
+                every_action(Place::$place, Part::World);
+            }
         }
     )*};
 }

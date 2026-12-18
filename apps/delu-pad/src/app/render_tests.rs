@@ -240,6 +240,117 @@ impl Drop for PermGuard {
     }
 }
 
+/// What a render test changes on its own thread (the motion level, the system's reduced-motion
+/// request, a frozen animation clock, a touch device), put back to the defaults when the guard goes,
+/// at the end of the test or when it unwinds. These settings are thread-locals, and libtest reuses
+/// its threads: a test that set one and panicked before its last line used to leave it set for the
+/// next test on the thread, which then failed for no reason of its own. Only what this guard set is
+/// put back, so a guard for the touch device inside a test with a frozen clock leaves the clock alone.
+/// It is the RAII guard that `PermGuard` is for permissions. Make it first in the test.
+#[must_use = "the settings are put back when this is dropped"]
+#[derive(Default)]
+pub(crate) struct Held {
+    level: bool,
+    reduced: bool,
+    frozen: bool,
+    reflow: bool,
+    touch: bool,
+}
+
+impl Held {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pin the Motion setting for this thread.
+    pub(crate) fn level(mut self, level: crate::design::motion::Level) -> Self {
+        crate::design::motion::set_test_level(Some(level));
+        self.level = true;
+        self
+    }
+
+    /// The system asks for reduced motion (or not).
+    pub(crate) fn reduced(mut self, on: bool) -> Self {
+        crate::design::motion::set_os_reduced(on);
+        self.reduced = true;
+        self
+    }
+
+    /// Every animation that begins from now on is pinned at `age` since its start.
+    pub(crate) fn frozen(mut self, age: std::time::Duration) -> Self {
+        crate::design::motion::freeze(Some(age));
+        self.frozen = true;
+        self
+    }
+
+    /// The words glide when the width changes (the animated re-wrap), which tests keep off by default.
+    pub(crate) fn reflow(mut self) -> Self {
+        crate::design::motion::set_reflow_for_test(true);
+        self.reflow = true;
+        self
+    }
+
+    /// The same, for a guard that is already held (a scene whose "phone" step comes later).
+    pub(crate) fn set_touch(&mut self, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        self.touch = true;
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if self.level {
+            crate::design::motion::set_test_level(None);
+        }
+        if self.reduced {
+            crate::design::motion::set_os_reduced(false);
+        }
+        if self.frozen {
+            crate::design::motion::freeze(None);
+        }
+        if self.reflow {
+            crate::design::motion::set_reflow_for_test(false);
+        }
+        if self.touch {
+            crate::delu_mobile::clear_touch_for_test();
+        }
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+    use crate::design::motion::{self, Level};
+
+    /// A test that sets motion state and panics leaves nothing set for the next one on its thread.
+    #[test]
+    fn held_state_is_put_back_when_the_test_panics() {
+        let crashed = std::panic::catch_unwind(|| {
+            let _held = Held::new()
+                .level(Level::Off)
+                .reduced(true)
+                .frozen(std::time::Duration::from_millis(500));
+            assert_eq!(motion::level(), Level::Off);
+            panic!("a test that fails before its last line");
+        });
+        assert!(crashed.is_err());
+        assert_ne!(
+            motion::level(),
+            Level::Off,
+            "the setting's own level is back"
+        );
+    }
+
+    /// A guard puts back only what it set: an inner one for the touch device leaves an outer
+    /// guard's level alone.
+    #[test]
+    fn a_guard_puts_back_only_what_it_set() {
+        let _outer = Held::new().level(Level::Gentle);
+        drop(Held::new());
+        assert_eq!(motion::level(), Level::Gentle);
+    }
+}
+
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
     crate::test_state::fresh(cx);
     cx.update(|cx| {
@@ -1609,14 +1720,12 @@ fn v4_accept_move(
     check_slot: bool,
     change: impl FnOnce(&Entity<Workspace>, &mut VisualTestContext, f32) -> (f32, V4SlotRule),
 ) {
-    use crate::design::motion;
-    motion::set_test_level(Some(level));
+    let held = Held::new().level(level);
     let (ws, cx) = open_files(cx, &[(title.to_owned(), note.to_owned())]);
     // The held frame glides: run the app's real motion (the test switch)
     // frozen past the longest glide, so the frame the test measures is the
     // settled preview. The glide's own tests step it frame by frame.
-    motion::set_reflow_for_test(true);
-    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let _held = held.reflow().frozen(std::time::Duration::from_millis(500));
     draw(cx, &ws, (width, 900.));
     let block = block_with_text(&ws, cx, run);
     let text = body_text(&ws, cx, block);
@@ -1860,9 +1969,6 @@ fn v4_accept_move(
         original,
         "the undo restores the note"
     );
-    motion::freeze(None);
-    motion::set_reflow_for_test(false);
-    motion::set_test_level(None);
 }
 
 /// Lift `run` in `source_prefix` and hold it over `slot_word` in `target_prefix`.
