@@ -175,7 +175,7 @@ fn bottom_bar_stills() -> AnyElement {
             390.,
             0.,
             false,
-            Rc::default(),
+            super::TouchTarget::default(),
             n(),
         ))
         .child(phone_bottom_bar(
@@ -188,7 +188,7 @@ fn bottom_bar_stills() -> AnyElement {
             390.,
             0.,
             false,
-            Rc::default(),
+            super::TouchTarget::default(),
             n(),
         ))
         .into_any_element()

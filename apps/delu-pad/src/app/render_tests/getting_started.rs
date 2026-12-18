@@ -2476,6 +2476,59 @@ fn getting_started_page_one_close_takes_a_touch_tap_in_its_ring(cx: &mut TestApp
     crate::design::motion::set_test_level(None);
 }
 
+/// A finger on the tour's main button reaches the tour, not the phone dock under
+/// it: the dock's Check me is claimed by the touch layer's raw listener, which
+/// paints after the deferred sheet, so without occlusion-aware claiming "Begin"
+/// did nothing and the reader refused the press instead.
+#[gpui::test]
+fn getting_started_primary_takes_a_touch_tap_over_the_phone_dock(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let tap_primary = |cx: &mut VisualTestContext| {
+        let button = cx.debug_bounds("gs-next").expect("the main button");
+        let check = cx.debug_bounds("bb-check").expect("the dock's Check me");
+        assert!(
+            check.contains(&button.center()),
+            "the tour's main button sits over the dock's Check me: {button:?} vs {check:?}"
+        );
+        for phase in [gpui::TouchPhase::Started, gpui::TouchPhase::Ended] {
+            cx.simulate_event(gpui::TouchEvent {
+                id: gpui::TouchId(48),
+                phase,
+                position: button.center(),
+                predicted_position: None,
+                force: None,
+            });
+            cx.run_until_parked();
+        }
+        draw(cx, &ws, (390., 844.));
+    };
+    tap_primary(cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.getting_started.step, 1, "Begin moved to step 2");
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "the dock's Check me never ran"
+        );
+        assert!(!w.reader.reading(), "the reader got no press");
+    });
+    tap_primary(cx);
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.getting_started.step, 2, "Continue moved to step 3");
+        assert!(
+            w.shell.check_at.get().is_none(),
+            "the dock's Check me never ran on Continue"
+        );
+        assert!(!w.reader.reading(), "the reader got no press on Continue");
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    crate::design::motion::set_test_level(None);
+}
+
 /// Spec §5.4 (owner, 15 Dec 2026): on the Graph screen the sample sentence's
 /// `@` press opens the picker by mouse; picking Rent control lands the chip
 /// in the sentence at once at Motion Off (the line's own draw is the pure

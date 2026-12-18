@@ -5335,7 +5335,7 @@ impl Render for Workspace {
         // where the dock's Check me painted is this frame's business: a hidden dock must not keep
         // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
         // when the dock draws)
-        self.mobile.check_dock.set(None);
+        self.mobile.check_dock.clear();
         if let Some((node, pre_cam, idea)) = self.gx.pending_land.take() {
             self.land_from_graph(node, pre_cam, idea, window, cx);
         }
