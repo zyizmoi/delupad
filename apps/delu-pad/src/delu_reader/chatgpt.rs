@@ -94,9 +94,11 @@ pub(crate) fn account_of(tokens: &OAuthTokens) -> String {
 }
 
 /// True when the signed-in account's grant includes plan usage
-/// (`chatgpt.tokens.use.direct`). The granted scope is the eligibility signal (spec
+/// (`chatgpt.tokens.use.direct`). Tests only: the app learns the plan once, at sign-in
+/// (`finish`), and keeps it in the settings' record. The granted scope is the eligibility signal (spec
 /// §4.1, review B2): a Free identity grant omits it, as do Enterprise/Edu grants
 /// outside the SIWC plan set, so no unverified JWT plan claim is consulted.
+#[cfg(test)]
 pub(crate) fn plan_eligible<S: SecretStore + ?Sized>(store: &S) -> bool {
     let secret = match super::bridge::drive(store.get(TOKENS_KEY)) {
         Some(Ok(Some(s))) => s,
@@ -109,7 +111,9 @@ pub(crate) fn plan_eligible<S: SecretStore + ?Sized>(store: &S) -> bool {
 
 /// True when the signed-in account is identity-only (a Free sign-in): the sign-in
 /// completes and stores, but the grant carries no plan usage, so no plan request is
-/// ever attempted on this account. False when nobody is signed in.
+/// ever attempted on this account. False when nobody is signed in. Tests only (see
+/// [`plan_eligible`]).
+#[cfg(test)]
 pub(crate) fn is_free_plan<S: SecretStore + ?Sized>(store: &S) -> bool {
     account(store).is_some() && !plan_eligible(store)
 }
@@ -238,7 +242,8 @@ where
 }
 
 /// Waits for the redirect, exchanges the code at `token_url`, validates the ID token
-/// against `jwks_url`, stores the tokens and returns the account name. A returning
+/// against `jwks_url`, stores the tokens and returns the non-secret record of the sign-in
+/// (the account name and whether the plan is Free) for the settings to keep. A returning
 /// account's validated identity must match the saved one before anything is replaced.
 pub(crate) async fn finish<H, S>(
     started: &Started,
@@ -246,7 +251,7 @@ pub(crate) async fn finish<H, S>(
     store: &S,
     token_url: &str,
     jwks_url: &str,
-) -> Result<String, String>
+) -> Result<crate::delu_settings::ChatGptSignIn, String>
 where
     H: HttpClient + ?Sized,
     S: SecretStore + ?Sized,
@@ -277,24 +282,21 @@ where
     )
     .map_err(|e| e.to_string())?;
     validate_id_token(&mut tokens, http, jwks_url, Some(started.pending.nonce())).await?;
-    if let Some(prev) = &previous {
-        if prev.subject.is_empty() {
-            // Saved before identity validation existed: there is no validated
-            // subject to match against, so this sign-in cannot replace it.
-            // Settings says to sign out first (see `needs_sign_in_again`).
-            return Err(
-                "This sign-in is from an older version. Sign out, then sign in again.".to_owned(),
-            );
-        }
-        if prev.subject != tokens.subject {
-            return Err(auth::AuthError::IdentityMismatch.to_string());
-        }
+    // Tokens saved before identity validation existed have no validated subject to match
+    // against: they carry no account the app can show, so a fresh sign-in replaces them.
+    if let Some(prev) = previous.as_ref().filter(|p| !p.subject.is_empty())
+        && prev.subject != tokens.subject
+    {
+        return Err(auth::AuthError::IdentityMismatch.to_string());
     }
     store
         .set(TOKENS_KEY, tokens.to_secret_json())
         .await
         .map_err(|e| format!("Could not save the sign-in: {e}"))?;
-    Ok(account_of(&tokens))
+    Ok(crate::delu_settings::ChatGptSignIn {
+        account: account_of(&tokens),
+        free: !tokens.plan_eligible(),
+    })
 }
 
 /// `finish` on a private runtime with reqwest, for a background thread.
@@ -303,7 +305,7 @@ pub(crate) fn sign_in_blocking<S: SecretStore + ?Sized>(
     store: &S,
     token_url: &str,
     jwks_url: &str,
-) -> Result<String, String> {
+) -> Result<crate::delu_settings::ChatGptSignIn, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -413,8 +415,7 @@ impl<S: SecretStore> Bearer<S> {
         if tokens.subject.is_empty() {
             // Saved before identity validation existed: no validated subject to
             // match a refresh against, so these credentials are not usable.
-            // Settings carries the plain line (see `needs_sign_in_again`); the
-            // store is kept so sign-out there still clears it.
+            // The store keeps them until a fresh sign-in replaces them.
             return Err(LlmError::Auth);
         }
         let now = now_unix();
@@ -482,7 +483,8 @@ impl<S: SecretStore + Send + Sync> delu_llm::BearerSource for Bearer<S> {
     }
 }
 
-/// The signed-in account, if tokens are stored.
+/// The signed-in account, if tokens are stored. Tests only: Settings reads the record.
+#[cfg(test)]
 pub(crate) fn account<S: SecretStore + ?Sized>(store: &S) -> Option<String> {
     let secret = super::bridge::drive(store.get(TOKENS_KEY))
         .and_then(Result::ok)
@@ -490,13 +492,6 @@ pub(crate) fn account<S: SecretStore + ?Sized>(store: &S) -> Option<String> {
     OAuthTokens::from_secret_json(&secret)
         .ok()
         .map(|t| account_of(&t))
-}
-
-/// True when tokens are stored from before ID-token validation existed (no validated
-/// subject): they must not bypass identity matching, so sign-out and a fresh sign-in
-/// are needed before they can be used or replaced. Settings shows the plain line.
-pub(crate) fn needs_sign_in_again<S: SecretStore + ?Sized>(store: &S) -> bool {
-    saved_tokens(store).is_some_and(|t| t.subject.is_empty())
 }
 
 /// Signs out: forgets the tokens locally at once, then revokes the renewable session
@@ -862,7 +857,8 @@ mod tests {
                 store,
                 &format!("{}/token", fake.origin),
                 &format!("{}/jwks", fake.origin),
-            );
+            )
+            .map(|signed_in| signed_in.account);
             h.join().unwrap();
             r
         })
@@ -1132,20 +1128,18 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_in_over_legacy_tokens_without_a_subject_replaces_nothing() {
+    fn a_sign_in_over_legacy_tokens_without_a_subject_replaces_them() {
         let fake = Fake::start_with("ada@example.test", "user-42", 200);
         let store = MemorySecretStore::new();
-        // Saved before identity validation: even the same account cannot replace
-        // these tokens, because there is no validated subject to match against.
+        // Saved before identity validation: there is no validated subject to match
+        // against and no account shown, so a fresh sign-in replaces them.
         let mut saved = legacy_tokens(&jwt("ada@example.test"), 3600, now_unix());
         saved.client_id = "oaiapp_fake1".into();
         super::super::bridge::drive(store.set(TOKENS_KEY, saved.to_secret_json()));
-        assert!(needs_sign_in_again(&store));
-        let e = run_saved(&fake, &store, Some(&saved)).unwrap_err();
-        assert!(e.contains("Sign out"), "{e}");
+        assert!(saved_tokens(&store).unwrap().subject.is_empty());
+        run_saved(&fake, &store, Some(&saved)).expect("a fresh sign-in replaces them");
         let kept = saved_tokens(&store).unwrap();
-        assert!(kept.subject.is_empty());
-        assert_eq!(kept.refresh_token().expose(), "old-refresh");
+        assert!(!kept.subject.is_empty(), "now a validated sign-in");
     }
 
     #[test]
@@ -1461,7 +1455,7 @@ mod tests {
             TOKENS_KEY,
             legacy_tokens("fresh-access", 3600, now_unix()).to_secret_json(),
         ));
-        assert!(needs_sign_in_again(&store));
+        assert!(saved_tokens(&store).unwrap().subject.is_empty());
         let (url, hits, server) = refresh_server_reply(
             200,
             r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}"#
@@ -1476,7 +1470,7 @@ mod tests {
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(
             saved_tokens(&store).is_some(),
-            "kept, so Settings can sign out and sign in again"
+            "kept until a fresh sign-in replaces them"
         );
         drop(server);
         // A validated set needs no such line.
@@ -1485,7 +1479,7 @@ mod tests {
             TOKENS_KEY,
             tokens("fresh-access", 3600, now_unix()).to_secret_json(),
         ));
-        assert!(!needs_sign_in_again(&store2));
+        assert!(!saved_tokens(&store2).unwrap().subject.is_empty());
     }
 
     #[test]

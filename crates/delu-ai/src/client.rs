@@ -433,6 +433,11 @@ pub enum LlmError {
     /// restriction; do not loop through sign-in or retry the same request.
     #[error("ChatGPT plan usage unavailable: {0}")]
     PlanRefused(String),
+    /// The saved key could not be read from the device's key store (the person denied the
+    /// system prompt, or the store was locked or did not answer). The key itself is fine:
+    /// asking again may work, so this is neither a rejected key nor a retry for the machine.
+    #[error("the saved key could not be opened")]
+    KeyUnreachable,
 }
 
 /// Progress of a streamed completion, as it arrives.

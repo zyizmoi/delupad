@@ -313,7 +313,7 @@ pub(crate) fn key_saved(
     }
     if provider.is_remote()
         && !prefs.is_confirmed()
-        && crate::delu_settings::provider_ready(cx, provider)
+        && crate::delu_settings::provider_ready(&prefs, provider)
     {
         // The hold now has a real key behind it, so the client's own gate goes on before any sheet.
         workspace.reader_sync_client(cx);
@@ -624,7 +624,7 @@ impl Workspace {
             let mut v = vec!["Signing in uses auth.openai.com.".to_owned()];
             // The SIWC plan indicator rides in the provider facts (spec §4.1), except
             // on a Free identity-only sign-in, which shares no plan usage.
-            if !crate::delu_settings::chatgpt_plan_is_free(&crate::delu_settings::secrets(cx)) {
+            if !crate::settings::prefs().reader.chatgpt_is_free() {
                 v.push("Using ChatGPT plan".to_owned());
             }
             v
