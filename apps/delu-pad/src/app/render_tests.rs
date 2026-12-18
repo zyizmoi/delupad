@@ -57,6 +57,9 @@ mod navigation;
 
 mod new_note;
 
+#[cfg(not(target_family = "wasm"))]
+mod notes_kept;
+
 mod overlap_marks;
 
 mod palette;
