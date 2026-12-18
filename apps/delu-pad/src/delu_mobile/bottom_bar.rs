@@ -4,12 +4,11 @@
 //! 48 px controls, 8 px above and the safe area below. While the reader works the pill says
 //! "reading ¶6"; there is no animation at rest.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, InteractiveElement, IntoElement, ParentElement, Pixels,
-    StatefulInteractiveElement, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    App, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
+    Window, canvas, div, prelude::FluentBuilder, px,
 };
 
 use crate::delu_theme::{self as delu, Token};
@@ -215,7 +214,7 @@ pub(crate) fn phone_bottom_bar(
     width: f32,
     check_dy: f32,
     check_pressed: bool,
-    check_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    check_paint: super::TouchTarget,
     a: BottomBarActions,
 ) -> impl IntoElement + use<> {
     let (s, n, nn, c, sp, sp_up, listening) = (
@@ -385,11 +384,15 @@ pub(crate) fn phone_bottom_bar(
                     "Check me".into_any_element()
                 })
                 // where the pill paints, for the touch layer's press (it claims the touch, so the
-                // tap is never synthesized and the layer runs the check on release)
+                // tap is never synthesized and the layer runs the check on release). The hitbox
+                // is what lets a layer painted over the dock take the press first.
                 .child(
-                    canvas(move |b, _, _| check_bounds.set(Some(b)), |_, _, _, _| {})
-                        .absolute()
-                        .inset_0(),
+                    canvas(
+                        move |b, window, _| check_paint.record(b, window),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .inset_0(),
                 ),
         )
 }

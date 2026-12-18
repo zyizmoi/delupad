@@ -5,7 +5,6 @@
 //! own margin note. It is anchored to the bottom of `fully_visible_bounds()`, so it sits on the
 //! on-screen keyboard when there is one and above the home indicator when there is not.
 
-use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
@@ -201,7 +200,7 @@ fn key_button(
 pub(crate) struct CheckKey {
     pub(crate) ui: CheckUi,
     pub(crate) pressed: bool,
-    pub(crate) bounds: Option<Rc<Cell<Option<Bounds<Pixels>>>>>,
+    pub(crate) paint: Option<super::TouchTarget>,
 }
 
 /// Which edges of the scrolling part still have keys beyond them (design-notes 11.8): `offset`
@@ -297,7 +296,7 @@ pub(crate) fn toolbar(
             } else {
                 crate::design::icon("delu-mark", 20., ink).into_any_element()
             };
-            let record = check.bounds.clone();
+            let record = check.paint.clone();
             div()
                 .id("tb-check")
                 .debug_selector(|| "tb-check".into())
@@ -315,7 +314,7 @@ pub(crate) fn toolbar(
                 .child(face)
                 .when_some(record, |d, cell| {
                     d.child(
-                        canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {})
+                        canvas(move |b, window, _| cell.record(b, window), |_, _, _, _| {})
                             .absolute()
                             .inset_0(),
                     )
