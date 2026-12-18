@@ -283,6 +283,19 @@ impl Held {
         self
     }
 
+    /// The app is a touch device (the phone shell), set before its window opens.
+    pub(crate) fn touch_app(mut self, cx: &mut TestAppContext) -> Self {
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        self.touch = true;
+        self
+    }
+
+    /// The test sets the touch device itself, more than once; it is put back when the guard goes.
+    pub(crate) fn touches(mut self) -> Self {
+        self.touch = true;
+        self
+    }
+
     /// The words glide when the width changes (the animated re-wrap), which tests keep off by default.
     pub(crate) fn reflow(mut self) -> Self {
         crate::design::motion::set_reflow_for_test(true);
@@ -313,6 +326,75 @@ impl Drop for Held {
         }
         if self.touch {
             crate::delu_mobile::clear_touch_for_test();
+        }
+    }
+}
+
+/// What a [`Harness`] opens with.
+#[derive(Clone, Copy)]
+pub(crate) struct Setup<'t> {
+    /// A touch device: the phone shell.
+    pub touch: bool,
+    /// The Motion level, or the setting's own.
+    pub level: Option<crate::design::motion::Level>,
+    /// The system asks for reduced motion.
+    pub reduced: bool,
+    /// Animations pinned at this age since they began.
+    pub frozen: Option<std::time::Duration>,
+    /// The window's size, drawn once when it opens.
+    pub size: (f32, f32),
+    /// The note's Markdown (named Parking), or the usual one-paragraph note.
+    pub note: Option<&'t str>,
+}
+
+impl Default for Setup<'_> {
+    fn default() -> Self {
+        Self {
+            touch: false,
+            level: None,
+            reduced: false,
+            frozen: None,
+            size: (1440., 900.),
+            note: None,
+        }
+    }
+}
+
+/// A window over a temporary library, with the thread's settings held by a [`Held`]: the one way
+/// a render test opens, sets what it needs and cannot forget to put it back.
+///
+/// ```ignore
+/// let h = Harness::open(cx, Setup { touch: true, size: (390., 844.), ..Setup::default() });
+/// let (ws, cx) = (h.ws.clone(), &mut *h.cx);
+/// ```
+pub(crate) struct Harness<'a> {
+    pub ws: Entity<Workspace>,
+    pub cx: &'a mut VisualTestContext,
+    _held: Held,
+}
+
+impl<'a> Harness<'a> {
+    /// Sets `setup` on this thread, opens the window and draws it once at `setup.size`.
+    pub(crate) fn open(cx: &'a mut TestAppContext, setup: Setup<'_>) -> Self {
+        let mut held = Held::new().reduced(setup.reduced);
+        if let Some(level) = setup.level {
+            held = held.level(level);
+        }
+        if let Some(age) = setup.frozen {
+            held = held.frozen(age);
+        }
+        if setup.touch {
+            held = held.touch_app(cx);
+        }
+        let (ws, cx) = match setup.note {
+            Some(text) => open_with_text(cx, text),
+            None => open_with_note(cx),
+        };
+        draw(cx, &ws, setup.size);
+        Self {
+            ws,
+            cx,
+            _held: held,
         }
     }
 }
@@ -348,6 +430,125 @@ mod held_tests {
         let _outer = Held::new().level(Level::Gentle);
         drop(Held::new());
         assert_eq!(motion::level(), Level::Gentle);
+    }
+}
+
+/// Widths to draw a layout at: every `step` px, and every px where the layout changes form.
+///
+/// A bar or a page is laid out in pieces: between two widths where it changes form (a label folds, a
+/// control is dropped or comes back, a sidebar docks), every position moves by at most the change of
+/// width. So a rule that holds at the ends of a piece and at a step of `step` px between holds in the
+/// piece, and the risk sits at the walls between pieces (a switch point a few pixels off leaves a band
+/// where a control is pushed out). `at(w)` draws the window `w` px wide, asserts what the test asserts
+/// there, and returns what it drew: for each control, whether it is drawn and how wide.
+///
+/// Two walks, both from the narrowest width up, as a window is dragged wider: the first at every `step`
+/// finds the steps between which the form changes; the second draws the steps again and every width
+/// inside those. The order matters: the window keeps state between widths (the sidebar the window
+/// closed for lack of room stays closed until the room is back), so a width drawn out of order, by
+/// halving, is not the width a person reaches. Returns how many draws that took. A sweep of every pixel
+/// drew 1,001 widths for each of the 24 mixes of the Graph's bar (24,024 draws, over a minute in one
+/// test); this draws the same breakpoints, and every pixel at each, in about a tenth of that.
+pub(crate) fn sweep_widths(
+    lo: u32,
+    hi: u32,
+    step: u32,
+    mut at: impl FnMut(u32) -> Vec<(bool, f32)>,
+) -> usize {
+    // A control drawn in one form and not in the other, or one whose width changed by more than the
+    // window's own change (a flexible control grows with the window, a folded label jumps).
+    fn differ(a: &[(bool, f32)], b: &[(bool, f32)], by: u32) -> bool {
+        let by = f32::from(u16::try_from(by).unwrap_or(u16::MAX));
+        a.len() != b.len()
+            || a.iter()
+                .zip(b)
+                .any(|((da, wa), (db, wb))| da != db || (*da && *db && (wa - wb).abs() > by + 1.5))
+    }
+    let mut samples: Vec<u32> = (lo..=hi).step_by(step.max(1) as usize).collect();
+    if samples.last() != Some(&hi) {
+        samples.push(hi);
+    }
+    let mut draws = 0;
+    let mut forms = Vec::with_capacity(samples.len());
+    for &w in &samples {
+        forms.push(at(w));
+        draws += 1;
+    }
+    let mut widths = Vec::new();
+    for (i, pair) in samples.windows(2).enumerate() {
+        widths.push(pair[0]);
+        if differ(&forms[i], &forms[i + 1], pair[1] - pair[0]) {
+            widths.extend(pair[0] + 1..pair[1]);
+        }
+    }
+    widths.push(hi);
+    for w in widths {
+        at(w);
+        draws += 1;
+    }
+    draws
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::sweep_widths;
+
+    /// A bar that drops its pen below 837 and folds a label below 1000 (a 40 px jump), with a
+    /// flexible control that grows with the window.
+    fn bar(w: u32) -> Vec<(bool, f32)> {
+        vec![
+            (w >= 837, 28.),
+            (true, if w >= 1000 { 120. } else { 80. }),
+            (true, w as f32 / 3.),
+        ]
+    }
+
+    #[test]
+    fn the_sweep_draws_every_width_at_each_change_of_form() {
+        let mut seen = Vec::new();
+        let count = sweep_widths(600, 1600, 20, |w| {
+            seen.push(w);
+            bar(w)
+        });
+        for w in (821..=837).chain(981..=1000) {
+            assert!(seen.contains(&w), "{w} drawn: {seen:?}");
+        }
+        assert!(seen.contains(&600) && seen.contains(&1600), "both ends");
+        assert_eq!(count, seen.len());
+        assert!(count < 200, "a tenth of 1,001 draws, not all: {count}");
+    }
+
+    /// The window keeps state between widths, so a walk must go up, in each of its two passes.
+    #[test]
+    fn each_walk_goes_up_as_a_dragged_window_does() {
+        let mut seen = Vec::new();
+        sweep_widths(600, 1600, 20, |w| {
+            seen.push(w);
+            bar(w)
+        });
+        let (first, second) = seen.split_at(51);
+        assert!(
+            first.windows(2).all(|p| p[0] < p[1]),
+            "the first walk: {first:?}"
+        );
+        assert!(second.windows(2).all(|p| p[0] < p[1]), "the second walk");
+    }
+
+    #[test]
+    fn a_bar_that_never_changes_form_is_drawn_at_the_steps_only() {
+        let count = sweep_widths(600, 1600, 20, |w| vec![(true, w as f32 / 2.)]);
+        assert_eq!(count, 102);
+    }
+
+    #[test]
+    fn the_last_step_is_the_top_even_when_it_is_not_a_multiple() {
+        let mut seen = Vec::new();
+        sweep_widths(600, 1010, 20, |w| {
+            seen.push(w);
+            vec![(true, 1.)]
+        });
+        assert_eq!(seen.last(), Some(&1010));
+        assert_eq!(seen.iter().filter(|w| **w == 1010).count(), 2);
     }
 }
 
