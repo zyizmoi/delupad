@@ -1,7 +1,8 @@
-//! The top bar's reader buttons (the Delu mark, Connections, Check me) belong to the open
+//! What a note's listed row gives the open note (its editor's width, Markdown flag, pin and
+//! reading mode, its visit stamp, its sibling pages), and the top bar's reader buttons (the Delu mark, Connections, Check me) belong to the open
 //! note, whichever way it became open: no note switch is needed to bring them.
 //!
-//! The reader's path and bridge, which decide those buttons, are bound by `Workspace::bind_note_panels`.
+//! The reader's path and bridge, which decide those buttons, are bound by `Workspace::bind_open_note`.
 //! A note opened before its listing came back (a folder just added opens its first note at
 //! once, and the listing is off the main thread) found no row to bind to; the listing landing
 //! binds it (`Workspace::loaded`).
@@ -44,6 +45,12 @@ fn tour_and_its_listing(
     let id = crate::welcome::seed_tutorial(&dir)
         .expect("seeded")
         .expect("the tour's id");
+    // a second page beside the tour, for the sub-pages list
+    std::fs::write(
+        dir.join("Delupad Welcome").join("Beside the tour.md"),
+        "# Beside the tour\n\nA second page.\n",
+    )
+    .expect("a page beside the tour");
     let entries = ws.update(cx, |w, _| {
         w.store.add_folder(&dir).expect("added");
         w.store.list()
@@ -181,4 +188,161 @@ fn a_library_that_starts_on_a_note_has_the_buttons(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     assert!(ws.read_with(cx, |w, _| w.current.is_some()));
     assert_buttons(cx, "for the note the window started on");
+}
+
+/// The tour opened before its listing, with non-default row state: a wide page, reading mode and
+/// a pinned outline (set in the store, so the listing carries them), then the listing lands.
+/// Everything the row gives an open note is there with no note switch.
+fn open_before_listing_with_row_state(
+    cx: &mut TestAppContext,
+) -> (
+    Entity<Workspace>,
+    &mut VisualTestContext,
+    String,
+    std::path::PathBuf,
+) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (1440., 900.));
+    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    ws.update(cx, |w, _| {
+        w.store
+            .update_meta(&id, |m| {
+                m.width = crate::store::PageWidth::Wide;
+                m.reading = true;
+                m.catalogue_closed = false;
+            })
+            .expect("row state saved");
+    });
+    let entries = ws.update(cx, |w, _| {
+        let _ = &entries;
+        w.store.list()
+    });
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
+    cx.run_until_parked();
+    cx.update(|window, app| ws.update(app, |w, cx| w.loaded(entries, window, cx)));
+    cx.run_until_parked();
+    plain_frame(cx);
+    (ws, cx, id, dir)
+}
+
+#[gpui::test]
+fn a_note_opened_before_its_listing_gets_its_page_width_pin_and_reading_mode(
+    cx: &mut TestAppContext,
+) {
+    let (ws, cx, id, dir) = open_before_listing_with_row_state(cx);
+    let (width, pinned, reading, markdown) = ws.read_with(cx, |w, app| {
+        let e = w.editor.as_ref().expect("the editor").read(app);
+        (e.page_width, e.cat_pinned, e.read_only, e.markdown)
+    });
+    assert_eq!(width, crate::store::PageWidth::Wide, "the row's page width");
+    assert!(pinned, "the row's pinned outline");
+    assert!(reading, "the row's reading mode");
+    assert!(
+        markdown,
+        "the note is a Markdown file, so its editor is a Markdown editor"
+    );
+    assert_eq!(ws.read_with(cx, |w, _| w.current.clone()), Some(id));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn a_note_opened_before_its_listing_gets_its_dates_and_visit_stamp(cx: &mut TestAppContext) {
+    let (ws, cx, id, dir) = open_before_listing_with_row_state(cx);
+    let (modified, created, row_modified, row_created, opened) = ws.read_with(cx, |w, app| {
+        let e = w.editor.as_ref().expect("the editor").read(app);
+        let row = w.entries.iter().find(|r| r.id == id).expect("the row");
+        (
+            e.modified,
+            e.created,
+            row.meta.modified,
+            row.meta.created,
+            row.meta.opened,
+        )
+    });
+    assert_eq!(
+        modified, row_modified,
+        "the status line's edited date is the row's"
+    );
+    assert_eq!(created, row_created, "the created date is the row's");
+    assert!(opened > 0, "the row carries the visit the open made");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[gpui::test]
+fn a_note_opened_before_its_listing_gets_its_sibling_pages(cx: &mut TestAppContext) {
+    let (ws, cx, id, dir) = open_before_listing_with_row_state(cx);
+    let (pages, expected) = ws.read_with(cx, |w, app| {
+        let mine = w.entries.iter().find(|r| r.id == id).expect("the row");
+        let mut got: Vec<String> = w
+            .editor
+            .as_ref()
+            .expect("the editor")
+            .read(app)
+            .sub_pages
+            .iter()
+            .map(|p| p.title.clone())
+            .collect();
+        got.sort();
+        let mut want: Vec<String> = w
+            .entries
+            .iter()
+            .filter(|r| r.id != id && r.meta.parent == mine.meta.parent)
+            .map(|r| r.title.clone())
+            .collect();
+        want.sort();
+        (got, want)
+    });
+    assert!(
+        !expected.is_empty(),
+        "the library has pages beside the tour"
+    );
+    assert_eq!(pages, expected, "the page list a sub-pages block shows");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What is derived from the listing on every frame (the crumb's folder, the sidebar's row for
+/// the open note, the library's active folder) needs no rebinding: it is right as soon as the
+/// rows are there, and the store-side state (the active folder and its page view) was set by
+/// the open itself, which does not read the listing.
+#[gpui::test]
+fn the_crumb_sidebar_row_and_active_folder_follow_the_listing(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    draw(cx, &ws, (1440., 900.));
+    let (id, entries, dir) = tour_and_its_listing(&ws, cx);
+    cx.update(|window, app| ws.update(app, |w, cx| w.open(&id, window, cx)));
+    cx.run_until_parked();
+    let (active, top) = ws.read_with(cx, |w, _| (w.store.active_top(), w.store.top_of(&id)));
+    assert!(
+        top.is_some(),
+        "the store knows the note's folder with no listing"
+    );
+    assert_eq!(active, top, "the open set the library's active folder");
+    cx.update(|window, app| ws.update(app, |w, cx| w.loaded(entries, window, cx)));
+    cx.run_until_parked();
+    plain_frame(cx);
+    // unfolding the way to the open note reads the listing too (the first-run tour's folder is
+    // folded: opening a page leaves the folders as they are, #556)
+    ws.update(cx, |w, cx| {
+        w.reveal_in_tree(&id);
+        cx.notify();
+    });
+    draw(cx, &ws, (1440., 900.));
+    let (row, crumb, tree_row) = ws.read_with(cx, |w, _| {
+        let row = w.row_of(&id);
+        (
+            row.clone(),
+            w.ancestors(&id)
+                .iter()
+                .map(|e| e.title.clone())
+                .collect::<Vec<_>>(),
+            w.tree_rows().iter().any(|(r, _)| *r == row),
+        )
+    });
+    assert_eq!(
+        crumb.last().map(String::as_str),
+        Some("Delupad Welcome"),
+        "the crumb's folder"
+    );
+    assert!(tree_row, "the sidebar lists the open note's row ({row})");
+    let _ = std::fs::remove_dir_all(dir);
 }
