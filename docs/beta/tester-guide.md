@@ -54,20 +54,25 @@ not notarized by Apple, which is expected for a tester build.
 
 ## Install on macOS by hand (manual .dmg fallback)
 
-1. Open the `.dmg` and drag **Delupad** into **Applications**. The
-   download's file name says which arch it is: `macos-arm64` for Apple
-   silicon, `macos-x86_64` for Intel Macs.
-2. Try to open Delupad once (double-click it in Applications). macOS will
-   refuse and say it cannot verify the app, because this build is ad-hoc
-   signed and not notarized by Apple. This is normal for a tester build —
-   do not delete the app; the next step lets it through. If the message
-   offers **Move to Trash**, choose **Done** instead. (On macOS 15 and later,
-   right-click → Open no longer gets past this.)
-3. Open **System Settings → Privacy & Security**, scroll down to the message
-   about the blocked app, and choose **Open Anyway**. Enter your password,
-   then choose **Open** when macOS asks again.
-   (Apple's guide: [open an app that can't be installed or verified](https://support.apple.com/guide/mac-help/open-apps-that-cant-be-installed-or-verified-mh40246/mac).)
-4. After that first open, the app launches normally from Applications.
+macOS asks twice: once for the disk image, and once for the app. This build
+is ad-hoc signed and not notarized by Apple, which is normal for a tester
+build. The file name says which Mac it is for: `macos-arm64` for Apple
+silicon, `macos-x86_64` for Intel Macs.
+
+1. Double-click the `.dmg`. macOS says it was not opened. Choose **Done**,
+   not **Move to Trash**.
+2. Open **System Settings → Privacy & Security** and scroll down to the line
+   about the `.dmg`. Choose **Open Anyway**, then **Open Anyway** again,
+   enter your password and choose **OK**. The disk image opens.
+3. Drag **Delupad** into **Applications**.
+4. Double-click Delupad in Applications. macOS says it was not opened. Choose
+   **Done** again.
+5. Back in **Privacy & Security**, choose **Open Anyway** for Delupad, then
+   **Open Anyway**, your password and **OK**. Delupad starts.
+6. From then on, Delupad opens normally.
+
+(On macOS 15 and later, right-click → Open no longer gets past this. Apple's
+guide: [open an app that can't be installed or verified](https://support.apple.com/guide/mac-help/open-apps-that-cant-be-installed-or-verified-mh40246/mac).)
 
 ## Install on Linux (AppImage)
 
