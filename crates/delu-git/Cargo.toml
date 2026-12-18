@@ -18,6 +18,13 @@ delu-sync = { path = "../delu-sync" }
 git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "https", "ssh"] }
 thiserror.workspace = true
 
+# macOS links a static OpenSSL: one taken from the build machine (Homebrew's libssl/libcrypto)
+# makes the shipped app crash at launch on every Mac without it, and leaves the Intel build
+# without any x86_64 OpenSSL. git2's vendored-openssl builds it from source, as the Android target
+# in apps/delu-pad already does; Linux and Windows keep their own OpenSSL.
+[target.'cfg(target_os = "macos")'.dependencies]
+git2 = { version = "0.21", default-features = false, features = ["vendored-openssl"] }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 delu-annot = { path = "../delu-annot" }
 delu-ports = { path = "../delu-ports", features = ["testing"] }
