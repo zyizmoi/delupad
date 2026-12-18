@@ -2314,7 +2314,7 @@ fn auto_read_ready(
 
 /// Advance the test clock in 100 ms steps, parking between each (as the Enter tests do).
 #[cfg(not(target_family = "wasm"))]
-fn pump_clock(cx: &mut VisualTestContext, steps: usize) {
+pub(super) fn pump_clock(cx: &mut VisualTestContext, steps: usize) {
     for _ in 0..steps {
         cx.run_until_parked();
         cx.executor()
@@ -10463,7 +10463,7 @@ fn the_held_words_are_whole_or_gone(cx: &mut TestAppContext) {
 /// Types a sentence into the open note and waits for the reader to take it in, so the note has
 /// a paragraph an automatic read still has to take.
 #[cfg(not(target_family = "wasm"))]
-fn type_a_paragraph(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+pub(super) fn type_a_paragraph(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.simulate_input(" Nobody ever disagrees, so the quota is right for every street in town.");
     pump_clock(cx, 30);
     ws.update(cx, |w, cx| {

@@ -3024,14 +3024,16 @@ fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAp
         Provider::Anthropic,
         "opening the refused row's field switched nothing"
     );
-    // Unchecked: Try again rechecks, switches nothing.
+    // A saved key whose check never ran is ready, as its row says (Connected): the button is
+    // Use, which needs nothing but the record, and it switches (Try again belongs to a check
+    // that ran and could not finish).
     click_and_draw(cx, &ws, "reader-right-OpenCode", (1440., 1200.));
     cx.run_until_parked();
     draw(cx, &ws, (1440., 1200.));
     assert_eq!(
         crate::settings::prefs().reader.provider,
-        Provider::Anthropic,
-        "Try again on the unchecked row switched nothing"
+        Provider::OpenCode,
+        "Use on the unchecked saved key switched to it"
     );
 }
 
@@ -3085,6 +3087,10 @@ fn pasted_key_saves_at_once_and_is_never_shown(cx: &mut TestAppContext) {
         assert!(!tree.contains(KEY), "the key is in no accessibility tree");
     }
     // Surrounding breaks, spaces and quotes are cut off a paste.
+    // With the key in use the page re-lays out after the switch (focus moves to the sentence
+    // and the page scrolls it into view); the first click lands before that settles and opens
+    // nothing, so click again.
+    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
     click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
         "  \"sk-quoted-4321\" \n".to_string(),
@@ -3846,6 +3852,34 @@ fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1280., 1200.));
     click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
+    // Dirty clipboard text is not a key: refused plainly, nothing saved. (These come first: a
+    // saved key with nothing in use comes into use at once, and the page then moves under the
+    // clicks that follow.)
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string("two words here".to_owned()));
+    });
+    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
+    assert!(
+        cx.debug_bounds("That doesn't look like a key").is_some(),
+        "a dirty clipboard is refused in plain words"
+    );
+    assert!(
+        crate::settings::prefs()
+            .reader
+            .key_hint(Provider::OpenAi)
+            .is_none(),
+        "and nothing was saved"
+    );
+    // An empty clipboard says so plainly too.
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    });
+    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
+    assert!(
+        cx.debug_bounds("Nothing to paste. Copy the key first.")
+            .is_some(),
+        "an empty clipboard is named plainly"
+    );
     // A quoted key on the clipboard: quotes cut away, the key itself saved.
     cx.update(|_, app| {
         app.write_to_clipboard(gpui::ClipboardItem::new_string(
@@ -3861,25 +3895,6 @@ fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
     assert!(
         hint.ends_with("9876"),
         "the cleaned key was saved (quotes cut): hint {hint:?}"
-    );
-    // Dirty clipboard text is not a key: refused plainly, nothing saved over.
-    cx.update(|_, app| {
-        app.write_to_clipboard(gpui::ClipboardItem::new_string("two words here".to_owned()));
-    });
-    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
-    assert!(
-        cx.debug_bounds("That doesn't look like a key").is_some(),
-        "a dirty clipboard is refused in plain words"
-    );
-    // An empty clipboard says so plainly too.
-    cx.update(|_, app| {
-        app.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
-    });
-    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
-    assert!(
-        cx.debug_bounds("Nothing to paste. Copy the key first.")
-            .is_some(),
-        "an empty clipboard is named plainly"
     );
 }
 
