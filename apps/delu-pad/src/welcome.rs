@@ -692,6 +692,76 @@ mod tests {
         let _ = delu_doc::vfs::remove_dir_all(&root);
     }
 
+    /// The first run by channel, in one table (test audit, 18 Dec 2026, proposal 7). Alpha and a debug build
+    /// start with the Demo library; beta, nightly and release start with the tour alone (owner, 13 and 14 Dec
+    /// 2026). The format channel (what epoch the build may write) follows the version. The web build ships the
+    /// Demo too (`ships_demo` is true on wasm32), which no native test can run: the web QA checks it. Each row
+    /// runs the real first run, and a second launch changes nothing. The same things are checked one by one by
+    /// `a_beta_first_run_gets_the_tour_and_not_the_demo` and `an_alpha_first_run_gets_the_demo`.
+    #[test]
+    fn the_first_run_by_channel() {
+        use delu_annot::Channel::{Prerelease, Stable};
+        // (channel, version, a debug build?, the format channel, ships the Demo?)
+        let table = [
+            ("alpha", "0.2.0-alpha.1", false, Prerelease, true),
+            ("beta", "0.2.0-beta.3", false, Prerelease, false),
+            (
+                "nightly",
+                "0.2.0-nightly.20261218",
+                false,
+                Prerelease,
+                false,
+            ),
+            ("release", "0.2.0", false, Stable, false),
+            (
+                "debug build of a beta",
+                "0.2.0-beta.3",
+                true,
+                Prerelease,
+                true,
+            ),
+            ("debug build of a release", "0.2.0", true, Stable, true),
+        ];
+        for (channel, version, dev, format, demo) in table {
+            assert_eq!(
+                crate::buildinfo::ships_demo_for(version, dev),
+                demo,
+                "{channel}: ships the Demo"
+            );
+            assert_eq!(
+                delu_annot::Channel::of_version(version),
+                format,
+                "{channel}: the format channel"
+            );
+            let root = temp("channel");
+            super::android_first_run(&root, Some(super::DEMO), demo).unwrap();
+            let notes = docs(&root).len();
+            if demo {
+                assert_eq!(notes, super::demo_note_count(), "{channel}: the Demo");
+                assert!(root.join("Start here.md").fs_is_file(), "{channel}");
+            } else {
+                assert_eq!(notes, 1, "{channel}: the tour alone");
+                assert!(
+                    !root.join("Start here.md").fs_exists(),
+                    "{channel}: no Demo"
+                );
+                let mut store = crate::store::Store::open_at(root.clone()).unwrap();
+                let list = store.list();
+                let pages: Vec<_> = list.iter().filter(|e| e.meta.folder.is_none()).collect();
+                assert_eq!(pages.len(), 1, "{channel}");
+                assert_eq!(pages[0].title, delu_doc::welcome::TOUR, "{channel}");
+            }
+            let before = tree(&root);
+            super::android_first_run(&root, Some(super::DEMO), demo).unwrap();
+            assert_eq!(
+                tree(&root),
+                before,
+                "{channel}: a second launch changed the library"
+            );
+            let _ = delu_doc::vfs::remove_dir_all(&root);
+        }
+    }
+
     /// A reinstall with an existing library is left alone by the tutorial seed: no note, no
     /// folder of ours, no file rewritten.
     #[test]
