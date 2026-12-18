@@ -12,6 +12,8 @@
 #
 # Modules: delu-settings, nav-history, transfer (files of apps/delu-pad, tested by their own unit
 # tests only, so one mutant costs seconds), delu-doc (the whole crate), frontmatter (crates/delu-md).
+# MUTANTS_TEST_PACKAGES="a b" runs the tests of those packages for every mutant (cargo-mutants --test-package; the
+# default of frontmatter is delu-md, delu-doc and delu-core, which is where its note-id helpers are exercised).
 # MUTANTS_RE=<regex> keeps only the mutants whose name matches, e.g. MUTANTS_RE='frontmatter_(set|remove|get)'.
 # Output: target/mutants/<name>/mutants.out/ (missed.txt is the list of survivors, outcomes.json all).
 # Exit: 0 when the run finished (survivors are listed, not a failure: this is a review aid, not a
@@ -39,13 +41,14 @@ out=${MUTANTS_OUT:-$root/target/mutants}
 common=(--timeout-multiplier 4 --minimum-test-timeout 60 --jobs 1)
 
 # name -> package, file(s), cargo test arguments after the second --
-typeset -A pkg files filter
+typeset -A pkg files filter testpkgs
 pkg[delu-settings]=delu-pad;  files[delu-settings]='apps/delu-pad/src/delu_settings.rs'; filter[delu-settings]='delu_settings::'
 pkg[nav-history]=delu-pad;    files[nav-history]='apps/delu-pad/src/nav_history.rs';     filter[nav-history]='nav_history::'
 pkg[transfer]=delu-pad;       files[transfer]='apps/delu-pad/src/transfer.rs';           filter[transfer]='transfer::'
 pkg[delu-doc]=delu-doc;       files[delu-doc]='';                                         filter[delu-doc]=''
 # the front-matter editor every note write goes through (Article 7's delu-id line): a pure file, seconds a mutant
 pkg[frontmatter]=delu-md;     files[frontmatter]='crates/delu-md/src/frontmatter.rs';     filter[frontmatter]=''
+testpkgs[frontmatter]='delu-md delu-doc delu-core'
 
 # The monthly families: a source family of the app with the tests that exercise it, on a long timeout
 # (a render test builds a whole Workspace). One per month, in this order.
@@ -91,6 +94,7 @@ case $cmd in
     for f in ${=files[$name]}; do args+=(-f "$f"); done
     # MUTANTS_RE narrows a run to the mutants whose name matches (cargo-mutants --re), e.g. one function
     [ -n "${MUTANTS_RE:-}" ] && args+=(--re "$MUTANTS_RE")
+    for t in ${=MUTANTS_TEST_PACKAGES:-${testpkgs[$name]:-}}; do args+=(--test-package "$t"); done
     if [ "$cmd" = diff ]; then
       mb=$(git merge-base "$base" HEAD)
       # the new side of the diff must be this tree: committed and uncommitted changes against the merge base
