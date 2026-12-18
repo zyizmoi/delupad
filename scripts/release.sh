@@ -46,6 +46,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
 # shellcheck source=lib/channel.sh
 . "$root/scripts/lib/channel.sh"
+# shellcheck source=lib/mac-links.sh
+. "$root/scripts/lib/mac-links.sh"
 : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to your Developer ID Application identity}"
 if [ "$SIGNING_IDENTITY" != - ]; then
   : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
@@ -159,6 +161,9 @@ lipo "$cli" -verify_arch "$arch"
 # binaries before anything is signed (cicd/release-native.yaml checks the CI package the same way).
 [ -x "${CARGO_TARGET_DIR:-target}/debug/xtask" ] || cargo build -p xtask --locked
 scripts/xtask.sh guard no-dev-keys --no-build "$binary" "$cli"
+# What ships links only macOS's own libraries: a dylib from Homebrew or a toolchain would crash at
+# launch on a tester's Mac that does not have it.
+mac_links_ok "$binary" "$cli"
 out=$(mktemp -d "$PWD/dist-release.XXXXXX")
 app="$out/Delupad.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
