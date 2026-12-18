@@ -5158,8 +5158,6 @@ impl Workspace {
                     button("open-tutorial", tr("打开教程", "Open the tutorial")).on_click(cx.listener(|w, _, window, cx| w.open_tutorial(window, cx)))).into_any_element(),
                 row(tr("开始指南", "Welcome notes"), desc(tr("把这个版本的开始指南放进一个新文件夹，已有的指南和文档不变。", "Puts this version’s welcome notes in a new folder; your existing notes stay as they are.")),
                     button("import-guide", tr("导入最新的开始指南", "Import the welcome notes")).on_click(cx.listener(|w, _, window, cx| w.import_welcome(window, cx)))).into_any_element()]))
-            .child(group("group-repo", None, vec![row(tr("项目主页", "Project page"), Some(REPO.trim_start_matches("https://").into()),
-                button("open-repo", tr("打开", "Open")).on_click(|_, _, cx| { crate::editor::open_link(cx, REPO); })).into_any_element()]))
             .child(self.acknowledgements_group(cx))
             .child(self.remove_data_group(cx))
             .into_any_element()
@@ -5423,9 +5421,6 @@ fn markdown_link_text(text: &str) -> String {
     out.push_str(rest);
     out
 }
-
-/// 关于 › 项目主页: the source repository, opened in the 打开链接 browser.
-const REPO: &str = "https://github.com/delu-pad/delu-pad";
 
 /// The app icon resampled once to 176px, its size at 88pt on a 2x screen.
 /// GPUI samples images bilinearly without mipmaps, so the 1024px file shrunk
