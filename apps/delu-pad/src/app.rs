@@ -2296,6 +2296,60 @@ impl Workspace {
         }
     }
 
+    /// What the open note's listed row gives it, and nothing else: the editor's page width,
+    /// Markdown flag, dates, info row, outline pin and reading mode; the row's visit stamp; the
+    /// sibling pages for 子页面列表 blocks. Only fills: it moves no focus and leaves the reader
+    /// and everything bound to the note as it is, so it is safe to run again on a note that is
+    /// already open and bound.
+    fn apply_open_row(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        self.hold_visit(&id);
+        let visited = self.store.touch(&id);
+        let row = self
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| e.meta.clone());
+        if let (Some(m), true) = (visited, row.is_some())
+            && let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id)
+        {
+            e.meta.opened = m.opened;
+        }
+        let follower_ro = self.tab_follower_read_only();
+        if let Some(ed) = self.editor.clone() {
+            ed.update(cx, |e, cx| match &row {
+                Some(m) => e.apply_row(m, follower_ro, cx),
+                None => e.set_read_only(follower_ro, cx),
+            });
+        }
+        // The sidebar's folders stay as they are (#556): a hidden page marks its folded folder (`here_row`).
+        self.sync_sub_pages(cx);
+    }
+
+    /// A note was opened: its row ([`Self::apply_open_row`]), then everything that follows the
+    /// open note and starts fresh with it: the reader (its path, bridge and margin, which decide
+    /// the top bar's Delu mark, Connections and Check me) and the Graph's model of its library.
+    fn bind_open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_open_row(cx);
+        self.reader_open(window, cx);
+        self.graph_open(cx);
+    }
+
+    /// The listing that holds the open note's row landed after the note was opened (or after its
+    /// row left the window's rows): the row is applied as for any open, and the reader is bound
+    /// only when it is not already bound to this note (a late listing has nothing to re-sync, and
+    /// the jump and the evaluation of an open would move the writer's text).
+    #[cfg(not(target_family = "wasm"))]
+    fn bind_listed_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_open_row(cx);
+        if self.reader.doc != self.current {
+            self.reader_open(window, cx);
+        }
+        self.graph_open(cx);
+    }
+
     /// The first listing came back (`loading`): the rows, and the document
     /// the window starts on unless one was opened meanwhile. The loading
     /// layer fades out over whatever the note area shows then.
@@ -2306,10 +2360,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A note opened before its listing came back (a folder just added opens its first note
+        // at once, and the listing is off the main thread) found no row to bind: the rows are
+        // here now, so the open note is bound to its row as it is for any open.
+        let unlisted = self
+            .current
+            .as_ref()
+            .is_some_and(|id| !self.entries.iter().any(|e| &e.id == id));
         self.entries.set(entries);
         self.sort();
         self.refresh_refusals(cx);
         self.load_page_view();
+        if unlisted {
+            self.bind_listed_row(window, cx);
+        }
         self.load_cover = matches!(self.view, View::Default | View::Folder);
         if std::mem::take(&mut self.start_later)
             && self.current.is_none()
@@ -3095,26 +3159,10 @@ impl Workspace {
                 return false;
             }
         };
-        let meta = self
-            .entries
-            .iter()
-            .find(|e| e.id == id)
-            .map(|e| e.meta.clone());
-        let modified = meta.as_ref().map_or_else(crate::time::now, |m| m.modified);
-        let width = meta.as_ref().map(|m| m.width).unwrap_or_default();
-        let pinned = meta.as_ref().is_some_and(|m| !m.catalogue_closed);
-        let follower_ro = self.tab_follower_read_only();
-        let editor = cx.new(|cx| {
-            let mut e = Editor::new(doc, modified, width, window, cx);
-            e.cat_pinned = pinned;
-            e.markdown = meta.as_ref().is_some_and(|m| m.markdown);
-            if let Some(m) = &meta {
-                e.created = m.created;
-                e.info = m.info;
-                e.set_read_only(m.reading || follower_ro, cx);
-            }
-            e
-        });
+        // The row's own state (width, Markdown, dates, pin, reading) reaches the editor in
+        // `bind_open_note`, once the note is the open one.
+        let editor =
+            cx.new(|cx| Editor::new(doc, crate::time::now(), Default::default(), window, cx));
         // Reuse the live state, including unsaved edits and undo history.
         if let Some(peer) = self.document_peers(id, window, cx).first() {
             let core = peer.read(cx).core.clone();
@@ -3277,12 +3325,6 @@ impl Workspace {
             let f = editor.read(cx).focus.clone();
             window.focus(&f, cx);
         }
-        self.hold_visit(id);
-        if let Some(m) = self.store.touch(id)
-            && let Some(e) = self.entries.edit().iter_mut().find(|e| e.id == id)
-        {
-            e.meta.opened = m.opened;
-        }
         self.schedule_view_state(cx);
         if let Some(previous) = &self.current
             && self.document_peers(previous, window, cx).is_empty()
@@ -3307,8 +3349,7 @@ impl Workspace {
         if let Some(ed) = self.editor.clone() {
             self.begin_title_travel(id, &ed, cx);
         }
-        self.reader_open(window, cx);
-        self.graph_open(cx);
+        self.bind_open_note(window, cx);
         // Pasted images belong to this document's top-level folder, and it has its own look.
         if self.store.set_active(id) {
             cx.defer(crate::settings::top_switched);
@@ -3319,8 +3360,6 @@ impl Workspace {
         }
         crate::quick_note::used(id, cx);
         self.nav_here(cx);
-        // The sidebar's folders stay as they are (#556): a hidden page marks its folded folder (`here_row`).
-        self.sync_sub_pages(cx);
         self.status = SaveStatus::Idle;
         self.row_menu = None;
         self.doc_menu = false;

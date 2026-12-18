@@ -72,6 +72,7 @@ mod phone;
 mod paper;
 mod phone_selection;
 
+mod reader_buttons;
 mod reflow;
 
 #[cfg(feature = "devtools")]
