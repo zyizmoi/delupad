@@ -98,6 +98,9 @@ impl Workspace {
                 self.gx_changed(cx)
             }
             GraphEvent::NoteWritten(_) => {}
+            // The hold is the key state's, raised by the check's own read; the reader's bar and
+            // gate catch up with it.
+            GraphEvent::KeyUnreachable => self.reader_key_hold_changed(cx),
             GraphEvent::Consent(asked_by) => {
                 if *asked_by == cx.entity_id() {
                     let _ = crate::delu_consent::request_relations(cx);
