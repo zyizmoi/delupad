@@ -1326,13 +1326,12 @@ impl Workspace {
     /// `KeyState` was told. Returns whether the record changed.
     pub(crate) fn reader_settle_saved_keys(&mut self, cx: &mut Context<Self>) -> bool {
         let keys = crate::delu_settings::secrets(cx).keys().clone();
-        // A key store that did not answer has answered since (a person asked again, a key was
-        // saved, a sign-in landed): the stop it raised says nothing now.
-        if keys.take_recovered()
-            && let Some(b) = self.reader.bridge.as_mut()
-            && b.end_key_unreachable()
-        {
+        // A hold on the key rose (a caller met a store that did not answer) or ended (a person
+        // asked again, a key was saved, a sign-in landed): what shows it catches up, and the
+        // graph looks again at whether its checks may go.
+        if keys.take_hold_changed() {
             self.reader_refresh_stopped(cx);
+            self.graph.update(cx, |g, cx| g.evaluate_checks(cx));
         }
         let changes = keys.take_changes();
         if changes.is_empty()
@@ -1437,9 +1436,22 @@ impl Workspace {
                     .cloned()
             }
         };
-        let shown = stop.as_ref().and_then(|s| {
-            super::state::Stopped::from_stop(s, now, super::env::tz_offset_at_ms(now))
-        });
+        // The key store's refusal is the key state's hold, not an entry of the stop list: it
+        // shows the same way, from the one fact every automatic caller checks.
+        let shown = stop
+            .as_ref()
+            .and_then(|s| {
+                super::state::Stopped::from_stop(s, now, super::env::tz_offset_at_ms(now))
+            })
+            .or_else(|| {
+                let since = self.reader.key_hold.since(now)?;
+                let c = self.reader.choice.as_ref()?;
+                Some(super::state::Stopped::key_unreachable(
+                    c.provider.name(),
+                    &c.model,
+                    since,
+                ))
+            });
         if self.reader.stopped != shown {
             self.reader.stopped = shown;
             cx.notify();
@@ -1578,8 +1590,10 @@ impl Workspace {
             let until = crate::settings::prefs().reader.gate_refused_until_ms;
             d.set_refused_until(until);
         }
+        self.reader.key_hold = crate::key_state::KeyHold::for_choice(&secrets, &choice);
         self.graph_push_llm(
             crate::delu_graph::LlmHandle {
+                key_hold: self.reader.key_hold.clone(),
                 client: built.client.clone(),
                 model: built.model.clone(),
                 test_double: built.test_double,
@@ -1648,7 +1662,7 @@ impl Workspace {
             Hold::Battery
         } else if !self.reader.spend.borrow().allows_auto(now) {
             Hold::DailyLimit
-        } else if self.reader.stopped_active(now) {
+        } else if self.reader.automatic_held(now) {
             Hold::Stopped
         } else if self.reader.consent_held {
             Hold::Consent
@@ -2370,7 +2384,7 @@ impl Workspace {
         self.reader_sync_client(cx);
         // H1: the on-save path is automatic — a used-up plan stops it too
         // (Check me, in `reader_check_from`, is the only exception).
-        if self.reader.stopped_active(super::clock::now_ms()) {
+        if self.reader.automatic_held(super::clock::now_ms()) {
             return;
         }
         if self.reader.consent_held {
@@ -2836,7 +2850,7 @@ impl Workspace {
         // already hold; this is the last gate): the run goes back unstarted
         // so its blocks stay pending, and no call is sent. Check me
         // (`manual`) is the only exception.
-        if !run.plan().manual && self.reader.stopped_active(super::clock::now_ms()) {
+        if !run.plan().manual && self.reader.automatic_held(super::clock::now_ms()) {
             forget_interrupted(&check);
             self.reader_unstarted(run, "stopped");
             self.reader_evaluate(cx);
@@ -4377,16 +4391,21 @@ impl Workspace {
         true
     }
 
-    /// The decision gate could not read its key (the store did not answer): the stop that holds
-    /// automatic reads for a request in that case holds them here too, so the gate is not asked
-    /// again for the next paragraph and the system prompt does not come back by itself.
+    /// The decision gate could not read its key (the store did not answer). The refusal is
+    /// already the key state's hold, raised by the read itself like for every other caller, so
+    /// the gate is not asked again for the next paragraph and the system prompt does not come
+    /// back by itself; this lets what shows the hold catch up.
     pub(crate) fn reader_gate_key_unreachable(&mut self, cx: &mut Context<Self>) {
         if let Some(d) = self.reader.decider.as_mut() {
             d.busy = false;
         }
-        if let Some(b) = self.reader.bridge.as_mut() {
-            b.note_failure(&delu_ai::LlmError::KeyUnreachable);
-        }
+        self.reader_key_hold_changed(cx);
+    }
+
+    /// A caller met a store that did not answer (or one that was held answered): the hold
+    /// is shown, and the next automatic work is looked at again.
+    pub(crate) fn reader_key_hold_changed(&mut self, cx: &mut Context<Self>) {
+        self.reader_settle_saved_keys(cx);
         self.reader_refresh_stopped(cx);
         self.reader_evaluate(cx);
     }

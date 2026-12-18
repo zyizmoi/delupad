@@ -56,6 +56,23 @@ pub(crate) struct Choice {
     pub(crate) local_kind: Option<delu_ai::ProviderKind>,
 }
 
+impl Choice {
+    /// The name of the stored secret a request for this choice reads, if it reads one: the
+    /// ChatGPT sign-in's tokens, or the provider's saved key. `None` when nothing stored is
+    /// read (a key the build provides, a provider with no key saved).
+    pub(crate) fn credential(&self) -> Option<&'static str> {
+        if self.provider == Provider::ChatGpt {
+            #[cfg(not(target_family = "wasm"))]
+            return self
+                .chatgpt
+                .then_some(crate::delu_reader::chatgpt::TOKENS_KEY);
+            #[cfg(target_family = "wasm")]
+            return None;
+        }
+        (self.keyed && !self.builtin_key).then(|| self.provider.secret_key())
+    }
+}
+
 impl fmt::Debug for Choice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Choice")

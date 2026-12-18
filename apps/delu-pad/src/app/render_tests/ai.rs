@@ -10575,6 +10575,143 @@ fn connect(
     });
 }
 
+/// A key store that did not answer is one hold on one credential, the key state's: whichever
+/// automatic caller meets the refusal (here the graph's check, which raises it through the
+/// store's own read), the reader and the graph both wait, ten simulated minutes with the
+/// note waiting send nothing, and an answered read frees both.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_refused_key_store_holds_the_reader_and_the_graph_until_it_answers(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::Hold;
+    const NAME: &str = "test.credential";
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same quota.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (1280., 900.));
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::new());
+    connect(&ws, cx, mock.clone());
+    let keys = cx.update(|_, app| crate::delu_settings::secrets(app).keys().clone());
+    let hold = crate::key_state::KeyHold::named(&keys, NAME);
+    ws.update(cx, |w, cx| {
+        w.reader.key_hold = hold.clone();
+        let (client, model) = w.reader.llm.clone().expect("connected");
+        let spend = w.reader.spend.clone();
+        w.set_pref(|p| p.graph.set_ai_relations(true), cx);
+        let prefs = crate::settings::prefs().graph;
+        w.graph.update(cx, |g, cx| {
+            g.set_prefs(prefs, cx);
+            g.set_llm(
+                Some(crate::delu_graph::LlmHandle {
+                    client,
+                    model,
+                    test_double: false,
+                    refusal: None,
+                    disclosure_held: false,
+                    builtin_key: false,
+                    key_hold: hold.clone(),
+                }),
+                spend,
+                true,
+                cx,
+            );
+        });
+    });
+    // The graph looks at a window in front, whatever the harness says about focus.
+    let graph_looks = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.update(cx, |w, cx| {
+            w.graph.update(cx, |g, cx| {
+                g.set_env(
+                    crate::delu_reader::runtime::Sensed {
+                        focused: true,
+                        on_battery: None,
+                        low_power: None,
+                    },
+                    cx,
+                );
+                g.evaluate_checks(cx);
+            })
+        });
+    };
+    let graph_held = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        graph_looks(ws, cx);
+        ws.read_with(cx, |w, cx| w.graph.read(cx).status().held)
+    };
+    assert_eq!(graph_held(&ws, cx), "", "nothing holds the graph yet");
+    type_a_paragraph(&ws, cx);
+
+    // The graph's check meets the refusal at the store: the one hold is raised, and the
+    // window catches up as the graph's event makes it.
+    let t0 = crate::delu_reader::clock::now_ms();
+    keys.learned_get(
+        NAME,
+        &Err(delu_ports::PortError::Io("keychain: user refused".into())),
+    );
+    ws.update(cx, |w, cx| w.reader_key_hold_changed(cx));
+    // Ten simulated minutes, a note saved every half minute: nothing asks again.
+    for step in 1..=20_u64 {
+        crate::delu_reader::clock::hold_now_ms(t0 + step * 30_000);
+        ws.update(cx, |w, cx| w.reader_evaluate(cx));
+        graph_looks(&ws, cx);
+        pump_clock(cx, 2);
+    }
+    assert_eq!(mock.calls(), 0, "ten minutes sent no read");
+    let (held, line) = ws.read_with(cx, |w, cx| {
+        (w.reader.held, w.reader.status_text(cx, ws.entity_id()))
+    });
+    assert_eq!(held, Hold::Stopped, "the reader waits");
+    assert!(line.contains("saved key"), "and says why: {line}");
+    assert_eq!(graph_held(&ws, cx), "stopped", "and so does the graph");
+    // "Check the whole library once" is a person's press: the hold does not stop it asking.
+    ws.update(cx, |w, cx| {
+        let asked_by = cx.entity_id();
+        w.graph
+            .update(cx, |g, cx| g.start_library_pass(asked_by, cx));
+    });
+    // (With nothing to compare in this small library the pass ends at once; the status it
+    // leaves is what it saw.)
+    let passed = ws.read_with(cx, |w, cx| w.graph.read(cx).status().held);
+    assert_eq!(passed, "", "a person's pass is not held back");
+    assert_eq!(
+        graph_held(&ws, cx),
+        "stopped",
+        "and the automatic checks after it still wait"
+    );
+
+    // The store answers (a press, a new key, a sign-in): both are free, and the owed read goes.
+    keys.learned_get(NAME, &Ok(None));
+    crate::delu_reader::clock::hold_now_ms(t0 + 11 * 60_000);
+    ws.update(cx, |w, cx| w.reader_key_hold_changed(cx));
+    pump_clock(cx, 30);
+    crate::delu_reader::clock::release_now_ms();
+    assert!(mock.calls() > 0, "the read went once the hold ended");
+    assert_eq!(graph_held(&ws, cx), "", "the graph is free too");
+    assert_ne!(ws.read_with(cx, |w, _| w.reader.held), Hold::Stopped);
+}
+
+/// A person's press is never held back by the hold: Check me asks even while it stands.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_press_goes_out_while_the_key_hold_stands(cx: &mut TestAppContext) {
+    const NAME: &str = "test.credential";
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same quota.\n");
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (1280., 900.));
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::new());
+    connect(&ws, cx, mock.clone());
+    let keys = cx.update(|_, app| crate::delu_settings::secrets(app).keys().clone());
+    ws.update(cx, |w, _| {
+        w.reader.key_hold = crate::key_state::KeyHold::named(&keys, NAME);
+    });
+    type_a_paragraph(&ws, cx);
+    keys.learned_get(
+        NAME,
+        &Err(delu_ports::PortError::Io("keychain: user refused".into())),
+    );
+    ws.update(cx, |w, cx| w.reader_key_hold_changed(cx));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_clock(cx, 30);
+    assert!(mock.calls() > 0, "the press asked while the hold stood");
+}
+
 /// Every hold, with and without a failed read before and a wake planned: the word on the bar
 /// (and on the phone's pill, which draws the same one). "reading" only while the failed read's
 /// retry can run.

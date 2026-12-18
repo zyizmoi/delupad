@@ -18,6 +18,19 @@
 //! the UI thread applies them in one place ([`RecordChange::apply`], drained by
 //! `Workspace::reader_settle_keys`). This is the only code that writes the record.
 //!
+//! # The hold
+//!
+//! A store that does not answer (the person refused the system prompt, a locked keychain
+//! stayed locked) is one fact about one credential, and several callers reach it without a
+//! person's action: the reader's runs, the decision gate, the graph's relation checks. The
+//! fact is held here, per credential, for this session only (never saved). Whichever caller
+//! hits the refusal raises it, because every read goes through [`crate::delu_settings::Secrets`]
+//! and tells this state; every automatic caller asks [`KeyHold::held`] before it reads a key.
+//! A read or write that is answered ends it (a person pressed Check me, Try again, saved a
+//! new key, signed in), and so does a restart. A refused prompt is therefore never asked
+//! again by itself, whichever caller asked first. A person's own action is never blocked: it
+//! is how the store gets asked again.
+//!
 //! Nothing here reads the store. The record is trusted until a read says otherwise, which
 //! keeps the start, the tour and Settings free of keychain prompts.
 
@@ -26,7 +39,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use delu_ports::{PortError, SecretValue};
 
-use crate::delu_settings::{ChatGptSignIn, Provider, ReaderPrefs, key_hint_for};
+use crate::delu_reader::provider::Choice;
+use crate::delu_settings::{ChatGptSignIn, Provider, ReaderPrefs, Secrets, key_hint_for};
+
+/// The longest a refusal holds automatic calls when nobody acts: a day. Nothing asks the
+/// store again by itself meanwhile, so a denied prompt never comes back on its own.
+pub(crate) const HOLD_MS: u64 = 86_400_000;
 
 /// What the app knows about one secret in the store this session.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,9 +109,12 @@ impl RecordChange {
 struct Inner {
     slots: HashMap<String, Slot>,
     outbox: Vec<RecordChange>,
-    /// A store that did not answer answered again (or took a write): the stop that held
-    /// automatic reads for it no longer says anything.
-    recovered: bool,
+    /// The credentials whose store did not answer, and since when (app clock, ms): the hold on
+    /// automatic calls. Raised by any read or write that fails, ended by any that is answered.
+    held: HashMap<String, u64>,
+    /// A hold rose or ended since the last [`KeyState::take_hold_changed`]: what shows it
+    /// (the bar, the graph's footer) catches up.
+    hold_changed: bool,
 }
 
 /// What the app knows about its saved keys. Cheap to clone: clones share one state.
@@ -173,8 +194,17 @@ impl KeyState {
             .slots
             .insert(name.to_owned(), slot.clone())
             .unwrap_or(Slot::NotLoaded);
-        if before == Slot::Unreachable && slot != Slot::Unreachable {
-            inner.recovered = true;
+        // The hold follows the answer, whoever asked: a refusal raises it (once; asking again
+        // during a hold keeps its first moment), an answer ends it.
+        if slot == Slot::Unreachable {
+            if !inner.held.contains_key(name) {
+                inner
+                    .held
+                    .insert(name.to_owned(), crate::delu_reader::clock::now_ms());
+                inner.hold_changed = true;
+            }
+        } else if inner.held.remove(name).is_some() {
+            inner.hold_changed = true;
         }
         // Only a change of fact queues a change of record: the same answer read again (a
         // cache hit, a second request) says nothing new.
@@ -190,9 +220,59 @@ impl KeyState {
         std::mem::take(&mut self.lock().outbox)
     }
 
-    /// Whether a store that did not answer has answered since the last call.
-    pub(crate) fn take_recovered(&self) -> bool {
-        std::mem::take(&mut self.lock().recovered)
+    /// Whether a hold rose or ended since the last call.
+    pub(crate) fn take_hold_changed(&self) -> bool {
+        std::mem::take(&mut self.lock().hold_changed)
+    }
+
+    /// When the hold on `name` rose, if one stands at `now`. A hold lapses a day after it
+    /// rose, so nothing stays held for good.
+    pub(crate) fn held_since(&self, name: &str, now: u64) -> Option<u64> {
+        self.lock()
+            .held
+            .get(name)
+            .copied()
+            .filter(|since| since.saturating_add(HOLD_MS) > now)
+    }
+}
+
+/// The hold on the credential one choice reads, as every automatic caller sees it: a handle
+/// on the one [`KeyState`] and the name of the secret. Cheap to clone; reads nothing.
+#[derive(Clone, Default)]
+pub(crate) struct KeyHold {
+    keys: KeyState,
+    name: Option<&'static str>,
+}
+
+impl KeyHold {
+    /// The hold on what `c` reads when a request goes out: its saved key, or its ChatGPT
+    /// sign-in. A choice that reads no stored credential (a key the build provides, a server
+    /// on this computer without a key) is never held.
+    pub(crate) fn for_choice(secrets: &Secrets, c: &Choice) -> Self {
+        Self {
+            keys: secrets.keys().clone(),
+            name: c.credential(),
+        }
+    }
+
+    /// Whether an automatic call must wait: the store did not answer for this credential and
+    /// no one has acted since. Asks nothing of the store. Check before reading the key.
+    pub(crate) fn held(&self, now: u64) -> bool {
+        self.since(now).is_some()
+    }
+
+    /// When the hold rose, if one stands.
+    pub(crate) fn since(&self, now: u64) -> Option<u64> {
+        self.name.and_then(|n| self.keys.held_since(n, now))
+    }
+
+    /// The hold on one named secret, for the tests that have no choice.
+    #[cfg(test)]
+    pub(crate) fn named(keys: &KeyState, name: &'static str) -> Self {
+        Self {
+            keys: keys.clone(),
+            name: Some(name),
+        }
     }
 }
 
@@ -474,7 +554,10 @@ mod tests {
             "a key we could not read is not a key that is gone"
         );
         assert!(reader.key_saved(Provider::OpenAi));
-        assert!(!secrets.keys().take_recovered());
+        assert!(
+            secrets.keys().take_hold_changed(),
+            "the refusal raised the hold"
+        );
         // Asked again (a person pressed Try again), the store answers.
         flaky.deny(false);
         let got = drive(secrets.get(name())).expect("the store answers");
@@ -482,8 +565,8 @@ mod tests {
             matches!(got, Ok(Some(_))),
             "a denial is not remembered as an answer"
         );
-        assert!(secrets.keys().take_recovered());
-        assert!(!secrets.keys().take_recovered(), "told once");
+        assert!(secrets.keys().take_hold_changed(), "the answer ended it");
+        assert!(!secrets.keys().take_hold_changed(), "told once");
     }
 
     #[test]
@@ -539,7 +622,13 @@ mod tests {
             2,
             "an open that worked is kept"
         );
-        assert!(secrets.keys().take_recovered());
+        assert_eq!(
+            secrets
+                .keys()
+                .held_since(name(), crate::delu_reader::clock::now_ms()),
+            None,
+            "the retry was answered"
+        );
     }
 
     #[test]
@@ -648,5 +737,180 @@ mod tests {
         }];
         assert!(would_change(&gone, &reader));
         assert!(reader.key_saved(Provider::OpenAi), "asking changes nothing");
+    }
+
+    // ---- the hold: one fact, every automatic caller
+
+    fn choice_for(provider: Provider) -> Choice {
+        Choice {
+            provider,
+            model: "m".into(),
+            keyed: true,
+            chatgpt: false,
+            chatgpt_free: false,
+            builtin_key: false,
+            local_kind: None,
+        }
+    }
+
+    /// What an automatic caller does: asks the hold first, and only then reads the key. `None`
+    /// is a caller that waited.
+    fn automatic_read(
+        hold: &KeyHold,
+        source: &crate::delu_reader::provider::KeySource,
+        now: u64,
+    ) -> Option<bool> {
+        if hold.held(now) {
+            return None;
+        }
+        Some(drive(source.key()).expect("the store answers").is_ok())
+    }
+
+    const T0: u64 = 1_800_000_000_000;
+
+    /// The reader's, the decision gate's and the graph's reads all go through the one
+    /// `Secrets`, so the refusal is raised by whichever of them meets it first, and every
+    /// automatic caller sees the one fact.
+    fn two_callers() -> (
+        Secrets,
+        Arc<Flaky>,
+        (KeyHold, crate::delu_reader::provider::KeySource),
+        (KeyHold, crate::delu_reader::provider::KeySource),
+    ) {
+        let (secrets, flaky) = flaky_secrets();
+        drive(flaky.set(name(), SecretValue::new(KEY)))
+            .expect("the store answers")
+            .expect("the seed lands");
+        let c = choice_for(Provider::OpenAi);
+        let make = || {
+            (
+                KeyHold::for_choice(&secrets, &c),
+                crate::delu_reader::provider::KeySource::for_choice(&secrets, &c),
+            )
+        };
+        let (reader, graph) = (make(), make());
+        (secrets, flaky, reader, graph)
+    }
+
+    #[test]
+    fn a_refusal_the_graph_meets_holds_the_reader_and_the_graph_for_ten_minutes() {
+        crate::delu_reader::clock::hold_now_ms(T0);
+        let (_secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
+        flaky.deny(true);
+        // The graph's check goes first and meets the system prompt, refused.
+        assert_eq!(automatic_read(&graph_hold, &graph_src, T0), Some(false));
+        assert_eq!(flaky.reads(), 1);
+        // Ten simulated minutes with a note saved every half minute: nobody asks again.
+        for step in 1..=20_u64 {
+            let now = T0 + step * 30_000;
+            assert_eq!(
+                automatic_read(&graph_hold, &graph_src, now),
+                None,
+                "graph at {now}"
+            );
+            assert_eq!(
+                automatic_read(&reader_hold, &reader_src, now),
+                None,
+                "reader at {now}"
+            );
+        }
+        assert_eq!(flaky.reads(), 1, "ten minutes sent no read");
+        crate::delu_reader::clock::release_now_ms();
+    }
+
+    #[test]
+    fn a_refusal_the_reader_meets_holds_the_graph_too() {
+        crate::delu_reader::clock::hold_now_ms(T0);
+        let (_secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
+        flaky.deny(true);
+        assert_eq!(automatic_read(&reader_hold, &reader_src, T0), Some(false));
+        for step in 1..=20_u64 {
+            let now = T0 + step * 30_000;
+            assert_eq!(automatic_read(&graph_hold, &graph_src, now), None);
+            assert_eq!(automatic_read(&reader_hold, &reader_src, now), None);
+        }
+        assert_eq!(flaky.reads(), 1);
+        crate::delu_reader::clock::release_now_ms();
+    }
+
+    #[test]
+    fn a_press_that_is_answered_clears_the_hold_for_every_caller() {
+        crate::delu_reader::clock::hold_now_ms(T0);
+        let (secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
+        flaky.deny(true);
+        assert_eq!(automatic_read(&graph_hold, &graph_src, T0), Some(false));
+        assert!(secrets.keys().take_hold_changed(), "the hold rose");
+        assert!(reader_hold.held(T0 + 1_000) && graph_hold.held(T0 + 1_000));
+        // A person presses Check me (or Try again): it is never held back, and asks again. It
+        // is refused again: the hold stays, and the system was asked once for the press.
+        assert!(
+            drive(reader_src.key()).expect("answers").is_err(),
+            "the press was asked and refused again"
+        );
+        assert_eq!(flaky.reads(), 2);
+        assert!(reader_hold.held(T0 + 2_000) && graph_hold.held(T0 + 2_000));
+        // The person allows it this time: the press is answered and both callers are free.
+        flaky.deny(false);
+        assert!(drive(reader_src.key()).expect("answers").is_ok());
+        assert!(secrets.keys().take_hold_changed(), "the hold ended");
+        assert!(!reader_hold.held(T0 + 3_000), "the reader is free");
+        assert!(!graph_hold.held(T0 + 3_000), "and so is the graph");
+        assert_eq!(
+            automatic_read(&graph_hold, &graph_src, T0 + 4_000),
+            Some(true)
+        );
+        crate::delu_reader::clock::release_now_ms();
+    }
+
+    #[test]
+    fn a_new_key_or_a_sign_in_clears_the_hold() {
+        crate::delu_reader::clock::hold_now_ms(T0);
+        let (secrets, flaky, (reader_hold, reader_src), _) = two_callers();
+        flaky.deny(true);
+        assert_eq!(automatic_read(&reader_hold, &reader_src, T0), Some(false));
+        assert!(reader_hold.held(T0 + 1));
+        flaky.deny(false);
+        // A key saved in Settings goes through the same store and ends the hold.
+        drive(secrets.set(name(), SecretValue::new("sk-new-key-000000")))
+            .expect("answers")
+            .expect("the new key lands");
+        assert!(!reader_hold.held(T0 + 2));
+        crate::delu_reader::clock::release_now_ms();
+    }
+
+    #[test]
+    fn the_hold_is_per_credential_and_session_only() {
+        crate::delu_reader::clock::hold_now_ms(T0);
+        let (secrets, flaky, (openai, openai_src), _) = two_callers();
+        let other = KeyHold::for_choice(&secrets, &choice_for(Provider::Anthropic));
+        flaky.deny(true);
+        assert_eq!(automatic_read(&openai, &openai_src, T0), Some(false));
+        assert!(openai.held(T0 + 1));
+        assert!(!other.held(T0 + 1), "another credential is not held");
+        // A key the build provides reads no stored credential: never held.
+        let mut built_in = choice_for(Provider::OpenAi);
+        built_in.builtin_key = true;
+        assert!(!KeyHold::for_choice(&secrets, &built_in).held(T0 + 1));
+        // The hold lives in this session's memory and nowhere else: a new key state (a restart)
+        // has none, and nothing about it is in the record.
+        let (fresh, _) = flaky_secrets();
+        assert!(!KeyHold::for_choice(&fresh, &choice_for(Provider::OpenAi)).held(T0 + 1));
+        assert!(secrets.keys().take_changes().is_empty());
+        crate::delu_reader::clock::release_now_ms();
+    }
+
+    #[test]
+    fn a_hold_nobody_ends_lapses_after_a_day_and_keeps_its_first_moment() {
+        crate::delu_reader::clock::hold_now_ms(T0);
+        let (_secrets, flaky, (hold, src), _) = two_callers();
+        flaky.deny(true);
+        assert_eq!(automatic_read(&hold, &src, T0), Some(false));
+        // A press refused again later does not move the moment the hold rose.
+        crate::delu_reader::clock::hold_now_ms(T0 + 60_000);
+        assert!(drive(src.key()).expect("answers").is_err());
+        assert_eq!(hold.since(T0 + 61_000), Some(T0));
+        assert!(hold.held(T0 + HOLD_MS - 1));
+        assert!(!hold.held(T0 + HOLD_MS), "a day, not for ever");
+        crate::delu_reader::clock::release_now_ms();
     }
 }

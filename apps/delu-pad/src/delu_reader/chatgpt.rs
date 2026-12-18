@@ -1627,7 +1627,10 @@ mod tests {
         );
         flaky.deny(false);
         assert_eq!(bearer_over(&b).unwrap().expose(), "fresh-access");
-        assert!(secrets.keys().take_recovered(), "the retry was answered");
+        assert!(
+            secrets.keys().take_hold_changed(),
+            "the retry was answered and ended the hold"
+        );
     }
 
     /// Beta 2 wrote no sign-in record. ChatGPT in use counts as signed in at load; the first
