@@ -44,7 +44,10 @@ pub(crate) mod size_class;
 pub(crate) mod swipe;
 pub(crate) mod toolbar;
 
-use gpui::{App, Global, Window};
+use std::cell::Cell;
+use std::rc::Rc;
+
+use gpui::{App, Bounds, Global, HitboxBehavior, HitboxId, Pixels, Point, Window};
 
 pub(crate) use input::{InputMode, InputState, PointerKind};
 pub(crate) use layer::MobileUi;
@@ -61,16 +64,59 @@ pub(crate) enum CheckSpot {
     Toolbar = 1,
 }
 
+/// A phone control that takes raw touch-downs (the dock's Check me, the keyboard toolbar's
+/// Delu mark): where it painted, and the hitbox it inserted there. The touch layer claims it
+/// only while GPUI's hit test still reaches that hitbox, so a sheet, dialog or the tour painted
+/// over the control takes the press. Every later control records through this same helper.
+#[derive(Clone, Default)]
+pub(crate) struct TouchTarget(Rc<Cell<Option<(Bounds<Pixels>, HitboxId)>>>);
+
+impl TouchTarget {
+    /// Records the control's painted bounds and the hitbox it inserts there.
+    pub(crate) fn record(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal).id;
+        self.0.set(Some((bounds, hitbox)));
+    }
+
+    /// A control hidden this frame records nothing.
+    pub(crate) fn clear(&self) {
+        self.0.set(None);
+    }
+
+    /// Whether `p` is inside the control's painted bounds (the touch it already claimed).
+    pub(crate) fn holds(&self, p: Point<Pixels>) -> bool {
+        self.0.get().is_some_and(|(b, _)| b.contains(&p))
+    }
+
+    /// Whether a touch-down at `p` starts on the control: inside it, and still reached by the
+    /// hit test, so nothing painted over the control holds the point.
+    pub(crate) fn takes(&self, p: Point<Pixels>, window: &Window) -> bool {
+        self.0
+            .get()
+            .is_some_and(|(b, hit)| b.contains(&p) && hit.is_hovered(window))
+    }
+}
+
 impl CheckSpot {
-    /// The place a finger is in, with the bounds each control records (the dock's first).
+    /// The check control at `p`, for a touch it already claimed (the dock's first).
     #[must_use]
-    pub(crate) fn at(
-        p: gpui::Point<gpui::Pixels>,
-        cells: [&std::cell::Cell<Option<gpui::Bounds<gpui::Pixels>>>; 2],
+    pub(crate) fn holds(p: Point<Pixels>, targets: [&TouchTarget; 2]) -> Option<Self> {
+        [CheckSpot::Dock, CheckSpot::Toolbar]
+            .into_iter()
+            .find(|s| targets[*s as usize].holds(p))
+    }
+
+    /// The check control a touch-down at `p` starts on, if no layer painted over it: a press
+    /// inside a sheet, a dialog or the tour belongs to that layer, never to the check under it.
+    #[must_use]
+    pub(crate) fn takes(
+        p: Point<Pixels>,
+        targets: [&TouchTarget; 2],
+        window: &Window,
     ) -> Option<Self> {
         [CheckSpot::Dock, CheckSpot::Toolbar]
             .into_iter()
-            .find(|s| cells[*s as usize].get().is_some_and(|b| b.contains(&p)))
+            .find(|s| targets[*s as usize].takes(p, window))
     }
 }
 
