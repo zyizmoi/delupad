@@ -1474,6 +1474,7 @@ fn r_on_detached_without_selection_flashes_the_panel_sentence(cx: &mut TestAppCo
 /// Pictures of the reading state at 800 and 900, light and dark, when
 /// `DELU_NARROW_SHOTS` names the folder (skipped otherwise).
 #[gpui::test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot narrow-reading"]
 fn narrow_reading_shots(cx: &mut TestAppContext) {
     let Ok(dir) = std::env::var("DELU_NARROW_SHOTS") else {
         return;
