@@ -5,12 +5,13 @@
 //! The reader's path and bridge, which decide those buttons, are bound by `Workspace::bind_open_note`.
 //! A note opened before its listing came back (a folder just added opens its first note at
 //! once, and the listing is off the main thread) found no row to bind to; the listing landing
-//! binds it (`Workspace::loaded`).
+//! binds it (`Workspace::loaded`, through `bind_listed_row`), and never rebuilds a reader that
+//! is already bound to the note.
 
-use super::{draw, mock_bridge, open, open_with_note, plain_frame};
+use super::{a_card, draw, mock_bridge, open, open_with_note, open_with_text, plain_frame};
 use crate::app::Workspace;
 use crate::delu_reader::state::{Hold, StatusAction};
-use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
+use gpui::{Entity, Focusable, Modifiers, TestAppContext, VisualTestContext};
 
 /// The three buttons the bar shows for an open note, drawn on this frame.
 fn buttons(cx: &mut VisualTestContext) -> [bool; 3] {
@@ -345,4 +346,48 @@ fn the_crumb_sidebar_row_and_active_folder_follow_the_listing(cx: &mut TestAppCo
     );
     assert!(tree_row, "the sidebar lists the open note's row ({row})");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A listing that lands while the open note's row is missing from the window's rows binds the
+/// note's row, and nothing else: a reply being typed on one of its cards keeps the keys and its
+/// words. The late bind fills what the row gives; it never rebuilds the reader.
+#[gpui::test]
+fn a_listing_landing_while_a_reply_is_open_leaves_the_reply_alone(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always loves this parking quota and nobody disagrees with it at all.\n\nA second paragraph to type in.\n",
+    );
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    draw(cx, &ws, (1440., 900.));
+    let card = a_card(&ws, cx);
+    cx.update(|window, app| ws.update(app, |w, cx| w.reader_begin_reply(&card, window, cx)));
+    cx.simulate_input("half ");
+    plain_frame(cx);
+    let reply = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        cx.update(|window, app| {
+            ws.update(app, |w, cx| {
+                (
+                    w.reader.replying.clone(),
+                    w.reader.reply_field.focus_handle(cx).is_focused(window),
+                    w.reader.reply_field.read(cx).text.to_string(),
+                )
+            })
+        })
+    };
+    assert_eq!(
+        reply(&ws, cx),
+        (Some(card.clone()), true, "half ".to_owned()),
+        "setup: the reply is open with its words"
+    );
+    // the listing, as it lands after the window's rows lost the open note's
+    let listing = ws.update(cx, |w, _| w.store.list());
+    ws.update(cx, |w, _| w.entries.set(Vec::new()));
+    cx.update(|window, app| ws.update(app, |w, cx| w.loaded(listing, window, cx)));
+    cx.run_until_parked();
+    plain_frame(cx);
+    assert_eq!(
+        reply(&ws, cx),
+        (Some(card), true, "half ".to_owned()),
+        "the reply keeps the keys, its card and its words"
+    );
 }

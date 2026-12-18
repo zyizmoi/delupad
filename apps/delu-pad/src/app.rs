@@ -2296,13 +2296,12 @@ impl Workspace {
         }
     }
 
-    /// Binds everything that follows the open note to it, in one place: what its listed row says
-    /// (the editor's page width, Markdown flag, dates, info row, outline pin and reading mode;
-    /// the row's visit stamp; its sibling pages, for 子页面列表 blocks), then the reader (its
-    /// path, bridge and margin, which decide the top bar's Delu mark, Connections and Check me)
-    /// and the Graph's model of its library. `open` and the listing that lands after it both
-    /// come here, so a note opened before its row existed gets exactly what any open gives.
-    fn bind_open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// What the open note's listed row gives it, and nothing else: the editor's page width,
+    /// Markdown flag, dates, info row, outline pin and reading mode; the row's visit stamp; the
+    /// sibling pages for 子页面列表 blocks. Only fills: it moves no focus and leaves the reader
+    /// and everything bound to the note as it is, so it is safe to run again on a note that is
+    /// already open and bound.
+    fn apply_open_row(&mut self, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else {
             return;
         };
@@ -2327,7 +2326,27 @@ impl Workspace {
         }
         // The sidebar's folders stay as they are (#556): a hidden page marks its folded folder (`here_row`).
         self.sync_sub_pages(cx);
+    }
+
+    /// A note was opened: its row ([`Self::apply_open_row`]), then everything that follows the
+    /// open note and starts fresh with it: the reader (its path, bridge and margin, which decide
+    /// the top bar's Delu mark, Connections and Check me) and the Graph's model of its library.
+    fn bind_open_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_open_row(cx);
         self.reader_open(window, cx);
+        self.graph_open(cx);
+    }
+
+    /// The listing that holds the open note's row landed after the note was opened (or after its
+    /// row left the window's rows): the row is applied as for any open, and the reader is bound
+    /// only when it is not already bound to this note. `reader_open` starts the note's panel
+    /// state over (selection, open reply and comment fields), so on a note whose reader is
+    /// bound, a late listing must not run it: a reply being typed keeps the keys and its words.
+    fn bind_listed_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_open_row(cx);
+        if self.reader.doc != self.current {
+            self.reader_open(window, cx);
+        }
         self.graph_open(cx);
     }
 
@@ -2353,7 +2372,7 @@ impl Workspace {
         self.refresh_refusals(cx);
         self.load_page_view();
         if unlisted {
-            self.bind_open_note(window, cx);
+            self.bind_listed_row(window, cx);
         }
         self.load_cover = matches!(self.view, View::Default | View::Folder);
         if std::mem::take(&mut self.start_later)
