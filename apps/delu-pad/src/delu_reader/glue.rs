@@ -1359,7 +1359,7 @@ impl Workspace {
                 delu_ai::StopSubject {
                     provider: choice.provider.kind(),
                     model: choice.model.clone(),
-                    key: credential_stamp(cx, &choice),
+                    key: credential_stamp(&crate::settings::prefs().reader, &choice),
                 }
             },
             super::bridge::Bridge::stop_subject,
@@ -1463,7 +1463,7 @@ impl Workspace {
             b.set_pending_stamp(stamp.clone());
             // What a stop is matched against follows the choice: a changed
             // key or sign-in ends the stops raised under the old one.
-            b.set_key_stamp(credential_stamp(cx, &choice));
+            b.set_key_stamp(credential_stamp(&prefs, &choice));
         }
         // The local context cap can arrive after the client was built (the probe's
         // answer), so it follows the choice even when the client itself does not change.
@@ -1493,9 +1493,11 @@ impl Workspace {
         #[cfg(target_family = "wasm")]
         let bearer: Option<provider::Bearer> = None;
         let switched = self.reader.choice.is_some();
+        let secrets = crate::delu_settings::secrets(cx);
         let mut built = crate::delu_egress::build(
             &choice,
             bearer.as_ref(),
+            &secrets,
             crate::delu_egress::HoldFlag::new(),
         );
         // A saved pick the provider no longer lists refuses by name,
@@ -1513,7 +1515,7 @@ impl Workspace {
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_client(&built);
         }
-        self.reader.decider = super::decide::decider(&choice);
+        self.reader.decider = super::decide::decider(&choice, &secrets);
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_gate(
                 self.reader
@@ -4273,7 +4275,7 @@ impl Workspace {
             return false;
         }
         d.busy = true;
-        let (gate, gate_key) = (d.gate.clone(), d.key.clone());
+        let (gate, gate_key_source) = (d.gate.clone(), d.key.clone());
         let title = path
             .rsplit('/')
             .next()
@@ -4283,9 +4285,23 @@ impl Workspace {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut done = Vec::new();
+            // The gate's key is read here, when the batch goes out; never earlier.
+            let gate_key = gate_key_source.get().await;
             for t in pending {
                 let t0 = super::clock::now_ms();
-                let ask = Box::pin(gate.assess_measured(&*egress, &gate_key, &t.text, &title));
+                let Some(gate_key) = gate_key.as_ref() else {
+                    done.push(super::decide::Assessed {
+                        block_id: t.block_id,
+                        text: t.text,
+                        outcome: delu_ai::RemoteOutcome::FailedOpen(
+                            "no key for the decision model".into(),
+                        ),
+                        usage: None,
+                        ms: 0,
+                    });
+                    continue;
+                };
+                let ask = Box::pin(gate.assess_measured(&*egress, gate_key, &t.text, &title));
                 let limit = Box::pin(cx.background_executor().timer(DECISION_LIMIT));
                 let (outcome, usage) = match futures::future::select(ask, limit).await {
                     futures::future::Either::Left((r, _)) => r,
@@ -6268,10 +6284,12 @@ fn pending_stamp(
     prefs: &crate::delu_settings::ReaderPrefs,
     held: bool,
 ) -> String {
-    let key_hash = choice
-        .key
-        .as_ref()
-        .map_or_else(|| "none".to_owned(), |k| stamp_hash(k.expose()));
+    // From the non-secret record (the key's hint): the stamp never opens the key store.
+    let key_hash = if choice.keyed {
+        credential_stamp(prefs, choice)
+    } else {
+        "none".to_owned()
+    };
     format!(
         "{:?}|{}|{:?}|{}|{}|{key_hash}",
         choice.provider,
@@ -6283,24 +6301,26 @@ fn pending_stamp(
 }
 
 /// A non-reversible fingerprint of the credential a choice runs on (never
-/// the key): the saved key's hash, the signed-in account's hash, the
+/// the key): the hash of the saved key's hint, the signed-in account, the
 /// built-in key's marker, or nothing when there is no credential. Stops are
-/// matched against it, so another key or sign-in ends them by itself.
-fn credential_stamp(cx: &mut gpui::App, choice: &super::provider::Choice) -> String {
-    #[cfg(target_family = "wasm")]
-    let _ = cx;
-    if let Some(k) = &choice.key {
-        return stamp_hash(k.expose());
-    }
+/// matched against it, so another key or sign-in ends them by itself. It is
+/// worked out from the settings' non-secret record alone: the key store is
+/// never opened for it.
+fn credential_stamp(
+    prefs: &crate::delu_settings::ReaderPrefs,
+    choice: &super::provider::Choice,
+) -> String {
     if choice.chatgpt {
-        #[cfg(not(target_family = "wasm"))]
-        if let Some(account) = super::chatgpt::account(&crate::delu_settings::secrets(cx)) {
-            return stamp_hash(&account);
-        }
-        return "chatgpt".to_owned();
+        return prefs
+            .chatgpt_signin
+            .as_ref()
+            .map_or_else(|| "chatgpt".to_owned(), |s| stamp_hash(&s.account));
     }
     if choice.builtin_key {
         return stamp_hash("builtin");
+    }
+    if choice.keyed {
+        return stamp_hash(prefs.key_hint(choice.provider).unwrap_or("saved"));
     }
     String::new()
 }

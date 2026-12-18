@@ -33,7 +33,7 @@ enum How {
     Jev(
         crate::delu_egress::SharedClient,
         String,
-        delu_ports::SecretValue,
+        crate::delu_reader::decide::GateKey,
     ),
     /// The user's own model, thinking off.
     Model(crate::delu_egress::SharedClient, ModelRef),
@@ -132,6 +132,15 @@ impl Workspace {
                 match how {
                     How::Jev(egress, url, key) => {
                         let q = delu_voice::choice_question(&local, &t);
+                        // The key is read here, when the question goes out.
+                        let Some(key) = key.get().await else {
+                            return (
+                                Err("no key for the decision model".to_owned()),
+                                Usage::default(),
+                                None,
+                                delu_ai::GO_DECISION_MODEL.to_owned(),
+                            );
+                        };
                         let (r, u) = delu_ai::JevChoice::ask_at(&*egress, &url, &key, &q).await;
                         let usage = u
                             .as_ref()

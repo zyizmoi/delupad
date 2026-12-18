@@ -3,7 +3,10 @@
 //! picks writing the Settings keys, consent layering, keyboard completion, and the
 //! motion contract (no frames at Off, none idle after arrival).
 
-use super::{consent_open, draw, fake_bridge_http, open_with_note, plain_frame, ready_remote};
+use super::{
+    consent_open, draw, fake_bridge_http, open_files_prepared, open_with_note, plain_frame,
+    ready_remote,
+};
 use crate::app::Workspace;
 use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext, px};
 
@@ -2272,7 +2275,8 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
     );
     let saved = cx.update(|_, app| {
         let secrets = crate::delu_settings::secrets(app);
-        crate::delu_settings::has_key(&secrets, crate::delu_settings::Provider::OpenAi)
+        crate::delu_settings::resolve_key(&secrets, crate::delu_settings::Provider::OpenAi)
+            .is_some()
     });
     assert!(saved, "the pasted key reached the secret store");
     draw(cx, &ws, (1360., 900.));
@@ -2818,7 +2822,8 @@ fn typed_key_discarded_when_paste_saves(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     let saved = cx.update(|_, app| {
         let secrets = crate::delu_settings::secrets(app);
-        crate::delu_settings::has_key(&secrets, crate::delu_settings::Provider::OpenAi)
+        crate::delu_settings::resolve_key(&secrets, crate::delu_settings::Provider::OpenAi)
+            .is_some()
     });
     assert!(saved, "a key reached the secret store");
     assert_eq!(
@@ -4482,14 +4487,14 @@ fn chatgpt_free_field_typing_saves_under_openai_only(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     ready_remote(&ws, cx);
-    cx.update(|_, app| {
-        let store = crate::delu_settings::secrets(app);
-        let json = r#"{"access":"a","refresh":"r","expires_at_unix":9999999999,"scopes":["openid"],"client_id":"c","ext_agent_host_id":"h","subject":"acct-free","email":"free@example.com"}"#;
-        let _ = crate::delu_reader::bridge::drive(delu_ports::SecretStore::set(
-            &store,
-            crate::delu_reader::chatgpt::TOKENS_KEY,
-            delu_ports::SecretValue::new(json),
-        ));
+    // A Free sign-in, as the settings record it when the sign-in completes.
+    cx.update(|_, _| {
+        let mut prefs = crate::settings::prefs();
+        prefs.reader.chatgpt_signin = Some(crate::delu_settings::ChatGptSignIn {
+            account: "free@example.com".into(),
+            free: true,
+        });
+        crate::settings::set_prefs_for_test(prefs);
     });
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx);
@@ -4586,4 +4591,125 @@ fn chatgpt_free_field_typing_saves_under_openai_only(cx: &mut TestAppContext) {
         "checked for OpenAI only: {checked:?}"
     );
     crate::design::motion::set_test_level(None);
+}
+
+/// The rule the Mac prompt broke (18 Dec 2026): a provider that is set up costs no read of the
+/// key store until something is about to use the key. Starting, opening a library, the whole
+/// Getting started tour and Settings › Delu AI draw from the settings' non-secret record; the
+/// first request reads the key once and the session cache answers the rest.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn start_tour_and_settings_read_no_key_and_a_request_reads_it_once(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, ReaderUi, key_hint_for, shown_key_text};
+    use std::sync::atomic::Ordering;
+
+    let key = "sk-test-000000000000";
+    let name = Provider::OpenAi.secret_key();
+    let mut counter = None;
+    let files = [(
+        "Parking".to_owned(),
+        "# Parking\n\nCities copy a quota.\n".to_owned(),
+    )];
+    // A relaunch: the provider was set up before, its hint is on file, the key sits in the store.
+    let (ws, cx) = open_files_prepared(cx, &files, true, |app| {
+        let mut prefs = crate::settings::prefs();
+        prefs.reader.pick_provider(Provider::OpenAi);
+        prefs
+            .reader
+            .set_key_hint(Provider::OpenAi, Some(key_hint_for(key)));
+        // On disk, as the last session left it: the window's start loads it.
+        std::fs::write(
+            crate::store::Store::settings_dir().join("preferences.json"),
+            serde_json::to_string(&prefs).expect("the preferences serialize"),
+        )
+        .expect("the preferences file is written");
+        counter = Some(crate::delu_settings::use_counting_secrets(
+            app,
+            &[(name, key)],
+        ));
+    });
+    let reads = counter.expect("the counting store is in place");
+    draw(cx, &ws, (1360., 900.));
+    // The status and the key hint, from the record alone.
+    let prefs = crate::settings::prefs().reader;
+    assert_eq!(
+        prefs.provider,
+        Provider::OpenAi,
+        "the saved provider survives the start"
+    );
+    assert!(
+        prefs.key_saved(Provider::OpenAi),
+        "the record survives the start"
+    );
+    assert_eq!(
+        crate::delu_settings::in_use_provider(&prefs),
+        Some(Provider::OpenAi)
+    );
+    assert_eq!(
+        shown_key_text(
+            prefs.key_saved(Provider::OpenAi),
+            prefs.key_hint(Provider::OpenAi)
+        ),
+        Some(key_hint_for(key)),
+        "the hint shows after a relaunch"
+    );
+    // Walk the whole tour (the AI step included), then end it.
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1360., 900.));
+    for _ in 0..4 {
+        ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
+        draw(cx, &ws, (1360., 900.));
+    }
+    ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
+    draw(cx, &ws, (1360., 900.));
+    // Settings › Delu AI, with its provider rows and the saved provider's detail.
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    draw(cx, &ws, (1280., 1200.));
+    assert!(
+        cx.update(|_, app| app.has_global::<ReaderUi>()),
+        "the Delu AI page was drawn"
+    );
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "start, the library, the tour and Settings read no key"
+    );
+    // One request: the key is read when it goes out, once; the session cache answers after.
+    let (secrets, choice) = cx.update(|_, app| {
+        (
+            crate::delu_settings::secrets(app),
+            crate::delu_settings::reader_choice(app),
+        )
+    });
+    assert!(choice.keyed && !choice.builtin_key);
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "a choice is built from the record"
+    );
+    // The real client for it is built without opening the key store.
+    let built =
+        crate::delu_egress::build(&choice, None, &secrets, crate::delu_egress::HoldFlag::new());
+    assert!(
+        built.refusal.is_none(),
+        "a keyed choice builds a client: {:?}",
+        built.refusal
+    );
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        0,
+        "building the client reads no key"
+    );
+    let source = crate::delu_reader::provider::KeySource::for_choice(&secrets, &choice);
+    for _ in 0..3 {
+        let got = futures::executor::block_on(source.key()).expect("the store answers");
+        assert_eq!(got.map(|k| k.expose().to_owned()).as_deref(), Some(key));
+    }
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        1,
+        "one read, then the session cache"
+    );
 }

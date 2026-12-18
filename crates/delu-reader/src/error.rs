@@ -78,6 +78,7 @@ impl ReaderError {
 /// use delu_reader::friendly_llm;
 /// assert!(friendly_llm(&delu_ai::LlmError::Auth).contains("Settings \u{203a} Delu AI"));
 /// assert!(friendly_llm(&delu_ai::LlmError::ModelRefused { model: "m".into() }).contains("Pick another"));
+/// assert!(friendly_llm(&delu_ai::LlmError::KeyUnreachable).contains("try again"));
 /// let refused = friendly_llm(&delu_ai::LlmError::ProviderRefused { status: 400 });
 /// assert!(refused.contains("AI service turned the request down"), "{refused}");
 /// assert!(!refused.contains("answer didn't come through"), "{refused}");
@@ -87,6 +88,9 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
     match e {
         E::Auth => {
             "Delu couldn't sign in to the model. Add a key, or continue with ChatGPT, in Settings \u{203a} Delu AI.".into()
+        }
+        E::KeyUnreachable => {
+            "Delu couldn't open your saved key. Allow access when your computer asks, then try again.".into()
         }
         E::ModelRefused { .. } => {
             "Delu couldn't use that model with this key. Pick another in Settings \u{203a} Delu AI.".into()
@@ -580,6 +584,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
         E::Auth => plain(
             "couldn't sign in to the model",
             FailureAction::ChangeModel,
+            None,
+        ),
+        E::KeyUnreachable => plain(
+            "couldn't open your saved key",
+            FailureAction::TryAgain,
             None,
         ),
         E::ModelRefused { .. } => plain(
