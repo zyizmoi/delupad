@@ -31,11 +31,6 @@ pub enum StopReason {
     RateLimit,
     /// The provider no longer offers the model.
     ModelGone,
-    /// The key store did not answer (the person refused the system prompt, or a locked
-    /// keychain stayed locked). It holds every automatic read until a person acts: a
-    /// press on Check me, Try again, a replaced key, a sign-in, or a restart. It is never
-    /// saved to the settings, so a restart asks fresh.
-    KeyUnreachable,
 }
 
 impl StopReason {
@@ -48,7 +43,6 @@ impl StopReason {
             Self::Auth => "auth",
             Self::RateLimit => "rate-limit",
             Self::ModelGone => "model-gone",
-            Self::KeyUnreachable => "key-unreachable",
         }
     }
 
@@ -61,7 +55,6 @@ impl StopReason {
             "auth" => Self::Auth,
             "rate-limit" => Self::RateLimit,
             "model-gone" => Self::ModelGone,
-            "key-unreachable" => Self::KeyUnreachable,
             _ => Self::Unknown,
         }
     }
@@ -70,12 +63,6 @@ impl StopReason {
     /// model) rather than the key (matched by provider and key fingerprint).
     pub const fn is_model(self) -> bool {
         matches!(self, Self::ModelGone)
-    }
-
-    /// Whether the stop lasts for this run of the app only: it is never kept in the
-    /// settings, so a restart starts without it.
-    pub const fn is_session_only(self) -> bool {
-        matches!(self, Self::KeyUnreachable)
     }
 }
 
@@ -199,7 +186,7 @@ pub const MAX_SAVED_STOPS: usize = 8;
 pub fn retained_stops(stops: &[Stop], now_ms: u64) -> Vec<Stop> {
     let mut kept: Vec<Stop> = Vec::new();
     for s in stops.iter().rev() {
-        if s.reason == StopReason::Unknown || s.reason.is_session_only() {
+        if s.reason == StopReason::Unknown {
             continue;
         }
         if s.end_from(now_ms) <= now_ms {
@@ -281,26 +268,6 @@ mod tests {
         assert!(!s.holds(1_000, &subject(ProviderKind::Anthropic, "other", "k1")));
         assert_eq!(s.end_from(1_000), DAY_MS, "a day, not for ever");
         assert!(!s.holds(DAY_MS, &subject(ProviderKind::Anthropic, "m", "k9")));
-    }
-
-    #[test]
-    fn a_key_unreachable_stop_is_never_kept_for_a_restart() {
-        let s = Stop::new(
-            ProviderKind::Anthropic,
-            "m".into(),
-            "k1".into(),
-            StopReason::KeyUnreachable,
-            DAY_MS,
-            1_000,
-        );
-        assert!(s.holds(2_000, &subject(ProviderKind::Anthropic, "m", "k1")));
-        // A replaced key (another fingerprint) ends it by itself.
-        assert!(!s.holds(2_000, &subject(ProviderKind::Anthropic, "m", "k2")));
-        assert!(retained_stops(&[s], 2_000).is_empty());
-        assert_eq!(
-            StopReason::from_name("key-unreachable"),
-            StopReason::KeyUnreachable
-        );
     }
 
     #[test]
