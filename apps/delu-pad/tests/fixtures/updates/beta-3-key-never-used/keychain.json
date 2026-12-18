@@ -1,0 +1,16 @@
+{
+  "build": "beta-3 (0.2.0-beta.3+20261218T0218Z)",
+  "note": "The item this build left in the OS keychain for the key saved on the test Mac: service, account (keyring \"username\"), the attributes Delupad sets (only these two), and a made-up value. Never a real secret.",
+  "items": [
+    {
+      "service": "Delupad AI keys",
+      "account": "reader.openai",
+      "attributes": {
+        "service": "Delupad AI keys",
+        "username": "reader.openai"
+      },
+      "secret": "sk-fake-fixture-example-0000",
+      "secret_kind": "AI provider key, raw string"
+    }
+  ]
+}

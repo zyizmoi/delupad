@@ -23,7 +23,7 @@ use delu_ports::{SecretStore, SecretValue};
 use std::sync::Arc;
 
 const KEY: &str = "sk-test-000000000000";
-const NOT_CONNECTED: &str = "Delu isn't connected yet";
+pub(super) const NOT_CONNECTED: &str = "Delu isn't connected yet";
 
 /// What the fake keychain holds for the saved key.
 #[derive(Clone, Copy, PartialEq)]
@@ -35,9 +35,9 @@ enum Keychain {
 
 /// A client that does what the real one does when a request goes out: it reads its key from
 /// the app's store, then (the transport is a mock) answers nothing.
-struct ReadsItsKey {
-    source: KeySource,
-    mock: Arc<delu_ai::MockLlm>,
+pub(super) struct ReadsItsKey {
+    pub(super) source: KeySource,
+    pub(super) mock: Arc<delu_ai::MockLlm>,
 }
 
 impl delu_ai::LlmClient for ReadsItsKey {
@@ -116,16 +116,30 @@ fn open_over(
 }
 
 /// Settings › Delu AI, drawn: what its heading and OpenAI row say.
-struct Page {
+pub(super) struct Page {
     /// The heading says nothing is connected.
-    heading_not_connected: bool,
+    pub(super) heading_not_connected: bool,
     /// The OpenAI row says In use.
-    row_in_use: bool,
+    pub(super) row_in_use: bool,
     /// The OpenAI row offers a button (Use, Try again, Replace key; Add key on a closed row).
-    row_button: bool,
+    pub(super) row_button: bool,
 }
 
-fn settings_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Page {
+pub(super) fn settings_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Page {
+    settings_page_of(ws, cx, Provider::OpenAi)
+}
+
+/// [`settings_page`] for the row of `p`.
+pub(super) fn settings_page_of(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    p: Provider,
+) -> Page {
+    let (in_use_id, button_id) = match p {
+        Provider::OpenAi => ("reader-in-use-OpenAi", "reader-right-OpenAi"),
+        Provider::Anthropic => ("reader-in-use-Anthropic", "reader-right-Anthropic"),
+        other => panic!("no row ids for {other:?} in this test"),
+    };
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
@@ -136,8 +150,8 @@ fn settings_page(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Page {
     );
     Page {
         heading_not_connected: cx.debug_bounds(NOT_CONNECTED).is_some(),
-        row_in_use: cx.debug_bounds("reader-in-use-OpenAi").is_some(),
-        row_button: cx.debug_bounds("reader-right-OpenAi").is_some(),
+        row_in_use: cx.debug_bounds(in_use_id).is_some(),
+        row_button: cx.debug_bounds(button_id).is_some(),
     }
 }
 
@@ -194,12 +208,12 @@ fn back_to_the_note(
 }
 
 /// Types a sentence into the open note (the reader is on Only when I ask: it reads on a press).
-fn type_a_sentence(cx: &mut VisualTestContext) {
+pub(super) fn type_a_sentence(cx: &mut VisualTestContext) {
     cx.simulate_input(" Nobody ever disagrees, so the quota is right for every street in town.");
     pump_clock(cx, 30);
 }
 
-fn toasts(cx: &mut VisualTestContext) -> Vec<String> {
+pub(super) fn toasts(cx: &mut VisualTestContext) -> Vec<String> {
     cx.update(|_, cx| crate::design::toast::titles(cx))
 }
 
