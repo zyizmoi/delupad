@@ -549,6 +549,54 @@ impl<L: LlmClient> ReaderSession<L> {
         }
     }
 
+    /// Raises the stop `e` calls for on `model` (if it calls for one): the one place a
+    /// failure becomes a hold on automatic calls, whatever made the call (a run, the
+    /// decision gate, the voice route). The stop is kept once per subject and reason,
+    /// and every open note's engine sees it.
+    fn raise_failure_stop(&mut self, e: &delu_ai::LlmError, model: &ModelRef, now: u64) -> bool {
+        let Some(stop) = crate::error::stop_for_failure(e, model, &self.key, now) else {
+            return false;
+        };
+        self.settings.stops.retain(|s| {
+            !(s.provider == stop.provider
+                && s.model == stop.model
+                && s.key == stop.key
+                && s.reason == stop.reason)
+        });
+        self.settings.stops.push(stop);
+        let stops = &self.settings.stops;
+        for st in self.notes.values_mut() {
+            st.engine.set_stops(stops);
+        }
+        true
+    }
+
+    /// A call made outside a run (the decision gate, the voice route) failed with `e`: it
+    /// raises the same stop a failed run would, against what the next critique would use.
+    /// Returns whether a stop was raised (the host then saves and shows it).
+    pub fn note_failure(&mut self, e: &delu_ai::LlmError, now: u64) -> bool {
+        let (model, _) = self.model_for(AiTask::Critique);
+        self.raise_failure_stop(e, &model, now)
+    }
+
+    /// A person acted on the key (a press on Check me or Try again, a replaced key, a
+    /// sign-in) or the key store answered again: a key-store stop no longer holds.
+    /// Returns whether one ended.
+    pub fn end_key_unreachable(&mut self) -> bool {
+        let before = self.settings.stops.len();
+        self.settings
+            .stops
+            .retain(|s| s.reason != delu_ai::StopReason::KeyUnreachable);
+        let ended = self.settings.stops.len() != before;
+        if ended {
+            let stops = &self.settings.stops;
+            for st in self.notes.values_mut() {
+                st.engine.set_stops(stops);
+            }
+        }
+        ended
+    }
+
     /// Whether later runs use the built-in key (see the field).
     pub fn set_builtin_key(&mut self, builtin_key: bool) {
         self.builtin_key = builtin_key;
@@ -719,7 +767,19 @@ impl<L: LlmClient> ReaderSession<L> {
     }
 
     /// Changes the settings for every open note and every note opened later.
-    pub fn set_settings(&mut self, settings: ReaderSettings) {
+    pub fn set_settings(&mut self, mut settings: ReaderSettings) {
+        // A stop that lasts for this run only (a key store that did not answer) is never in
+        // the settings the host keeps, so a new copy of them must not forget it: that would
+        // let the next automatic read ask the system again by itself.
+        let held: Vec<delu_ai::Stop> = self
+            .settings
+            .stops
+            .iter()
+            .filter(|s| s.reason.is_session_only())
+            .cloned()
+            .collect();
+        settings.stops.retain(|s| !s.reason.is_session_only());
+        settings.stops.extend(held);
         for st in self.notes.values_mut() {
             st.engine.set_settings(settings.clone());
         }
@@ -1823,18 +1883,9 @@ impl<L: LlmClient> ReaderSession<L> {
                 // A failure that says something about what was asked raises
                 // a stop: it holds only while the same provider, model and key
                 // would be used, so changing any of them ends it by itself.
-                if let ReaderError::Llm(l) = &e
-                    && let Some(stop) =
-                        crate::error::stop_for_failure(l, &run.request.model, &self.key, now)
-                {
-                    self.settings.stops.retain(|s| {
-                        !(s.provider == stop.provider
-                            && s.model == stop.model
-                            && s.key == stop.key
-                            && s.reason == stop.reason)
-                    });
-                    self.settings.stops.push(stop.clone());
-                    st.engine.raise_stop(stop);
+                if let ReaderError::Llm(l) = &e {
+                    let model = run.request.model.clone();
+                    self.raise_failure_stop(l, &model, now);
                 }
                 return Err(e);
             }
@@ -3453,6 +3504,90 @@ mod tests {
             .restore_pending(&ws, &path, &[delu_ai::content_hash(ONE_PARA_BODY)], &[], 0)
             .unwrap();
         (ws, session, path, llm)
+    }
+
+    /// A key store that did not answer (the person refused the system prompt) holds every
+    /// automatic read until a person acts: ten simulated minutes of looking send nothing
+    /// (no prompt comes back by itself), a copy of the host's settings does not forget it,
+    /// a press asks again, and a key store that answers again ends it.
+    #[test]
+    fn a_denied_key_store_holds_automatic_reads_until_a_person_acts() {
+        let empty = Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.to_owned());
+        let (mut ws, mut session, _path, llm) = owed_setup(
+            MockLlm::with_results([Err(delu_ai::LlmError::KeyUnreachable), empty.clone(), empty]),
+            ProviderKind::Anthropic,
+        );
+        session.set_key_stamp("k1".into());
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            let denied = session.run(&mut ws, run, 1_000).await;
+            assert!(
+                matches!(
+                    denied,
+                    Err(ReaderError::Llm(delu_ai::LlmError::KeyUnreachable))
+                ),
+                "the denial fails typed: {denied:?}"
+            );
+            assert_eq!(llm.calls(), 1);
+            for step in 1..=20_u64 {
+                let now = 1_000 + step * 30_000;
+                assert!(
+                    session.tick(&ws, now, ENV).is_empty(),
+                    "no automatic read at {now}: the prompt never comes back by itself"
+                );
+            }
+            assert_eq!(llm.calls(), 1, "ten minutes sent nothing");
+            let kept = delu_ai::retained_stops(&session.settings().stops, 601_000);
+            assert!(kept.is_empty(), "never saved for a restart: {kept:?}");
+            // The host hands over a copy of its saved settings (it has no such stop).
+            let mut saved = session.settings().clone();
+            saved.stops.clear();
+            session.set_settings(saved);
+            assert!(
+                session.tick(&ws, 700_000, ENV).is_empty(),
+                "a new copy of the settings does not forget the hold"
+            );
+            // A key store that answers again ends it, and the owed read goes out.
+            assert!(session.end_key_unreachable());
+            let run = session
+                .tick(&ws, 701_000, ENV)
+                .pop()
+                .expect("the hold is over");
+            assert!(session.run(&mut ws, run, 702_000).await.is_ok());
+            assert_eq!(llm.calls(), 2);
+        });
+    }
+
+    /// A press asks the key store again even while the hold stands, and a replaced key
+    /// (another fingerprint) ends the hold by itself.
+    #[test]
+    fn a_press_asks_a_denied_key_store_again_and_a_new_key_ends_the_hold() {
+        let empty = Ok(r#"{"nothing_to_flag":true,"annotations":[]}"#.to_owned());
+        let (mut ws, mut session, path, llm) = owed_setup(
+            MockLlm::with_results([
+                Err(delu_ai::LlmError::KeyUnreachable),
+                Err(delu_ai::LlmError::KeyUnreachable),
+                empty,
+            ]),
+            ProviderKind::Anthropic,
+        );
+        session.set_key_stamp("k1".into());
+        futures::executor::block_on(async {
+            let run = session.tick(&ws, 0, ENV).pop().expect("a read is owed");
+            assert!(session.run(&mut ws, run, 1_000).await.is_err());
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 2_000)
+                .expect("a press is never blocked by the hold");
+            assert!(session.run(&mut ws, run, 3_000).await.is_err());
+            assert_eq!(llm.calls(), 2, "the press asked again");
+            assert!(session.tick(&ws, 200_000, ENV).is_empty(), "still held");
+            session.set_key_stamp("k2".into());
+            let run = session
+                .tick(&ws, 200_000, ENV)
+                .pop()
+                .expect("a replaced key ends the hold by itself");
+            assert!(session.run(&mut ws, run, 201_000).await.is_ok());
+        });
     }
 
     /// A quota stop belongs to the key it was raised under: another key ends it

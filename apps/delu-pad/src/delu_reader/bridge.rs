@@ -2204,6 +2204,19 @@ impl Bridge {
         self.session.stop_subject()
     }
 
+    /// A call made outside a run (the decision gate, the voice route) failed with `e`: the same
+    /// stop a failed run would raise holds the next automatic call. Returns whether one was
+    /// raised.
+    pub(crate) fn note_failure(&mut self, e: &delu_ai::LlmError) -> bool {
+        self.session.note_failure(e, now_ms())
+    }
+
+    /// A person acted on the key, or the key store answered again: a key-store stop ends.
+    /// Returns whether one ended.
+    pub(crate) fn end_key_unreachable(&mut self) -> bool {
+        self.session.end_key_unreachable()
+    }
+
     /// Every stop the session keeps (for saving to the preferences).
     pub(crate) fn stops(&self) -> Vec<delu_ai::Stop> {
         self.session.settings().stops.clone()

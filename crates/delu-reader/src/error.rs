@@ -189,14 +189,22 @@ pub const MODEL_GONE_MS: u64 = 86_400_000;
 
 /// When automatic calls may resume after `e`: its named future reset, or
 /// one hour from now when it gave none (unknown or past alike). A gone
-/// model is capped at [`MODEL_GONE_MS`] by [`stop_for_failure`].
+/// model is capped at [`MODEL_GONE_MS`] by [`stop_for_failure`]; a key store
+/// that did not answer holds for [`KEY_UNREACHABLE_MS`] unless a person acts.
 #[must_use]
 pub fn stopped_until_ms(e: &delu_ai::LlmError, now_ms: u64) -> u64 {
     quota_reset_ms(e, now_ms).unwrap_or_else(|| now_ms.saturating_add(RESET_FALLBACK_MS))
 }
 
+/// The longest a key-store denial holds automatic reads: a day. Only a person ends it
+/// sooner (Check me, Try again, a replaced key, a sign-in); a restart drops it. Nothing
+/// asks the store again by itself meanwhile, so a denied prompt never comes back on its
+/// own.
+pub const KEY_UNREACHABLE_MS: u64 = 86_400_000;
+
 /// The stop a failed call raises, for the failures that hold automatic
-/// calls: quota, plan, a refused key, a rate limit and a withdrawn model.
+/// calls: quota, plan, a refused key, a key store that did not answer, a
+/// rate limit and a withdrawn model.
 /// The record names what was asked (provider, model, a fingerprint of the
 /// key or sign-in, never the key), why, and until when: the provider's
 /// named reset, one hour for a timed reason, or a day for a gone model
@@ -215,12 +223,15 @@ pub fn stop_for_failure(
         E::QuotaExceeded(_) => StopReason::Quota,
         E::PlanRefused(_) => StopReason::Plan,
         E::Auth => StopReason::Auth,
+        E::KeyUnreachable => StopReason::KeyUnreachable,
         E::RateLimited { .. } => StopReason::RateLimit,
         E::ModelGone { .. } => StopReason::ModelGone,
         _ => return None,
     };
     let until = if reason.is_model() {
         now_ms.saturating_add(MODEL_GONE_MS)
+    } else if reason.is_session_only() {
+        now_ms.saturating_add(KEY_UNREACHABLE_MS)
     } else {
         stopped_until_ms(e, now_ms)
     };
@@ -647,6 +658,18 @@ mod tests {
             stopped_until_ms(&delu_ai::LlmError::QuotaExceeded("x".into()), NOW),
             NOW + 3_600_000
         );
+    }
+
+    #[test]
+    fn a_key_store_denial_stops_automatic_reads_for_a_day() {
+        let model = delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "m".into(),
+        };
+        let s = stop_for_failure(&delu_ai::LlmError::KeyUnreachable, &model, "k", NOW)
+            .expect("a denied key store stops automatic reads");
+        assert_eq!(s.reason, delu_ai::StopReason::KeyUnreachable);
+        assert_eq!(s.end_from(NOW), NOW + super::KEY_UNREACHABLE_MS);
     }
 
     #[test]
