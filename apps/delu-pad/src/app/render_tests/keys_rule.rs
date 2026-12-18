@@ -43,7 +43,13 @@ enum Place {
 /// Grid of window points: the title bar, the sidebar, both sides of the text column, the card
 /// column and the window's edges are all on it. The rows of points come in bands, one test each
 /// (see [`Part`]).
-const XS: &[f32] = &[8., 130., 300., 420., 700., 1000., 1130., 1250., 1432.];
+///
+/// Cut from 9 columns to 7 by a mutation run (cargo-mutants on the key code, `target/tmp/mutants*`,
+/// recorded in the commit of proposal 2): a column is dropped only where another column was caught
+/// by exactly the same mutants in every place and every row, so it caught nothing the other did not.
+/// 130 was never told from 8 (both in the sidebar's strip), nor 1250 from 1130 (both in the card
+/// column). 420/700, 300/1000 and 1000/1130 differ in 3 to 6 rows of 119 and stay.
+const XS: &[f32] = &[8., 300., 420., 700., 1000., 1130., 1432.];
 const BANDS: &[&[f32]] = &[&[8., 60., 130.], &[200., 400.], &[560., 890.]];
 
 const KEYS: &[&str] = &[
@@ -665,14 +671,58 @@ fn apart(f: impl FnOnce() + Send) {
     });
 }
 
+/// What a grid keeps of a cell that failed: the cells go on, and a failing run names every one that
+/// failed, not the first. A cell that panics leaves its scene in no state to go on from, so the
+/// scene is dropped and the next cell starts a new one.
+///
+/// A grid that stops at its first failure says little about a change that breaks several cells,
+/// which is what a mutation run (cargo-mutants) has to read to tell which cells catch a change and
+/// which catch nothing the others do not; a real break is quicker to fix with all its cells named.
+#[derive(Default)]
+struct Failures(Vec<String>);
+
+impl Failures {
+    /// `f`, or None when it panicked, with the panic's message kept under `name`.
+    fn cell<R>(&mut self, name: impl FnOnce() -> String, f: impl FnOnce() -> R) -> Option<R> {
+        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+            Ok(r) => Some(r),
+            Err(panic) => {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("a panic with no message");
+                self.0.push(format!("{}: {message}", name()));
+                None
+            }
+        }
+    }
+
+    /// Fails, naming every cell that failed.
+    fn end(self) {
+        assert!(
+            self.0.is_empty(),
+            "{} cells failed:\n{}",
+            self.0.len(),
+            self.0.join("\n")
+        );
+    }
+}
+
 fn every_action(place: Place, part: Part) {
+    let mut failed = Failures::default();
     if part == Part::World {
         // the place as it is, typed in
-        apart(move || {
-            let mut scene = Scene::new(place);
-            let at = shot(&mut scene.run.w, "as entered");
-            scene.probe(&at, &format!("{place:?} as entered"));
-            scene.close();
+        apart(|| {
+            failed.cell(
+                || format!("{place:?} as entered"),
+                || {
+                    let mut scene = Scene::new(place);
+                    let at = shot(&mut scene.run.w, "as entered");
+                    scene.probe(&at, &format!("{place:?} as entered"));
+                    scene.close();
+                },
+            );
         });
     }
     let mut actions = part.actions().into_iter().peekable();
@@ -681,13 +731,16 @@ fn every_action(place: Place, part: Part) {
         apart(|| {
             let mut scene = Scene::new(place);
             for act in actions.by_ref() {
-                if !scene.judge(act) {
-                    break;
+                match failed.cell(|| format!("{place:?}, then {act:?}"), || scene.judge(act)) {
+                    Some(true) => {}
+                    Some(false) => break,
+                    None => return,
                 }
             }
             scene.close();
         });
     }
+    failed.end();
 }
 
 /// By touch a tap on empty space does with the keyboard what it always did: a field on the note
@@ -1152,7 +1205,8 @@ impl Scene {
 
 /// Each menu from `place`, by the pointer and by the keyboard, one app for all while it holds.
 fn menus_over(place: Place, menus: &'static [Menus]) {
-    apart(move || {
+    let mut failed = Failures::default();
+    apart(|| {
         for menu in menus {
             for (by_keyboard, shuts) in [
                 (false, Shuts::Esc),
@@ -1180,19 +1234,25 @@ fn menus_over(place: Place, menus: &'static [Menus]) {
                 {
                     continue;
                 }
-                let mut scene = Scene::new(place);
-                if place == Place::Settings {
-                    let w = &mut scene.run.w;
-                    w.ws.update(&mut w.cx, |ws, cx| {
-                        ws.open_settings(crate::settings::Page::Appearance, cx)
-                    });
-                    asked(&mut w.cx);
-                }
-                scene.under_a_menu(*menu, by_keyboard, shuts);
-                scene.close();
+                failed.cell(
+                    || format!("{place:?}, {menu:?}, by keyboard {by_keyboard}, shut by {shuts:?}"),
+                    || {
+                        let mut scene = Scene::new(place);
+                        if place == Place::Settings {
+                            let w = &mut scene.run.w;
+                            w.ws.update(&mut w.cx, |ws, cx| {
+                                ws.open_settings(crate::settings::Page::Appearance, cx)
+                            });
+                            asked(&mut w.cx);
+                        }
+                        scene.under_a_menu(*menu, by_keyboard, shuts);
+                        scene.close();
+                    },
+                );
             }
         }
     });
+    failed.end();
 }
 
 /// The menus over a place that holds the note's words or a field beside it: one module per place, one
