@@ -10765,7 +10765,7 @@ fn a_comment_lands_right_after_a_new_note_title_renames_the_file(cx: &mut TestAp
     cx.simulate_keystrokes("cmd-shift-k");
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
-    let (editing, cards, errors, file) = ws.read_with(cx, |w, cx| {
+    let (editing, cards, errors, file) = ws.read_with(cx, |w, _| {
         let id = w.current.clone().expect("open");
         let file = w.store.file_path(&id).expect("a file");
         (
