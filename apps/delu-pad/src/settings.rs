@@ -778,13 +778,15 @@ pub fn load() {
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
     }
-    // The saved-key record against the store this run keeps: dropped for a store that keeps
-    // nothing across launches, a beta 2 ChatGPT sign-in counted as signed in until the first
-    // request says otherwise (one owner: `key_state`). Only the first load of a launch; a
-    // later one (another top-level folder) must not drop what this session saved.
+    // The saved-key record against the store this run keeps (one owner: `key_state`): what the
+    // last launch left is dropped for a store that keeps nothing across launches, on the first
+    // load of a launch only (a later one, for another window or top-level folder, must not drop
+    // what this session saved). The rest of the record is normalised on every load, because every
+    // load reads the file again.
     if first_load_of_launch() {
-        crate::key_state::at_load(&mut p.reader, crate::key_state::session_only_at_load());
+        crate::key_state::at_launch(&mut p.reader, crate::key_state::session_only_at_load());
     }
+    crate::key_state::at_load(&mut p.reader);
     // The consent migration (ux-simplify slice 13) runs first, in the same save: any
     // per-provider answer in the file becomes the once-ever answer and the legacy list
     // never reaches disk again.
@@ -831,11 +833,13 @@ pub fn load() {
     apply(p);
 }
 
-/// True on the first call of a launch (every call in a test, which starts each time fresh).
+/// True on the first call of a launch. A test thread is one launch: `clear_prefs_for_test` starts it
+/// and `launch_for_test` starts another, so a test runs the loads of a real start in their real order
+/// (the first one at `main`, then one per window), not every load as the first.
 fn first_load_of_launch() -> bool {
     #[cfg(test)]
     {
-        true
+        FIRST_LOAD.with(|f| f.replace(false))
     }
     #[cfg(not(test))]
     {
@@ -1364,6 +1368,20 @@ pub(crate) fn set_prefs_for_test(p: Preferences) {
 #[cfg(test)]
 pub(crate) fn clear_prefs_for_test() {
     TEST_PREFS.with(|t| *t.borrow_mut() = None);
+    FIRST_LOAD.with(|f| f.set(true));
+}
+
+/// The start of an app launch over the files already in place: the first `load` of a launch, as
+/// `main` runs it before any window. The windows that follow load again, as they do for real.
+#[cfg(test)]
+pub(crate) fn launch_for_test() {
+    FIRST_LOAD.with(|f| f.set(true));
+    load();
+}
+
+#[cfg(test)]
+thread_local! {
+    static FIRST_LOAD: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
 }
 
 /// Reads the preferences without copying them: for paint paths that need one field (A06-07).
