@@ -866,6 +866,10 @@ impl Workspace {
 
     /// A keystroke in the reply field: one save when the typing pauses.
     fn reader_reply_typed(&mut self, cx: &mut Context<Self>) {
+        // The words are the card's draft the moment they are typed: the field only shows them,
+        // and the pause below decides when they reach the file. Whatever rebuilds the panel
+        // around the field, the draft is there to read back.
+        self.reader_stash_reply(cx);
         self.reader.drafts_due = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(crate::app::SAVE_DELAY).await;
             let _ = this.update(cx, |w, cx| w.reader_keep_replies(cx));
@@ -951,7 +955,12 @@ impl Workspace {
         if let Some(b) = self.reader.bridge.as_mut() {
             b.flush_pending_changes();
         }
-        self.reader_reset_note(cx);
+        // Only another note starts its panel over. The note the panel already belongs to (a
+        // retry, a re-sync, a late bind) keeps what the writer has open on it: the card, a reply
+        // typed on it and the keys are theirs, and the refresh below re-derives the rest.
+        if self.reader.doc != self.current {
+            self.reader_reset_note(cx);
+        }
         let Some((path, md)) = self.reader_note(cx) else {
             self.reader.path = None;
             self.reader.doc = None;

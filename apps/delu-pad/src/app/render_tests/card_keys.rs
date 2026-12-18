@@ -20,6 +20,9 @@ use crate::shared_store::SharedStore;
 mod table;
 
 const DESKTOP: (f32, f32) = (1440., 900.);
+/// The instant Delu's card is made at (Unix ms): see `open`.
+const PINNED: u64 = 1_800_000_000_000;
+
 const NOTE: &str = "# Parking\n\nEveryone always loves this parking quota and nobody disagrees with it at all.\n\nA second paragraph to type in.\n";
 
 /// Whose card it is.
@@ -88,7 +91,14 @@ fn open(cx: &mut TestAppContext, kind: Kind) -> Win {
     let id = match kind {
         Kind::Delus => {
             mock_bridge(&ws, cx);
-            a_card(&ws, cx)
+            // A card younger than the margin's freshness window arrives with a drift, and the
+            // window runs on the wall clock: on a loaded machine it would end between two steps
+            // of a test. The card is made at one pinned instant and the test then stands a minute
+            // later, so every step sees it settled.
+            crate::delu_reader::clock::hold_now_ms(PINNED);
+            let id = a_card(&ws, cx);
+            crate::delu_reader::clock::hold_now_ms(PINNED + 60_000);
+            id
         }
         Kind::Yours | Kind::Detached => {
             select_words(&ws, cx, "quota");

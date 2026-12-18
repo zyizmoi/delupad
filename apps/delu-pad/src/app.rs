@@ -2339,9 +2339,8 @@ impl Workspace {
 
     /// The listing that holds the open note's row landed after the note was opened (or after its
     /// row left the window's rows): the row is applied as for any open, and the reader is bound
-    /// only when it is not already bound to this note. `reader_open` starts the note's panel
-    /// state over (selection, open reply and comment fields), so on a note whose reader is
-    /// bound, a late listing must not run it: a reply being typed keeps the keys and its words.
+    /// only when it is not already bound to this note (a late listing has nothing to re-sync, and
+    /// the jump and the evaluation of an open would move the writer's text).
     fn bind_listed_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_open_row(cx);
         if self.reader.doc != self.current {
