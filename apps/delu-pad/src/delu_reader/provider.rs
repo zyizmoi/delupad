@@ -14,9 +14,9 @@ use std::fmt;
 
 use delu_ai::ProviderKind;
 use delu_llm::Auth as ProviderAuth;
-use delu_ports::SecretValue;
+use delu_ports::{PortError, PortFuture, SecretStore, SecretValue};
 
-use crate::delu_settings::Provider;
+use crate::delu_settings::{Provider, Secrets};
 
 /// The port `scripts/dev-proxy` listens on. `scripts/web-ai.sh` passes it at build time; the release build has no proxy.
 #[cfg(feature = "dev-proxy")]
@@ -38,8 +38,10 @@ pub(crate) const PROXY_KEY: &str = "dev-proxy";
 pub(crate) struct Choice {
     pub(crate) provider: Provider,
     pub(crate) model: String,
-    /// The API key from the secret store, if one is saved.
-    pub(crate) key: Option<SecretValue>,
+    /// A key is saved for this provider (the non-secret record in the settings), or the build
+    /// provides one. The key itself is never in a choice: a request reads it from the secret
+    /// store when it is about to go out (see [`KeySource`]).
+    pub(crate) keyed: bool,
     /// Someone is signed in with ChatGPT (only asked for that provider).
     pub(crate) chatgpt: bool,
     /// Someone is signed in with ChatGPT on a Free (identity-only) plan: no plan usage
@@ -54,17 +56,99 @@ pub(crate) struct Choice {
     pub(crate) local_kind: Option<delu_ai::ProviderKind>,
 }
 
+impl Choice {
+    /// The name of the stored secret a request for this choice reads, if it reads one: the
+    /// ChatGPT sign-in's tokens, or the provider's saved key. `None` when nothing stored is
+    /// read (a key the build provides, a provider with no key saved).
+    pub(crate) fn credential(&self) -> Option<&'static str> {
+        if self.provider == Provider::ChatGpt {
+            #[cfg(not(target_family = "wasm"))]
+            return self
+                .chatgpt
+                .then_some(crate::delu_reader::chatgpt::TOKENS_KEY);
+            #[cfg(target_family = "wasm")]
+            return None;
+        }
+        (self.keyed && !self.builtin_key).then(|| self.provider.secret_key())
+    }
+}
+
 impl fmt::Debug for Choice {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Choice")
             .field("provider", &self.provider)
             .field("model", &self.model)
-            .field("key", &self.key.as_ref().map(|_| "<set>"))
+            .field("keyed", &self.keyed)
             .field("chatgpt", &self.chatgpt)
             .field("chatgpt_free", &self.chatgpt_free)
             .field("builtin_key", &self.builtin_key)
             .field("local_kind", &self.local_kind)
             .finish()
+    }
+}
+
+/// Where one request gets its API key: the app's secret store, asked only when the request is
+/// about to go out. A choice never holds the key (see [`Choice::keyed`]), so building a client,
+/// opening Settings or drawing a status line reads nothing; the first request reads the key once
+/// and the store's session cache answers the rest.
+///
+/// It is also the `SecretStore` a `delu-llm` client reads, whatever name the client asks for.
+#[derive(Clone)]
+pub(crate) struct KeySource {
+    store: Secrets,
+    provider: Provider,
+    /// A key of the person's own is saved (the settings record says so). Without one the
+    /// store is never asked: only a key the build provides can answer.
+    saved: bool,
+}
+
+impl KeySource {
+    /// The source for `c`'s provider over `store`.
+    pub(crate) fn for_choice(store: &Secrets, c: &Choice) -> Self {
+        Self {
+            store: store.clone(),
+            provider: c.provider,
+            saved: c.keyed && !c.builtin_key,
+        }
+    }
+
+    /// The key to send now: the saved one (read from the store here and nowhere earlier), else a
+    /// key the build provides. `Ok(None)` is no key at all; `Err` is a store that did not answer
+    /// (the person denied the system prompt), which asking again may fix.
+    pub(crate) async fn key(&self) -> Result<Option<SecretValue>, PortError> {
+        if self.saved {
+            let read = self.store.get(self.provider.secret_key()).await?;
+            if let Some(key) = read.filter(|k| !k.expose().is_empty()) {
+                return Ok(Some(key));
+            }
+        }
+        Ok(crate::delu_settings::builtin::key(self.provider))
+    }
+}
+
+impl SecretStore for KeySource {
+    fn get<'a>(&'a self, _name: &'a str) -> PortFuture<'a, Result<Option<SecretValue>, PortError>> {
+        Box::pin(self.key())
+    }
+
+    fn set<'a>(
+        &'a self,
+        _name: &'a str,
+        _value: SecretValue,
+    ) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async {
+            Err(PortError::Unsupported(
+                "a request only reads its key".into(),
+            ))
+        })
+    }
+
+    fn delete<'a>(&'a self, _name: &'a str) -> PortFuture<'a, Result<(), PortError>> {
+        Box::pin(async {
+            Err(PortError::Unsupported(
+                "a request only reads its key".into(),
+            ))
+        })
     }
 }
 
@@ -120,12 +204,10 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
     {
         return Err("On this computer runs on the desktop app".to_owned());
     }
-    let auth = match (caps.auth, c.key.as_ref().filter(|k| !k.expose().is_empty())) {
-        (delu_ai::AuthMethod::ApiKey, Some(k)) => ProviderAuth {
-            api_key: Some(k.clone()),
-            ..ProviderAuth::default()
-        },
-        (delu_ai::AuthMethod::ApiKey, None) => {
+    let auth = match (caps.auth, c.keyed) {
+        // The key is read by the request itself, from the store, when it goes out.
+        (delu_ai::AuthMethod::ApiKey, true) => ProviderAuth::default(),
+        (delu_ai::AuthMethod::ApiKey, false) => {
             return Err(format!(
                 "Add your {} key in Settings › Delu AI to use a model",
                 c.provider.name()
@@ -144,13 +226,6 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         (delu_ai::AuthMethod::ChatGptOAuth, _) => ProviderAuth::default(),
         _ => ProviderAuth::default(),
     };
-    // A custom server on this computer may take an optional key; send it when one is saved.
-    let mut auth = auth;
-    if matches!(kind, delu_ai::ProviderKind::OpenAiCompatible { .. })
-        && let Some(k) = c.key.as_ref().filter(|k| !k.expose().is_empty())
-    {
-        auth.api_key = Some(k.clone());
-    }
     Ok(Some(Target { kind, auth }))
 }
 
@@ -170,7 +245,7 @@ mod tests {
         Choice {
             provider,
             model: provider.models().first().copied().unwrap_or("").to_owned(),
-            key: key.map(SecretValue::new),
+            keyed: key.is_some(),
             chatgpt: false,
             chatgpt_free: false,
             builtin_key: false,
@@ -213,7 +288,15 @@ mod tests {
             go.auth.base_url.as_deref(),
             Some(format!("{origin}/opencode-go").as_str())
         );
-        assert!(!build(&choice(Provider::ProxyOpenAi, None), None, HoldFlag::new()).test_double);
+        assert!(
+            !build(
+                &choice(Provider::ProxyOpenAi, None),
+                None,
+                &Secrets::open(),
+                HoldFlag::new()
+            )
+            .test_double
+        );
     }
 
     #[test]
@@ -221,7 +304,7 @@ mod tests {
         let c = choice(Provider::default(), None);
         assert_eq!(c.provider, Provider::NotConnected);
         assert!(target(&c).unwrap().is_none());
-        let b = build(&c, None, HoldFlag::new());
+        let b = build(&c, None, &Secrets::open(), HoldFlag::new());
         assert!(
             b.refusal
                 .as_deref()
@@ -234,7 +317,12 @@ mod tests {
 
     #[test]
     fn a_real_provider_without_a_key_is_refused_and_says_what_to_do() {
-        let b = build(&choice(Provider::Anthropic, None), None, HoldFlag::new());
+        let b = build(
+            &choice(Provider::Anthropic, None),
+            None,
+            &Secrets::open(),
+            HoldFlag::new(),
+        );
         assert!(
             b.refusal
                 .as_deref()

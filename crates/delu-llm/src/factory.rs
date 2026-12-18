@@ -278,7 +278,12 @@ impl Configured {
                 let id = credential_id(provider);
                 let key = ProviderCredentials::<delu_ports::MemorySecretStore>::key(&id)
                     .map_err(|_| LlmError::Auth)?;
-                let stored = secrets.get(&key).await.map_err(|_| LlmError::Auth)?;
+                // A store that cannot answer (the person denied the system prompt) is not a
+                // rejected key: it says so, and asking again may work.
+                let stored = secrets
+                    .get(&key)
+                    .await
+                    .map_err(|_| LlmError::KeyUnreachable)?;
                 stored.map_or_else(Auth::default, |s| parse_secret(&s, provider))
             }
         };
@@ -397,6 +402,50 @@ mod tests {
             vec![delu_ai::Message::text(delu_ai::Role::User, "hi")],
         );
         assert_eq!(block_on(c.complete(req)).unwrap_err(), LlmError::Auth);
+    }
+
+    /// A store that cannot answer (the person denied the system prompt) is not a rejected key: the
+    /// request says the key could not be opened, and nothing is sent.
+    #[test]
+    fn a_store_that_cannot_answer_is_not_a_rejected_key() {
+        struct Denied;
+        impl SecretStore for Denied {
+            fn get<'a>(
+                &'a self,
+                _key: &'a str,
+            ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>>
+            {
+                Box::pin(async { Err(delu_ports::PortError::Io("denied".into())) })
+            }
+            fn set<'a>(
+                &'a self,
+                _key: &'a str,
+                _value: SecretValue,
+            ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+                Box::pin(async { Ok(()) })
+            }
+            fn delete<'a>(
+                &'a self,
+                _key: &'a str,
+            ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+                Box::pin(async { Ok(()) })
+            }
+        }
+        let c = client_for(
+            &ProviderConfig::new(ProviderKind::Anthropic, "m"),
+            Arc::new(Denied),
+            "ua/1",
+        )
+        .unwrap();
+        let req = CompletionRequest::new(
+            ProviderConfig::new(ProviderKind::Anthropic, "m").model_ref(),
+            "s",
+            vec![delu_ai::Message::text(delu_ai::Role::User, "hi")],
+        );
+        assert_eq!(
+            block_on(c.complete(req)).unwrap_err(),
+            LlmError::KeyUnreachable
+        );
     }
 
     #[test]

@@ -78,6 +78,7 @@ impl ReaderError {
 /// use delu_reader::friendly_llm;
 /// assert!(friendly_llm(&delu_ai::LlmError::Auth).contains("Settings \u{203a} Delu AI"));
 /// assert!(friendly_llm(&delu_ai::LlmError::ModelRefused { model: "m".into() }).contains("Pick another"));
+/// assert!(friendly_llm(&delu_ai::LlmError::KeyUnreachable).contains("try again"));
 /// let refused = friendly_llm(&delu_ai::LlmError::ProviderRefused { status: 400 });
 /// assert!(refused.contains("AI service turned the request down"), "{refused}");
 /// assert!(!refused.contains("answer didn't come through"), "{refused}");
@@ -87,6 +88,9 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
     match e {
         E::Auth => {
             "Delu couldn't sign in to the model. Add a key, or continue with ChatGPT, in Settings \u{203a} Delu AI.".into()
+        }
+        E::KeyUnreachable => {
+            "Delu couldn't open your saved key. Allow access when your computer asks, then try again.".into()
         }
         E::ModelRefused { .. } => {
             "Delu couldn't use that model with this key. Pick another in Settings \u{203a} Delu AI.".into()
@@ -192,7 +196,9 @@ pub fn stopped_until_ms(e: &delu_ai::LlmError, now_ms: u64) -> u64 {
 }
 
 /// The stop a failed call raises, for the failures that hold automatic
-/// calls: quota, plan, a refused key, a rate limit and a withdrawn model.
+/// calls: quota, plan, a refused key, a rate limit and a withdrawn model. A key
+/// store that did not answer is not here: the hold on it belongs to the key state of the
+/// app, which every automatic caller checks (see `delu-pad`'s `key_state`).
 /// The record names what was asked (provider, model, a fingerprint of the
 /// key or sign-in, never the key), why, and until when: the provider's
 /// named reset, one hour for a timed reason, or a day for a gone model
@@ -582,6 +588,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
             FailureAction::ChangeModel,
             None,
         ),
+        E::KeyUnreachable => plain(
+            "couldn't open your saved key",
+            FailureAction::TryAgain,
+            None,
+        ),
         E::ModelRefused { .. } => plain(
             "that model was refused for this key",
             FailureAction::ChangeModel,
@@ -637,6 +648,19 @@ mod tests {
         assert_eq!(
             stopped_until_ms(&delu_ai::LlmError::QuotaExceeded("x".into()), NOW),
             NOW + 3_600_000
+        );
+    }
+
+    #[test]
+    fn a_key_store_denial_raises_no_stop_here() {
+        // The hold on a key store that did not answer is the app's key state, not a stop.
+        let model = delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Anthropic,
+            model: "m".into(),
+        };
+        assert_eq!(
+            stop_for_failure(&delu_ai::LlmError::KeyUnreachable, &model, "k", NOW),
+            None
         );
     }
 

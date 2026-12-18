@@ -40,6 +40,18 @@ pub enum Error {
     Entropy(getrandom::Error),
 }
 
+impl Error {
+    /// Whether the platform has no keychain service to talk to at all (no Secret Service on
+    /// a desktop Linux session, or no store on the platform), found before any read. A
+    /// keychain that exists but did not answer (a locked keychain whose unlock was
+    /// cancelled, a refused prompt) is not this: the caller asks again instead of giving
+    /// up the keychain for the session.
+    #[must_use]
+    pub fn is_no_keychain_service(&self) -> bool {
+        matches!(self, Self::Keychain(_) | Self::NoKeychain)
+    }
+}
+
 /// Maps an I/O error on the vault-relative `path` to the port error callers can act on.
 ///
 /// `NotFound` and `AlreadyExists` keep their meaning; `Unsupported` is passed on; every
@@ -61,6 +73,13 @@ mod tests {
     use delu_ports::PortError;
 
     use super::{Error, port_error};
+
+    #[test]
+    fn only_a_missing_keychain_service_is_no_service() {
+        assert!(Error::NoKeychain.is_no_keychain_service());
+        assert!(!Error::SecretsFile("wrong passphrase".into()).is_no_keychain_service());
+        assert!(!Error::NotADirectory("a".into()).is_no_keychain_service());
+    }
 
     #[test]
     fn missing_and_existing_keep_their_meaning() {

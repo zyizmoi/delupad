@@ -500,6 +500,7 @@ pub(crate) fn held_reason(
     opted_in: bool,
     disclosure_held: bool,
     refusal: Option<&str>,
+    key_held: bool,
 ) -> &'static str {
     if !opted_in {
         "off"
@@ -513,6 +514,9 @@ pub(crate) fn held_reason(
         "on battery"
     } else if refusal.is_some() {
         "no provider ready"
+    } else if key_held {
+        // The key store did not answer: the same hold the reader shows as stopped.
+        crate::delu_reader::state::Hold::Stopped.as_str()
     } else {
         ""
     }
@@ -771,32 +775,44 @@ mod tests {
             low_power: Some(low),
         };
         assert_eq!(
-            held_reason(s(true, false, false), true, false, false, None),
+            held_reason(s(true, false, false), true, false, false, None, false),
             "off"
         );
         assert_eq!(
-            held_reason(s(false, false, false), true, true, false, None),
+            held_reason(s(false, false, false), true, true, false, None, false),
             "window not focused"
         );
         assert_eq!(
-            held_reason(s(true, true, false), true, true, false, None),
+            held_reason(s(true, true, false), true, true, false, None, false),
             "on battery"
         );
         assert_eq!(
-            held_reason(s(true, true, false), false, true, false, None),
+            held_reason(s(true, true, false), false, true, false, None, false),
             ""
         );
         assert_eq!(
-            held_reason(s(true, false, false), false, true, true, None),
+            held_reason(s(true, false, false), false, true, true, None, false),
             crate::delu_reader::state::say::PERMISSION
         );
         assert_eq!(
-            held_reason(s(true, false, true), false, true, false, None),
+            held_reason(s(true, false, true), false, true, false, None, false),
             "low-power mode"
         );
         assert_eq!(
-            held_reason(s(true, false, false), true, true, false, Some("no key")),
+            held_reason(
+                s(true, false, false),
+                true,
+                true,
+                false,
+                Some("no key"),
+                false
+            ),
             "no provider ready"
+        );
+        assert_eq!(
+            held_reason(s(true, false, false), true, true, false, None, true),
+            "stopped",
+            "a key store that did not answer holds the check"
         );
     }
 

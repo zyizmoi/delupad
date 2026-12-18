@@ -1320,6 +1320,37 @@ impl Workspace {
         crate::settings::prefs().reader.to_settings()
     }
 
+    /// The record of saved keys catches up with what the key store said since the last look
+    /// (a request found a key gone, a refresh cleared the ChatGPT tokens, a keychain that
+    /// does not exist): the one place the record is written, on the UI thread, from what
+    /// `KeyState` was told. Returns whether the record changed.
+    pub(crate) fn reader_settle_saved_keys(&mut self, cx: &mut Context<Self>) -> bool {
+        let keys = crate::delu_settings::secrets(cx).keys().clone();
+        // A hold on the key rose (a caller met a store that did not answer) or ended (a person
+        // asked again, a key was saved, a sign-in landed): what shows it catches up, and the
+        // graph looks again at whether its checks may go.
+        if keys.take_hold_changed() {
+            self.reader_refresh_stopped(cx);
+            self.graph.update(cx, |g, cx| g.evaluate_checks(cx));
+        }
+        let changes = keys.take_changes();
+        if changes.is_empty()
+            || !crate::key_state::would_change(&changes, &crate::settings::prefs().reader)
+        {
+            return false;
+        }
+        self.set_pref(
+            |p| {
+                for change in &changes {
+                    change.apply(&mut p.reader);
+                }
+            },
+            cx,
+        );
+        cx.notify();
+        true
+    }
+
     /// The Delu page changed: the running session follows it (settings, cap, provider).
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = crate::settings::prefs().reader;
@@ -1359,7 +1390,7 @@ impl Workspace {
                 delu_ai::StopSubject {
                     provider: choice.provider.kind(),
                     model: choice.model.clone(),
-                    key: credential_stamp(cx, &choice),
+                    key: credential_stamp(&crate::settings::prefs().reader, &choice),
                 }
             },
             super::bridge::Bridge::stop_subject,
@@ -1371,6 +1402,7 @@ impl Workspace {
     /// matched against it and nothing has to be cleared or lowered.
     pub(crate) fn reader_refresh_stopped(&mut self, cx: &mut Context<Self>) {
         let now = super::clock::now_ms();
+
         // The provider's own model list, when it answered this session: a
         // model it names again is offered again, so its gone stop ends
         // before the bar or a press reads it. No answer changes nothing.
@@ -1404,9 +1436,22 @@ impl Workspace {
                     .cloned()
             }
         };
-        let shown = stop.as_ref().and_then(|s| {
-            super::state::Stopped::from_stop(s, now, super::env::tz_offset_at_ms(now))
-        });
+        // The key store's refusal is the key state's hold, not an entry of the stop list: it
+        // shows the same way, from the one fact every automatic caller checks.
+        let shown = stop
+            .as_ref()
+            .and_then(|s| {
+                super::state::Stopped::from_stop(s, now, super::env::tz_offset_at_ms(now))
+            })
+            .or_else(|| {
+                let since = self.reader.key_hold.since(now)?;
+                let c = self.reader.choice.as_ref()?;
+                Some(super::state::Stopped::key_unreachable(
+                    c.provider.name(),
+                    &c.model,
+                    since,
+                ))
+            });
         if self.reader.stopped != shown {
             self.reader.stopped = shown;
             cx.notify();
@@ -1443,6 +1488,9 @@ impl Workspace {
 
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
     pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
+        // What the key store said since the last look reaches the record first, so the choice
+        // below is made from it.
+        self.reader_settle_saved_keys(cx);
         let choice = crate::delu_settings::reader_choice(cx);
         let prefs = crate::settings::prefs().reader;
         // The consent sheet's answer is part of the settings, not the client: it changes while the
@@ -1463,7 +1511,7 @@ impl Workspace {
             b.set_pending_stamp(stamp.clone());
             // What a stop is matched against follows the choice: a changed
             // key or sign-in ends the stops raised under the old one.
-            b.set_key_stamp(credential_stamp(cx, &choice));
+            b.set_key_stamp(credential_stamp(&prefs, &choice));
         }
         // The local context cap can arrive after the client was built (the probe's
         // answer), so it follows the choice even when the client itself does not change.
@@ -1493,9 +1541,11 @@ impl Workspace {
         #[cfg(target_family = "wasm")]
         let bearer: Option<provider::Bearer> = None;
         let switched = self.reader.choice.is_some();
+        let secrets = crate::delu_settings::secrets(cx);
         let mut built = crate::delu_egress::build(
             &choice,
             bearer.as_ref(),
+            &secrets,
             crate::delu_egress::HoldFlag::new(),
         );
         // A saved pick the provider no longer lists refuses by name,
@@ -1513,7 +1563,7 @@ impl Workspace {
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_client(&built);
         }
-        self.reader.decider = super::decide::decider(&choice);
+        self.reader.decider = super::decide::decider(&choice, &secrets);
         if let Some(b) = self.reader.bridge.as_mut() {
             b.set_gate(
                 self.reader
@@ -1540,8 +1590,10 @@ impl Workspace {
             let until = crate::settings::prefs().reader.gate_refused_until_ms;
             d.set_refused_until(until);
         }
+        self.reader.key_hold = crate::key_state::KeyHold::for_choice(&secrets, &choice);
         self.graph_push_llm(
             crate::delu_graph::LlmHandle {
+                key_hold: self.reader.key_hold.clone(),
                 client: built.client.clone(),
                 model: built.model.clone(),
                 test_double: built.test_double,
@@ -1610,7 +1662,7 @@ impl Workspace {
             Hold::Battery
         } else if !self.reader.spend.borrow().allows_auto(now) {
             Hold::DailyLimit
-        } else if self.reader.stopped_active(now) {
+        } else if self.reader.automatic_held(now) {
             Hold::Stopped
         } else if self.reader.consent_held {
             Hold::Consent
@@ -2332,7 +2384,7 @@ impl Workspace {
         self.reader_sync_client(cx);
         // H1: the on-save path is automatic — a used-up plan stops it too
         // (Check me, in `reader_check_from`, is the only exception).
-        if self.reader.stopped_active(super::clock::now_ms()) {
+        if self.reader.automatic_held(super::clock::now_ms()) {
             return;
         }
         if self.reader.consent_held {
@@ -2798,7 +2850,7 @@ impl Workspace {
         // already hold; this is the last gate): the run goes back unstarted
         // so its blocks stay pending, and no call is sent. Check me
         // (`manual`) is the only exception.
-        if !run.plan().manual && self.reader.stopped_active(super::clock::now_ms()) {
+        if !run.plan().manual && self.reader.automatic_held(super::clock::now_ms()) {
             forget_interrupted(&check);
             self.reader_unstarted(run, "stopped");
             self.reader_evaluate(cx);
@@ -3292,6 +3344,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let manual = run.plan().manual;
+        // A request that found the key gone, or the ChatGPT tokens cleared, has told the key
+        // state: the record follows before anything below looks at it.
+        self.reader_settle_saved_keys(cx);
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
         let stopped_by_author = run_ui.as_ref().is_some_and(|r| r.stopped_by_author);
@@ -4273,7 +4328,7 @@ impl Workspace {
             return false;
         }
         d.busy = true;
-        let (gate, gate_key) = (d.gate.clone(), d.key.clone());
+        let (gate, gate_key_source) = (d.gate.clone(), d.key.clone());
         let title = path
             .rsplit('/')
             .next()
@@ -4283,9 +4338,36 @@ impl Workspace {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut done = Vec::new();
+            // The gate's key is read here, when the batch goes out; never earlier, and off the
+            // UI thread (a keychain prompt must not freeze the window).
+            let gate_key = match gate_key_source
+                .get_in_background(cx.background_executor())
+                .await
+            {
+                Ok(key) => key,
+                Err(_) => {
+                    // The key store did not answer. Nothing is asked of the gate, and nothing
+                    // asks the store again by itself: the failure is the same stop a request
+                    // would raise, until a person acts.
+                    let _ = this.update(cx, |w, cx| w.reader_gate_key_unreachable(cx));
+                    return;
+                }
+            };
             for t in pending {
                 let t0 = super::clock::now_ms();
-                let ask = Box::pin(gate.assess_measured(&*egress, &gate_key, &t.text, &title));
+                let Some(gate_key) = gate_key.as_ref() else {
+                    done.push(super::decide::Assessed {
+                        block_id: t.block_id,
+                        text: t.text,
+                        outcome: delu_ai::RemoteOutcome::FailedOpen(
+                            "no key for the decision model".into(),
+                        ),
+                        usage: None,
+                        ms: 0,
+                    });
+                    continue;
+                };
+                let ask = Box::pin(gate.assess_measured(&*egress, gate_key, &t.text, &title));
                 let limit = Box::pin(cx.background_executor().timer(DECISION_LIMIT));
                 let (outcome, usage) = match futures::future::select(ask, limit).await {
                     futures::future::Either::Left((r, _)) => r,
@@ -4307,6 +4389,25 @@ impl Workspace {
         })
         .detach();
         true
+    }
+
+    /// The decision gate could not read its key (the store did not answer). The refusal is
+    /// already the key state's hold, raised by the read itself like for every other caller, so
+    /// the gate is not asked again for the next paragraph and the system prompt does not come
+    /// back by itself; this lets what shows the hold catch up.
+    pub(crate) fn reader_gate_key_unreachable(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.reader.decider.as_mut() {
+            d.busy = false;
+        }
+        self.reader_key_hold_changed(cx);
+    }
+
+    /// A caller met a store that did not answer (or one that was held answered): the hold
+    /// is shown, and the next automatic work is looked at again.
+    pub(crate) fn reader_key_hold_changed(&mut self, cx: &mut Context<Self>) {
+        self.reader_settle_saved_keys(cx);
+        self.reader_refresh_stopped(cx);
+        self.reader_evaluate(cx);
     }
 
     fn reader_decided(
@@ -6268,10 +6369,12 @@ fn pending_stamp(
     prefs: &crate::delu_settings::ReaderPrefs,
     held: bool,
 ) -> String {
-    let key_hash = choice
-        .key
-        .as_ref()
-        .map_or_else(|| "none".to_owned(), |k| stamp_hash(k.expose()));
+    // From the non-secret record (the key's hint): the stamp never opens the key store.
+    let key_hash = if choice.keyed {
+        credential_stamp(prefs, choice)
+    } else {
+        "none".to_owned()
+    };
     format!(
         "{:?}|{}|{:?}|{}|{}|{key_hash}",
         choice.provider,
@@ -6283,24 +6386,26 @@ fn pending_stamp(
 }
 
 /// A non-reversible fingerprint of the credential a choice runs on (never
-/// the key): the saved key's hash, the signed-in account's hash, the
+/// the key): the hash of the saved key's hint, the signed-in account, the
 /// built-in key's marker, or nothing when there is no credential. Stops are
-/// matched against it, so another key or sign-in ends them by itself.
-fn credential_stamp(cx: &mut gpui::App, choice: &super::provider::Choice) -> String {
-    #[cfg(target_family = "wasm")]
-    let _ = cx;
-    if let Some(k) = &choice.key {
-        return stamp_hash(k.expose());
-    }
+/// matched against it, so another key or sign-in ends them by itself. It is
+/// worked out from the settings' non-secret record alone: the key store is
+/// never opened for it.
+fn credential_stamp(
+    prefs: &crate::delu_settings::ReaderPrefs,
+    choice: &super::provider::Choice,
+) -> String {
     if choice.chatgpt {
-        #[cfg(not(target_family = "wasm"))]
-        if let Some(account) = super::chatgpt::account(&crate::delu_settings::secrets(cx)) {
-            return stamp_hash(&account);
-        }
-        return "chatgpt".to_owned();
+        return prefs
+            .chatgpt_signin
+            .as_ref()
+            .map_or_else(|| "chatgpt".to_owned(), |s| stamp_hash(&s.account));
     }
     if choice.builtin_key {
         return stamp_hash("builtin");
+    }
+    if choice.keyed {
+        return stamp_hash(prefs.key_hint(choice.provider).unwrap_or("saved"));
     }
     String::new()
 }
