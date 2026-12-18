@@ -2296,6 +2296,15 @@ impl Workspace {
         }
     }
 
+    /// Binds everything that follows the open note to it: the reader (its path, bridge and
+    /// margin, which decide the top bar's Delu mark, Connections and Check me) and the Graph's
+    /// model of its library. The one place a note's panels are bound: `open` and the listing
+    /// that lands after it both come here.
+    fn bind_note_panels(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reader_open(window, cx);
+        self.graph_open(cx);
+    }
+
     /// The first listing came back (`loading`): the rows, and the document
     /// the window starts on unless one was opened meanwhile. The loading
     /// layer fades out over whatever the note area shows then.
@@ -2310,6 +2319,13 @@ impl Workspace {
         self.sort();
         self.refresh_refusals(cx);
         self.load_page_view();
+        // A note opened before its listing came back (a folder just added opens its first note
+        // at once, and the listing is off the main thread) found no row to bind its panels to:
+        // the rows are here now, so the open note's panels (the top bar's Delu mark, Connections
+        // and Check me) bind to it as they do for any open.
+        if self.current.is_some() && self.reader.doc != self.current {
+            self.bind_note_panels(window, cx);
+        }
         self.load_cover = matches!(self.view, View::Default | View::Folder);
         if std::mem::take(&mut self.start_later)
             && self.current.is_none()
@@ -3307,8 +3323,7 @@ impl Workspace {
         if let Some(ed) = self.editor.clone() {
             self.begin_title_travel(id, &ed, cx);
         }
-        self.reader_open(window, cx);
-        self.graph_open(cx);
+        self.bind_note_panels(window, cx);
         // Pasted images belong to this document's top-level folder, and it has its own look.
         if self.store.set_active(id) {
             cx.defer(crate::settings::top_switched);
