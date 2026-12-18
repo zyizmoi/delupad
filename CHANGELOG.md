@@ -6,7 +6,7 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 `just owner-release` (docs/development/versioning.md).
 
-## [0.2.0-beta.3] - 2026-12-17
+## [0.2.0-beta.3] - 2026-12-18
 
 *Third closed-beta build for testers. Thank you for trying Delupad. Your build
 stamp (in Settings → About) should read `0.2.0-beta.3` followed by the build
