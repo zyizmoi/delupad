@@ -1,0 +1,46 @@
+{
+  "build": "beta-3",
+  "note": "The items this build left in the OS keychain: service, account (keyring \"username\"), the attributes Delupad sets (only these two), and a made-up value. Never a real secret.",
+  "items": [
+    {
+      "service": "Delupad AI keys",
+      "account": "reader.anthropic",
+      "attributes": {
+        "service": "Delupad AI keys",
+        "username": "reader.anthropic"
+      },
+      "secret": "sk-ant-fake-fixture-example-0000",
+      "secret_kind": "AI provider key, raw string"
+    },
+    {
+      "service": "Delupad sync and git",
+      "account": "delu-sync/v1/identity",
+      "attributes": {
+        "service": "Delupad sync and git",
+        "username": "delu-sync/v1/identity"
+      },
+      "secret": "fixture-identity-not-a-secret",
+      "secret_kind": "Delu Sync identity"
+    },
+    {
+      "service": "Delupad sync and git",
+      "account": "git-token:fixture.example",
+      "attributes": {
+        "service": "Delupad sync and git",
+        "username": "git-token:fixture.example"
+      },
+      "secret": "fixture-git-token-not-a-secret",
+      "secret_kind": "git token for a host"
+    },
+    {
+      "service": "pad.delu.reader",
+      "account": "reader.openai",
+      "attributes": {
+        "service": "pad.delu.reader",
+        "username": "reader.openai"
+      },
+      "secret": "sk-fake-fixture-left-behind-by-beta-2-0000",
+      "secret_kind": "AI provider key still under the legacy service: beta.3 migrates it on first read"
+    }
+  ]
+}

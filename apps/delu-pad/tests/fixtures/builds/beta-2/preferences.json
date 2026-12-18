@@ -1,0 +1,44 @@
+{
+  "prefs_schema": 1,
+  "theme": "craft",
+  "feishu": false,
+  "remote_images": false,
+  "seen_version": "0.2.0-beta.2",
+  "getting_started_seen": true,
+  "motion": "low",
+  "appearance": "dark",
+  "cjk_spacing": false,
+  "hide_outline": false,
+  "paragraph_focus": true,
+  "typewriter": true,
+  "reader": {
+    "provider": "anthropic",
+    "model": "claude-haiku-4-5",
+    "cadence": "paragraph",
+    "on_save_check": false,
+    "battery_on_ask": true,
+    "max_notes": 3,
+    "kinds": [
+      true,
+      true,
+      true,
+      true,
+      true
+    ],
+    "opencode_terms": false,
+    "consent_once": true,
+    "daily_cap_cents": 100,
+    "dev": false,
+    "spent_day": 0,
+    "spent_micro": 0,
+    "spent_runs": 0,
+    "key_hints": [
+      [
+        "reader.anthropic",
+        "sk-ant-…0000"
+      ]
+    ],
+    "consent_declined": false,
+    "chatgpt_host_id": ""
+  }
+}

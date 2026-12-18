@@ -1525,50 +1525,38 @@ pub(crate) fn consent_held(
         && choice.is_some_and(|c| c.keyed || c.chatgpt || p.is_dev_proxy())
 }
 
-/// [`consent_held`] from what Settings can see (the saved-key record and the sign-in).
+/// [`consent_held`] from what Settings can see: the provider in use is a remote one and the
+/// once-ever answer is missing.
 #[must_use]
-pub(crate) fn settings_consent_held(prefs: &ReaderPrefs, signed_in: bool) -> bool {
-    let p = prefs.provider;
-    p.is_remote()
-        && !prefs.is_confirmed()
-        && (prefs.key_saved(p)
-            || builtin::present(p)
-            || (signed_in && p.caps().auth == Auth::SignIn)
-            || p.is_dev_proxy())
+pub(crate) fn settings_consent_held(prefs: &ReaderPrefs) -> bool {
+    in_use_provider(prefs).is_some_and(Provider::is_remote) && !prefs.is_confirmed()
 }
 
-/// Whether `p` has what it needs to send: a saved key, a key the build provides (a personal
-/// build's baked key), or a ChatGPT sign-in. Settings asks this on key saves and provider picks
-/// (the sheet's trigger).
+/// Whether `p` has what it needs to send: a key or sign-in of the person's own
+/// ([`user_connected`]), a key the build provides (a personal build's baked key), or a dev proxy.
+/// A fact about one provider, for a row that is only looked at (the sheet's trigger on a key save);
+/// which provider is *in use* is [`in_use_provider`] alone.
 pub(crate) fn provider_ready(prefs: &ReaderPrefs, p: Provider) -> bool {
-    prefs.key_saved(p)
-        || builtin::present(p)
-        || (p.caps().auth == Auth::SignIn && prefs.chatgpt_account().is_some())
-        || p.is_dev_proxy()
+    user_connected(prefs, p) || builtin::present(p) || p.is_dev_proxy()
 }
 
-/// Nothing connected is in use: the active provider (if any) has no saved
-/// key, sign-in or built-in key behind it, and is not a local server found
-/// with a model or a saved custom address. A merely looked-at row that
-/// connects (a local server found) may then become active by itself; when
-/// something connected is in use it never switches the person underneath.
+/// Nothing connected is in use ([`in_use_provider`] says none), or the one in use is the local row
+/// with no server found behind it (no model found, no saved custom address). A merely looked-at row
+/// that connects (a local server found) may then become active by itself; when something
+/// connected is in use it never switches the person underneath.
 pub(crate) fn nothing_connected_in_use(cx: &mut App, prefs: &ReaderPrefs) -> bool {
-    let p = effective_provider(prefs);
-    if p == Provider::NotConnected {
-        return true;
+    match in_use_provider(prefs) {
+        None => true,
+        Some(Provider::OnThisComputer) => {
+            let found_model = cx.try_global::<ReaderUi>().is_some_and(|ui| {
+                ui.local_found
+                    .as_ref()
+                    .is_some_and(|f| !f.models.is_empty())
+            });
+            !found_model && !Provider::custom_address_in_use(prefs)
+        }
+        Some(_) => false,
     }
-    if provider_ready(prefs, p) {
-        return false;
-    }
-    if p == Provider::OnThisComputer {
-        let found_model = cx.try_global::<ReaderUi>().is_some_and(|ui| {
-            ui.local_found
-                .as_ref()
-                .is_some_and(|f| !f.models.is_empty())
-        });
-        return !found_model && !Provider::custom_address_in_use(prefs);
-    }
-    true
 }
 
 /// Whether the user themselves connected `p`: a saved key of theirs or a ChatGPT
@@ -1654,6 +1642,20 @@ pub(crate) fn use_counting_secrets(
 /// in place of the app's, for the page too.
 #[cfg(all(test, not(target_family = "wasm")))]
 pub(crate) fn use_secrets_for_test(cx: &mut App, store: Secrets) {
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().secrets = store.clone();
+    }
+    cx.set_global(SharedSecrets(store));
+}
+
+/// `store` as the app's key store under the session cache, unread: the compatibility tests of what
+/// each shipped build left in the keychain (`build_compat.rs`).
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(crate) fn use_secret_store_for_test(
+    cx: &mut App,
+    store: std::sync::Arc<dyn SecretStore + Send + Sync>,
+) {
+    let store = Secrets::over(store);
     if cx.has_global::<ReaderUi>() {
         cx.global_mut::<ReaderUi>().secrets = store.clone();
     }
@@ -2546,6 +2548,13 @@ pub(crate) fn viewed_provider(cx: &App, prefs: &ReaderPrefs) -> Provider {
     effective_provider(prefs)
 }
 
+/// THE answer to "is AI set up, and which provider is in use": the heading, the rows, the
+/// press, the decision gate, the Graph, Getting started and the top bar all ask this and nothing
+/// else. The record alone speaks (a key's hint, a sign-in): it never reads the key store, so it is
+/// the same at start, in Settings and at a press. `key_state::at_load` puts the lone provider that
+/// is set up in use when the file names none, so a saved key with nothing in use does not outlive a
+/// load.
+///
 /// The provider in use, if one is connected: the effective provider when
 /// it can send (a saved key, a sign-in, a built-in key, a dev proxy) or is
 /// the local row. A saved remote choice with nothing behind it (its key
@@ -5135,7 +5144,7 @@ impl Workspace {
         }
         let in_use_p = in_use_provider(&prefs);
         let state = status_state(cx, &prefs, in_use_p);
-        let held = settings_consent_held(&prefs, signed_in);
+        let held = settings_consent_held(&prefs);
         let layout = delu_mobile::metrics::current();
         let narrow_medium = layout == Layout::Overlay
             && f32::from(window.viewport_size().width) < delu_mobile::TWO_COLUMN_MIN;
@@ -6270,9 +6279,7 @@ impl Workspace {
             }
         };
         let signed_in = prefs.chatgpt_account().is_some();
-        let keyed = prefs.key_saved(p)
-            || builtin::present(p)
-            || (p.caps().auth == Auth::SignIn && signed_in);
+        let keyed = user_connected(prefs, p) || builtin::present(p);
         // The check's answer, shown once here in the field (never also on the
         // row). A fact about the key, never a mood: Works only after the
         // provider answered, or a sign-in returned.
@@ -11478,7 +11485,7 @@ mod tests {
         };
         assert!(!local.is_confirmed(), "no sheet was ever answered");
         assert!(
-            !settings_consent_held(&local, false),
+            !settings_consent_held(&local),
             "a loopback server is never held"
         );
         let mut cloud = ReaderPrefs {
@@ -11487,11 +11494,11 @@ mod tests {
         };
         cloud.set_key_hint(Provider::OpenAi, Some(key_hint_for("sk-test")));
         assert!(
-            settings_consent_held(&cloud, false),
+            settings_consent_held(&cloud),
             "the first cloud key is held for consent"
         );
         cloud.confirm();
-        assert!(!settings_consent_held(&cloud, false));
+        assert!(!settings_consent_held(&cloud));
     }
 
     /// The old Ollama and LM Studio rows fold into On this computer at load, model kept.
@@ -11547,21 +11554,22 @@ mod tests {
                 provider: p,
                 ..ReaderPrefs::default()
             };
-            assert!(!settings_consent_held(&prefs, false), "{p:?} no key yet");
+            assert!(!settings_consent_held(&prefs), "{p:?} no key yet");
             prefs.set_key_hint(p, Some(key_hint_for("sk-test")));
-            assert!(settings_consent_held(&prefs, false), "{p:?} held");
+            assert!(settings_consent_held(&prefs), "{p:?} held");
             prefs.confirm();
-            assert!(!settings_consent_held(&prefs, false), "{p:?} confirmed");
+            assert!(!settings_consent_held(&prefs), "{p:?} confirmed");
         }
-        let prefs = ReaderPrefs {
+        let mut prefs = ReaderPrefs {
             provider: Provider::ChatGpt,
             ..ReaderPrefs::default()
         };
-        assert!(settings_consent_held(&prefs, true), "ChatGPT held");
-        assert!(
-            !settings_consent_held(&prefs, false),
-            "signed out: not ready"
-        );
+        assert!(!settings_consent_held(&prefs), "signed out: not ready");
+        prefs.chatgpt_signin = Some(ChatGptSignIn {
+            account: "someone".to_owned(),
+            free: false,
+        });
+        assert!(settings_consent_held(&prefs), "ChatGPT held");
     }
 
     /// An unavailable saved provider (the local row on web or Android, synced

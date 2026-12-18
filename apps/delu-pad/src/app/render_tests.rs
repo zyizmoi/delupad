@@ -9,6 +9,12 @@
 mod ai;
 
 #[cfg(not(target_family = "wasm"))]
+mod build_keychains;
+
+#[cfg(not(target_family = "wasm"))]
+mod build_libraries;
+
+#[cfg(not(target_family = "wasm"))]
 #[path = "render_tests/card_keys.rs"]
 mod card_keys;
 

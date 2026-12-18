@@ -3628,9 +3628,9 @@ impl Workspace {
         // primary control is Start writing either way.
         let connected = {
             let prefs = crate::settings::prefs().reader;
-            let p = crate::delu_settings::effective_provider(&prefs);
-            (p.is_remote() && crate::delu_settings::user_connected(&prefs, p))
-                .then(|| p.name().to_owned())
+            crate::delu_settings::in_use_provider(&prefs)
+                .filter(|p| p.is_remote() && crate::delu_settings::user_connected(&prefs, *p))
+                .map(|p| p.name().to_owned())
         };
         let mut tail = div().flex().flex_col();
         if let Some(name) = connected {

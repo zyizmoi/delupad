@@ -20,6 +20,8 @@ mod shell;
 #[global_allocator]
 static ALLOC: big_alloc::Alloc = big_alloc::Alloc;
 mod assets;
+#[cfg(all(test, not(target_family = "wasm"), not(target_os = "android")))]
+mod build_compat;
 mod buildinfo;
 mod changelog;
 mod clipboard;

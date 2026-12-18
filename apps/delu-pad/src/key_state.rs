@@ -328,24 +328,40 @@ pub(crate) fn would_change(changes: &[RecordChange], reader: &ReaderPrefs) -> bo
 /// (a beta 2 sign-in, found again by the first request).
 pub(crate) const UNVERIFIED_ACCOUNT: &str = "ChatGPT account";
 
-/// The record as the app starts. Run once per launch, on the preferences just read.
+/// What the last launch left in the record, as the app starts: run on the first load of a launch
+/// only (a later load, for another window or top-level folder, must not drop what this session
+/// saved).
 ///
-/// * A store that keeps nothing across launches (the web, every debug build, a run with
-///   `DELU_IN_MEMORY_SECRETS`) cannot back the record: it is dropped, so the app never
-///   claims a key it no longer holds.
+/// A store that keeps nothing across launches (the web, every debug build, a run with
+/// `DELU_IN_MEMORY_SECRETS`) cannot back the record: it is dropped, so the app never claims a key
+/// it no longer holds.
+pub(crate) fn at_launch(reader: &mut ReaderPrefs, session_only: bool) {
+    if session_only {
+        reader.key_hints.clear();
+        reader.chatgpt_signin = None;
+    }
+}
+
+/// The record as the file has it, on **every** load of the preferences. Each load reads the file
+/// again (one per window, one per top-level folder in front), and these steps only change the
+/// record in memory, so a step that ran on the first load alone was undone by the next one: the
+/// provider the first load put in use was the file's again once the window loaded it (the
+/// 18 Dec 2026 update from a build that saved a key and never used it). They are functions of the
+/// record alone, so running them on each load is harmless and nothing reads the key store.
+///
 /// * A beta 2 file has no sign-in record. ChatGPT in use with none counts as signed in; the
 ///   first request reads the tokens and writes the record, or finds none and moves to the
 ///   signed-out state ([`RecordChange::SignIn`]). Never silently off.
 /// * AI is on once a provider is set up (owner rule): a record with exactly one provider set
 ///   up (a saved key or a sign-in) and nothing in use puts that provider in use. A file from
-///   an older build can hold that when the check that used to come first never finished. It
-///   is a change of the record alone, so nothing reads the key store. With two or more set
-///   up Delu never picks between them: the rows offer Use.
-pub(crate) fn at_load(reader: &mut ReaderPrefs, session_only: bool) {
-    if session_only {
-        reader.key_hints.clear();
-        reader.chatgpt_signin = None;
-    } else if reader.provider == Provider::ChatGpt && reader.chatgpt_signin.is_none() {
+///   an older build can hold that when the check that used to come first never finished. With
+///   two or more set up Delu never picks between them: the rows offer Use.
+pub(crate) fn at_load(reader: &mut ReaderPrefs) {
+    // a store that keeps nothing has no tokens for a beta 2 sign-in to stand for
+    if reader.provider == Provider::ChatGpt
+        && reader.chatgpt_signin.is_none()
+        && !session_only_at_load()
+    {
         reader.chatgpt_signin = Some(ChatGptSignIn {
             account: UNVERIFIED_ACCOUNT.to_owned(),
             free: false,
@@ -676,12 +692,12 @@ mod tests {
             account: "ada@example.test".into(),
             free: false,
         });
-        at_load(&mut reader, true);
+        at_launch(&mut reader, true);
         assert!(reader.key_hints.is_empty());
         assert_eq!(reader.chatgpt_signin, None);
         // A store that keeps keys leaves the record as it is.
         let mut reader = recorded();
-        at_load(&mut reader, false);
+        at_load(&mut reader);
         assert!(reader.key_saved(Provider::OpenAi));
     }
 
@@ -691,7 +707,7 @@ mod tests {
     fn one_saved_key_and_nothing_in_use_is_adopted_at_load() {
         let mut reader = recorded();
         assert_eq!(reader.provider, Provider::NotConnected);
-        at_load(&mut reader, false);
+        at_load(&mut reader);
         assert_eq!(reader.provider, Provider::OpenAi);
         assert_eq!(
             crate::delu_settings::in_use_provider(&reader),
@@ -703,14 +719,39 @@ mod tests {
             account: "ada@example.test".into(),
             free: false,
         });
-        at_load(&mut reader, false);
+        at_load(&mut reader);
         assert_eq!(reader.provider, Provider::ChatGpt);
         // what is in use is never replaced
         let mut reader = recorded();
         reader.set_key_hint(Provider::Anthropic, Some(key_hint_for("sk-ant-0000")));
         reader.pick_provider(Provider::Anthropic);
-        at_load(&mut reader, false);
+        at_load(&mut reader);
         assert_eq!(reader.provider, Provider::Anthropic);
+    }
+
+    /// The loads of a launch each read the file again, so what the first one puts in use must be
+    /// in use after the next (the window's own): the 18 Dec 2026 update, from the real file.
+    #[test]
+    fn the_adopted_provider_survives_the_loads_that_follow_the_first() {
+        let name = "key_state_adopt_every_load";
+        let _root = delu_doc::app_dirs::reset_test_root(name);
+        crate::settings::clear_prefs_for_test();
+        let mut prefs = crate::settings::Preferences::default();
+        prefs.reader = recorded();
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("the folder");
+        std::fs::write(&file, serde_json::to_string(&prefs).expect("serializes")).expect("writes");
+        crate::settings::launch_for_test();
+        let in_use = || crate::delu_settings::in_use_provider(&crate::settings::prefs().reader);
+        assert_eq!(
+            in_use(),
+            Some(Provider::OpenAi),
+            "the first load of the launch"
+        );
+        crate::settings::load();
+        assert_eq!(in_use(), Some(Provider::OpenAi), "a window's load");
+        crate::settings::load();
+        assert_eq!(in_use(), Some(Provider::OpenAi), "another folder's load");
     }
 
     /// Two set up and none in use: Delu never picks between providers itself.
@@ -718,7 +759,7 @@ mod tests {
     fn two_saved_keys_and_nothing_in_use_are_left_for_the_person_at_load() {
         let mut reader = recorded();
         reader.set_key_hint(Provider::Anthropic, Some(key_hint_for("sk-ant-0000")));
-        at_load(&mut reader, false);
+        at_load(&mut reader);
         assert_eq!(reader.provider, Provider::NotConnected);
         assert_eq!(crate::delu_settings::in_use_provider(&reader), None);
         // a key and a sign-in are two as well
@@ -727,7 +768,7 @@ mod tests {
             account: "ada@example.test".into(),
             free: false,
         });
-        at_load(&mut reader, false);
+        at_load(&mut reader);
         assert_eq!(reader.provider, Provider::NotConnected);
     }
 
@@ -773,7 +814,7 @@ mod tests {
             None,
             "a beta 2 file has no record"
         );
-        at_load(&mut reader, false);
+        at_load(&mut reader);
         assert_eq!(reader.chatgpt_account(), Some(UNVERIFIED_ACCOUNT));
         assert!(
             crate::delu_settings::user_connected(&reader, Provider::ChatGpt),
@@ -788,7 +829,7 @@ mod tests {
         assert_eq!(reader.chatgpt_account(), None);
         assert_eq!(reader.provider, Provider::NotConnected);
         // A later load of that file does not make it a beta 2 file again.
-        at_load(&mut reader, false);
+        at_load(&mut reader);
         assert_eq!(reader.chatgpt_account(), None);
     }
 
