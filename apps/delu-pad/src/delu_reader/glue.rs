@@ -1320,6 +1320,38 @@ impl Workspace {
         crate::settings::prefs().reader.to_settings()
     }
 
+    /// The record of saved keys catches up with what the key store said since the last look
+    /// (a request found a key gone, a refresh cleared the ChatGPT tokens, a keychain that
+    /// does not exist): the one place the record is written, on the UI thread, from what
+    /// `KeyState` was told. Returns whether the record changed.
+    pub(crate) fn reader_settle_saved_keys(&mut self, cx: &mut Context<Self>) -> bool {
+        let keys = crate::delu_settings::secrets(cx).keys().clone();
+        // A key store that did not answer has answered since (a person asked again, a key was
+        // saved, a sign-in landed): the stop it raised says nothing now.
+        if keys.take_recovered()
+            && let Some(b) = self.reader.bridge.as_mut()
+            && b.end_key_unreachable()
+        {
+            self.reader_refresh_stopped(cx);
+        }
+        let changes = keys.take_changes();
+        if changes.is_empty()
+            || !crate::key_state::would_change(&changes, &crate::settings::prefs().reader)
+        {
+            return false;
+        }
+        self.set_pref(
+            |p| {
+                for change in &changes {
+                    change.apply(&mut p.reader);
+                }
+            },
+            cx,
+        );
+        cx.notify();
+        true
+    }
+
     /// The Delu page changed: the running session follows it (settings, cap, provider).
     pub(crate) fn reader_apply_prefs(&mut self, cx: &mut Context<Self>) {
         let prefs = crate::settings::prefs().reader;
@@ -1371,6 +1403,7 @@ impl Workspace {
     /// matched against it and nothing has to be cleared or lowered.
     pub(crate) fn reader_refresh_stopped(&mut self, cx: &mut Context<Self>) {
         let now = super::clock::now_ms();
+
         // The provider's own model list, when it answered this session: a
         // model it names again is offered again, so its gone stop ends
         // before the bar or a press reads it. No answer changes nothing.
@@ -1443,6 +1476,9 @@ impl Workspace {
 
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
     pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
+        // What the key store said since the last look reaches the record first, so the choice
+        // below is made from it.
+        self.reader_settle_saved_keys(cx);
         let choice = crate::delu_settings::reader_choice(cx);
         let prefs = crate::settings::prefs().reader;
         // The consent sheet's answer is part of the settings, not the client: it changes while the
@@ -3294,6 +3330,9 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let manual = run.plan().manual;
+        // A request that found the key gone, or the ChatGPT tokens cleared, has told the key
+        // state: the record follows before anything below looks at it.
+        self.reader_settle_saved_keys(cx);
         let open = self.note_is_open(key);
         let run_ui = self.reader.runs.remove(key);
         let stopped_by_author = run_ui.as_ref().is_some_and(|r| r.stopped_by_author);
@@ -4285,8 +4324,21 @@ impl Workspace {
         cx.notify();
         cx.spawn(async move |this, cx| {
             let mut done = Vec::new();
-            // The gate's key is read here, when the batch goes out; never earlier.
-            let gate_key = gate_key_source.get().await;
+            // The gate's key is read here, when the batch goes out; never earlier, and off the
+            // UI thread (a keychain prompt must not freeze the window).
+            let gate_key = match gate_key_source
+                .get_in_background(cx.background_executor())
+                .await
+            {
+                Ok(key) => key,
+                Err(_) => {
+                    // The key store did not answer. Nothing is asked of the gate, and nothing
+                    // asks the store again by itself: the failure is the same stop a request
+                    // would raise, until a person acts.
+                    let _ = this.update(cx, |w, cx| w.reader_gate_key_unreachable(cx));
+                    return;
+                }
+            };
             for t in pending {
                 let t0 = super::clock::now_ms();
                 let Some(gate_key) = gate_key.as_ref() else {
@@ -4323,6 +4375,20 @@ impl Workspace {
         })
         .detach();
         true
+    }
+
+    /// The decision gate could not read its key (the store did not answer): the stop that holds
+    /// automatic reads for a request in that case holds them here too, so the gate is not asked
+    /// again for the next paragraph and the system prompt does not come back by itself.
+    pub(crate) fn reader_gate_key_unreachable(&mut self, cx: &mut Context<Self>) {
+        if let Some(d) = self.reader.decider.as_mut() {
+            d.busy = false;
+        }
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.note_failure(&delu_ai::LlmError::KeyUnreachable);
+        }
+        self.reader_refresh_stopped(cx);
+        self.reader_evaluate(cx);
     }
 
     fn reader_decided(

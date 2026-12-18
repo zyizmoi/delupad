@@ -219,16 +219,20 @@ impl SecretStore for KeyringSecretStore {
 }
 
 /// What one session learned about a name's legacy entry, so the legacy service is asked
-/// about each name at most once and a refused or unmigrated entry is never re-asked (which
-/// would prompt again). One entry per secret name; the app's names are a fixed small set
+/// about each name at most once and an unmigrated entry or a refused removal is never
+/// re-asked (which would prompt again). A refused read is not remembered: see
+/// [`LegacyAttempt::Denied`]. One entry per secret name; the app's names are a fixed small set
 /// (provider keys, sync and git tokens), so the map stays small.
 #[derive(Debug, Clone)]
 enum LegacyAttempt {
     /// The legacy service holds nothing under this name (a miss, a migrated entry, a saved
     /// or removed one).
     Miss,
-    /// Reading the legacy entry failed (the person refused the keychain prompt, or the
-    /// store is locked): the name reads as that error, without asking again.
+    /// A removal of this name was refused (the current or the legacy delete): the name
+    /// reads as that error until a removal succeeds, so a leftover entry is never hidden.
+    /// A refused legacy *read* is not remembered here: a person pressing Try again asks
+    /// again, and nothing asks by itself (the app holds its automatic reads after a
+    /// denial).
     Denied(PortError),
     /// The legacy value was read but could not be moved (the write to the current service
     /// failed, or the read-back did not match): this session returns it from memory and
@@ -382,10 +386,9 @@ impl<N: SecretStore + Send + Sync, L: SecretStore + Send + Sync> SecretStore
                 };
             }
             match legacy.get(key).await {
-                Err(err) => {
-                    self.remember(key, LegacyAttempt::Denied(err.clone()));
-                    Err(err)
-                }
+                // Not remembered: the next read asks again (a person's retry), so a denied
+                // prompt is never a dead end that only a restart clears.
+                Err(err) => Err(err),
                 Ok(None) => {
                     self.remember(key, LegacyAttempt::Miss);
                     Ok(None)
@@ -788,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_legacy_read_is_remembered_and_never_asked_again() {
+    fn a_refused_legacy_read_asks_again_on_the_next_read() {
         let legacy = FakeStore {
             fail_get: true,
             ..FakeStore::seeded(&[("k", "old")])
@@ -799,12 +802,10 @@ mod tests {
             matches!(&first, PortError::Io(m) if m.contains("refused")),
             "{first}"
         );
+        // Not remembered: a person's retry asks the legacy service again (the app
+        // holds its own automatic reads after a denial, so nothing loops by itself).
         assert_eq!(block_on(store.get("k")).unwrap_err(), first);
-        assert_eq!(
-            store.legacy.as_ref().unwrap().get_count(),
-            1,
-            "no prompt loop"
-        );
+        assert_eq!(store.legacy.as_ref().unwrap().get_count(), 2);
         assert_eq!(
             store.legacy.as_ref().unwrap().value("k").as_deref(),
             Some("old")
@@ -990,8 +991,8 @@ mod tests {
         assert_eq!(block_on(second.get("k")).unwrap_err(), first_err);
         assert_eq!(
             *legacy_reads.lock().unwrap(),
-            1,
-            "asked once across instances"
+            2,
+            "a refused read is asked again by the next reader, on either instance"
         );
     }
 

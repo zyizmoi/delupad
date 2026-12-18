@@ -89,12 +89,37 @@ pub(crate) enum GateKey {
 }
 
 impl GateKey {
-    /// The key to send now; `None` when there is none to send (the gate then fails open).
-    pub(crate) async fn get(&self) -> Option<delu_ports::SecretValue> {
+    /// [`Self::get`] on the background executor, so a keychain that prompts never freezes the
+    /// window. The web has no keychain (its store is memory) and no threads: it reads in place.
+    pub(crate) async fn get_in_background(
+        &self,
+        executor: &gpui::BackgroundExecutor,
+    ) -> Result<Option<delu_ports::SecretValue>, delu_ports::PortError> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let this = self.clone();
+            executor.spawn(async move { this.get().await }).await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = executor;
+            self.get().await
+        }
+    }
+
+    /// The key to send now: `Ok(None)` when there is none to send (the gate then fails open),
+    /// `Err` when the key store did not answer (the person refused the system prompt): the
+    /// gate then raises the same stop a request would, and nothing asks again by itself.
+    ///
+    /// Runs on the background executor: the keychain call is synchronous and may sit behind a
+    /// system prompt, which must not freeze the window.
+    pub(crate) async fn get(
+        &self,
+    ) -> Result<Option<delu_ports::SecretValue>, delu_ports::PortError> {
         match self {
             #[cfg(feature = "dev-proxy")]
-            GateKey::Fixed(k) => Some(k.clone()),
-            GateKey::Stored(source) => source.key().await.ok().flatten(),
+            GateKey::Fixed(k) => Ok(Some(k.clone())),
+            GateKey::Stored(source) => source.key().await,
         }
     }
 }

@@ -186,6 +186,11 @@ impl Stopped {
                 delu_reader::FailureAction::ChangeModel,
                 None,
             ),
+            R::KeyUnreachable => (
+                "couldn't open your saved key".to_owned(),
+                delu_reader::FailureAction::TryAgain,
+                None,
+            ),
             R::ModelGone => (
                 format!(
                     "{} is no longer offered by {}.",

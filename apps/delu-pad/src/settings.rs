@@ -778,6 +778,13 @@ pub fn load() {
         p.doc_family = look.doc_family.unwrap_or(d.doc_family);
         p.doc_size = look.doc_size.unwrap_or(d.doc_size);
     }
+    // The saved-key record against the store this run keeps: dropped for a store that keeps
+    // nothing across launches, a beta 2 ChatGPT sign-in counted as signed in until the first
+    // request says otherwise (one owner: `key_state`). Only the first load of a launch; a
+    // later one (another top-level folder) must not drop what this session saved.
+    if first_load_of_launch() {
+        crate::key_state::at_load(&mut p.reader, crate::key_state::session_only_at_load());
+    }
     // The consent migration (ux-simplify slice 13) runs first, in the same save: any
     // per-provider answer in the file becomes the once-ever answer and the legacy list
     // never reaches disk again.
@@ -822,6 +829,19 @@ pub fn load() {
         p.dark_style = dark_style;
     }
     apply(p);
+}
+
+/// True on the first call of a launch (every call in a test, which starts each time fresh).
+fn first_load_of_launch() -> bool {
+    #[cfg(test)]
+    {
+        true
+    }
+    #[cfg(not(test))]
+    {
+        static FIRST: AtomicBool = AtomicBool::new(true);
+        FIRST.swap(false, Ordering::Relaxed)
+    }
 }
 
 /// The top-level folder whose look is in use: the one in front, when a top-level folder is open.
