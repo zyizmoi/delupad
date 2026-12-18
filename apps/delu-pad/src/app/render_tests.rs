@@ -557,6 +557,17 @@ fn open_files_with<'a>(
     files: &[(String, String)],
     open_first: bool,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_files_prepared(cx, files, open_first, |_| {})
+}
+
+/// [`open_files_with`], with `prepare` run on the app after the test state is fresh and before
+/// the window opens: a relaunch with its settings and key store already in place.
+fn open_files_prepared<'a>(
+    cx: &'a mut TestAppContext,
+    files: &[(String, String)],
+    open_first: bool,
+    prepare: impl FnOnce(&mut gpui::App),
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     crate::test_state::fresh(cx);
     let dir =
         std::env::temp_dir().join(format!("delu-voice-test-{}", uuid::Uuid::new_v4().simple()));
@@ -584,6 +595,7 @@ fn open_files_with<'a>(
             delu_doc::top_folders::TopFolders::transient(),
         ));
         cx.global::<SharedStore>().add_folder(&dir).expect("added");
+        prepare(cx);
     });
     let (ws, cx) = cx.add_window_view(Workspace::new);
     cx.run_until_parked();

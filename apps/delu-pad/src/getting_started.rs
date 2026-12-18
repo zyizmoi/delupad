@@ -3629,7 +3629,7 @@ impl Workspace {
         let connected = {
             let prefs = crate::settings::prefs().reader;
             let p = crate::delu_settings::effective_provider(&prefs);
-            (p.is_remote() && crate::delu_settings::user_connected(cx, p))
+            (p.is_remote() && crate::delu_settings::user_connected(&prefs, p))
                 .then(|| p.name().to_owned())
         };
         let mut tail = div().flex().flex_col();

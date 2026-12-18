@@ -77,6 +77,9 @@ pub(crate) enum GraphEvent {
     Consent(EntityId),
     /// What the relation checks spent today changed: (day, micro-dollars, runs), to save with the reader's.
     Spend(u64, u64, u32),
+    /// A check met a key store that did not answer. The hold is the key state's, already raised
+    /// by the read; the window shows it and looks at what else waits on the key.
+    KeyUnreachable,
 }
 
 /// Where the model is.
@@ -103,6 +106,9 @@ pub(crate) struct LlmHandle {
     pub(crate) disclosure_held: bool,
     /// The request runs on the built-in key (see `delu_reader::provider::Choice::builtin_key`).
     pub(crate) builtin_key: bool,
+    /// The hold on the saved key the request reads: the key state's, the same fact the reader
+    /// and the decision gate check. An automatic check waits while it stands.
+    pub(crate) key_hold: crate::key_state::KeyHold,
 }
 
 /// What the status chip and the queue's status strip say.
@@ -1083,6 +1089,10 @@ impl GraphModel {
     /// Starts the next relation check if relations are on, a note changed, every gate allows it
     /// and there is something worth asking. Called after events; it never loops on a timer.
     pub(crate) fn evaluate_checks(&mut self, cx: &mut Context<Self>) {
+        // A store that did not answer holds every automatic check until a person acts; the
+        // person's own "Check the whole library once" asks it again.
+        let key_held =
+            !self.library_pass && self.llm.as_ref().is_some_and(|l| l.key_hold.held(now_ms()));
         let held = checks::held_reason(
             self.sensed,
             self.battery_on_ask,
@@ -1091,6 +1101,7 @@ impl GraphModel {
             self.llm.as_ref().is_some_and(|l| l.disclosure_held)
                 || self.relations_consent_stale(cx),
             self.llm.as_ref().and_then(|l| l.refusal.as_deref()),
+            key_held,
         );
         if held != self.held {
             self.held = held;
@@ -1306,6 +1317,9 @@ impl GraphModel {
                 ));
                 self.check_scope.clear();
                 self.library_pass = false;
+                if matches!(e, LlmError::KeyUnreachable) {
+                    cx.emit(GraphEvent::KeyUnreachable);
+                }
                 cx.emit(GraphEvent::Changed);
                 cx.notify();
             }

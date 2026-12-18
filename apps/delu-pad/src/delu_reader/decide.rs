@@ -10,16 +10,16 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use super::provider::{Choice, KeySource};
+use crate::delu_settings::{Provider, Secrets};
 use delu_ai::{DecisionUsage, JevGate, RemoteOutcome, Usage, content_hash};
-use delu_ports::SecretValue;
-
-use super::provider::Choice;
-use crate::delu_settings::Provider;
 
 /// The host side of one decision gate.
 pub(crate) struct Decider {
     pub(crate) gate: Arc<JevGate>,
-    pub(crate) key: SecretValue,
+    /// Where the gate's key comes from. It is read when a batch is about to be asked, never
+    /// while the gate is built.
+    pub(crate) key: GateKey,
     /// Blocks (id, text hash) whose assessment failed: the gate lets them through, and they are not asked again.
     failed: HashSet<(String, u64)>,
     /// A batch is on its way; nothing else is asked until it lands.
@@ -77,8 +77,55 @@ impl Decider {
     }
 }
 
+/// The key the decision gate sends: the dev proxy's placeholder, or the choice's own key read
+/// from the store when a batch goes out.
+#[derive(Clone)]
+pub(crate) enum GateKey {
+    /// A fixed placeholder that is not a secret (the dev proxy discards it).
+    #[cfg(feature = "dev-proxy")]
+    Fixed(delu_ports::SecretValue),
+    /// The choice's key, asked of the store at the request.
+    Stored(KeySource),
+}
+
+impl GateKey {
+    /// [`Self::get`] on the background executor, so a keychain that prompts never freezes the
+    /// window. The web has no keychain (its store is memory) and no threads: it reads in place.
+    pub(crate) async fn get_in_background(
+        &self,
+        executor: &gpui::BackgroundExecutor,
+    ) -> Result<Option<delu_ports::SecretValue>, delu_ports::PortError> {
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let this = self.clone();
+            executor.spawn(async move { this.get().await }).await
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            let _ = executor;
+            self.get().await
+        }
+    }
+
+    /// The key to send now: `Ok(None)` when there is none to send (the gate then fails open),
+    /// `Err` when the key store did not answer (the person refused the system prompt): the
+    /// gate then raises the same stop a request would, and nothing asks again by itself.
+    ///
+    /// Runs on the background executor: the keychain call is synchronous and may sit behind a
+    /// system prompt, which must not freeze the window.
+    pub(crate) async fn get(
+        &self,
+    ) -> Result<Option<delu_ports::SecretValue>, delu_ports::PortError> {
+        match self {
+            #[cfg(feature = "dev-proxy")]
+            GateKey::Fixed(k) => Ok(Some(k.clone())),
+            GateKey::Stored(source) => source.key().await,
+        }
+    }
+}
+
 /// The decision gate for `choice`, if its provider has one (OpenCode Go, and its dev proxy entry).
-pub(crate) fn decider(choice: &Choice) -> Option<Decider> {
+pub(crate) fn decider(choice: &Choice, secrets: &Secrets) -> Option<Decider> {
     let (url, key) = match choice.provider {
         #[cfg(feature = "dev-proxy")]
         Provider::ProxyOpenCodeGo => (
@@ -86,16 +133,16 @@ pub(crate) fn decider(choice: &Choice) -> Option<Decider> {
                 "{}/opencode-go/systemone/v1/systemone",
                 super::provider::proxy_origin()
             ),
-            SecretValue::new("dev-proxy"),
+            GateKey::Fixed(delu_ports::SecretValue::new("dev-proxy")),
         ),
-        Provider::OpenCodeGo => (
+        Provider::OpenCodeGo if choice.keyed => (
             JevGate::default().url,
-            choice.key.clone().filter(|k| !k.expose().is_empty())?,
+            GateKey::Stored(KeySource::for_choice(secrets, choice)),
         ),
         // The alpha built-in form runs on the owner's Go key, which the Jev gate takes.
-        Provider::OpenCode if choice.builtin_key => (
+        Provider::OpenCode if choice.builtin_key && choice.keyed => (
             JevGate::default().url,
-            choice.key.clone().filter(|k| !k.expose().is_empty())?,
+            GateKey::Stored(KeySource::for_choice(secrets, choice)),
         ),
         _ => return None,
     };

@@ -93,10 +93,28 @@ pub(crate) fn account_of(tokens: &OAuthTokens) -> String {
         .unwrap_or_else(|| "ChatGPT account".to_owned())
 }
 
+/// The non-secret record of a sign-in held in `secret` (the account name and whether the
+/// plan is Free), or `None` when the secret is no usable sign-in: unreadable, or saved before
+/// identity validation existed (no validated account, which [`Bearer`] refuses too). The
+/// key state keeps the settings' record in step with the store through this.
+pub(crate) fn signin_of(secret: &SecretValue) -> Option<crate::delu_settings::ChatGptSignIn> {
+    let tokens = OAuthTokens::from_secret_json(secret).ok()?;
+    (!tokens.subject.is_empty()).then(|| signin_for(&tokens))
+}
+
+fn signin_for(tokens: &OAuthTokens) -> crate::delu_settings::ChatGptSignIn {
+    crate::delu_settings::ChatGptSignIn {
+        account: account_of(tokens),
+        free: !tokens.plan_eligible(),
+    }
+}
+
 /// True when the signed-in account's grant includes plan usage
-/// (`chatgpt.tokens.use.direct`). The granted scope is the eligibility signal (spec
+/// (`chatgpt.tokens.use.direct`). Tests only: the app learns the plan once, at sign-in
+/// (`finish`), and keeps it in the settings' record. The granted scope is the eligibility signal (spec
 /// §4.1, review B2): a Free identity grant omits it, as do Enterprise/Edu grants
 /// outside the SIWC plan set, so no unverified JWT plan claim is consulted.
+#[cfg(test)]
 pub(crate) fn plan_eligible<S: SecretStore + ?Sized>(store: &S) -> bool {
     let secret = match super::bridge::drive(store.get(TOKENS_KEY)) {
         Some(Ok(Some(s))) => s,
@@ -109,7 +127,9 @@ pub(crate) fn plan_eligible<S: SecretStore + ?Sized>(store: &S) -> bool {
 
 /// True when the signed-in account is identity-only (a Free sign-in): the sign-in
 /// completes and stores, but the grant carries no plan usage, so no plan request is
-/// ever attempted on this account. False when nobody is signed in.
+/// ever attempted on this account. False when nobody is signed in. Tests only (see
+/// [`plan_eligible`]).
+#[cfg(test)]
 pub(crate) fn is_free_plan<S: SecretStore + ?Sized>(store: &S) -> bool {
     account(store).is_some() && !plan_eligible(store)
 }
@@ -238,7 +258,8 @@ where
 }
 
 /// Waits for the redirect, exchanges the code at `token_url`, validates the ID token
-/// against `jwks_url`, stores the tokens and returns the account name. A returning
+/// against `jwks_url`, stores the tokens and returns the non-secret record of the sign-in
+/// (the account name and whether the plan is Free) for the settings to keep. A returning
 /// account's validated identity must match the saved one before anything is replaced.
 pub(crate) async fn finish<H, S>(
     started: &Started,
@@ -246,7 +267,7 @@ pub(crate) async fn finish<H, S>(
     store: &S,
     token_url: &str,
     jwks_url: &str,
-) -> Result<String, String>
+) -> Result<crate::delu_settings::ChatGptSignIn, String>
 where
     H: HttpClient + ?Sized,
     S: SecretStore + ?Sized,
@@ -277,24 +298,18 @@ where
     )
     .map_err(|e| e.to_string())?;
     validate_id_token(&mut tokens, http, jwks_url, Some(started.pending.nonce())).await?;
-    if let Some(prev) = &previous {
-        if prev.subject.is_empty() {
-            // Saved before identity validation existed: there is no validated
-            // subject to match against, so this sign-in cannot replace it.
-            // Settings says to sign out first (see `needs_sign_in_again`).
-            return Err(
-                "This sign-in is from an older version. Sign out, then sign in again.".to_owned(),
-            );
-        }
-        if prev.subject != tokens.subject {
-            return Err(auth::AuthError::IdentityMismatch.to_string());
-        }
+    // Tokens saved before identity validation existed have no validated subject to match
+    // against: they carry no account the app can show, so a fresh sign-in replaces them.
+    if let Some(prev) = previous.as_ref().filter(|p| !p.subject.is_empty())
+        && prev.subject != tokens.subject
+    {
+        return Err(auth::AuthError::IdentityMismatch.to_string());
     }
     store
         .set(TOKENS_KEY, tokens.to_secret_json())
         .await
         .map_err(|e| format!("Could not save the sign-in: {e}"))?;
-    Ok(account_of(&tokens))
+    Ok(signin_for(&tokens))
 }
 
 /// `finish` on a private runtime with reqwest, for a background thread.
@@ -303,7 +318,7 @@ pub(crate) fn sign_in_blocking<S: SecretStore + ?Sized>(
     store: &S,
     token_url: &str,
     jwks_url: &str,
-) -> Result<String, String> {
+) -> Result<crate::delu_settings::ChatGptSignIn, String> {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -402,19 +417,20 @@ impl<S: SecretStore> Bearer<S> {
             }
             None => None,
         };
+        // A store that cannot answer (the person refused the system prompt) is not a
+        // refused sign-in: it says so, and a person asking again may be answered.
         let stored = self
             .store
             .get(TOKENS_KEY)
             .await
-            .map_err(|_| LlmError::Auth)?;
+            .map_err(|_| LlmError::KeyUnreachable)?;
         let tokens = stored
             .and_then(|s| OAuthTokens::from_secret_json(&s).ok())
             .ok_or(LlmError::Auth)?;
         if tokens.subject.is_empty() {
             // Saved before identity validation existed: no validated subject to
             // match a refresh against, so these credentials are not usable.
-            // Settings carries the plain line (see `needs_sign_in_again`); the
-            // store is kept so sign-out there still clears it.
+            // The store keeps them until a fresh sign-in replaces them.
             return Err(LlmError::Auth);
         }
         let now = now_unix();
@@ -482,7 +498,8 @@ impl<S: SecretStore + Send + Sync> delu_llm::BearerSource for Bearer<S> {
     }
 }
 
-/// The signed-in account, if tokens are stored.
+/// The signed-in account, if tokens are stored. Tests only: Settings reads the record.
+#[cfg(test)]
 pub(crate) fn account<S: SecretStore + ?Sized>(store: &S) -> Option<String> {
     let secret = super::bridge::drive(store.get(TOKENS_KEY))
         .and_then(Result::ok)
@@ -490,13 +507,6 @@ pub(crate) fn account<S: SecretStore + ?Sized>(store: &S) -> Option<String> {
     OAuthTokens::from_secret_json(&secret)
         .ok()
         .map(|t| account_of(&t))
-}
-
-/// True when tokens are stored from before ID-token validation existed (no validated
-/// subject): they must not bypass identity matching, so sign-out and a fresh sign-in
-/// are needed before they can be used or replaced. Settings shows the plain line.
-pub(crate) fn needs_sign_in_again<S: SecretStore + ?Sized>(store: &S) -> bool {
-    saved_tokens(store).is_some_and(|t| t.subject.is_empty())
 }
 
 /// Signs out: forgets the tokens locally at once, then revokes the renewable session
@@ -862,7 +872,8 @@ mod tests {
                 store,
                 &format!("{}/token", fake.origin),
                 &format!("{}/jwks", fake.origin),
-            );
+            )
+            .map(|signed_in| signed_in.account);
             h.join().unwrap();
             r
         })
@@ -1132,20 +1143,18 @@ mod tests {
     }
 
     #[test]
-    fn a_sign_in_over_legacy_tokens_without_a_subject_replaces_nothing() {
+    fn a_sign_in_over_legacy_tokens_without_a_subject_replaces_them() {
         let fake = Fake::start_with("ada@example.test", "user-42", 200);
         let store = MemorySecretStore::new();
-        // Saved before identity validation: even the same account cannot replace
-        // these tokens, because there is no validated subject to match against.
+        // Saved before identity validation: there is no validated subject to match
+        // against and no account shown, so a fresh sign-in replaces them.
         let mut saved = legacy_tokens(&jwt("ada@example.test"), 3600, now_unix());
         saved.client_id = "oaiapp_fake1".into();
         super::super::bridge::drive(store.set(TOKENS_KEY, saved.to_secret_json()));
-        assert!(needs_sign_in_again(&store));
-        let e = run_saved(&fake, &store, Some(&saved)).unwrap_err();
-        assert!(e.contains("Sign out"), "{e}");
+        assert!(saved_tokens(&store).unwrap().subject.is_empty());
+        run_saved(&fake, &store, Some(&saved)).expect("a fresh sign-in replaces them");
         let kept = saved_tokens(&store).unwrap();
-        assert!(kept.subject.is_empty());
-        assert_eq!(kept.refresh_token().expose(), "old-refresh");
+        assert!(!kept.subject.is_empty(), "now a validated sign-in");
     }
 
     #[test]
@@ -1461,7 +1470,7 @@ mod tests {
             TOKENS_KEY,
             legacy_tokens("fresh-access", 3600, now_unix()).to_secret_json(),
         ));
-        assert!(needs_sign_in_again(&store));
+        assert!(saved_tokens(&store).unwrap().subject.is_empty());
         let (url, hits, server) = refresh_server_reply(
             200,
             r#"{"access_token":"new-access","refresh_token":"new-refresh","expires_in":3600}"#
@@ -1476,7 +1485,7 @@ mod tests {
         assert_eq!(hits.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(
             saved_tokens(&store).is_some(),
-            "kept, so Settings can sign out and sign in again"
+            "kept until a fresh sign-in replaces them"
         );
         drop(server);
         // A validated set needs no such line.
@@ -1485,7 +1494,7 @@ mod tests {
             TOKENS_KEY,
             tokens("fresh-access", 3600, now_unix()).to_secret_json(),
         ));
-        assert!(!needs_sign_in_again(&store2));
+        assert!(!saved_tokens(&store2).unwrap().subject.is_empty());
     }
 
     #[test]
@@ -1536,5 +1545,129 @@ mod tests {
     fn nobody_signed_in_is_an_auth_error() {
         let b = Bearer::with_token_url(MemorySecretStore::new(), "http://127.0.0.1:1/never");
         assert_eq!(bearer_now(&b).unwrap_err(), LlmError::Auth);
+    }
+
+    fn bearer_over(b: &Bearer<crate::delu_settings::Secrets>) -> Result<SecretValue, LlmError> {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(b.current())
+    }
+
+    /// The tokens the way a store holds them, read back: what the key state learns from them.
+    fn secrets_holding(t: &OAuthTokens) -> (crate::delu_settings::Secrets, Arc<MemorySecretStore>) {
+        let store = Arc::new(MemorySecretStore::new());
+        super::super::bridge::drive(store.set(TOKENS_KEY, t.to_secret_json()));
+        (crate::delu_settings::Secrets::over(store.clone()), store)
+    }
+
+    #[test]
+    fn a_sign_in_is_named_by_its_account_and_a_legacy_one_is_none() {
+        let signed = signin_of(&tokens("a", 3600, now_unix()).to_secret_json()).unwrap();
+        assert_eq!(signed.account, "ada@example.test");
+        assert!(!signed.free, "the grant names plan usage");
+        assert_eq!(
+            signin_of(&legacy_tokens("a", 3600, now_unix()).to_secret_json()),
+            None,
+            "no validated account is no sign-in"
+        );
+        assert_eq!(signin_of(&SecretValue::new("not json")), None);
+    }
+
+    /// A refresh that deletes the tokens is the ordinary end of a ChatGPT sign-in (the refresh
+    /// token expired, or the person disconnected Delupad in ChatGPT). The record follows: signed
+    /// out, with nothing in use, and Settings offers Sign in.
+    #[test]
+    fn a_refresh_that_clears_the_tokens_clears_the_record() {
+        let (secrets, _store) = secrets_holding(&tokens("old-access", 10, 0));
+        let mut reader = crate::delu_settings::ReaderPrefs::default();
+        reader.pick_provider(crate::delu_settings::Provider::ChatGpt);
+        reader.chatgpt_signin = signin_of(&tokens("old-access", 10, 0).to_secret_json());
+        assert!(reader.chatgpt_account().is_some());
+        let (url, _hits, server) =
+            refresh_server_reply(400, r#"{"error":"invalid_grant"}"#.to_owned());
+        let b = Bearer::with_token_url(secrets.clone(), &url);
+        assert_eq!(bearer_over(&b).unwrap_err(), LlmError::Auth);
+        server.join().unwrap();
+        let changes = secrets.keys().take_changes();
+        assert!(
+            changes.contains(&crate::key_state::RecordChange::SignIn(None)),
+            "the bearer's delete told the key state: {changes:?}"
+        );
+        assert!(crate::key_state::would_change(&changes, &reader));
+        for c in &changes {
+            c.apply(&mut reader);
+        }
+        assert_eq!(reader.chatgpt_account(), None);
+        assert_eq!(
+            reader.provider,
+            crate::delu_settings::Provider::NotConnected,
+            "signed out leaves nothing in use"
+        );
+    }
+
+    /// The tokens behind a denied prompt are not a refused sign-in: the bearer says the store
+    /// did not answer, so the reader holds (and a person's retry asks again) instead of calling
+    /// the account unusable.
+    #[test]
+    fn a_denied_prompt_on_the_tokens_is_unreachable_not_auth() {
+        let flaky = Arc::new(crate::key_state::test_support::Flaky::default());
+        super::super::bridge::drive(flaky.set(
+            TOKENS_KEY,
+            tokens("fresh-access", 3600, now_unix()).to_secret_json(),
+        ));
+        flaky.deny(true);
+        let secrets = crate::delu_settings::Secrets::over(flaky.clone());
+        let b = Bearer::with_token_url(secrets.clone(), "http://127.0.0.1:1/never");
+        assert_eq!(bearer_over(&b).unwrap_err(), LlmError::KeyUnreachable);
+        assert!(
+            secrets.keys().take_changes().is_empty(),
+            "a denial changes nothing the record says"
+        );
+        flaky.deny(false);
+        assert_eq!(bearer_over(&b).unwrap().expose(), "fresh-access");
+        assert!(
+            secrets.keys().take_hold_changed(),
+            "the retry was answered and ended the hold"
+        );
+    }
+
+    /// Beta 2 wrote no sign-in record. ChatGPT in use counts as signed in at load; the first
+    /// request reads the tokens and writes who it is, or finds none and moves to the signed-out
+    /// state. The AI is never silently off.
+    #[test]
+    fn the_first_request_discovers_a_beta_2_sign_in_or_its_absence() {
+        use crate::delu_settings::{Provider, ReaderPrefs};
+        let beta_2_file = || {
+            let mut reader = ReaderPrefs::default();
+            reader.pick_provider(Provider::ChatGpt);
+            crate::key_state::at_load(&mut reader, false);
+            reader
+        };
+        // The tokens are in the store: the record gets the real account.
+        let (secrets, _store) = secrets_holding(&tokens("fresh-access", 3600, now_unix()));
+        let mut reader = beta_2_file();
+        assert_eq!(
+            reader.chatgpt_account(),
+            Some(crate::key_state::UNVERIFIED_ACCOUNT)
+        );
+        let b = Bearer::with_token_url(secrets.clone(), "http://127.0.0.1:1/never");
+        assert_eq!(bearer_over(&b).unwrap().expose(), "fresh-access");
+        for c in secrets.keys().take_changes() {
+            c.apply(&mut reader);
+        }
+        assert_eq!(reader.chatgpt_account(), Some("ada@example.test"));
+        assert_eq!(reader.provider, Provider::ChatGpt, "still in use");
+        // No tokens at all: signed out, with nothing in use and Sign in on offer.
+        let secrets = crate::delu_settings::Secrets::memory();
+        let mut reader = beta_2_file();
+        let b = Bearer::with_token_url(secrets.clone(), "http://127.0.0.1:1/never");
+        assert_eq!(bearer_over(&b).unwrap_err(), LlmError::Auth);
+        for c in secrets.keys().take_changes() {
+            c.apply(&mut reader);
+        }
+        assert_eq!(reader.chatgpt_account(), None);
+        assert_eq!(reader.provider, Provider::NotConnected);
     }
 }

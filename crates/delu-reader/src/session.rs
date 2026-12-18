@@ -549,6 +549,27 @@ impl<L: LlmClient> ReaderSession<L> {
         }
     }
 
+    /// Raises the stop `e` calls for on `model` (if it calls for one): the one place a
+    /// failed run becomes a hold on automatic calls. The stop is kept once per subject and
+    /// reason, and every open note's engine sees it.
+    fn raise_failure_stop(&mut self, e: &delu_ai::LlmError, model: &ModelRef, now: u64) -> bool {
+        let Some(stop) = crate::error::stop_for_failure(e, model, &self.key, now) else {
+            return false;
+        };
+        self.settings.stops.retain(|s| {
+            !(s.provider == stop.provider
+                && s.model == stop.model
+                && s.key == stop.key
+                && s.reason == stop.reason)
+        });
+        self.settings.stops.push(stop);
+        let stops = &self.settings.stops;
+        for st in self.notes.values_mut() {
+            st.engine.set_stops(stops);
+        }
+        true
+    }
+
     /// Whether later runs use the built-in key (see the field).
     pub fn set_builtin_key(&mut self, builtin_key: bool) {
         self.builtin_key = builtin_key;
@@ -1823,18 +1844,9 @@ impl<L: LlmClient> ReaderSession<L> {
                 // A failure that says something about what was asked raises
                 // a stop: it holds only while the same provider, model and key
                 // would be used, so changing any of them ends it by itself.
-                if let ReaderError::Llm(l) = &e
-                    && let Some(stop) =
-                        crate::error::stop_for_failure(l, &run.request.model, &self.key, now)
-                {
-                    self.settings.stops.retain(|s| {
-                        !(s.provider == stop.provider
-                            && s.model == stop.model
-                            && s.key == stop.key
-                            && s.reason == stop.reason)
-                    });
-                    self.settings.stops.push(stop.clone());
-                    st.engine.raise_stop(stop);
+                if let ReaderError::Llm(l) = &e {
+                    let model = run.request.model.clone();
+                    self.raise_failure_stop(l, &model, now);
                 }
                 return Err(e);
             }
