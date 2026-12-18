@@ -406,13 +406,14 @@ impl Bridge {
             &Choice {
                 provider: Provider::NotConnected,
                 model: String::new(),
-                key: None,
+                keyed: false,
                 chatgpt: false,
                 chatgpt_free: false,
                 builtin_key: false,
                 local_kind: None,
             },
             None,
+            &crate::delu_settings::Secrets::open(),
             HoldFlag::new(),
         );
         let session = ReaderSession::new(unbuilt.client, unbuilt.model, settings);

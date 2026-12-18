@@ -28,6 +28,7 @@ use crate::delu_mobile::{self, Layout};
 use crate::delu_reader::kinds;
 use crate::delu_theme::{self as delu, Token};
 use crate::input::{TextField, TextFieldEvent};
+use crate::key_state::KeyState;
 use crate::theme;
 use crate::ui::{TipExt, TitleBarExt};
 
@@ -657,7 +658,7 @@ impl Provider {
     /// The key's name in the secret store. Written out, never derived from the display name, so
     /// renaming a provider in the UI cannot orphan a saved key (A06-12). These are the names
     /// earlier builds derived, frozen as they were.
-    fn secret_key(self) -> &'static str {
+    pub(crate) fn secret_key(self) -> &'static str {
         match self {
             Provider::NotConnected => "reader.none",
             Provider::Anthropic => "reader.anthropic",
@@ -818,10 +819,12 @@ impl Provider {
         }
     }
 
-    /// The "Your key" fact: where the key lives and the only host it goes to, for a store
-    /// that is known to keep secrets for the session only when `session_only` holds.
+    /// The "Your key" fact: where the key lives and the only host it goes to, as far as is
+    /// known (a desktop Linux session may have no keychain, which only the first read finds
+    /// out; the line does not promise one until then).
     #[must_use]
-    pub fn key_line_for(self, session_only: bool) -> String {
+    pub(crate) fn key_line_for(self, kept: KeptIn) -> String {
+        let session_only = kept == KeptIn::Session;
         #[cfg(feature = "dev-proxy")]
         if self.is_dev_proxy() {
             return format!(
@@ -834,6 +837,11 @@ impl Provider {
             return if session_only && !cfg!(target_family = "wasm") {
                 format!(
                     "Signing in keeps the account token for this session only. The access token goes only to {}.",
+                    self.send_host()
+                )
+            } else if kept == KeptIn::Unknown {
+                format!(
+                    "Signing in keeps the account token in your system keychain if there is one, and for this session only if there is not. The access token goes only to {}.",
                     self.send_host()
                 )
             } else {
@@ -851,6 +859,11 @@ impl Provider {
         } else if session_only {
             format!(
                 "Kept for this session only, never in the keychain or your notes. Goes only to {}.",
+                self.send_host()
+            )
+        } else if kept == KeptIn::Unknown {
+            format!(
+                "Kept in your system keychain if there is one, and for this session only if there is not. Goes only to {}.",
                 self.send_host()
             )
         } else {
@@ -981,6 +994,16 @@ fn provider_or_default<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Provide
     }))
 }
 
+/// Who is signed in with ChatGPT: the non-secret record of a sign-in (see
+/// [`ReaderPrefs::chatgpt_signin`]). The tokens themselves stay in the key store.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatGptSignIn {
+    /// The account name shown in Settings (the email, or a plain label).
+    pub account: String,
+    /// A Free (identity-only) sign-in: no plan usage to share.
+    pub free: bool,
+}
+
 /// Delu's settings that are not secret. Saved with the other preferences.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -1018,13 +1041,20 @@ pub struct ReaderPrefs {
     #[serde(default)]
     pub opencode_not_available: Option<String>,
     /// Per-provider key hints (secret name → "sk-ant-…3f9a"), stored at save
-    /// time by [`key_hint_for`]. A saved key is never fully readable again
-    /// (task E): the field shows only this hint, and the secret itself is read
-    /// only by the request path and the key check. A key saved before hints
-    /// existed has no entry and shows as "Saved key" — deriving one then would
-    /// mean reading the secret back into the UI, which never happens.
+    /// time by [`key_hint_for`], and dropped when the key is removed. A saved key
+    /// is never fully readable again (task E): the field shows only this hint,
+    /// and the secret itself is read only by a request and the key check. The
+    /// entry is also the record that a key is saved ([`ReaderPrefs::key_saved`]):
+    /// status never asks the key store. A key saved before hints existed has no
+    /// entry and shows as not set up until it is pasted again.
     #[serde(default)]
     pub key_hints: Vec<(String, String)>,
+    /// The signed-in ChatGPT account, written when the sign-in completes and cleared on
+    /// sign-out. Like the key hints it is the non-secret record Settings and status read:
+    /// who is signed in, and whether the plan is Free, never come from opening the key
+    /// store (the tokens stay there until a request needs one).
+    #[serde(default)]
+    pub chatgpt_signin: Option<ChatGptSignIn>,
     /// The consent sheet's answer, asked once ever for this library (ux-simplify slice 13):
     /// switching provider or note, or crossing the daily cap, never re-asks. Stored with the
     /// other local preferences; removing a key or “Forget consent” clears it.
@@ -1111,6 +1141,7 @@ impl Default for ReaderPrefs {
             chatgpt_host_id: String::new(),
             opencode_not_available: None,
             key_hints: Vec::new(),
+            chatgpt_signin: None,
             consent_once: false,
             consent_declined: false,
             consent_version: 0,
@@ -1179,6 +1210,26 @@ impl ReaderPrefs {
             .unwrap_or("")
     }
 
+    /// Whether a key of the person's own is saved for `p`. The record is the hint written at
+    /// save time and dropped on removal, so this never opens the key store: starting the app,
+    /// opening a library, the tour and Settings all ask it freely.
+    #[must_use]
+    pub fn key_saved(&self, p: Provider) -> bool {
+        self.key_hint(p).is_some()
+    }
+
+    /// Who is signed in with ChatGPT, from the record.
+    #[must_use]
+    pub fn chatgpt_account(&self) -> Option<&str> {
+        self.chatgpt_signin.as_ref().map(|s| s.account.as_str())
+    }
+
+    /// Whether the signed-in ChatGPT account is a Free (identity-only) sign-in.
+    #[must_use]
+    pub fn chatgpt_is_free(&self) -> bool {
+        self.chatgpt_signin.as_ref().is_some_and(|s| s.free)
+    }
+
     /// The stored hint for `p`'s saved key, if one was saved with it.
     #[must_use]
     pub fn key_hint(&self, p: Provider) -> Option<&str> {
@@ -1188,19 +1239,25 @@ impl ReaderPrefs {
             .map(|(_, hint)| hint.as_str())
     }
 
-    /// Stores (or, with `None`, drops) `p`'s key hint. Called at save time,
-    /// from the pasted key itself; never derived from the secret store later.
+    /// Stores (or, with `None`, drops) `p`'s key hint. Only
+    /// [`crate::key_state::RecordChange`] writes the record in the app; this is the same
+    /// write for a test that seeds one.
+    #[cfg(test)]
     pub fn set_key_hint(&mut self, p: Provider, hint: Option<String>) {
-        let name = p.secret_key().to_owned();
+        self.set_hint_named(p.secret_key(), hint);
+    }
+
+    /// Stores (or, with `None`, drops) the hint of the secret called `name`.
+    pub(crate) fn set_hint_named(&mut self, name: &str, hint: Option<String>) {
         match hint {
             Some(hint) => {
-                if let Some(slot) = self.key_hints.iter_mut().find(|(n, _)| *n == name) {
+                if let Some(slot) = self.key_hints.iter_mut().find(|(n, _)| n == name) {
                     slot.1 = hint;
                 } else {
-                    self.key_hints.push((name, hint));
+                    self.key_hints.push((name.to_owned(), hint));
                 }
             }
-            None => self.key_hints.retain(|(n, _)| *n != name),
+            None => self.key_hints.retain(|(n, _)| n != name),
         }
     }
 
@@ -1451,7 +1508,7 @@ pub(crate) fn relations_consent_stale(
     prefs.consent_once
         && prefs.consent_version < CURRENT_CONSENT_VERSION
         && p.is_remote()
-        && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
+        && choice.is_some_and(|c| c.keyed || c.chatgpt || p.is_dev_proxy())
 }
 
 /// The hold: a remote provider is ready to send (it has a key or a sign-in) and the once-ever
@@ -1465,20 +1522,16 @@ pub(crate) fn consent_held(
     let p = effective_provider(prefs);
     p.is_remote()
         && !prefs.is_confirmed()
-        && choice.is_some_and(|c| c.key.is_some() || c.chatgpt || p.is_dev_proxy())
+        && choice.is_some_and(|c| c.keyed || c.chatgpt || p.is_dev_proxy())
 }
 
-/// [`consent_held`] from what Settings can see (the key store and the sign-in).
+/// [`consent_held`] from what Settings can see (the saved-key record and the sign-in).
 #[must_use]
-pub(crate) fn settings_consent_held(
-    prefs: &ReaderPrefs,
-    secrets: &Secrets,
-    signed_in: bool,
-) -> bool {
+pub(crate) fn settings_consent_held(prefs: &ReaderPrefs, signed_in: bool) -> bool {
     let p = prefs.provider;
     p.is_remote()
         && !prefs.is_confirmed()
-        && (has_key(secrets, p)
+        && (prefs.key_saved(p)
             || builtin::present(p)
             || (signed_in && p.caps().auth == Auth::SignIn)
             || p.is_dev_proxy())
@@ -1487,11 +1540,10 @@ pub(crate) fn settings_consent_held(
 /// Whether `p` has what it needs to send: a saved key, a key the build provides (a personal
 /// build's baked key), or a ChatGPT sign-in. Settings asks this on key saves and provider picks
 /// (the sheet's trigger).
-pub(crate) fn provider_ready(cx: &mut App, p: Provider) -> bool {
-    let secrets = secrets(cx);
-    has_key(&secrets, p)
+pub(crate) fn provider_ready(prefs: &ReaderPrefs, p: Provider) -> bool {
+    prefs.key_saved(p)
         || builtin::present(p)
-        || (p.caps().auth == Auth::SignIn && signin_account(&secrets).is_some())
+        || (p.caps().auth == Auth::SignIn && prefs.chatgpt_account().is_some())
         || p.is_dev_proxy()
 }
 
@@ -1505,7 +1557,7 @@ pub(crate) fn nothing_connected_in_use(cx: &mut App, prefs: &ReaderPrefs) -> boo
     if p == Provider::NotConnected {
         return true;
     }
-    if provider_ready(cx, p) {
+    if provider_ready(prefs, p) {
         return false;
     }
     if p == Provider::OnThisComputer {
@@ -1522,9 +1574,8 @@ pub(crate) fn nothing_connected_in_use(cx: &mut App, prefs: &ReaderPrefs) -> boo
 /// Whether the user themselves connected `p`: a saved key of theirs or a ChatGPT
 /// sign-in — never a key the build provides. Getting started's AI screen skips on
 /// this (an alpha build's built-in key still shows the screen, connected, instead).
-pub(crate) fn user_connected(cx: &mut App, p: Provider) -> bool {
-    let secrets = secrets(cx);
-    has_key(&secrets, p) || (p.caps().auth == Auth::SignIn && signin_account(&secrets).is_some())
+pub(crate) fn user_connected(prefs: &ReaderPrefs, p: Provider) -> bool {
+    prefs.key_saved(p) || (p.caps().auth == Auth::SignIn && prefs.chatgpt_account().is_some())
 }
 
 /// True when the development options (the dev proxy providers) are on: `?debug` in the page address
@@ -1578,13 +1629,28 @@ pub(crate) fn preselect_dev_proxy(reader: &mut ReaderPrefs) {
 /// A throwaway secret store for a render test: never the app's real keychain entry.
 #[cfg(test)]
 pub(crate) fn use_test_secrets(cx: &mut App) {
-    let store = Secrets::Memory(MemorySecretStore::new());
+    let store = Secrets::memory();
     if cx.has_global::<ReaderUi>() {
         // the page opened before the test store existed; point it at the same store so a key saved
         // after the page opened is visible to the page, as it is in the app
         cx.global_mut::<ReaderUi>().secrets = store.clone();
     }
     cx.set_global(SharedSecrets(store));
+}
+
+/// A store that counts the reads reaching the key store under the session cache, with `saved`
+/// already in it: the tests of the rule that only a request reads a key.
+#[cfg(all(test, not(target_family = "wasm")))]
+pub(crate) fn use_counting_secrets(
+    cx: &mut App,
+    saved: &[(&str, &str)],
+) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+    let (store, reads) = Secrets::counting(saved);
+    if cx.has_global::<ReaderUi>() {
+        cx.global_mut::<ReaderUi>().secrets = store.clone();
+    }
+    cx.set_global(SharedSecrets(store));
+    reads
 }
 
 /// A key in that store, for the tests that need a provider ready to send.
@@ -1843,16 +1909,174 @@ pub(crate) fn session_only() -> bool {
     SESSION_ONLY_DEV || secrets_forced_memory()
 }
 
-/// Where the keys live: the OS keychain on desktop, memory for the session on the web, in
-/// every debug build, and on a desktop whose keychain cannot be opened; the settings page
-/// says which.
+/// Where the keys live: the OS keychain on desktop, memory for the session on the web and in
+/// every debug build; the settings page says which.
+///
+/// This store is the one owner of key reads. Nothing opens or asks the OS keychain until a
+/// request is about to use a key (or a key check or model list the person asked for), so the
+/// system prompt appears at that action and never at start, in the tour, or while Settings
+/// draws. Everything Settings and status show comes from the non-secret record in
+/// [`ReaderPrefs`] ([`ReaderPrefs::key_saved`], [`ReaderPrefs::key_hint`],
+/// [`ReaderPrefs::chatgpt_signin`]), and the one owner of that record is the [`KeyState`]
+/// every `Secrets` carries: each read, save and removal that reaches the store tells it what
+/// the store said, and the record follows (see `key_state`). This follows how Zed loads a
+/// provider's key only when that provider authenticates and keeps it in memory for the
+/// session (`crates/language_model/src/api_key.rs`), stricter in that nothing authenticates
+/// ahead of an action.
 #[derive(Clone)]
-pub(crate) enum Secrets {
+pub(crate) struct Secrets {
+    store: Store,
+    keys: KeyState,
+}
+
+/// The stores behind [`Secrets`].
+#[derive(Clone)]
+enum Store {
     /// Session only.
     Memory(MemorySecretStore),
-    /// The OS keychain, read once per name and then from memory (`Cached`).
+    /// The OS keychain, opened on the first read and read once per name, then from memory
+    /// (`Cached`).
     #[cfg(not(target_family = "wasm"))]
-    Native(Cached<delu_native::NativeSecretStore>),
+    Native(Cached<Keychain>),
+}
+
+/// Where a key is kept, as far as this session knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KeptIn {
+    /// The system keychain (or this tab's memory on the web, which says so itself).
+    #[cfg_attr(
+        target_family = "wasm",
+        allow(dead_code, reason = "the web keeps keys in memory and says so")
+    )]
+    Keychain,
+    /// Memory for this session only.
+    Session,
+    /// Not known yet: a desktop Linux session may have no Secret Service, and only opening
+    /// the keychain finds out. The text must not promise a keychain until it is known.
+    Unknown,
+}
+
+/// Why the keychain could not be opened.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) enum OpenFailure {
+    /// There is no keychain service on this system (no Secret Service on a desktop Linux
+    /// session): keys live in memory for the session, and that is said.
+    NoService,
+    /// The keychain exists but did not open (a locked keychain whose unlock was cancelled,
+    /// a refused prompt). Nothing is remembered: the next read opens it again.
+    Unreachable(String),
+}
+
+#[cfg(not(target_family = "wasm"))]
+type OpenKeychain = Box<
+    dyn Fn() -> Result<std::sync::Arc<dyn SecretStore + Send + Sync>, OpenFailure> + Send + Sync,
+>;
+
+/// The OS keychain behind [`Secrets`]'s native store, opened on its first use and not before.
+/// An open that fails because there is no keychain service falls back to memory for the
+/// session and says so ([`Keychain::is_session_only`]); any other failure is not remembered,
+/// so asking again opens again.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) struct Keychain {
+    open: OpenKeychain,
+    opened: std::sync::Mutex<Option<Opened>>,
+    /// The fall back to memory happened and the key state has not been told yet.
+    fell_back: std::sync::atomic::AtomicBool,
+}
+
+#[cfg(not(target_family = "wasm"))]
+#[derive(Clone)]
+struct Opened {
+    store: std::sync::Arc<dyn SecretStore + Send + Sync>,
+    session_only: bool,
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Keychain {
+    fn new(open: OpenKeychain) -> Self {
+        Self {
+            open,
+            opened: std::sync::Mutex::new(None),
+            fell_back: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Option<Opened>> {
+        self.opened
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// The opened store, opening it now if nothing has yet. One caller opens at a time, so a
+    /// second reader waits for the first one's answer instead of asking the system again.
+    fn opened(&self) -> Result<Opened, delu_ports::PortError> {
+        let mut slot = self.lock();
+        if let Some(o) = slot.as_ref() {
+            return Ok(o.clone());
+        }
+        match (self.open)() {
+            Ok(store) => {
+                let o = Opened {
+                    store,
+                    session_only: false,
+                };
+                *slot = Some(o.clone());
+                Ok(o)
+            }
+            Err(OpenFailure::NoService) => {
+                let o = Opened {
+                    store: std::sync::Arc::new(MemorySecretStore::new()),
+                    session_only: true,
+                };
+                *slot = Some(o.clone());
+                self.fell_back
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(o)
+            }
+            // Not remembered: the next read opens again.
+            Err(OpenFailure::Unreachable(why)) => Err(delu_ports::PortError::Io(why)),
+        }
+    }
+
+    /// Whether the keychain could not be opened, so keys live in memory for the session.
+    /// False until the first read: nothing has tried it yet.
+    pub(crate) fn is_session_only(&self) -> bool {
+        self.lock().as_ref().is_some_and(|o| o.session_only)
+    }
+
+    /// Whether the keychain has been opened (or has fallen back), so where keys live is known.
+    fn is_opened(&self) -> bool {
+        self.lock().is_some()
+    }
+
+    /// True once after the keychain fell back to memory.
+    fn take_fell_back(&self) -> bool {
+        self.fell_back
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl SecretStore for Keychain {
+    fn get<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
+        Box::pin(async move { self.opened()?.store.get(key).await })
+    }
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: SecretValue,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        Box::pin(async move { self.opened()?.store.set(key, value).await })
+    }
+    fn delete<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        Box::pin(async move { self.opened()?.store.delete(key).await })
+    }
 }
 
 /// Remembered answers of a secret store, by name.
@@ -1903,6 +2127,11 @@ impl<S> Cached<S> {
             inner: std::sync::Arc::new(inner),
             seen: std::sync::Arc::default(),
         }
+    }
+
+    /// The store underneath.
+    pub(crate) fn inner(&self) -> &S {
+        &self.inner
     }
 
     fn seen(&self) -> std::sync::MutexGuard<'_, Seen> {
@@ -1960,9 +2189,10 @@ impl<S: SecretStore + Send + Sync> SecretStore for Cached<S> {
 }
 
 impl Secrets {
-    /// Opens the store for this platform. A debug build never constructs
-    /// [`Secrets::Native`]: it keeps secrets in memory for the session instead (see
-    /// [`SESSION_ONLY_DEV`]).
+    /// The store for this platform, unopened: a native build gets the OS keychain, which opens
+    /// on its first read (see [`Keychain`]); a debug build, the web and a run with
+    /// `DELU_IN_MEMORY_SECRETS=1` keep keys in memory for the session (see
+    /// [`SESSION_ONLY_DEV`]). Opening a `Secrets` touches nothing.
     pub(crate) fn open() -> Self {
         #[cfg(not(target_family = "wasm"))]
         if !session_only() {
@@ -1973,16 +2203,159 @@ impl Secrets {
                 delu_native::AI_KEYS_SERVICE,
                 delu_native::AI_KEYS_LEGACY_SERVICE,
             );
-            if let Ok(s) = delu_native::NativeSecretStore::open_migrating(service, legacy, None) {
-                return Secrets::Native(Cached::new(s));
-            }
+            return Self::native(Box::new(move || {
+                delu_native::NativeSecretStore::open_migrating(service, legacy, None)
+                    .map(|s| {
+                        std::sync::Arc::new(s) as std::sync::Arc<dyn SecretStore + Send + Sync>
+                    })
+                    .map_err(|e| {
+                        // Only a desktop Linux session without a Secret Service has no
+                        // keychain to ask. Anywhere else a failed open is a keychain that
+                        // did not answer, and is asked again.
+                        if e.is_no_keychain_service() && keychain_may_be_absent() {
+                            OpenFailure::NoService
+                        } else {
+                            OpenFailure::Unreachable(e.to_string())
+                        }
+                    })
+            }));
         }
-        Secrets::Memory(MemorySecretStore::new())
+        Self::memory()
+    }
+
+    /// A session-only store.
+    pub(crate) fn memory() -> Self {
+        Self {
+            store: Store::Memory(MemorySecretStore::new()),
+            keys: KeyState::default(),
+        }
+    }
+
+    /// The native store over `open`, unopened.
+    #[cfg(not(target_family = "wasm"))]
+    fn native(open: OpenKeychain) -> Self {
+        Self {
+            store: Store::Native(Cached::new(Keychain::new(open))),
+            keys: KeyState::default(),
+        }
+    }
+
+    /// What this app knows about its saved keys: the one owner of the record.
+    pub(crate) fn keys(&self) -> &KeyState {
+        &self.keys
+    }
+
+    /// A native store whose keychain is `store`, opened on the first read: the tests of the
+    /// rule that only a request reads a key, and of a store that refuses.
+    #[cfg(all(test, not(target_family = "wasm")))]
+    pub(crate) fn over(store: std::sync::Arc<dyn SecretStore + Send + Sync>) -> Self {
+        Self::native(Box::new(move || Ok(store.clone())))
+    }
+
+    /// A native store whose open is `open`, for the tests of an open that fails.
+    #[cfg(all(test, not(target_family = "wasm")))]
+    pub(crate) fn opening(
+        open: impl Fn() -> Result<std::sync::Arc<dyn SecretStore + Send + Sync>, OpenFailure>
+        + Send
+        + Sync
+        + 'static,
+    ) -> Self {
+        Self::native(Box::new(open))
+    }
+
+    /// A store that counts how often the key store underneath is read, for tests of the rule
+    /// that only a request reads a key. `saved` is seeded under the store, so the first read
+    /// of a name reaches it and later reads are the session cache's.
+    #[cfg(all(test, not(target_family = "wasm")))]
+    pub(crate) fn counting(
+        saved: &[(&str, &str)],
+    ) -> (Self, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let reads = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let inner = std::sync::Arc::new(CountingStore {
+            inner: MemorySecretStore::new(),
+            reads: reads.clone(),
+        });
+        for (name, value) in saved {
+            let _ =
+                crate::delu_reader::bridge::drive(inner.inner.set(name, SecretValue::new(*value)));
+        }
+        (Self::over(inner), reads)
     }
 
     /// Whether secrets live in memory for this session only, never in the system keychain.
+    #[cfg(test)]
     pub(crate) fn is_session_only(&self) -> bool {
-        matches!(self, Secrets::Memory(_))
+        self.kept_in() == KeptIn::Session
+    }
+
+    /// Where a key is kept, as far as is known now (see [`KeptIn`]).
+    pub(crate) fn kept_in(&self) -> KeptIn {
+        match &self.store {
+            Store::Memory(_) => KeptIn::Session,
+            #[cfg(not(target_family = "wasm"))]
+            Store::Native(s) => {
+                if s.inner().is_session_only() {
+                    KeptIn::Session
+                } else if s.inner().is_opened() || !keychain_may_be_absent() {
+                    KeptIn::Keychain
+                } else {
+                    KeptIn::Unknown
+                }
+            }
+        }
+    }
+
+    /// Tells the key state if the keychain just turned out not to exist.
+    fn check_fallback(&self) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Store::Native(s) = &self.store
+            && s.inner().take_fell_back()
+        {
+            self.keys.learned_session_only();
+        }
+    }
+}
+
+/// Whether this platform may have no keychain service to talk to: a desktop Linux session
+/// without a Secret Service. Every other platform's keychain is always there.
+#[cfg(not(target_family = "wasm"))]
+fn keychain_may_be_absent() -> bool {
+    cfg!(any(
+        target_os = "linux",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd"
+    ))
+}
+
+/// A memory store that counts its reads (see [`Secrets::counting`]).
+#[cfg(all(test, not(target_family = "wasm")))]
+struct CountingStore {
+    inner: MemorySecretStore,
+    reads: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+#[cfg(all(test, not(target_family = "wasm")))]
+impl SecretStore for CountingStore {
+    fn get<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
+        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.get(key)
+    }
+    fn set<'a>(
+        &'a self,
+        key: &'a str,
+        value: SecretValue,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        self.inner.set(key, value)
+    }
+    fn delete<'a>(
+        &'a self,
+        key: &'a str,
+    ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
+        self.inner.delete(key)
     }
 }
 
@@ -1991,32 +2364,51 @@ impl SecretStore for Secrets {
         &'a self,
         key: &'a str,
     ) -> delu_ports::PortFuture<'a, Result<Option<SecretValue>, delu_ports::PortError>> {
-        match self {
-            Secrets::Memory(s) => s.get(key),
+        let read = match &self.store {
+            Store::Memory(s) => s.get(key),
             #[cfg(not(target_family = "wasm"))]
-            Secrets::Native(s) => s.get(key),
-        }
+            Store::Native(s) => s.get(key),
+        };
+        Box::pin(async move {
+            let got = read.await;
+            self.check_fallback();
+            self.keys.learned_get(key, &got);
+            got
+        })
     }
     fn set<'a>(
         &'a self,
         key: &'a str,
         value: SecretValue,
     ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
-        match self {
-            Secrets::Memory(s) => s.set(key, value),
+        let written = value.clone();
+        let write = match &self.store {
+            Store::Memory(s) => s.set(key, value),
             #[cfg(not(target_family = "wasm"))]
-            Secrets::Native(s) => s.set(key, value),
-        }
+            Store::Native(s) => s.set(key, value),
+        };
+        Box::pin(async move {
+            let done = write.await;
+            self.check_fallback();
+            self.keys.learned_set(key, &written, &done);
+            done
+        })
     }
     fn delete<'a>(
         &'a self,
         key: &'a str,
     ) -> delu_ports::PortFuture<'a, Result<(), delu_ports::PortError>> {
-        match self {
-            Secrets::Memory(s) => s.delete(key),
+        let removal = match &self.store {
+            Store::Memory(s) => s.delete(key),
             #[cfg(not(target_family = "wasm"))]
-            Secrets::Native(s) => s.delete(key),
-        }
+            Store::Native(s) => s.delete(key),
+        };
+        Box::pin(async move {
+            let done = removal.await;
+            self.check_fallback();
+            self.keys.learned_delete(key, &done);
+            done
+        })
     }
 }
 
@@ -2090,8 +2482,21 @@ pub(crate) mod builtin {
 
 /// The key to run `p` with: the app's own store first, then a key the build provides (a personal
 /// build's baked key).
+///
+/// `Err` is a store that did not answer (the person refused the system prompt): the one
+/// answer every action of a person's (key test, model list, "Use this address") reads, so each
+/// can say "couldn't open your saved key" instead of doing nothing. `Ok(None)` is no key.
+pub(crate) fn try_resolve_key<S: SecretStore>(
+    secrets: &S,
+    p: Provider,
+) -> Result<Option<SecretValue>, KeyUnreachable> {
+    Ok(read_key(secrets, p)?.or_else(|| builtin::key(p)))
+}
+
+/// [`try_resolve_key`] as an `Option`, for the tests of the store.
+#[cfg(test)]
 pub(crate) fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
-    secret_of(secrets, p).or_else(|| builtin::key(p))
+    try_resolve_key(secrets, p).ok().flatten()
 }
 
 /// The note on a "via dev proxy" entry (only that build lists one).
@@ -2139,12 +2544,12 @@ pub(crate) fn viewed_provider(cx: &App, prefs: &ReaderPrefs) -> Provider {
 /// the local row. A saved remote choice with nothing behind it (its key
 /// was removed, or never added) is in use in name only: nothing is in
 /// use, and Delu never picks another provider by itself.
-pub(crate) fn in_use_provider(cx: &mut App, prefs: &ReaderPrefs) -> Option<Provider> {
+pub(crate) fn in_use_provider(prefs: &ReaderPrefs) -> Option<Provider> {
     let p = effective_provider(prefs);
     match p {
         Provider::NotConnected => None,
         p if p.is_local() => Some(p),
-        p if provider_ready(cx, p) => Some(p),
+        p if provider_ready(prefs, p) => Some(p),
         _ => None,
     }
 }
@@ -2197,7 +2602,7 @@ pub(crate) fn sentence_provider_name(
 /// "Delu uses Anthropic with Claude Sonnet 5.5" for the provider in use,
 /// `None` when nothing is in use.
 pub(crate) fn in_use_sentence(cx: &mut App, prefs: &ReaderPrefs) -> Option<String> {
-    let p = in_use_provider(cx, prefs)?;
+    let p = in_use_provider(prefs)?;
     let found = local_found_for(cx, p);
     let name = sentence_provider_name(p, prefs, found.as_ref());
     let (model, missing) = shown_model(cx, prefs, p);
@@ -2421,12 +2826,12 @@ fn effective_from(p: Provider, available: bool, dev_listed: bool) -> Provider {
 /// True when `p` will run on the built-in key: the build provides one and the author's own store
 /// has none (the order `resolve_key` uses), or the dev proxy holds the keychain key for the page.
 /// The `OpenCode Go` tier map keys its built-in-key model off this fact.
-fn uses_builtin_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
+fn uses_builtin_key(prefs: &ReaderPrefs, p: Provider) -> bool {
     #[cfg(feature = "dev-proxy")]
     if p == Provider::ProxyOpenCodeGo {
         return true;
     }
-    secret_of(secrets, p).is_none() && builtin::present(p)
+    !prefs.key_saved(p) && builtin::present(p)
 }
 
 /// The transport the key check rides: the model list's no-user-content egress.
@@ -2788,65 +3193,36 @@ pub(crate) fn clear_opencode_unavailable(w: &mut Workspace, cx: &mut Context<Wor
     w.set_pref(|p| p.reader.opencode_not_available = None, cx);
 }
 
-/// The plain line for a ChatGPT sign-in saved before identity validation existed:
-/// its tokens carry no validated subject, so they cannot be used or replaced until
-/// the person signs out and signs in again.
-pub(crate) const CHATGPT_LEGACY_LINE: &str =
-    "This sign-in is from an older version. Sign out and sign in again.";
-
-/// Whether the stored ChatGPT tokens predate identity validation (no subject) and
-/// need that sign-out and fresh sign-in. Native only: the web build cannot sign in.
-pub(crate) fn chatgpt_needs_sign_in_again(secrets: &Secrets) -> bool {
-    #[cfg(not(target_family = "wasm"))]
-    return crate::delu_reader::chatgpt::needs_sign_in_again(secrets);
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = secrets;
-        false
-    }
-}
-
-/// Whether the signed-in ChatGPT account is a Free identity-only sign-in (no plan usage
-/// to share). Native only: the web build cannot sign in.
-pub(crate) fn chatgpt_plan_is_free(secrets: &Secrets) -> bool {
-    #[cfg(not(target_family = "wasm"))]
-    return crate::delu_reader::chatgpt::is_free_plan(secrets);
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = secrets;
-        false
-    }
-}
-
-/// What the reader should run on now: the saved provider and model, and its key from the store.
-/// The store is not touched for providers that need no key (no provider, local servers).
+/// What the reader should run on now: the saved provider and model, and whether it has a key or
+/// a sign-in behind it. All of it comes from the settings' non-secret record: this runs at start,
+/// on every wake and on every settings change, and it never opens the key store. The key itself
+/// is read by the request that needs it (see `provider::KeySource`).
 pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choice {
     let mut prefs = crate::settings::prefs().reader;
     let p = effective_provider(&prefs);
     prefs.pick_provider(p);
-    let builtin_key = uses_builtin_key(&secrets(cx), p);
+    let builtin_key = uses_builtin_key(&prefs, p);
     // A custom server on this computer takes an optional key; every other local row none.
     let custom_local = p == Provider::OnThisComputer
         && matches!(
             p.kind_in_checked(&prefs),
             Some(delu_ai::ProviderKind::OpenAiCompatible { .. })
         );
-    let key = (p.caps().auth == Auth::ApiKey || custom_local)
-        .then(|| resolve_key(&secrets(cx), p))
-        .flatten();
-    let signed_in = p.caps().auth == Auth::SignIn && signin_account(&secrets(cx)).is_some();
+    let keyed = (p.caps().auth == Auth::ApiKey || custom_local)
+        && (prefs.key_saved(p) || builtin::present(p));
+    let signed_in = p.caps().auth == Auth::SignIn && prefs.chatgpt_account().is_some();
     // A Free identity-only sign-in has no plan usage: no plan request is ever attempted.
-    let chatgpt_free = signed_in && chatgpt_plan_is_free(&secrets(cx));
+    let chatgpt_free = signed_in && prefs.chatgpt_is_free();
     let chatgpt = signed_in && !chatgpt_free;
     let list = p.effective_models(live_models_for(cx, p).as_deref(), &prefs.model);
     // The alpha built-in form (the Go row, a baked key, no key of the author's own):
     // it shows no picker and names the free model, so a stale saved pick must not
     // override what Settings says (the same condition the form renders under).
-    let alpha_go = opencode_builtin_form(p, builtin::present(p)) && !has_key(&secrets(cx), p);
+    let alpha_go = opencode_builtin_form(p, builtin::present(p)) && !prefs.key_saved(p);
     crate::delu_reader::provider::Choice {
         provider: p,
         model: choice_model(p, &prefs.model, &list, alpha_go),
-        key,
+        keyed,
         chatgpt,
         chatgpt_free,
         builtin_key,
@@ -2949,6 +3325,9 @@ pub(crate) enum KeyCheck {
     /// The check could not be run (on the web a refused key can surface as
     /// an opaque transport failure): neither confirmed nor offline.
     Unchecked,
+    /// The key store did not answer (the person refused the system prompt): nothing was
+    /// checked; the detail offers Try again.
+    Unreachable,
     /// Anything else; the detail offers Try again.
     Failed,
 }
@@ -3131,8 +3510,6 @@ pub(crate) struct ReaderUi {
     local_error: Option<String>,
     /// The key's Remove confirmation is open.
     pub(crate) removing: bool,
-    /// The signed-in ChatGPT account (desktop), read from the secret store.
-    pub(crate) account: Option<String>,
     /// A sign-in is waiting for the browser.
     waiting: bool,
     /// Why the last sign-in failed.
@@ -3251,18 +3628,35 @@ fn clipboard_key(cx: &App) -> Result<String, &'static str> {
     }
 }
 
-pub(crate) fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
-    secret_of(secrets, p).is_some()
-}
-
 /// The saved key, still wrapped: it is unwrapped only where a header is built. An empty
 /// stored value is no key: it must not shadow a built-in key in `resolve_key` (whose
 /// fallback fires only on `None`), nor read as saved in Settings.
+fn read_key<S: SecretStore>(
+    secrets: &S,
+    p: Provider,
+) -> Result<Option<SecretValue>, KeyUnreachable> {
+    match crate::delu_reader::bridge::drive(secrets.get(p.secret_key())) {
+        Some(Ok(v)) => Ok(v.filter(|v| !v.expose().is_empty())),
+        Some(Err(e)) => {
+            log::warn!("reader key for {p:?}: {e}");
+            Err(KeyUnreachable)
+        }
+        None => Err(KeyUnreachable),
+    }
+}
+
+/// The key store did not answer a person's own action (see [`resolve_key`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct KeyUnreachable;
+
+/// What a person reads when the key store did not answer an action of theirs.
+pub(crate) const KEY_UNREACHABLE_LINE: &str =
+    "Delu couldn't open your saved key. Allow access when your computer asks, then try again.";
+
+/// The saved key as an `Option`, for the tests of the store.
+#[cfg(test)]
 fn secret_of<S: SecretStore>(secrets: &S, p: Provider) -> Option<SecretValue> {
-    crate::delu_reader::bridge::drive(secrets.get(p.secret_key()))
-        .and_then(Result::ok)
-        .flatten()
-        .filter(|v| !v.expose().is_empty())
+    read_key(secrets, p).ok().flatten()
 }
 
 /// Stores or clears the key for `p`. An error (the keychain refused, or did not answer) is
@@ -3329,7 +3723,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         return;
     }
     let secrets = self::secrets(cx);
-    let account = signin_account(&secrets);
     let ws_entity = cx.entity().downgrade();
     let field = cx.new(|cx| {
         let mut f = TextField::new("Paste your key", cx);
@@ -3447,7 +3840,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         local_http_test: None,
         local_error: None,
         removing: false,
-        account,
         waiting: false,
         signin_error: None,
         pending_activate: std::collections::HashSet::new(),
@@ -3465,17 +3857,6 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         _sub: sub,
         _local_sub: local_sub,
     });
-}
-
-/// The signed-in ChatGPT account kept in `secrets` (desktop only).
-fn signin_account(secrets: &Secrets) -> Option<String> {
-    #[cfg(not(target_family = "wasm"))]
-    return crate::delu_reader::chatgpt::account(secrets);
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = secrets;
-        None
-    }
 }
 
 impl Workspace {
@@ -3528,14 +3909,18 @@ impl Workspace {
                 })
                 .await;
             let _ = this.update(cx, |w, cx| {
-                let ui = cx.global_mut::<ReaderUi>();
-                ui.waiting = false;
+                cx.global_mut::<ReaderUi>().waiting = false;
                 match result {
-                    Ok(who) => {
-                        ui.account = Some(who);
+                    Ok(_) => {
+                        // The store took the tokens, and told the key state who signed in
+                        // and whether the plan is Free; the record follows from that.
+                        w.reader_settle_saved_keys(cx);
                         crate::delu_consent::key_saved(w, cx, Provider::ChatGpt);
                     }
-                    Err(e) => ui.signin_error = Some(format!("Sign-in did not finish: {e}")),
+                    Err(e) => {
+                        cx.global_mut::<ReaderUi>().signin_error =
+                            Some(format!("Sign-in did not finish: {e}"));
+                    }
                 }
                 w.reader_apply_prefs(cx);
                 // The validated sign-in result is ChatGPT's check (no network call).
@@ -3580,8 +3965,11 @@ impl Workspace {
             })
             .detach();
         }
+        // Signed out here at once: the tokens are forgotten locally before anything else
+        // (the background step revokes them at OpenAI), and the key state is told so.
+        secrets(cx).keys().signed_out();
+        self.reader_settle_saved_keys(cx);
         let ui = cx.global_mut::<ReaderUi>();
-        ui.account = None;
         ui.signin_error = None;
         ui.key_checks.remove(&Provider::ChatGpt);
         // The generation only ever rises: removing it would let a stale
@@ -3777,19 +4165,23 @@ pub(crate) const ANTHROPIC_PRIVACY_NOTE: &str = "Billed by Anthropic per token, 
 /// The per-provider facts for "What leaves this device": who bills, what
 /// is trained on, how long logs are kept, and where the key stays — short
 /// sentences, kept in full (never shortened away).
-fn provider_privacy_full_for(p: Provider, session_only: bool) -> Option<String> {
-    let kept = if session_only {
-        "Your key is kept for this session only."
-    } else {
-        "Your key stays in your device keychain."
+fn provider_privacy_full_for(p: Provider, kept_in: KeptIn) -> Option<String> {
+    let kept = match kept_in {
+        KeptIn::Session => "Your key is kept for this session only.",
+        KeptIn::Keychain => "Your key stays in your device keychain.",
+        KeptIn::Unknown => {
+            "Your key stays in your system keychain if there is one, and is kept for this session only if there is not."
+        }
     };
     Some(match p {
         Provider::ChatGpt => format!(
             "{CHATGPT_PRIVACY_NOTE} {}",
-            if session_only {
-                "Your sign-in token is kept for this session only."
-            } else {
-                "Your sign-in token stays in your device keychain."
+            match kept_in {
+                KeptIn::Session => "Your sign-in token is kept for this session only.",
+                KeptIn::Keychain => "Your sign-in token stays in your device keychain.",
+                KeptIn::Unknown => {
+                    "Your sign-in token stays in your system keychain if there is one, and is kept for this session only if there is not."
+                }
             }
         ),
         Provider::OpenCode => format!(
@@ -3865,7 +4257,7 @@ pub(crate) fn migrate_alpha_opencode(prefs: &mut ReaderPrefs) -> bool {
     if prefs.provider != Provider::OpenCode || !builtin::present(Provider::OpenCodeGo) {
         return false;
     }
-    let user_key = has_key(&Secrets::open(), Provider::OpenCode);
+    let user_key = prefs.key_saved(Provider::OpenCode);
     match alpha_go_migration(prefs.provider, user_key, true) {
         Some(go) => {
             prefs.pick_provider(go);
@@ -3950,6 +4342,7 @@ fn provider_tile_copy(
                 | KeyCheck::Unchecked
                 | KeyCheck::TimedOut
                 | KeyCheck::Unavailable
+                | KeyCheck::Unreachable
                 | KeyCheck::Failed
         )
     ) && !builtin::present(q);
@@ -4504,8 +4897,7 @@ impl Workspace {
                 // The field under a Free ChatGPT sign-in is OpenAI's: it
                 // opens for OpenAI there too, never for ChatGPT itself.
                 let provider = if viewed == Provider::ChatGpt {
-                    let s = secrets(cx);
-                    if signin_account(&s).is_some() && chatgpt_plan_is_free(&s) {
+                    if prefs_now.chatgpt_account().is_some() && prefs_now.chatgpt_is_free() {
                         Provider::OpenAi
                     } else {
                         viewed
@@ -4715,14 +5107,10 @@ impl Workspace {
     pub(crate) fn reader_page(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (secrets, signed_in, model_open, advanced) = {
+        let signed_in = prefs.chatgpt_account().is_some();
+        let (secrets, model_open, advanced) = {
             let ui = cx.global::<ReaderUi>();
-            (
-                ui.secrets.clone(),
-                ui.account.is_some(),
-                ui.model_open,
-                ui.advanced_open,
-            )
+            (ui.secrets.clone(), ui.model_open, ui.advanced_open)
         };
         // Opening this page (or looking at the local row) looks once for a
         // server on this computer; the state flips synchronously here so
@@ -4734,9 +5122,9 @@ impl Workspace {
             })
             .detach();
         }
-        let in_use_p = in_use_provider(cx, &prefs);
+        let in_use_p = in_use_provider(&prefs);
         let state = status_state(cx, &prefs, in_use_p);
-        let held = settings_consent_held(&prefs, &secrets, signed_in);
+        let held = settings_consent_held(&prefs, signed_in);
         let layout = delu_mobile::metrics::current();
         let narrow_medium = layout == Layout::Overlay
             && f32::from(window.viewport_size().width) < delu_mobile::TWO_COLUMN_MIN;
@@ -4945,7 +5333,7 @@ impl Workspace {
         // note plus up to five earlier passages (cloud only); Argue back
         // sends the note's title and body with the author's reply; Graph
         // checks send passages from the two notes compared.
-        let in_use = in_use_provider(cx, prefs);
+        let in_use = in_use_provider(prefs);
         let mut lines: Vec<String> = Vec::new();
         match in_use {
             None => lines.push("Nothing is sent.".to_owned()),
@@ -4987,7 +5375,7 @@ impl Workspace {
                 lines.push(if u.caps().auth == Auth::SignIn {
                     format!("Your sign-in token goes only to {short}.")
                 } else if u.is_dev_proxy() {
-                    u.key_line_for(secrets.is_session_only())
+                    u.key_line_for(secrets.kept_in())
                 } else {
                     format!("Your key goes only to {short}.")
                 });
@@ -5031,7 +5419,7 @@ impl Workspace {
             .children(
                 in_use
                     .filter(|u| u.is_remote())
-                    .and_then(|u| provider_privacy_full_for(u, secrets.is_session_only()))
+                    .and_then(|u| provider_privacy_full_for(u, secrets.kept_in()))
                     .map(|l| {
                         div()
                             .debug_selector({
@@ -5134,11 +5522,11 @@ impl Workspace {
         } else {
             None
         };
-        let in_use_p = in_use_provider(cx, prefs);
+        let in_use_p = in_use_provider(prefs);
         let in_use = in_use_p == Some(q);
         let nothing_in_use = in_use_p.is_none();
         let viewed = q == viewed_provider(cx, prefs);
-        let keyed = has_key(secrets, q) || builtin::present(q);
+        let keyed = prefs.key_saved(q) || builtin::present(q);
         let (probe, found) = if cx.has_global::<ReaderUi>() && q == Provider::OnThisComputer {
             let ui = cx.global::<ReaderUi>();
             (ui.local_probe, ui.local_found.clone())
@@ -5639,10 +6027,10 @@ impl Workspace {
     ) -> Vec<AnyElement> {
         ensure_ui(cx);
         let prefs = crate::settings::prefs().reader;
-        let (secrets, signed_in) = {
-            let ui = cx.global::<ReaderUi>();
-            (ui.secrets.clone(), ui.account.is_some())
-        };
+        let (secrets, signed_in) = (
+            cx.global::<ReaderUi>().secrets.clone(),
+            prefs.chatgpt_account().is_some(),
+        );
         let mut order: Vec<Provider> = Provider::listed(dev_options(&prefs)).collect();
         if let Some(hidden) = Provider::saved_hidden_row(&prefs, &order) {
             order.push(hidden);
@@ -5859,7 +6247,7 @@ impl Workspace {
         show_title: bool,
     ) -> AnyElement {
         let caps = p.caps();
-        let alpha_builtin = opencode_builtin_form(p, builtin::present(p)) && !has_key(secrets, p);
+        let alpha_builtin = opencode_builtin_form(p, builtin::present(p)) && !prefs.key_saved(p);
         let title: String = if alpha_builtin {
             p.name().to_owned()
         } else {
@@ -5870,14 +6258,14 @@ impl Workspace {
                 Auth::ApiKey => format!("{} API key", p.name()),
             }
         };
-        let signed_in = signin_account(secrets).is_some();
-        let keyed = has_key(secrets, p)
+        let signed_in = prefs.chatgpt_account().is_some();
+        let keyed = prefs.key_saved(p)
             || builtin::present(p)
             || (p.caps().auth == Auth::SignIn && signed_in);
         // The check's answer, shown once here in the field (never also on the
         // row). A fact about the key, never a mood: Works only after the
         // provider answered, or a sign-in returned.
-        let session_only = secrets.is_session_only();
+        let kept_in = secrets.kept_in();
         let key_error = cx.global::<ReaderUi>().key_error.clone();
         let (line, good, retry): (Option<String>, bool, bool) = if let Some(e) = key_error {
             (Some(e), false, false)
@@ -5919,13 +6307,14 @@ impl Workspace {
                     false,
                     true,
                 ),
+                Some(KeyCheck::Unreachable) => (Some(KEY_UNREACHABLE_LINE.into()), false, true),
                 Some(KeyCheck::Failed) => (Some("Could not check this key.".into()), false, true),
                 None if p.is_local() => (
                     Some("Your writing stays on this computer.".into()),
                     true,
                     false,
                 ),
-                None if builtin::present(p) && !has_key(secrets, p) => {
+                None if builtin::present(p) && !prefs.key_saved(p) => {
                     (Some("Built in.".into()), false, false)
                 }
                 None if p.caps().auth == Auth::SignIn && !signed_in => (
@@ -5988,12 +6377,11 @@ impl Workspace {
                                     // (a successful save clears the field),
                                     // so retry removes (review L2).
                                     let t = retry_field.read(cx).text.clone();
-                                    if t.trim().is_empty() {
-                                        let secrets = cx.global::<ReaderUi>().secrets.clone();
-                                        if has_key(&secrets, p) {
-                                            w.reader_remove_key(p, cx);
-                                            return;
-                                        }
+                                    if t.trim().is_empty()
+                                        && crate::settings::prefs().reader.key_saved(p)
+                                    {
+                                        w.reader_remove_key(p, cx);
+                                        return;
                                     }
                                     w.reader_save_key(p, &t, cx);
                                 } else {
@@ -6060,17 +6448,17 @@ impl Workspace {
             return self.local_server_field(prefs, bare, show_title, window, cx);
         }
         if caps.auth == Auth::SignIn {
-            let (account, waiting, failed) = {
+            let account = prefs.chatgpt_account().map(str::to_owned);
+            let (waiting, failed) = {
                 let ui = cx.global::<ReaderUi>();
-                (ui.account.clone(), ui.waiting, ui.signin_error.clone())
+                (ui.waiting, ui.signin_error.clone())
             };
             let desktop = cfg!(not(target_family = "wasm"));
-            let free = account.is_some() && chatgpt_plan_is_free(secrets);
-            let legacy = account.is_some() && chatgpt_needs_sign_in_again(secrets);
+            let free = account.is_some() && prefs.chatgpt_is_free();
             let confirmed = account
                 .as_ref()
                 .is_some_and(|a| prefs.chatgpt_plan_confirmed(a));
-            let show_card = account.is_some() && !free && !confirmed && !legacy;
+            let show_card = account.is_some() && !free && !confirmed;
             let text: &'static str = match (&account, waiting) {
                 (Some(_), _) => "Sign out",
                 (None, true) => "Waiting for your browser\u{2026}",
@@ -6167,15 +6555,6 @@ impl Workspace {
                             .child(glyph("check", 14., ink(Token::Ink)))
                             .child(format!("Signed in as {who}")),
                     )
-                    .when(legacy, |d| {
-                        d.child(
-                            div()
-                                .text_size(px(12.5))
-                                .line_height(px(18.))
-                                .text_color(ink(Token::Ink3))
-                                .child(CHATGPT_LEGACY_LINE),
-                        )
-                    })
                     .when(free, |d| {
                         d.child(
                             div()
@@ -6189,7 +6568,7 @@ impl Workspace {
                 .children(card)
                 .children(free.then(|| {
                     let shown = shown_key_text(
-                        has_key(secrets, Provider::OpenAi),
+                        prefs.key_saved(Provider::OpenAi),
                         prefs.key_hint(Provider::OpenAi),
                     );
                     div()
@@ -6238,7 +6617,7 @@ impl Workspace {
                                 .child(
                                     button(
                                         "reader-free-paste",
-                                        if has_key(secrets, Provider::OpenAi) {
+                                        if prefs.key_saved(Provider::OpenAi) {
                                             "Replace"
                                         } else {
                                             "Connect and use"
@@ -6256,8 +6635,9 @@ impl Workspace {
                                                 Ok(t) => {
                                                     let secrets =
                                                         cx.global::<ReaderUi>().secrets.clone();
-                                                    let deliberate =
-                                                        !has_key(&secrets, Provider::OpenAi);
+                                                    let deliberate = !crate::settings::prefs()
+                                                        .reader
+                                                        .key_saved(Provider::OpenAi);
                                                     if put_key(&secrets, Provider::OpenAi, &t)
                                                         .is_err()
                                                     {
@@ -6276,17 +6656,7 @@ impl Workspace {
                                                             .pending_activate
                                                             .insert(Provider::OpenAi);
                                                     }
-                                                    w.set_pref(
-                                                        |prefs| {
-                                                            prefs
-                                                                .reader
-                                                                .set_key_hint(
-                                                                    Provider::OpenAi,
-                                                                    Some(key_hint_for(&t)),
-                                                                )
-                                                        },
-                                                        cx,
-                                                    );
+                                                    w.reader_settle_saved_keys(cx);
                                                     crate::delu_consent::key_saved(w, cx, Provider::OpenAi);
                                                     w.reader_apply_prefs(cx);
                                                     w.reader_start_key_check(
@@ -6381,9 +6751,9 @@ impl Workspace {
                 .into_any_element();
         }
         // A built-in key (a personal build) is not shown, not editable and cannot be revealed.
-        let from_builtin = !p.is_local() && !has_key(secrets, p) && builtin::present(p);
+        let from_builtin = !p.is_local() && !prefs.key_saved(p) && builtin::present(p);
         if removing && !from_builtin {
-            let removing_in_use = in_use_provider(cx, prefs) == Some(p);
+            let removing_in_use = in_use_provider(prefs) == Some(p);
             let remove_text = if removing_in_use {
                 format!(
                     "Remove your {} key? Delu stops until you choose another provider.",
@@ -6490,7 +6860,7 @@ impl Workspace {
             // with one saved it is Replace (paste a new key). While the
             // field is being edited the button submits what was typed,
             // exactly as Enter does.
-            let paste_label = if has_key(secrets, p) {
+            let paste_label = if prefs.key_saved(p) {
                 "Replace"
             } else {
                 "Connect and use"
@@ -6572,14 +6942,14 @@ impl Workspace {
             || alpha_builtin
             || store_failed
             || p.caps().auth != Auth::ApiKey
-            || has_key(secrets, p)
+            || prefs.key_saved(p)
         {
             None
         } else {
-            let kept = if session_only {
-                "Key kept until you quit"
-            } else {
-                "Key stays in the keychain"
+            let kept = match kept_in {
+                KeptIn::Session => "Key kept until you quit",
+                KeptIn::Keychain => "Key stays in the keychain",
+                KeptIn::Unknown => "Key stays in the keychain if there is one",
             };
             Some(format!("{kept} \u{b7} paragraphs go to {}", p.send_host()))
         };
@@ -6785,14 +7155,13 @@ impl Workspace {
         // switched on; a cleared yes is never restored here.
         {
             let prefs_now = crate::settings::prefs().reader;
-            let secrets = cx.global::<ReaderUi>().secrets.clone();
             let still_has = match snap.prev_provider {
                 // Nothing in use needs no key: Undo back to it always works
                 // (the key that was just connected stays saved).
                 Provider::NotConnected => true,
-                Provider::ChatGpt => cx.global::<ReaderUi>().account.is_some(),
+                Provider::ChatGpt => prefs_now.chatgpt_account().is_some(),
                 p if p.is_local() => true,
-                p => has_key(&secrets, p),
+                p => prefs_now.key_saved(p),
             };
             let consent_same = prefs_now.consent_once == snap.prev_consent_once
                 && prefs_now.consent_declined == snap.prev_consent_declined
@@ -6830,10 +7199,11 @@ impl Workspace {
             cx.notify();
             return;
         }
+        // The store took the removal and told the key state: the hint goes from the record.
+        self.reader_settle_saved_keys(cx);
         self.set_pref(
             |prefs| {
                 prefs.reader.forget();
-                prefs.reader.set_key_hint(p, None);
                 // Removing the key in use leaves nothing in use; Delu never
                 // picks another by itself.
                 if prefs.reader.provider == p {
@@ -6868,7 +7238,7 @@ impl Workspace {
             return;
         }
         let secrets = cx.global::<ReaderUi>().secrets.clone();
-        let deliberate = !has_key(&secrets, p);
+        let deliberate = !crate::settings::prefs().reader.key_saved(p);
         if put_key(&secrets, p, text).is_err() {
             cx.global_mut::<ReaderUi>().store_failed = true;
             cx.notify();
@@ -6877,10 +7247,8 @@ impl Workspace {
         // Any key replacement ends the Undo offer (review round 2).
         self.end_switch_offer(cx);
         clear_opencode_unavailable(self, cx);
-        self.set_pref(
-            |prefs| prefs.reader.set_key_hint(p, Some(key_hint_for(text))),
-            cx,
-        );
+        // The store took the key and told the key state: the hint reaches the record.
+        self.reader_settle_saved_keys(cx);
         // A first connect is "Connect and use": pending until the check
         // accepts the key. A replace never switches by itself (the
         // nothing-in-use rule still applies when the check accepts).
@@ -6916,7 +7284,10 @@ impl Workspace {
             return;
         }
         if provider == Provider::ChatGpt {
-            let account = cx.global::<ReaderUi>().account.clone();
+            let account = crate::settings::prefs()
+                .reader
+                .chatgpt_account()
+                .map(str::to_owned);
             let signed_in = account.is_some();
             {
                 let ui = cx.global_mut::<ReaderUi>();
@@ -6947,12 +7318,26 @@ impl Workspace {
         let secrets = cx.global::<ReaderUi>().secrets.clone();
         // The check is one of the two readers of the secret (with the request
         // path); the value itself never reaches a view.
-        let Some(key) = resolve_key(&secrets, provider) else {
-            let ui = cx.global_mut::<ReaderUi>();
-            ui.key_checks.remove(&provider);
-            *ui.check_gens.entry(provider).or_insert(0) += 1;
-            cx.notify();
-            return;
+        let key = match try_resolve_key(&secrets, provider) {
+            Ok(Some(key)) => key,
+            // The record said saved and the store has nothing (the read told the key state,
+            // which clears the record): the key is gone, and Settings now says Add key.
+            Ok(None) => {
+                self.reader_settle_saved_keys(cx);
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.key_checks.remove(&provider);
+                *ui.check_gens.entry(provider).or_insert(0) += 1;
+                cx.notify();
+                return;
+            }
+            // A person asked and the store did not answer: say so, with Try again.
+            Err(KeyUnreachable) => {
+                let ui = cx.global_mut::<ReaderUi>();
+                ui.key_checks.insert(provider, KeyCheck::Unreachable);
+                *ui.check_gens.entry(provider).or_insert(0) += 1;
+                cx.notify();
+                return;
+            }
         };
         let generation = {
             let ui = cx.global_mut::<ReaderUi>();
@@ -6987,7 +7372,9 @@ impl Workspace {
                     }
                     // And an answer counts only for the very key it was
                     // asked with: the secret on file must still be it.
-                    if resolve_key(&secrets_now, provider)
+                    if try_resolve_key(&secrets_now, provider)
+                        .ok()
+                        .flatten()
                         .as_ref()
                         .map(|k| k.expose())
                         != Some(asked_key.expose())
@@ -7295,11 +7682,26 @@ impl Workspace {
             refuse(self, cx, e.to_string());
             return;
         }
-        let key = {
+        // The record first: a server with no saved key never opens the key store. A person
+        // pressed this, so a store that does not answer is told ("couldn't open your saved
+        // key") and nothing is sent.
+        let key = if crate::settings::prefs()
+            .reader
+            .key_saved(Provider::OnThisComputer)
+        {
             let secrets = cx.global::<ReaderUi>().secrets.clone();
-            resolve_key(&secrets, Provider::OnThisComputer)
-                .map(|k| k.expose().to_owned())
-                .filter(|k| !k.is_empty())
+            match try_resolve_key(&secrets, Provider::OnThisComputer) {
+                Ok(key) => {
+                    self.reader_settle_saved_keys(cx);
+                    key.map(|k| k.expose().to_owned()).filter(|k| !k.is_empty())
+                }
+                Err(KeyUnreachable) => {
+                    refuse(self, cx, KEY_UNREACHABLE_LINE.into());
+                    return;
+                }
+            }
+        } else {
+            None
         };
         let generation = self.begin_local_probe(cx);
         cx.spawn(async move |this, cx| {
@@ -7599,15 +8001,7 @@ impl Workspace {
                             let secrets = cx.global::<ReaderUi>().secrets.clone();
                             if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
                                 w.end_switch_offer(cx);
-                                w.set_pref(
-                                    |p| {
-                                        p.reader.set_key_hint(
-                                            Provider::OnThisComputer,
-                                            Some(key_hint_for(&text)),
-                                        )
-                                    },
-                                    cx,
-                                );
+                                w.reader_settle_saved_keys(cx);
                                 w.reader_apply_prefs(cx);
                             }
                         }
@@ -7633,13 +8027,15 @@ impl Workspace {
                         button("reader-local-key-remove", "Remove key", 34.).on_click(cx.listener(
                             |w, _, _, cx| {
                                 let secrets = cx.global::<ReaderUi>().secrets.clone();
+                                // A removal the store refused keeps the key, and says so: the
+                                // record follows what the store did, never the click.
                                 if put_key(&secrets, Provider::OnThisComputer, "").is_ok() {
                                     w.end_switch_offer(cx);
+                                    w.reader_settle_saved_keys(cx);
+                                } else {
+                                    cx.global_mut::<ReaderUi>().local_error =
+                                        Some("This key was not removed.".into());
                                 }
-                                w.set_pref(
-                                    |p| p.reader.set_key_hint(Provider::OnThisComputer, None),
-                                    cx,
-                                );
                                 w.reader_apply_prefs(cx);
                                 cx.notify();
                             },
@@ -7662,15 +8058,18 @@ impl Workspace {
     }
 
     /// Looks once for a local server's models (the sync path's one look when
-    /// the choice has no model yet): the probe the Settings page would run.
+    /// the choice has no model yet): the probe the Settings page would run. Nobody asked for
+    /// this look, so it never opens the key store: a custom server that wants a key is asked
+    /// without one here, and with it when the person opens the picker.
     pub(crate) fn reader_fetch_local_models(&mut self, cx: &mut Context<Self>) {
-        self.reader_fetch_models(Provider::OnThisComputer, cx);
+        self.reader_fetch_models(Provider::OnThisComputer, false, cx);
     }
 
     /// Fetches the provider's live model list once per session, when the picker opens
     /// (F16): one GET to the picked provider with the saved key, no note text. Failure
-    /// leaves the bundled snapshot standing.
-    fn reader_fetch_models(&mut self, provider: Provider, cx: &mut Context<Self>) {
+    /// leaves the bundled snapshot standing. `asked` is true when the person opened the picker
+    /// or the address: only then may the saved key be read for it.
+    fn reader_fetch_models(&mut self, provider: Provider, asked: bool, cx: &mut Context<Self>) {
         if provider.is_dev_proxy() || (provider.is_local() && !local_ai_on()) {
             return;
         }
@@ -7695,10 +8094,25 @@ impl Workspace {
                     None,
                 ),
                 Some(delu_ai::ProviderKind::OpenAiCompatible { base_url }) => {
-                    let secrets = cx.global::<ReaderUi>().secrets.clone();
-                    let key = resolve_key(&secrets, provider)
-                        .map(|k| k.expose().to_owned())
-                        .filter(|k| !k.is_empty());
+                    let mut key = None;
+                    if asked && prefs.key_saved(provider) {
+                        let secrets = cx.global::<ReaderUi>().secrets.clone();
+                        match try_resolve_key(&secrets, provider) {
+                            Ok(read) => {
+                                self.reader_settle_saved_keys(cx);
+                                key = read
+                                    .map(|k| k.expose().to_owned())
+                                    .filter(|k| !k.is_empty());
+                            }
+                            // A person opened the picker: tell them, and look nowhere.
+                            Err(KeyUnreachable) => {
+                                cx.global_mut::<ReaderUi>().local_error =
+                                    Some(KEY_UNREACHABLE_LINE.to_owned());
+                                cx.notify();
+                                return;
+                            }
+                        }
+                    }
                     (base_url, delu_llm::LocalServerKind::Custom, key)
                 }
                 _ => {
@@ -7750,14 +8164,35 @@ impl Workspace {
                 return;
             }
         }
-        let choice = reader_choice(cx);
+        let prefs = crate::settings::prefs().reader;
         let needs_key = matches!(provider.caps().auth, Auth::ApiKey);
-        if needs_key && (choice.provider != provider || choice.key.is_none()) {
+        if needs_key
+            && (effective_provider(&prefs) != provider
+                || !(prefs.key_saved(provider) || builtin::present(provider)))
+        {
             cx.global_mut::<ReaderUi>().live_pending.remove(&provider);
             return;
         }
         let mut auth = delu_llm::Auth::default();
-        auth.api_key = choice.key;
+        if needs_key {
+            // The person opened the picker: this is the read they asked for.
+            let secrets = cx.global::<ReaderUi>().secrets.clone();
+            match try_resolve_key(&secrets, provider) {
+                Ok(key) => {
+                    self.reader_settle_saved_keys(cx);
+                    auth.api_key = key;
+                }
+                // The store did not answer the person's own press: say so (the key field's
+                // line, with Try again) and list nothing.
+                Err(KeyUnreachable) => {
+                    let ui = cx.global_mut::<ReaderUi>();
+                    ui.live_pending.remove(&provider);
+                    ui.key_checks.insert(provider, KeyCheck::Unreachable);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
         let config =
             delu_ai::ProviderConfig::new(kind, provider.models().first().copied().unwrap_or(""));
         let http = crate::delu_egress::models_http();
@@ -7800,7 +8235,7 @@ impl Workspace {
             ui.model_open
         };
         if open_now {
-            self.reader_fetch_models(provider, cx);
+            self.reader_fetch_models(provider, true, cx);
         }
         cx.notify();
     }
@@ -7917,12 +8352,9 @@ impl Workspace {
             }
             return div().hidden().into_any_element();
         }
-        let secrets = cx.global::<ReaderUi>().secrets.clone();
-        let signed_in = signin_account(&secrets).is_some();
-        let free = signed_in && chatgpt_plan_is_free(&secrets);
-        // Legacy tokens (no validated subject) show no plan indicator: they are
-        // refused until the person signs out and in again (Settings carries the line).
-        let plan_signed_in = signed_in && !chatgpt_needs_sign_in_again(&secrets);
+        let signed_in = prefs.chatgpt_account().is_some();
+        let free = signed_in && prefs.chatgpt_is_free();
+        let plan_signed_in = signed_in;
         // SIWC UI guidelines: the Manage usage link sits beside the model line
         // exactly while the Using ChatGPT plan indicator does.
         let manage_usage = using_chatgpt_plan(provider, plan_signed_in, free).then(|| {
@@ -7940,7 +8372,7 @@ impl Workspace {
                 .into_any_element()
         });
         let alpha = opencode_builtin_form(provider, builtin::present(provider))
-            && !has_key(&secrets, provider);
+            && !prefs.key_saved(provider);
         // The choice list first: whether a menu exists at all follows how
         // many choices there really are (the bundled list, the live list
         // and a saved pick together), never the bundled list alone.
@@ -8756,7 +9188,7 @@ impl Workspace {
         let usage = spend.summary(now);
         // The day line follows the provider in use: nothing in use has
         // sent nothing, and a reached limit replaces the count.
-        let text = match in_use_provider(cx, prefs) {
+        let text = match in_use_provider(prefs) {
             None => "Nothing sent today".to_owned(),
             Some(p) if !p.is_local() && spend.spent(now).0 >= spend.cap().0 => {
                 "Limit reached \u{b7} Check me still works".to_owned()
@@ -8776,21 +9208,19 @@ impl Workspace {
             .text_color(ink(Token::Ink3))
             .child(text)
             .children(
-                (prefs.provider == Provider::ChatGpt
-                    && cx
-                        .try_global::<ReaderUi>()
-                        .is_some_and(|ui| ui.account.is_some()))
-                .then(|| {
-                    div()
-                        .id("reader-manage-usage-daily")
-                        .debug_selector(|| "reader-manage-usage-daily".into())
-                        .font_weight(FontWeight(650.))
-                        .text_color(ink(Token::Ink))
-                        .cursor_pointer()
-                        .child("Manage usage")
-                        .on_click(cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)))
-                        .into_any_element()
-                }),
+                (prefs.provider == Provider::ChatGpt && prefs.chatgpt_account().is_some()).then(
+                    || {
+                        div()
+                            .id("reader-manage-usage-daily")
+                            .debug_selector(|| "reader-manage-usage-daily".into())
+                            .font_weight(FontWeight(650.))
+                            .text_color(ink(Token::Ink))
+                            .cursor_pointer()
+                            .child("Manage usage")
+                            .on_click(cx.listener(|_, _, _, cx| cx.open_url(MANAGE_USAGE_URL)))
+                            .into_any_element()
+                    },
+                ),
             )
             .into_any_element()
     }
@@ -9198,6 +9628,52 @@ mod tests {
     // `gpui::*` brings its own `test` attribute in through `super::*`: the std one is meant.
     use core::prelude::v1::test;
 
+    /// A key store that did not answer is its own result for every action of a person's (key
+    /// test, model list, "Use this address"): never "no key", and asking again is answered.
+    #[cfg(not(target_family = "wasm"))]
+    #[test]
+    fn a_denied_key_read_is_unreachable_and_asking_again_is_answered() {
+        use crate::key_state::test_support::Flaky;
+        let flaky = std::sync::Arc::new(Flaky::default());
+        let secrets = Secrets::over(flaky.clone());
+        crate::delu_reader::bridge::drive(flaky.set(
+            Provider::OpenAi.secret_key(),
+            SecretValue::new("sk-test-000000000000"),
+        ));
+        flaky.deny(true);
+        assert_eq!(
+            try_resolve_key(&secrets, Provider::OpenAi).map(|k| k.is_some()),
+            Err(KeyUnreachable),
+            "a refused prompt is not an absent key"
+        );
+        flaky.deny(false);
+        let got = try_resolve_key(&secrets, Provider::OpenAi)
+            .expect("the store answers on the second ask");
+        assert_eq!(
+            got.map(|k| k.expose().to_owned()).as_deref(),
+            Some("sk-test-000000000000")
+        );
+    }
+
+    /// Before the first read a desktop Linux session may have no keychain: the text does not
+    /// claim one until it is known, and says plainly where the key is once it is.
+    #[test]
+    fn the_key_line_claims_a_keychain_only_when_it_is_known() {
+        let unknown = Provider::OpenAi.key_line_for(KeptIn::Unknown);
+        assert!(
+            unknown.contains("if there is one") && unknown.contains("for this session only"),
+            "{unknown}"
+        );
+        let session = Provider::OpenAi.key_line_for(KeptIn::Session);
+        assert!(!session.contains("keychain") || session.contains("never in the keychain"));
+        let kept = Provider::OpenAi.key_line_for(KeptIn::Keychain);
+        assert!(!kept.contains("if there is one"), "{kept}");
+        assert!(
+            provider_privacy_full_for(Provider::OpenAi, KeptIn::Unknown)
+                .is_some_and(|s| s.contains("if there is one")),
+        );
+    }
+
     /// B2-10: the top bar's menu, the settings control and the bridge name a cadence one way.
     #[test]
     fn cadence_and_reader_mode_are_one_table() {
@@ -9262,7 +9738,7 @@ mod tests {
         let choice = |provider: Provider, key: bool| crate::delu_reader::provider::Choice {
             provider,
             model: "claude-haiku-5-5".into(),
-            key: key.then(|| SecretValue::new("sk-test")),
+            keyed: key,
             chatgpt: false,
             chatgpt_free: false,
             builtin_key: false,
@@ -9436,7 +9912,7 @@ mod tests {
     #[test]
     fn stored_hint_never_carries_the_secret() {
         let secret = "sk-ant-api03-made-up-for-a-test-3f9a";
-        let secrets = Secrets::Memory(MemorySecretStore::new());
+        let secrets = Secrets::memory();
         put_key(&secrets, Provider::Anthropic, secret).unwrap();
         let mut prefs = ReaderPrefs::default();
         prefs.set_key_hint(Provider::Anthropic, Some(key_hint_for(secret)));
@@ -9500,6 +9976,11 @@ mod tests {
             }
             self.inner.delete(key)
         }
+    }
+
+    /// Whether the store holds a key for `p`: the read itself, for the tests of the store.
+    fn has_key<S: SecretStore>(secrets: &S, p: Provider) -> bool {
+        secret_of(secrets, p).is_some()
     }
 
     /// A09-01, X04-08: a key is read from the store once, then from memory; a write through the
@@ -9596,7 +10077,7 @@ mod tests {
     fn a_dev_proxy_provider_runs_native_under_dev_options_only() {
         assert!(Provider::listed(true).any(|q| q == Provider::ProxyOpenCodeGo));
         assert!(
-            uses_builtin_key(&MemorySecretStore::new(), Provider::ProxyOpenCodeGo),
+            uses_builtin_key(&ReaderPrefs::default(), Provider::ProxyOpenCodeGo),
             "the proxy holds the dev keychain key"
         );
         assert!(!Provider::listed(false).any(|q| q.is_dev_proxy()));
@@ -9638,7 +10119,10 @@ mod tests {
     ))]
     #[test]
     fn a_debug_build_never_constructs_the_native_store() {
-        assert!(matches!(super::Secrets::open(), super::Secrets::Memory(_)));
+        assert!(matches!(
+            super::Secrets::open().store,
+            super::Store::Memory(_)
+        ));
     }
 
     /// In every profile, `open` agrees with the gate: a release-profile test run opens the
@@ -9658,14 +10142,16 @@ mod tests {
     fn the_key_line_says_where_the_key_really_is() {
         for p in [Provider::Anthropic, Provider::ChatGpt, Provider::OpenCode] {
             assert!(
-                p.key_line_for(true).contains("for this session only"),
+                p.key_line_for(KeptIn::Session)
+                    .contains("for this session only"),
                 "{p:?}: {}",
-                p.key_line_for(true)
+                p.key_line_for(KeptIn::Session)
             );
             assert!(
-                !p.key_line_for(false).contains("for this session only"),
+                !p.key_line_for(KeptIn::Keychain)
+                    .contains("for this session only"),
                 "{p:?}: {}",
-                p.key_line_for(false)
+                p.key_line_for(KeptIn::Keychain)
             );
         }
     }
@@ -9682,7 +10168,7 @@ mod tests {
             assert_eq!(builtin::label(p), "", "{p:?}");
             assert_eq!(resolve_key(&s, p), None, "{p:?}");
             if !p.is_dev_proxy() {
-                assert!(!uses_builtin_key(&s, p), "{p:?}");
+                assert!(!uses_builtin_key(&ReaderPrefs::default(), p), "{p:?}");
             }
         }
         put_key(&s, Provider::Anthropic, "sk-own").unwrap();
@@ -10487,11 +10973,10 @@ mod tests {
     /// provider change keeps a current yes.
     #[test]
     fn consent_version_gates_pairs_not_reads() {
-        use delu_ports::SecretValue;
         let choice = |provider: Provider| crate::delu_reader::provider::Choice {
             provider,
             model: String::new(),
-            key: Some(SecretValue::new("sk-test")),
+            keyed: true,
             chatgpt: false,
             chatgpt_free: false,
             builtin_key: false,
@@ -10622,17 +11107,6 @@ mod tests {
         assert!(!using_chatgpt_plan(Provider::OpenAi, true, false));
     }
 
-    /// Legacy ChatGPT tokens (saved before identity validation, no subject) carry
-    /// this plain re-sign-in line in Settings; the matching refusal itself is
-    /// covered in `delu_reader::chatgpt` tests.
-    #[test]
-    fn legacy_sign_in_line_is_plain() {
-        assert_eq!(
-            CHATGPT_LEGACY_LINE,
-            "This sign-in is from an older version. Sign out and sign in again."
-        );
-    }
-
     /// Spec §9.5/§9.6: the Free state offers the API key path; the limit copy leads
     /// with Manage usage at the SIWC URL.
     #[test]
@@ -10653,7 +11127,7 @@ mod tests {
             "the connected detail carries the §14 privacy consequence"
         );
         assert!(
-            provider_privacy_full_for(Provider::ChatGpt, false)
+            provider_privacy_full_for(Provider::ChatGpt, KeptIn::Keychain)
                 .is_some_and(|t| t.contains(CHATGPT_PRIVACY_NOTE)),
             "the ChatGPT facts ride in What leaves this device"
         );
@@ -10938,7 +11412,6 @@ mod tests {
     /// consent was never given for that.
     #[test]
     fn starting_local_then_cloud_still_asks_consent() {
-        let secrets = Secrets::Memory(MemorySecretStore::new());
         let local = ReaderPrefs {
             provider: Provider::OnThisComputer,
             local_kind: LocalKind::Ollama,
@@ -10946,20 +11419,20 @@ mod tests {
         };
         assert!(!local.is_confirmed(), "no sheet was ever answered");
         assert!(
-            !settings_consent_held(&local, &secrets, false),
+            !settings_consent_held(&local, false),
             "a loopback server is never held"
         );
         let mut cloud = ReaderPrefs {
             provider: Provider::OpenAi,
             ..ReaderPrefs::default()
         };
-        put_key(&secrets, Provider::OpenAi, "sk-test").unwrap();
+        cloud.set_key_hint(Provider::OpenAi, Some(key_hint_for("sk-test")));
         assert!(
-            settings_consent_held(&cloud, &secrets, false),
+            settings_consent_held(&cloud, false),
             "the first cloud key is held for consent"
         );
         cloud.confirm();
-        assert!(!settings_consent_held(&cloud, &secrets, false));
+        assert!(!settings_consent_held(&cloud, false));
     }
 
     /// The old Ollama and LM Studio rows fold into On this computer at load, model kept.
@@ -11005,7 +11478,6 @@ mod tests {
     /// Spec §9.11: consent still holds each shown provider ready to send.
     #[test]
     fn consent_still_holds_every_shown_key_provider() {
-        let secrets = Secrets::Memory(MemorySecretStore::new());
         for p in [
             Provider::OpenAi,
             Provider::Anthropic,
@@ -11016,28 +11488,19 @@ mod tests {
                 provider: p,
                 ..ReaderPrefs::default()
             };
-            assert!(
-                !settings_consent_held(&prefs, &secrets, false),
-                "{p:?} no key yet"
-            );
-            put_key(&secrets, p, "sk-test").unwrap();
-            assert!(settings_consent_held(&prefs, &secrets, false), "{p:?} held");
+            assert!(!settings_consent_held(&prefs, false), "{p:?} no key yet");
+            prefs.set_key_hint(p, Some(key_hint_for("sk-test")));
+            assert!(settings_consent_held(&prefs, false), "{p:?} held");
             prefs.confirm();
-            assert!(
-                !settings_consent_held(&prefs, &secrets, false),
-                "{p:?} confirmed"
-            );
+            assert!(!settings_consent_held(&prefs, false), "{p:?} confirmed");
         }
         let prefs = ReaderPrefs {
             provider: Provider::ChatGpt,
             ..ReaderPrefs::default()
         };
+        assert!(settings_consent_held(&prefs, true), "ChatGPT held");
         assert!(
-            settings_consent_held(&prefs, &secrets, true),
-            "ChatGPT held"
-        );
-        assert!(
-            !settings_consent_held(&prefs, &secrets, false),
+            !settings_consent_held(&prefs, false),
             "signed out: not ready"
         );
     }

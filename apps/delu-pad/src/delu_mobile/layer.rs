@@ -143,9 +143,10 @@ pub(crate) struct MobileUi {
     /// listener asks which row the finger is on, and the `__delu.longPress()` probe asks the same.
     pub(crate) press_rows:
         std::rc::Rc<std::cell::RefCell<Vec<(String, gpui::Bounds<gpui::Pixels>)>>>,
-    /// Where each check control painted last frame (the dock's pear pill, the toolbar's Delu mark).
-    pub(crate) check_dock: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub(crate) check_toolbar: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// Where each check control painted last frame (the dock's pear pill, the toolbar's Delu
+    /// mark), with its hitbox: a layer over it takes the press.
+    pub(crate) check_dock: super::TouchTarget,
+    pub(crate) check_toolbar: super::TouchTarget,
     /// The check control under the finger, or None. Both read it: the toolbar is drawn by the
     /// touch layer, the dock by the shell.
     pub(crate) check_press: Rc<Cell<Option<super::CheckSpot>>>,
@@ -176,8 +177,8 @@ impl MobileUi {
 
 /// See [`MobileUi::check_wiring`].
 pub(crate) struct CheckWiring {
-    pub(crate) dock: Rc<Cell<Option<Bounds<Pixels>>>>,
-    pub(crate) toolbar: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub(crate) dock: super::TouchTarget,
+    pub(crate) toolbar: super::TouchTarget,
     pub(crate) press: Rc<Cell<Option<super::CheckSpot>>>,
     pub(crate) ui: Rc<Cell<super::CheckUi>>,
 }
@@ -233,7 +234,14 @@ impl TouchLayer {
         const SLOP: f32 = 8.;
         match e.phase {
             TouchPhase::Started => {
-                let Some(spot) = self.check_at(e.start_position) else {
+                // Only where the hit test still reaches the control: a sheet, a
+                // dialog or the tour painted over it owns the press, and the
+                // check under it must not run (the tour's Begin sat over Check me).
+                let Some(spot) = super::CheckSpot::takes(
+                    e.start_position,
+                    [&self.check.dock, &self.check.toolbar],
+                    window,
+                ) else {
                     return false;
                 };
                 self.check_touch = Some(spot);
@@ -251,7 +259,8 @@ impl TouchLayer {
                 let out = self
                     .check_origin
                     .is_none_or(|o| (e.position - o).magnitude() > f64::from(SLOP))
-                    || self.check_at(e.position).is_none();
+                    || super::CheckSpot::holds(e.position, [&self.check.dock, &self.check.toolbar])
+                        .is_none();
                 if out && self.check.press.get().is_some() {
                     self.set_check_press(None, cx);
                 }
@@ -263,7 +272,8 @@ impl TouchLayer {
                 };
                 let origin = self.check_origin.take();
                 let stayed = origin.is_none_or(|o| (e.position - o).magnitude() <= f64::from(SLOP))
-                    && self.check_at(e.position) == Some(spot);
+                    && super::CheckSpot::holds(e.position, [&self.check.dock, &self.check.toolbar])
+                        == Some(spot);
                 self.set_check_press(None, cx);
                 if stayed {
                     self.action(spot, window, cx);
@@ -279,11 +289,6 @@ impl TouchLayer {
                 ours
             }
         }
-    }
-
-    /// The check control at `p`, if a finger there is on one.
-    fn check_at(&self, p: Point<Pixels>) -> Option<super::CheckSpot> {
-        super::CheckSpot::at(p, [&self.check.dock, &self.check.toolbar])
     }
 
     /// The check under the finger paints its press (or stops): the shared cell, then both views
@@ -710,7 +715,7 @@ pub(crate) fn bar_items(
 impl Render for TouchLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // a hidden toolbar must not keep last frame's key box: the canvas below sets it when drawn
-        self.check.toolbar.set(None);
+        self.check.toolbar.clear();
         // The Connections sheet is modal over the note (like the drawer): this layer's
         // full-window root would claim its header taps first (F6, device-verified), so
         // the layer draws nothing while the sheet is open.
@@ -1139,7 +1144,7 @@ impl Render for TouchLayer {
             let check = toolbar::CheckKey {
                 ui: self.check.ui.get(),
                 pressed: self.check.press.get() == Some(super::CheckSpot::Toolbar),
-                bounds: Some(self.check.toolbar.clone()),
+                paint: Some(self.check.toolbar.clone()),
             };
             root = root.child(
                 div()

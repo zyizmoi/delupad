@@ -209,6 +209,23 @@ impl Stopped {
     }
 }
 
+impl Stopped {
+    /// The bar's form of the key store's denial: the saved key could not be opened. It is
+    /// not a stop in the session's list: the hold is the key state's
+    /// ([`crate::key_state`]), and this is how it shows. `until_ms` is when the hold
+    /// lapses by itself if nobody acts.
+    pub(crate) fn key_unreachable(provider: &str, model: &str, since_ms: u64) -> Self {
+        Self {
+            line: "couldn't open your saved key".to_owned(),
+            action: delu_reader::FailureAction::TryAgain,
+            until_ms: since_ms.saturating_add(crate::key_state::HOLD_MS),
+            reset_ms: None,
+            provider: provider.to_owned(),
+            model: model.to_owned(),
+        }
+    }
+}
+
 /// How long "nothing new" stays on the bar after a read that found nothing
 /// (and after a gate skip): a few seconds, then the count alone.
 pub(crate) const NOTHING_MS: u64 = 6_000;
@@ -271,6 +288,7 @@ impl Hold {
             Hold::Battery,
             Hold::DailyLimit,
             Hold::HourlyLimit,
+            Hold::Stopped,
             Hold::NoProvider,
         ]
         .into_iter()
@@ -999,6 +1017,9 @@ pub(crate) struct DeluReader {
     pub(crate) held: Hold,
     /// A used-up plan: automatic calls stop, Check me can still be tried.
     pub(crate) stopped: Option<Stopped>,
+    /// The hold on the saved key of the choice, the key state's (see [`crate::key_state`]):
+    /// automatic calls wait while a key store that did not answer stands unanswered.
+    pub(crate) key_hold: crate::key_state::KeyHold,
     /// When the next automatic run could start (cached by `reader_evaluate`
     /// from the engine's `next_wake`), for the waiting words of the bar.
     pub(crate) wake_at: Option<u64>,
@@ -1117,6 +1138,7 @@ impl DeluReader {
             llm: None,
             held: Hold::None,
             stopped: None,
+            key_hold: crate::key_state::KeyHold::default(),
             wake_at: None,
             gate_nothing: false,
             nothing_until: 0,
@@ -1293,6 +1315,13 @@ impl DeluReader {
     /// (no reset time given, or it has not passed yet).
     pub(crate) fn stopped_active(&self, now_ms: u64) -> bool {
         self.stopped.as_ref().is_some_and(|s| s.until_ms > now_ms)
+    }
+
+    /// Whether any automatic call must wait for a reason that is a stop or a hold on the
+    /// key: asked live, so a refusal another caller (the graph, the gate) just met counts
+    /// before the bar has caught up. Check me and every other press never ask this.
+    pub(crate) fn automatic_held(&self, now_ms: u64) -> bool {
+        self.stopped_active(now_ms) || self.key_hold.held(now_ms)
     }
 
     /// A failed attempt leaves its words and the worried mark on its own note's line.

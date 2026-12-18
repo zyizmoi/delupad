@@ -18,14 +18,18 @@ use delu_ai::{
     CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, ModelRef,
     ProviderConfig, ProviderKind,
 };
-use delu_ports::{
-    HttpClient, HttpRequest, HttpResponse, MemorySecretStore, PortError, PortFuture, SecretStore,
-};
+use delu_ports::{HttpClient, HttpRequest, HttpResponse, PortError, PortFuture};
+#[cfg(any(
+    feature = "dev-proxy",
+    all(target_family = "wasm", feature = "debug-api")
+))]
+use delu_ports::{MemorySecretStore, SecretStore};
 use delu_reader::SharedLlm;
 
-use crate::delu_reader::provider::{Bearer, Choice, Target, target};
+use crate::delu_reader::provider::{Bearer, Choice, KeySource, Target, target};
 #[cfg(test)]
 use crate::delu_settings::Provider;
+use crate::delu_settings::Secrets;
 
 /// Where a ChatGPT sign-in or token refresh sends. Native only.
 #[cfg(not(target_family = "wasm"))]
@@ -290,8 +294,14 @@ pub(crate) struct Built {
     pub(crate) builtin_key: bool,
 }
 
-/// Builds the egress for `c`. `bearer` serves the ChatGPT provider.
-pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Built {
+/// Builds the egress for `c`. `bearer` serves the ChatGPT provider; `secrets` is the store a
+/// request reads its key from when it goes out (building reads nothing).
+pub(crate) fn build(
+    c: &Choice,
+    bearer: Option<&Bearer>,
+    secrets: &Secrets,
+    hold: HoldFlag,
+) -> Built {
     // A choice with no live client never falls back to a stand-in: the client refuses every
     // completion and `refusal` carries the connect-or-fix reason the UI shows.
     let unavailable = |refusal: Option<String>| Built {
@@ -317,7 +327,8 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Buil
                 provider: t.kind.clone(),
                 model: c.model.clone(),
             };
-            match new_client(&t, &model.model, bearer) {
+            let keys = KeySource::for_choice(secrets, c);
+            match new_client(&t, &model.model, bearer, keys) {
                 Ok(client) => Built {
                     client: SharedLlm::new(Egress::new(hold.clone(), client, lazy_http())),
                     model,
@@ -333,8 +344,14 @@ pub(crate) fn build(c: &Choice, bearer: Option<&Bearer>, hold: HoldFlag) -> Buil
 }
 
 /// THE constructor of a real provider client: one call into `delu-llm`, which reads the key from a
-/// secret store on every call. Here the key of the choice goes into a session-only store.
-fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared, String> {
+/// secret store on every call. The store here is the choice's [`KeySource`]: the key is read from
+/// the app's store when a request goes out, never while the client is built.
+fn new_client(
+    t: &Target,
+    model: &str,
+    bearer: Option<&Bearer>,
+    keys: KeySource,
+) -> Result<Shared, String> {
     let mut config = ProviderConfig::new(t.kind.clone(), model);
     config.base_url.clone_from(&t.auth.base_url);
     // The settings page shows the provider's warning and asks before it can be chosen at all.
@@ -342,18 +359,17 @@ fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared
     let client = if matches!(t.kind, ProviderKind::OpenAiChatGpt) {
         new_chatgpt(&config, bearer)?
     } else {
-        let store = MemorySecretStore::new();
-        if let Some(key) = &t.auth.api_key {
-            let id = format!("provider/{}", delu_llm::credential_id(&t.kind));
-            crate::delu_reader::bridge::drive(store.set(&id, key.clone()));
-        }
         // The dev proxy entries may reach providers the web build does not offer (OpenCode Go).
         #[cfg(feature = "dev-proxy")]
-        if t.auth
+        if let Some(key) = t
+            .auth
             .api_key
             .as_ref()
-            .is_some_and(|k| k.expose() == crate::delu_reader::provider::PROXY_KEY)
+            .filter(|k| k.expose() == crate::delu_reader::provider::PROXY_KEY)
         {
+            let store = MemorySecretStore::new();
+            let id = format!("provider/{}", delu_llm::credential_id(&t.kind));
+            crate::delu_reader::bridge::drive(store.set(&id, key.clone()));
             return delu_llm::client_for_dev_proxy(
                 &config,
                 Arc::new(store),
@@ -362,7 +378,7 @@ fn new_client(t: &Target, model: &str, bearer: Option<&Bearer>) -> Result<Shared
             .map(SharedLlm::from)
             .map_err(|e| e.to_string());
         }
-        delu_llm::client_for(&config, Arc::new(store), &crate::buildinfo::user_agent())
+        delu_llm::client_for(&config, Arc::new(keys), &crate::buildinfo::user_agent())
             .map_err(|e| e.to_string())?
     };
     Ok(SharedLlm::from(client))
@@ -516,13 +532,14 @@ mod tests {
             &Choice {
                 provider: Provider::NotConnected,
                 model: String::new(),
-                key: None,
+                keyed: false,
                 chatgpt: false,
                 chatgpt_free: false,
                 builtin_key: false,
                 local_kind: None,
             },
             None,
+            &Secrets::open(),
             HoldFlag::new(),
         );
         assert_eq!(built.refusal.as_deref(), Some(CONNECT_AI));
