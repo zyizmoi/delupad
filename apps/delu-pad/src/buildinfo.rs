@@ -116,7 +116,7 @@ pub(crate) fn ships_demo() -> bool {
 }
 
 /// [`ships_demo`] for a version, and whether this is a dev (debug) build.
-fn ships_demo_for(version: &str, dev: bool) -> bool {
+pub(crate) fn ships_demo_for(version: &str, dev: bool) -> bool {
     dev || is_alpha_version(version)
 }
 
