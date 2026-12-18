@@ -2341,6 +2341,7 @@ impl Workspace {
     /// row left the window's rows): the row is applied as for any open, and the reader is bound
     /// only when it is not already bound to this note (a late listing has nothing to re-sync, and
     /// the jump and the evaluation of an open would move the writer's text).
+    #[cfg(not(target_family = "wasm"))]
     fn bind_listed_row(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.apply_open_row(cx);
         if self.reader.doc != self.current {
