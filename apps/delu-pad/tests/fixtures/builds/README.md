@@ -19,6 +19,10 @@ the preferences gain the record of who is signed in with ChatGPT (`reader.chatgp
 record, the tokens and keys stay in the keychain). A refused prompt is held for the session only and never saved, so it adds no
 key to the file. Its library is beta.3's (no format change).
 
+`../updates/<name>/` holds a file copied from a real test Mac (preferences and a made-up keychain item) for an update that went wrong:
+`beta-3-key-never-used`, the 18 Dec 2026 update over a key an old beta.3 build saved and never put in use. `render_tests::build_keychains`
+opens it with the whole start (one `settings::load` as `main` runs it, then the window's own).
+
 ## Files
 
 | File | What it is | Opened by |

@@ -1642,7 +1642,7 @@ mod tests {
         let beta_2_file = || {
             let mut reader = ReaderPrefs::default();
             reader.pick_provider(Provider::ChatGpt);
-            crate::key_state::at_load(&mut reader, false);
+            crate::key_state::at_load(&mut reader);
             reader
         };
         // The tokens are in the store: the record gets the real account.
