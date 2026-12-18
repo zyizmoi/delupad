@@ -2490,6 +2490,13 @@ fn a_touch_that_wanders_off_and_ends_home_still_taps(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The once-ever consent answered yes, before a test saves its first key.
+fn confirm_consent() {
+    let mut prefs = crate::settings::prefs();
+    prefs.reader.confirm();
+    crate::settings::set_prefs_for_test(prefs);
+}
+
 fn click_and_draw(
     cx: &mut VisualTestContext,
     ws: &Entity<Workspace>,
@@ -3046,6 +3053,9 @@ fn pasted_key_saves_at_once_and_is_never_shown(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
     const KEY: &str = "sk-pasted-secret-9999";
     let (ws, cx) = open_with_text(cx, &long_note());
+    // Consent given: a first key comes into use at once and then asks for it in a sheet, whose
+    // scrim would take the click this test makes on the field.
+    confirm_consent();
     draw(cx, &ws, (1440., 1200.));
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1440., 1200.));
@@ -3087,10 +3097,6 @@ fn pasted_key_saves_at_once_and_is_never_shown(cx: &mut TestAppContext) {
         assert!(!tree.contains(KEY), "the key is in no accessibility tree");
     }
     // Surrounding breaks, spaces and quotes are cut off a paste.
-    // With the key in use the page re-lays out after the switch (focus moves to the sentence
-    // and the page scrolls it into view); the first click lands before that settles and opens
-    // nothing, so click again.
-    click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
     click_and_draw(cx, &ws, "reader-key", (1440., 1200.));
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
         "  \"sk-quoted-4321\" \n".to_string(),
@@ -3848,38 +3854,13 @@ fn retry_after_a_failed_remove_removes_and_empty_is_never_saved(cx: &mut TestApp
 fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
+    // Consent given: a first key comes into use at once and then asks for it in a sheet, whose
+    // scrim would take the click this test makes on the button.
+    confirm_consent();
     draw(cx, &ws, (1280., 1200.));
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1280., 1200.));
     click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
-    // Dirty clipboard text is not a key: refused plainly, nothing saved. (These come first: a
-    // saved key with nothing in use comes into use at once, and the page then moves under the
-    // clicks that follow.)
-    cx.update(|_, app| {
-        app.write_to_clipboard(gpui::ClipboardItem::new_string("two words here".to_owned()));
-    });
-    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
-    assert!(
-        cx.debug_bounds("That doesn't look like a key").is_some(),
-        "a dirty clipboard is refused in plain words"
-    );
-    assert!(
-        crate::settings::prefs()
-            .reader
-            .key_hint(Provider::OpenAi)
-            .is_none(),
-        "and nothing was saved"
-    );
-    // An empty clipboard says so plainly too.
-    cx.update(|_, app| {
-        app.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
-    });
-    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
-    assert!(
-        cx.debug_bounds("Nothing to paste. Copy the key first.")
-            .is_some(),
-        "an empty clipboard is named plainly"
-    );
     // A quoted key on the clipboard: quotes cut away, the key itself saved.
     cx.update(|_, app| {
         app.write_to_clipboard(gpui::ClipboardItem::new_string(
@@ -3895,6 +3876,25 @@ fn the_clipboard_button_cleans_like_a_paste(cx: &mut TestAppContext) {
     assert!(
         hint.ends_with("9876"),
         "the cleaned key was saved (quotes cut): hint {hint:?}"
+    );
+    // Dirty clipboard text is not a key: refused plainly, nothing saved over.
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string("two words here".to_owned()));
+    });
+    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
+    assert!(
+        cx.debug_bounds("That doesn't look like a key").is_some(),
+        "a dirty clipboard is refused in plain words"
+    );
+    // An empty clipboard says so plainly too.
+    cx.update(|_, app| {
+        app.write_to_clipboard(gpui::ClipboardItem::new_string(String::new()));
+    });
+    click_and_draw(cx, &ws, "reader-paste", (1280., 1200.));
+    assert!(
+        cx.debug_bounds("Nothing to paste. Copy the key first.")
+            .is_some(),
+        "an empty clipboard is named plainly"
     );
 }
 

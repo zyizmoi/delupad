@@ -63,6 +63,16 @@ fn open_over_record(
     keychain: Keychain,
     in_use: bool,
 ) -> (Entity<Workspace>, &mut VisualTestContext, Arc<Flaky>) {
+    open_over(cx, keychain, in_use, false)
+}
+
+/// [`open_over_record`], with a second saved key (Anthropic's) on record when `second_key`.
+fn open_over(
+    cx: &mut TestAppContext,
+    keychain: Keychain,
+    in_use: bool,
+    second_key: bool,
+) -> (Entity<Workspace>, &mut VisualTestContext, Arc<Flaky>) {
     let flaky = Arc::new(Flaky::default());
     let files = [(
         "Parking".to_owned(),
@@ -77,6 +87,12 @@ fn open_over_record(
         prefs
             .reader
             .set_key_hint(Provider::OpenAi, Some(key_hint_for(KEY)));
+        if second_key {
+            prefs.reader.set_key_hint(
+                Provider::Anthropic,
+                Some(key_hint_for("sk-ant-000000000000")),
+            );
+        }
         prefs.reader.confirm();
         // only a press reads: an automatic read would take the key before the press does
         prefs.reader.cadence = crate::delu_settings::Cadence::OnAsk;
@@ -216,13 +232,13 @@ fn a_saved_key_in_use_reads_nothing_until_check_me_and_then_once(cx: &mut TestAp
     );
 }
 
-/// The state the VM check found: a key on record whose check never finished, so no provider was
-/// ever chosen. The row is Connected and offers Use (never Try again, which is a check that ran
-/// and could not finish); Use puts it in use on the record alone, then the heading, the row and
-/// Check me agree, and the first read of the key is the press's.
+/// The state the VM check found, with two keys on record (so Delu picks neither itself): no
+/// provider was ever chosen. The rows are Connected and offer Use (never Try again, which is a
+/// check that ran and could not finish); Use puts one in use on the record alone, then the
+/// heading, the row and Check me agree, and the first read of the key is the press's.
 #[gpui::test]
 fn a_saved_key_not_yet_in_use_is_ready_to_use_and_one_press_reads_it(cx: &mut TestAppContext) {
-    let (ws, cx, kc) = open_over_record(cx, Keychain::Holds, false);
+    let (ws, cx, kc) = open_over(cx, Keychain::Holds, false, true);
     let page = settings_page(&ws, cx);
     assert!(page.heading_not_connected, "nothing is in use yet");
     assert!(!page.row_in_use);
@@ -243,6 +259,30 @@ fn a_saved_key_not_yet_in_use_is_ready_to_use_and_one_press_reads_it(cx: &mut Te
         "and the row"
     );
     assert_eq!(kc.reads(), 0, "using it reads no key");
+    let (refusal, mock) = back_to_the_note(&ws, cx);
+    assert_eq!(refusal, None);
+    type_a_sentence(cx);
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    pump_clock(cx, 30);
+    assert_eq!(kc.reads(), 1, "the press reads the key once");
+    assert!(mock.calls() > 0, "and the request goes out");
+    assert!(!toasts(cx).iter().any(|t| t.contains("Connect AI")));
+}
+
+/// AI is on once a provider is set up: a record from an older build with exactly one saved key
+/// and nothing in use has that provider in use at start, with no read and no tap. Heading and
+/// row agree, and Check me reads the key once.
+#[gpui::test]
+fn one_saved_key_and_nothing_in_use_is_in_use_at_start(cx: &mut TestAppContext) {
+    let (ws, cx, kc) = open_over_record(cx, Keychain::Holds, false);
+    assert_eq!(
+        in_use_provider(&crate::settings::prefs().reader),
+        Some(Provider::OpenAi)
+    );
+    let page = settings_page(&ws, cx);
+    assert!(!page.heading_not_connected, "the heading says connected");
+    assert!(page.row_in_use, "and so does the row");
+    assert_eq!(kc.reads(), 0, "adopting it read no key");
     let (refusal, mock) = back_to_the_note(&ws, cx);
     assert_eq!(refusal, None);
     type_a_sentence(cx);
