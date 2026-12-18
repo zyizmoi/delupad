@@ -144,7 +144,7 @@ pass "linux-flatpak.sh --reuse-binary takes only this build's tarball, with the 
 mac=$work/mac
 mkdir -p "$mac/scripts/lib" "$work/machome/.cargo/bin"
 cp "$root/scripts/release.sh" "$root/scripts/version.sh" "$mac/scripts/"
-cp "$root/scripts/lib/channel.sh" "$mac/scripts/lib/"
+cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/mac-links.sh" "$mac/scripts/lib/"
 : >"$mac/scripts/cargo-cache.sh"
 chmod +x "$mac"/scripts/*.sh
 printf '#!/bin/sh\necho "$*" >>"$CALLS"\nexit 1\n' >"$work/machome/.cargo/bin/cargo"
@@ -194,6 +194,43 @@ for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
   has "label=beta-mac $named prerelease=$prerelease" "beta-mac.sh at $source"
 done
 pass "beta-linux.sh and beta-mac.sh keep a numbered beta's number and mark a plain version"
+
+# --- the Mac binary's linked libraries ------------------------------------------------------------
+# release.sh runs mac_links_ok on the app and the delu tool before signing; the check runs here with a
+# stand-in otool.
+links=$work/links
+mkdir -p "$links/bin"
+cat > "$links/bin/otool" <<'EOF'
+#!/bin/sh
+# otool -L BINARY: a header, then one indented line per link in $LINKS.
+printf '%s:\n' "$2"
+while IFS= read -r lib; do printf '\t%s (compatibility version 1.0.0)\n' "$lib"; done < "$LINKS"
+EOF
+chmod +x "$links/bin/otool"
+# mac_links BINARY LINK…: run the check on a binary linking these libraries; its result is the status.
+mac_links() {
+  local binary=$1
+  shift
+  printf '%s\n' "$@" > "$links/list"
+  (
+    PATH="$links/bin:$PATH"
+    LINKS="$links/list"
+    export PATH LINKS
+    # shellcheck source=/dev/null
+    . "$root/scripts/lib/mac-links.sh"
+    mac_links_ok "$binary"
+  )
+}
+mac_links "$links/delu-pad" /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit /usr/lib/libSystem.B.dylib \
+  || fail "a binary linking only macOS libraries was refused"
+if mac_links "$links/delu-pad" /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit \
+  /opt/homebrew/opt/openssl@4/lib/libssl.4.dylib; then
+  fail "a binary linking Homebrew's OpenSSL passed"
+fi
+if mac_links "$links/delu-pad" @rpath/Sparkle.framework/Versions/B/Sparkle; then
+  fail "a binary linking a framework by rpath passed"
+fi
+pass "mac_links_ok takes macOS's libraries and refuses anything else"
 
 # --- the Android APK ------------------------------------------------------------------------------
 cp "$root/scripts/android-build.sh" "$repo/scripts/"
