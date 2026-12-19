@@ -151,6 +151,15 @@ expect_lane "cargo nextest run -p delu-pad -E <filterset>" plain "$qg_light" \
   cargo nextest run -p delu-pad -E 'test(some_filter)'
 expect_lane "cargo nextest run -p delu-pad -P ci (the value is no filter)" plain "$qg_heavy" \
   cargo nextest run -p delu-pad -P ci
+# A full run with the output options a person or xtask test-affected passes: their values are no filter, or the
+# run is taken for a filtered one and gets the light lane's three test threads (a full delu-pad run did, for
+# an hour of every day it was run).
+expect_lane "cargo nextest run -p delu-pad --status-level slow --final-status-level fail (full)" plain "$qg_heavy" \
+  cargo nextest run -p delu-pad --no-fail-fast --status-level slow --final-status-level fail
+expect_lane "cargo nextest run -p delu-pad --no-tests pass --failure-output final (full)" plain "$qg_heavy" \
+  cargo nextest run -p delu-pad --no-tests pass --failure-output final
+expect_lane "cargo nextest run -p delu-pad --status-level slow <filter>" plain "$qg_light" \
+  cargo nextest run -p delu-pad --status-level slow some_filter
 expect_lane "cargo nextest run -p delu-pad --cargo-profile release" plain "$qg_heavy" \
   cargo nextest run -p delu-pad --cargo-profile release some_filter
 expect_lane "cargo nextest run -p delu-md (small crate, full)" plain "$qg_light" cargo nextest run -p delu-md

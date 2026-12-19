@@ -17,6 +17,6 @@ The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI
 - Changing an existing preference default: bump `PREFS_SCHEMA` in `settings.rs` and add its step to `migrate_prefs` (a value equal to the old default at the previous schema moves to the new default). A new preference key needs no bump: a missing key takes the current default.
 
 ## Checks
-- Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo test -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. The full pass is `scripts/ci-local.sh` (cicd/).
+- Scoped: `cargo check -p delu-pad`, `cargo clippy -p delu-pad --all-targets -- -D warnings`, `cargo xtask test-affected` (the modules a change can reach, see docs/development/testing.md), `cargo nextest run -p delu-pad <filter>`. More fuzz seeds: `FDL_FUZZ_SEEDS=2000 cargo test --release random_edits`. The full pass is `scripts/ci-local.sh` (cicd/).
 - Features are all off by default: `dev-keys` (inert in the app: it enables nothing and no recipe passes it; the app never reads the dev keychain), `devtools`, `dev-proxy`, `dev-seed`, `hotpatch`, `voice` (voice capture, built but off in every shipped and dev build since 15 Dec 2026; `cargo xtask guard no-voice` keeps it out of every graph and script, and `--features voice` is a by-hand test switch only). `cargo xtask guard no-hotpatch` keeps them out of release graphs.
 - The shell is zsh. Quote glob arguments such as `'--include=*.rs'`. `grep` resolves to ugrep. On macOS use `sed -i ''`.

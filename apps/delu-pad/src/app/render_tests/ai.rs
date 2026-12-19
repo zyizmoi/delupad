@@ -11365,10 +11365,14 @@ fn a_refused_key_store_holds_the_reader_and_the_graph_until_it_answers(cx: &mut 
         w.graph
             .update(cx, |g, cx| g.start_library_pass(asked_by, cx));
     });
-    // (With nothing to compare in this small library the pass ends at once; the status it
-    // leaves is what it saw.)
+    // (The pass stays under way until it is stopped or finishes; a library this small has
+    // little to compare, but the pass still runs its course, so it is stopped here.)
     let passed = ws.read_with(cx, |w, cx| w.graph.read(cx).status().held);
     assert_eq!(passed, "", "a person's pass is not held back");
+    // Once the pass is over, the automatic checks wait on the hold again.
+    ws.update(cx, |w, cx| {
+        w.graph.update(cx, |g, cx| g.stop_library_pass(cx))
+    });
     assert_eq!(
         graph_held(&ws, cx),
         "stopped",
