@@ -183,6 +183,15 @@ pub(crate) fn banner_hidden(cx: &App, id: EntityId) -> bool {
         .is_some_and(|s| s.banner_hidden)
 }
 
+/// The provider the open sheet names, for the tests.
+#[cfg(test)]
+pub(crate) fn named_provider(cx: &App, id: EntityId) -> Option<crate::delu_settings::Provider> {
+    cx.try_global::<ConsentUi>()
+        .and_then(|u| sheet(u, id))
+        .filter(|s| s.open)
+        .map(|s| s.provider)
+}
+
 /// The pending action, for the tests.
 #[cfg(test)]
 pub(crate) fn pending(cx: &App, id: EntityId) -> Option<Action> {
@@ -199,7 +208,7 @@ pub(crate) fn request(action: Action, cx: &mut Context<Workspace>) -> bool {
     }
     let id = cx.entity_id();
     let workspace = cx.entity().downgrade();
-    open_app(Some(action), true, id, workspace, cx, false);
+    open_app(Some(action), true, id, workspace, cx, false, None);
     true
 }
 
@@ -217,7 +226,7 @@ pub(crate) fn request_auto(action: Action, cx: &mut Context<Workspace>) -> bool 
         return false;
     }
     let workspace = cx.entity().downgrade();
-    open_app(Some(action), false, id, workspace, cx, false);
+    open_app(Some(action), false, id, workspace, cx, false, None);
     true
 }
 
@@ -238,7 +247,15 @@ pub(crate) fn request_relations(cx: &mut Context<Workspace>) -> bool {
     }
     let id = cx.entity_id();
     let workspace = cx.entity().downgrade();
-    open_app(Some(Action::Relations(id)), false, id, workspace, cx, stale);
+    open_app(
+        Some(Action::Relations(id)),
+        false,
+        id,
+        workspace,
+        cx,
+        stale,
+        None,
+    );
     true
 }
 
@@ -247,7 +264,7 @@ pub(crate) fn review(cx: &mut Context<Workspace>) {
     if live_held(cx) {
         let id = cx.entity_id();
         let workspace = cx.entity().downgrade();
-        open_app(None, true, id, workspace, cx, false);
+        open_app(None, true, id, workspace, cx, false, None);
     }
 }
 
@@ -268,9 +285,13 @@ fn open_app(
     // A stale relations yes: the sheet returns although ordinary reads
     // are already consented (the caller checked the stale gate).
     stale_yes: bool,
+    // The provider the sheet names: the one whose key was just saved, which may not be the
+    // one in use yet. `None`: the one in use.
+    named: Option<crate::delu_settings::Provider>,
 ) {
     let prefs = crate::settings::prefs().reader;
-    if !prefs.provider.is_remote() || (prefs.is_confirmed() && !stale_yes) {
+    let provider = named.unwrap_or(prefs.provider);
+    if !provider.is_remote() || (prefs.is_confirmed() && !stale_yes) {
         return;
     }
     ensure(cx);
@@ -279,7 +300,7 @@ fn open_app(
     if !sheet.open {
         sheet.open = true;
         sheet.cadence = prefs.cadence;
-        sheet.provider = prefs.provider;
+        sheet.provider = provider;
     }
     if pending.is_some() {
         sheet.pending = pending;
@@ -318,7 +339,7 @@ pub(crate) fn key_saved(
         workspace.reader_sync_client(cx);
         let id = cx.entity_id();
         let weak = cx.entity().downgrade();
-        open_app(None, true, id, weak, cx, false);
+        open_app(None, true, id, weak, cx, false, Some(provider));
     }
 }
 
