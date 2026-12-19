@@ -290,8 +290,6 @@ pub(crate) struct Built {
     pub(crate) refusal: Option<String>,
     /// The consent gate every call of this client passes through.
     pub(crate) hold: HoldFlag,
-    /// The request runs on the built-in key (see `Choice::builtin_key`).
-    pub(crate) builtin_key: bool,
 }
 
 /// Builds the egress for `c`. `bearer` serves the ChatGPT provider; `secrets` is the store a
@@ -317,7 +315,6 @@ pub(crate) fn build(
         test_double: false,
         refusal,
         hold: hold.clone(),
-        builtin_key: false,
     };
     match target(c) {
         Ok(None) => unavailable(Some(CONNECT_AI.to_owned())),
@@ -335,7 +332,6 @@ pub(crate) fn build(
                     test_double: false,
                     refusal: None,
                     hold,
-                    builtin_key: c.builtin_key,
                 },
                 Err(e) => unavailable(Some(e)),
             }

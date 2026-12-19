@@ -453,7 +453,6 @@ fn kinds_off_then_on_presses_again(cx: &mut TestAppContext) {
             test_double: true,
             refusal: None,
             hold: hold.clone(),
-            builtin_key: false,
         };
         ws.update(cx, |w, cx| {
             if let Some(bridge) = w.reader.bridge.as_mut() {
@@ -577,7 +576,6 @@ fn a_local_answer_quoting_the_title_is_found_nothing_not_failed(cx: &mut TestApp
             test_double: true,
             refusal: None,
             hold: hold.clone(),
-            builtin_key: false,
         };
         ws.update(cx, |w, cx| {
             if let Some(bridge) = w.reader.bridge.as_mut() {
@@ -686,7 +684,6 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
             test_double: true,
             refusal: None,
             hold: hold.clone(),
-            builtin_key: false,
         };
         ws.update(cx, |w, cx| {
             if let Some(bridge) = w.reader.bridge.as_mut() {
@@ -783,7 +780,6 @@ fn a_gone_model_shows_its_window_and_change_model_resumes(cx: &mut TestAppContex
             test_double: true,
             refusal: None,
             hold: hold.clone(),
-            builtin_key: false,
         };
         ws.update(cx, |w, cx| {
             if let Some(bridge) = w.reader.bridge.as_mut() {
@@ -1029,7 +1025,6 @@ fn a_missing_saved_model_press_rechecks_the_server_once(cx: &mut TestAppContext)
             test_double: true,
             refusal: None,
             hold: hold.clone(),
-            builtin_key: false,
         };
         ws.update(cx, |w, _| {
             if let Some(bridge) = w.reader.bridge.as_mut() {
@@ -1997,7 +1992,6 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
         test_double: false,
         refusal: None,
         hold: hold.clone(),
-        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
@@ -5425,7 +5419,6 @@ fn consent_is_asked_once_even_after_a_provider_switch(cx: &mut TestAppContext) {
         test_double: false,
         refusal: None,
         hold: hold.clone(),
-        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
@@ -10562,7 +10555,6 @@ fn connect(
         },
         test_double: false,
         refusal: None,
-        builtin_key: false,
     };
     ws.update(cx, |w, cx| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
@@ -10606,7 +10598,6 @@ fn a_refused_key_store_holds_the_reader_and_the_graph_until_it_answers(cx: &mut 
                     test_double: false,
                     refusal: None,
                     disclosure_held: false,
-                    builtin_key: false,
                     key_hold: hold.clone(),
                 }),
                 spend,

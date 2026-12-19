@@ -125,7 +125,6 @@ pub(super) fn recording_fake_bridge(
         test_double: false,
         refusal: None,
         hold: hold.clone(),
-        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         w.reader
@@ -172,7 +171,6 @@ fn recording_bridge_with(
         test_double: true,
         refusal: None,
         hold: hold.clone(),
-        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         w.reader
@@ -1378,7 +1376,6 @@ fn gated_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> ReplyGate
         test_double: false,
         refusal: None,
         hold: hold.clone(),
-        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         w.reader

@@ -614,12 +614,12 @@ fn with_first_attempt_usage(
 /// fragment, so the card meta line shows the model that actually answered.
 fn fallback_request(req: &CompletionRequest) -> Option<CompletionRequest> {
     if req.model.provider != delu_ai::ProviderKind::OpenCodeGo
-        || req.model.model != delu_ai::GO_BUILTIN_KEY_MODEL
+        || req.model.model != delu_ai::GO_DEFAULT_MODEL
     {
         return None;
     }
     let mut fallback = req.clone();
-    delu_ai::GO_HEAVY_MODEL.clone_into(&mut fallback.model.model);
+    delu_ai::GO_DEEPSEEK_MODEL.clone_into(&mut fallback.model.model);
     Some(fallback)
 }
 
@@ -885,20 +885,13 @@ mod tests {
             r.thinking = Thinking::High;
             r
         };
-        let fb = fallback_request(&req(
-            ProviderKind::OpenCodeGo,
-            delu_ai::GO_BUILTIN_KEY_MODEL,
-        ))
-        .expect("the built-in-key model falls back");
-        assert_eq!(fb.model.model, delu_ai::GO_HEAVY_MODEL);
+        let fb = fallback_request(&req(ProviderKind::OpenCodeGo, delu_ai::GO_DEFAULT_MODEL))
+            .expect("the built-in-key model falls back");
+        assert_eq!(fb.model.model, delu_ai::GO_DEEPSEEK_MODEL);
         assert_eq!(fb.thinking, Thinking::High, "effort stays as asked");
         assert!(fallback_request(&req(ProviderKind::OpenCodeGo, "kimi-k3")).is_none());
         assert!(
-            fallback_request(&req(
-                ProviderKind::OpenRouter,
-                delu_ai::GO_BUILTIN_KEY_MODEL
-            ))
-            .is_none()
+            fallback_request(&req(ProviderKind::OpenRouter, delu_ai::GO_DEFAULT_MODEL)).is_none()
         );
     }
 

@@ -568,9 +568,6 @@ fn a_picked_go_model_is_the_model_for_critique_check_me_and_argue_back() {
             },
             ReaderSettings::default(),
         );
-        // The built-in-key fact (a personal build's baked key, or the dev proxy's) must
-        // not override the pick.
-        r.set_builtin_key(true);
         let path = p("essay.md");
         r.open_note(&ws, &path).unwrap();
         write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
@@ -603,6 +600,35 @@ fn a_picked_go_model_is_the_model_for_critique_check_me_and_argue_back() {
             .unwrap();
         assert_eq!(pending.request().model.model, "glm-5.2");
         assert_eq!(pending.request().thinking, delu_ai::Thinking::Low);
+    });
+}
+
+#[test]
+fn no_pick_on_go_runs_the_free_default_at_high_for_every_read() {
+    block_on(async {
+        let mut ws = open(&[("essay.md", DRAFT)]);
+        let llm = Arc::new(MockLlm::new());
+        let mut r = ReaderSession::new(
+            Arc::clone(&llm),
+            ModelRef {
+                provider: ProviderKind::OpenCodeGo,
+                model: String::new(),
+            },
+            ReaderSettings::default(),
+        );
+        let path = p("essay.md");
+        r.open_note(&ws, &path).unwrap();
+        write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
+        // Critique (Light) and Check me (Heavy) both run the one default, at high.
+        let run = r.tick(&ws, 2_000, ENV).into_iter().next().unwrap();
+        assert_eq!(run.request().model.model, delu_ai::GO_DEFAULT_MODEL);
+        assert_eq!(run.request().thinking, delu_ai::Thinking::High);
+        r.run(&mut ws, run, 2_000).await.unwrap();
+        let run = r
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 3_000)
+            .unwrap();
+        assert_eq!(run.request().model.model, delu_ai::GO_DEFAULT_MODEL);
+        assert_eq!(run.request().thinking, delu_ai::Thinking::High);
     });
 }
 

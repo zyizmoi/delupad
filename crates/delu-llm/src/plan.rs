@@ -79,7 +79,7 @@ fn takes_block_marks(model: &str) -> bool {
 /// for the built-in-key model). Those models go over Responses; every other OpenCode
 /// Go model keeps Chat Completions.
 fn responses_only(model: &str) -> bool {
-    model == delu_ai::GO_BUILTIN_KEY_MODEL
+    model == delu_ai::GO_DEFAULT_MODEL
 }
 
 /// OpenCode Go's model: the ones its list offers only over Responses go over Responses, the

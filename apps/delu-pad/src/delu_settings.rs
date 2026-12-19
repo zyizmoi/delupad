@@ -495,12 +495,12 @@ impl Provider {
             Provider::OpenAi | Provider::ChatGpt => &["gpt-6.1-terra"],
             Provider::Google => &["gemini-3.8-flash"],
             Provider::OpenRouter => &["anthropic/claude-haiku-5.5", "openai/gpt-6.1-terra"],
-            // The picked model answers the light and heavy tiers at their efforts
-            // (`delu_ai::tiers`); only the decision tier is fixed (Jev).
+            // The first is the no-pick default (`delu_ai::tiers`); a picked model answers the
+            // light and heavy tiers at their efforts; only the decision tier is fixed (Jev).
             Provider::OpenCodeGo => &[
-                delu_ai::GO_LIGHT_MODEL,
+                delu_ai::GO_DEFAULT_MODEL,
+                delu_ai::GO_DEEPSEEK_MODEL,
                 delu_ai::GO_HY4_MODEL,
-                delu_ai::GO_BUILTIN_KEY_MODEL,
             ],
             Provider::OpenCode => &[
                 delu_ai::OPENCODE_FREE_FLASH_MODEL,
@@ -519,7 +519,7 @@ impl Provider {
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyVercelGateway => Provider::VercelGateway.models(),
             // The tier map picks the model per task (`delu_ai::ProviderKind::tier_model`); this one
-            // shows in the model field and is the light tier's.
+            // shows in the model field and is the no-pick default's.
             #[cfg(feature = "dev-proxy")]
             Provider::ProxyOpenCodeGo => Provider::OpenCodeGo.models(),
         }
@@ -583,10 +583,10 @@ impl Provider {
     #[must_use]
     pub fn model_label(id: &str) -> &str {
         match id {
-            delu_ai::GO_HEAVY_MODEL => "DeepSeek V4.1 Flash",
+            delu_ai::GO_DEEPSEEK_MODEL => "DeepSeek V4.1 Flash",
             delu_ai::GO_HY4_MODEL => "Hy4 Flash",
             delu_ai::GO_DECISION_MODEL => "Jev 1.14",
-            delu_ai::GO_BUILTIN_KEY_MODEL => "Subq Savant 1.4 Free",
+            delu_ai::GO_DEFAULT_MODEL => "Subq Savant 1.4 Free",
             delu_ai::OPENCODE_FREE_FLASH_MODEL => "DeepSeek V4.1 Flash Free",
             "gpt-6.1-terra" => "GPT-6.1 Terra",
             _ => id,
@@ -629,8 +629,11 @@ impl Provider {
     #[must_use]
     pub fn model_note(self, id: &str) -> Option<&'static str> {
         // Free models are marked on every provider (the picker row's description):
-        // the known free ids, and any snapshot model priced at zero.
-        if id == delu_ai::GO_BUILTIN_KEY_MODEL || id == delu_ai::OPENCODE_FREE_FLASH_MODEL {
+        // the known free ids, and any snapshot model priced at zero. The Go default says so.
+        if id == delu_ai::GO_DEFAULT_MODEL && self.is_go() {
+            return Some("Default. Free");
+        }
+        if id == delu_ai::GO_DEFAULT_MODEL || id == delu_ai::OPENCODE_FREE_FLASH_MODEL {
             return Some("Free");
         }
         let kind = self
@@ -649,7 +652,7 @@ impl Provider {
             return None;
         }
         match id {
-            delu_ai::GO_LIGHT_MODEL => Some("Default. Light reads at low effort, Check me at high"),
+            delu_ai::GO_DEEPSEEK_MODEL => Some("Light reads at low effort, Check me at high"),
             delu_ai::GO_HY4_MODEL => Some("Light and Check me at high effort"),
             _ => None,
         }
@@ -2841,7 +2844,7 @@ fn effective_from(p: Provider, available: bool, dev_listed: bool) -> Provider {
 
 /// True when `p` will run on the built-in key: the build provides one and the author's own store
 /// has none (the order `resolve_key` uses), or the dev proxy holds the keychain key for the page.
-/// The `OpenCode Go` tier map keys its built-in-key model off this fact.
+/// It decides which credential a request reads (never which model runs).
 fn uses_builtin_key(prefs: &ReaderPrefs, p: Provider) -> bool {
     #[cfg(feature = "dev-proxy")]
     if p == Provider::ProxyOpenCodeGo {
@@ -3253,8 +3256,7 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
 /// The model string the session and the graph hand the tier layer as the user's pick.
 /// For the tier-mapped OpenCode rows that is the saved model when their list still has
 /// it, else empty: empty means no pick was made, and the tier map decides what runs
-/// (the provider's default on the author's own key, the built-in free model at `high`
-/// on the built-in key). Replacing empty with the list's first row here would silently
+/// (on OpenCode Go the free default at `high`, whatever key). Replacing empty with the list's first row here would silently
 /// turn "no pick" into that pick and break the built-in default. Every other provider
 /// has no tier map, so its first listed model simply is its model. The alpha built-in
 /// form shows no picker, so there a stale saved pick is no pick either.
@@ -3276,7 +3278,7 @@ fn choice_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> St
 }
 
 /// The alpha built-in form's model line: the model the built-in key runs when no pick
-/// was made ([`delu_ai::GO_BUILTIN_KEY_MODEL`] at `high` on both tiers), named the way
+/// was made ([`delu_ai::GO_DEFAULT_MODEL`] at `high` on both tiers), named the way
 /// the picker names it. The run must match this line (`choice_model`).
 pub(crate) const ALPHA_MODEL_LINE: &str = "Subq Savant 1.4 Free \u{b7} high";
 
@@ -10595,15 +10597,20 @@ mod tests {
         assert_eq!(
             p.models(),
             &[
+                delu_ai::GO_DEFAULT_MODEL,
                 "deepseek-v4.1-flash",
-                "hy4-flash",
-                delu_ai::GO_BUILTIN_KEY_MODEL
+                "hy4-flash"
             ]
         );
         assert_eq!(
-            p.model_note(delu_ai::GO_BUILTIN_KEY_MODEL),
+            p.model_note(delu_ai::GO_DEFAULT_MODEL),
+            Some("Default. Free"),
+            "the default is marked in the picker, and says it is free"
+        );
+        assert_eq!(
+            Provider::OpenCode.model_note(delu_ai::GO_DEFAULT_MODEL),
             Some("Free"),
-            "the free model is marked in the picker"
+            "only the Go rows call it the default"
         );
         assert_eq!(Provider::model_label("hy4-flash"), "Hy4 Flash");
         assert_eq!(
@@ -10613,7 +10620,11 @@ mod tests {
         assert!(p.models().iter().all(|m| p.model_note(m).is_some()));
         let mut r = ReaderPrefs::default();
         r.pick_provider(p);
-        assert_eq!(r.model(), "deepseek-v4.1-flash");
+        assert_eq!(r.model(), delu_ai::GO_DEFAULT_MODEL);
+        assert!(
+            r.model.is_empty() && r.remembered_model(p).is_empty(),
+            "connecting writes no pick: the default is shown, never saved"
+        );
         #[cfg(feature = "dev-proxy")]
         assert_eq!(
             Provider::ProxyOpenCodeGo.models(),
@@ -10624,7 +10635,7 @@ mod tests {
         let back: ReaderPrefs = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
         assert_eq!(back.model(), "hy4-flash");
         r.model = "gone".into();
-        assert_eq!(r.model(), "deepseek-v4.1-flash");
+        assert_eq!(r.model(), delu_ai::GO_DEFAULT_MODEL);
     }
 
     #[test]
@@ -10654,7 +10665,7 @@ mod tests {
         let live: Vec<String> = (0..60).map(|i| format!("model-{i}")).collect();
         let list = Provider::OpenCodeGo.effective_models(Some(&live), "");
         assert!(list.len() >= 63, "{}", list.len());
-        assert!(list.iter().any(|m| m == delu_ai::GO_BUILTIN_KEY_MODEL));
+        assert!(list.iter().any(|m| m == delu_ai::GO_DEFAULT_MODEL));
         assert!(list.iter().any(|m| m == "model-59"));
         let saved = Provider::OpenCodeGo.effective_models(None, "muse-ember-1.1-free");
         assert!(saved.iter().any(|m| m == "muse-ember-1.1-free"));
@@ -11258,21 +11269,16 @@ mod tests {
     /// H1 (review of b4a05d8e0): on a personal build the alpha form's static line must
     /// name the model the run actually uses. With no pick made (and with a stale saved
     /// pick, which the picker-less form cannot override), `choice_model` hands the
-    /// tier layer an empty pick, so the session requests the built-in free model at
-    /// high on both tiers. On the author's own key the same empty pick runs the
-    /// provider default the picker face shows, and an explicit pick still wins.
+    /// tier layer an empty pick, so the session requests the free default at high on
+    /// both tiers. On the author's own key the same empty pick runs the same default,
+    /// the one the picker face shows, and an explicit pick still wins.
     #[test]
     fn the_alpha_line_names_the_model_the_run_uses() {
         use delu_ai::{AiTask, MockLlm, ProviderKind, ReaderSettings, Thinking};
         use std::sync::Arc;
 
-        fn run_model(
-            provider: ProviderKind,
-            pick: &str,
-            builtin_key: bool,
-            task: AiTask,
-        ) -> (String, Thinking) {
-            let mut s = delu_reader::ReaderSession::new(
+        fn run_model(provider: ProviderKind, pick: &str, task: AiTask) -> (String, Thinking) {
+            let s = delu_reader::ReaderSession::new(
                 Arc::new(MockLlm::new()),
                 delu_ai::ModelRef {
                     provider: provider.clone(),
@@ -11280,7 +11286,6 @@ mod tests {
                 },
                 ReaderSettings::default(),
             );
-            s.set_builtin_key(builtin_key);
             let (model, thinking) = s.model_for(task);
             (model.model, thinking)
         }
@@ -11296,7 +11301,7 @@ mod tests {
             ALPHA_MODEL_LINE,
             format!(
                 "{} \u{b7} high",
-                Provider::model_label(delu_ai::GO_BUILTIN_KEY_MODEL)
+                Provider::model_label(delu_ai::GO_DEFAULT_MODEL)
             )
         );
         for saved in ["", "deepseek-v4.1-flash"] {
@@ -11304,39 +11309,43 @@ mod tests {
             assert_eq!(pick, "", "saved={saved:?} is no pick in the alpha form");
             for task in [AiTask::Critique, AiTask::CheckMe, AiTask::ArgueBack] {
                 assert_eq!(
-                    run_model(ProviderKind::OpenCodeGo, &pick, true, task),
-                    (delu_ai::GO_BUILTIN_KEY_MODEL.to_owned(), Thinking::High),
+                    run_model(ProviderKind::OpenCodeGo, &pick, task),
+                    (delu_ai::GO_DEFAULT_MODEL.to_owned(), Thinking::High),
                     "{task:?} on the built-in key runs what the line names"
                 );
             }
             // The graph goes through the same tier call with the same pick.
             let tiered = ProviderKind::OpenCodeGo
-                .tier_model_for(AiTask::RelationCheck.default_tier(), &pick, true)
+                .tier_model_for(AiTask::RelationCheck.default_tier(), &pick)
                 .unwrap();
-            assert_eq!(tiered.model, delu_ai::GO_BUILTIN_KEY_MODEL);
+            assert_eq!(tiered.model, delu_ai::GO_DEFAULT_MODEL);
         }
-        // The author's own key, no pick: the provider default the picker face shows.
+        // The author's own key, no pick: the same default, the one the picker face shows.
         let pick = choice_model(Provider::OpenCodeGo, "", &go_list, false);
         assert_eq!(pick, "");
-        assert_eq!(
-            run_model(ProviderKind::OpenCodeGo, &pick, false, AiTask::Critique),
-            (delu_ai::GO_LIGHT_MODEL.to_owned(), Thinking::Low)
-        );
-        assert_eq!(
-            run_model(ProviderKind::OpenCodeGo, &pick, false, AiTask::CheckMe),
-            (delu_ai::GO_HEAVY_MODEL.to_owned(), Thinking::High)
-        );
+        for task in [AiTask::Critique, AiTask::CheckMe] {
+            assert_eq!(
+                run_model(ProviderKind::OpenCodeGo, &pick, task),
+                (delu_ai::GO_DEFAULT_MODEL.to_owned(), Thinking::High)
+            );
+        }
         assert_eq!(
             Provider::OpenCodeGo.models()[0],
-            delu_ai::GO_LIGHT_MODEL,
+            delu_ai::GO_DEFAULT_MODEL,
             "the picker face names the same default"
         );
-        // An explicit pick still wins on either key.
+        // An explicit pick still wins, deepseek included.
         let pick = choice_model(Provider::OpenCodeGo, "hy4-flash", &go_list, false);
         assert_eq!(pick, "hy4-flash");
         assert_eq!(
-            run_model(ProviderKind::OpenCodeGo, &pick, true, AiTask::CheckMe),
+            run_model(ProviderKind::OpenCodeGo, &pick, AiTask::CheckMe),
             ("hy4-flash".to_owned(), Thinking::High)
+        );
+        let pick = choice_model(Provider::OpenCodeGo, "deepseek-v4.1-flash", &go_list, false);
+        assert_eq!(pick, "deepseek-v4.1-flash");
+        assert_eq!(
+            run_model(ProviderKind::OpenCodeGo, &pick, AiTask::Critique),
+            (delu_ai::GO_DEEPSEEK_MODEL.to_owned(), Thinking::Low)
         );
         // Zen with no pick: the tier default, which is also the picker face's first row.
         let zen_list: Vec<String> = Provider::OpenCode
@@ -11347,7 +11356,7 @@ mod tests {
         let pick = choice_model(Provider::OpenCode, "", &zen_list, false);
         assert_eq!(pick, "");
         assert_eq!(
-            run_model(ProviderKind::OpenCode, &pick, false, AiTask::Critique),
+            run_model(ProviderKind::OpenCode, &pick, AiTask::Critique),
             (delu_ai::OPENCODE_DEFAULT_MODEL.to_owned(), Thinking::High)
         );
         assert_eq!(

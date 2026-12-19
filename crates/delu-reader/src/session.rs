@@ -308,11 +308,6 @@ pub struct ReaderSession<L> {
     model: ModelRef,
     /// Which tier each task runs on (only providers with a tier map use it).
     tiers: TierSettings,
-    /// The runs use the key the build provides (a personal build's baked key, or the dev proxy's
-    /// keychain key). With no model picked, the `OpenCode Go` Heavy and Light tiers then map to
-    /// the built-in-key model; a picked model always wins. The app sets it from the same fact
-    /// that resolved the key.
-    builtin_key: bool,
     /// The gate every note's engine uses (`None`: the heuristics).
     gate: Option<Arc<dyn delu_ai::Gate>>,
     /// The known context cap, in tokens, of a local model, when the server reports one
@@ -364,7 +359,6 @@ impl<L: LlmClient> ReaderSession<L> {
             llm,
             model,
             tiers: TierSettings::default(),
-            builtin_key: false,
             gate: None,
             local_context_cap: None,
             settings,
@@ -570,11 +564,6 @@ impl<L: LlmClient> ReaderSession<L> {
         true
     }
 
-    /// Whether later runs use the built-in key (see the field).
-    pub fn set_builtin_key(&mut self, builtin_key: bool) {
-        self.builtin_key = builtin_key;
-    }
-
     /// The provider's own answer to "which models do I offer", for what the
     /// next call would use: a model-gone stop for a model it names again is
     /// no longer true (the provider offers it again), so it ends here.
@@ -686,11 +675,7 @@ impl<L: LlmClient> ReaderSession<L> {
         if tier == delu_ai::ModelTier::Decision {
             tier = delu_ai::ModelTier::Light;
         }
-        match self
-            .model
-            .provider
-            .tier_model_for(tier, &self.model.model, self.builtin_key)
-        {
+        match self.model.provider.tier_model_for(tier, &self.model.model) {
             Some(m) => (
                 ModelRef {
                     provider: self.model.provider.clone(),
@@ -711,7 +696,7 @@ impl<L: LlmClient> ReaderSession<L> {
         }
         self.model
             .provider
-            .tier_model_for(tier, &self.model.model, self.builtin_key)
+            .tier_model_for(tier, &self.model.model)
             .map_or(delu_ai::Severity::Minor, |m| m.min_severity_auto)
     }
 
