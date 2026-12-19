@@ -131,7 +131,7 @@ lane_for() {
   if [ "$lf_sub" = nextest ]; then
     case ${1:-} in
       run | r)
-        lf_sub=test
+        lf_sub='test'
         shift
         ;;
       *)
