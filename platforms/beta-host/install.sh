@@ -1,7 +1,7 @@
 #!/bin/sh
 # Delupad closed-beta installer for macOS.
 #
-#   curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh
+#   curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/downloads/install.sh | sh
 #
 # Downloads the current beta disk image for this Mac's chip, checks it
 # against SHA256SUMS from the same host, mounts it, checks the app
@@ -13,13 +13,15 @@
 # is truncated, sh never reaches the call and nothing runs or installs.
 #
 # Overrides (used by scripts/test-beta-host.sh):
-#   DELU_BETA_URL    download base (default: https://beta.example.com)
+#   DELU_BETA_URL    download base (default: https://beta.example.com/downloads)
 #   DELU_BETA_DEST   install folder (default: /Applications)
 #   DELU_BETA_ARCH   arm64 or x86_64 (default: this Mac's chip)
 set -eu
 main() {
 
-BASE_URL=${DELU_BETA_URL:-https://beta.example.com}
+# The one written home of the download address: scripts/lib/beta-host.sh reads this line,
+# and the beta downloads Worker (platforms/beta-host/worker/src/host.ts) serves under its path.
+BASE_URL=${DELU_BETA_URL:-https://beta.example.com/downloads}
 BASE_URL=${BASE_URL%/}
 DEST=${DELU_BETA_DEST:-/Applications}
 

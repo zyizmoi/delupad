@@ -40,6 +40,8 @@
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
+. scripts/lib/beta-host.sh
+beta_host_load
 # A leaked packaging preview switch must never weaken the layout check below.
 unset DMG_PLAIN DMG_BG_TIFF DMG_EXPECT_BG_TIFF
 
@@ -57,14 +59,13 @@ die() { echo "beta-upload.sh: $*" >&2; exit 1; }
 # docs/beta/hosting.md). Printed in the plan and after every --go upload
 # so the headers are never silently skipped.
 print_cache_note() {
-  cat <<'EOF'
-beta-upload.sh: caching is set by the beta downloads Worker per response
-  (platforms/beta-host/worker/, docs/beta/hosting.md):
-  - /releases/<version>/<dmg>                              -> Cache-Control: public, max-age=31536000, immutable
-  - /install.sh, /SHA256SUMS, /tester-guide.md             -> Cache-Control: public, max-age=60
-  - /beta/appcast.xml, /beta/beta.json, /notes/<version>.html -> Cache-Control: public, max-age=60
-No Cache Rules to create for beta.example.com.
-EOF
+  local p=$BETA_PATH_PREFIX
+  printf 'beta-upload.sh: caching is set by the beta downloads Worker per response\n'
+  printf '  (platforms/beta-host/worker/, docs/beta/hosting.md; every file is served under %s/):\n' "$p"
+  printf '  - %s/releases/<version>/<dmg>   -> Cache-Control: public, max-age=31536000, immutable\n' "$p"
+  printf '  - %s/install.sh, %s/SHA256SUMS, %s/tester-guide.md   -> Cache-Control: public, max-age=60\n' "$p" "$p" "$p"
+  printf '  - %s/beta/appcast.xml, %s/beta/beta.json, %s/notes/<version>.html   -> Cache-Control: public, max-age=60\n' "$p" "$p" "$p"
+  printf 'No Cache Rules to create for beta.example.com.\n'
 }
 
 while [ $# -gt 0 ]; do
@@ -249,7 +250,7 @@ for row in ${FEED_POINTER_PUTS[@]+"${FEED_POINTER_PUTS[@]}"}; do puts+=("$row");
 puts+=("install.sh|$INSTALLER|text/plain; charset=utf-8")
 
 printf 'Delupad beta upload plan\n'
-printf '  bucket:   %s (served at beta.example.com once the owner deploys the Worker route)\n' "$BUCKET"
+printf '  bucket:   %s (served at %s once the owner deploys the Worker route; the object keys below carry no prefix)\n' "$BUCKET" "$BETA_BASE_URL"
 printf '  version:  %s\n' "$VERSION"
 printf '  mode:     %s\n' "$([ "$GO" = 1 ] && echo UPLOAD || echo 'DRY RUN (nothing is uploaded; pass --go to upload)')"
 for row in "${puts[@]}"; do  # nonempty-array
@@ -282,5 +283,5 @@ for row in "${puts[@]}"; do  # nonempty-array
   size=$(wc -c <"$src" | tr -d ' ')
   cf ${CFARGS[@]+"${CFARGS[@]}"} r2 objects put "$key" --bucket-name "$BUCKET" --file="$src" --content-type="$ctype" --content-length="$size"
 done
-printf 'Uploaded %s to %s; testers install with: curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh\n' "$VERSION" "$BUCKET"
+printf 'Uploaded %s to %s; testers install with: %s\n' "$VERSION" "$BUCKET" "$BETA_INSTALL_CMD"
 print_cache_note

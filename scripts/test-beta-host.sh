@@ -12,6 +12,16 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 fail() { echo "test-beta-host: FAIL: $*" >&2; exit 1; }
 pass() { echo "test-beta-host: ok: $*"; }
 
+# The download prefix is written twice, in the installer's BASE_URL default (read by the scripts
+# through scripts/lib/beta-host.sh) and in the Worker (worker/src/host.ts). They must agree.
+. scripts/lib/beta-host.sh
+beta_host_load
+WORKER_PREFIX=$(sed -n 's/^export const DOWNLOADS_PREFIX = "\(.*\)";$/\1/p' platforms/beta-host/worker/src/host.ts)
+[ -n "$WORKER_PREFIX" ] || fail "could not read DOWNLOADS_PREFIX from platforms/beta-host/worker/src/host.ts"
+[ "$WORKER_PREFIX" = "$BETA_PATH_PREFIX" ] || fail "the Worker serves under $WORKER_PREFIX but install.sh downloads from $BETA_BASE_URL"
+case $BETA_BASE_URL in https://beta.example.com/*) ;; *) fail "install.sh's default base is $BETA_BASE_URL, not on beta.example.com" ;; esac
+pass "install.sh and the Worker agree on the download prefix $BETA_PATH_PREFIX"
+
 case $(uname -m) in
   arm64 | aarch64) HOST_ARCH=arm64; OTHER_ARCH=x86_64 ;;
   x86_64) HOST_ARCH=x86_64; OTHER_ARCH=arm64 ;;
@@ -48,7 +58,9 @@ codesign --force --sign - --deep "$APP" >/dev/null 2>&1 || fail "could not ad-ho
 codesign --verify --deep --strict "$APP" >/dev/null 2>&1 || fail "fixture app signature does not verify"
 
 VERSION=0.2.0-beta.1
-SRV="$WORK/server/releases/$VERSION"
+# The server mirrors the host: everything sits under the download prefix.
+PUB="$WORK/server$BETA_PATH_PREFIX"
+SRV="$PUB/releases/$VERSION"
 mkdir -p "$SRV"
 NAME_HOST="delu-pad-$VERSION+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
 NAME_OTHER="delu-pad-$VERSION+20261213T0000Z-macos-$OTHER_ARCH-unsigned.dmg"
@@ -59,7 +71,7 @@ cp "$SRV/$NAME_HOST" "$SRV/$NAME_OTHER"
 
 write_sums() {
   # $1 = extra line to include ("host", "other" or "both"); writes SHA256SUMS
-  local sums="$WORK/server/SHA256SUMS" sum_host sum_other
+  local sums="$PUB/SHA256SUMS" sum_host sum_other
   sum_host=$(shasum -a 256 "$SRV/$NAME_HOST" | awk '{print $1}')
   sum_other=$(shasum -a 256 "$SRV/$NAME_OTHER" | awk '{print $1}')
   : >"$sums"
@@ -76,7 +88,7 @@ write_sums both
 PORT=$(AUTO_PORT=1 scripts/port-check.sh 8947 beta-host-test 2>/dev/null) || fail "no free port for the test server"
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/server" >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
-BASE="http://127.0.0.1:$PORT"
+BASE="http://127.0.0.1:$PORT$BETA_PATH_PREFIX"
 for _ in $(seq 1 50); do
   curl -fsS "$BASE/SHA256SUMS" >/dev/null 2>&1 && break
   sleep 0.1
@@ -97,15 +109,15 @@ printf '%s' "$OUT" | grep -q "macos-$HOST_ARCH-" || fail "happy path picked the 
 pass "installs the $HOST_ARCH build into a fresh folder and says so"
 
 # --- bad hash (an existing install stays untouched) -------------------------
-cp "$WORK/server/SHA256SUMS" "$WORK/SHA256SUMS.good"
-sed -i '' 's/^[0-9a-f]\{64\}/0000000000000000000000000000000000000000000000000000000000000000/' "$WORK/server/SHA256SUMS"
+cp "$PUB/SHA256SUMS" "$WORK/SHA256SUMS.good"
+sed -i '' 's/^[0-9a-f]\{64\}/0000000000000000000000000000000000000000000000000000000000000000/' "$PUB/SHA256SUMS"
 DEST="$WORK/dest-badhash"
 mkdir -p "$DEST/Delupad.app/Contents/MacOS"
 printf 'old copy\n' >"$DEST/Delupad.app/Contents/MacOS/OLD-MARKER"
 if OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1); then fail "bad-hash run unexpectedly succeeded: $OUT"; fi
 printf '%s' "$OUT" | grep -q "does not match SHA256SUMS" || fail "bad-hash run gave the wrong message: $OUT"
 [ -f "$DEST/Delupad.app/Contents/MacOS/OLD-MARKER" ] || fail "bad-hash run touched the existing install"
-cp "$WORK/SHA256SUMS.good" "$WORK/server/SHA256SUMS"
+cp "$WORK/SHA256SUMS.good" "$PUB/SHA256SUMS"
 pass "refuses a download whose hash does not match and leaves the old copy in place"
 
 # --- replacing an existing install -------------------------------------------
@@ -229,7 +241,7 @@ planted_dmg() {
   platforms/macos/make-dmg.sh "$stage2/Delupad.app" "$2" >/dev/null 2>&1 || return 1
   make_sidecar "$2"
 }
-planted_dmg 'oc_sk_testtoken1234567890' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" || fail "could not build planted oc_sk_ image"
+planted_dmg 'oc_sk_testtoken12345678901234' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" || fail "could not build planted oc_sk_ image"
 if OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1); then fail "oc_sk_-planted upload unexpectedly accepted: $OUT"; fi
 printf '%s' "$OUT" | grep -q "oc_sk_" || fail "oc_sk_ refusal gave the wrong message: $OUT"
 
@@ -241,6 +253,12 @@ planted_dmg 'Paste your oc_sk_ key' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-ma
 OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1) || fail "oc_sk_ prefix-only (settings copy) upload dry run failed: $OUT"
 printf '%s' "$OUT" | grep -q "key scan passed" || fail "oc_sk_ prefix-only image did not pass the scan: $OUT"
 pass "upload key scan accepts the bare oc_sk_ prefix in settings copy"
+printf '%s' "$OUT" | grep -q "$BETA_BASE_URL" || fail "the upload plan does not name $BETA_BASE_URL: $OUT"
+printf '%s' "$OUT" | grep -q "$BETA_PATH_PREFIX/releases/<version>/<dmg>" || fail "the upload plan's cache note lacks $BETA_PATH_PREFIX/releases: $OUT"
+OUT=$(scripts/beta-ratelimit.sh 2>&1) || fail "rate-limit dry run failed: $OUT"
+printf '%s' "$OUT" | grep -qF "wildcard \"$BETA_PATH_PREFIX/*\"" || fail "the rate-limit expression lacks $BETA_PATH_PREFIX/*: $OUT"
+printf '%s' "$OUT" | grep -qF 'wildcard "/releases/*"' || fail "the rate-limit expression lost the old /releases/* address: $OUT"
+pass "upload plan and rate-limit expression use the download prefix"
 pass "upload key scan refuses planted oc_sk_ and credential-shaped sk- tokens"
 
 echo "test-beta-host: all cases passed"

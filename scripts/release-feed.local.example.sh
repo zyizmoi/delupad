@@ -11,11 +11,12 @@
 # repo is published as open source.
 #
 # DELU_FEED_BASE: the beta host's feed directory (no trailing slash), e.g.
-#   https://<beta-host>/beta
+#   https://<beta-host>/downloads/beta
+# (every download sits under /downloads, the BASE_URL path in platforms/beta-host/install.sh).
 # The appcast is $DELU_FEED_BASE/appcast.xml, the signed manifest is
 # $DELU_FEED_BASE/beta.json, and update archives live under
 # $DELU_FEED_BASE/../releases/<version>/ (see docs/beta/hosting.md).
-DELU_FEED_BASE="https://<beta-host>/beta"
+DELU_FEED_BASE="https://<beta-host>/downloads/beta"
 
 # DELU_RELEASE_PUBKEY_B64: the Ed25519 public key of the Sparkle signing keypair
 # (44 base64 chars). The private key never leaves the macOS keychain: run

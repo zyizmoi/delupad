@@ -1,7 +1,7 @@
 # Beta hosting files
 
 - `install.sh` — the one-line tester installer served at
-  `https://beta.example.com/install.sh` (tested by
+  `https://beta.example.com/downloads/install.sh` (tested by
   `scripts/test-beta-host.sh`).
 - `worker/` — the `cf` Worker project that serves the beta files from
   the R2 bucket at `beta.example.com` and counts downloads in
