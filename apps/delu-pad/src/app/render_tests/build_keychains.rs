@@ -249,7 +249,6 @@ fn start_over_and_check_me(
         },
         test_double: false,
         refusal: None,
-        builtin_key: false,
     };
     ws.update(cx, |w, cx| {
         if let Some(bridge) = w.reader.bridge.as_mut() {

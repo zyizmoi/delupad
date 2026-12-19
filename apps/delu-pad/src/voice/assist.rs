@@ -45,13 +45,13 @@ type Routed = (Result<Suggestion, String>, Usage, Option<u64>, String);
 /// (an empty id, see `reader_choice`) resolves through the tier map's read default, so an
 /// empty id is never sent. The Light default, not Decision: this chat fallback runs only
 /// when no Jev gate is configured, and Jev's endpoint takes no chat request.
-fn voice_model(base: &ModelRef, builtin_key: bool) -> ModelRef {
+fn voice_model(base: &ModelRef) -> ModelRef {
     if !base.model.is_empty() {
         return base.clone();
     }
     match base
         .provider
-        .tier_model_for(delu_ai::AiTask::Critique.default_tier(), "", builtin_key)
+        .tier_model_for(delu_ai::AiTask::Critique.default_tier(), "")
     {
         Some(m) => ModelRef {
             provider: base.provider.clone(),
@@ -115,10 +115,7 @@ impl Workspace {
         let Some((egress, session_model)) = self.reader.llm.clone() else {
             return;
         };
-        let session_model = voice_model(
-            &session_model,
-            self.reader.choice.as_ref().is_some_and(|c| c.builtin_key),
-        );
+        let session_model = voice_model(&session_model);
         let how = if let Some(d) = self.reader.decider.as_ref() {
             How::Jev(egress, d.gate.url.clone(), d.key.clone())
         } else if !self.reader.test_double && self.reader.refusal.is_none() {
@@ -329,13 +326,7 @@ impl Workspace {
                 },
                 m.thinking,
             ),
-            None => (
-                voice_model(
-                    &base,
-                    self.reader.choice.as_ref().is_some_and(|c| c.builtin_key),
-                ),
-                Thinking::Off,
-            ),
+            None => (voice_model(&base), Thinking::Off),
         };
         self.voice.card.asked = true;
         self.voice.card.title_state = TitleState::Thinking;
