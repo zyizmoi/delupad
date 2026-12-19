@@ -10,7 +10,7 @@
 <style>
 /* Hallmark · macrostructure: product mockup board · tone: calm paper pad
  * theme: Delu tokens (design-notes §3) · pre-emit critique: P5 H4 E5 S5 R5 V4
- * Spec: docs/spec/specs/getting-started.md · six screens (Graph is screen 4, Add AI is screen 5), kept deliberately few.
+ * Spec: docs/spec/specs/getting-started.md · an intro (page 0) and five numbered screens (Graph is 3, Meet Delu is 5), kept deliberately few.
  */
 :root,[data-theme="light"]{
   --board:oklch(93.2% 0.012 85); --paper:oklch(97.5% 0.008 85); --paper-2:oklch(95% 0.010 85);
@@ -105,7 +105,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .gs-eyebrow{font-family:var(--font-mono);font-size:11px;color:var(--ink-3);margin-bottom:var(--s3)}
 .gs-title{font-size:30px;font-weight:750;letter-spacing:-0.025em;line-height:1.12;overflow-wrap:anywhere;min-width:0}
 .gs-line{color:var(--ink-2);font-size:16px;margin-top:var(--s2);max-width:46ch;text-wrap:balance}
-.gs-foot{display:flex;align-items:center;gap:var(--s3);margin-top:var(--s6);flex-wrap:wrap}
+.gs-foot{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s6);flex-wrap:wrap} /* one footer rule: dots take the free space, buttons 8 px apart, no reserved slots */
 .dots-step{display:flex;gap:6px;margin-right:auto}
 .dots-step i{width:8px;height:8px;border-radius:50%;background:var(--rule-2);display:block}
 .dots-step i.on{background:var(--ink)}
@@ -123,10 +123,9 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .mp-screen{position:absolute;top:0;left:0;right:0;padding:24px 24px 12px;visibility:hidden;opacity:0}
 .mp-screen.on{visibility:visible;opacity:1}
 .mp-screen.leaving{visibility:visible}
-.mp-foot{display:flex;align-items:center;gap:8px;padding:14px 24px 24px;flex:none}
+.mp-foot{display:flex;align-items:center;gap:var(--s2);padding:14px 24px 24px;flex:none}
+.mp-card.at-intro .mp-foot{display:none}
 .mp-foot .dots-step i{transition:background 160ms ease-out}
-.mp-backslot{visibility:hidden}
-.mp-backslot.show{visibility:visible}
 .mp-sample{border:1px solid var(--rule);border-radius:var(--r-md);background:var(--paper);padding:14px 16px;font-family:var(--font-prose);font-size:16px;line-height:1.5;color:var(--ink);margin-top:16px}
 .mp-sample p{margin:0 0 10px}
 .mp-sample p:last-child{margin-bottom:0}
@@ -331,7 +330,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .steppanel svg{width:100%;height:auto;display:block}
 .steppanel .slab{font-family:var(--font-ui);font-weight:600;font-size:16px;fill:var(--ink)}
 .steppanel .link-picker .hint2{display:none}
-.phone .gs-foot{gap:6px;flex-wrap:nowrap}
+.phone .gs-foot{flex-wrap:nowrap}
 .phone .gs-foot .btn{padding:7px 10px}
 .ai-groups{margin-top:var(--s5);display:grid;gap:var(--s4)}
 .ai-ghead{display:flex;align-items:center;gap:var(--s2);font-size:13.5px;font-weight:650;flex-wrap:wrap}
@@ -506,6 +505,24 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
 :where(#proposal19 button){border:0}
 #proposal19 .airow.on{overflow:visible}
+.strip-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s5) var(--s4);align-items:start}
+.strip-grid .wide-card{width:auto}
+.gstep.intro-b{padding:var(--s4) 0 var(--s2)}
+.gs-mini.intro-b{padding:var(--s5)}
+.phone .gs-mini.intro-b{padding:var(--s4)}
+.gs-mini .ib-grid,.mp-stage.phone .ib-grid{grid-template-columns:minmax(0,1fr)}
+.gs-mini .ib-wm,.mp-screen .ib-wm{font-size:26px}
+.gs-mini .ib-pad,.mp-screen .ib-pad{width:36px;height:36px}
+.gs-mini .intro-line,.mp-screen .intro-line{font-size:16px}
+.gs-mini .intro-foot,.mp-screen .intro-foot{margin-top:var(--s4)}
+.gs-mini .ib-page,.mp-screen .ib-page{font-size:15px;min-height:0;padding:var(--s4)}
+.mp-screen.intro-b{padding:32px 28px 24px}
+.mp-screen .ib-grid{gap:var(--s5)}
+.pick-one{font-weight:600}
+:where(button){border:0}
+[hidden]{display:none!important}
+.gs-mini .ib-note,.mp-screen .ib-note{right:0}
+.airow.on{overflow:visible}
 /* the Settings › Delu AI sentence and picker, reused as is */
 .gs-sent{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:15px;line-height:1.35;margin-top:var(--s3)}
 .gs-sent>svg{flex:none}
@@ -533,7 +550,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <header class="board-head">
     <div>
       <h1 class="wordmark">Getting<br><mark>started</mark></h1>
-      <p class="lede">Six screens: what Delupad does, how writing works, how the questions work, your notes as a Graph, how to connect AI, and how it looks. Every control works. The flow here uses the chosen mix: screen 4 from answer A, screen 5 panels from answer B. <b>New, 19 Dec, for approval:</b> an intro page before the first step (two variants) and picking your default model on Meet Delu, shown first below.</p>
+      <p class="lede">An intro, then five screens: where your notes live, how writing works, your notes as a Graph, how it looks, and Meet Delu, the one screen that needs AI. Every control works. 19 Dec: intro B chosen; Meet Delu lets you pick your model once a provider connects.</p>
       <div class="board-tools">
         <div class="seg" role="group" aria-label="Board theme">
           <button type="button" data-board-theme="light" class="on">Light</button>
@@ -543,7 +560,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
     </div>
     <ul class="head-side">
-      <li><span>Screens kept</span><strong>6</strong></li>
+      <li><span>Screens</span><strong>intro + 5</strong></li>
       <li><span>Word rule, spec §3</span><strong>title ≤6 words · two lines max</strong></li>
       <li><span>AI calls</span><strong>0</strong></li>
       <li><span>Appearance groups</span><strong>Look · Page · Text size · Dim other paragraphs</strong></li>
@@ -551,33 +568,12 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   </header>
 
 
-  <!-- ============ PROPOSAL 19 DEC: intro page + default model ============ -->
+  <!-- ============ 19 DEC: intro B (chosen) + default model ============ -->
   <section class="prop" id="proposal19">
-  <figure class="shot" id="introA">
+    <figure class="shot" id="introB">
     <figcaption>
-      <h2>Intro, variant A · the pad, dreaming</h2>
-      <p class="cap">Proposal, 19 Dec. A new first page before Where your notes live: no step number, no dots, one button. Logo-led and centred. The sleeping pad sits in the middle; once, on arrival, three bubbles rise from it and the last one opens on a question mark. Then it rests. Under it the wordmark and the one-liner. <button type="button" class="replay" data-replay="introA">Play again</button></p>
-    </figcaption>
-    <div class="stage"><div class="win win-intro">
-        <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Library / Start here</span><span class="pear">Check me</span></div><div class="winbody">
-          <div class="side"><p class="lib">~/notes</p><ul><li class="on">Start here</li><li>How the questions work</li><li>Markdown basics</li><li>Your files</li></ul></div>
-          <div class="page"><h3>Start here</h3><p>Type in this note, or press <span class="chip-mono">/</span> to add more.</p><p>Open [[How the questions work]] to see an example.</p></div><div class="scrim"></div>
-          <section class="gscard intro intro-a" aria-label="Welcome to Delupad"><button type="button" class="x" aria-label="Close"><svg class="i" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg></button>
-            <div class="ia-stage" aria-hidden="true">
-              <svg class="padsym ia-pad" viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg>
-              <span class="bub b1"></span><span class="bub b2"></span><span class="bub b3"><span>?</span></span>
-            </div>
-            <p class="wm ia-wm">Delupad</p>
-            <p class="intro-line">A writing app with an AI that questions your drafts but never writes a word.</p>
-            <div class="intro-foot"><button type="button" class="btn btn-primary">Begin</button></div>
-          </section></div></div>
-    </div>
-  </figure>
-
-  <figure class="shot" id="introB">
-    <figcaption>
-      <h2>Intro, variant B · a draft, questioned</h2>
-      <p class="cap">Product-led and split in two. Left: the lockup, the one-liner and Begin, aligned left. Right: a page in the writer's serif. Once, on arrival, the last words type in, a dashed line draws under one phrase and Delu's question slides into the margin, signed with the pad. Then it rests. It shows the whole idea without saying it: you write, Delu only asks. <button type="button" class="replay" data-replay="introB">Play again</button></p>
+      <h2>Intro · page 0</h2>
+      <p class="cap">Chosen 19 Dec (variant B). Split in two. Left: the lockup, the one-liner and Begin, aligned left. Right: a page in the writer's serif. Once, on arrival, the last words type in, a dashed line draws under one phrase and Delu's question slides into the margin, signed with the pad. Then it rests. It shows the whole idea without saying it: you write, Delu only asks. <button type="button" class="replay" data-replay="introB">Play again</button></p>
     </figcaption>
     <div class="stage"><div class="win win-intro">
         <div class="winbar"><span class="dots"><i></i><i></i><i></i></span><span class="crumb">Library / Start here</span><span class="pear">Check me</span></div><div class="winbody">
@@ -627,7 +623,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 <div class="airow"><button type="button" class="aihead" aria-expanded="false"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></button></div>
 <div class="airow"><button type="button" class="aihead" aria-expanded="false"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></button></div>
 <div class="airow"><button type="button" class="aihead" aria-expanded="false"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></button></div>
-<div class="airow on"><button type="button" class="aihead" aria-expanded="true"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Connected</span></button><div class="aidetail"><div class="aifield"><span class="grow">oc_sk_…5e6f</span></div><div class="gs-sent"><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>OpenCode Go</b><span class="with">with</span><span class="pick" data-pick="go"><button type="button" class="sel" aria-haspopup="listbox" aria-expanded="true" aria-label="Model: Subq Savant 1.4 Free"><span data-cur>Subq Savant 1.4 Free</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><span class="menu" role="listbox" aria-label="Model"><button type="button" role="option" data-m="deepseek-v4.1-flash" data-n="DeepSeek V4.1 Flash" aria-selected="false"><span>DeepSeek V4.1 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="hy4-flash" data-n="Hy4 Flash" aria-selected="false"><span>Hy4 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="subq-savant-1.4-free" data-n="Subq Savant 1.4 Free" aria-selected="true"><span>Subq Savant 1.4 Free</span><small>Free</small><span class="ck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button></span></span></div><p class="aihelp">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</p></div></div></div>
+<div class="airow on"><button type="button" class="aihead" aria-expanded="true"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Connected</span></button><div class="aidetail"><div class="aifield"><span class="grow">oc_sk_…5e6f</span></div><div class="gs-sent"><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>OpenCode Go</b><span class="with">with</span><span class="pick" data-pick="go"><button type="button" class="sel" aria-haspopup="listbox" aria-expanded="true" aria-label="Model: Subq Savant 1.4 Free"><span data-cur>Subq Savant 1.4 Free</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><span class="menu" role="listbox" aria-label="Model"><button type="button" role="option" data-m="subq-savant-1.4-free" data-n="Subq Savant 1.4 Free" aria-selected="true"><span>Subq Savant 1.4 Free</span><small>Free</small><span class="ck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="deepseek-v4.1-flash" data-n="DeepSeek V4.1 Flash" aria-selected="false"><span>DeepSeek V4.1 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="hy4-flash" data-n="Hy4 Flash" aria-selected="false"><span>Hy4 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button></span></span></div><p class="aihelp">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</p></div></div></div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><button type="button" class="btn btn-ghost">Skip</button><button type="button" class="btn btn-outline">Back</button><button type="button" class="btn btn-primary">Start writing</button></div>
           </section></div></div></div>
   </figure>
@@ -679,7 +675,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 <div class="airow"><button type="button" class="aihead" aria-expanded="false"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></button></div>
 <div class="airow"><button type="button" class="aihead" aria-expanded="false"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span><span class="st">Not connected</span></button></div>
 <div class="airow"><button type="button" class="aihead" aria-expanded="false"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span><span class="st">Not connected</span></button></div>
-<div class="airow on"><button type="button" class="aihead" aria-expanded="true"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Connected</span></button><div class="aidetail"><div class="aifield"><span class="grow">oc_sk_…5e6f</span></div><div class="gs-sent"><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>OpenCode Go</b><span class="with">with</span><span class="pick" data-pick="go"><button type="button" class="sel" aria-haspopup="listbox" aria-expanded="false" aria-label="Model: Subq Savant 1.4 Free"><span data-cur>Subq Savant 1.4 Free</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><span class="menu" role="listbox" aria-label="Model" hidden><button type="button" role="option" data-m="deepseek-v4.1-flash" data-n="DeepSeek V4.1 Flash" aria-selected="false"><span>DeepSeek V4.1 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="hy4-flash" data-n="Hy4 Flash" aria-selected="false"><span>Hy4 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="subq-savant-1.4-free" data-n="Subq Savant 1.4 Free" aria-selected="true"><span>Subq Savant 1.4 Free</span><small>Free</small><span class="ck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button></span></span></div><p class="aihelp">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</p></div></div></div>
+<div class="airow on"><button type="button" class="aihead" aria-expanded="true"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span><span class="st">Connected</span></button><div class="aidetail"><div class="aifield"><span class="grow">oc_sk_…5e6f</span></div><div class="gs-sent"><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>OpenCode Go</b><span class="with">with</span><span class="pick" data-pick="go"><button type="button" class="sel" aria-haspopup="listbox" aria-expanded="false" aria-label="Model: Subq Savant 1.4 Free"><span data-cur>Subq Savant 1.4 Free</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><span class="menu" role="listbox" aria-label="Model" hidden><button type="button" role="option" data-m="subq-savant-1.4-free" data-n="Subq Savant 1.4 Free" aria-selected="true"><span>Subq Savant 1.4 Free</span><small>Free</small><span class="ck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="deepseek-v4.1-flash" data-n="DeepSeek V4.1 Flash" aria-selected="false"><span>DeepSeek V4.1 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="hy4-flash" data-n="Hy4 Flash" aria-selected="false"><span>Hy4 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button></span></span></div><p class="aihelp">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</p></div></div></div>
             <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><button type="button" class="btn btn-ghost">Skip</button><button type="button" class="btn btn-outline">Back</button><button type="button" class="btn btn-primary">Start writing</button></div>
           </section></div></div>
       <div class="win win-half">
@@ -718,21 +714,22 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
 
   <div class="prop-notes">
     <div>
-      <h3>How A and B differ</h3>
+      <h3>The footer rule</h3>
       <ul>
-        <li><b>A</b> is centred and logo-led: the pad is the hero, its motion is a dream (bubbles), and there is no product preview.</li>
-        <li><b>B</b> is split and product-led: lockup and button on the left, a live page on the right showing a draft being questioned in the margin.</li>
-        <li>Both: same card, same words, one primary button, motion plays once on arrival and rests (DESIGN.md §1: nothing loops at rest); with reduced motion each draws its end state.</li>
+        <li>The intro has no footer row: Begin sits under the line, and the close button ends the tour.</li>
+        <li>Every numbered screen, 1 to 5, reads dots · Skip · Back · primary. Screen 1 gains Back (to the intro), so no screen has a missing button.</li>
+        <li>No slot is ever reserved. A button that does not apply is not drawn and the row closes up, so an empty slot can never open a gap. The old reserved slots (Back on the first screen, Skip on the last) are gone.</li>
+        <li>Spacing: the dots take the free space; the buttons sit 8 px apart (<span class="mono">--s2</span>) on the desktop card, the phone sheet and the motion player alike.</li>
+        <li>A reopened flow also starts on the intro, so its first numbered screen has Back too.</li>
       </ul>
     </div>
     <div>
-      <h3>What changes in the flow</h3>
+      <h3>The model picker</h3>
       <ul>
-        <li>The intro is page 0: no eyebrow, no dots. The close button still ends the tour, so it needs no Skip.</li>
-        <li>Where your notes live keeps "1 of 5"; its primary becomes Continue and it gains Back, like the other steps.</li>
-        <li>The picker shows only after a provider connects. ChatGPT sign-in has one model, so it shows the model as text, as in Settings.</li>
+        <li>It shows only after a provider connects, in that row, as the Settings sentence. ChatGPT sign-in has one model, so it names it as text, as in Settings.</li>
+        <li>The provider's default is chosen first and listed first (OpenCode Go: Subq Savant 1.4 Free). Moving on keeps it.</li>
         <li>The name is set as text, "Delupad", in the logo face: the outlined wordmark files in design/logo/ still show the old two-word name.</li>
-        <li>Hallmark check: picker button and menu are Settings' <span class="mono">.pick</span>/<span class="mono">.menu</span>, unchanged; Begin is the flow's own primary button; the intro adds no new control shapes.</li>
+        <li>Hallmark check: picker button and menu are Settings' <span class="mono">.pick</span>/<span class="mono">.menu</span>, unchanged; Begin is the flow's own primary button; Back and Skip are the same buttons on every screen.</li>
       </ul>
     </div>
   </div>
@@ -742,7 +739,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <figure class="shot">
     <figcaption>
       <h2>Try it</h2>
-      <p class="cap">Click through it. The keys, the question card, the settling Graph and the appearance controls all change the sample page.</p>
+      <p class="cap">Click through it: the intro, then five screens. The keys, the settling Graph, the appearance controls and the question card all change the sample page. On Meet Delu, Paste connects a row and shows its model picker.</p>
     </figcaption>
     <div class="stage">
       <div class="win" id="heroWin">
@@ -771,22 +768,35 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
               <svg class="i" viewBox="0 0 18 18"><path d="M4 4l10 10M14 4L4 14"/></svg>
             </button>
 
-            <!-- 1 Getting started -->
-            <div class="gstep on" data-step="1">
-              <p class="gs-eyebrow">1 of 6</p>
-              <h3 class="gs-title">Getting started</h3>
-              <p class="gs-line">You write. Delupad asks questions.</p>
-              <div class="welcome-grid">
-                <div class="mark-wrap" aria-hidden="true">
-                  <svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/><circle cx="60" cy="70" r="4" fill="currentColor" stroke="none"/>
-                  </svg>
+            <!-- 0 Intro (page 0, no number) -->
+            <div class="gstep on intro intro-b" data-step="0">
+              
+            <div class="ib-grid">
+              <div class="ib-text">
+                <div class="ib-lockup"><svg class="padsym ib-pad" viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg><p class="wm ib-wm">Delupad</p></div>
+                <p class="intro-line">A writing app with an AI that questions your drafts but never writes a word.</p>
+                <div class="intro-foot"><button type="button" class="btn btn-primary" data-next>Begin</button></div>
+              </div>
+              <div class="ib-demo" aria-hidden="true">
+                <div class="ib-page">
+                  <p>Cities should drop parking minimums. Homes get cheaper <span class="ib-u">the moment builders stop</span><span class="ib-typed"> paying for empty spaces.</span><span class="caret"></span></p>
                 </div>
-                <div class="mini-page" aria-hidden="true">
-                  <p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p>
-                  <p>The samples are small, but they are data.</p>
+                <div class="mnote ib-note">
+                  <p class="kindrow"><span class="kind" style="margin:0">Unstated assumption</span><span class="ib-sign"><svg class="padsym " viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg></span></p>
+                  <p class="q">How soon do renters see it?</p>
+                  <p class="body">A number here would make your case.</p>
                 </div>
               </div>
+            </div>
+          
+            </div>
+
+            <!-- 1 Where your notes live -->
+            <div class="gstep" data-step="1">
+              <p class="gs-eyebrow">1 of 5</p>
+              <h3 class="gs-title">Where your notes live</h3>
+              <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
+              <div class="filesample" aria-hidden="true"><p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p><ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul></div>
               <div class="gs-folder">
                 <p class="folder-line">Your notes will be saved in <span class="mono" id="demoFolderPath">Documents/Delupad/notes</span></p>
                 <button type="button" class="btn btn-outline folder-btn" id="demoPlaceBtn">Choose another place…</button>
@@ -799,15 +809,16 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span>
+                <span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
-                <button type="button" class="btn btn-primary" data-next>Begin</button>
+                <button type="button" class="btn btn-outline" data-back>Back</button>
+                <button type="button" class="btn btn-primary" data-next>Continue</button>
               </div>
             </div>
 
             <!-- 2 Start typing -->
             <div class="gstep" data-step="2">
-              <p class="gs-eyebrow">2 of 6</p>
+              <p class="gs-eyebrow">2 of 5</p>
               <h3 class="gs-title">Start typing</h3>
               <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
               <div class="mini-page">
@@ -829,45 +840,16 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <p class="filechip"><span class="chip-mono">first-note.md</span></p>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span>
+                <span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-next>Continue</button>
               </div>
             </div>
 
-            <!-- 3 It asks, you answer -->
+            <!-- 3 Your notes, connected -->
             <div class="gstep" data-step="3">
-              <p class="gs-eyebrow">3 of 6</p>
-              <h3 class="gs-title">It asks, you answer</h3>
-              <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
-              <div class="margin-demo">
-                <div class="mini-page">
-                  <p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p>
-                  <div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div>
-                </div>
-                <div class="mnote" id="heroNote">
-                  <p class="kind">Unstated assumption</p>
-                  <p class="q">Who carries the cost?</p>
-                  <p class="body">This holds only if the developer carries the whole cost of building beyond the mandate. Are you also arguing that kerb parking should be priced?</p>
-                  <div class="acts">
-                    <button type="button" id="fairBtn">Fair point</button>
-                    <button type="button">Dismiss</button>
-                    <button type="button">Argue back</button>
-                  </div>
-                </div>
-              </div>
-              <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span>
-                <button type="button" class="btn btn-ghost" data-skip>Skip</button>
-                <button type="button" class="btn btn-outline" data-back>Back</button>
-                <button type="button" class="btn btn-primary" data-next>Continue</button>
-              </div>
-            </div>
-
-            <!-- 4 Your notes, connected -->
-            <div class="gstep" data-step="4">
-              <p class="gs-eyebrow">4 of 6</p>
+              <p class="gs-eyebrow">3 of 5</p>
               <h3 class="gs-title">Your notes, connected</h3>
               <p class="gs-line">Link notes yourself. No AI needed.</p>
               <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
@@ -905,111 +887,16 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <span class="gs-switchfact" id="similarFact">30 MB, once. Runs on this device. No key needed.</span>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span>
+                <span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-next>Continue</button>
               </div>
             </div>
 
-            <!-- 5 Add AI -->
-            <div class="gstep" data-step="5">
-              <p class="gs-eyebrow">5 of 6</p>
-              <h3 class="gs-title">Add AI</h3>
-              <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
-              <div class="ai-panels">
-                <div class="ai-panel">
-                  <p class="ai-ghead">Without AI</p>
-                  <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
-                  <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
-                  <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
-                  <p class="pcap">similar notes, on this device</p>
-                  <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
-                </div>
-                <div class="ai-panel ai">
-                  <p class="ai-ghead">With your AI</p>
-                  <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
-                  <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
-                  <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
-                  <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
-                </div>
-              </div>
-              <div class="airows">
-                <div class="airow" data-airow>
-                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
-                    <span class="aitile">C</span>
-                    <span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span>
-                    <span class="st" data-ai-state>Not connected</span>
-                  </button>
-                  <div class="aidetail">
-                    <button type="button" class="btn btn-primary" data-ai-signin>Continue with ChatGPT</button>
-                    <p class="aihelp">Uses your ChatGPT plan. Tokens stay in this device's keychain.</p>
-                    <p class="aistatus" data-ai-wait hidden>Waiting for the browser…</p>
-                  </div>
-                </div>
-                <div class="airow" data-airow>
-                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
-                    <span class="aitile">O</span>
-                    <span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span>
-                    <span class="st" data-ai-state>Not connected</span>
-                  </button>
-                  <div class="aidetail">
-                    <div class="aifield"><span class="grow" data-ai-field data-hint="sk-…4f2a"><span class="ph">Paste your key</span></span></div>
-                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
-                    <p class="aistatus" data-ai-saved data-works="Works · GPT-6.1 Terra" hidden>Checking… Nothing from your notes is sent.</p>
-                  </div>
-                </div>
-                <div class="airow" data-airow>
-                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
-                    <span class="aitile">A</span>
-                    <span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span>
-                    <span class="st" data-ai-state>Not connected</span>
-                  </button>
-                  <div class="aidetail">
-                    <div class="aifield"><span class="grow" data-ai-field data-hint="sk-ant-…3f9a"><span class="ph">Paste your key</span></span></div>
-                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
-                    <p class="aistatus" data-ai-saved data-works="Works · claude-haiku-5-5" hidden>Checking… Nothing from your notes is sent.</p>
-                  </div>
-                </div>
-                <div class="airow" data-airow>
-                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
-                    <span class="aitile">Oc</span>
-                    <span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span>
-                    <span class="st" data-ai-state>Not connected</span>
-                  </button>
-                  <div class="aidetail">
-                    <p class="aihelp" style="margin-top:0">Use a personal Console API key with Models access.</p>
-                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field data-hint="oc_sk_…5e6f"><span class="ph">Paste your oc_sk_ key</span></span></div>
-                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
-                    <p class="aistatus" data-ai-saved data-works="Works · muse-ember-1.1-free" hidden>Checking… Nothing from your notes is sent.</p>
-                  </div>
-                </div>
-                <div class="airow" data-airow>
-                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
-                    <span class="aitile">Go</span>
-                    <span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span>
-                    <span class="st" data-ai-state>Not connected</span>
-                  </button>
-                  <div class="aidetail">
-                    <p class="aihelp" style="margin-top:0">Paste the oc_sk_ key from the account that has Go.</p>
-                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field data-hint="oc_sk_…5e6f"><span class="ph">Paste your oc_sk_ key</span></span></div>
-                    <div class="try-row"><button type="button" class="btn" data-ai-paste>Paste</button></div>
-                    <p class="aistatus" data-ai-saved data-works="Works · deepseek-v4.1-flash" hidden>Checking… Nothing from your notes is sent.</p>
-                    <p class="aihelp">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</p>
-                  </div>
-                </div>
-              </div>
-              <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span>
-                <button type="button" class="btn btn-ghost" data-skip>Skip</button>
-                <button type="button" class="btn btn-outline" data-back>Back</button>
-                <button type="button" class="btn btn-primary" data-next>Continue</button>
-              </div>
-            </div>
-
-            <!-- 6 How it looks -->
-            <div class="gstep" data-step="6">
-              <p class="gs-eyebrow">6 of 6</p>
+            <!-- 4 How it looks -->
+            <div class="gstep" data-step="4">
+              <p class="gs-eyebrow">4 of 5</p>
               <h3 class="gs-title">How it looks</h3>
               <p class="gs-line">Change any of these later in Settings.</p>
               <div class="appr">
@@ -1055,7 +942,107 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 </div>
               </div>
               <div class="gs-foot">
-                <span class="dots-step"><i></i><i></i><i></i><i></i><i></i><i class="on"></i></span>
+                <span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i></span>
+                <button type="button" class="btn btn-ghost" data-skip>Skip</button>
+                <button type="button" class="btn btn-outline" data-back>Back</button>
+                <button type="button" class="btn btn-primary" data-next>Continue</button>
+              </div>
+            </div>
+
+          <!-- 5 Meet Delu -->
+            <div class="gstep" data-step="5">
+              <p class="gs-eyebrow">5 of 5</p>
+              <h3 class="gs-title">Meet Delu</h3>
+              <p class="gs-line">Delu asks questions about your writing. It never writes for you.</p>
+              <p class="gs-line">This part needs your AI. Everything so far works without it.</p>
+              <div class="margin-demo">
+                <div class="mini-page">
+                  <p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p>
+                  <div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign" hidden><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div>
+                </div>
+                <div class="mnote" id="heroNote">
+                  <p class="kind">Unstated assumption</p>
+                  <p class="q">Who carries the cost?</p>
+                  <p class="body">This holds only if the developer carries the whole cost of building beyond the mandate. Are you also arguing that kerb parking should be priced?</p>
+                  <div class="acts">
+                    <button type="button" id="fairBtn">Fair point</button>
+                    <button type="button">Dismiss</button>
+                    <button type="button">Argue back</button>
+                  </div>
+                </div>
+              </div>
+              <div class="airows">
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">C</span>
+                    <span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <button type="button" class="btn btn-primary" data-ai-signin>Continue with ChatGPT</button>
+                    <p class="aihelp">Uses your ChatGPT plan. Tokens stay in this device's keychain.</p>
+                    <p class="aistatus" data-ai-wait hidden>Waiting for the browser…</p>
+                    <div class="gs-sent" data-ai-sent hidden><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>ChatGPT</b><span class="with">with</span><span class="pick-one">GPT-6.1 Terra</span></div>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">O</span>
+                    <span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <div class="aifield"><span class="grow" data-ai-field data-hint="sk-…81cd"><span class="ph">Paste your key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn btn-outline" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved hidden>Checking… Nothing from your notes is sent.</p>
+                    <div class="gs-sent" data-ai-sent hidden><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>OpenAI</b><span class="with">with</span><span class="pick"><button type="button" class="sel" aria-haspopup="listbox" aria-expanded="false" aria-label="Model: GPT-6.1 Terra"><span data-cur>GPT-6.1 Terra</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><span class="menu" role="listbox" aria-label="Model" hidden><button type="button" role="option" data-m="gpt-6.1-terra" data-n="GPT-6.1 Terra" aria-selected="true"><span>GPT-6.1 Terra</span><span class="ck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="gpt-6.1-sol" data-n="GPT-6.1 Sol" aria-selected="false"><span>GPT-6.1 Sol</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="gpt-6-astra" data-n="GPT-6 Astra" aria-selected="false"><span>GPT-6 Astra</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="gpt-6-luna" data-n="GPT-6 Luna" aria-selected="false"><span>GPT-6 Luna</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="gpt-5.6-terra" data-n="GPT-5.6 Terra" aria-selected="false"><span>GPT-5.6 Terra</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="gpt-5.6-luna" data-n="GPT-5.6 Luna" aria-selected="false"><span>GPT-5.6 Luna</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="gpt-5.5" data-n="GPT-5.5" aria-selected="false"><span>GPT-5.5</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button></span></span></div>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">A</span>
+                    <span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <div class="aifield"><span class="grow" data-ai-field data-hint="sk-ant-…3f9a"><span class="ph">Paste your key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn btn-outline" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved hidden>Checking… Nothing from your notes is sent.</p>
+                    <div class="gs-sent" data-ai-sent hidden><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>Anthropic</b><span class="with">with</span><span class="pick"><button type="button" class="sel" aria-haspopup="listbox" aria-expanded="false" aria-label="Model: Claude Haiku 5.5"><span data-cur>Claude Haiku 5.5</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><span class="menu" role="listbox" aria-label="Model" hidden><button type="button" role="option" data-m="claude-haiku-5-5" data-n="Claude Haiku 5.5" aria-selected="true"><span>Claude Haiku 5.5</span><span class="ck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="claude-sonnet-5-5" data-n="Claude Sonnet 5.5" aria-selected="false"><span>Claude Sonnet 5.5</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button></span></span></div>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">Oc</span>
+                    <span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <p class="aihelp" style="margin-top:0">Use a personal Console API key with Models access.</p>
+                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field data-hint="oc_sk_…5e6f"><span class="ph">Paste your oc_sk_ key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn btn-outline" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved hidden>Checking… Nothing from your notes is sent.</p>
+                    <div class="gs-sent" data-ai-sent hidden><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>OpenCode Zen</b><span class="with">with</span><span class="pick"><button type="button" class="sel" aria-haspopup="listbox" aria-expanded="false" aria-label="Model: DeepSeek V4.1 Flash Free"><span data-cur>DeepSeek V4.1 Flash Free</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><span class="menu" role="listbox" aria-label="Model" hidden><button type="button" role="option" data-m="deepseek-v4.1-flash-free" data-n="DeepSeek V4.1 Flash Free" aria-selected="true"><span>DeepSeek V4.1 Flash Free</span><small>Free</small><span class="ck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="deepseek-v4.1-flash" data-n="DeepSeek V4.1 Flash" aria-selected="false"><span>DeepSeek V4.1 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button></span></span></div>
+                  </div>
+                </div>
+                <div class="airow" data-airow>
+                  <button type="button" class="aihead" data-ai-toggle aria-expanded="false">
+                    <span class="aitile">Go</span>
+                    <span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span>
+                    <span class="st" data-ai-state>Not connected</span>
+                  </button>
+                  <div class="aidetail">
+                    <p class="aihelp" style="margin-top:0">Paste the oc_sk_ key from the account that has Go.</p>
+                    <div class="aifield" style="margin-top:8px"><span class="grow" data-ai-field data-hint="oc_sk_…5e6f"><span class="ph">Paste your oc_sk_ key</span></span></div>
+                    <div class="try-row"><button type="button" class="btn btn-outline" data-ai-paste>Paste</button></div>
+                    <p class="aistatus" data-ai-saved hidden>Checking… Nothing from your notes is sent.</p>
+                    <p class="aihelp">OpenCode Go is meant for coding agents. Using it for note critique may be treated as outside its terms and your key could be throttled or revoked.</p>
+                    <div class="gs-sent" data-ai-sent hidden><svg width="18" height="18" viewBox="20 20 216 216" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M74 28 H148 V90 A18 18 0 0 0 166 108 H228 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z M58 126 A30 30 0 0 0 118 126 A10 10 0 0 0 98 126 A10 10 0 0 1 78 126 A10 10 0 0 0 58 126 Z M138 126 A30 30 0 0 0 198 126 A10 10 0 0 0 178 126 A10 10 0 0 1 158 126 A10 10 0 0 0 138 126 Z M114 190 A14 14 0 1 0 142 190 A14 14 0 1 0 114 190 Z"/></svg><span>Delu uses</span><b>OpenCode Go</b><span class="with">with</span><span class="pick"><button type="button" class="sel" aria-haspopup="listbox" aria-expanded="false" aria-label="Model: Subq Savant 1.4 Free"><span data-cur>Subq Savant 1.4 Free</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="m6 9 6 6 6-6"/></g></svg></button><span class="menu" role="listbox" aria-label="Model" hidden><button type="button" role="option" data-m="subq-savant-1.4-free" data-n="Subq Savant 1.4 Free" aria-selected="true"><span>Subq Savant 1.4 Free</span><small>Free</small><span class="ck"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="deepseek-v4.1-flash" data-n="DeepSeek V4.1 Flash" aria-selected="false"><span>DeepSeek V4.1 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button><button type="button" role="option" data-m="hy4-flash" data-n="Hy4 Flash" aria-selected="false"><span>Hy4 Flash</span><span class="ck" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(12 12) scale(.83) translate(-12 -12)"><path d="M20 6 9 17l-5-5"/></g></svg></span></button></span></span></div>
+                  </div>
+                </div>
+              </div>
+              <div class="gs-foot">
+                <span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span>
                 <button type="button" class="btn btn-ghost" data-skip>Skip</button>
                 <button type="button" class="btn btn-outline" data-back>Back</button>
                 <button type="button" class="btn btn-primary" data-close>Start writing</button>
@@ -1072,7 +1059,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   <figure class="shot" id="motionProposal">
     <figcaption>
       <h2>Motion proposal: one transition, played</h2>
-      <p class="cap">Spec §12. The outgoing screen exits first (120 ms, easing out of the way), the incoming one follows 40 ms later and lands by 240 ms, the card or sheet height morphs between the two heights on <span class="mono">ease-move</span>, and the dots and buttons never move. Drive it with the in-card controls: Begin, Continue, Skip, Back — then switch form and level. Gentle drops the travel; Off cuts. The Graph discs settle once, on first entry only. Awaiting owner approval; nothing here is built.</p>
+      <p class="cap">Spec §12. The outgoing screen exits first (120 ms, easing out of the way), the incoming one follows 40 ms later and lands by 240 ms, the card or sheet height morphs between the two heights on <span class="mono">ease-move</span>, and the dots and buttons never move. Drive it with the in-card controls: Begin on the intro, then Continue, Skip, Back; then switch form and level. The intro has no footer row, only Begin under its line; from screen 1 on, the footer row is dots, Skip, Back and the primary, the same on every screen, so nothing in it moves. Gentle drops the travel; Off cuts. The Graph discs settle once, on first entry only. Awaiting owner approval; nothing here is built.</p>
     </figcaption>
     <div class="mp-tools">
       <div class="seg" role="group" aria-label="Form">
@@ -1086,31 +1073,39 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       </div>
       <span class="hint mono" id="mpHint">240 ms total · out 120 · in at 40</span>
     </div>
-    <p class="mp-read" id="mpRead" aria-live="polite">step 1 of 6 · card at rest</p>
+    <p class="mp-read" id="mpRead" aria-live="polite">intro · card at rest</p>
     <div class="stage">
       <div class="mp-stage" id="mpStage">
         <div class="mp-ghost" aria-hidden="true"><h4>Start here</h4><p>Type in this note, or press <span class="chip-mono">/</span> to add more.</p><p>The park is yours to highlight; Delupad only underlines what it questions.</p></div>
         <div class="mp-scrim"></div>
         <section class="mp-card" id="mpCard" aria-label="Getting started motion prototype">
           <div class="mp-view" id="mpView">
-            <div class="mp-screen on" data-mp="1">
-              <p class="gs-eyebrow">1 of 6</p><h3 class="gs-title">Getting started</h3>
-              <p class="gs-line">You write. Delupad asks questions.</p>
-              <div class="mp-sample"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><p>The samples are small, but they are data.</p></div>
+            <div class="mp-screen on intro intro-b" data-mp="0">
+              <div class="ib-grid">
+                <div class="ib-text">
+                  <div class="ib-lockup"><svg class="padsym ib-pad" viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg><p class="wm ib-wm">Delupad</p></div>
+                  <p class="intro-line">A writing app with an AI that questions your drafts but never writes a word.</p>
+                  <div class="intro-foot"><button type="button" class="btn btn-primary" id="mpBegin">Begin</button></div>
+                </div>
+                <div class="ib-demo" aria-hidden="true">
+                  <div class="ib-page"><p>Cities should drop parking minimums. Homes get cheaper <span class="ib-u">the moment builders stop</span> paying for empty spaces.</p></div>
+                  <div class="mnote ib-note"><p class="kindrow"><span class="kind" style="margin:0">Unstated assumption</span><span class="ib-sign"><svg class="padsym " viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg></span></p><p class="q">How soon do renters see it?</p><p class="body">A number here would make your case.</p></div>
+                </div>
+              </div>
+            </div>
+            <div class="mp-screen" data-mp="1">
+              <p class="gs-eyebrow">1 of 5</p><h3 class="gs-title">Where your notes live</h3>
+              <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
+              <div class="filesample" aria-hidden="true"><p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p><ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul></div>
               <p class="folder-line" style="margin-top:14px">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p>
             </div>
             <div class="mp-screen" data-mp="2">
-              <p class="gs-eyebrow">2 of 6</p><h3 class="gs-title">Start typing</h3>
+              <p class="gs-eyebrow">2 of 5</p><h3 class="gs-title">Start typing</h3>
               <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
               <div class="mp-sample"><p style="font-family:var(--font-ui);font-weight:700">A heading, from one key</p><p>Type here. The page keeps up<span class="caret" aria-hidden="true"></span></p><p>This is a sample. Your notes stay as they are.</p><p><span class="chip-mono">first-note.md</span></p></div>
             </div>
             <div class="mp-screen" data-mp="3">
-              <p class="gs-eyebrow">3 of 6</p><h3 class="gs-title">It asks, you answer</h3>
-              <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
-              <div class="mp-sample"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><p>Who carries the cost? — Delu, underlining only. <span class="aisign">your AI</span></p></div>
-            </div>
-            <div class="mp-screen" data-mp="4">
-              <p class="gs-eyebrow">4 of 6</p><h3 class="gs-title">Your notes, connected</h3>
+              <p class="gs-eyebrow">3 of 5</p><h3 class="gs-title">Your notes, connected</h3>
               <p class="gs-line">Link notes yourself. No AI needed.</p>
               <svg class="mp-discs" viewBox="0 0 640 200" width="100%" height="200" aria-hidden="true">
                 <circle class="d" cx="200" cy="100" r="22" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
@@ -1122,28 +1117,29 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
                 <path d="M222 100 L424 80" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="5 4"/>
               </svg>
             </div>
-            <div class="mp-screen" data-mp="5">
-              <p class="gs-eyebrow">5 of 6</p><h3 class="gs-title">Add AI</h3>
-              <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
-              <div class="mp-row">ChatGPT <span>Sign in</span></div>
-              <div class="mp-row">OpenAI <span>Paste a key</span></div>
-              <div class="mp-row">Anthropic <span>Paste a key</span></div>
-              <div class="mp-row">OpenCode Zen <span>Paste a key</span></div>
-              <div class="mp-row">OpenCode Go <span>Paste a key</span></div>
-            </div>
-            <div class="mp-screen" data-mp="6">
-              <p class="gs-eyebrow">6 of 6</p><h3 class="gs-title">How it looks</h3>
+            <div class="mp-screen" data-mp="4">
+              <p class="gs-eyebrow">4 of 5</p><h3 class="gs-title">How it looks</h3>
               <p class="gs-line">Change any of these later in Settings.</p>
               <div class="mp-row">Look <span>System · Light · Dark</span></div>
               <div class="mp-row">Page <span>Delu · Craft · Notion · Obsidian</span></div>
               <div class="mp-row">Text size <span>Small · Default · Large</span></div>
               <div class="mp-sample"><p>The sample page re-draws as each control moves. The middle paragraph stays at full ink; the others take the fog.</p><p>Picking applies at once, exactly as in Settings.</p></div>
             </div>
+            <div class="mp-screen" data-mp="5">
+              <p class="gs-eyebrow">5 of 5</p><h3 class="gs-title">Meet Delu</h3>
+              <p class="gs-line">Delu asks questions about your writing. It never writes for you.</p>
+              <div class="mp-sample"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p></div>
+              <div class="mp-row">ChatGPT <span>Not connected</span></div>
+              <div class="mp-row">OpenAI <span>Not connected</span></div>
+              <div class="mp-row">Anthropic <span>Not connected</span></div>
+              <div class="mp-row">OpenCode Zen <span>Not connected</span></div>
+              <div class="mp-row">OpenCode Go <span>Not connected</span></div>
+            </div>
           </div>
           <div class="mp-foot">
-            <span class="dots-step" id="mpDots"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span>
+            <span class="dots-step" id="mpDots"><i></i><i></i><i></i><i></i><i></i></span>
             <button type="button" class="btn btn-ghost" id="mpSkip">Skip</button>
-            <span class="mp-backslot" id="mpBackSlot"><button type="button" class="btn btn-outline" id="mpBack">Back</button></span>
+            <button type="button" class="btn btn-outline" id="mpBack">Back</button>
             <button type="button" class="btn btn-primary" id="mpPrimary">Begin</button>
           </div>
         </section>
@@ -1153,407 +1149,25 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   </figure>
 
   <!-- ============ DESKTOP STRIP ============ -->
-  <figure class="shot">
+  <figure class="shot" id="allDesktop">
     <figcaption>
-      <h2>All six, desktop</h2>
-      <p class="cap">One pop-up, centred over the app. On screen 4 the Graph preview settles in; on screen 6 the controls sit beside the page they change; on screen 5 the picked row opens in place.</p>
+      <h2>All screens, desktop</h2>
+      <p class="cap">The intro, then five numbered screens. Everything that works without AI comes first; Meet Delu, the one AI screen, comes last. Every numbered screen's footer reads dots · Skip · Back · primary with the same 8 px gaps. The last card is the flow reopened with AI connected: it opens on the intro too, then counts only the screens it shows.</p>
     </figcaption>
-    <div class="grid4">
-
-      <div>
-        <div class="figcap"><h3>1 · Getting started</h3><span>desktop</span></div>
-        <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
-          <div class="gs-mini">
-            <p class="gs-eyebrow">1 of 6</p>
-            <h3 class="gs-title">Getting started</h3>
-            <p class="gs-line">You write. Delupad asks questions.</p>
-            <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p><div class="lines"><i></i><i></i><i></i></div></div>
-            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
-            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>2 · Start typing</h3><span>desktop</span></div>
-        <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
-          <div class="gs-mini">
-            <p class="gs-eyebrow">2 of 6</p>
-            <h3 class="gs-title">Start typing</h3>
-            <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
-            <div class="mini-page">
-              <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
-              <p>Type here. The page keeps up</p>
-              <ul class="demo-menu show" style="display:block">
-                <li class="on"><span class="tile">T</span> Text</li>
-                <li><span class="tile">H1</span> Heading</li>
-                <li><span class="tile">☐</span> To-do</li>
-              </ul>
-              <p>See <span class="link-chip">Rent control</span> for the other side.</p>
-              <p class="filechip"><span class="chip-mono">first-note.md</span></p>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>3 · It asks, you answer</h3><span>desktop</span></div>
-        <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
-          <div class="gs-mini">
-            <p class="gs-eyebrow">3 of 6</p>
-            <h3 class="gs-title">It asks, you answer</h3>
-            <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
-            <div class="margin-demo" style="grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)">
-              <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div></div>
-              <div class="mnote">
-                <p class="kind">Unstated assumption</p>
-                <p class="q">Who carries the cost?</p>
-                <p class="body">This holds only if the developer carries the whole cost.</p>
-                <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button></div>
-              </div>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>4 · Your notes, connected</h3><span>desktop</span></div>
-        <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
-          <div class="gs-mini" id="stripA-d4">
-            <p class="gs-eyebrow">4 of 6</p>
-            <h3 class="gs-title">Your notes, connected</h3>
-            <p class="gs-line">Link notes yourself. No AI needed.</p>
-            <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
-              <div class="link-demo">
-                <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
-                <div class="link-picker show">
-                  <p class="ph2">Link to a note</p>
-                  <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
-                  <button type="button" tabindex="-1"><span>City budget</span></button>
+    <div class="strip-grid">
+      <div class="wide-card"><div class="gs-mini intro intro-b" id="d-intro">
+        <div class="ib-grid">
+                <div class="ib-text">
+                  <div class="ib-lockup"><svg class="padsym ib-pad" viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg><p class="wm ib-wm">Delupad</p></div>
+                  <p class="intro-line">A writing app with an AI that questions your drafts but never writes a word.</p>
+                  <div class="intro-foot"><span class="btn btn-primary">Begin</span></div>
+                </div>
+                <div class="ib-demo" aria-hidden="true">
+                  <div class="ib-page"><p>Cities should drop parking minimums. Homes get cheaper <span class="ib-u">the moment builders stop</span> paying for empty spaces.</p></div>
+                  <div class="mnote ib-note"><p class="kindrow"><span class="kind" style="margin:0">Unstated assumption</span><span class="ib-sign"><svg class="padsym " viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg></span></p><p class="q">How soon do renters see it?</p><p class="body">A number here would make your case.</p></div>
                 </div>
               </div>
-            <div class="gs-graph">
-              <svg viewBox="0 0 640 240">
-                <path d="M168 104 Q330 34 472 54" fill="none" stroke="var(--rule-3)" stroke-width="1.5" stroke-dasharray="2 3" stroke-linecap="round"/>
-                <line x1="163" y1="128" x2="478" y2="186" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
-                <line class="gs-directline drawn" x1="166" y1="112" x2="476" y2="66" stroke="var(--ink)" stroke-width="2"/>
-                <circle cx="150" cy="120" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="490" cy="60" r="7" fill="var(--ink-3)"/>
-                <circle cx="490" cy="190" r="7" fill="var(--ink-3)"/>
-                <text class="gnl halo" x="490" y="44" text-anchor="middle">Rent control</text>
-                <text class="gnl halo" x="150" y="156" text-anchor="middle">Parking and the bill</text>
-                <text class="gtag halo" x="150" y="176" text-anchor="middle">#housing</text>
-                <text class="gtag halo" x="490" y="172" text-anchor="middle">#housing</text>
-                <text class="gnl2 halo" x="490" y="216" text-anchor="middle">City budget</text>
-              </svg>
-            </div>
-            <div class="gs-legend">
-              <span><i class="sw"></i>linked by hand</span>
-              <span><i class="sw dot"></i>shared tag</span>
-              <span><i class="sw dash"></i>similar notes</span>
-            </div>
-            <div class="gs-switchrow below">
-              <span class="switch on"></span>
-              <span class="gs-switchlabel">Find notes about the same thing</span>
-              <span class="gs-switchfact">On this device. No key needed.</span>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>5 · Add AI</h3><span>desktop</span></div>
-        <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
-          <div class="gs-mini" id="stripA-d5">
-            <p class="gs-eyebrow">5 of 6</p>
-            <h3 class="gs-title">Add AI</h3>
-            <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
-            <div class="ai-panels">
-              <div class="ai-panel">
-                <p class="ai-ghead">Without AI</p>
-                <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
-                <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
-                <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
-                <p class="pcap">similar notes, on this device</p>
-                <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
-              </div>
-              <div class="ai-panel ai">
-                <p class="ai-ghead">With your AI</p>
-                <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
-                <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
-                <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
-                <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
-              </div>
-            </div>
-            <div class="airows">
-              <div class="airow">
-                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div>
-              </div>
-              <div class="airow on">
-                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div>
-                <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div>
-              </div>
-              <div class="airow">
-                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div>
-              </div>
-              <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div>
-              </div>
-              <div class="airow">
-                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div>
-              </div>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <div class="figcap"><h3>6 · How it looks</h3><span>desktop · dim on</span></div>
-        <div class="mini-stage" aria-hidden="true">
-          <div class="ghost"><h4>Start here</h4>Type in this note, or press / to add more.</div>
-          <div class="gs-mini">
-            <p class="gs-eyebrow">6 of 6</p>
-            <h3 class="gs-title">How it looks</h3>
-            <p class="gs-line">Change any of these later in Settings.</p>
-            <div class="appr">
-              <div class="appr-groups" style="gap:var(--s4)">
-                <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
-                <div class="group"><span class="glabel">Page</span>
-                  <div class="thumbs">
-                    <span class="thumb on"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></span>
-                    <span class="thumb"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></span>
-                    <span class="thumb"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></span>
-                    <span class="thumb"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></span>
-                  </div>
-                </div>
-                <div class="group"><span class="glabel">Text size</span><div class="seg"><button type="button" tabindex="-1">Small</button><button type="button" class="on" tabindex="-1">Default</button><button type="button" tabindex="-1">Large</button></div></div>
-                <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
-              </div>
-              <div>
-                <div class="ppage fog-on" data-page="delu">
-                  <h4>Notes on the rebuild</h4>
-                  <p>The river path turns toward the water before the bridge.</p>
-                  <p class="cur">This paragraph stays clear. The others fade.</p>
-                  <p>The mill reopened in spring, smaller than remembered.</p>
-                </div>
-                <p class="ppage-cap">document theme Delu · text size default · dim&nbsp;other&nbsp;paragraphs&nbsp;on</p>
-              </div>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
-          </div>
-        </div>
-      </div>
-
-    </div>
-  </figure>
-
-  <!-- ============ PHONE STRIP ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>All six, phone</h2>
-      <p class="cap">The same flow as a bottom sheet at 390 px wide. Screen 4's Graph canvas scales down with no key caps; screen 5's rows stack with 48 px touch targets; nothing is sent yet.</p>
-    </figcaption>
-    <div class="phones">
-
-      <div class="phone">
-        <div class="figcap"><h3>1 · Getting started</h3><span>390</span></div>
-        <div class="phone-frame" aria-hidden="true">
-          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini">
-            <h3 class="gs-title">Getting started</h3>
-            <p class="gs-line">You write. Delupad asks questions.</p>
-            <div class="mini-page"><p>Most quotas trace back to surveys that <span class="u-assume">sample suburbs and call it the city</span>.</p></div>
-            <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
-            <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="phone">
-        <div class="figcap"><h3>2 · Start typing</h3><span>390</span></div>
-        <div class="phone-frame" aria-hidden="true">
-          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini">
-            <h3 class="gs-title">Start typing</h3>
-            <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
-            <div class="mini-page">
-              <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
-              <p>Type here. The page keeps up</p>
-              <p>See <span class="link-chip">Rent control</span> for the other side.</p>
-              <p class="filechip"><span class="chip-mono">first-note.md</span></p>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="phone">
-        <div class="figcap"><h3>3 · It asks, you answer</h3><span>390</span></div>
-        <div class="phone-frame" aria-hidden="true">
-          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini">
-            <h3 class="gs-title">It asks, you answer</h3>
-            <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
-          <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div></div>
-            <div class="mnote">
-              <p class="kind">Unstated assumption</p>
-              <p class="q">Who carries the cost?</p>
-              <p class="body">This holds only if the developer carries the whole cost.</p>
-              <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="phone">
-        <div class="figcap"><h3>4 · Your notes, connected</h3><span>390 · scrolls at 667</span></div>
-        <div class="phone-frame" aria-hidden="true">
-          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini" id="stripA-p4">
-            <h3 class="gs-title">Your notes, connected</h3>
-            <p class="gs-line">Link notes yourself. No AI needed.</p>
-            <p class="gs-line">Tap Graph in your library.</p>
-            <div class="link-demo">
-              <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
-            </div>
-            <div class="gs-graph">
-              <svg viewBox="0 0 340 210">
-                <line x1="92" y1="110" x2="256" y2="164" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
-                <line class="gs-directline drawn" x1="94" y1="96" x2="256" y2="50" stroke="var(--ink)" stroke-width="2"/>
-                <circle cx="80" cy="102" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                <circle cx="268" cy="44" r="6" fill="var(--ink-3)"/>
-                <circle cx="268" cy="168" r="6" fill="var(--ink-3)"/>
-                <text class="gnl halo" x="268" y="28" text-anchor="middle">Rent control</text>
-                <text class="gnl halo" x="80" y="136" text-anchor="middle">Parking and the bill</text>
-                <text class="gtag halo" x="80" y="154" text-anchor="middle">#housing</text>
-                <text class="gtag halo" x="268" y="150" text-anchor="middle">#housing</text>
-                <text class="gnl2 halo" x="268" y="192" text-anchor="middle">City budget</text>
-              </svg>
-            </div>
-            <div class="gs-legend">
-              <span><i class="sw"></i>linked by hand</span>
-              <span><i class="sw dot"></i>shared tag</span>
-            </div>
-            <div class="gs-switchrow below">
-              <span class="switch"></span>
-              <span class="gs-switchlabel">Find notes about the same thing</span>
-              <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="phone">
-        <div class="figcap"><h3>5 · Add AI</h3><span>390</span></div>
-        <div class="phone-frame" aria-hidden="true">
-          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini" id="stripA-p5">
-            <h3 class="gs-title">Add AI</h3>
-            <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
-            <div class="ai-panels">
-              <div class="ai-panel">
-                <p class="ai-ghead">Without AI</p>
-                <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
-                <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
-                <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
-                <p class="pcap">similar notes, on this device</p>
-                <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
-              </div>
-              <div class="ai-panel ai">
-                <p class="ai-ghead">With your AI</p>
-                <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
-                <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
-                <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
-                <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
-              </div>
-            </div>
-            <div class="airows">
-              <div class="airow">
-                <div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div>
-              </div>
-              <div class="airow on">
-                <div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div>
-                <div class="aidetail"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div><span class="btn" style="margin-top:8px">Paste</span></div>
-              </div>
-              <div class="airow">
-                <div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div>
-              </div>
-              <div class="airow">
-                <div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div>
-              </div>
-              <div class="airow">
-                <div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div>
-              </div>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="phone">
-        <div class="figcap"><h3>6 · How it looks</h3><span>390 · dim on</span></div>
-        <div class="phone-frame" aria-hidden="true">
-          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini">
-            <h3 class="gs-title">How it looks</h3>
-            <p class="gs-line">Change any of these later in Settings.</p>
-            <div class="appr">
-              <div>
-                <div class="ppage fog-on" data-page="delu">
-                  <h4>Notes on the rebuild</h4>
-                  <p>The river path turns toward the water before the bridge.</p>
-                  <p class="cur">This paragraph stays clear. The others fade.</p>
-                  <p>The mill reopened in spring, smaller than remembered.</p>
-                </div>
-                <p class="ppage-cap">document theme Delu · text size default · dim&nbsp;other&nbsp;paragraphs&nbsp;on</p>
-              </div>
-              <div class="appr-groups" style="gap:var(--s4)">
-                <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
-                <div class="group"><span class="glabel">Page</span>
-                  <div class="thumbs">
-                    <span class="thumb on"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></span>
-                    <span class="thumb"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></span>
-                    <span class="thumb"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></span>
-                    <span class="thumb"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></span>
-                  </div>
-                </div>
-                <div class="group"><span class="glabel">Text size</span><div class="seg"><button type="button" tabindex="-1">Small</button><button type="button" class="on" tabindex="-1">Default</button><button type="button" tabindex="-1">Large</button></div></div>
-                <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
-              </div>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
-          </div>
-        </div>
-      </div>
-
-    </div>
-  </figure>
-
-  <!-- ============ WHOLE FLOW REDRAWN: two versions (owner, 15 Dec) ============ -->
-  <figure class="shot" id="flowRedrawn">
-    <figcaption>
-      <h2>The whole flow, redrawn two ways</h2>
-      <p class="cap">Both versions put everything that works without AI first, in the same four screens. They differ only at the end. Version 1 joins the question sample and the connect rows on one last screen, Meet Delu, and drops the Without AI and With your AI panels: the order now says it, and the panels would repeat the Connect screen. Version 2 keeps It asks, you answer and Add AI as two screens, both at the end. In both, the card fits an 800 px high window with no row open: on desktop the sample and five closed rows fit whole; on a phone the middle scrolls and the footer stays. The last card in each strip is the reopened flow with AI already connected, counting only the screens shown.</p>
-    </figcaption>
-    <div class="figcap"><h3>Version 1 · five screens, Meet Delu last</h3><span>recommended</span></div>
-    <div class="wide-strip" id="v1wide">
+      </div><p class="ans-note">Intro · page 0, no number</p></div>
 
       <div class="wide-card"><div class="gs-mini" id="v1d-s1">
         <p class="gs-eyebrow">1 of 5</p>
@@ -1568,7 +1182,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
           <span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span>
           <p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p>
         </div>
-        <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
+        <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
       </div><p class="ans-note">1 · Where your notes live</p></div>
 
       <div class="wide-card"><div class="gs-mini" id="v1d-s2">
@@ -1698,159 +1312,35 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
       </div><p class="ans-note">Reopened with AI connected: sample, no rows</p></div>
 
+    
     </div>
+  </figure>
 
-    <div class="figcap" style="margin-top:var(--s6)"><h3>Version 2 · six screens, It asks then Add AI</h3><span>alternative</span></div>
-    <div class="wide-strip" id="v2wide">
-
-      <div class="wide-card"><div class="gs-mini" id="v2d-s1">
-        <p class="gs-eyebrow">1 of 6</p>
-        <h3 class="gs-title">Where your notes live</h3>
-        <p class="gs-line">A writing app. Your notes are plain files in a folder you choose.</p>
-        <div class="filesample" aria-hidden="true">
-          <p class="fs-head"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>notes</p>
-          <ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul>
-        </div>
-        <div class="gs-folder">
-          <p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p>
-          <span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span>
-          <p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Begin</span></div>
-      </div><p class="ans-note">1 · Where your notes live</p></div>
-
-      <div class="wide-card"><div class="gs-mini" id="v2d-s2">
-        <p class="gs-eyebrow">2 of 6</p>
-        <h3 class="gs-title">Start typing</h3>
-        <p class="gs-line">Type <span class="chip-mono">#</span> for a heading, or <span class="chip-mono">/</span> to add a list, a to-do and more.</p>
-        <div class="mini-page">
-          <p style="font-family:var(--font-ui);font-weight:750;font-size:19px">A heading, from one key</p>
-          <p>Type here. The page keeps up</p>
-          <ul class="demo-menu show" style="display:block">
-            <li class="on"><span class="tile">T</span> Text</li>
-            <li><span class="tile">H1</span> Heading</li>
-            <li><span class="tile">☐</span> To-do</li>
-          </ul>
-          <p>See <span class="link-chip">Rent control</span> for the other side.</p>
-          <p class="filechip"><span class="chip-mono">first-note.md</span></p>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-      </div><p class="ans-note">2 · Start typing</p></div>
-
-      <div class="wide-card"><div class="gs-mini" id="v2d-s3">
-        <p class="gs-eyebrow">3 of 6</p>
-        <h3 class="gs-title">Your notes, connected</h3>
-        <p class="gs-line">Link notes yourself. No AI needed.</p>
-        <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
-        <div class="link-demo">
-          <p>These rules shape who can live here, as <span class="link-chip">Rent control</span> shows.</p>
-          <div class="link-picker show">
-            <p class="ph2">Link to a note</p>
-            <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
-            <button type="button" tabindex="-1"><span>City budget</span></button>
-          </div>
-        </div>
-        <div class="gs-graph">
-          <svg viewBox="0 0 640 240">
-            <line x1="163" y1="128" x2="478" y2="186" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="0.1 5" stroke-linecap="round"/>
-            <line class="gs-directline drawn" x1="166" y1="112" x2="476" y2="66" stroke="var(--ink)" stroke-width="2"/>
-            <circle cx="150" cy="120" r="13" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-            <circle cx="490" cy="60" r="7" fill="var(--ink-3)"/>
-            <circle cx="490" cy="190" r="7" fill="var(--ink-3)"/>
-            <text class="gnl halo" x="490" y="44" text-anchor="middle">Rent control</text>
-            <text class="gnl halo" x="150" y="156" text-anchor="middle">Parking and the bill</text>
-            <text class="gtag halo" x="150" y="176" text-anchor="middle">#housing</text>
-            <text class="gtag halo" x="490" y="172" text-anchor="middle">#housing</text>
-            <text class="gnl2 halo" x="490" y="216" text-anchor="middle">City budget</text>
-          </svg>
-        </div>
-        <div class="gs-legend">
-          <span><i class="sw"></i>linked by hand</span>
-          <span><i class="sw dot"></i>shared tag</span>
-        </div>
-        <div class="gs-switchrow below">
-          <span class="switch"></span>
-          <span class="gs-switchlabel">Find notes about the same thing</span>
-          <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i class="on"></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-      </div><p class="ans-note">3 · Connect your notes yourself</p></div>
-
-      <div class="wide-card"><div class="gs-mini" id="v2d-s4">
-        <p class="gs-eyebrow">4 of 6</p>
-        <h3 class="gs-title">How it looks</h3>
-        <p class="gs-line">Change any of these later in Settings.</p>
-        <div class="appr">
-          <div class="appr-groups" style="gap:var(--s4)">
-            <div class="group"><span class="glabel">Look</span><div class="seg"><button type="button" class="on" tabindex="-1">System</button><button type="button" tabindex="-1">Light</button><button type="button" tabindex="-1">Dark</button></div></div>
-            <div class="group"><span class="glabel">Page</span>
-              <div class="thumbs">
-                <span class="thumb on"><span class="tp tp-delu"><i></i><i></i><i></i></span><span class="tname">Delu</span></span>
-                <span class="thumb"><span class="tp tp-craft"><i></i><i></i><i></i></span><span class="tname">Craft</span></span>
-                <span class="thumb"><span class="tp tp-notion"><i></i><i></i><i></i></span><span class="tname">Notion</span></span>
-                <span class="thumb"><span class="tp tp-obsidian"><i></i><i></i><i></i></span><span class="tname">Obsidian</span></span>
-              </div>
-            </div>
-            <div class="group"><span class="glabel">Text size</span><div class="seg"><button type="button" tabindex="-1">Small</button><button type="button" class="on" tabindex="-1">Default</button><button type="button" tabindex="-1">Large</button></div></div>
-            <div class="group fog-row"><span class="glabel" style="margin:0">Dim other paragraphs</span><span class="switch on"></span></div>
-          </div>
-          <div>
-            <div class="ppage fog-on" data-page="delu">
-              <h4>Notes on the rebuild</h4>
-              <p>The river path turns toward the water before the bridge.</p>
-              <p class="cur">This paragraph stays clear. The others fade.</p>
-              <p>The mill reopened in spring, smaller than remembered.</p>
-            </div>
-            <p class="ppage-cap">document theme Delu · text size default · dim other paragraphs on</p>
-          </div>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-      </div><p class="ans-note">4 · How it looks</p></div>
-
-      <div class="wide-card"><div class="gs-mini" id="v2d-s5">
-        <p class="gs-eyebrow">5 of 6</p>
-        <h3 class="gs-title">It asks, you answer</h3>
-        <p class="gs-line">Delupad asks questions about your writing. It never writes for you.</p>
-        <div class="margin-demo">
-          <div class="mini-page"><p>Scrap the mandates and builders will supply enough homes; <span class="u-assume">if demand alone carries the cost</span>.</p><div class="try-row"><span class="btn btn-pear" aria-hidden="true">Check me</span><span class="aisign"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/></svg>your AI</span></div></div>
-          <div class="mnote">
-            <p class="kind">Unstated assumption</p>
-            <p class="q">Who carries the cost?</p>
-            <p class="body">This holds only if the developer carries the whole cost.</p>
-            <div class="acts"><button type="button" tabindex="-1">Fair point</button><button type="button" tabindex="-1">Dismiss</button><button type="button" tabindex="-1">Argue back</button></div>
-          </div>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-      </div><p class="ans-note">5 · It asks, you answer</p></div>
-
-      <div class="wide-card"><div class="gs-mini" id="v2d-s6">
-        <p class="gs-eyebrow">6 of 6</p>
-        <h3 class="gs-title">Add AI</h3>
-        <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
-        <div class="airows">
-          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
-      </div><p class="ans-note">6 · Add AI</p></div>
-
-      <div class="wide-card"><div class="gs-mini" id="v2d-conn">
-        <p class="gs-eyebrow">5 of 5</p>
-        <h3 class="gs-title">Add AI</h3>
-        <p class="gs-line">Connected: OpenAI</p>
-        <div class="airows">
-          <div class="airow"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span><span class="st"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg> Connected</span></div></div>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Start writing</span></div>
-      </div><p class="ans-note">Reopened with AI connected: no rows to pick</p></div>
-
-    </div>
-
-    <div class="figcap" style="margin-top:var(--s6)"><h3>Version 1 · phone</h3><span>390</span></div>
+  <!-- ============ PHONE STRIP ============ -->
+  <figure class="shot" id="allPhone">
+    <figcaption>
+      <h2>All screens, phone</h2>
+      <p class="cap">The same flow as a bottom sheet at 390 px wide. The intro stacks: lockup, line and Begin, then the sample. The numbered sheets keep the desktop footer: Skip · Back · primary, 8 px apart, 44 px tall.</p>
+    </figcaption>
     <div class="phones">
+
+      <div class="phone"><div class="phone-frame" aria-hidden="true">
+        <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
+        <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
+        <div class="gs-mini intro intro-b" id="p-intro">
+          <div class="ib-grid">
+                <div class="ib-text">
+                  <div class="ib-lockup"><svg class="padsym ib-pad" viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg><p class="wm ib-wm">Delupad</p></div>
+                  <p class="intro-line">A writing app with an AI that questions your drafts but never writes a word.</p>
+                  <div class="intro-foot"><span class="btn btn-primary">Begin</span></div>
+                </div>
+                <div class="ib-demo" aria-hidden="true">
+                  <div class="ib-page"><p>Cities should drop parking minimums. Homes get cheaper <span class="ib-u">the moment builders stop</span> paying for empty spaces.</p></div>
+                  <div class="mnote ib-note"><p class="kindrow"><span class="kind" style="margin:0">Unstated assumption</span><span class="ib-sign"><svg class="padsym " viewBox="0 0 256 256" aria-hidden="true"><path fill="#ede94e" d="M74 28 H164 L228 92 V182 A46 46 0 0 1 182 228 H74 A46 46 0 0 1 28 182 V74 A46 46 0 0 1 74 28 Z"/><path fill="#c9c510" d="M164 28 L228 92 H182 A18 18 0 0 1 164 74 Z"/><path fill="#292807" d="M63 120 A30 30 0 0 0 123 120 A8 8 0 0 0 107 120 A14 14 0 0 1 79 120 A8 8 0 0 0 63 120 Z M133 120 A30 30 0 0 0 193 120 A8 8 0 0 0 177 120 A14 14 0 0 1 149 120 A8 8 0 0 0 133 120 Z M117 180 A11 12 0 1 0 139 180 A11 12 0 1 0 117 180 Z"/></svg></span></p><p class="q">How soon do renters see it?</p><p class="body">A number here would make your case.</p></div>
+                </div>
+              </div>
+        </div>
+      </div><p class="ans-note">Intro · page 0, no number</p></div>
 
       <div class="phone"><div class="phone-frame" aria-hidden="true">
         <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
@@ -1863,7 +1353,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
             <ul><li class="on">first-note.md</li><li>morning-pages.md</li><li>Welcome to Delupad.md</li></ul>
           </div>
           <div class="gs-folder"><p class="folder-line">Your notes will be saved in <span class="mono">Documents/Delupad/notes</span></p><span class="btn btn-outline folder-btn">Choose another place…</span> <span class="btn btn-outline folder-btn">Use a folder I already have…</span><p class="folder-help">Delupad creates it when you continue, or opens a folder you pick; nothing is copied.</p></div>
-          <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-primary">Begin</span></div>
+          <div class="gs-foot"><span class="dots-step"><i class="on"></i><i></i><i></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
         </div>
       </div><p class="ans-note">1 · Where your notes live</p></div>
 
@@ -1957,160 +1447,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
         </div>
       </div><p class="ans-note">5 · Meet Delu, the only AI screen</p></div>
 
-    </div>
-  </figure>
-
-  <!-- ============ ANSWER B: screens 4 and 5, the other idea ============ -->
-  <figure class="shot" id="answerB">
-    <figcaption>
-      <h2>Screens 4 and 5, answer B</h2>
-      <p class="cap">Kept for the record. Screen 4 here (three steps in a row) was not chosen; the flow above uses answer A revised: @ in the sentence, one clear line, the shared tag inside the graph. Screen 5 here is answer B, which was chosen, and ships in the flow above with the connect rows.</p>
-    </figcaption>
-    <div class="figcap"><h3>Answer B · desktop</h3><span>1440 class</span></div>
-    <div class="ans-pair">
-      <div class="gs-mini" id="ansB-d4">
-        <p class="gs-eyebrow">4 of 6</p>
-        <h3 class="gs-title">Your notes, connected</h3>
-        <p class="gs-line">Link notes yourself. No AI needed.</p>
-        <p class="gs-line">See them all in the Graph <span class="chip-mono">⇧⌘G</span>.</p>
-        <div class="steps3">
-          <div class="steppanel"><span class="sn">1 · Type @</span><p class="ssent">Parking rules: who can live here? <span class="link-at" aria-hidden="true">@</span><span class="caret" aria-hidden="true"></span></p></div>
-          <div class="steppanel"><span class="sn">2 · Pick a note</span>
-            <div class="link-picker show">
-              <p class="ph2">Link to a note</p>
-              <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
-              <button type="button" tabindex="-1"><span>City budget</span></button>
-            </div>
-          </div>
-          <div class="steppanel"><span class="sn">3 · The line draws</span>
-            <svg viewBox="0 0 300 150" aria-hidden="true">
-              <line x1="62" y1="75" x2="228" y2="38" stroke="var(--ink)" stroke-width="2"/>
-              <line x1="62" y1="75" x2="228" y2="116" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
-              <circle cx="52" cy="75" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-              <circle cx="238" cy="38" r="6" fill="var(--ink-3)"/>
-              <circle cx="238" cy="116" r="6" fill="var(--ink-3)"/>
-              <text class="slab halo" x="238" y="24" text-anchor="middle">Rent control</text>
-              <text class="slab halo" x="52" y="104" text-anchor="middle">Parking</text>
-            </svg>
-          </div>
-        </div>
-        <div class="tagpair"><span class="chip-mono">#housing</span><span>Parking and the bill</span><span class="linkline-sw" aria-hidden="true"></span><span>Rent control</span><span class="chip-mono">#housing</span></div>
-        <div class="gs-switchrow below">
-          <span class="switch"></span>
-          <span class="gs-switchlabel">Find notes about the same thing</span>
-          <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-      </div>
-      <div class="gs-mini" id="ansB-d5">
-        <p class="gs-eyebrow">5 of 6</p>
-        <h3 class="gs-title">Add AI</h3>
-        <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
-        <div class="ai-panels">
-          <div class="ai-panel">
-            <p class="ai-ghead">Without AI</p>
-            <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
-            <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
-            <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
-            <p class="pcap">similar notes, on this device</p>
-            <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
-          </div>
-          <div class="ai-panel ai">
-            <p class="ai-ghead">With your AI</p>
-            <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
-            <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
-            <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
-            <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
-          </div>
-        </div>
-        <div class="airows">
-          <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
-          <div class="airow on"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div><div class="aidetail" style="display:block"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
-          <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
-        </div>
-        <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-      </div>
-    </div>
-    <p class="ans-note">Answer B desktop, both screens. Answer A is above.</p>
-
-    <div class="figcap" style="margin-top:var(--s6)"><h3>Answer B · phone</h3><span>390</span></div>
-    <div class="phones">
-      <div class="phone">
-        <div class="phone-frame" aria-hidden="true">
-          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini" id="ansB-p4">
-            <h3 class="gs-title">Your notes, connected</h3>
-            <p class="gs-line">Link notes yourself. No AI needed.</p>
-            <p class="gs-line">Tap Graph in your library.</p>
-            <div class="steps3">
-              <div class="steppanel"><span class="sn">1 · Type @</span><p class="ssent">Parking rules: who can live here? <span class="link-at" aria-hidden="true">@</span><span class="caret" aria-hidden="true"></span></p></div>
-              <div class="steppanel"><span class="sn">2 · Pick a note</span>
-                <div class="link-picker show">
-                  <p class="ph2">Link to a note</p>
-                  <button type="button" tabindex="-1" class="on"><span>Rent control</span><span class="hint2">@ or [[</span></button>
-                  <button type="button" tabindex="-1"><span>City budget</span></button>
-                </div>
-              </div>
-              <div class="steppanel"><span class="sn">3 · The line draws</span>
-                <svg viewBox="0 0 300 150" aria-hidden="true">
-                  <line x1="62" y1="75" x2="228" y2="38" stroke="var(--ink)" stroke-width="2"/>
-                  <line x1="62" y1="75" x2="228" y2="116" stroke="var(--ink-3)" stroke-width="1.5" stroke-dasharray="4 3"/>
-                  <circle cx="52" cy="75" r="11" fill="var(--hl)" stroke="var(--hl-edge)" stroke-width="1.5"/>
-                  <circle cx="238" cy="38" r="6" fill="var(--ink-3)"/>
-                  <circle cx="238" cy="116" r="6" fill="var(--ink-3)"/>
-                  <text class="slab halo" x="238" y="24" text-anchor="middle">Rent control</text>
-                  <text class="slab halo" x="52" y="104" text-anchor="middle">Parking</text>
-                </svg>
-              </div>
-            </div>
-            <div class="tagpair"><span class="chip-mono">#housing</span><span>Parking and the bill</span><span class="linkline-sw" aria-hidden="true"></span><span>Rent control</span><span class="chip-mono">#housing</span></div>
-            <div class="gs-switchrow below">
-              <span class="switch"></span>
-              <span class="gs-switchlabel">Find notes about the same thing</span>
-              <span class="gs-switchfact">30 MB, once. Runs on this device. No key needed.</span>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i class="on"></i><i></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
-      <div class="phone">
-        <div class="phone-frame" aria-hidden="true">
-          <div class="phone-bar"><span>‹</span><span>Start here</span><span class="btn-pear btn" style="margin-left:auto;min-height:32px">Check me</span></div>
-          <div class="phone-body"><p class="ghost">Type in this note, or tap + to add more.</p></div>
-          <div class="gs-mini" id="ansB-p5">
-            <h3 class="gs-title">Add AI</h3>
-            <p class="gs-line">Pick one now, or later in Settings. Nothing is sent yet.</p>
-            <div class="ai-panels">
-              <div class="ai-panel">
-                <p class="ai-ghead">Without AI</p>
-                <p class="psent">As <span class="link-chip">Rent control</span> shows, rules shape who can live here.</p>
-                <p class="prow"><span class="chip-mono">#housing</span><span class="chip-mono">#housing</span><span>on both notes</span></p>
-                <p class="prow"><span class="chip-mono">first-note.md</span><span style="display:inline-flex;align-items:center;gap:4px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>Search</span><svg width="52" height="10" viewBox="0 0 52 10" aria-hidden="true"><line x1="2" y1="5" x2="50" y2="5" stroke="var(--rule-3)" stroke-width="2" stroke-dasharray="2 3" stroke-linecap="round"/></svg></p>
-                <p class="pcap">similar notes, on this device</p>
-                <p class="pfoot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>Skip keeps all of this</p>
-              </div>
-              <div class="ai-panel ai">
-                <p class="ai-ghead">With your AI</p>
-                <p class="psent">If demand alone <span class="u-assume">carries the cost</span>, builders may not build.</p>
-                <p class="prow"><span class="relsample">Backs up · suggested</span><span class="relsample contra"><span class="ne">≠</span> Pulls against</span></p>
-                <p class="prow"><span class="btn btn-pear" aria-hidden="true">Check me</span></p>
-                <p class="pfoot"><svg viewBox="0 0 120 120" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M28 14h52l14 14v78H28z"/><path d="M80 14v14h14"/><path d="M40 52c3 4 7 4 10 0M70 52c3 4 7 4 10 0"/></svg>Sign in or paste a key below</p>
-              </div>
-            </div>
-            <div class="airows">
-              <div class="airow"><div class="aihead"><span class="aitile">C</span><span><span class="nm">ChatGPT</span><br><span class="sub2">Sign in with your ChatGPT plan</span></span></div></div>
-              <div class="airow on"><div class="aihead"><span class="aitile">O</span><span><span class="nm">OpenAI</span><br><span class="sub2">Your own API key</span></span></div><div class="aidetail" style="display:block"><div class="aifield"><span class="grow"><span class="ph">Paste your key</span></span></div></div></div>
-              <div class="airow"><div class="aihead"><span class="aitile">A</span><span><span class="nm">Anthropic</span><br><span class="sub2">Your own API key</span></span></div></div>
-              <div class="airow"><div class="aihead"><span class="aitile">Oc</span><span><span class="nm">OpenCode Zen</span><br><span class="sub2">Your own key, pay as you go</span></span></div></div>
-              <div class="airow"><div class="aihead"><span class="aitile">Go</span><span><span class="nm">OpenCode Go</span><br><span class="sub2">Your Go plan</span></span></div></div>
-            </div>
-            <div class="gs-foot"><span class="dots-step"><i></i><i></i><i></i><i></i><i class="on"></i><i></i></span><span class="btn btn-ghost">Skip</span><span class="btn btn-outline">Back</span><span class="btn btn-primary">Continue</span></div>
-          </div>
-        </div>
-      </div>
+    
     </div>
   </figure>
 
@@ -2119,9 +1456,10 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       <h3>Kept</h3>
       <ul>
         <li>Headings, lists and more with # and /</li>
+        <li>An intro first: what Delupad is, in one look</li>
         <li>Delupad asks questions, never writes for you</li>
         <li>Link notes by hand with @ or a shared tag, no AI needed; notes and ideas drawn as a Graph, in your own words</li>
-        <li>Screen 5 shows what works without AI before your AI adds questions and found relations; sign in or paste a key, nothing sent yet</li>
+        <li>Meet Delu, last, is the only screen that needs AI; sign in or paste a key, then pick a model or keep the default</li>
         <li>Look, page theme, text size, dim other paragraphs</li>
       </ul>
     </div>
@@ -2159,25 +1497,26 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   function show(n){
     steps.forEach(function(s){ s.classList.toggle("on", +s.getAttribute("data-step")===n); });
     win.classList.remove("closed");
+    if(n===0 && window.playIntro) window.playIntro(document.getElementById("heroCard"));
     var on=document.querySelector("#heroCard .gstep.on .btn-primary");
     if(on) on.focus({preventScroll:true});
   }
   document.querySelectorAll("[data-next]").forEach(function(b){
     b.addEventListener("click",function(){
       var cur=document.querySelector("#heroCard .gstep.on");
-      show(Math.min(6, +cur.getAttribute("data-step")+1));
+      show(Math.min(5, +cur.getAttribute("data-step")+1));
     });
   });
   document.querySelectorAll("[data-back]").forEach(function(b){
     b.addEventListener("click",function(){
       var cur=document.querySelector("#heroCard .gstep.on");
-      show(Math.max(1, +cur.getAttribute("data-step")-1));
+      show(Math.max(0, +cur.getAttribute("data-step")-1));
     });
   });
   document.querySelectorAll("[data-close]").forEach(function(b){
     b.addEventListener("click",function(){ win.classList.add("closed"); });
   });
-  document.getElementById("reopenBtn").addEventListener("click",function(){ show(1); });
+  document.getElementById("reopenBtn").addEventListener("click",function(){ show(0); });
   document.addEventListener("keydown",function(e){
     if(e.key!=="Escape"||win.classList.contains("closed")) return;
     win.classList.add("closed");
@@ -2226,7 +1565,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       saved.textContent="Checking… Nothing from your notes is sent.";
       row.querySelector("[data-ai-state]").textContent="Checking";
       setTimeout(function(){
-        saved.textContent=saved.getAttribute("data-works")||"Works";
+        saved.hidden=true;
+        row.querySelector("[data-ai-sent]").hidden=false;
         row.querySelector("[data-ai-state]").textContent="Connected";
       },900);
     });
@@ -2238,7 +1578,8 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       row.querySelector("[data-ai-state]").textContent="Connecting";
       b.disabled=true;
       setTimeout(function(){
-        row.querySelector("[data-ai-wait]").textContent="Signed in · Using ChatGPT plan";
+        row.querySelector("[data-ai-wait]").hidden=true;
+        row.querySelector("[data-ai-sent]").hidden=false;
         row.querySelector("[data-ai-state]").textContent="Connected";
         b.disabled=false; b.textContent="Sign out";
       },1200);
@@ -2248,7 +1589,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     b.addEventListener("click",function(){
       var cur=document.querySelector("#heroCard .gstep.on");
       var step=+cur.getAttribute("data-step");
-      if(step>=6){ win.classList.add("closed"); }
+      if(step>=5){ win.classList.add("closed"); }
       else { show(step+1); }
     });
   });
@@ -2351,17 +1692,19 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
   var stage=document.getElementById("mpStage"), card=document.getElementById("mpCard"),
       foot=card.querySelector(".mp-foot"), read=document.getElementById("mpRead"),
       hint=document.getElementById("mpHint"), primary=document.getElementById("mpPrimary"),
-      backBtn=document.getElementById("mpBack"), backSlot=document.getElementById("mpBackSlot"),
+      backBtn=document.getElementById("mpBack"), begin=document.getElementById("mpBegin"),
       skipBtn=document.getElementById("mpSkip"), doneBtn=document.getElementById("mpDone"),
       dots=Array.prototype.slice.call(document.querySelectorAll("#mpDots i")),
       screens=Array.prototype.slice.call(document.querySelectorAll(".mp-screen")),
-      labels=["Begin","Continue","Continue","Continue","Continue","Start writing"];
-  var step=1, level="playful", graphSeen=false, timer=null;
+      LAST=5, labels=["Begin","Continue","Continue","Continue","Continue","Start writing"];
+  /* step 0 is the intro: no footer row. Steps 1-5 all show dots, Skip, Back and the primary. */
+  var step=0, level="playful", graphSeen=false, timer=null;
   if(window.matchMedia("(prefers-reduced-motion: reduce)").matches){
     level="off";
     document.querySelectorAll("[data-mp-level]").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-mp-level")==="off"); });
   }
-  function natH(i){ return screens[i-1].offsetHeight + foot.offsetHeight; }
+  function where(n){ return n===0 ? "intro" : "step "+n+" of 5"; }
+  function natH(i){ return screens[i].offsetHeight + (i===0 ? 0 : foot.offsetHeight); }
   function curDx(el){
     var t=getComputedStyle(el).transform;
     if(!t||t==="none") return 0;
@@ -2369,29 +1712,29 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
     return parseFloat(m[1].split(",")[4])||0;
   }
   function syncFooter(){
+    card.classList.toggle("at-intro", step===0);
     dots.forEach(function(d,i){ d.classList.toggle("on", i===step-1); });
-    primary.textContent=labels[step-1];
-    backSlot.classList.toggle("show", step>1);
-    backBtn.disabled = step<=1;
+    primary.textContent=labels[step];
   }
   function say(s){ read.textContent=s; }
   function maybeGraph(){
-    if(step===4 && !graphSeen){
+    if(step===3 && !graphSeen){
       graphSeen=true;
       if(level==="playful") screens[3].classList.add("settle");
     }
   }
   function place(n, dir){
-    var from=screens[step-1], to=screens[n-1];
-    var fromH=card.offsetHeight, toH=natH(n);
+    var from=screens[step], to=screens[n];
+    var fromH=card.offsetHeight;
     clearTimeout(timer);
     screens.forEach(function(s){ s.getAnimations().forEach(function(a){ a.cancel(); }); });
     card.getAnimations().forEach(function(a){ a.cancel(); });
     step=n; syncFooter(); maybeGraph();
+    var toH=natH(n);
     if(level==="off"){
       from.classList.remove("on","leaving"); to.classList.add("on");
       card.style.height=toH+"px";
-      say("step "+n+" of 6 · cut (Off) · height "+Math.round(fromH)+"→"+toH+"px at the press");
+      say(where(n)+" · cut (Off) · height "+Math.round(fromH)+"→"+toH+"px at the press");
       return;
     }
     var travel = level==="playful" ? 8 : 0;
@@ -2415,30 +1758,32 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       from.getAnimations().forEach(function(a){ a.cancel(); });
       card.style.height=toH+"px";
     }, total+30);
+    var edge = (n===1&&dir>0) ? " · footer row arrives with the screen" : (n===0 ? " · footer row leaves with the screen" : " · footer still");
     if(level==="playful"){
-      say("step "+n+" of 6 · "+(dir>0?"forward":"back")+" · out 0–120ms ease-in "+(dir>0?"to −8px":"to +8px")+" · in 40–240ms ease-out "+(dir>0?"+8px":"−8px")+"→0 · height "+Math.round(fromH)+"→"+toH+"px 240ms ease-move · footer still");
+      say(where(n)+" · "+(dir>0?"forward":"back")+" · out 0–120ms ease-in "+(dir>0?"to −8px":"to +8px")+" · in 40–240ms ease-out "+(dir>0?"+8px":"−8px")+"→0 · height "+Math.round(fromH)+"→"+toH+"px 240ms ease-move"+edge);
     } else {
-      say("step "+n+" of 6 · "+(dir>0?"forward":"back")+" · Gentle: opacity only, out 0–120ms · in 40–160ms · height "+Math.round(fromH)+"→"+toH+"px 160ms ease-out · footer still");
+      say(where(n)+" · "+(dir>0?"forward":"back")+" · Gentle: opacity only, out 0–120ms · in 40–160ms · height "+Math.round(fromH)+"→"+toH+"px 160ms ease-out"+edge);
     }
   }
   function forward(){
-    if(step>=6){
+    if(step>=LAST){
       stage.classList.add("finished"); graphSeen=false;
-      say("finished (Start writing / Skip on screen 6) · leaving is --dur-exit 120ms in the app");
+      say("finished (Start writing or Skip on screen 5) · leaving is --dur-exit 120ms in the app");
       return;
     }
     place(step+1, 1);
   }
   primary.addEventListener("click", forward);
-  skipBtn.addEventListener("click", forward);
-  backBtn.addEventListener("click", function(){ if(step>1) place(step-1, -1); });
+  begin.addEventListener("click", forward);
+  skipBtn.addEventListener("click", function(){ if(step>=1){ stage.classList.add("finished"); graphSeen=false; say("Skip ends the tour from any numbered screen"); } });
+  backBtn.addEventListener("click", function(){ if(step>0) place(step-1, -1); });
   doneBtn.addEventListener("click", function(){
     stage.classList.remove("finished");
     screens.forEach(function(s){ s.classList.remove("on","leaving","settle"); s.getAnimations().forEach(function(a){ a.cancel(); }); });
-    step=1; screens[0].classList.add("on"); syncFooter();
-    card.style.height=natH(1)+"px";
+    step=0; screens[0].classList.add("on"); syncFooter();
+    card.style.height=natH(0)+"px";
     card.animate([{opacity:0},{opacity:1}],{duration:400, easing:"cubic-bezier(0.16,1,0.3,1)"});
-    say("step 1 of 6 · arrival 400ms (--dur-long, first run only)");
+    say("intro · arrival 400ms (--dur-long); a reopen starts here too");
   });
   document.querySelectorAll("[data-mp-level]").forEach(function(b){
     b.addEventListener("click", function(){
@@ -2447,7 +1792,7 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       hint.textContent = level==="playful" ? "240 ms total · out 120 · in at 40"
         : level==="gentle" ? "160 ms total · opacity only · height morphs"
         : "cut · final height at the press · no frames";
-      say("step "+step+" of 6 · level "+level);
+      say(where(step)+" · level "+level);
     });
   });
   document.querySelectorAll("[data-mp-form]").forEach(function(b){
@@ -2458,20 +1803,21 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       screens.forEach(function(s){ s.getAnimations().forEach(function(a){ a.cancel(); }); });
       card.getAnimations().forEach(function(a){ a.cancel(); });
       card.style.height=natH(step)+"px";
-      say("step "+step+" of 6 · "+(phone?"phone sheet: height grows upward from the bottom edge":"desktop card: height morphs about the centre"));
+      say(where(step)+" · "+(phone?"phone sheet: height grows upward from the bottom edge":"desktop card: height morphs about the centre"));
     });
   });
-  card.style.height=natH(1)+"px";
   syncFooter();
+  card.style.height=natH(0)+"px";
 })();
 </script>
 
 <script>
 (function(){
-  /* proposal 19 Dec: model pickers (the Settings picker, same behaviour) */
-  document.querySelectorAll('#proposal19 .pick').forEach(function(p){
+  /* model pickers: the Settings picker, same behaviour, wherever it appears */
+  function closeAll(except){ document.querySelectorAll('.pick .menu').forEach(function(m){ if(m!==except){ m.hidden=true; m.parentNode.querySelector('.sel').setAttribute('aria-expanded','false'); } }); }
+  document.querySelectorAll('.pick').forEach(function(p){
     var sel=p.querySelector('.sel'), menu=p.querySelector('.menu');
-    sel.addEventListener('click',function(e){e.stopPropagation();var open=menu.hidden;menu.hidden=!open;sel.setAttribute('aria-expanded',String(open));});
+    sel.addEventListener('click',function(e){e.stopPropagation();var open=menu.hidden;closeAll(menu);menu.hidden=!open;sel.setAttribute('aria-expanded',String(open));});
     menu.querySelectorAll('button').forEach(function(o){o.addEventListener('click',function(e){
       e.stopPropagation();
       menu.querySelectorAll('button').forEach(function(x){x.setAttribute('aria-selected',String(x===o));x.querySelector('.ck').hidden=(x!==o);});
@@ -2480,18 +1826,20 @@ svg.i{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-widt
       menu.hidden=true;sel.setAttribute('aria-expanded','false');sel.focus();
     });});
   });
-  document.addEventListener('keydown',function(e){if(e.key==='Escape')document.querySelectorAll('#proposal19 .menu').forEach(function(m){m.hidden=true;});});
+  document.addEventListener('keydown',function(e){if(e.key==='Escape')closeAll(null);});
+  document.addEventListener('click',function(e){ if(!e.target.closest('.pick') && !e.target.closest('#proposal19')) closeAll(null); });
   /* intro motion: plays once on arrival, then rests */
   var reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
-  function typeB(){
-    var t=document.querySelector('#introB .ib-typed'); if(!t) return;
+  function typeIn(root){
+    var t=root.querySelector('.ib-typed'); if(!t) return;
     var full=t.getAttribute('data-full')||t.textContent; t.setAttribute('data-full',full);
     if(reduce){t.textContent=full;return;}
     t.textContent=''; var i=0; var id=setInterval(function(){i++;t.textContent=full.slice(0,i);if(i>=full.length)clearInterval(id);},38);
   }
-  function play(id){var f=document.getElementById(id); f.classList.remove('play'); void f.offsetWidth; f.classList.add('play'); if(id==='introB') typeB();}
-  document.querySelectorAll('[data-replay]').forEach(function(b){b.addEventListener('click',function(){play(b.getAttribute('data-replay'));});});
-  play('introA'); play('introB');
+  window.playIntro=function(root){ root.classList.remove('play'); void root.offsetWidth; root.classList.add('play'); typeIn(root); };
+  document.querySelectorAll('[data-replay]').forEach(function(b){b.addEventListener('click',function(){window.playIntro(document.getElementById(b.getAttribute('data-replay')));});});
+  window.playIntro(document.getElementById('introB'));
+  window.playIntro(document.getElementById('heroCard'));
 })();
 </script>
 </body>
