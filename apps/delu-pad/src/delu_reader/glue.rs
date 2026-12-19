@@ -1741,6 +1741,8 @@ impl Workspace {
         // No AI first: nothing else holds a reader that has none, and every surface says so.
         let held = if self.reader.refusal.is_some() {
             Hold::NoProvider
+        } else if self.getting_started.open {
+            Hold::Flow
         } else if !sensed.focused {
             Hold::Window
         } else if sensed.low_power == Some(true) {
@@ -6717,6 +6719,8 @@ fn wake_delay(
         // Stopped with nothing owed and no reset time: only a manual try reopens it.
         (_, None) if held != Hold::Stopped => return None,
         (Hold::NoProvider, _) => return None,
+        // The flow's close evaluates again; a recheck here would be polling.
+        (Hold::Flow, _) => return None,
         (Hold::Stopped, None) => return None,
         (Hold::None, Some(t)) => Duration::from_millis(t.saturating_sub(now)).max(if ticked {
             Duration::from_secs(1)

@@ -2569,6 +2569,16 @@ fn sentence_names_in_use_and_use_switches_with_undo(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1440., 1200.));
     draw(cx, &ws, (1440., 1200.));
+    // The person's own pick (the check's answer writes none).
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader
+                    .set_model_for(Provider::Anthropic, "claude-sonnet-5-5")
+            },
+            cx,
+        );
+    });
     // Seeded only once the page (and its ReaderUi) exists.
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
@@ -3013,6 +3023,16 @@ fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAp
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1440., 1200.));
     draw(cx, &ws, (1440., 1200.));
+    // The person's own pick (the check's answer writes none).
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader
+                    .set_model_for(Provider::Anthropic, "claude-sonnet-5-5")
+            },
+            cx,
+        );
+    });
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
             app,
@@ -3577,6 +3597,8 @@ fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 2400.));
     ready_remote(&ws, cx);
+    // consent already given, so the switch is announced by its toast (and Undo), not the sheet
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.consent_once = true, cx));
     super::mock_bridge(&ws, cx);
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
@@ -3730,6 +3752,8 @@ fn undo_offer_dies_when_the_previous_key_is_replaced(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 1200.));
     ready_remote(&ws, cx);
+    // consent already given, so the switch is announced by its toast (and Undo), not the sheet
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.consent_once = true, cx));
     super::mock_bridge(&ws, cx);
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
@@ -4075,5 +4099,136 @@ fn tab_order_holds_the_cadence_the_save_switch_and_more(cx: &mut TestAppContext)
                 .any(|h| crate::design::focus::bounds_of(h) == Some(b)),
             "{sel} is a Tab stop"
         );
+    }
+}
+
+/// Owner, 20 Dec 2026: when a key coming into use opens the consent sheet, the sheet is the
+/// announcement (it names the provider): no "Delu now uses ..." toast sits over its title, and
+/// no Undo is left behind. With consent already given the toast speaks alone (the test above).
+#[gpui::test]
+fn the_consent_sheet_replaces_the_switch_toast(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.reader_activate(Provider::OpenAi, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(consent_open(&ws, cx), "the key opens the sheet");
+    assert!(
+        !cx.update(|_, app| crate::design::toast::titles(app))
+            .iter()
+            .any(|t| t.starts_with("Delu now uses")),
+        "no switch toast over the sheet's title"
+    );
+    assert!(
+        !cx.update(|window, app| crate::design::toast::click_action(window, app, "Undo")),
+        "no Undo is up"
+    );
+}
+
+/// The model shown and the model that runs come from one resolver: for every provider that can
+/// be in use, with no pick and with a pick, what Settings names is what `reader_choice` hands
+/// the run (an empty pick there means the tier map's default, which is what is shown).
+#[gpui::test]
+fn the_shown_model_is_the_model_that_runs_for_every_provider(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, reader_choice, shown_model};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|_, app| crate::delu_settings::use_test_secrets(app));
+    let mut covered = 0;
+    for p in Provider::ALL {
+        if p == Provider::NotConnected
+            || p.is_local()
+            || p.caps().auth != crate::delu_settings::Auth::ApiKey
+        {
+            continue;
+        }
+        cx.update(|_, app| {
+            crate::delu_settings::save_test_key(app, p, "sk-agree-0000000000000000")
+        });
+        for pick in [None, Some("zz-picked-model")] {
+            let mut prefs = crate::settings::prefs();
+            prefs.reader.pick_provider(p);
+            prefs.reader.set_model_for(p, pick.unwrap_or(""));
+            crate::settings::set_prefs_for_test(prefs);
+            let (shown, missing, choice) = cx.update(|_, app| {
+                let prefs = crate::settings::prefs().reader;
+                let (shown, missing) = shown_model(app, &prefs, p);
+                (shown, missing, reader_choice(app))
+            });
+            if choice.provider != p {
+                continue;
+            }
+            if missing {
+                // A gone pick stays, flagged: the run is handed the same string and refuses it.
+                assert_eq!(choice.model, shown, "{p:?}: the flagged pick is the run's");
+                continue;
+            }
+            let run = if choice.model.is_empty() {
+                p.kind()
+                    .and_then(|k| k.default_model())
+                    .unwrap_or_default()
+                    .to_owned()
+            } else {
+                choice.model.clone()
+            };
+            assert_eq!(shown, run, "{p:?} ({pick:?}): shown and run agree");
+            covered += 1;
+        }
+    }
+    assert!(covered >= 8, "the providers covered: {covered}");
+}
+
+/// One answer to "which model is shown": the toast, the row's line, the face and the ticked
+/// menu row all read `shown_model`, so with no pick it is the provider's default, else its
+/// first bundled model, and a live list in another order (or one that adds models) moves it
+/// nowhere. A saved pick wins over both.
+#[gpui::test]
+fn the_shown_model_is_one_answer_the_default_else_the_first_listed(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, shown_model};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 900.));
+    for p in [
+        Provider::Anthropic,
+        Provider::OpenAi,
+        Provider::OpenRouter,
+        Provider::OpenCode,
+        Provider::OpenCodeGo,
+    ] {
+        let want = p
+            .kind()
+            .and_then(|k| k.default_model())
+            .map(str::to_owned)
+            .or_else(|| p.models().first().map(|m| (*m).to_owned()))
+            .unwrap_or_default();
+        let mut prefs = crate::settings::prefs().reader;
+        prefs.set_model_for(p, "");
+        let none = cx.update(|_, app| shown_model(app, &prefs, p));
+        assert_eq!(
+            none,
+            (want.clone(), false),
+            "{p:?}: no pick shows the default"
+        );
+        // a live list that opens with another model, plus one more
+        ws.update(cx, |_, cx| {
+            crate::delu_settings::seed_test_live_models(cx, p, &["zz-other-model", "aa-new-model"]);
+        });
+        let live = cx.update(|_, app| shown_model(app, &prefs, p));
+        assert_eq!(live.0, want, "{p:?}: a live list does not move the default");
+        // a saved pick wins
+        let listed = cx.update(|_, app| {
+            p.effective_models(crate::delu_settings::live_models_for(app, p).as_deref(), "")
+        });
+        let pick = listed.last().expect("a listed model").clone();
+        prefs.set_model_for(p, &pick);
+        let picked = cx.update(|_, app| shown_model(app, &prefs, p));
+        assert_eq!(picked.0, pick, "{p:?}: a saved pick is the one shown");
     }
 }

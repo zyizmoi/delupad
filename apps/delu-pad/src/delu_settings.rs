@@ -2051,17 +2051,9 @@ pub(crate) fn seed_test_key_check(cx: &mut App, p: Provider, check: KeyCheck) {
         ui.key_checks.insert(p, check);
         ui.pending_activate.remove(&p)
     };
-    // Mirror the real completion: a Works answer for the provider in use
-    // applies its model; an accepted key comes into use when it was a
-    // deliberate connect, or when nothing connected was in use.
-    if let Some(model) = &works_model {
-        let prefs = crate::settings::prefs().reader;
-        if prefs.provider == p && !model.is_empty() {
-            let mut next = crate::settings::prefs();
-            next.reader.set_model_for(p, model);
-            crate::settings::set_prefs_for_test(next);
-        }
-    }
+    // Mirror the real completion: a Works answer lists the models and writes no model pick
+    // (the pick is the person's, or the provider's default shown unpicked); an accepted key
+    // comes into use when it was a deliberate connect, or when nothing connected was in use.
     if accepted && (pending || nothing_connected_in_use(cx, &crate::settings::prefs().reader)) {
         let prefs = crate::settings::prefs().reader;
         if prefs.provider != p {
@@ -3034,28 +3026,20 @@ pub(crate) fn model_withdrawn(cx: &App, prefs: &ReaderPrefs, p: Provider, model:
     })
 }
 
-/// The one model name the sentence, the row and the Model box show, and
-/// the model the run really sends: for every provider except the two
-/// tier-mapped OpenCode rows it is exactly [`choice_model`]'s answer over
-/// the effective list (a missing saved pick stays, flagged, and the run
-/// refuses it at client build, so nothing is sent under a gone model).
-/// The OpenCode rows keep their display default: the tier map, not one
-/// model, decides what runs there. Returns (model id, missing).
+/// The one model name the sentence, the row, the Model box and the toast show, and the model
+/// the run really sends: both come out of [`resolve_model`], the same answer
+/// [`reader_choice`] hands the run (a missing saved pick stays, flagged, and the run refuses it
+/// at client build, so nothing is sent under a gone model). Returns (model id, missing).
 #[must_use]
 pub(crate) fn shown_model(cx: &App, prefs: &ReaderPrefs, p: Provider) -> (String, bool) {
     let saved = prefs.remembered_model(p).to_owned();
     let live = live_models_for(cx, p);
-    if pick_missing(p, &saved, live.as_deref()) {
+    let alpha_go = alpha_go_form(prefs, p);
+    if !alpha_go && pick_missing(p, &saved, live.as_deref()) {
         return (saved, true);
     }
     let list = p.effective_models(live.as_deref(), &saved);
-    if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
-        if !saved.is_empty() {
-            return (saved, false);
-        }
-        return (list.first().cloned().unwrap_or_default(), false);
-    }
-    (choice_model(p, &saved, &list, false), false)
+    (resolve_model(p, &saved, &list, alpha_go).shown, false)
 }
 
 /// connected. Nothing downstream then renders its detail, probes for it, or
@@ -3554,10 +3538,7 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     let chatgpt_free = signed_in && prefs.chatgpt_is_free();
     let chatgpt = signed_in && !chatgpt_free;
     let list = p.effective_models(live_models_for(cx, p).as_deref(), &prefs.model);
-    // The alpha built-in form (the Go row, a baked key, no key of the author's own):
-    // it shows no picker and names the free model, so a stale saved pick must not
-    // override what Settings says (the same condition the form renders under).
-    let alpha_go = opencode_builtin_form(p, builtin::present(p)) && !prefs.key_saved(p);
+    let alpha_go = alpha_go_form(&prefs, p);
     crate::delu_reader::provider::Choice {
         provider: p,
         model: choice_model(p, &prefs.model, &list, alpha_go),
@@ -3574,28 +3555,62 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     }
 }
 
-/// The model string the session and the graph hand the tier layer as the user's pick.
-/// For the tier-mapped OpenCode rows that is the saved model when their list still has
-/// it, else empty: empty means no pick was made, and the tier map decides what runs
-/// (on OpenCode Go the free default at `high`, whatever key). Replacing empty with the list's first row here would silently
-/// turn "no pick" into that pick and break the built-in default. Every other provider
-/// has no tier map, so its first listed model simply is its model. The alpha built-in
-/// form shows no picker, so there a stale saved pick is no pick either.
-fn choice_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> String {
-    if alpha_go {
-        return String::new();
-    }
-    if matches!(p, Provider::OpenCodeGo | Provider::OpenCode) {
+/// What one provider's model comes to: the name Settings shows and the pick the run is handed.
+struct ModelAnswer {
+    /// The model named on every surface.
+    shown: String,
+    /// The model string the session and the graph hand the tier layer as the user's pick.
+    /// For the tier-mapped OpenCode rows that is the saved model when their list still has
+    /// it, else empty: empty means no pick was made, and the tier map decides what runs
+    /// (on OpenCode Go the free default at `high`, whatever key). Replacing empty with the
+    /// list's first row would silently turn "no pick" into that pick and break the built-in
+    /// default. Every other provider has no tier map, so its first listed model simply is its
+    /// model.
+    pick: String,
+}
+
+/// The one resolver behind "which model": the pick wins when the list has it; without one the
+/// tier-mapped rows run (and so show) the provider's own default
+/// ([`delu_ai::ProviderKind::default_model`], the model the tier map names), every other
+/// provider its first listed model. The alpha built-in form shows no picker, so there a stale
+/// saved pick is no pick either.
+fn resolve_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> ModelAnswer {
+    let pick = if alpha_go {
+        String::new()
+    } else if matches!(p, Provider::OpenCodeGo | Provider::OpenCode) {
         if !saved.is_empty() && list.iter().any(|m| m == saved) {
-            return saved.to_owned();
+            saved.to_owned()
+        } else {
+            String::new()
         }
-        return String::new();
-    }
-    list.iter()
-        .find(|m| m.as_str() == saved)
-        .or_else(|| list.first())
-        .cloned()
-        .unwrap_or_default()
+    } else {
+        list.iter()
+            .find(|m| m.as_str() == saved)
+            .or_else(|| list.first())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let shown = if pick.is_empty() {
+        p.kind()
+            .and_then(|k| k.default_model())
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        pick.clone()
+    };
+    ModelAnswer { shown, pick }
+}
+
+/// The run's half of [`resolve_model`].
+fn choice_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> String {
+    resolve_model(p, saved, list, alpha_go).pick
+}
+
+/// The alpha built-in form (the Go row, a baked key, no key of the author's own): it shows no
+/// picker and names the free model, so a stale saved pick must not override what Settings says
+/// (the same condition the form renders under).
+fn alpha_go_form(prefs: &ReaderPrefs, p: Provider) -> bool {
+    opencode_builtin_form(p, builtin::present(p)) && !prefs.key_saved(p)
 }
 
 /// The alpha built-in form's model line: the model the built-in key runs when no pick
@@ -5594,23 +5609,9 @@ impl Workspace {
         );
         let (sentence_inner, sentence_text): (AnyElement, String) = match in_use_p {
             Some(u) => {
-                let found = local_found_for(cx, u);
-                let name = sentence_provider_name(u, &prefs, found.as_ref());
                 let text = in_use_sentence(cx, &prefs).unwrap_or_default();
                 (
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .text_size(px(19.))
-                        .line_height(px(25.))
-                        .child(mark)
-                        .child("Delu uses")
-                        .child(div().font_weight(FontWeight(750.)).child(name))
-                        .child(div().text_color(ink(Token::Ink2)).child("with"))
-                        .child(self.model_field_for(u, &prefs, model_open, window, cx, true))
-                        .into_any_element(),
+                    self.delu_uses_line(u, &prefs, mark, (19., 25.), model_open, window, cx),
                     text,
                 )
             }
@@ -6626,9 +6627,10 @@ impl Workspace {
     }
 
     /// Getting started's connection control for the viewed provider: the Settings
-    /// `key_field` with no model field and no Test key (`bare`). Saving goes through
-    /// the same paths and stores; the consent sheet never opens over the flow
-    /// (`delu_consent::key_saved` stands down while it is up).
+    /// `key_field` with no Test key (`bare`), then, once the key is in use, the Settings
+    /// sentence with its model picker. Saving goes through the same paths and stores, and
+    /// the consent sheet opens right after a key is saved
+    /// (`delu_consent::key_saved`); the card waits under it.
     pub(crate) fn gs_connect_detail(
         &self,
         window: &mut Window,
@@ -6662,7 +6664,13 @@ impl Workspace {
                 ui.field.clone(),
             )
         };
-        Some(self.key_field(
+        // Once the key is in use and has not been refused, the row says what Delu uses and
+        // lets the person pick the model: the Settings sentence and picker, the provider's
+        // default already chosen (spec §5.5). Picking is optional; leaving it writes no pick.
+        let says_model = p.is_remote()
+            && in_use_provider(&prefs) == Some(p)
+            && !matches!(check, Some(KeyCheck::Checking | KeyCheck::Refused));
+        let key = self.key_field(
             p,
             &prefs,
             &secrets,
@@ -6676,7 +6684,24 @@ impl Workspace {
             cx,
             true,
             true,
-        ))
+        );
+        let sentence = says_model.then(|| {
+            let model_open = cx.global::<ReaderUi>().model_open;
+            let mark = glyph("delu-mark", 18., ink(Token::Ink));
+            div()
+                .debug_selector(|| "gs-delu-uses".into())
+                .child(self.delu_uses_line(p, &prefs, mark, (15., 20.), model_open, window, cx))
+                .into_any_element()
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(key)
+                .children(sentence)
+                .into_any_element(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -7502,8 +7527,8 @@ impl Workspace {
 
     /// Switches what Delu uses to `p` (the row's Use, or a key the check
     /// accepted): the sentence changes, a toast says "Delu now uses
-    /// <provider> with <model>." with Undo, and focus goes to the sentence
-    /// on the next Settings render. Looking at a row never calls this.
+    /// <provider> with <model>." with Undo (unless the consent sheet is up and says it
+    /// instead), and focus goes to the sentence on the next Settings render. Looking at a row never calls this.
     pub(crate) fn reader_activate(&mut self, p: Provider, cx: &mut Context<Self>) {
         let prefs_now = crate::settings::prefs().reader;
         if prefs_now.provider == p {
@@ -7558,6 +7583,13 @@ impl Workspace {
         self.set_pref(|prefs| prefs.reader.pick_provider(p), cx);
         if p.is_remote() {
             crate::delu_consent::key_saved(self, cx, p);
+            // One surface announces the switch: the consent sheet names the provider and
+            // what leaves, so with it up (just opened, or already) the toast and its Undo are
+            // not offered over its title. Once consent is answered the toast speaks alone.
+            if crate::delu_consent::is_open(cx, cx.entity_id()) {
+                cx.global_mut::<ReaderUi>().switch_undo = None;
+                return;
+            }
         }
         let ws = cx.entity().downgrade();
         let toast = crate::design::Toast::new(crate::design::ToastTone::Success, title).action(
@@ -7714,12 +7746,18 @@ impl Workspace {
         // is in use is "Connect and use": that switch is the person's, and waits for the
         // check to accept the key so a mistyped key never takes the place of one that works.
         // A replace never switches by itself.
-        if nothing_connected_in_use(cx, &crate::settings::prefs().reader) {
+        // The switch announces itself (the consent sheet, or the toast once consent is
+        // answered); only a key that does not switch asks on its own.
+        let prefs_now = crate::settings::prefs().reader;
+        let switches = nothing_connected_in_use(cx, &prefs_now) && prefs_now.provider != p;
+        if nothing_connected_in_use(cx, &prefs_now) {
             self.reader_activate(p, cx);
         } else if deliberate {
             cx.global_mut::<ReaderUi>().pending_activate.insert(p);
         }
-        crate::delu_consent::key_saved(self, cx, p);
+        if !switches {
+            crate::delu_consent::key_saved(self, cx, p);
+        }
         self.reader_apply_prefs(cx);
         {
             let field = cx.global::<ReaderUi>().field.clone();
@@ -8972,6 +9010,38 @@ impl Workspace {
             .collect()
     }
 
+    /// "Delu uses <provider> with <model>": the one sentence Settings › Delu AI and the
+    /// Getting started AI step both show, with the one model picker in it
+    /// (`model_field_for`, inline). `mark` is the Delu mark to lead with, `(text, line)`
+    /// the type size and line height in px.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn delu_uses_line(
+        &self,
+        u: Provider,
+        prefs: &ReaderPrefs,
+        mark: impl IntoElement,
+        (text, line): (f32, f32),
+        model_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let found = local_found_for(cx, u);
+        let name = sentence_provider_name(u, prefs, found.as_ref());
+        div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(8.))
+            .text_size(px(text))
+            .line_height(px(line))
+            .child(mark)
+            .child("Delu uses")
+            .child(div().font_weight(FontWeight(750.)).child(name))
+            .child(div().text_color(ink(Token::Ink2)).child("with"))
+            .child(self.model_field_for(u, prefs, model_open, window, cx, true))
+            .into_any_element()
+    }
+
     fn model_field_for(
         &self,
         provider: Provider,
@@ -9137,17 +9207,9 @@ impl Workspace {
         // A saved pick the provider no longer lists stays the pick, shown
         // as not found (and named so in the menu); it is never replaced.
         let saved_missing = pick_missing(provider, &saved_pick, live.as_deref());
-        let current =
-            if saved_missing || (!saved_pick.is_empty() && list.iter().any(|m| m == &saved_pick)) {
-                saved_pick.clone()
-            } else if saved_pick.is_empty()
-                && let Some(default) = provider.kind().and_then(|k| k.default_model())
-            {
-                // No pick: the provider's own default, the one a read runs.
-                default.to_owned()
-            } else {
-                list.first().cloned().unwrap_or_default()
-            };
+        // The ticked row, the face, the row's line and the "Delu now uses" toast all name this
+        // one answer (`shown_model`: the pick, else the provider's default, else its first model).
+        let current = shown_model(cx, prefs, provider).0;
         // A menu shown for a provider only being looked at never changes
         // what is active or its model.
         let menu_live = provider == effective_provider(prefs);
@@ -9531,6 +9593,12 @@ impl Workspace {
             let width = (widest + row_extras).min(avail);
             menu = menu.w(px(width));
             let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
+            // Inside the Getting started card the menu sits above that layer.
+            let layer = if self.getting_started.open {
+                crate::getting_started::FLOW_LAYER + 1
+            } else {
+                2
+            };
             deferred(
                 anchored()
                     .anchor(corner)
@@ -9538,7 +9606,7 @@ impl Workspace {
                     .snap_to_window_with_margin(px(crate::design::menu::EDGE))
                     .child(menu.fit(crate::design::room(pos, corner))),
             )
-            .with_priority(2)
+            .with_priority(layer)
         });
         if inline {
             return div()

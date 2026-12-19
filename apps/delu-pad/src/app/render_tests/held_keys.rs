@@ -745,7 +745,7 @@ fn held_card_letter_acts_once(cx: &mut TestAppContext) {
 fn held_return_walks_one_getting_started_screen(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, TEXT);
     draw(cx, &ws, SIZE);
-    ws.update(cx, |w, cx| w.gs_open_at(0, false, cx));
+    ws.update(cx, |w, cx| w.gs_open_at(1, false, cx));
     draw(cx, &ws, SIZE);
     let step = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         ws.read_with(cx, |w, _| w.getting_started.step)
