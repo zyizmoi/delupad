@@ -216,30 +216,45 @@ pub fn plan(
     plan
 }
 
-/// The nextest arguments (after `cargo nextest run`) for a plan.
-pub fn nextest_args(plan: &Plan, profile: Option<&str>) -> Vec<String> {
-    let mut a: Vec<String> = Vec::new();
-    if let Some(p) = profile {
-        a.extend(["-P".to_string(), p.to_string()]);
+/// The nextest runs for a plan, each as arguments after `cargo nextest run`: the other members together,
+/// and delu-pad alone. One build feature-unifies every package it names, and delu-pad's dev-dependencies turn
+/// features on in the crates under it (delu-doc's `test-state-root`, GPUI's serde_json `preserve_order`), which
+/// changes what delu-doc, delu-cli, delu-evals and delu-llm tests see; CI therefore runs
+/// `cargo test --workspace --exclude delu-pad` and `cargo test -p delu-pad` apart, and so does this.
+pub fn nextest_runs(plan: &Plan, profile: Option<&str>) -> Vec<Vec<String>> {
+    let head = |names: &[&str]| -> Vec<String> {
+        let mut a: Vec<String> = Vec::new();
+        if let Some(p) = profile {
+            a.extend(["-P".to_string(), p.to_string()]);
+        }
+        for n in names {
+            a.extend(["-p".to_string(), (*n).to_string()]);
+        }
+        a
+    };
+    let mut runs: Vec<Vec<String>> = Vec::new();
+    let others: Vec<&str> = plan
+        .packages
+        .iter()
+        .map(String::as_str)
+        .filter(|p| *p != PAD)
+        .collect();
+    if !others.is_empty() {
+        let mut a = head(&others);
+        a.push("--no-tests=pass".to_string());
+        runs.push(a);
     }
-    let mut names: BTreeSet<&str> = plan.packages.iter().map(String::as_str).collect();
-    if plan.pad_modules.is_some() {
-        names.insert(PAD);
+    if plan.packages.contains(PAD) {
+        let mut a = head(&[PAD]);
+        a.push("--no-tests=pass".to_string());
+        runs.push(a);
+    } else if let Some(tests) = &plan.pad_filter {
+        let mut a = head(&[PAD]);
+        a.extend(["-E".to_string(), format!("package(={PAD}) & ({tests})")]);
+        a.push("--no-tests=pass".to_string());
+        runs.push(a);
     }
-    for n in &names {
-        a.extend(["-p".to_string(), (*n).to_string()]);
-    }
-    if let Some(tests) = &plan.pad_filter {
-        let mut parts: Vec<String> = plan
-            .packages
-            .iter()
-            .map(|p| format!("package(={p})"))
-            .collect();
-        parts.push(format!("(package(={PAD}) & ({tests}))"));
-        a.extend(["-E".to_string(), parts.join(" | ")]);
-    }
-    a.push("--no-tests=pass".to_string());
-    a
+    runs
 }
 
 fn git(args: &[&str]) -> Result<String> {
@@ -443,13 +458,15 @@ pub fn run_affected(args: &[String]) -> Result<()> {
         println!("test-affected: no test can read these changes; nothing to run");
         return Ok(());
     }
-    let nextest = nextest_args(&plan, profile.as_deref());
+    let runs = nextest_runs(&plan, profile.as_deref());
     let doc_pkgs: Vec<&str> = pkgs
         .iter()
         .filter(|p| p.member && p.doctests && plan.packages.contains(&p.name))
         .map(|p| p.name.as_str())
         .collect();
-    println!("test-affected: cargo nextest run {}", nextest.join(" "));
+    for r in &runs {
+        println!("test-affected: cargo nextest run {}", r.join(" "));
+    }
     if docs && !doc_pkgs.is_empty() {
         println!(
             "test-affected: cargo test --doc -p {}",
@@ -459,9 +476,16 @@ pub fn run_affected(args: &[String]) -> Result<()> {
     if dry {
         return Ok(());
     }
-    let mut c = cargo();
-    c.args(["nextest", "run"]).args(&nextest).args(&extra);
-    run(&mut c)?;
+    // Every run is made, so a failure in one does not hide the other; the first error is the result.
+    let mut result = Ok(());
+    for r in &runs {
+        let mut c = cargo();
+        c.args(["nextest", "run"]).args(r).args(&extra);
+        if let Err(e) = run(&mut c) {
+            result = result.and(Err(e));
+        }
+    }
+    result?;
     if docs && !doc_pkgs.is_empty() {
         let mut c = cargo();
         c.args(["test", "--doc"]);
@@ -608,21 +632,21 @@ mod tests {
         );
         assert!(p.packages.is_empty());
         assert_eq!(p.pad_modules.as_ref().map(BTreeSet::len), Some(1));
-        let args = nextest_args(&p, None);
+        let runs = nextest_runs(&p, None);
         assert_eq!(
-            args,
-            [
+            runs,
+            [[
                 "-p",
                 "delu-pad",
                 "-E",
-                "(package(=delu-pad) & (test(/^getting_started::/)))",
+                "package(=delu-pad) & (test(/^getting_started::/))",
                 "--no-tests=pass"
-            ]
+            ]]
         );
     }
 
     #[test]
-    fn a_narrowed_pad_and_a_whole_crate_share_one_filterset() {
+    fn a_narrowed_pad_and_a_whole_crate_run_apart() {
         let sel = |_: &[String]| pad::Selection::Modules {
             modules: ["a".to_string(), "b::c".to_string()].into(),
             filter: "test(/^a::/) | test(/^b::c::/)".into(),
@@ -634,10 +658,17 @@ mod tests {
             &none,
             &sel,
         );
-        let args = nextest_args(&p, Some("ci")).join(" ");
+        let runs: Vec<String> = nextest_runs(&p, Some("ci"))
+            .iter()
+            .map(|r| r.join(" "))
+            .collect();
+        // Apart, so that delu-pad's dev-dependency features do not reach delu-md's build.
         assert_eq!(
-            args,
-            "-P ci -p delu-md -p delu-pad -E package(=delu-md) | (package(=delu-pad) & (test(/^a::/) | test(/^b::c::/))) --no-tests=pass"
+            runs,
+            [
+                "-P ci -p delu-md --no-tests=pass",
+                "-P ci -p delu-pad -E package(=delu-pad) & (test(/^a::/) | test(/^b::c::/)) --no-tests=pass"
+            ]
         );
     }
 

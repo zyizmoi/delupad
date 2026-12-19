@@ -95,9 +95,26 @@ test threads. See the table at the end for the before and after.
 - **What is left.** The median test takes 0.25 s; 134 take over 5 s. The heaviest are still the key grids and
   `held_outside`. Fewer cells (audit proposal 2) needs a mutation run to be safe; the key rule as one pure
   function (proposal 11) is the cure. The queue's six test threads for a full run are a policy of the queue,
-  not of the tests: the same suite on 12 threads would take about half the time again.
+  not of the tests; a higher cap is the one lever left that needs no change to a test.
+- **One build per half.** `cargo nextest run --workspace` builds delu-pad together with the other crates, and
+  delu-pad's dev-dependencies switch on features in them: delu-doc's `test-state-root` (a test's data folder
+  is a fresh temp dir, not `.../delu-pad`) and GPUI's serde_json `preserve_order` (JSON keys keep their
+  order). Thirteen tests in delu-doc, delu-cli, delu-evals and delu-llm fail in that one build and pass in
+  their own (CI runs `cargo test --workspace --exclude delu-pad` and `cargo test -p delu-pad` apart for
+  this reason). So the whole workspace is two runs, and `cargo xtask test-affected` makes two when delu-pad
+  and other crates are both affected.
 
 | Run | Wall time | Test CPU (sum of per-test times) |
 | --- | --- | --- |
 | before: opt-level 0, grids four at a time | 1348 s | 4042 s |
-| after: opt-level 1, grids free | RESULT_AFTER | RESULT_AFTER_CPU |
+| after, same three threads: opt-level 1, grids free | 505 s | 1514 s |
+| after, queue's heavy lane (six threads), what a plain run gets | 394 s | 2347 s |
+
+Notes on the table. The before run and the first after run were taken with `--status-level slow`, which the
+queue then took for a name filter and gave the light lane's three test threads; that is fixed, which is why
+the last row has six. The test CPU of the last row is higher than the one above it because six tests at a time
+on a shared machine slow each other, not because the tests got heavier. The whole workspace on the new setup
+(`cargo nextest run --workspace --exclude delu-pad` 495 s, 2984 tests, 0 failed; then
+`cargo nextest run -p delu-pad` 394 s, 2966 tests, 0 failed; doctests of the other crates pass in under
+20 s) is 889 s of tests, a little under 15 minutes against the old 20, and builds come on top the first time.
+The machine was shared with other worktrees (load average 5 to 14 during these runs).
