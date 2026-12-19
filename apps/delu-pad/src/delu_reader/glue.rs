@@ -1608,7 +1608,6 @@ impl Workspace {
                 test_double: built.test_double,
                 refusal: built.refusal.clone(),
                 disclosure_held: self.reader.consent_held,
-                builtin_key: choice.builtin_key,
             },
             cx,
         );

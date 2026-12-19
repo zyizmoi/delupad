@@ -193,7 +193,6 @@ fn back_to_the_note(
         },
         test_double: false,
         refusal: refusal.clone(),
-        builtin_key: false,
     };
     ws.update(cx, |w, cx| {
         if let Some(bridge) = w.reader.bridge.as_mut() {

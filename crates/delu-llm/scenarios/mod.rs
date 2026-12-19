@@ -10,8 +10,8 @@
 )]
 
 use delu_ai::{
-    CacheTtl, CompletionRequest, CompletionResponse, GO_BUILTIN_KEY_MODEL, LlmError, Message,
-    ModelRef, Part, ProviderKind, Role, SessionKey, Thinking,
+    CacheTtl, CompletionRequest, CompletionResponse, GO_DEFAULT_MODEL, LlmError, Message, ModelRef,
+    Part, ProviderKind, Role, SessionKey, Thinking,
 };
 use delu_llm::Auth;
 use serde_json::{Value, json};
@@ -446,14 +446,14 @@ pub fn scenarios() -> Vec<Scenario> {
             }),
     );
     // The built-in-key model is offered only over Responses: path and effort pin that wire.
-    let mut s = sc("opencode_go_muse", P::OpenCodeGo, GO_BUILTIN_KEY_MODEL);
+    let mut s = sc("opencode_go_muse", P::OpenCodeGo, GO_DEFAULT_MODEL);
     s.session = true;
     s.thinking = Thinking::High;
     v.push(
         s.check("ok", ok)
             .check("POST .../responses", |o| path_ends(o, "/responses"))
             .check("model is the built-in-key model", |o| {
-                body(o)["model"] == GO_BUILTIN_KEY_MODEL
+                body(o)["model"] == GO_DEFAULT_MODEL
             })
             .check("reasoning.effort high", |o| {
                 body(o)["reasoning"]["effort"] == "high"
@@ -466,11 +466,7 @@ pub fn scenarios() -> Vec<Scenario> {
             }),
     );
     // The free model withdrawn: the same call retries once on the shipped model, over chat.
-    let mut s = sc(
-        "opencode_go_muse_fallback",
-        P::OpenCodeGo,
-        GO_BUILTIN_KEY_MODEL,
-    );
+    let mut s = sc("opencode_go_muse_fallback", P::OpenCodeGo, GO_DEFAULT_MODEL);
     s.session = true;
     s.thinking = Thinking::High;
     v.push(

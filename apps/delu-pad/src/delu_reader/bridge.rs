@@ -2175,7 +2175,6 @@ impl Bridge {
     pub(crate) fn set_client(&mut self, built: &Built) {
         self.session
             .set_llm(SharedLlm::clone(&built.client), built.model.clone());
-        self.session.set_builtin_key(built.builtin_key);
     }
 
     /// The non-reversible fingerprint of the key or sign-in in use (never
@@ -2814,7 +2813,6 @@ mod tests {
             test_double: true,
             refusal: None,
             hold: HoldFlag::new(),
-            builtin_key: false,
         };
         b.set_client(&built);
         b
@@ -8006,7 +8004,6 @@ mod tests {
                 test_double: true,
                 refusal: None,
                 hold: HoldFlag::new(),
-                builtin_key: false,
             };
             b.set_client(&built);
         };
@@ -8093,7 +8090,6 @@ mod tests {
                 test_double: true,
                 refusal: None,
                 hold: HoldFlag::new(),
-                builtin_key: false,
             };
             b.set_client(&built);
         };
