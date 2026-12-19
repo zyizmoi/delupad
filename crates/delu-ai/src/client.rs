@@ -355,6 +355,13 @@ impl CompletionResponse {
     }
 }
 
+/// The `InvalidResponse` text for a local server that refused a prompt as
+/// longer than its context window. One shared string: `delu-llm` writes
+/// it when it maps such a refusal, and `delu-reader` recognises it to
+/// settle the run as too long (the same outcome as a run the reader
+/// itself declined to send) instead of failing it.
+pub const PROMPT_TOO_LONG: &str = "prompt too long for this model";
+
 /// Errors from an LLM provider.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -428,6 +435,10 @@ pub enum LlmError {
     /// is a different request.
     #[error("provider refused the reasoning setting")]
     ReasoningRefused,
+    /// A server on this computer was still loading its model when the call's time limit
+    /// ran out: it is there and answering, so this is never reported as unreachable.
+    #[error("the model was still loading")]
+    ModelLoading,
     /// ChatGPT plan usage was refused for this account, workspace or grant (the SIWC
     /// `subscription_sharing_user_not_eligible` and `chatpass_v2_*` codes): explain the
     /// restriction; do not loop through sign-in or retry the same request.
@@ -454,6 +465,11 @@ pub enum StreamEvent {
     },
     /// A fragment of the visible reply.
     Text(String),
+    /// The server reported it is still loading the model (a 503
+    /// "Loading model" refusal) and the call is waiting within its
+    /// existing time limit instead of failing. No reply text has
+    /// arrived; a header may say the model is loading while this shows.
+    Loading,
     /// The requested model was refused at the model level before anything streamed,
     /// and this call is retrying on the named fallback model. Emitted before the
     /// retry's first fragment, so a streaming caller can label what follows with

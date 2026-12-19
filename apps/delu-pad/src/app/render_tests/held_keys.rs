@@ -745,7 +745,7 @@ fn held_card_letter_acts_once(cx: &mut TestAppContext) {
 fn held_return_walks_one_getting_started_screen(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, TEXT);
     draw(cx, &ws, SIZE);
-    ws.update(cx, |w, cx| w.gs_open_at(0, false, cx));
+    ws.update(cx, |w, cx| w.gs_open_at(1, false, cx));
     draw(cx, &ws, SIZE);
     let step = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         ws.read_with(cx, |w, _| w.getting_started.step)
@@ -880,8 +880,9 @@ fn held_keys_on_every_settings_control(cx: &mut TestAppContext) {
     let mut wrong = vec![];
     open(&ws, cx, Page::Reader);
     let (walked, stepping) = walk_controls("Delu AI, nothing connected", &ws, cx, &mut wrong);
+    // With no AI "When" is held, so the provider list is the one group that steps.
     assert!(
-        walked > 3 && stepping > 1,
+        walked > 3 && stepping > 0,
         "the page's controls: {walked} {stepping}"
     );
 
@@ -898,8 +899,11 @@ fn held_keys_on_every_settings_control(cx: &mut TestAppContext) {
     });
     open(&ws, cx, Page::Reader);
     click(&ws, cx, "reader-advanced");
-    let (walked, _) = walk_controls("Delu AI, connected", &ws, cx, &mut wrong);
-    assert!(walked > 6, "Advanced's controls too: {walked}");
+    let (walked, stepping) = walk_controls("Delu AI, connected", &ws, cx, &mut wrong);
+    assert!(
+        walked > 6 && stepping > 1,
+        "Advanced's controls too: {walked} {stepping}"
+    );
 
     open(&ws, cx, Page::Reader);
     click(&ws, cx, "OpenAI");

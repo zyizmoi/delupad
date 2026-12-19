@@ -5,8 +5,8 @@
 //! with the caret in the title.
 
 use super::{
-    draw, editor_focused, open_files_with, open_in_subfolder, open_in_subfolder_root,
-    open_with_note,
+    Harness, Held, Setup, draw, editor_focused, open_files_with, open_in_subfolder,
+    open_in_subfolder_root, open_with_note, sweep_widths,
 };
 use crate::app::View;
 use gpui::TestAppContext;
@@ -31,8 +31,7 @@ fn open_empty_folder(
     (ws, cx)
 }
 
-/// The top bar from 600 to 1600 wide with the longest status the bar can carry
-/// ("idle · paused until an AI is connected"): with the sidebar closed the search
+/// The top bar from 600 to 1600 wide with no AI: with the sidebar closed the search
 /// trigger (field or its icon), the New note pen and Check me are always there
 /// (owner, 2026-12-15 -- they never disappear); with the sidebar beside the
 /// page its search field and New note row are. No two right-hand controls
@@ -178,9 +177,15 @@ fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppCo
         }
     }
     // Tablet (768, touch): the drawer is the open sidebar, the top bar the closed one.
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (768., 1024.));
+    let h = Harness::open(
+        cx,
+        Setup {
+            touch: true,
+            size: (768., 1024.),
+            ..Setup::default()
+        },
+    );
+    let (ws, cx) = (h.ws.clone(), &mut *h.cx);
     draw(cx, &ws, (768., 1024.));
     assert!(
         cx.debug_bounds("tb-new-note").is_some(),
@@ -200,7 +205,6 @@ fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppCo
         f32::from(btn.size.height) >= 44. && f32::from(btn.size.width) > 48.,
         "the New note row at the tablet drawer's touch height, not an icon: {btn:?}"
     );
-    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// The phone: one tap from the library screen (the footer's labelled pill) and one
@@ -208,9 +212,15 @@ fn new_note_is_present_at_every_width_sidebar_open_and_closed(cx: &mut TestAppCo
 /// note with the caret in its empty title.
 #[gpui::test]
 fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContext) {
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    let (ws, cx) = open_with_note(cx);
-    draw(cx, &ws, (360., 844.));
+    let h = Harness::open(
+        cx,
+        Setup {
+            touch: true,
+            size: (360., 844.),
+            ..Setup::default()
+        },
+    );
+    let (ws, cx) = (h.ws.clone(), &mut *h.cx);
     draw(cx, &ws, (360., 844.));
     let btn = cx
         .debug_bounds("phone-new-note")
@@ -262,7 +272,6 @@ fn phone_library_and_open_note_each_have_one_tap_new_note(cx: &mut TestAppContex
         "the library pill created one note"
     );
     assert!(editor_focused(&ws, cx), "and it opens focused");
-    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// From a note inside a folder the button's tooltip names that folder ("New note
@@ -716,7 +725,7 @@ fn graph_carries_the_pen_with_the_sidebar_closed(cx: &mut TestAppContext) {
 /// focus path, and Enter on it creates in the open note's folder.
 #[gpui::test]
 fn touch_drawer_new_note_row_is_tab_reachable(cx: &mut TestAppContext) {
-    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let _held = Held::new().touch_app(cx);
     let (ws, cx, _dir) = open_in_subfolder(cx);
     draw(cx, &ws, (768., 1024.));
     draw(cx, &ws, (768., 1024.));
@@ -766,7 +775,6 @@ fn touch_drawer_new_note_row_is_tab_reachable(cx: &mut TestAppContext) {
         !ws.read_with(cx, |w, _| w.mobile.drawer),
         "the drawer closed over the new note"
     );
-    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
 /// F5: the search glyph (the palette trigger's icon form, drawn whenever the
@@ -840,12 +848,26 @@ fn assert_bar_controls_fit(
     }
 }
 
-/// F7 (Graph): at every width 600..1600, sidebar open and closed, the close
+/// What the bars' controls draw at one width: whether each is drawn, and how wide. See
+/// [`sweep_widths`].
+fn bar_form(cx: &mut gpui::VisualTestContext, names: &[&'static str]) -> Vec<(bool, f32)> {
+    names
+        .iter()
+        .map(|s| match cx.debug_bounds(s) {
+            Some(b) => (true, f32::from(b.size.width)),
+            None => (false, 0.),
+        })
+        .collect()
+}
+
+/// F7 (Graph): from 600 to 1600, sidebar open and closed, the close
 /// button and (with no sidebar beside the page) the pen are fully inside the
 /// window -- the wide form's switch point is the measured sum of the parts
 /// actually drawn (F8), so no width band pushes the close button out. Every
-/// mix of the variable parts: Proposed absent / 1 / 99, Tensions 0 / 99, and
+/// mix of the variable parts: Tensions 0 / 99, and
 /// the scope All notes / its longest label (Edited in the last 30 days).
+/// Drawn every 20 px and, where the bar changes form, at the last width of the
+/// old form and the first of the new one and a pixel beyond each ([`sweep_widths`]).
 #[gpui::test]
 fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -859,11 +881,12 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
         crate::delu_graph::ui::scope::Scope::All,
         crate::delu_graph::ui::scope::Scope::EditedWithin { days: 30 },
     ];
+    let controls = ["graph-close", "tb-new-note", "gx-scope", "gx-pill-tb-tens"];
     for scope in scopes {
-        for (props, tens) in [(0, 0), (0, 99), (1, 0), (1, 99), (99, 0), (99, 99)] {
+        for tens in [0, 1, 99] {
             ws.update(cx, |w, cx| {
                 w.gx.scope.scope = scope.clone();
-                w.gx_force_counts((props, tens));
+                w.gx_force_counts(tens);
                 cx.notify();
             });
             for open in [false, true] {
@@ -871,10 +894,10 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
                     w.sidebar_open = open;
                     cx.notify();
                 });
-                for w in 600..=1600 {
+                sweep_widths(600, 1600, 20, |w| {
                     let w = w as f32;
                     draw(cx, &ws, (w, 800.));
-                    let ctx = format!("props {props}, tens {tens}, sidebar open: {open}");
+                    let ctx = format!("tens {tens}, sidebar open: {open}");
                     assert!(
                         cx.debug_bounds("graph-close").is_some(),
                         "the close button drawn at {w} ({ctx})"
@@ -883,12 +906,6 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
                         cx.debug_bounds("gx-scope").is_some(),
                         "the scope drawn at {w} ({ctx})"
                     );
-                    if props > 0 {
-                        assert!(
-                            cx.debug_bounds("gx-pill-tb-props").is_some(),
-                            "the Proposed chip drawn at {w} ({ctx})"
-                        );
-                    }
                     if open && w >= 1000. {
                         assert!(
                             cx.debug_bounds("tb-new-note").is_none(),
@@ -900,28 +917,19 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
                             "the pen drawn at {w} ({ctx})"
                         );
                     }
-                    assert_bar_controls_fit(
-                        cx,
-                        w,
-                        &[
-                            "graph-close",
-                            "tb-new-note",
-                            "gx-scope",
-                            "gx-pill-tb-props",
-                            "gx-pill-tb-tens",
-                        ],
-                        "graph bar",
-                    );
-                }
+                    assert_bar_controls_fit(cx, w, &controls, "graph bar");
+                    bar_form(cx, &controls)
+                });
             }
         }
     }
 }
 
-/// F7 (Trash): at every width 600..1600, empty and with notes, sidebar open
+/// F7 (Trash): from 600 to 1600, empty and with notes, sidebar open
 /// and closed, close, search, the pen, the auto-delete button and the empty
 /// button are fully inside the window and never overlap -- the label folds
-/// first, then the auto-delete label, before anything would crowd out.
+/// first, then the auto-delete label, before anything would crowd out. Drawn
+/// every 20 px and at each change of form, as the Graph's bar is ([`sweep_widths`]).
 #[gpui::test]
 fn trash_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -933,6 +941,13 @@ fn trash_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
         parent: None,
         meta: crate::store::Meta::default(),
     };
+    let controls = [
+        "trash-close",
+        "trash-search-box",
+        "trash-auto",
+        "trash-empty",
+        "tb-new-note",
+    ];
     for with_notes in [false, true] {
         ws.update_in(cx, |w, window, cx| {
             w.sidebar_open = false;
@@ -952,7 +967,7 @@ fn trash_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
                 w.sidebar_open = open;
                 cx.notify();
             });
-            for w in 600..=1600 {
+            sweep_widths(600, 1600, 20, |w| {
                 let w = w as f32;
                 draw(cx, &ws, (w, 800.));
                 for s in ["trash-close", "trash-search-box", "trash-auto"] {
@@ -978,19 +993,9 @@ fn trash_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
                         "the pen drawn at {w} (sidebar open: {open}, notes: {with_notes})"
                     );
                 }
-                assert_bar_controls_fit(
-                    cx,
-                    w,
-                    &[
-                        "trash-close",
-                        "trash-search-box",
-                        "trash-auto",
-                        "trash-empty",
-                        "tb-new-note",
-                    ],
-                    "trash bar",
-                );
-            }
+                assert_bar_controls_fit(cx, w, &controls, "trash bar");
+                bar_form(cx, &controls)
+            });
         }
     }
 }
@@ -1241,6 +1246,7 @@ fn the_top_bar_only_grows_with_the_window(cx: &mut TestAppContext) {
                         reset_ms: None,
                         provider: String::new(),
                         model: String::new(),
+                        gone: false,
                     });
                 }
                 _ => {}
@@ -1347,6 +1353,7 @@ fn the_top_bar_only_grows_with_the_window(cx: &mut TestAppContext) {
 /// Connections stands from the comment count, at a pointer and with touch controls.
 #[gpui::test]
 fn the_search_field_keeps_the_bars_gap_before_delus_face(cx: &mut TestAppContext) {
+    let _held = Held::new().touches();
     for touch in [false, true] {
         cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, touch));
         let (ws, cx) = open_with_note(cx);
@@ -1401,6 +1408,7 @@ fn the_search_field_keeps_the_bars_gap_before_delus_face(cx: &mut TestAppContext
 /// nothing onto its neighbour.
 #[gpui::test]
 fn nothing_is_pushed_out_of_the_bar_from_700_up(cx: &mut TestAppContext) {
+    let _held = Held::new().touches();
     for touch in [false, true] {
         cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, touch));
         let (ws, cx) = open_with_note(cx);

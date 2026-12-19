@@ -46,6 +46,8 @@ const PAGE_THEMES: [(&str, &str); 4] = [
 /// the step index, so inserting a screen ahead (Graph, then AI) cannot retarget it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ScreenId {
+    /// Page 0, before the numbered screens: the idea in one picture, one button.
+    Intro,
     Welcome,
     Typing,
     Graph,
@@ -60,7 +62,13 @@ struct Screen {
     bundled: bool,
 }
 
-const SCREENS: [Screen; 5] = [
+const SCREENS: [Screen; 6] = [
+    Screen {
+        // Page 0 (owner, 19 Dec): no number, no header, no footer row, only Begin.
+        id: ScreenId::Intro,
+        title: || tr("欢迎使用 Delupad", "Welcome to Delupad"),
+        bundled: false,
+    },
     Screen {
         id: ScreenId::Welcome,
         title: || tr("笔记存放处", "Where your notes live"),
@@ -91,9 +99,64 @@ const SCREENS: [Screen; 5] = [
 ];
 const SCREEN_COUNT: usize = SCREENS.len();
 const LAST_SCREEN: usize = SCREEN_COUNT - 1;
-/// Every screen marked passed-or-skipped in the saved mask (bit i = screen
-/// i). Once full, the tour never offers itself again (PO-FINDINGS 89).
-const ALL_SCREENS_PASSED: u32 = (1u32 << SCREEN_COUNT) - 1;
+/// The numbered screens: every screen after the intro.
+const NUMBERED: usize = SCREEN_COUNT - 1;
+
+/// The flow's deferred layer. A menu that opens inside the card (the model picker) hangs one
+/// layer above it, or the scrim and card would paint over its rows; the consent sheet (12)
+/// never shares the screen with an open card, so the two do not compete.
+pub(crate) const FLOW_LAYER: usize = 11;
+/// Every numbered screen marked passed-or-skipped in the saved mask (bit n = the
+/// (n+1)th numbered screen; the intro has no bit). Once full, the tour never
+/// offers itself again (PO-FINDINGS 89).
+const ALL_SCREENS_PASSED: u32 = (1u32 << NUMBERED) - 1;
+
+/// Where the tour stands as saved: the numbered screen's place (0 for the intro and
+/// the first screen alike). The intro is not a screen of the tour, so the saved
+/// place and the passed mask count the numbered screens only.
+fn saved_place(step: usize) -> u8 {
+    step.saturating_sub(1).min(NUMBERED - 1) as u8
+}
+
+/// The step a saved place resumes at: nothing saved opens the intro; a later place
+/// opens its own numbered screen.
+pub(crate) fn step_of_saved(saved: u8) -> usize {
+    match saved {
+        0 => 0,
+        n => (usize::from(n) + 1).min(LAST_SCREEN),
+    }
+}
+
+/// The passed-mask bit of a step: none for the intro.
+fn passed_bit(step: usize) -> u32 {
+    step.checked_sub(1).map_or(0, |n| 1u32 << n.min(31))
+}
+
+/// When the intro's sequence runs, from arrival (ms): the last words type in over the
+/// first stretch, the dashed line draws once they are in, then Delu's question slides in
+/// (the mock-up's own timings).
+const INTRO_TYPE_AT: i64 = 300;
+const INTRO_UNDERLINE_AT: i64 = 1500;
+const INTRO_NOTE_AT: i64 = 1900;
+const INTRO_NOTE_MS: i64 = 360;
+
+/// One frame of the intro's sequence: the share of the typed tail written, the
+/// underline's (opacity, share drawn), and the note's (opacity, x offset in px).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct IntroClock {
+    typed: f32,
+    underline: (f32, f32),
+    note: (f32, f32),
+}
+
+impl IntroClock {
+    /// The finished picture.
+    const DONE: Self = Self {
+        typed: 1.,
+        underline: (1., 1.),
+        note: (1., 0.),
+    };
+}
 
 /// How the screen-3 sample card ends: open, ticked by "Fair point", or dismissed.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,10 +177,9 @@ pub(crate) struct Flow {
     /// that writes no `seen` cannot reopen itself on the next frame. Not reset
     /// by `start`: a reopen is explicit and never re-arms the auto-offer.
     pub auto_offered: bool,
-    /// 0 where your notes live, 1 start typing, 2 the Graph, 3 how it looks, 4 Meet Delu.
+    /// 0 the intro, 1 where your notes live, 2 start typing, 3 the Graph, 4 how it
+    /// looks, 5 Meet Delu.
     pub step: usize,
-    /// The similar-notes model was found on this device (None: not checked yet).
-    pub meaning_present: Option<bool>,
     /// The card's keyboard scope, kept across screens.
     pub scope: Option<crate::design::focus::Scope>,
     /// Screen 2's sample: the heading and the block menu are showing.
@@ -134,7 +196,8 @@ pub(crate) struct Flow {
     pub graph_link_seq: u32,
     graph_link_at: Option<Instant>,
     /// Opened by reopening (Settings or palette), not by the first-run offer: the
-    /// eyebrow and dots count only the screens shown, starting at Write (spec §5.2).
+    /// intro, then only the screens shown, starting at Write (spec §5.2). Where your
+    /// notes live (the first-run folder choice) is not shown.
     pub reopened: bool,
     /// Start writing was pressed with a typed, unsaved key: the note naming the
     /// fix is showing on the last screen (spec §5.5).
@@ -157,9 +220,10 @@ pub(crate) struct Flow {
     pub(crate) graph_at: Option<Instant>,
     /// The Graph screen was entered in this opening (its settle stamp is set).
     graph_seen: bool,
-    /// Canvas reporters' last prepaint bounds: the live screen's wrapper, the footer
-    /// wrapper and the card. Read at the next render, the way the phone bar reads its pill.
+    /// Canvas reporters' last prepaint bounds: the live screen's wrapper, the header
+    /// block, the footer wrapper and the card. Read at the next render, the way the phone bar reads its pill.
     body_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    head_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     foot_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     card_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     /// The picked connect tile's and its open detail's painted bounds (Meet
@@ -175,6 +239,11 @@ pub(crate) struct Flow {
     /// bumps): a search ending later changes only the row's state, never
     /// the order under the pointer or focus. Sentinel seq on start.
     pub(crate) local_first: std::cell::Cell<(u32, bool)>,
+    /// Whether a provider was already connected when Meet Delu arrived (decided once per
+    /// arrival, keyed by `seq` like `local_first`). Arriving connected shows the one
+    /// Connected line and no rows; connecting here keeps the rows, the connected row
+    /// opening onto its model picker. Sentinel seq on start.
+    pub(crate) connected_first: std::cell::Cell<(u32, bool)>,
     /// The provider and viewport size whose open detail was last scrolled
     /// into view on Meet Delu: the detail scrolls in only for a newly
     /// picked provider (or a resized window), so a detail that grows or
@@ -241,56 +310,83 @@ impl Flow {
         self.graph_at = None;
         self.graph_seen = false;
         self.body_bounds.set(None);
+        self.head_bounds.set(None);
         self.tile_bounds.set(None);
         self.detail_bounds.set(None);
         self.tile_refocus = false;
         self.detail_seen = None;
         self.local_first.set((u32::MAX, false));
+        self.connected_first.set((u32::MAX, false));
         self.nat_card_h = None;
         self.overhead_for = None;
         self.dir = 0;
         self.seq = self.seq.wrapping_add(1);
     }
 
-    /// Advances one screen. False on the last screen, where the primary control ends the flow.
-    pub(crate) fn next(&mut self) -> bool {
-        if self.open && self.step < LAST_SCREEN {
-            self.prev_step = Some(self.step);
-            self.step += 1;
-            self.dir = 1;
-            self.seq = self.seq.wrapping_add(1);
-            true
-        } else {
-            false
+    /// The first numbered screen this opening shows.
+    fn first_numbered(&self) -> usize {
+        if self.reopened { 2 } else { 1 }
+    }
+
+    /// The screen after `step` in this opening: the intro leads to the first numbered
+    /// screen, each numbered one to the next, the last to none.
+    pub(crate) fn step_after(&self, step: usize) -> Option<usize> {
+        match step {
+            0 => Some(self.first_numbered()),
+            s if s < LAST_SCREEN => Some(s + 1),
+            _ => None,
         }
     }
 
-    /// The screens this opening shows, in order: every screen on a first run;
-    /// on a reopen, from Write on (Welcome is the first-run folder choice).
-    /// The eyebrow and dots count this list, never the full flow (spec §5.2).
+    /// The screen before `step` in this opening: the first numbered screen goes back
+    /// to the intro, the intro to none.
+    pub(crate) fn step_before(&self, step: usize) -> Option<usize> {
+        match step {
+            0 => None,
+            s if s <= self.first_numbered() => Some(0),
+            s => Some(s - 1),
+        }
+    }
+
+    /// Advances one screen. False on the last screen, where the primary control ends the flow.
+    pub(crate) fn next(&mut self) -> bool {
+        match self.step_after(self.step).filter(|_| self.open) {
+            Some(to) => {
+                self.prev_step = Some(self.step);
+                self.step = to;
+                self.dir = 1;
+                self.seq = self.seq.wrapping_add(1);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The numbered screens this opening shows, in order: all five on a first run;
+    /// on a reopen, from Write on (Welcome is the first-run folder choice). The intro
+    /// is not numbered. The eyebrow and dots count this list, never the full flow
+    /// (spec §5.2).
     pub(crate) fn shown_steps(&self) -> Vec<usize> {
-        let first = if self.reopened { 1 } else { 0 };
-        (first..SCREEN_COUNT).collect()
+        (self.first_numbered()..SCREEN_COUNT).collect()
     }
 
-    /// This step's place in [`Self::shown_steps`] (0-based), for the eyebrow, dots and Back.
-    pub(crate) fn shown_pos(&self, step: usize) -> usize {
-        self.shown_steps()
-            .iter()
-            .position(|&s| s == step)
-            .unwrap_or(0)
+    /// This step's place in [`Self::shown_steps`] (0-based), for the eyebrow and dots;
+    /// none for the intro.
+    pub(crate) fn shown_pos(&self, step: usize) -> Option<usize> {
+        step.checked_sub(self.first_numbered())
     }
 
-    /// Steps back one screen. False on the first shown screen.
+    /// Steps back one screen. False on the intro.
     pub(crate) fn back(&mut self) -> bool {
-        if self.open && self.step > 0 && !(self.reopened && self.step <= 1) {
-            self.prev_step = Some(self.step);
-            self.step -= 1;
-            self.dir = -1;
-            self.seq = self.seq.wrapping_add(1);
-            true
-        } else {
-            false
+        match self.step_before(self.step).filter(|_| self.open) {
+            Some(to) => {
+                self.prev_step = Some(self.step);
+                self.step = to;
+                self.dir = -1;
+                self.seq = self.seq.wrapping_add(1);
+                true
+            }
+            None => false,
         }
     }
 
@@ -618,13 +714,13 @@ impl Workspace {
         // A first-run opening is where a quit half-way resumes (item 89);
         // an explicit reopen (palette, Settings) does not move that place.
         if first_run {
-            let at = self.getting_started.step as u8;
+            let at = saved_place(self.getting_started.step);
             self.set_pref(|p| p.getting_started_step = at, cx);
         }
         self.getting_started.since = Some(crate::design::motion::now());
         self.gs_stamp_graph();
         if SCREENS[self.getting_started.step].id == ScreenId::Graph {
-            self.gs_check_meaning(cx);
+            self.similar_check(cx);
         }
         if step == 0 && crate::design::motion::playful() {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
@@ -635,8 +731,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Reopen (palette, Settings › General): from screen 2, current preferences preselected
-    /// (they are read live at draw), `getting_started_seen` untouched. From Settings the note
+    /// Reopen (palette, Settings › General): the intro, then from Write on, current
+    /// preferences preselected (they are read live at draw), `getting_started_seen` untouched. From Settings the note
     /// is one Back away, as the tour's replay did; from the library there is no note under
     /// the card (it is shown over a note only), so the latest note opens first (QA 17).
     pub(crate) fn gs_reopen(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -662,13 +758,13 @@ impl Workspace {
             // whatever opens next, so say nothing and stay closed.
             return;
         }
-        self.gs_open_at(1, false, cx);
+        self.gs_open_at(0, false, cx);
     }
 
     /// Ends the flow, writing the device's seen flag: the one writer, for every
-    /// explicit way out — the close affordance, Esc, a scrim press, and Skip or
-    /// Start writing on the last screen (Skip elsewhere advances, through
-    /// `gs_next`). Already-made appearance picks stay made. On a beta first run
+    /// explicit way out — the close affordance, Esc, a scrim press, and the last
+    /// screen's finish (Skip and Start writing, both through `gs_next`, which
+    /// guards an unsaved key first). Already-made appearance picks stay made. On a beta first run
     /// the notes folder is created first, so closing the flow still leaves a
     /// place to write. The Back ladder uses `gs_end_back` instead.
     pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -690,10 +786,12 @@ impl Workspace {
         self.set_pref(
             |p| {
                 p.getting_started_seen = true;
-                p.getting_started_passed |= 1u32 << at.min(31);
+                p.getting_started_passed |= passed_bit(at);
             },
             cx,
         );
+        // Automatic reads wait while the flow is open (`Hold::Flow`): they start now.
+        self.reader_evaluate(cx);
         cx.notify();
     }
 
@@ -704,12 +802,12 @@ impl Workspace {
         if self.getting_started.reopened {
             return;
         }
-        let step = self.getting_started.step as u8;
+        let step = saved_place(self.getting_started.step);
         self.set_pref(
             |p| {
                 p.getting_started_step = step;
                 if let Some(from) = passed_from {
-                    p.getting_started_passed |= 1u32 << from.min(31);
+                    p.getting_started_passed |= passed_bit(from);
                 }
             },
             cx,
@@ -727,6 +825,7 @@ impl Workspace {
         Self::clear_reader_typed_key(cx);
         self.getting_started.end();
         self.getting_started.auto_offered = true;
+        self.reader_evaluate(cx);
         cx.notify();
     }
 
@@ -763,7 +862,7 @@ impl Workspace {
             }
         }
         if SCREENS[self.getting_started.step].id == ScreenId::Graph {
-            self.gs_check_meaning(cx);
+            self.similar_check(cx);
         }
         // Item 89: the place saved is the screen now showing; a forward
         // step also marks the screen just left passed or skipped.
@@ -825,9 +924,10 @@ impl Workspace {
         };
     }
 
-    /// Skip, through the one footer handler both layouts share: it advances, and on
-    /// the last screen `gs_next` finishes (§5.2). Off is "not now" on the merged
-    /// Graph screen, so Skip there needs no exit of its own.
+    /// Skip, through the one footer handler both layouts share: it is Continue's path
+    /// (`gs_next`), so on the last screen it finishes the tour the way Start writing does,
+    /// through the same unsaved-key guard. Only ×, Esc and the scrim end the tour directly.
+    /// Off is "not now" on the merged Graph screen, so Skip there needs no exit of its own.
     pub(crate) fn gs_skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.gs_next(window, cx);
     }
@@ -842,8 +942,8 @@ impl Workspace {
             return;
         }
         if self.getting_started.step >= LAST_SCREEN {
-            // Start writing is the last screen's only finish: a key typed but
-            // not yet saved (Enter or Paste saves it) is named, not discarded.
+            // The last screen's one finish, for Start writing and Skip alike: a key typed
+            // but not yet saved (Enter or Paste saves it) is named, not discarded.
             if self.gs_unsaved_key(cx) {
                 self.getting_started.unsaved_note = true;
                 cx.notify();
@@ -852,7 +952,7 @@ impl Workspace {
             self.gs_end(window, cx);
             return;
         }
-        if self.getting_started.step == 0
+        if SCREENS[self.getting_started.step].id == ScreenId::Welcome
             && self.getting_started.awaiting_create
             && !self.getting_started.materializing
             && !self.gs_materialize(window, cx)
@@ -880,55 +980,10 @@ impl Workspace {
         }
     }
 
-    /// The similar-notes switch on the merged Graph screen: the same preference and
-    /// download path as Settings › Connections and graph (`sync_set_meaning_search`).
+    /// The similar-notes switch on the merged Graph screen: a press writes what the row in
+    /// Settings › Delu AI writes.
     pub(crate) fn gs_toggle_similar(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.sync_set_meaning_search(on, cx);
-    }
-
-    /// Once per window, finds whether the search model is already on this device (a
-    /// reinstall keeps the cache): if it is and the preference is on, arms the same
-    /// download path, which loads it and lands on "On this device". The check is a
-    /// background read of the model files; nothing is fetched here.
-    fn gs_check_meaning(&mut self, cx: &mut Context<Self>) {
-        use crate::delu_sync::EmbedPhase;
-        if self.getting_started.meaning_present.is_some() {
-            return;
-        }
-        if !crate::delu_sync::prefs::get().meaning_search {
-            self.getting_started.meaning_present = Some(false);
-            return;
-        }
-        if !matches!(self.sync.embed, EmbedPhase::Off) || self.sync.embed_armed {
-            self.getting_started.meaning_present = Some(true);
-            return;
-        }
-        self.getting_started.meaning_present = Some(false);
-        #[cfg(not(target_family = "wasm"))]
-        cx.spawn(async move |this, cx| {
-            let present = cx
-                .background_executor()
-                .spawn(async {
-                    crate::delu_sync::embed::present(
-                        &crate::delu_sync::embed::cache_dir(),
-                        &crate::delu_sync::embed::MODEL_FILES,
-                    )
-                })
-                .await;
-            let _ = this.update(cx, |w, cx| {
-                if !present {
-                    return;
-                }
-                w.getting_started.meaning_present = Some(true);
-                if crate::delu_sync::prefs::get().meaning_search {
-                    w.sync_set_meaning_search(true, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        #[cfg(target_family = "wasm")]
-        let _ = cx;
+        self.set_similar_row(on, cx);
     }
 
     /// Loads the four bundled page themes for screen 4 (How it looks), once per window: the Settings
@@ -1340,7 +1395,7 @@ impl Workspace {
             let resume = if pending {
                 0
             } else {
-                usize::from(prefs().getting_started_step).min(LAST_SCREEN)
+                step_of_saved(prefs().getting_started_step)
             };
             self.gs_open_at(resume, true, cx);
             if pending {
@@ -1356,8 +1411,6 @@ impl Workspace {
 /// touch-height hit row (48 on a phone, 44 on touch tablets, the button's own height with
 /// a pointer). `variant`: 0 primary, 1 ghost, 2 outline. `live` false draws the outgoing
 /// screen's exit fade: same face, inert, with `-prev` ids and no debug selector.
-/// `off` draws the control disabled — no tab stop, no screen-reader stop: the
-/// reserved-but-hidden Back slot on screen 1 (its geometry stays, §12.2).
 #[allow(clippy::too_many_arguments)]
 fn gs_button(
     cx: &mut Context<Workspace>,
@@ -1368,7 +1421,6 @@ fn gs_button(
     autofocus: bool,
     selected: bool,
     small: bool,
-    off: bool,
     live: bool,
     act: fn(&mut Workspace, &mut Window, &mut Context<Workspace>),
 ) -> AnyElement {
@@ -1383,18 +1435,14 @@ fn gs_button(
         1 => Button::ghost(bid.clone()),
         _ => Button::outline(bid.clone()),
     };
-    btn = btn
-        .label(label)
-        .selected(selected)
-        .disabled(off)
-        .sized(if small {
-            ButtonSize::Sm
-        } else if h >= 44. {
-            ButtonSize::Touch
-        } else {
-            ButtonSize::Default
-        });
-    if autofocus && live && !off {
+    btn = btn.label(label).selected(selected).sized(if small {
+        ButtonSize::Sm
+    } else if h >= 44. {
+        ButtonSize::Touch
+    } else {
+        ButtonSize::Default
+    });
+    if autofocus && live {
         btn = btn.autofocus();
     }
     // Controls inside the scroll area report their bounds for keyboard
@@ -1765,14 +1813,13 @@ fn paint_gs_graph(
             a,
             b,
             style,
-            proposed: false,
             arrow: false,
             tile: None,
             count: 1,
             src: None,
             vis: true,
         };
-        let st = paint::stroke_of(style, false, 1).faded(alpha);
+        let st = paint::stroke_of(style, 1).faded(alpha);
         if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {
             window.paint_path(p, st.color());
         }
@@ -2136,7 +2183,7 @@ impl Workspace {
         }
     }
 
-    /// The deferred layer (priority 11: under the consent sheet at 12). The scrim takes the
+    /// The deferred layer (priority `FLOW_LAYER`: under the consent sheet at 21). The scrim takes the
     /// click; the card is centred on desktop and medium widths and a bottom sheet on a
     /// phone. Leaving keeps the last screen drawn, inert, for its exit fade.
     pub(crate) fn getting_started_layer(
@@ -2184,6 +2231,9 @@ impl Workspace {
             f32::from(window.viewport_size().height),
         );
         let step = self.getting_started.step;
+        // The intro carries no header, no footer row and no number: its Begin sits in the
+        // body, so the card's chrome around it collapses.
+        let numbered = SCREENS[step].id != ScreenId::Intro;
         let level = crate::design::motion::level();
         // A finished flight is forgotten; a running one paints this frame (spec §12.2).
         // The landing frame itself still carries the last explicit-height card report, so
@@ -2365,20 +2415,24 @@ impl Workspace {
         {
             let f = &mut self.getting_started;
             let body_h = f.body_bounds.get().map(|b| f32::from(b.size.height));
+            let head_h = f.head_bounds.get().map(|b| f32::from(b.size.height));
             let foot_h = f.foot_bounds.get().map(|b| f32::from(b.size.height));
             let card_h = f.card_bounds.get().map(|b| f32::from(b.size.height));
+            // The header and footer are measured, not assumed: the intro has neither
+            // an eyebrow and title nor a button row, so the card's chrome differs
+            // between it and the numbered screens.
             if let Some(fl) = f.flight
                 && fl.to_h.is_none()
-                && let (Some(bh), Some(fh)) = (body_h, foot_h)
+                && let (Some(hh), Some(bh), Some(fh)) = (head_h, body_h, foot_h)
             {
-                let to_h = (pad + bh + fh + f.overhead).min(card_max_h);
+                let to_h = (hh + bh + fh + f.overhead).min(card_max_h);
                 f.flight = Some(Flight {
                     to_h: Some(to_h),
                     ..fl
                 });
             } else if !landed
                 && f.flight.is_none()
-                && let (Some(bh), Some(fh), Some(ch)) = (body_h, foot_h, card_h)
+                && let (Some(hh), Some(bh), Some(fh), Some(ch)) = (head_h, body_h, foot_h, card_h)
             {
                 // `card_h` is the padding box (the reporter canvas sits inside the
                 // card's `border_1`; the phone sheet has no bottom border), while the
@@ -2392,13 +2446,13 @@ impl Workspace {
                 // under it). Until a fitting frame measures this width class, the
                 // borders alone are the exact overhead.
                 let borders = if compact { 1. } else { 2. };
-                if pad + bh + fh + borders <= ch + borders + 0.5 {
-                    f.overhead = ch - pad - bh - fh + borders;
+                if hh + bh + fh + borders <= ch + borders + 0.5 {
+                    f.overhead = ch - hh - bh - fh + borders;
                     f.overhead_for = Some(compact);
                 } else if f.overhead_for != Some(compact) {
                     f.overhead = borders;
                 }
-                f.nat_card_h = Some((pad + bh + fh + f.overhead).min(card_max_h));
+                f.nat_card_h = Some((hh + bh + fh + f.overhead).min(card_max_h));
             }
         }
         // The flight's card height this frame, while it runs and a height is known.
@@ -2416,6 +2470,7 @@ impl Workspace {
         {
             window.request_animation_frame();
         }
+        let head_cell = self.getting_started.head_bounds.clone();
         let foot_cell = self.getting_started.foot_bounds.clone();
         let card_cell = self.getting_started.card_bounds.clone();
         // The close × is card chrome (review L1): painted by the layer, outside the
@@ -2482,8 +2537,13 @@ impl Workspace {
                     .relative()
                     .px(px(pad))
                     .pt(px(pad))
-                    .pb(px(10.))
+                    .pb(px(if numbered { 10. } else { 0. }))
                     .child(header)
+                    .child(
+                        canvas(move |b, _, _| head_cell.set(Some(b)), |_, _, _, _| {})
+                            .absolute()
+                            .inset_0(),
+                    )
                     .when(scrolled_under, |d| {
                         d.child(
                             div()
@@ -2525,7 +2585,7 @@ impl Workspace {
                     .flex_none()
                     .relative()
                     .px(px(pad))
-                    .pb(px(pad))
+                    .pb(px(if numbered { pad } else { 0. }))
                     .child(footer)
                     .when(more_below, |d| {
                         // More below (item 30): the rule alone was lost on
@@ -2691,7 +2751,7 @@ impl Workspace {
         } else {
             body.into_any_element()
         };
-        vec![deferred(body).with_priority(11).into_any_element()]
+        vec![deferred(body).with_priority(FLOW_LAYER).into_any_element()]
     }
 
     /// The pinned card header (eyebrow + title): chrome like the close button
@@ -2699,6 +2759,10 @@ impl Workspace {
     /// and swaps at the press on a step change. The screens paint without it
     /// (review L1).
     fn gs_head(&self, step: usize, compact: bool, live: bool, window: &mut Window) -> AnyElement {
+        // The intro has no number and no title: the lockup in its body is the heading.
+        if SCREENS[step].id == ScreenId::Intro {
+            return div().into_any_element();
+        }
         let (font_big, font_line) = if compact { (24., 20.) } else { (30., 33.6) };
         // Screen 6 alone compacts its header at short phone heights (beta.2 QA F3);
         // Meet Delu's header tightens a little in low windows too (its sample
@@ -2724,7 +2788,7 @@ impl Workspace {
             }))
             .child(format!(
                 "{} of {}",
-                self.getting_started.shown_pos(step) + 1,
+                self.getting_started.shown_pos(step).unwrap_or(0) + 1,
                 self.getting_started.shown_steps().len()
             ));
         let title = (SCREENS[step].title)();
@@ -2760,6 +2824,7 @@ impl Workspace {
         // One arm per screen id; a new screen inserts its entry in SCREENS and its
         // arm here, keyed by id so reordering cannot retarget an arm (review H2).
         col = match SCREENS[step].id {
+            ScreenId::Intro => col.child(self.gs_intro(compact, live, window, cx)),
             ScreenId::Welcome => col.child(self.gs_screen1(compact, live, window, cx)),
             ScreenId::Typing => col.child(self.gs_screen2(live, window, cx)),
             ScreenId::Graph => col.child(self.gs_graph(compact, live, window, cx)),
@@ -2769,12 +2834,17 @@ impl Workspace {
         col.into_any_element()
     }
 
-    /// The footer: progress dots (the active one's colour crossfades on a step change),
-    /// Skip (advances; inert on the last screen, where Start writing already
-    /// finishes the flow), Back (always in
-    /// the row — its slot is reserved, invisible and inert on screen 1, so nothing shifts),
-    /// primary. The footer itself never moves between screens (spec §12.2).
+    /// The footer of a numbered screen: progress dots (the active one's colour crossfades
+    /// on a step change), then Skip, Back and the primary, 8 px apart (spec §5.2). One
+    /// rule for every numbered screen: all four are always there and always live. Skip
+    /// moves on (on the last screen it ends the tour), Back steps back (on the first
+    /// numbered screen to the intro). No control is ever kept as an empty slot, so no
+    /// gap appears where one was, and nothing in the row moves between screens (spec
+    /// §12.2). The intro has no row: its Begin sits in its body.
     fn gs_footer(&self, step: usize, btn_h: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
+        if SCREENS[step].id == ScreenId::Intro {
+            return div().into_any_element();
+        }
         let ink = c(Token::Ink);
         let rest = c(Token::Rule2);
         let dot_t = match self.getting_started.flight {
@@ -2786,12 +2856,11 @@ impl Workspace {
             }
             _ => 1.,
         };
-        let shown = self.getting_started.shown_steps();
         let pos = self.getting_started.shown_pos(step);
         let from_pos = self
             .getting_started
             .flight
-            .map(|fl| self.getting_started.shown_pos(fl.from_step));
+            .and_then(|fl| self.getting_started.shown_pos(fl.from_step));
         // The dots give way first: at 320 the footer stays one row and the
         // dots clip before Skip/Back/primary ever wrap.
         let mut dots = div()
@@ -2801,8 +2870,8 @@ impl Workspace {
             .mr_auto()
             .min_w_0()
             .overflow_hidden();
-        for i in 0..shown.len() {
-            let col = if i == pos {
+        for i in 0..self.getting_started.shown_steps().len() {
+            let col = if Some(i) == pos {
                 mix(rest, ink, dot_t)
             } else if Some(i) == from_pos {
                 mix(ink, rest, dot_t)
@@ -2811,79 +2880,263 @@ impl Workspace {
             };
             dots = dots.child(div().size(px(8.)).rounded_full().bg(col));
         }
-        let primary = match step {
-            0 => tr("开始", "Begin"),
-            LAST_SCREEN => tr("开始写作", "Start writing"),
-            _ => tr("继续", "Continue"),
+        let primary = if step == LAST_SCREEN {
+            tr("开始写作", "Start writing")
+        } else {
+            tr("继续", "Continue")
         };
-        let mut row = div()
+        div()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(8.))
-            .mt(px(if btn_h >= 48. { 16. } else { 24. }));
-        row = row.child(dots);
-        let skip = gs_button(
-            cx,
-            "gs-skip",
-            tr("跳过", "Skip"),
-            1,
-            btn_h,
-            false,
-            false,
-            false,
-            step == LAST_SCREEN,
-            live,
-            |w, window, cx| w.gs_skip(window, cx),
-        );
-        // Last screen: no Skip (Start writing does the same thing) — the slot
-        // stays reserved so the row never shifts, invisible and inert.
-        let skip = if step == LAST_SCREEN {
-            crate::design::motion::paint_shift(0., 0., 0., skip)
-                .muted()
-                .into_any_element()
-        } else {
-            skip
+            .mt(px(if btn_h >= 48. { 16. } else { 24. }))
+            .child(dots)
+            .child(gs_button(
+                cx,
+                "gs-skip",
+                tr("跳过", "Skip"),
+                1,
+                btn_h,
+                false,
+                false,
+                false,
+                live,
+                |w, window, cx| w.gs_skip(window, cx),
+            ))
+            .child(gs_button(
+                cx,
+                "gs-back",
+                tr("返回", "Back"),
+                2,
+                btn_h,
+                false,
+                false,
+                false,
+                live,
+                |w, _, cx| w.gs_back(cx),
+            ))
+            .child(gs_button(
+                cx,
+                "gs-next",
+                primary,
+                0,
+                btn_h,
+                true,
+                false,
+                false,
+                live,
+                |w, window, cx| w.gs_next(window, cx),
+            ))
+            .into_any_element()
+    }
+
+    /// How far the intro's one-time sequence has run (spec §5.1). On arrival at Playful
+    /// the last words of the draft type in, the dashed line then draws under one phrase
+    /// and Delu's question slides into the margin; then it rests. At Gentle the line and
+    /// the note fade in; at Off, and with the OS asking for less motion, the finished
+    /// picture is there at once. Asks for frames only while it runs.
+    fn gs_intro_clock(&self, window: &mut Window) -> IntroClock {
+        use crate::design::motion::{Level, ease_out, level};
+        let age = self.getting_started.age().as_millis() as i64;
+        let lv = level();
+        let clock = match lv {
+            Level::Off => IntroClock::DONE,
+            Level::Gentle => IntroClock {
+                typed: 1.,
+                underline: crate::delu_reader::marks::arrival(age, 0, lv),
+                note: ((age as f32 / 160.).clamp(0., 1.), 0.),
+            },
+            Level::Playful => IntroClock {
+                typed: ((age - INTRO_TYPE_AT) as f32 / (INTRO_UNDERLINE_AT - INTRO_TYPE_AT) as f32)
+                    .clamp(0., 1.),
+                underline: if age < INTRO_UNDERLINE_AT {
+                    (0., 0.)
+                } else {
+                    crate::delu_reader::marks::arrival(age, INTRO_UNDERLINE_AT, lv)
+                },
+                note: {
+                    let t = ((age - INTRO_NOTE_AT) as f32 / INTRO_NOTE_MS as f32).clamp(0., 1.);
+                    (t, (1. - ease_out(t)) * 16.)
+                },
+            },
         };
-        row = row.child(skip);
-        let first_shown = shown.first().copied().unwrap_or(0);
-        let back = gs_button(
-            cx,
-            "gs-back",
-            tr("返回", "Back"),
-            2,
-            btn_h,
-            false,
-            false,
-            false,
-            step == first_shown,
-            live,
-            |w, _, cx| w.gs_back(cx),
+        if age < INTRO_NOTE_AT + INTRO_NOTE_MS && crate::design::motion::animating() {
+            window.request_animation_frame();
+        }
+        clock
+    }
+
+    /// Page 0 (owner, 19 Dec, intro B): the lockup, the one-liner and Begin on the left,
+    /// a page in the writer's serif on the right. A draft types in, a phrase is underlined
+    /// and Delu's question comes into the margin, signed with the pad: you write, Delu
+    /// only asks. No number, no Skip, no Back.
+    fn gs_intro(
+        &self,
+        compact: bool,
+        live: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let clock = self.gs_intro_clock(window);
+        let text = tr(
+            "城市应取消强制停车位。建筑商不再为空车位买单的那一刻，房子就会变便宜。",
+            "Cities should drop parking minimums. Homes get cheaper the moment builders stop paying for empty spaces.",
         );
-        // First shown screen (Welcome on a first run, Write on a reopen): the slot
-        // is reserved but Back is not shown and takes no press or tab stop (§12.2).
-        let back = if step == first_shown {
-            crate::design::motion::paint_shift(0., 0., 0., back)
-                .muted()
-                .into_any_element()
+        let phrase = tr("建筑商不再为空车位买单的那一刻", "the moment builders stop");
+        // The tail after the phrase is what types in; the phrase is already there.
+        let tail_at = text.find(phrase).map_or(text.len(), |i| i + phrase.len());
+        let tail_chars = text[tail_at..].chars().count();
+        let typed_chars = (clock.typed * tail_chars as f32).round() as usize;
+        let shown_end = text[tail_at..]
+            .char_indices()
+            .nth(typed_chars)
+            .map_or(text.len(), |(i, _)| tail_at + i);
+        let line_size = if compact { 16. } else { 18. };
+        let lockup = div()
+            .flex()
+            .items_center()
+            .gap(px(10.))
+            .child(crate::delu_face::face(
+                if compact { 36. } else { 46. },
+                window,
+            ))
+            .child(
+                div()
+                    .font_family(crate::theme::ui_family())
+                    .text_size(px(if compact { 26. } else { 34. }))
+                    .line_height(px(if compact { 30. } else { 38. }))
+                    .font_weight(FontWeight(800.))
+                    .text_color(c(Token::Ink))
+                    .child("Delupad"),
+            );
+        let line = div()
+            .mt(px(16.))
+            .text_size(px(line_size))
+            .line_height(px(line_size * 1.45))
+            .text_color(c(Token::Ink2))
+            .child(tr(
+                "一款写作应用，它的 AI 会质疑你的草稿，却从不替你写一个字。",
+                "A writing app with an AI that questions your drafts but never writes a word.",
+            ));
+        let begin = div()
+            .mt(px(if compact { 16. } else { 32. }))
+            .child(gs_button(
+                cx,
+                "gs-next",
+                tr("开始", "Begin"),
+                0,
+                if compact { 48. } else { 36. },
+                true,
+                false,
+                false,
+                live,
+                |w, window, cx| w.gs_next(window, cx),
+            ));
+        let text_col = div()
+            .flex()
+            .flex_col()
+            .child(lockup)
+            .child(line)
+            .child(begin);
+        // The draft: the same sample paragraph the other screens draw, in the page's face.
+        let page = div()
+            .bg(c(Token::Paper))
+            .border_1()
+            .border_color(c(Token::Rule))
+            .rounded(px(10.))
+            .p(px(if compact { 16. } else { 24. }))
+            .when(!compact, |d| d.min_h(px(170.)))
+            .child(sample_para(
+                &text[..shown_end],
+                Some(phrase),
+                None,
+                clock.underline,
+                1.,
+            ));
+        // Delu's question, in the margin: the note's own card, signed with the pad.
+        let hue = assume_hue();
+        let note = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .p(px(16.))
+            .rounded(px(10.))
+            .border_1()
+            .border_color(c(Token::Rule2))
+            .bg(c(Token::Raised))
+            .shadow(crate::delu_palette::pop_shadow())
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight(650.))
+                            .text_color(hue.ink)
+                            .child(tr("未言明的前提", "Unstated assumption")),
+                    )
+                    .child(div().ml_auto().child(crate::delu_face::face_in(
+                        18.,
+                        crate::delu_face::Coat::Logo,
+                        window,
+                    ))),
+            )
+            .child(
+                div()
+                    .text_size(px(13.5))
+                    .font_weight(FontWeight(650.))
+                    .text_color(c(Token::Ink))
+                    .child(tr("租客多久才能看到？", "How soon do renters see it?")),
+            )
+            .child(
+                div()
+                    .text_size(px(13.5))
+                    .line_height(px(19.))
+                    .text_color(c(Token::Ink2))
+                    .child(tr(
+                        "这里有个数字，你的论点就站得住。",
+                        "A number here would make your case.",
+                    )),
+            );
+        let demo = div().relative().pb(px(96.)).child(page).child(
+            div()
+                .absolute()
+                .left(px(if compact { 16. } else { 32. }))
+                .right(px(if compact { 0. } else { -12. }))
+                .bottom(px(0.))
+                .child(crate::design::motion::paint_shift(
+                    clock.note.1,
+                    0.,
+                    clock.note.0,
+                    note,
+                )),
+        );
+        let mut text_col_cell = text_col;
+        let mut demo_cell = demo;
+        if compact {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(24.))
+                .child(text_col_cell)
+                .child(demo_cell)
         } else {
-            back
-        };
-        row = row.child(back);
-        row = row.child(gs_button(
-            cx,
-            "gs-next",
-            primary,
-            0,
-            btn_h,
-            true,
-            false,
-            false,
-            false,
-            live,
-            |w, window, cx| w.gs_next(window, cx),
-        ));
-        row.into_any_element()
+            // Left 0.9, right 1.1 (the mock-up's grid), a 32 px gutter, centred.
+            text_col_cell.style().flex_grow = Some(0.9);
+            text_col_cell.style().flex_basis = Some(relative(0.).into());
+            demo_cell.style().flex_grow = Some(1.1);
+            demo_cell.style().flex_basis = Some(relative(0.).into());
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(32.))
+                .pt(px(4.))
+                .child(text_col_cell.min_w_0())
+                .child(demo_cell.min_w_0())
+        }
     }
 
     /// Screen 1: Delu's mark beside a small page, then where notes live.
@@ -2989,7 +3242,6 @@ impl Workspace {
                     false,
                     false,
                     true,
-                    false,
                     true,
                     |w, window, cx| w.gs_pick_parent(window, cx),
                 ));
@@ -3003,7 +3255,6 @@ impl Workspace {
                 false,
                 false,
                 true,
-                false,
                 true,
                 |w, window, cx| w.gs_pick_folder(window, cx),
             ));
@@ -3064,7 +3315,6 @@ impl Workspace {
                         false,
                         false,
                         true,
-                        false,
                         true,
                         |w, window, cx| w.gs_next(window, cx),
                     )),
@@ -3127,7 +3377,6 @@ impl Workspace {
                             false,
                             false,
                             true,
-                            false,
                             true,
                             |w, window, cx| w.gs_keep_folder(window, cx),
                         ))
@@ -3140,7 +3389,6 @@ impl Workspace {
                             false,
                             false,
                             true,
-                            false,
                             true,
                             |w, window, cx| w.gs_pick_again(window, cx),
                         )),
@@ -3338,7 +3586,6 @@ impl Workspace {
                         false,
                         self.getting_started.heading_on,
                         true,
-                        false,
                         true,
                         |w, _, cx| w.gs_toggle_heading(cx),
                     ))
@@ -3351,7 +3598,6 @@ impl Workspace {
                         false,
                         self.getting_started.menu_on,
                         true,
-                        false,
                         true,
                         |w, _, cx| w.gs_toggle_menu(cx),
                     ))
@@ -3364,7 +3610,6 @@ impl Workspace {
                         false,
                         self.getting_started.link_on,
                         true,
-                        false,
                         true,
                         |w, _, cx| w.gs_toggle_link(cx),
                     )),
@@ -3566,7 +3811,6 @@ impl Workspace {
                                 false,
                                 false,
                                 !compact,
-                                false,
                                 true,
                                 |w, _, cx| w.gs_sample_fair(cx),
                             ))
@@ -3579,7 +3823,6 @@ impl Workspace {
                                 false,
                                 false,
                                 !compact,
-                                false,
                                 true,
                                 |w, _, cx| w.gs_sample_dismiss(cx),
                             ))
@@ -3624,14 +3867,27 @@ impl Workspace {
             .child(page)
             .child(card);
         // Below the sample: the connect rows (none open at first), or, when a
-        // provider is already connected, one line naming it and no rows. The
-        // primary control is Start writing either way.
+        // provider was already connected on arrival, one line naming it and no rows.
+        // Connecting on this screen keeps the rows: the connected row opens onto the
+        // Settings sentence and its model picker. The primary control is Start writing
+        // either way.
         let connected = {
             let prefs = crate::settings::prefs().reader;
             crate::delu_settings::in_use_provider(&prefs)
                 .filter(|p| p.is_remote() && crate::delu_settings::user_connected(&prefs, *p))
                 .map(|p| p.name().to_owned())
         };
+        let (snap_seq, snap) = self.getting_started.connected_first.get();
+        let arrived_connected = if snap_seq == self.getting_started.seq {
+            snap
+        } else {
+            let now = connected.is_some();
+            self.getting_started
+                .connected_first
+                .set((self.getting_started.seq, now));
+            now
+        };
+        let connected = connected.filter(|_| arrived_connected);
         let mut tail = div().flex().flex_col();
         if let Some(name) = connected {
             tail = tail.child(
@@ -3763,17 +4019,11 @@ impl Workspace {
             window.request_animation_frame();
         }
         let link_t = gs_link_t(self.getting_started.graph_linked, link_age_ms, playful);
-        // The switch's state and what the picture shows, from the one download path
-        // Settings uses: off, landing (progress), or on this device.
+        // The switch stands where the row in Settings stands; the picture shows the files
+        // off, landing (progress), or on this device.
         let phase = self.sync.embed.clone();
-        let pref_on = crate::delu_sync::prefs::get().meaning_search;
-        let present = self.getting_started.meaning_present == Some(true);
-        let busy = matches!(
-            phase,
-            EmbedPhase::Verifying | EmbedPhase::Downloading | EmbedPhase::Loading
-        );
-        let ready = phase == EmbedPhase::Ready;
-        let on = ready || busy || (present && pref_on);
+        let present = self.sync.similar_files == crate::delu_sync::SimilarFiles::Kept;
+        let on = self.similar_facts().row().on();
         let pct =
             crate::delu_sync::embed::percent_of(self.sync.embed_received, self.sync.embed_total);
         // The switch's hand on the picture: the same-thing lines fade in as the model
@@ -3843,7 +4093,6 @@ impl Workspace {
                 false,
                 self.getting_started.graph_pick_on,
                 true,
-                false,
                 live,
                 |w, _, cx| w.gs_toggle_graph_pick(cx),
             ));
@@ -3893,7 +4142,6 @@ impl Workspace {
                     false,
                     false,
                     true,
-                    false,
                     live,
                     |w, _, cx| w.gs_pick_graph_rent(cx),
                 ))
@@ -3972,18 +4220,18 @@ impl Workspace {
         let fact: String = match &phase {
             EmbedPhase::Downloading => match pct {
                 Some(p) if self.sync.embed_verifying => {
-                    format!("Checking the model on this device\u{2026} {p}%")
+                    format!("Checking the files on this device\u{2026} {p}%")
                 }
                 Some(p) => format!("Downloading \u{b7} {p}%"),
                 None => "Downloading\u{2026}".to_owned(),
             },
-            EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
-            EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
+            EmbedPhase::Verifying => "Checking the files on this device\u{2026}".to_owned(),
+            EmbedPhase::Loading => "Loading similar notes on this device\u{2026}".to_owned(),
             EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
             EmbedPhase::Ready => {
                 tr("已在此设备上。无需密钥。", "On this device. No key needed.").to_owned()
             }
-            EmbedPhase::Off if present && pref_on => {
+            EmbedPhase::Off if present && on => {
                 tr("已在此设备上。无需密钥。", "On this device. No key needed.").to_owned()
             }
             EmbedPhase::Off => tr(
@@ -3999,7 +4247,6 @@ impl Workspace {
                 tr("重试", "Try again"),
                 1,
                 if compact { 48. } else { 36. },
-                false,
                 false,
                 false,
                 false,
@@ -4021,7 +4268,7 @@ impl Workspace {
                         crate::settings::switch_labeled(
                             "gs-similar",
                             on,
-                            tr("查找主题相同的笔记", "Find notes about the same thing"),
+                            tr("查找相似的笔记", crate::delu_ai_page::SIMILAR_TITLE),
                         )
                         .report_bounds()
                         .on_click(cx.listener(move |w, _, _, cx| w.gs_toggle_similar(!on, cx))),
@@ -4031,7 +4278,7 @@ impl Workspace {
                             .text_size(px(13.5))
                             .font_weight(FontWeight(650.))
                             .text_color(c(Token::Ink))
-                            .child(tr("查找主题相同的笔记", "Find notes about the same thing")),
+                            .child(tr("查找相似的笔记", crate::delu_ai_page::SIMILAR_TITLE)),
                     )
                     .children(retry),
             )
@@ -4805,5 +5052,50 @@ mod gs_step_tests {
             (1., 0., 400.)
         );
         assert!(!rev_end.moving);
+    }
+}
+
+#[cfg(test)]
+mod gs_flow_tests {
+    use super::{
+        LAST_SCREEN, NUMBERED, SCREEN_COUNT, SCREENS, ScreenId, passed_bit, saved_place,
+        step_of_saved,
+    };
+
+    #[test]
+    fn the_pages_come_in_order_intro_first_meet_delu_last() {
+        let ids: Vec<ScreenId> = SCREENS.iter().map(|s| s.id).collect();
+        assert_eq!(
+            ids,
+            vec![
+                ScreenId::Intro,
+                ScreenId::Welcome,
+                ScreenId::Typing,
+                ScreenId::Graph,
+                ScreenId::Looks,
+                ScreenId::Delu
+            ],
+            "page 0 is the intro, then five numbered screens, the AI one last"
+        );
+        assert_eq!((SCREEN_COUNT, NUMBERED, LAST_SCREEN), (6, 5, 5));
+    }
+
+    #[test]
+    fn the_saved_place_counts_the_numbered_screens_only() {
+        // The intro and the first screen both save place 0; nothing older changed meaning.
+        assert_eq!((saved_place(0), saved_place(1), saved_place(5)), (0, 0, 4));
+        assert_eq!(step_of_saved(0), 0, "nothing saved opens the intro");
+        assert_eq!(step_of_saved(1), 2, "place 1 is the second numbered screen");
+        assert_eq!(step_of_saved(4), 5);
+        assert_eq!(
+            step_of_saved(200),
+            LAST_SCREEN,
+            "a stray value stays in range"
+        );
+        assert_eq!(passed_bit(0), 0, "the intro has no passed bit");
+        assert_eq!(passed_bit(1), 1);
+        assert_eq!(passed_bit(5), 1 << 4);
+        let all: u32 = (1..=5).map(passed_bit).sum();
+        assert_eq!(all, super::ALL_SCREENS_PASSED);
     }
 }

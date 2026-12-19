@@ -15,8 +15,8 @@ pub(crate) mod library;
 #[cfg(test)]
 mod live_tests;
 pub(crate) mod model;
-pub(crate) mod page;
 pub(crate) mod prefs;
+pub(crate) mod rules;
 pub(crate) mod ui;
 pub(crate) mod usage;
 pub(crate) mod vault;

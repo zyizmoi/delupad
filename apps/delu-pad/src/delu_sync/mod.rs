@@ -21,8 +21,10 @@
 
 pub(crate) mod capability;
 pub(crate) mod gate;
+pub(crate) mod link;
 pub(crate) mod model;
 pub(crate) mod prefs;
+pub(crate) mod similar_model;
 
 pub(crate) mod dsync;
 mod dsync_ui;
@@ -37,6 +39,8 @@ mod native;
 mod scan;
 #[cfg(target_family = "wasm")]
 mod stub;
+#[cfg(target_family = "wasm")]
+pub(crate) use stub::web_files_kept;
 pub(crate) mod ui;
 #[cfg(not(target_family = "wasm"))]
 mod watch;
@@ -70,6 +74,16 @@ pub(crate) enum EmbedPhase {
     Failed(String),
 }
 
+/// Whether the similar-notes files are on this device, as far as this window has looked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum SimilarFiles {
+    #[default]
+    Unchecked,
+    Checking,
+    Kept,
+    Missing,
+}
+
 /// Everything sync keeps for one window.
 #[derive(Default)]
 pub(crate) struct SyncState {
@@ -97,14 +111,24 @@ pub(crate) struct SyncState {
     /// preference defaults on (Option A), but the network waits for this:
     /// at startup an unarmed on-switch only loads an already-cached model.
     pub(crate) embed_armed: bool,
-    /// The start-of-session cached-model probe already ran (native reads
-    /// and hashes ~30 MB, so it runs once, not on every poke). Session
-    /// only, like `embed_armed`.
-    pub(crate) embed_probed: bool,
+    /// Why a download that is owed has not started.
+    pub(crate) hold: Option<link::Wait>,
+    /// This window listens for changes of the connection.
+    pub(crate) link_watching: bool,
+    /// When a download last broke off (ms), so it does not start again on every save.
+    pub(crate) broke_at_ms: u64,
+    /// The running download, to stop it when its row goes off.
+    pub(crate) download: Option<embed::DownloadProgress>,
+    pub(crate) similar_files: SimilarFiles,
+    /// Something needs similar notes and waits for the look at the files.
+    pub(crate) similar_needed: bool,
+    /// A person opened Connections or the Graph this session: its vectors need not wait
+    /// for the battery.
+    pub(crate) similar_opened: bool,
     /// The web build's model embedder, once the OPFS load lands (slice E). Dropped
     /// with the switch, so the model costs 0 MB while off, as on desktop.
     #[cfg(target_family = "wasm")]
-    pub(crate) web_embedder: Option<std::sync::Arc<delu_embed::LazyEmbedder>>,
+    pub(crate) web_embedder: Option<std::sync::Arc<similar_model::Resident>>,
     /// Per-window sync state: the native git-sync fields (absent on web, where
     /// git sync does not exist) and Delu Sync's, which both builds share.
     pub(crate) native: Native,

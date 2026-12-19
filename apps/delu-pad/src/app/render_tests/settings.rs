@@ -481,6 +481,22 @@ fn phone_shortcuts_title_stays_on_one_line(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// PO: the title stands on the same left edge as the rows below it.
+#[gpui::test]
+fn the_page_title_lines_up_with_its_rows(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_note(cx);
+    for size in [(1440., 900.), (390., 844.)] {
+        for page in [Page::General, Page::About] {
+            ws.update(cx, |w, cx| w.open_settings(page, cx));
+            draw(cx, &ws, size);
+            draw(cx, &ws, size);
+            let title = cx.debug_bounds("settings-title-text").expect("the title");
+            let group = cx.debug_bounds("settings-group").expect("a group of rows");
+            assert_eq!(title.left(), group.left(), "{page:?} at {size:?}");
+        }
+    }
+}
+
 /// QA 58 item 3, the sweep: every Settings page at 390 keeps its column inside the window, and
 /// the Document theme preview's callout wraps inside the page instead of running off the edge
 /// with its words clipped (two text runs on one flex row measured at full width).
@@ -493,7 +509,6 @@ fn phone_settings_pages_and_the_preview_stay_inside_the_window(cx: &mut TestAppC
         Page::Appearance,
         Page::Shortcuts,
         Page::About,
-        Page::Graph,
         #[cfg(feature = "voice")]
         Page::Voice,
     ] {
@@ -674,6 +689,31 @@ fn a_settings_address_draws_its_page_and_the_phone_list(cx: &mut TestAppContext)
         "Back lands on the list of pages"
     );
     assert_eq!(ws.read_with(cx, |w, _| w.view), View::Settings);
+}
+
+/// PO point 2: the status line's Review and Replace key are the page's one button face too.
+#[gpui::test]
+fn the_status_line_buttons_are_the_add_key_button(cx: &mut TestAppContext) {
+    use crate::delu_settings::{KeyCheck, Provider};
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.open_settings(crate::settings::Page::Reader, cx)
+    });
+    let height = |cx: &mut VisualTestContext, id: &'static str| {
+        draw(cx, &ws, (1360., 900.));
+        cx.debug_bounds(id)
+            .unwrap_or_else(|| panic!("{id}"))
+            .size
+            .height
+    };
+    assert_eq!(height(cx, "reader-status-review"), gpui::px(30.));
+    cx.update(|_, app| {
+        crate::delu_settings::seed_test_key_check(app, Provider::Anthropic, KeyCheck::Refused);
+    });
+    ws.update(cx, |_, cx| cx.notify());
+    assert_eq!(height(cx, "reader-status-replace"), gpui::px(30.));
 }
 
 #[gpui::test]
@@ -1022,14 +1062,15 @@ fn a_settings_control_hits_where_it_is_painted_after_a_resize(cx: &mut TestAppCo
     for _ in 0..2 {
         draw(cx, &ws, (390., 844.));
     }
+    super::ai_page::connect(&ws, cx);
     for _ in 0..3 {
-        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 1500.));
     }
     let b = cx
         .debug_bounds("reader-cadence-five")
         .expect("the segment is drawn");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 1500.));
     let cadence = crate::settings::prefs().reader.cadence;
     assert_eq!(
         cadence,
@@ -1428,20 +1469,20 @@ fn an_unconfirmed_check_shows_could_not_confirm_with_the_wrong_service_hint(
 #[gpui::test]
 fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 1500.));
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
     for _ in 0..2 {
-        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 1500.));
     }
     ready_remote(&ws, cx);
     for _ in 0..2 {
-        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 1500.));
     }
     if consent_open(&ws, cx) {
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1440., 900.));
+        draw(cx, &ws, (1440., 1500.));
     }
     let b = cx
         .debug_bounds("reader-cadence-five")
@@ -1451,7 +1492,7 @@ fn settings_controls_hit_where_they_are_painted_after_the_held_hint_grows(cx: &m
         "the page shows the hold line after the key is saved"
     );
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 1500.));
     assert!(
         consent_open(&ws, cx),
         "the click at the painted segment reached it (held: Review)"
@@ -1586,7 +1627,6 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
-        Page::Graph,
         Page::Voice,
         Page::Shortcuts,
     ];
@@ -1595,7 +1635,6 @@ fn settings_nav_pages_with_about_as_the_footer(cx: &mut TestAppContext) {
         Page::General,
         Page::Appearance,
         Page::Reader,
-        Page::Graph,
         Page::Shortcuts,
     ];
     assert_eq!(&pages[..expected.len()], &expected, "the pages, in order");
@@ -1938,9 +1977,9 @@ fn a_long_model_list_scrolls_and_filters_at_both_widths(cx: &mut TestAppContext)
     }
 }
 
-/// Spec §9.12: More holds what moved — daily stepper, kinds, caps, battery, full
-/// privacy block, Forget consent and Earlier-note search are absent closed and
-/// present open; tier 1 keeps cadence, daily line and privacy line.
+/// More holds the single switches, kinds, caps, battery, the full privacy block and
+/// Forget consent: absent closed and present open. The page itself keeps the rows, When
+/// and the daily limit with its stepper.
 #[gpui::test]
 fn more_holds_what_moved(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -1952,10 +1991,9 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
     for sel in [
         "reader-battery",
         "reader-kind-0",
-        "reader-cap-more",
-        "reader-cap-less",
         "privacy-guide",
-        "search-meaning",
+        "reader-similar-topic",
+        "reader-compare",
         "reader-privacy-block",
     ] {
         assert!(
@@ -1967,6 +2005,9 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
         "reader-sentence",
         "reader-usage-line",
         "reader-cadence-paragraph",
+        "reader-cap-less",
+        "reader-cap-more",
+        "reader-similar",
     ] {
         assert!(cx.debug_bounds(sel).is_some(), "{sel} stays in tier 1");
     }
@@ -1976,10 +2017,9 @@ fn more_holds_what_moved(cx: &mut TestAppContext) {
     for sel in [
         "reader-battery",
         "reader-kind-0",
-        "reader-cap-more",
-        "reader-cap-less",
         "privacy-guide",
-        "search-meaning",
+        "reader-similar-topic",
+        "reader-compare",
     ] {
         assert!(
             cx.debug_bounds(sel).is_some(),
@@ -2009,14 +2049,14 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
             cx,
         );
     });
-    for (w, h) in [(1280., 1500.), (390., 2100.), (320., 2100.)] {
+    for (w, h) in [(1280., 2400.), (390., 3200.), (320., 3200.)] {
         ws.update(cx, |x, cx| {
             x.open_settings(Page::Reader, cx);
             cx.notify();
         });
         draw(cx, &ws, (w, h));
         draw(cx, &ws, (w, h));
-        // More open: the steppers, kinds and search row are in the same frame.
+        // More open: the steppers, kinds and rows are in the same frame.
         cx.update(|_, cx| crate::delu_settings::set_reader_advanced_open(cx, true));
         draw(cx, &ws, (w, h));
         for sel in [
@@ -2029,7 +2069,7 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
             "reader-cap-more",
             "reader-less",
             "reader-more",
-            "search-meaning",
+            "reader-similar",
             "privacy-guide",
         ] {
             let b = cx
@@ -2055,7 +2095,7 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
         }
         if w <= 390. {
             // Every control the phone touches keeps a 44 px target: the
-            // steppers, the switches, More and the search row.
+            // steppers, the switches, More and the rows.
             for sel in [
                 "reader-advanced",
                 "reader-cap-less",
@@ -2071,7 +2111,7 @@ fn screen_fits_1280_and_390(cx: &mut TestAppContext) {
             }
             // Switches keep their painted track; the 44 px target is a hit
             // area (the tap test proves it), not a bigger box.
-            for sel in ["reader-battery", "reader-kind-0", "search-meaning"] {
+            for sel in ["reader-battery", "reader-kind-0", "reader-similar"] {
                 let b = cx.debug_bounds(sel).expect(sel);
                 assert!(
                     b.size.width <= px(44.) && b.size.height <= px(26.),
@@ -2529,6 +2569,16 @@ fn sentence_names_in_use_and_use_switches_with_undo(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1440., 1200.));
     draw(cx, &ws, (1440., 1200.));
+    // The person's own pick (the check's answer writes none).
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader
+                    .set_model_for(Provider::Anthropic, "claude-sonnet-5-5")
+            },
+            cx,
+        );
+    });
     // Seeded only once the page (and its ReaderUi) exists.
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
@@ -2629,6 +2679,7 @@ fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
                     id: "qwen3:4b".into(),
                     size_bytes: None,
                     context_length: None,
+                    chat: None,
                 }],
             }),
         );
@@ -2663,7 +2714,7 @@ fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
         "the sentence reads Ollama and its model"
     );
     assert!(
-        cx.debug_bounds("Your writing stays on this computer.")
+        cx.debug_bounds("It sends the paragraphs it checks to Ollama, on this computer.")
             .is_some(),
         "the local status line follows the provider in use"
     );
@@ -2761,6 +2812,7 @@ fn missing_model_reads_not_found_and_is_never_replaced(cx: &mut TestAppContext) 
                     id: "qwen3:4b".into(),
                     size_bytes: None,
                     context_length: None,
+                    chat: None,
                 }],
             }),
         );
@@ -2792,14 +2844,14 @@ fn missing_model_reads_not_found_and_is_never_replaced(cx: &mut TestAppContext) 
 fn remembered_models_survive_switching(cx: &mut TestAppContext) {
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
     ready_remote(&ws, cx);
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
     });
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
-    draw(cx, &ws, (1440., 1200.));
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
+    draw(cx, &ws, (1440., 2400.));
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
             app,
@@ -2812,7 +2864,7 @@ fn remembered_models_survive_switching(cx: &mut TestAppContext) {
             KeyCheck::Works("gpt-6.1-terra".into()),
         );
     });
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
     // Each side's model was picked in its menu (a pick per provider).
     ws.update(cx, |w, cx| {
         w.set_pref(
@@ -2824,31 +2876,31 @@ fn remembered_models_survive_switching(cx: &mut TestAppContext) {
             cx,
         );
     });
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.model,
         "claude-sonnet-5-5",
         "Anthropic in use with its model"
     );
-    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.model,
         "gpt-6.1-terra",
         "OpenAI in use with its remembered model"
     );
-    draw(cx, &ws, (1440., 1200.));
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
+    draw(cx, &ws, (1440., 2400.));
     // The first click after a switch's deferred sentence focus is
     // swallowed in the harness; prime with the More row, then Use lands.
-    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-right-Anthropic", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-right-Anthropic", (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.model,
         "claude-sonnet-5-5",
         "back on Anthropic, its model was kept"
     );
-    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.model,
         "gpt-6.1-terra",
@@ -2971,6 +3023,16 @@ fn looking_at_every_row_in_every_state_keeps_the_provider_in_use(cx: &mut TestAp
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
     draw(cx, &ws, (1440., 1200.));
     draw(cx, &ws, (1440., 1200.));
+    // The person's own pick (the check's answer writes none).
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader
+                    .set_model_for(Provider::Anthropic, "claude-sonnet-5-5")
+            },
+            cx,
+        );
+    });
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
             app,
@@ -3272,10 +3334,10 @@ fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
 fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
-    draw(cx, &ws, (1440., 1200.));
-    draw(cx, &ws, (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
+    draw(cx, &ws, (1440., 2400.));
     cx.update(|_, app| {
         crate::delu_settings::seed_local_probe(
             app,
@@ -3286,6 +3348,7 @@ fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
                     id: "qwen3:4b".into(),
                     size_bytes: None,
                     context_length: None,
+                    chat: None,
                 }],
             }),
         );
@@ -3301,18 +3364,18 @@ fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
             cx,
         );
     });
-    draw(cx, &ws, (1440., 1200.));
-    click_and_draw(cx, &ws, "OpenAI", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    draw(cx, &ws, (1440., 2400.));
+    click_and_draw(cx, &ws, "OpenAI", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-remove", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 2400.));
     assert_eq!(
         crate::settings::prefs().reader.provider,
         Provider::OnThisComputer,
         "local stayed in use"
     );
-    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
     assert!(
-        cx.debug_bounds("Nothing. Ollama is on this computer.")
+        cx.debug_bounds("The paragraphs Delu checks go to Ollama, on this computer.")
             .is_some(),
         "the privacy block still follows the local provider in use"
     );
@@ -3532,14 +3595,16 @@ fn undo_restores_the_exact_prior_state_and_dies_with_its_key(cx: &mut TestAppCon
 fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
     use crate::delu_settings::{KeyCheck, Provider};
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1280., 1200.));
+    draw(cx, &ws, (1280., 2400.));
     ready_remote(&ws, cx);
+    // consent already given, so the switch is announced by its toast (and Undo), not the sheet
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.consent_once = true, cx));
     super::mock_bridge(&ws, cx);
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
     });
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
-    draw(cx, &ws, (1280., 1200.));
+    draw(cx, &ws, (1280., 2400.));
     cx.update(|_, app| {
         crate::delu_settings::seed_test_key_check(
             app,
@@ -3552,10 +3617,10 @@ fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
             KeyCheck::Works("gpt-6.1-terra".into()),
         );
     });
-    draw(cx, &ws, (1280., 1200.));
-    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
-    click_and_draw(cx, &ws, "OpenAI", (1280., 1200.));
-    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 1200.));
+    draw(cx, &ws, (1280., 2400.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 2400.));
+    click_and_draw(cx, &ws, "OpenAI", (1280., 2400.));
+    click_and_draw(cx, &ws, "reader-right-OpenAi", (1280., 2400.));
     assert_eq!(crate::settings::prefs().reader.provider, Provider::OpenAi);
     assert!(
         cx.update(|_, app| app
@@ -3568,10 +3633,10 @@ fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
     // row, then Remove, then yes. The first click after the switch's
     // deferred sentence focus is swallowed in the harness: prime with
     // the More row first (the pattern at the switch-back test above).
-    click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
-    click_and_draw(cx, &ws, "Anthropic", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-remove", (1440., 1200.));
-    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 1200.));
+    click_and_draw(cx, &ws, "reader-advanced", (1440., 2400.));
+    click_and_draw(cx, &ws, "Anthropic", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-remove", (1440., 2400.));
+    click_and_draw(cx, &ws, "reader-remove-yes", (1440., 2400.));
     assert!(
         cx.update(|_, app| app
             .global::<crate::delu_settings::ReaderUi>()
@@ -3580,8 +3645,8 @@ fn undo_offer_dies_when_the_previous_key_is_removed(cx: &mut TestAppContext) {
         "removing any key ends the Undo offer at once"
     );
     // The dismissal animates out over a few frames.
-    draw(cx, &ws, (1280., 1200.));
-    draw(cx, &ws, (1280., 1200.));
+    draw(cx, &ws, (1280., 2400.));
+    draw(cx, &ws, (1280., 2400.));
     assert!(
         !cx.update(|window, cx| crate::design::toast::click_action(window, cx, "Undo")),
         "the toast's Undo is gone with the offer"
@@ -3687,6 +3752,8 @@ fn undo_offer_dies_when_the_previous_key_is_replaced(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
     draw(cx, &ws, (1280., 1200.));
     ready_remote(&ws, cx);
+    // consent already given, so the switch is announced by its toast (and Undo), not the sheet
+    ws.update(cx, |w, cx| w.set_pref(|p| p.reader.consent_once = true, cx));
     super::mock_bridge(&ws, cx);
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
@@ -4014,8 +4081,9 @@ fn tab_walk_keeps_every_stop_in_the_fold(cx: &mut TestAppContext) {
 #[gpui::test]
 fn tab_order_holds_the_cadence_the_save_switch_and_more(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
+    super::ai_page::connect(&ws, cx);
     ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
-    draw(cx, &ws, (1440., 1500.));
+    draw(cx, &ws, (1440., 2400.));
     let stops = cx.update(|window, _| window.tab_stops());
     for sel in [
         "reader-cadence-paragraph",
@@ -4031,5 +4099,136 @@ fn tab_order_holds_the_cadence_the_save_switch_and_more(cx: &mut TestAppContext)
                 .any(|h| crate::design::focus::bounds_of(h) == Some(b)),
             "{sel} is a Tab stop"
         );
+    }
+}
+
+/// Owner, 20 Dec 2026: when a key coming into use opens the consent sheet, the sheet is the
+/// announcement (it names the provider): no "Delu now uses ..." toast sits over its title, and
+/// no Undo is left behind. With consent already given the toast speaks alone (the test above).
+#[gpui::test]
+fn the_consent_sheet_replaces_the_switch_toast(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-openai-0000000000");
+    });
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.reader_activate(Provider::OpenAi, cx));
+    draw(cx, &ws, (1440., 900.));
+    assert!(consent_open(&ws, cx), "the key opens the sheet");
+    assert!(
+        !cx.update(|_, app| crate::design::toast::titles(app))
+            .iter()
+            .any(|t| t.starts_with("Delu now uses")),
+        "no switch toast over the sheet's title"
+    );
+    assert!(
+        !cx.update(|window, app| crate::design::toast::click_action(window, app, "Undo")),
+        "no Undo is up"
+    );
+}
+
+/// The model shown and the model that runs come from one resolver: for every provider that can
+/// be in use, with no pick and with a pick, what Settings names is what `reader_choice` hands
+/// the run (an empty pick there means the tier map's default, which is what is shown).
+#[gpui::test]
+fn the_shown_model_is_the_model_that_runs_for_every_provider(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, reader_choice, shown_model};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|_, app| crate::delu_settings::use_test_secrets(app));
+    let mut covered = 0;
+    for p in Provider::ALL {
+        if p == Provider::NotConnected
+            || p.is_local()
+            || p.caps().auth != crate::delu_settings::Auth::ApiKey
+        {
+            continue;
+        }
+        cx.update(|_, app| {
+            crate::delu_settings::save_test_key(app, p, "sk-agree-0000000000000000")
+        });
+        for pick in [None, Some("zz-picked-model")] {
+            let mut prefs = crate::settings::prefs();
+            prefs.reader.pick_provider(p);
+            prefs.reader.set_model_for(p, pick.unwrap_or(""));
+            crate::settings::set_prefs_for_test(prefs);
+            let (shown, missing, choice) = cx.update(|_, app| {
+                let prefs = crate::settings::prefs().reader;
+                let (shown, missing) = shown_model(app, &prefs, p);
+                (shown, missing, reader_choice(app))
+            });
+            if choice.provider != p {
+                continue;
+            }
+            if missing {
+                // A gone pick stays, flagged: the run is handed the same string and refuses it.
+                assert_eq!(choice.model, shown, "{p:?}: the flagged pick is the run's");
+                continue;
+            }
+            let run = if choice.model.is_empty() {
+                p.kind()
+                    .and_then(|k| k.default_model())
+                    .unwrap_or_default()
+                    .to_owned()
+            } else {
+                choice.model.clone()
+            };
+            assert_eq!(shown, run, "{p:?} ({pick:?}): shown and run agree");
+            covered += 1;
+        }
+    }
+    assert!(covered >= 8, "the providers covered: {covered}");
+}
+
+/// One answer to "which model is shown": the toast, the row's line, the face and the ticked
+/// menu row all read `shown_model`, so with no pick it is the provider's default, else its
+/// first bundled model, and a live list in another order (or one that adds models) moves it
+/// nowhere. A saved pick wins over both.
+#[gpui::test]
+fn the_shown_model_is_one_answer_the_default_else_the_first_listed(cx: &mut TestAppContext) {
+    use crate::delu_settings::{Provider, shown_model};
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (1440., 900.));
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1440., 900.));
+    for p in [
+        Provider::Anthropic,
+        Provider::OpenAi,
+        Provider::OpenRouter,
+        Provider::OpenCode,
+        Provider::OpenCodeGo,
+    ] {
+        let want = p
+            .kind()
+            .and_then(|k| k.default_model())
+            .map(str::to_owned)
+            .or_else(|| p.models().first().map(|m| (*m).to_owned()))
+            .unwrap_or_default();
+        let mut prefs = crate::settings::prefs().reader;
+        prefs.set_model_for(p, "");
+        let none = cx.update(|_, app| shown_model(app, &prefs, p));
+        assert_eq!(
+            none,
+            (want.clone(), false),
+            "{p:?}: no pick shows the default"
+        );
+        // a live list that opens with another model, plus one more
+        ws.update(cx, |_, cx| {
+            crate::delu_settings::seed_test_live_models(cx, p, &["zz-other-model", "aa-new-model"]);
+        });
+        let live = cx.update(|_, app| shown_model(app, &prefs, p));
+        assert_eq!(live.0, want, "{p:?}: a live list does not move the default");
+        // a saved pick wins
+        let listed = cx.update(|_, app| {
+            p.effective_models(crate::delu_settings::live_models_for(app, p).as_deref(), "")
+        });
+        let pick = listed.last().expect("a listed model").clone();
+        prefs.set_model_for(p, &pick);
+        let picked = cx.update(|_, app| shown_model(app, &prefs, p));
+        assert_eq!(picked.0, pick, "{p:?}: a saved pick is the one shown");
     }
 }

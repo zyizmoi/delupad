@@ -97,6 +97,13 @@ pub fn add_tensions(
             State::Stale | State::Uncertain | State::Detached => Status::Stale,
             _ => Status::Live,
         };
+        // A low answer is never a relation (§3): it can stay a margin note, but it is no
+        // line and no count. One the person answered is kept, so it is not asked again.
+        if ann.confidence == Some(Confidence::Low)
+            && !matches!(status, Status::Dismissed | Status::Confirmed)
+        {
+            continue;
+        }
         if let Some(existing) = data.edge_mut(&id) {
             if status == Status::Dismissed {
                 existing.status = status;

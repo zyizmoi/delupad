@@ -217,7 +217,7 @@ fn getting_started_teaches_the_palette_on_pointer_only(cx: &mut TestAppContext) 
     let (ws, cx) = open_with_note(cx);
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.getting_started_seen = false, cx);
-        w.gs_open_at(1, false, cx);
+        w.gs_open_at(2, false, cx);
     });
     draw(cx, &ws, (1280., 800.));
     assert!(

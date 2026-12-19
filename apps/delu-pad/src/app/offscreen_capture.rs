@@ -28,7 +28,7 @@
 //!
 //! ```sh
 //! NPE_SHOT=/tmp/shot.png NPE_LIB=/tmp/lib NPE_NOTE=Blocks NPE_SIZE=1000x900 \
-//!   cargo test -p delu-pad --bin delu-pad note_page_offscreen -- --exact
+//!   cargo xtask shot note-page
 //! ```
 
 use crate::app::Workspace;
@@ -69,6 +69,7 @@ fn checked_lib() -> std::path::PathBuf {
 }
 
 #[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot note-page"]
 fn note_page_offscreen() {
     let Ok(shot) = std::env::var("NPE_SHOT") else {
         return;
@@ -203,8 +204,8 @@ fn note_page_offscreen() {
                 "settings" => workspace.open_settings(crate::settings::Page::Reader, cx),
                 "gs4" | "gs1" => {
                     workspace.set_pref(|p| p.getting_started_seen = false, cx);
-                    let step = if page == "gs4" { 4 } else { 1 };
-                    workspace.gs_open_at(step, step == 0, cx);
+                    let step = if page == "gs4" { 5 } else { 2 };
+                    workspace.gs_open_at(step, step <= 1, cx);
                 }
                 other => panic!("unknown NPE_PAGE {other}"),
             })
@@ -841,6 +842,7 @@ fn note_page_offscreen() {
 /// recover-working, recover-done, consent-recover, remove, delete),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
 #[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot dsync"]
 fn dsync_offscreen() {
     let Some(shot_raw) = std::env::var("DSYNC_SHOT").ok() else {
         return;
@@ -1049,16 +1051,17 @@ fn dsync_offscreen() {
 /// `AI_SHOT` names the PNG. Env: `AI_SHOT_STATE` one of in-use-anthropic,
 /// in-use-openai (Anthropic's key saved beside it), in-use-anthropic-nokey,
 /// model-menu, just-switched, could-not-reach, offline, failed-save,
-/// removing, header-hint, getting-started, or the owner's QA states:
+/// removing, header-hint, getting-started, getting-started-picker(-long), or the owner's QA states:
 /// nothing-connected, permission-missing, row-open-no-key, key-refused,
 /// more-open; `AI_SIZE` WxH (default 1280x900); `AI_LOOK` light|dark
 /// (default light).
 ///
 /// ```sh
 /// AI_SHOT=target/shots/ai-settings/in-use-anthropic-light-1280.png \
-///   cargo test -p delu-pad --bin delu-pad ai_settings_offscreen -- --exact
+///   cargo xtask shot ai-settings
 /// ```
 #[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot ai-settings"]
 fn ai_settings_offscreen() {
     use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
     let Some(out_raw) = std::env::var("AI_SHOT").ok() else {
@@ -1402,7 +1405,7 @@ fn ai_settings_offscreen() {
             anthropic_in_use(&mut cx, &frame, false);
             ws.update(&mut cx, |w, cx| {
                 w.set_pref(|p| p.getting_started_seen = false, cx);
-                w.gs_open_at(4, false, cx);
+                w.gs_open_at(5, false, cx);
                 cx.notify();
             });
             cx.run_until_parked();
@@ -1410,6 +1413,38 @@ fn ai_settings_offscreen() {
                 std::thread::sleep(Duration::from_millis(200));
                 frame(&mut cx);
             }
+        }
+        "getting-started-picker" | "getting-started-picker-long" => {
+            // The last Getting started screen with a provider in use and its model picker open.
+            // Opened with nothing connected; the key lands during the visit, so the connected
+            // row stays open onto the "Delu uses ..." sentence and its picker.
+            ws.update(&mut cx, |w, cx| {
+                w.set_pref(|p| p.getting_started_seen = false, cx);
+                w.gs_open_at(5, false, cx);
+                cx.notify();
+            });
+            cx.run_until_parked();
+            frame(&mut cx);
+            anthropic_in_use(&mut cx, &frame, false);
+            for _ in 0..4 {
+                std::thread::sleep(Duration::from_millis(200));
+                frame(&mut cx);
+            }
+            if state == "getting-started-picker-long" {
+                // a long list: the Settings menu's filter row and height cap show
+                let ids: Vec<String> = (0..40).map(|i| format!("claude-sample-{i:02}")).collect();
+                let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+                ws.update(&mut cx, |_, cx| {
+                    crate::delu_settings::seed_test_live_models(
+                        cx,
+                        crate::delu_settings::Provider::Anthropic,
+                        &refs,
+                    );
+                });
+                frame(&mut cx);
+            }
+            click(&mut cx, "reader-model");
+            frame(&mut cx);
         }
         other => panic!("unknown AI_SHOT_STATE {other:?}"),
     }
@@ -1441,9 +1476,10 @@ fn ai_settings_offscreen() {
 ///
 /// ```sh
 /// TONE_SHOT_DIR=target/shots/tone-live \
-///   cargo test -p delu-pad --bin delu-pad tone_sheet_offscreen -- --exact
+///   cargo xtask shot tone-sheet
 /// ```
 #[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot tone-sheet"]
 fn tone_sheet_offscreen() {
     use crate::delu_reader::state::{Card, CoreKind};
     use delu_annot::{Anchor, Annotation, Author, Kind};

@@ -276,7 +276,7 @@ fn getting_started_in_another_window_takes_no_key(cx: &mut TestAppContext) {
     let mut second = Win::new(ws, cx);
     first
         .ws
-        .update(&mut first.cx, |w, cx| w.gs_open_at(0, false, cx));
+        .update(&mut first.cx, |w, cx| w.gs_open_at(1, false, cx));
     draw(&mut first.cx, &first.ws, SIZE);
     let card = |win: &mut Win| {
         win.ws.update(&mut win.cx, |w, cx| {

@@ -1,0 +1,39 @@
+# cargo-nextest profile for the Delupad workspace (cargo install cargo-nextest --locked; it lives in
+# ~/.cargo, nothing is vendored). `cargo test` stays the gate's runner; this is the second way to run the
+# same tests, with a time per test, a flag on slow ones and a JUnit report.
+#
+#   cargo nextest run -p delu-pad                 the default profile (flags tests over 20 s)
+#   cargo nextest run -p delu-pad -P ci           the CI profile (also kills a test stuck over 5 min)
+#
+# The repo's build queue takes `cargo nextest run` like `cargo test` (scripts/cargo-cache.sh puts the
+# queue shim first on PATH; docs/development/build-queue.md). Doctests are not run by nextest: run
+# `cargo test --doc` for those.
+#
+# Sources: https://nexte.st/docs/features/slow-tests/ (slow-timeout), .../configuration/test-groups/
+# (test groups), .../machine-readable/junit/ (JUnit), .../features/retries/ (retries).
+
+[profile.default]
+# A test over 20 s is named while the run goes on and in the summary; nothing is killed.
+slow-timeout = { period = "20s" }
+# A test that fails fails: no retry hides a flake. If retries are ever turned on, also set
+# flaky-result = "fail" so a flaky pass still fails the run.
+retries = 0
+# Every test's time, for the next audit: target/nextest/default/junit.xml.
+junit = { path = "junit.xml" }
+
+[profile.ci]
+inherits = "default"
+# Name a test at 20 s, kill it (SIGTERM, then SIGKILL after the grace period) at 15 x 20 s = 5 min.
+slow-timeout = { period = "20s", terminate-after = 15, grace-period = "10s" }
+# Run every test and report all failures, as `cargo test --no-fail-fast` does.
+fail-fast = false
+retries = 0
+
+# The key grids drive a whole Workspace each; many at once on a loaded Mac make a draw slower than the
+# animation guard in keys_rule.rs. At most four at a time, whatever the thread count.
+[test-groups]
+key-grids = { max-threads = 4 }
+
+[[profile.default.overrides]]
+filter = 'test(/::card_keys::table::rule::/) | test(/::card_keys::table::frames::/)'
+test-group = 'key-grids'

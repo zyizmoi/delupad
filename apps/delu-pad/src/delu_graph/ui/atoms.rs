@@ -132,8 +132,17 @@ pub(crate) fn num(s: impl Into<SharedString>) -> Div {
         .child(s.into())
 }
 
+/// Where a sample's line is drawn, from and to: the equals and unequal signs stand in a gap, so
+/// they need no box of their own behind them and sit on any ground.
+fn sample_spans(f: Filter, w: f32) -> Vec<[f32; 2]> {
+    match f {
+        Filter::Backs | Filter::Pulls => vec![[0., w / 2. - 7.], [w / 2. + 7., w]],
+        _ => vec![[0., w]],
+    }
+}
+
 /// The line sample of a relation (the chips double as the legend): w px wide, 16 high, drawn flat.
-pub(crate) fn sample(f: Filter, proposed: bool, w: f32, bg: Hsla) -> impl IntoElement {
+pub(crate) fn sample(f: Filter, w: f32, bg: Hsla) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, window, cx| {
@@ -145,23 +154,26 @@ pub(crate) fn sample(f: Filter, proposed: bool, w: f32, bg: Hsla) -> impl IntoEl
                 Filter::SameQuestion => (EdgeStyle::Question, Some(Tile::Question), false),
                 Filter::Cites => (EdgeStyle::Cites, Some(Tile::Quote), false),
                 Filter::Tags => (EdgeStyle::Tag, Some(Tile::Hash), false),
-                Filter::Backs => (EdgeStyle::Supports, None, true),
+                // no arrowhead: the sign alone tells it from a link's arrow line, without colour
+                Filter::Backs => (EdgeStyle::Supports, None, false),
                 Filter::Expands => (EdgeStyle::Expands, None, true),
                 Filter::Pulls => (EdgeStyle::Tension, None, false),
             };
-            let e = DrawEdge {
-                a: [0., mid],
-                b: [w, mid],
-                style,
-                proposed,
-                arrow,
-                tile: None,
-                count: 1,
-                src: None,
-                vis: true,
-            };
+            let edges = sample_spans(f, w)
+                .into_iter()
+                .map(|[from, to]| DrawEdge {
+                    a: [from, mid],
+                    b: [to, mid],
+                    style,
+                    arrow,
+                    tile: None,
+                    count: 1,
+                    src: None,
+                    vis: true,
+                })
+                .collect();
             let fr = super::scene::Frame {
-                edges: vec![e],
+                edges,
                 ..Default::default()
             };
             super::paint::paint_frame(&fr, o, window, cx);
@@ -193,13 +205,12 @@ pub(crate) fn sample(f: Filter, proposed: bool, w: f32, bg: Hsla) -> impl IntoEl
                     cx,
                 );
             }
-            if f == Filter::Pulls {
-                let tb = Bounds::new(
-                    point(o.x + px(w / 2. - 8.), o.y + px(mid - 8.)),
-                    size(px(16.), px(16.)),
-                );
-                window.paint_quad(fill(tb, bg).corner_radii(px(4.)));
-                let line = shape("\u{2260}", 11., 700., false, plum().ink, window);
+            if let Some((sign, ink)) = match f {
+                Filter::Backs => Some(("=", c(Token::Ink2))),
+                Filter::Pulls => Some(("\u{2260}", plum().ink)),
+                _ => None,
+            } {
+                let line = shape(sign, 11., 700., false, ink, window);
                 let _ = line.paint(
                     point(o.x + px(w / 2.) - line.width / 2., o.y + px(mid - 7.)),
                     px(14.),
@@ -214,4 +225,23 @@ pub(crate) fn sample(f: Filter, proposed: bool, w: f32, bg: Hsla) -> impl IntoEl
     .w(px(w))
     .h(px(16.))
     .flex_none()
+}
+
+#[cfg(test)]
+mod sample_tests {
+    use super::{Filter, sample_spans};
+
+    #[test]
+    fn the_agrees_and_disagrees_signs_stand_in_a_gap_of_their_line() {
+        for (f, w) in [Filter::Backs, Filter::Pulls]
+            .into_iter()
+            .flat_map(|f| [(f, 22.), (f, 28.)])
+        {
+            let spans = sample_spans(f, w);
+            assert_eq!(spans.len(), 2, "{f:?} {spans:?}");
+            assert!(spans[0][1] <= w / 2. - 4. && spans[1][0] >= w / 2. + 4.);
+        }
+        // a link keeps one unbroken line
+        assert_eq!(sample_spans(Filter::Links, 22.), [[0., 22.]]);
+    }
 }

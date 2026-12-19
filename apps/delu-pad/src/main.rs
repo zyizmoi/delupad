@@ -144,6 +144,8 @@ mod android;
 mod autosave;
 mod bundle;
 mod delu;
+mod delu_ai_page;
+mod delu_ai_rows;
 mod delu_consent;
 mod delu_egress;
 mod delu_face;
