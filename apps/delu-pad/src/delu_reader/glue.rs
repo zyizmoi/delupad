@@ -436,7 +436,7 @@ impl Workspace {
                         .text_size(px(13.))
                         .font_weight(FontWeight(650.))
                         .text_color(c(Token::Ink3))
-                        .child(format!("Linked here \u{b7} {}", self.shell.linked.len())),
+                        .child(format!("Linked \u{b7} {}", self.shell.linked.len())),
                 )
                 .child(rows)
                 .into_any_element(),
@@ -1549,11 +1549,31 @@ impl Workspace {
         self.set_pref(|p| p.reader.stops = kept, cx);
     }
 
+    /// The folders Delu skips, as the reader knows its notes. A document without a `.md`
+    /// file goes by its id there, so an open one in a skipped folder is named too.
+    fn reader_skipped(&self) -> Vec<String> {
+        let mut folders = crate::settings::prefs().graph.ignore_folders;
+        let open = self
+            .current
+            .as_ref()
+            .and_then(|id| self.entries.iter().find(|e| &e.id == id));
+        if let Some(e) = open
+            && crate::delu_graph::prefs::in_folders(&folders, &e.meta.rel)
+        {
+            folders.push(reader_path(e));
+        }
+        folders
+    }
+
     /// Makes the session run on the provider and model the settings name now. Cheap when nothing changed.
     pub(crate) fn reader_sync_client(&mut self, cx: &mut Context<Self>) {
         // What the key store said since the last look reaches the record first, so the choice
         // below is made from it.
         self.reader_settle_saved_keys(cx);
+        let skipped = self.reader_skipped();
+        if let Some(b) = self.reader.bridge.as_mut() {
+            b.set_skipped_folders(skipped);
+        }
         let choice = crate::delu_settings::reader_choice(cx);
         let prefs = crate::settings::prefs().reader;
         // The consent sheet's answer is part of the settings, not the client: it changes while the
@@ -1598,13 +1618,13 @@ impl Workspace {
         if self.reader.choice.as_ref() == Some(&choice) {
             return;
         }
+        let switched = self.reader.choice.is_some();
         #[cfg(not(target_family = "wasm"))]
         let bearer: Option<provider::Bearer> = Some(std::sync::Arc::new(
             super::chatgpt::Bearer::new(crate::delu_settings::secrets(cx)),
         ));
         #[cfg(target_family = "wasm")]
         let bearer: Option<provider::Bearer> = None;
-        let switched = self.reader.choice.is_some();
         let secrets = crate::delu_settings::secrets(cx);
         let mut built = crate::delu_egress::build(
             &choice,
@@ -1670,6 +1690,10 @@ impl Workspace {
         self.reader.refusal = built.refusal;
         self.reader.test_double = built.test_double;
         self.reader.choice = Some(choice);
+        // another provider, or none: what × hid on the list may be over
+        if switched {
+            self.gx_line_settle(cx);
+        }
     }
 
     /// What the machine says right now: window focus, battery, low power.
@@ -1898,6 +1922,8 @@ impl Workspace {
     /// Focus, blur, visibility or charging changed (web DOM events, window activation): a blur
     /// finishes the paragraph, then the gates are looked at again.
     pub(crate) fn reader_env_changed(&mut self, cx: &mut Context<Self>) {
+        // A window coming forward is when a connection may have changed where nothing says so.
+        self.similar_drive(false, cx);
         // Focus cannot change during the sync below, so read it first and resolve the index
         // (a whole-note parse) only when leaving: a focus or charging event parses nothing.
         let focused = self.reader_sense().focused;
@@ -2451,6 +2477,12 @@ impl Workspace {
             return;
         }
         self.reader_sync_client(cx);
+        // A note in a folder Delu skips asks for nothing by itself, the sheet included.
+        if let Some(path) = self.reader.path.as_deref()
+            && self.reader.bridge.as_ref().is_some_and(|b| b.skips(path))
+        {
+            return;
+        }
         // H1: the on-save path is automatic — a used-up plan stops it too
         // (Check me, in `reader_check_from`, is the only exception).
         if self.reader.automatic_held(super::clock::now_ms()) {
@@ -2909,6 +2941,17 @@ impl Workspace {
         // The one path that sends a reader run: none may start while the consent sheet is open.
         if self.reader.consent_held {
             forget_interrupted(&check);
+            return;
+        }
+        // The last gate for a folder Delu skips: only the person's own check reads it.
+        if !run.plan().manual
+            && self
+                .reader
+                .bridge_for(top.as_deref())
+                .is_some_and(|b| b.skips(run.path().as_str()))
+        {
+            forget_interrupted(&check);
+            self.reader_unstarted(run, "skipped folder");
             return;
         }
         // Every automatic path knows "stopped" here (tick and on-save above
@@ -7181,6 +7224,7 @@ fn llm_error_label(e: &super::bridge::BridgeError) -> &'static str {
     match e {
         super::bridge::BridgeError::Reader(re) => match re {
             delu_reader::ReaderError::NoKinds => "no_kinds",
+            delu_reader::ReaderError::Skipped => "skipped_folder",
             delu_reader::ReaderError::Response(_) => "unreadable",
             delu_reader::ReaderError::Llm(LlmError::InvalidResponse(_)) => "unreadable",
             delu_reader::ReaderError::Llm(LlmError::Truncated) => "truncated",

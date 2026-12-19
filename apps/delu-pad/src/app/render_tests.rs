@@ -18,6 +18,9 @@ mod build_libraries;
 #[path = "render_tests/card_keys.rs"]
 mod card_keys;
 
+mod ai_page;
+mod cards;
+
 mod check_nav;
 #[cfg(not(target_family = "wasm"))]
 #[path = "render_tests/comment_undo.rs"]
@@ -44,6 +47,8 @@ mod formatting;
 mod getting_started;
 mod graph;
 
+mod last_line;
+
 mod held_keys;
 mod held_outside;
 #[path = "render_tests/held_platforms.rs"]
@@ -67,6 +72,8 @@ mod new_note;
 
 #[cfg(not(target_family = "wasm"))]
 mod notes_kept;
+
+mod one_yes;
 
 mod overlap_marks;
 
@@ -92,6 +99,8 @@ mod region_counts;
 mod settings;
 
 mod sidebar;
+mod similar_load;
+mod similar_off;
 
 mod surfaces;
 
@@ -4177,10 +4186,10 @@ fn drag_polish_selected(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> S
 }
 
 #[cfg(not(target_family = "wasm"))]
-struct GraphNoticeAndRow(gpui::Entity<Workspace>);
+struct GraphNotice(gpui::Entity<Workspace>);
 
 #[cfg(not(target_family = "wasm"))]
-impl gpui::Render for GraphNoticeAndRow {
+impl gpui::Render for GraphNotice {
     fn render(
         &mut self,
         _: &mut gpui::Window,
@@ -4189,12 +4198,7 @@ impl gpui::Render for GraphNoticeAndRow {
         use gpui::{ParentElement, Styled};
         self.0.update(cx, |w, cx| {
             let notice = w.gx_notice(cx);
-            let row = w.sync_search_row(cx);
-            gpui::div()
-                .relative()
-                .size_full()
-                .children(notice)
-                .child(row)
+            gpui::div().relative().size_full().children(notice)
         })
     }
 }

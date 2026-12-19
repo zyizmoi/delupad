@@ -404,14 +404,13 @@ impl UndoList {
 
 /// Why automatic reads are paused, in the words the bar and the Connections
 /// panel share ("paused on battery"). `None` for holds with their own line
-/// (consent, a lost window) and for no hold.
+/// (consent, a lost window), with no AI and for no hold.
 pub(crate) fn held_phrase(held: Hold) -> Option<&'static str> {
     match held {
         Hold::Battery => Some("paused on battery"),
         Hold::LowPower => Some("paused in low-power mode"),
         Hold::DailyLimit => Some("paused at today's limit"),
         Hold::HourlyLimit => Some("paused at this hour's limit"),
-        Hold::NoProvider => Some("paused until an AI is connected"),
         _ => None,
     }
 }
@@ -442,6 +441,10 @@ pub(crate) mod say {
     pub(crate) const NOTHING: &str = "Delu read this and has nothing to ask.";
     /// The model's answer could not be read.
     pub(crate) const UNREADABLE: &str = "Delu couldn't read the answer.";
+    /// "Ask questions about my writing" is switched off.
+    pub(crate) const QUESTIONS_OFF: &str = "Ask questions about my writing is off.";
+    /// "Spot where notes agree or disagree" is on, but comparing pairs of notes is off.
+    pub(crate) const COMPARE_OFF: &str = "Comparing notes is switched off in More";
 
     /// A model on this computer is loading before it can read.
     pub(crate) const LOADING: &str = "Loading your local model\u{2026}";
@@ -2154,10 +2157,8 @@ mod tests {
             held_phrase(Hold::HourlyLimit),
             Some("paused at this hour's limit")
         );
-        assert_eq!(
-            held_phrase(Hold::NoProvider),
-            Some("paused until an AI is connected")
-        );
+        // With no AI nothing is paused: the bar shows the face alone.
+        assert_eq!(held_phrase(Hold::NoProvider), None);
         assert_eq!(held_phrase(Hold::Stopped), None);
     }
 

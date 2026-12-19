@@ -3886,10 +3886,9 @@ fn held_return_on_the_consent_sheet_never_reaches_the_note(cx: &mut TestAppConte
     let snap0 = note_snapshot(&ws, cx);
     held_key_press(&ws, cx, SURFACE_SIZE, enter_keystroke(), 3, true);
     assert_eq!(note_snapshot(&ws, cx), snap0, "consent: note byte for byte");
-    assert!(
-        !consent_open(&ws, cx),
-        "consent: the fresh press took the sheet"
-    );
+    // Return never says yes by itself: the sheet waits for one of its buttons.
+    assert!(consent_open(&ws, cx), "consent: the sheet is still up");
+    assert!(!crate::settings::prefs().reader.consent_once);
 }
 
 #[gpui::test]
@@ -5417,46 +5416,35 @@ fn the_consent_sheet_draws_on_a_phone_a_tablet_and_a_desktop(cx: &mut TestAppCon
     }
 }
 
-/// At 390 the consent sheet stacks each fact label above its value, so the "Your key" row
-/// wraps full width and sits wholly inside the sheet; and the "Goes to" host stands on its
-/// own mono line under "OpenCode Go", with no separator glyph between them on one line.
+/// At 390 every line of the sheet, and both buttons, sit wholly inside it.
 #[gpui::test]
-fn the_consent_sheet_at_390_keeps_your_key_whole_and_the_host_on_its_own_line(
-    cx: &mut TestAppContext,
-) {
+fn the_consent_sheet_at_390_keeps_every_line_whole(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     ready_remote_as(&ws, cx, crate::delu_settings::Provider::OpenCodeGo);
     draw(cx, &ws, (390., 844.));
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
     draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
     let sheet = cx
         .debug_bounds("consent-sheet")
         .expect("the sheet is drawn");
-    let key = cx
-        .debug_bounds("consent-your-key")
-        .expect("the Your key value is drawn");
-    assert!(
-        key.origin.x >= sheet.origin.x
-            && key.origin.y >= sheet.origin.y
-            && key.right() <= sheet.right()
-            && key.bottom() <= sheet.bottom(),
-        "the Your key row is fully visible inside the sheet at 390: {key:?} in {sheet:?}"
-    );
-    let name = cx
-        .debug_bounds("consent-goes-to-name")
-        .expect("the provider name is drawn");
-    let host = cx
-        .debug_bounds("consent-goes-to-host")
-        .expect("the host is drawn");
-    assert!(
-        host.origin.y >= name.bottom(),
-        "the host stands on its own line under OpenCode Go at 390: host {host:?}, name {name:?}"
-    );
-    assert!(
-        (f32::from(host.origin.x) - f32::from(name.origin.x)).abs() <= 0.5,
-        "the host aligns under the provider name, no separator glyph: host {host:?}, name {name:?}"
-    );
+    for name in [
+        "consent-title",
+        "consent-writing",
+        "consent-passages",
+        "consent-upstream",
+        "consent-limit",
+        "consent-switch-off",
+        "consent-turn-on",
+        "consent-not-now",
+    ] {
+        let line = cx.debug_bounds(name).expect(name);
+        assert!(
+            line.origin.x >= sheet.origin.x && line.right() <= sheet.right(),
+            "{name} is inside the sheet at 390: {line:?} in {sheet:?}"
+        );
+    }
 }
 
 /// The consent sheet closes like every other transient surface: it stays drawn for its exit (the
@@ -7379,19 +7367,19 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     use crate::delu_settings::Provider;
 
     let (ws, cx) = open_with_text(cx, &long_note());
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     ready_remote(&ws, cx);
     // a second remote with a key: picking it must hold too, not drop the sheet
     cx.update(|_, app| {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-test-000000000000");
     });
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     let (mock, http) = fake_bridge_http(&ws, cx);
     ws.update(cx, |w, cx| {
         w.open_settings(crate::settings::Page::Reader, cx)
     });
     for _ in 0..2 {
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
     }
 
     let held = |cx: &mut VisualTestContext| ws.read_with(cx, |w, _| w.reader.consent_held);
@@ -7412,7 +7400,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             .debug_bounds(name)
             .unwrap_or_else(|| panic!("{at}: {name} is drawn"));
         cx.simulate_click(b.center(), gpui::Modifiers::none());
-        // Tall: the always-open provider list pushes More below a 900 fold.
+        // Tall: the provider list and the rows push When and More below a 900 fold.
         draw(cx, &ws, (1360., 1500.));
     };
 
@@ -7439,24 +7427,14 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         );
         assert_still_held(cx, at);
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
         assert_still_held(cx, at);
     }
 
-    // The sheet's own cadence rows save only with Turn on Delu (a dismiss writes nothing).
+    // The sheet's Not now writes nothing and leaves the hold.
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    draw(cx, &ws, (1360., 900.));
-    for (name, at) in [
-        ("consent-cadence-0", "sheet Paragraph"),
-        ("consent-cadence-1", "sheet Every 5 minutes"),
-    ] {
-        click(cx, name, at);
-        assert_eq!(stored(), cadence_before, "{at}: no write before the choice");
-        assert_eq!(consent_pending(&ws, cx), None, "{at}: no request queued");
-        assert_still_held(cx, at);
-    }
-    ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
+    click(cx, "consent-not-now", "sheet Not now");
     assert_eq!(stored(), cadence_before, "Not now keeps the stored cadence");
     assert_still_held(cx, "sheet Not now");
     // The caps and battery rows live behind More now.
@@ -7481,7 +7459,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     assert!(consent_open(&ws, cx), "Review opens the sheet");
     assert_still_held(cx, "status Review");
     ws.update(cx, |w, cx| w.consent_dismiss(cx));
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     assert_still_held(cx, "status Review, dismissed");
 
     // Every listed provider row: a keyed remote keeps the hold; a local or keyless one has
@@ -7528,11 +7506,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         .debug_bounds(Provider::OpenAi.name())
         .expect("OpenAI row");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    draw(cx, &ws, (1360., 900.));
+    draw(cx, &ws, (1360., 1500.));
     assert!(held(cx), "the keyed remote holds again");
     if consent_open(&ws, cx) {
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
     }
     let _ = fake_bridge_http(&ws, cx);
 
@@ -7552,7 +7530,7 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
             continue;
         }
         ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
         let ran = cx.update(|window, cx| {
             ws.update(cx, |w, cx| {
                 w.open_search(window, cx);
@@ -7566,12 +7544,12 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
                 true
             })
         });
-        draw(cx, &ws, (1360., 900.));
+        draw(cx, &ws, (1360., 1500.));
         assert!(ran, "{at}: the command is in the palette");
         if consent_open(&ws, cx) {
             assert_still_held(cx, &at);
             ws.update(cx, |w, cx| w.consent_dismiss(cx));
-            draw(cx, &ws, (1360., 900.));
+            draw(cx, &ws, (1360., 1500.));
         } else {
             assert_still_held(cx, &at);
         }
@@ -7590,11 +7568,9 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
     );
 }
 
-/// The sheet preselects the saved cadence while the bar still describes the hold, and the
-/// consequence line under the control comes from the same Cadence table.
-#[cfg(not(target_family = "wasm"))]
+/// The sheet asks for one yes and changes no setting: the saved cadence stays as it was.
 #[gpui::test]
-fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &mut TestAppContext) {
+fn the_consent_sheet_leaves_the_saved_cadence_alone(cx: &mut TestAppContext) {
     use crate::delu_settings::Cadence;
 
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -7606,14 +7582,6 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
     draw(cx, &ws, (1360., 900.));
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
     draw(cx, &ws, (1360., 900.));
-    assert!(
-        cx.debug_bounds("consent-cadence-2").is_some(),
-        "the saved On ask row is drawn"
-    );
-    assert!(
-        cx.debug_bounds("consent-cadence-note").is_some(),
-        "the consequence line is under the cadence control"
-    );
     assert!(
         ws.read_with(cx, |w, cx| w
             .reader
@@ -7627,9 +7595,39 @@ fn the_consent_sheet_preselects_the_saved_cadence_while_the_bar_says_held(cx: &m
     assert!(!ws.read_with(cx, |w, _| w.reader.consent_held));
 }
 
-/// PO-FINDINGS 35: on a phone the consent body scrolls under the pinned
-/// footer, and it says so: a chevron chip on the footer's edge while
-/// more is below, so "Your key" is never a heading with nothing under it.
+/// A toast never stands on the sheet: a press where the two meet is the sheet's, so the toast
+/// does not take the keys.
+#[gpui::test]
+fn a_toast_stays_under_the_consent_sheet(cx: &mut TestAppContext) {
+    // The sheet slides in on the wall clock; where it stands is what is measured here.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, &long_note());
+    draw(cx, &ws, (390., 844.));
+    ready_remote(&ws, cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.consent_declined = false, cx)
+    });
+    ws.update(cx, |_, cx| crate::delu_consent::review(cx));
+    draw(cx, &ws, (360., 420.));
+    draw(cx, &ws, (360., 420.));
+    ws.update(cx, |w, cx| w.show_toast("Delu now uses a provider.", cx));
+    draw(cx, &ws, (360., 420.));
+    draw(cx, &ws, (360., 420.));
+    let toast = cx.debug_bounds("toaster").expect("the toast is drawn");
+    let sheet = cx.debug_bounds("consent-sheet").expect("the sheet is up");
+    let both = toast.intersect(&sheet);
+    assert!(
+        both.size.width > px(0.) && both.size.height > px(0.),
+        "the two meet here: {toast:?} {sheet:?}"
+    );
+    let before = cx.update(|window, cx| window.focused(cx));
+    cx.simulate_click(both.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(cx.update(|window, cx| window.focused(cx)), before);
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    crate::design::motion::set_test_level(None);
+}
+
 #[gpui::test]
 fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, &long_note());
@@ -7639,15 +7637,15 @@ fn the_consent_sheet_shows_more_below_on_a_short_phone(cx: &mut TestAppContext) 
         w.set_pref(|p| p.reader.consent_declined = false, cx)
     });
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
-    draw(cx, &ws, (360., 640.));
-    draw(cx, &ws, (360., 640.));
+    draw(cx, &ws, (360., 420.));
+    draw(cx, &ws, (360., 420.));
     assert!(
         cx.debug_bounds("consent-more-below").is_some(),
         "the more-below chevron is drawn while the body overflows"
     );
     assert!(
-        cx.debug_bounds("consent-your-key").is_some(),
-        "the Your key fact is drawn (below the fold, reachable by scroll)"
+        cx.debug_bounds("consent-switch-off").is_some(),
+        "the last line is drawn (below the fold, reachable by scroll)"
     );
     assert!(
         cx.debug_bounds("consent-turn-on").is_some(),
@@ -8568,6 +8566,8 @@ fn text_focused(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> bool {
 /// note). It shows no chips, so the text has the keys while it is up and after.
 #[gpui::test]
 fn back_esc_and_close_close_the_detached_sheet_with_the_keys_in_the_text(cx: &mut TestAppContext) {
+    // The sheet slides in on the wall clock; its × is pressed where it stands.
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
@@ -8628,6 +8628,7 @@ fn back_esc_and_close_close_the_detached_sheet_with_the_keys_in_the_text(cx: &mu
         "the × closed the sheet"
     );
     assert!(text_focused(&ws, cx), "and the text still has the keys");
+    crate::design::motion::set_test_level(None);
 }
 
 /// PO-FINDINGS 80: R on a detached comment with nothing selected says
@@ -10006,7 +10007,11 @@ fn open_local_page(
     crate::delu_settings::set_local_ai_on_for_test(true);
     ws.update(cx, |w, cx| {
         w.set_pref(
-            |p| p.reader.provider = crate::delu_settings::Provider::OnThisComputer,
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                // a model on this computer is asked about once too (consent sheet): answered
+                p.reader.consent_once = true;
+            },
             cx,
         );
         w.open_settings(Page::Reader, cx);
@@ -11161,6 +11166,11 @@ pub(super) fn type_a_paragraph(ws: &Entity<Workspace>, cx: &mut VisualTestContex
         let path = w.reader.path.clone().expect("a note is open");
         let bridge = w.reader.bridge.as_ref().expect("the note has a bridge");
         assert!(bridge.owes_read(&path), "the typed words wait for a read");
+        // In a skipped folder nothing is read by itself, so nothing is owed there.
+        let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");
+        bridge.set_skipped_folders(vec![path.clone()]);
+        assert!(!bridge.owes_read(&path), "a skipped note owes no read");
+        bridge.set_skipped_folders(Vec::new());
         cx.notify();
     });
 }

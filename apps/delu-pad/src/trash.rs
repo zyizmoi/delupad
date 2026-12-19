@@ -1436,7 +1436,7 @@ impl Workspace {
                 crate::settings::tr("移除 Delupad 的数据？", "Remove Delupad's data?").to_string(),
                 crate::settings::tr(
                     "设置和偏好、保存的登录和密钥、下载的搜索模型都会删除，然后 Delupad 退出。勾选下方选项还会移除笔记旁的 .delu 文件夹。",
-                    "This deletes your settings and preferences, saved sign-ins and keys, and the downloaded search model, then quits Delupad. Tick the option below to also remove the .delu folders beside your notes.",
+                    "This deletes your settings and preferences, saved sign-ins and keys, and the downloaded files for similar notes, then quits Delupad. Tick the option below to also remove the .delu folders beside your notes.",
                 )
                 .to_string(),
                 crate::settings::tr("移除", "Remove"),

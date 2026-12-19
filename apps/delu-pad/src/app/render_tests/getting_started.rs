@@ -1611,6 +1611,36 @@ fn merged_graph_switch_arms_the_shared_download_path(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Rest 9 and H1: the screen reads no files to be looked at, and with both single switches
+/// off its switch shows off and one press writes what the row in Settings writes.
+#[gpui::test]
+fn the_graph_screen_switch_writes_what_the_row_writes(cx: &mut TestAppContext) {
+    let _device = super::ai_page::Device::new(true, true, true);
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.graph.similar = false;
+                p.graph.same_question = false;
+            },
+            cx,
+        );
+    });
+    open_flow(&ws, cx, 2);
+    draw(cx, &ws, (1440., 900.));
+    draw(cx, &ws, (1440., 900.));
+    ws.read_with(cx, |w, _| {
+        assert_eq!(w.sync.embed, crate::delu_sync::EmbedPhase::Off);
+        assert!(!w.sync.embed_armed, "nobody pressed");
+    });
+    let sw = cx.debug_bounds("gs-similar").expect("the switch");
+    cx.simulate_click(sw.center(), Modifiers::none());
+    cx.run_until_parked();
+    let graph = crate::settings::prefs().graph;
+    assert!(graph.similar && graph.same_question);
+    assert!(crate::delu_sync::prefs::get().meaning_search);
+}
+
 #[gpui::test]
 fn graph_settles_once_then_still(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));

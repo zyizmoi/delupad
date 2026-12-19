@@ -2402,7 +2402,7 @@ impl Workspace {
         // cut off (QA50, QA56): the glyph is a fixed cost, the word is the upgrade.
         let chip_counts = self.gx_chip(cx).filter(|_| !compact);
         let has_links = chip_counts.is_some();
-        let links_count = chip_counts.map(|(all, _, _)| all).unwrap_or(0);
+        let links_count = chip_counts.map(|(all, _)| all).unwrap_or(0);
         let gap = f32::from(crate::shell::chrome::gap());
         // Measured in the render tests: 100 px at the tablet size, 131 with the key cap the
         // two-pane touch bar shows, 113 on the desktop (the frames' 112). The key cap
