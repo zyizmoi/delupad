@@ -182,6 +182,26 @@ pub struct TierModel {
 }
 
 impl ProviderKind {
+    /// The model this provider runs when the user has picked none: the ONE owner of "no pick
+    /// means the default". [`ProviderKind::tier_model`] (what a read runs),
+    /// [`ProviderConfig::validate`](crate::ProviderConfig::validate) (what a press accepts) and
+    /// Settings' own label (`Provider::models`'s first row) all read it, so what Settings
+    /// shows is what a read uses. `None` for a provider with no default: there an empty model
+    /// is [`ConfigError::NoModel`](crate::ConfigError::NoModel).
+    ///
+    /// ```
+    /// use delu_ai::{GO_DEFAULT_MODEL, ProviderKind};
+    /// assert_eq!(ProviderKind::OpenCodeGo.default_model(), Some(GO_DEFAULT_MODEL));
+    /// assert_eq!(ProviderKind::Ollama.default_model(), None);
+    /// ```
+    pub fn default_model(&self) -> Option<&'static str> {
+        match self {
+            Self::OpenCodeGo => Some(GO_DEFAULT_MODEL),
+            Self::OpenCode => Some(crate::OPENCODE_DEFAULT_MODEL),
+            _ => None,
+        }
+    }
+
     /// The model and effort this provider uses for `tier`, or `None` when the provider has no
     /// tier map (the user's one chosen model is used for everything, with thinking off).
     ///
@@ -194,6 +214,8 @@ impl ProviderKind {
     /// assert!(ProviderKind::Anthropic.tier_model(ModelTier::Heavy).is_none());
     /// ```
     pub fn tier_model(&self, tier: ModelTier) -> Option<TierModel> {
+        // The tier map exists exactly where a default does (the two OpenCode providers).
+        let default = self.default_model()?;
         if matches!(self, Self::OpenCode) {
             // One Console key: decision calls ride Jev; reads default to the free model.
             // The model the user picked stands in [`ProviderKind::tier_model_for`].
@@ -204,14 +226,11 @@ impl ProviderKind {
                     min_severity_auto: Severity::Minor,
                 },
                 ModelTier::Heavy | ModelTier::Light => TierModel {
-                    model: crate::OPENCODE_DEFAULT_MODEL.to_owned(),
+                    model: default.to_owned(),
                     thinking: Thinking::High,
                     min_severity_auto: Severity::Minor,
                 },
             });
-        }
-        if !matches!(self, Self::OpenCodeGo) {
-            return None;
         }
         Some(match tier {
             ModelTier::Decision => TierModel {
@@ -220,12 +239,12 @@ impl ProviderKind {
                 min_severity_auto: Severity::Minor,
             },
             ModelTier::Heavy => TierModel {
-                model: GO_DEFAULT_MODEL.to_owned(),
+                model: default.to_owned(),
                 thinking: Thinking::High,
                 min_severity_auto: Severity::Minor,
             },
             ModelTier::Light => TierModel {
-                model: GO_DEFAULT_MODEL.to_owned(),
+                model: default.to_owned(),
                 thinking: Thinking::High,
                 min_severity_auto: LIGHT_MIN_SEVERITY,
             },

@@ -8496,8 +8496,11 @@ impl Workspace {
         let current =
             if saved_missing || (!saved_pick.is_empty() && list.iter().any(|m| m == &saved_pick)) {
                 saved_pick.clone()
-            } else if provider == Provider::OpenCode && saved_pick.is_empty() {
-                delu_ai::OPENCODE_DEFAULT_MODEL.to_owned()
+            } else if saved_pick.is_empty()
+                && let Some(default) = provider.kind().and_then(|k| k.default_model())
+            {
+                // No pick: the provider's own default, the one a read runs.
+                default.to_owned()
             } else {
                 list.first().cloned().unwrap_or_default()
             };
@@ -11264,6 +11267,86 @@ mod tests {
         assert!(!opencode_builtin_form(Provider::OpenAi, true));
         #[cfg(not(feature = "personal"))]
         assert!(!builtin::present(Provider::OpenCodeGo));
+    }
+
+    /// The shown default is the model a press uses (beta 3 retest F1). On a fresh Go setup
+    /// the saved model stays empty ("no pick"), Settings names the provider's default, and the
+    /// press builds the client through the real `build` (which validates the config) and the
+    /// session's request names that default. A provider with no default and nothing listed
+    /// still refuses with "Choose a model".
+    #[test]
+    fn a_fresh_go_setup_presses_on_the_default_settings_shows() {
+        use crate::delu_egress::{HoldFlag, build};
+        use delu_ai::{AiTask, MockLlm, ModelRef, ReaderSettings};
+        use delu_core::Workspace;
+        use delu_ports::{FixedClock, MemoryVault, SeqIdGen, VaultPath};
+        use delu_reader::{BlockRef, ReaderSession};
+        use std::sync::Arc;
+
+        let list = Provider::OpenCodeGo.effective_models(None, "");
+        let choice = crate::delu_reader::provider::Choice {
+            provider: Provider::OpenCodeGo,
+            model: choice_model(Provider::OpenCodeGo, "", &list, false),
+            keyed: true,
+            chatgpt: false,
+            chatgpt_free: false,
+            builtin_key: false,
+            local_kind: None,
+        };
+        assert_eq!(choice.model, "", "connecting a key writes no pick");
+        let built = build(&choice, None, &Secrets::open(), HoldFlag::new());
+        assert_eq!(built.refusal, None, "the press is not refused");
+        // What Settings shows is the provider's default, and the one `models()` lists first.
+        let default = delu_ai::ProviderKind::OpenCodeGo.default_model();
+        assert_eq!(default, Provider::OpenCodeGo.models().first().copied());
+        // The read's request names it, for Check me and the other tasks alike.
+        let vault = MemoryVault::new();
+        vault
+            .put(
+                "n.md",
+                "# Title\n\nEveryone always agrees with this claim here.\n",
+            )
+            .unwrap();
+        let ws = futures::executor::block_on(Workspace::open(
+            vault,
+            FixedClock::new(0),
+            SeqIdGen::new("id"),
+        ))
+        .unwrap();
+        let mut session = ReaderSession::new(
+            Arc::new(MockLlm::new()),
+            ModelRef {
+                provider: delu_ai::ProviderKind::OpenCodeGo,
+                model: built.model.model.clone(),
+            },
+            ReaderSettings::default(),
+        );
+        let path = VaultPath::new("n.md").unwrap();
+        session.open_note(&ws, &path).unwrap();
+        let run = session
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+            .unwrap();
+        assert_eq!(run.request().model.model, delu_ai::GO_DEFAULT_MODEL);
+        assert_eq!(
+            session.model_for(AiTask::ArgueBack).0.model,
+            delu_ai::GO_DEFAULT_MODEL
+        );
+        // No default and nothing listed (a local server): still told to choose.
+        let local = crate::delu_reader::provider::Choice {
+            provider: Provider::Ollama,
+            model: String::new(),
+            keyed: false,
+            chatgpt: false,
+            chatgpt_free: false,
+            builtin_key: false,
+            local_kind: Some(delu_ai::ProviderKind::Ollama),
+        };
+        let refused = build(&local, None, &Secrets::open(), HoldFlag::new());
+        assert!(
+            refused.refusal.as_deref().is_some_and(names_missing_model),
+            "{:?}",
+            refused.refusal
+        );
     }
 
     /// H1 (review of b4a05d8e0): on a personal build the alpha form's static line must
