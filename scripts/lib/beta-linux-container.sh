@@ -14,8 +14,21 @@ check() { # check <description> <command...>
   shift
   if "$@"; then echo "CHECK ok: $what"; else echo "CHECK FAILED: $what"; FAILS=$((FAILS + 1)); fi
 }
-no_home_files() { [ -z "$(ls -A "/home/$1" | grep -v -E '^\.(bash_logout|bashrc|profile)$')" ]; }
-no_leftovers() { [ -z "$(ls -A /home/tester/.local | grep '^\.delupad')" ]; }
+no_home_files() { # nothing in /home/<user> beyond the skeleton files useradd copies in
+  local f
+  for f in "/home/$1"/* "/home/$1"/.[!.]*; do
+    [ -e "$f" ] || continue
+    case ${f##*/} in .bash_logout | .bashrc | .profile) ;; *) return 1 ;; esac
+  done
+  return 0
+}
+no_leftovers() { # no staging or backup folder of the installer in ~/.local
+  local f
+  for f in /home/tester/.local/.delupad*; do
+    [ -e "$f" ] && return 1
+  done
+  return 0
+}
 tree_hash() { (cd "$1" && find . -type f | sort | xargs sha256sum | sha256sum); }
 
 say "container: $(uname -sm), $(. /etc/os-release; echo "$PRETTY_NAME"), glibc $(ldd --version | head -1 | awk '{print $NF}')"

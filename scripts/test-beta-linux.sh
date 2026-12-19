@@ -44,7 +44,7 @@ done
 cp platforms/beta-host/install.sh "$work/bucket/install.sh"
 
 status=0
-for platform in "${platforms[@]}"; do
+for platform in "${platforms[@]}"; do # nonempty-array
   out="$work/${platform#linux/}.txt"
   echo "test-beta-linux.sh: $platform -> $out"
   if docker run --rm --platform "$platform" \
