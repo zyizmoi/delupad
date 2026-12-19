@@ -55,7 +55,7 @@ case $VERSION in
 esac
 [ ${#MAC_ZIPS[@]} -gt 0 ] || die "give at least one --macos-zip (the release.sh updater zip for this version)"
 
-FEED_BASE="<beta-host>/downloads/beta"
+FEED_BASE="<beta-host>/beta"
 if [ -f .release-feed-local.sh ]; then
   . ./.release-feed-local.sh
   FEED_BASE=${DELU_FEED_BASE:-$FEED_BASE}
