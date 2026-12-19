@@ -577,7 +577,7 @@ fn palette_go_back_steps_after_a_chip_open_with_the_tour_up(cx: &mut TestAppCont
         w.nav = Default::default();
         w.nav_here(cx);
         w.set_pref(|p| p.getting_started_seen = false, cx);
-        w.gs_open_at(0, false, cx);
+        w.gs_open_at(1, false, cx);
     });
     draw(cx, &ws, (1440., 900.));
     assert!(

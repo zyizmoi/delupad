@@ -13,9 +13,9 @@ use gpui::{Bounds, Entity, Modifiers, Pixels, TestAppContext, VisualTestContext,
 fn open_flow(ws: &Entity<Workspace>, cx: &mut VisualTestContext, step: usize) {
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.getting_started_seen = false, cx);
-        // Screen 1 opens as the first run; later screens open as a reopen
-        // would (the shown-only counting under test in the reopen test).
-        w.gs_open_at(step, step == 0, cx);
+        // The intro and Where your notes live open as the first run; later screens open
+        // as a reopen would (the shown-only counting under test in the reopen test).
+        w.gs_open_at(step, step <= 1, cx);
     });
 }
 
@@ -93,37 +93,48 @@ fn a_stored_tour_seen_is_unread_and_the_flow_still_shows() {
 }
 
 #[test]
-fn the_flow_walks_five_screens_and_back() {
+fn the_flow_opens_on_the_intro_then_walks_five_numbered_screens_and_back() {
     let mut f = crate::getting_started::Flow::default();
     f.start(0, true);
-    assert!(f.open && f.step == 0);
-    assert!(!f.back(), "no Back on the first screen");
+    assert!(f.open && f.step == 0, "a first run opens on the intro");
+    assert!(!f.back(), "no Back on the intro");
+    assert_eq!(f.shown_pos(0), None, "the intro has no number");
     assert_eq!(
         f.shown_steps(),
-        vec![0, 1, 2, 3, 4],
-        "a first run shows five"
+        vec![1, 2, 3, 4, 5],
+        "a first run numbers five screens, the intro none"
     );
     assert!(f.next() && f.step == 1);
     assert!(f.next() && f.step == 2);
     assert!(f.next() && f.step == 3);
     assert!(f.next() && f.step == 4);
+    assert!(f.next() && f.step == 5);
     assert!(
         !f.next(),
         "the primary on the last screen ends the flow, not advances"
     );
-    assert!(f.back() && f.step == 3);
+    assert!(f.back() && f.step == 4);
     f.end();
     assert!(!f.open && !f.next(), "a closed flow stays closed");
 
-    // Reopened (owner, 15 Dec 2026): starts at Write and counts only the
-    // screens shown — 1 of 4 at Write, no Back past it into Welcome.
+    // Back from the first numbered screen goes to the intro.
+    let mut b = crate::getting_started::Flow::default();
+    b.start(1, true);
+    assert!(b.back() && b.step == 0, "Back from screen 1 is the intro");
+    assert!(!b.back());
+
+    // Reopened (owner, 15 Dec 2026): the intro, then Write on, counting only the
+    // screens shown: 1 of 4 at Write. Begin skips the folder choice; Back from
+    // Write returns to the intro.
     let mut r = crate::getting_started::Flow::default();
-    r.start(1, false);
-    assert!(r.reopened && r.step == 1);
-    assert_eq!(r.shown_steps(), vec![1, 2, 3, 4], "a reopen shows four");
-    assert_eq!(r.shown_pos(1), 0, "Write is 1 of 4 when reopened");
-    assert!(!r.back(), "no Back past the first shown screen");
-    assert!(r.next() && r.step == 2 && r.shown_pos(2) == 1);
+    r.start(0, false);
+    assert!(r.reopened && r.step == 0);
+    assert_eq!(r.shown_steps(), vec![2, 3, 4, 5], "a reopen shows four");
+    assert_eq!(r.shown_pos(2), Some(0), "Write is 1 of 4 when reopened");
+    assert!(r.next() && r.step == 2, "Begin goes to Write");
+    assert!(r.next() && r.step == 3 && r.shown_pos(3) == Some(1));
+    assert!(r.back() && r.step == 2);
+    assert!(r.back() && r.step == 0, "Back from Write is the intro");
 }
 
 #[test]
@@ -197,7 +208,7 @@ fn flow_makes_no_ai_call(cx: &mut TestAppContext) {
     ready_remote(&ws, cx);
     draw(cx, &ws, (1360., 900.));
     let mock = fake_bridge_http(&ws, cx).0;
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1360., 900.));
     for _ in 0..4 {
         ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
@@ -214,7 +225,7 @@ fn flow_makes_no_ai_call(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
     draw(cx, &ws, (1360., 900.));
     // Reopen and skip again.
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1360., 900.));
     ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
     cx.run_until_parked();
@@ -228,20 +239,20 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
 
     // Skip, from screen 1: advances one screen, writes nothing yet.
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-skip");
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        1,
+        2,
         "Skip moves to the next screen"
     );
     assert!(!seen(), "Skip before the last screen writes nothing");
     assert!(cx.debug_bounds("gs-card").is_some(), "the card is still up");
 
     // The close affordance, from screen 2.
-    open_flow(&ws, cx, 1);
+    open_flow(&ws, cx, 2);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-close-x");
     draw(cx, &ws, (1440., 900.));
@@ -249,7 +260,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("gs-card").is_none());
 
     // Esc, from screen 3.
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (1440., 900.));
     ws.update_in(cx, |w, window, cx| {
         assert!(w.gs_key("escape", window, cx), "Esc is the flow's");
@@ -261,7 +272,7 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
     // System Back (the nav ladder), from screen 2: closes the card but writes
     // nothing. Only an explicit finish, Skip or close marks the flow seen, so
     // a history step while loading can never consume the first run (beta.2 QA 1).
-    open_flow(&ws, cx, 1);
+    open_flow(&ws, cx, 2);
     draw(cx, &ws, (1440., 900.));
     ws.update_in(cx, |w, window, cx| w.nav_close_layer(window, cx));
     draw(cx, &ws, (1440., 900.));
@@ -276,23 +287,21 @@ fn skip_advances_and_done_write_seen(cx: &mut TestAppContext) {
         "the auto-offer gate stays shut after a Back close"
     );
 
-    // No Skip on the last screen (owner, 15 Dec 2026): its slot is reserved
-    // but inert; Start writing is the one finish there.
-    open_flow(&ws, cx, 4);
+    // Skip on the last screen (owner, 19 Dec 2026): it is there and live like on every
+    // numbered screen; with no next screen it ends the tour the way the × does.
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-skip");
     draw(cx, &ws, (1440., 900.));
     assert!(
-        ws.read_with(cx, |w, _| w.getting_started.open),
-        "Skip on the last screen does nothing"
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "Skip on the last screen ends the tour"
     );
-    assert_eq!(
-        ws.read_with(cx, |w, _| w.getting_started.step),
-        4,
-        "still on the last screen"
-    );
+    assert!(seen(), "Skip on the last screen writes seen, like the ×");
 
     // Start writing, the last screen's primary.
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, (1440., 900.));
     click(cx, "gs-next");
     draw(cx, &ws, (1440., 900.));
     assert!(seen(), "Start writing writes seen");
@@ -318,7 +327,7 @@ fn quitting_half_way_resumes_and_a_passed_tour_never_reoffers(cx: &mut TestAppCo
         );
         w.getting_started.auto_offered = false;
     });
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-skip");
     draw(cx, &ws, (1440., 900.));
@@ -326,7 +335,7 @@ fn quitting_half_way_resumes_and_a_passed_tour_never_reoffers(cx: &mut TestAppCo
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        2,
+        3,
         "two screens on"
     );
     // Quit half-way by Back (no seen): the place and the passed screens stay.
@@ -348,13 +357,14 @@ fn quitting_half_way_resumes_and_a_passed_tour_never_reoffers(cx: &mut TestAppCo
     // The auto-offer resumes there (not at screen 1).
     ws.update(cx, |w, cx| {
         w.getting_started.auto_offered = false;
-        let resume = usize::from(crate::settings::prefs().getting_started_step);
+        let resume =
+            crate::getting_started::step_of_saved(crate::settings::prefs().getting_started_step);
         w.gs_open_at(resume, true, cx);
     });
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        2,
+        3,
         "reopened where it was left"
     );
     // Pass the rest and finish: with every screen passed, the gate stays
@@ -402,7 +412,7 @@ fn ending_a_closed_flow_writes_no_seen(cx: &mut TestAppContext) {
 
     // Back-closed at the last screen: step stays last, flow is closed, and a
     // late end/next/skip still writes nothing.
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     ws.update_in(cx, |w, _window, cx| w.gs_end_back(cx));
     draw(cx, &ws, (1440., 900.));
@@ -427,7 +437,7 @@ fn ending_a_closed_flow_writes_no_seen(cx: &mut TestAppContext) {
 fn loading_or_restoring_routes_never_write_seen(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     assert!(cx.debug_bounds("gs-card").is_some(), "the flow is up");
 
@@ -463,7 +473,7 @@ fn loading_or_restoring_routes_never_write_seen(cx: &mut TestAppContext) {
     assert!(!seen(), "restoring the note writes no seen either");
 
     // An explicit close still marks the flow seen.
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-close-x");
     draw(cx, &ws, (1440., 900.));
@@ -479,7 +489,7 @@ fn skip_on_the_merged_graph_screen_advances_at_desktop_and_phone_widths(cx: &mut
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     for at in [(1440., 900.), (390., 844.)] {
-        open_flow(&ws, cx, 2);
+        open_flow(&ws, cx, 3);
         draw(cx, &ws, at);
         draw(cx, &ws, at);
         click(cx, "gs-skip");
@@ -490,7 +500,7 @@ fn skip_on_the_merged_graph_screen_advances_at_desktop_and_phone_widths(cx: &mut
         );
         assert_eq!(
             ws.read_with(cx, |w, _| w.getting_started.step),
-            3,
+            4,
             "Skip advances to How it looks at {at:?}"
         );
         assert!(
@@ -508,7 +518,7 @@ fn skip_on_the_merged_graph_screen_advances_at_desktop_and_phone_widths(cx: &mut
 fn the_sample_buttons_sit_inside_the_card_at_360x640(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (360., 640.));
     draw(cx, &ws, (360., 640.));
     let card = card(cx);
@@ -528,7 +538,7 @@ fn the_sample_buttons_sit_inside_the_card_at_360x640(cx: &mut TestAppContext) {
 fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     draw(cx, &ws, (1440., 900.));
     assert!(
         cx.debug_bounds("gs-sample").is_some(),
@@ -590,7 +600,7 @@ fn appearance_picks_write_the_settings_keys(cx: &mut TestAppContext) {
 fn dark_segment_clicks_through_in_the_settled_state(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     for (w, h) in [(390., 844.), (360., 844.), (1440., 900.)] {
         ws.update(cx, |w, cx| w.gs_set_look(0, cx));
         assert_eq!(crate::settings::prefs().appearance, "", "reset at {w}x{h}");
@@ -627,8 +637,8 @@ fn reopen_preselects_current_prefs_and_keeps_seen(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| w.gs_reopen(window, cx));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        1,
-        "reopen starts at screen 2"
+        0,
+        "reopen opens on the intro too"
     );
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.shown_steps().len()),
@@ -636,12 +646,18 @@ fn reopen_preselects_current_prefs_and_keeps_seen(cx: &mut TestAppContext) {
         "reopen counts only the screens shown (Write is 1 of 4)"
     );
     assert_eq!(
-        ws.read_with(cx, |w, _| w.getting_started.shown_pos(1)),
-        0,
-        "Write is the first shown screen when reopened"
+        ws.read_with(cx, |w, _| w.getting_started.shown_pos(2)),
+        Some(0),
+        "Write is the first numbered screen when reopened"
     );
     draw(cx, &ws, (1440., 900.));
     assert!(cx.debug_bounds("gs-card").is_some(), "the flow is up");
+    click(cx, "gs-next");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        2,
+        "Begin skips Where your notes live on a reopen"
+    );
     let p = crate::settings::prefs();
     assert_eq!(p.appearance, "dark", "the stored look preselects");
     assert_eq!(p.doc_size, "large", "the stored size preselects");
@@ -656,7 +672,7 @@ fn consent_hides_the_flow_and_it_resumes_on_the_same_screen(cx: &mut TestAppCont
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1440., 900.));
     ready_remote(&ws, cx);
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (1440., 900.));
     assert!(cx.debug_bounds("gs-card").is_some());
     ws.update(cx, |_, cx| crate::delu_consent::review(cx));
@@ -674,7 +690,7 @@ fn consent_hides_the_flow_and_it_resumes_on_the_same_screen(cx: &mut TestAppCont
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        2,
+        3,
         "the flow resumes on the same screen"
     );
     assert!(cx.debug_bounds("gs-card").is_some(), "the card redraws");
@@ -686,7 +702,7 @@ fn consent_hides_the_flow_and_it_resumes_on_the_same_screen(cx: &mut TestAppCont
 fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     for (w, h) in [
         (1440., 900.),
         (1440., 800.),
@@ -779,7 +795,7 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
     // Meet Delu at 1440x800 (owner, 15 Dec 2026): the whole card, buttons
     // included, fits an 800 px high window with no provider open — every
     // connect row sits above the pinned footer without scrolling.
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 800.));
     draw(cx, &ws, (1440., 800.));
     let card800 = cx.debug_bounds("gs-card").expect("the card is drawn");
@@ -807,7 +823,7 @@ fn card_stays_inside_the_pane_at_1440_1024_390x844_and_390x667(cx: &mut TestAppC
 fn screen_6_shows_every_page_label_at_360x640(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     draw(cx, &ws, (360., 640.));
     draw(cx, &ws, (360., 640.));
     let card = card(cx);
@@ -836,7 +852,7 @@ fn screen_6_shows_every_page_label_at_360x640(cx: &mut TestAppContext) {
 fn tab_to_the_folder_picker_scrolls_it_into_view_at_360x640(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     let scroll = crate::design::scroll::handle("gs-scroll");
     for h in [640., 780.] {
         scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -864,7 +880,7 @@ fn tab_to_the_folder_picker_scrolls_it_into_view_at_360x640(cx: &mut TestAppCont
 fn keyboard_only_completion(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     assert!(
         cx.debug_bounds("gs-next").is_some(),
@@ -873,7 +889,7 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
     // Real key dispatch, as the browser sends it: Enter on the focused primary walks
     // the screens (no folder choice gates Begin on screen 1), and on the last screen the
     // focused Start writing button takes Enter itself.
-    for expected in [1usize, 2, 3, 4] {
+    for expected in [2usize, 3, 4, 5] {
         cx.simulate_keystrokes("enter");
         cx.run_until_parked();
         assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), expected);
@@ -889,7 +905,7 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
 
     // The appearance screen's controls from the keyboard: arrows move and pick in the segmented
     // groups, Space works the switch, all with real key dispatch.
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     draw(cx, &ws, (1440., 900.));
     // Tab straight to the Look group (wrap: close, then the group), then the
     // arrows pick inside it. (Right elsewhere advances the flow now that this
@@ -902,7 +918,7 @@ fn keyboard_only_completion(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        3,
+        4,
         "Right in the group does not advance the flow"
     );
     assert_eq!(
@@ -960,7 +976,7 @@ fn getting_started_no_frames_at_motion_off(cx: &mut TestAppContext) {
         .max()
         .unwrap_or(0);
 
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     for step in 0..5 {
         plain_frame(cx);
         let card = card(cx);
@@ -1023,7 +1039,7 @@ fn getting_started_idle_after_arrival_requests_no_frames(cx: &mut TestAppContext
         }
         false
     };
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     for step in 0..5 {
         assert!(
             settled(cx),
@@ -1043,7 +1059,7 @@ fn dark_and_light_cards_draw_in_both_looks(cx: &mut TestAppContext) {
     for look in ["light", "dark"] {
         ws.update(cx, |w, cx| {
             w.set_pref(|p| p.appearance = look.into(), cx);
-            w.gs_open_at(0, false, cx);
+            w.gs_open_at(1, false, cx);
         });
         draw(cx, &ws, (1440., 900.));
         assert!(
@@ -1060,7 +1076,7 @@ fn folder_step_shows_keep_for_a_folder_without_markdown(cx: &mut TestAppContext)
     let (ws, cx) = open_with_note(cx);
     let dir = std::env::temp_dir().join(format!("delu-gs-keep-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dirs");
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     ws.update(cx, |w, _| {
         w.getting_started.pending_folder = Some(dir.clone())
     });
@@ -1073,7 +1089,7 @@ fn folder_step_shows_keep_for_a_folder_without_markdown(cx: &mut TestAppContext)
     cx.run_until_parked();
     // Begin was never gated on the folder choice: the primary still advances.
     ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
-    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 1);
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 2);
     let _ = std::fs::remove_dir_all(&dir);
     crate::design::motion::set_test_level(None);
 }
@@ -1088,7 +1104,7 @@ fn beta_first_run_creates_the_default_only_on_continue(cx: &mut TestAppContext) 
         "nothing is created before the flow answers"
     );
     let parent = target.parent().expect("the Delupad parent").to_path_buf();
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
         w.gs_refresh_folder_line();
@@ -1124,7 +1140,7 @@ fn choose_another_place_creates_notes_under_the_parent(cx: &mut TestAppContext) 
     let parent = std::env::temp_dir().join(format!("delu-gs-parent-choice-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&parent);
     std::fs::create_dir_all(&parent).expect("parent");
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
         w.getting_started.pending_parent = Some(parent.clone());
@@ -1153,7 +1169,7 @@ fn close_on_a_beta_first_run_still_creates_the_default(cx: &mut TestAppContext) 
     let parent = std::env::temp_dir().join(format!("delu-gs-parent-skip-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&parent);
     std::fs::create_dir_all(&parent).expect("parent");
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
         w.getting_started.pending_parent = Some(parent.clone());
@@ -1219,7 +1235,7 @@ fn a_beta_first_run_gets_one_note_the_tour_and_opens_it(cx: &mut TestAppContext)
     let parent = std::env::temp_dir().join(format!("delu-gs-tour-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&parent);
     std::fs::create_dir_all(&parent).expect("parent");
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
         w.getting_started.pending_parent = Some(parent.clone());
@@ -1321,7 +1337,7 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
     let parent = std::env::temp_dir().join(format!("delu-gs-enter-place-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&parent);
     std::fs::create_dir_all(&parent).expect("parent");
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
         w.getting_started.pending_parent = Some(parent.clone());
@@ -1337,7 +1353,7 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        0,
+        1,
         "Enter on Choose another place does not advance"
     );
     assert!(
@@ -1351,7 +1367,7 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&parent);
 
     // Screen 1: Enter on "Use a folder I already have…" opens its picker, no advance.
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     focus_primary(cx);
     assert!(primary_focused(cx), "the primary starts focused");
@@ -1359,13 +1375,13 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("enter");
     key_up(cx, "enter");
     cx.run_until_parked();
-    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 0);
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 1);
 
     // Screen 2: Enter on Back goes back, never forward. A first run, so Back
     // is a real stop (on a reopen Write is the first shown screen instead).
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.getting_started_seen = false, cx);
-        w.gs_open_at(1, true, cx);
+        w.gs_open_at(2, true, cx);
     });
     draw(cx, &ws, (1440., 900.));
     tab_n(cx, 6); // wrap: close, chip, chip, chip, Skip, then Back
@@ -1374,12 +1390,12 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        0,
+        1,
         "Enter on Back activated Back"
     );
 
     // Screen 2: Enter on the "# heading" chip toggles the sample, no advance.
-    open_flow(&ws, cx, 1);
+    open_flow(&ws, cx, 2);
     draw(cx, &ws, (1440., 900.));
     tab_n(cx, 2); // wrap: close, then the # chip
     cx.simulate_keystrokes("enter");
@@ -1389,10 +1405,10 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
         ws.read_with(cx, |w, _| w.getting_started.heading_on),
         "Enter toggled the sample heading"
     );
-    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 1);
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 2);
 
     // The primary button itself: Enter advances (its own activation).
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     focus_primary(cx);
     assert!(primary_focused(cx), "the primary starts focused");
@@ -1400,7 +1416,7 @@ fn enter_activates_the_focused_button_not_advance(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        1,
+        2,
         "Enter on the primary advances"
     );
     crate::design::motion::set_test_level(None);
@@ -1427,7 +1443,7 @@ fn wheel(cx: &mut VisualTestContext, at: gpui::Point<Pixels>, dy: f32) {
 fn phone_appearance_body_scrolls_to_every_control(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     for h in [844., 667.] {
         draw(cx, &ws, (390., h));
         let card = card(cx);
@@ -1481,7 +1497,7 @@ fn phone_appearance_body_scrolls_to_every_control(cx: &mut TestAppContext) {
 fn screen6_controls_scroll_clear_of_the_footer_at_phone_heights(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     let scroll = crate::design::scroll::handle("gs-scroll");
     for h in [780., 640.] {
         scroll.set_offset(gpui::point(px(0.), px(0.)));
@@ -1528,7 +1544,7 @@ fn screen6_controls_scroll_clear_of_the_footer_at_phone_heights(cx: &mut TestApp
 fn graph_preview_draws_the_sample_and_writes_nothing(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     for (w, h) in [(1440., 900.), (390., 844.), (390., 667.)] {
         draw(cx, &ws, (w, h));
         let card = card(cx);
@@ -1570,11 +1586,11 @@ fn merged_graph_switch_arms_the_shared_download_path(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     crate::delu_sync::prefs::set_meaning_for_test(Some(false));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        2,
+        3,
         "on the merged Graph screen"
     );
     assert!(
@@ -1597,7 +1613,7 @@ fn merged_graph_switch_arms_the_shared_download_path(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        3,
+        4,
         "Continue still works while it lands"
     );
     ws.update_in(cx, |w, _, cx| w.gs_back(cx));
@@ -1626,7 +1642,7 @@ fn the_graph_screen_switch_writes_what_the_row_writes(cx: &mut TestAppContext) {
             cx,
         );
     });
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     ws.read_with(cx, |w, _| {
@@ -1655,7 +1671,7 @@ fn graph_settles_once_then_still(cx: &mut TestAppContext) {
         })
         .max()
         .unwrap_or(0);
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     plain_frame(cx);
     assert!(
         cx.debug_bounds("gs-graph-canvas").is_some(),
@@ -1680,7 +1696,7 @@ fn graph_settles_once_then_still(cx: &mut TestAppContext) {
     // opening, and a Back return does not restamp it — the discs paint settled, never
     // restarted.
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (1440., 900.));
     let stamp = ws.read_with(cx, |w, _| w.getting_started.graph_at);
     assert!(stamp.is_some(), "first entry stamps the Graph settle");
@@ -1708,7 +1724,7 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
     // medium token) when the baseline bounds are read.
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     let settled1 = card(cx);
     let next1 = cx.debug_bounds("gs-next").expect("the primary control");
@@ -1732,7 +1748,7 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
     let mid60 = card(cx);
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.prev_step),
-        Some(0),
+        Some(1),
         "the outgoing screen is still painted under the incoming one"
     );
     // 120 ms in: the outgoing screen has gone, the incoming is part-arrived.
@@ -1851,7 +1867,7 @@ fn retarget_mid_flight_keeps_painted_layers(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (1440., 900.));
     // Press Continue at 60 ms into the Graph flight, then Continue again (retarget).
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(60)));
@@ -1861,10 +1877,10 @@ fn retarget_mid_flight_keeps_painted_layers(cx: &mut TestAppContext) {
     let fl = ws
         .read_with(cx, |w, _| w.getting_started.flight)
         .expect("a flight is running");
-    assert_eq!(fl.from_step, 3);
+    assert_eq!(fl.from_step, 4);
     let under = fl.under.expect("the Graph layer is kept under");
     assert_eq!(
-        under.step, 2,
+        under.step, 3,
         "double Continue keeps the outgoing Graph layer painted"
     );
     assert_eq!(
@@ -1876,7 +1892,7 @@ fn retarget_mid_flight_keeps_painted_layers(cx: &mut TestAppContext) {
     let fl = ws
         .read_with(cx, |w, _| w.getting_started.flight)
         .expect("a flight is running");
-    assert_eq!(fl.from_step, 4);
+    assert_eq!(fl.from_step, 5);
     assert!(
         fl.in_from.0 > 0.4 && fl.in_from.0 < 0.6,
         "the returning screen continues from its painted opacity (~0.48 here), no blink to 0: {}",
@@ -1890,18 +1906,17 @@ fn retarget_mid_flight_keeps_painted_layers(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
-/// Review M2 (spec §12.2): the reserved Back slot on screen 1 is invisible *and* out
-/// of the tab order (a disabled button registers no focus control), while on screen 2
-/// Back is a real stop.
+/// Owner, 19 Dec 2026 (spec §13): every numbered screen has Skip, Back and the
+/// primary, all live and all tab stops (Back on screen 1 returns to the intro); the
+/// intro has none of them but Begin. No slot is reserved.
 #[gpui::test]
-fn hidden_back_on_screen_1_is_no_tab_stop(cx: &mut TestAppContext) {
+fn back_is_a_real_stop_on_every_numbered_screen(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1440., 900.));
     // Tabs from the primary back to itself, through the scope's stops only: screen 1
-    // has close, the folder button and Skip between the two primary visits — the
-    // reserved Back slot takes no stop (review M2). A phantom stop would make it 4.
+    // has close, the folder button, Skip and Back between the two primary visits.
     fn cycle_tabs(cx: &mut VisualTestContext) -> usize {
         focus_primary(cx);
         let mut tabs = 0;
@@ -1916,8 +1931,8 @@ fn hidden_back_on_screen_1_is_no_tab_stop(cx: &mut TestAppContext) {
     }
     assert_eq!(
         cycle_tabs(cx),
-        4,
-        "screen 1: close, folder button, Skip, primary — a phantom Back stop would make it 5"
+        5,
+        "screen 1: close, folder button, Skip, Back, primary"
     );
     ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
     draw(cx, &ws, (1440., 900.));
@@ -1926,6 +1941,127 @@ fn hidden_back_on_screen_1_is_no_tab_stop(cx: &mut TestAppContext) {
         7,
         "screen 2: close, all three chips, Skip, Back, primary"
     );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Owner, 19 Dec 2026 (spec §13): one footer rule. On every numbered screen the row
+/// is dots, Skip, Back, primary, present and live on every screen, the three buttons
+/// 8 px apart; the intro has no row at all, only Begin. The old kept-but-hidden Back
+/// (screen 1) and Skip (screen 5) slots are gone: there is no gap where one was.
+#[gpui::test]
+fn the_footer_has_no_hidden_slots_and_one_8px_rule(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    for step in 1..=5usize {
+        for size in [(1440., 900.), (390., 844.)] {
+            open_flow(&ws, cx, step);
+            draw(cx, &ws, size);
+            draw(cx, &ws, size);
+            let skip = cx
+                .debug_bounds("gs-skip")
+                .expect("Skip is on every numbered screen");
+            let back = cx
+                .debug_bounds("gs-back")
+                .expect("Back is on every numbered screen");
+            let next = cx
+                .debug_bounds("gs-next")
+                .expect("the primary is on every numbered screen");
+            assert!(
+                (f32::from(back.left() - skip.right()) - 8.).abs() < 0.6,
+                "Skip and Back are 8 px apart on screen {step} at {size:?}: {skip:?} {back:?}"
+            );
+            assert!(
+                (f32::from(next.left() - back.right()) - 8.).abs() < 0.6,
+                "Back and the primary are 8 px apart on screen {step} at {size:?}: {back:?} {next:?}"
+            );
+            // Live, not painted dead: a press does something.
+            assert_eq!(
+                (skip.size.width > px(0.), back.size.width > px(0.)),
+                (true, true)
+            );
+        }
+    }
+    // Skip and Back are live on the first and last screens too.
+    open_flow(&ws, cx, 1);
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-back");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        0,
+        "Back on screen 1 goes to the intro"
+    );
+    // The intro: Begin only.
+    assert!(cx.debug_bounds("gs-skip").is_none(), "no Skip on the intro");
+    assert!(cx.debug_bounds("gs-back").is_none(), "no Back on the intro");
+    assert!(
+        cx.debug_bounds("gs-eyebrow").is_none(),
+        "the intro has no number"
+    );
+    click(cx, "gs-next");
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        1,
+        "Begin goes to screen 1"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Owner, 19 Dec 2026: Skip moves to the next screen and writes nothing; the ×, Esc
+/// and the scrim end the tour from any screen and write seen.
+#[gpui::test]
+fn skip_moves_on_and_only_close_esc_and_scrim_end_the_tour(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    open_flow(&ws, cx, 0);
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 0);
+    for expect in 2..=5usize {
+        click(cx, if expect == 2 { "gs-next" } else { "gs-skip" });
+        if expect == 2 {
+            // Begin leads to screen 1; Skip from there to screen 2.
+            draw(cx, &ws, (1440., 900.));
+            click(cx, "gs-skip");
+        }
+        draw(cx, &ws, (1440., 900.));
+        assert_eq!(
+            ws.read_with(cx, |w, _| w.getting_started.step),
+            expect,
+            "Skip moved to the next screen"
+        );
+        assert!(ws.read_with(cx, |w, _| w.getting_started.open) && !seen());
+    }
+    // The ×, Esc and the scrim each end it, from the intro and from a screen.
+    for at in [0usize, 3] {
+        open_flow(&ws, cx, at);
+        draw(cx, &ws, (1440., 900.));
+        click(cx, "gs-close-x");
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            !ws.read_with(cx, |w, _| w.getting_started.open) && seen(),
+            "× at {at}"
+        );
+        open_flow(&ws, cx, at);
+        draw(cx, &ws, (1440., 900.));
+        ws.update_in(cx, |w, window, cx| {
+            assert!(w.gs_key("escape", window, cx));
+        });
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            !ws.read_with(cx, |w, _| w.getting_started.open) && seen(),
+            "Esc at {at}"
+        );
+        open_flow(&ws, cx, at);
+        draw(cx, &ws, (1440., 900.));
+        cx.simulate_click(gpui::point(px(6.), px(6.)), Modifiers::none());
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 900.));
+        assert!(
+            !ws.read_with(cx, |w, _| w.getting_started.open) && seen(),
+            "scrim at {at}"
+        );
+    }
     crate::design::motion::set_test_level(None);
 }
 
@@ -1939,7 +2075,7 @@ fn clamped_flights_land_on_settled_heights(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     let gs_next = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
     };
@@ -2026,7 +2162,7 @@ fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppCont
     let _ = std::fs::remove_dir_all(&parent);
     let _ = std::fs::remove_file(&parent);
     std::fs::write(&parent, b"not a folder").expect("parent file");
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     ws.update(cx, |w, cx| {
         w.getting_started.awaiting_create = true;
         w.getting_started.pending_parent = Some(parent.clone());
@@ -2039,7 +2175,7 @@ fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppCont
     cx.run_until_parked();
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        0,
+        1,
         "a failed create does not advance"
     );
     assert!(
@@ -2069,7 +2205,7 @@ fn create_failure_shows_try_again_and_never_strands_the_app(cx: &mut TestAppCont
     );
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        1,
+        2,
         "and the flow continued"
     );
     let _ = std::fs::remove_dir_all(&parent);
@@ -2221,13 +2357,13 @@ fn phrase_rects_stay_inside_the_text_box_under_the_phrase(cx: &mut TestAppContex
 fn gs_button_click_advances_once_per_click(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 1);
+    open_flow(&ws, cx, 2);
     draw(cx, &ws, (1440., 900.));
     click(cx, "gs-next");
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        2,
+        3,
         "one desktop click, one screen"
     );
     draw(cx, &ws, (390., 844.));
@@ -2236,7 +2372,7 @@ fn gs_button_click_advances_once_per_click(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        3,
+        4,
         "one phone click, one screen"
     );
     crate::design::motion::set_test_level(None);
@@ -2272,9 +2408,10 @@ fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestCon
 /// zero reader calls and zero consent prompts; Start writing then finishes.
 #[gpui::test]
 fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1360., 900.));
     ai_step_open_openai(&ws, cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
@@ -2310,15 +2447,36 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
     });
     assert!(saved, "the pasted key reached the secret store");
     draw(cx, &ws, (1360., 900.));
-    // Saved: the rows and their detail give way to the one Connected line
-    // (the approved state); no key control stays on this screen.
+    // Owner, 19 Dec 2026: the consent sheet shows right away, over the card (which
+    // waits under it); closing it brings the card back on the same screen.
     assert!(
-        cx.debug_bounds("gs-connected-line").is_some(),
-        "a saved key shows the Connected line"
+        consent_open(&ws, cx),
+        "a key added in the flow shows the consent sheet at once"
     );
     assert!(
-        cx.debug_bounds("reader-paste").is_none(),
-        "a saved key leaves no Paste control on this screen"
+        cx.debug_bounds("gs-card").is_none(),
+        "the card waits under the sheet"
+    );
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(cx.debug_bounds("gs-card").is_some(), "the card is back");
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 5);
+    // Saved: the connected row stays open and says what Delu uses with its model
+    // picker; the rows stay (connecting here is not arriving connected).
+    assert!(
+        cx.debug_bounds("gs-delu-uses").is_some(),
+        "a saved key shows the Settings sentence with its model picker"
+    );
+    // OpenAI has one model under the test transport, so the sentence names it as plain
+    // text; a provider with several shows the picker (the Go test below).
+    assert!(
+        cx.debug_bounds("reader-model").is_some()
+            || cx.debug_bounds("reader-model-static").is_some(),
+        "the model is in the sentence"
+    );
+    assert!(
+        cx.debug_bounds("gs-connected-line").is_none(),
+        "connecting here keeps the rows, not the Connected line"
     );
     assert_eq!(mock.calls(), 0, "connecting made no AI call");
     assert!(
@@ -2326,7 +2484,6 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
         "connecting sent nothing over the bridge HTTP (the key check rides \
          models_http, a failing double under test, and sent no note text)"
     );
-    assert!(!consent_open(&ws, cx), "no consent sheet over the flow");
     click(cx, "gs-next");
     draw(cx, &ws, (1360., 900.));
     assert!(
@@ -2334,6 +2491,7 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
         "Start writing finishes from the last screen"
     );
     assert!(seen(), "finishing wrote seen");
+    crate::design::motion::set_test_level(None);
 }
 
 /// Spec §8.13: Start writing on the last screen without connecting leaves the
@@ -2342,7 +2500,7 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
 #[gpui::test]
 fn ai_step_start_writing_without_connecting_saves_nothing(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     assert!(
         cx.debug_bounds("gs-connected-line").is_none(),
@@ -2367,7 +2525,7 @@ fn ai_step_start_writing_without_connecting_saves_nothing(cx: &mut TestAppContex
 #[gpui::test]
 fn ai_step_rows_follow_platform(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     assert!(cx.debug_bounds("OpenAI").is_some(), "the OpenAI row");
     #[cfg(target_family = "wasm")]
@@ -2412,13 +2570,14 @@ fn ai_step_rows_follow_platform(cx: &mut TestAppContext) {
     }
 }
 
-/// Spec §8.15: after connecting on the last screen and finishing, the first
-/// automatic read is held and Check me opens the consent sheet instead of sending.
+/// Spec §8.15 and §13 (owner, 19 Dec 2026): a key added on the last screen shows the
+/// consent sheet at once. Closing it turns nothing on: after the flow, Check me asks
+/// as it does anywhere, and nothing is sent while held.
 #[gpui::test]
 fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1360., 900.));
     ai_step_open_openai(&ws, cx);
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(
@@ -2436,6 +2595,14 @@ fn consent_still_gates_first_read_after_flow(cx: &mut TestAppContext) {
     cx.run_until_parked();
     ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
     let (mock, http) = fake_bridge_http(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx), "the key shows the sheet at once");
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !crate::settings::prefs().reader.is_confirmed(),
+        "closing the sheet turns nothing on"
+    );
     click(cx, "gs-next");
     draw(cx, &ws, (1360., 900.));
     assert!(
@@ -2482,7 +2649,7 @@ fn getting_started_page_one_close_takes_a_touch_tap_in_its_ring(cx: &mut TestApp
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let b = cx.debug_bounds("gs-close-x").expect("the close button");
@@ -2519,7 +2686,7 @@ fn getting_started_primary_takes_a_touch_tap_over_the_phone_dock(cx: &mut TestAp
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let tap_primary = |cx: &mut VisualTestContext| {
@@ -2543,7 +2710,7 @@ fn getting_started_primary_takes_a_touch_tap_over_the_phone_dock(cx: &mut TestAp
     };
     tap_primary(cx);
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.getting_started.step, 1, "Begin moved to step 2");
+        assert_eq!(w.getting_started.step, 2, "Begin moved to step 2");
         assert!(
             w.shell.check_at.get().is_none(),
             "the dock's Check me never ran"
@@ -2552,7 +2719,7 @@ fn getting_started_primary_takes_a_touch_tap_over_the_phone_dock(cx: &mut TestAp
     });
     tap_primary(cx);
     ws.read_with(cx, |w, _| {
-        assert_eq!(w.getting_started.step, 2, "Continue moved to step 3");
+        assert_eq!(w.getting_started.step, 3, "Continue moved to step 3");
         assert!(
             w.shell.check_at.get().is_none(),
             "the dock's Check me never ran on Continue"
@@ -2572,7 +2739,7 @@ fn getting_started_primary_takes_a_touch_tap_over_the_phone_dock(cx: &mut TestAp
 fn graph_hand_link_picks_by_mouse_and_touch(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (1440., 900.));
     assert!(
         cx.debug_bounds("gs-graph-link-chip").is_none(),
@@ -2598,7 +2765,7 @@ fn graph_hand_link_picks_by_mouse_and_touch(cx: &mut TestAppContext) {
 
     // Touch at phone width: tap `@`, tap the row.
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let tap = |cx: &mut VisualTestContext, at: gpui::Point<Pixels>| {
@@ -2643,7 +2810,7 @@ fn graph_hand_link_picks_by_mouse_and_touch(cx: &mut TestAppContext) {
 fn graph_hand_link_picks_by_keyboard(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     draw(cx, &ws, (1440., 900.));
     focus_primary(cx);
     // From the primary the stops wrap: close first, then the screen's
@@ -2673,10 +2840,12 @@ fn graph_hand_link_picks_by_keyboard(cx: &mut TestAppContext) {
 fn meet_del_connected_shows_line_without_rows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1360., 900.));
     ai_step_paste_openai_key(&ws, cx);
-    open_flow(&ws, cx, 4);
+    // The sheet the key opened is answered before the flow opens again.
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1360., 900.));
     assert!(
         cx.debug_bounds("gs-connected-line").is_some(),
@@ -2686,7 +2855,7 @@ fn meet_del_connected_shows_line_without_rows(cx: &mut TestAppContext) {
         cx.debug_bounds("gs-connect-rows").is_none(),
         "no connect rows when connected"
     );
-    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 4);
+    assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 5);
 }
 
 /// Coordinator test (the real-app find): Meet Delu rows only look.
@@ -2703,7 +2872,7 @@ fn meet_del_looking_at_every_row_never_switches(cx: &mut TestAppContext) {
         crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-refused-0000000000");
         crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-unchecked-0000");
     });
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 1500.));
     draw(cx, &ws, (1440., 1500.));
     cx.update(|_, app| {
@@ -2769,7 +2938,7 @@ fn meet_del_looking_at_every_row_never_switches(cx: &mut TestAppContext) {
 fn unsaved_typed_key_blocks_start_writing(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     // A tall window keeps the open detail in view for the clicks below.
     draw(cx, &ws, (1440., 1400.));
     click(cx, "OpenAI");
@@ -2808,9 +2977,73 @@ fn unsaved_typed_key_blocks_start_writing(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(None);
 }
 
+/// Review round 1 (20 Dec 2026): Skip on the last screen is the same finish as Start writing,
+/// so it goes through the same unsaved-key guard; the typed key is named, not thrown away.
+/// ×, Esc and the scrim still close directly.
+#[gpui::test]
+fn skip_on_the_last_screen_keeps_a_typed_unsaved_key(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.getting_started_seen = false, cx)
+    });
+    typed_unsaved_key(&ws, cx);
+    click(cx, "gs-skip");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.open),
+        "Skip did not discard the typed key"
+    );
+    assert!(!seen(), "the flow is not finished");
+    assert!(
+        cx.debug_bounds("gs-unsaved-key-note").is_some(),
+        "the unsaved key is named"
+    );
+    for _ in 0..17 {
+        cx.simulate_keystrokes("backspace");
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-skip");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "with the field cleared, Skip finishes"
+    );
+    assert!(seen(), "finishing wrote seen");
+    crate::design::motion::set_test_level(None);
+}
+
+/// The sheet names the provider whose key was just saved, not the one in use.
+#[gpui::test]
+fn the_consent_sheet_names_the_provider_whose_key_was_saved(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-in-use-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.pick_provider(Provider::OpenAi), cx);
+    });
+    assert!(!consent_open(&ws, cx), "arrange: nothing asked yet");
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-added-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        crate::delu_consent::key_saved(w, cx, Provider::Anthropic);
+    });
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::named_provider(app, ws.entity_id())),
+        Some(Provider::Anthropic),
+        "the sheet names the key just added, not OpenAI in use"
+    );
+}
+
 /// Opens Meet Delu with a typed, unsaved OpenAI key (the M1 arrange step).
 fn typed_unsaved_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestContext) {
-    open_flow(ws, cx, 4);
+    open_flow(ws, cx, 5);
     draw(cx, ws, (1440., 1400.));
     click(cx, "OpenAI");
     draw(cx, ws, (1440., 1400.));
@@ -2943,7 +3176,7 @@ fn typed_key_discarded_on_row_switch(cx: &mut TestAppContext) {
 fn page_thumbs_pick_by_keyboard(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 3);
+    open_flow(&ws, cx, 4);
     draw(cx, &ws, (1440., 900.));
     let before = crate::settings::prefs().theme.clone();
     focus_primary(cx);
@@ -2957,7 +3190,7 @@ fn page_thumbs_pick_by_keyboard(cx: &mut TestAppContext) {
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
-        3,
+        4,
         "Right in the Page group picks, it does not advance"
     );
     assert_ne!(
@@ -2985,7 +3218,7 @@ fn note_title_and_body(
 fn graph_sentence_wraps_and_footer_stays_one_row_at_320(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 2);
+    open_flow(&ws, cx, 3);
     for large in [false, true] {
         if large {
             ws.update(cx, |w, cx| {
@@ -3035,7 +3268,7 @@ fn flow_keys_never_change_the_note_behind(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     let before = note_title_and_body(&ws, cx);
     for (w, h) in [(1440., 900.), (390., 844.), (320., 700.)] {
-        open_flow(&ws, cx, 4);
+        open_flow(&ws, cx, 5);
         draw(cx, &ws, (w, h));
         cx.simulate_input("hello there");
         cx.simulate_keystrokes("tab");
@@ -3345,7 +3578,7 @@ fn local_ai_off_hides_rows_sends_nothing_and_keeps_the_saved_choice(cx: &mut Tes
     );
 
     // Meet Delu shows no local row either.
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1280., 800.));
     assert!(
         cx.debug_bounds("On this computer").is_none(),
@@ -3432,7 +3665,7 @@ fn first_run_local_probe_finds_fake_ollama(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(true, false, 0);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     assert_eq!(
@@ -3485,7 +3718,7 @@ fn first_run_local_probe_down_ends_not_found(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(false, false, 0);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -3517,7 +3750,7 @@ fn first_run_local_probe_slow_server_finds(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(true, true, 700);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -3550,7 +3783,7 @@ fn first_run_local_probe_too_slow_ends_not_found(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(true, false, 2_500);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -3574,7 +3807,7 @@ fn local_server_starting_while_open_is_found_on_retry(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(false, false, 0);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -3591,7 +3824,7 @@ fn local_server_starting_while_open_is_found_on_retry(cx: &mut TestAppContext) {
     );
     assert!(
         ws.read_with(cx, |w, _| w.getting_started.open
-            && w.getting_started.step == 4),
+            && w.getting_started.step == 5),
         "still on Meet Delu"
     );
     crate::design::motion::set_test_level(None);
@@ -3608,7 +3841,7 @@ fn try_again_is_a_tab_stop_after_the_tile(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(false, false, 0);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -3669,7 +3902,7 @@ fn try_again_is_a_tab_stop_after_the_tile(cx: &mut TestAppContext) {
     assert_eq!(probe_snapshot(cx), (LocalProbe::Found, 1));
     assert!(
         ws.read_with(cx, |w, _| w.getting_started.open
-            && w.getting_started.step == 4),
+            && w.getting_started.step == 5),
         "still on Meet Delu after finding"
     );
     let in_scope = cx.update(|window, _| {
@@ -3692,7 +3925,7 @@ fn model_choice_opens_by_keyboard(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(true, false, 0).with_models(4);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -3733,7 +3966,7 @@ fn first_run_local_probe_found_many_shows_model_choice(cx: &mut TestAppContext) 
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(true, false, 0).with_models(4);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -3757,7 +3990,7 @@ fn first_run_local_probe_found_many_shows_model_choice(cx: &mut TestAppContext) 
 fn pinned_head_and_footer_edges_follow_scroll(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     assert!(
@@ -3823,7 +4056,7 @@ fn meet_delu_detail_scrolls_into_view_mouse(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     let (w, h) = (1440., 900.);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (w, h));
     draw(cx, &ws, (w, h));
     let card0 = card(cx);
@@ -3881,7 +4114,7 @@ fn meet_delu_local_detail_open_on_arrival_scrolls_into_view(cx: &mut TestAppCont
                 cx,
             );
         });
-        open_flow(&ws, cx, 4);
+        open_flow(&ws, cx, 5);
         draw(cx, &ws, (w, h));
         let card0 = card(cx);
         let title0 = cx.debug_bounds("gs-title").expect("the title");
@@ -3909,7 +4142,7 @@ fn meet_delu_detail_scrolls_into_view_keyboard(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(false, false, 0);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (900., 700.));
     set_fake_local(cx, &fake);
     draw(cx, &ws, (900., 700.));
@@ -3946,7 +4179,7 @@ fn meet_delu_detail_scrolls_into_view_keyboard(cx: &mut TestAppContext) {
     assert_detail_in_view(cx, "On this computer", (900., 700.));
     assert!(
         ws.read_with(cx, |w, _| w.getting_started.open
-            && w.getting_started.step == 4),
+            && w.getting_started.step == 5),
         "arrows picked in place, the flow did not advance"
     );
     crate::design::motion::set_test_level(None);
@@ -3966,7 +4199,7 @@ fn meet_delu_resize_to_phone_keeps_title_clear(cx: &mut TestAppContext) {
             cx,
         );
     });
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (390., 844.));
@@ -4002,7 +4235,7 @@ fn meet_delu_zen_detail_scrolls_into_view(cx: &mut TestAppContext) {
             cx,
         );
     });
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (900., 700.));
     draw(cx, &ws, (900., 700.));
     draw(cx, &ws, (900., 700.));
@@ -4033,7 +4266,7 @@ fn step5_wheel_reaches_on_this_computer_at_low_sizes(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     for (w, h) in [(900., 700.), (360., 640.)] {
         reset_connect_pick(&ws, cx);
-        open_flow(&ws, cx, 4);
+        open_flow(&ws, cx, 5);
         draw(cx, &ws, (w, h));
         draw(cx, &ws, (w, h));
         let card = card(cx);
@@ -4073,7 +4306,7 @@ fn step5_low_window_sample_leaves_short_scroll_at_900x700(cx: &mut TestAppContex
     reset_connect_pick(&ws, cx);
     // beta.3 ships no local row: this fit check is the shipping page.
     crate::delu_settings::clear_local_ai_override_for_test();
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (900., 700.));
     draw(cx, &ws, (900., 700.));
     // The harness text metrics wrap the sample card's body wider than the
@@ -4101,7 +4334,7 @@ fn step5_tab_arrows_scroll_focused_row_into_view(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (900., 700.));
     draw(cx, &ws, (900., 700.));
     focus_primary(cx);
@@ -4117,7 +4350,7 @@ fn step5_tab_arrows_scroll_focused_row_into_view(cx: &mut TestAppContext) {
     );
     assert!(
         ws.read_with(cx, |w, _| w.getting_started.open
-            && w.getting_started.step == 4),
+            && w.getting_started.step == 5),
         "arrows stayed on Meet Delu"
     );
     crate::design::motion::set_test_level(None);
@@ -4129,7 +4362,7 @@ fn step5_found_local_row_comes_first(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     // Found before the page first draws: the opening snapshot puts it first.
     cx.update(|_, app| {
         crate::delu_settings::seed_local_probe(
@@ -4175,7 +4408,7 @@ fn step5_found_row_stays_put_until_next_opening(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(true, true, 700);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (900., 700.));
     draw(cx, &ws, (900., 700.));
     set_fake_local(cx, &fake);
@@ -4237,7 +4470,7 @@ fn step5_found_row_stays_put_until_next_opening(cx: &mut TestAppContext) {
         "scroll position stayed: {off_before:?} -> {off_after:?}"
     );
     // The next opening of the page decides again: now the row comes first.
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     let local = cx.debug_bounds("On this computer").expect("the local tile");
@@ -4261,7 +4494,7 @@ fn step5_reopening_and_rechoosing_reask_the_local_search(cx: &mut TestAppContext
     let fake = FakeLocal::new(true, true, 700);
     fake.open_gate();
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -4271,7 +4504,7 @@ fn step5_reopening_and_rechoosing_reask_the_local_search(cx: &mut TestAppContext
     // Reopen with the next answer gated: the re-ask is in flight and the
     // stale found state (one model) is still what the tile shows.
     fake.close_gate();
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         probe_snapshot(cx),
@@ -4287,7 +4520,7 @@ fn step5_reopening_and_rechoosing_reask_the_local_search(cx: &mut TestAppContext
     // opening's order was still decided from the stale state (row first).
     let hits = fake.hits();
     fake.set_up(false);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     assert_eq!(probe_snapshot(cx).0, LocalProbe::NotFound);
@@ -4321,7 +4554,7 @@ fn step5_try_again_growth_does_not_move_rows(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(false, false, 0).with_models(4);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (900., 700.));
     set_fake_local(cx, &fake);
     // Pick by keyboard (the tile sits below the fold at this size).
@@ -4378,7 +4611,7 @@ fn step5_viewing_unconnected_row_keeps_previous_provider(cx: &mut TestAppContext
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     click(cx, "OpenAI");
@@ -4416,7 +4649,7 @@ fn step5_local_found_with_model_becomes_active(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     let fake = FakeLocal::new(true, false, 0);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -4497,7 +4730,7 @@ fn step5_typed_key_saves_under_openai_and_activates(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     reset_connect_pick(&ws, cx);
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 1400.));
     click(cx, "OpenAI");
     draw(cx, &ws, (1440., 1400.));
@@ -4576,7 +4809,7 @@ fn step5_local_found_never_replaces_saved_model(cx: &mut TestAppContext) {
             cx,
         );
     });
-    open_flow(&ws, cx, 4);
+    open_flow(&ws, cx, 5);
     draw(cx, &ws, (1440., 900.));
     set_fake_local(cx, &fake);
     click(cx, "On this computer");
@@ -4770,7 +5003,7 @@ fn start_tour_and_settings_read_no_key_and_a_request_reads_it_once(cx: &mut Test
         "the hint shows after a relaunch"
     );
     // Walk the whole tour (the AI step included), then end it.
-    open_flow(&ws, cx, 0);
+    open_flow(&ws, cx, 1);
     draw(cx, &ws, (1360., 900.));
     for _ in 0..4 {
         ws.update_in(cx, |w, window, cx| w.gs_next(window, cx));
@@ -4828,4 +5061,380 @@ fn start_tour_and_settings_read_no_key_and_a_request_reads_it_once(cx: &mut Test
         1,
         "one read, then the session cache"
     );
+}
+
+/// Owner, 19 Dec 2026 (spec §13): a key added in the flow shows the consent sheet at
+/// once, over the card, which resumes on the same screen. Agreeing is the once-ever
+/// answer: a second key asks nothing, and the first Check me does not ask again.
+#[gpui::test]
+fn a_key_added_in_the_flow_asks_consent_once_and_agreeing_spares_check_me(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !consent_open(&ws, cx),
+        "nothing asked before a key is added"
+    );
+    ai_step_paste_openai_key(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx), "the sheet shows right away");
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::named_provider(app, ws.entity_id())),
+        Some(Provider::OpenAi),
+        "the sheet names the provider that was added"
+    );
+    assert!(
+        cx.debug_bounds("gs-card").is_none(),
+        "the card waits under it"
+    );
+    assert!(
+        !cx.update(|_, app| crate::design::toast::titles(app))
+            .iter()
+            .any(|t| t.starts_with("Delu now uses")),
+        "the sheet is the announcement: no switch toast over its title"
+    );
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(!consent_open(&ws, cx), "agreeing closes the sheet");
+    assert!(
+        !cx.update(|_, app| crate::design::toast::titles(app))
+            .iter()
+            .any(|t| t.starts_with("Delu now uses")),
+        "and no toast follows it: the switch was announced once"
+    );
+    assert!(
+        crate::settings::prefs().reader.is_confirmed(),
+        "the yes is saved"
+    );
+    // The flow makes no AI call (spec 5.4, 13): agreeing may not start an automatic read.
+    // Reads wait for the flow to close.
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), 0, "agreeing inside the flow made no AI call");
+    assert!(cx.debug_bounds("gs-card").is_some(), "the card is back");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.getting_started.step),
+        5,
+        "on the same screen"
+    );
+    // A second key asks nothing.
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-second-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        crate::delu_consent::key_saved(w, cx, Provider::Anthropic);
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !consent_open(&ws, cx),
+        "the sheet is asked once, not per key"
+    );
+    // The first Check me does not ask again.
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(!consent_open(&ws, cx), "Check me does not ask again");
+    crate::design::motion::set_test_level(None);
+}
+
+/// Review round 1 (20 Dec 2026): the flow makes no AI call (spec 5.4, 13), so a read that is due
+/// when the person agrees inside it waits. It starts once the flow closes (`Hold::Flow`).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_read_due_when_consent_is_agreed_in_the_flow_waits_for_the_flow_to_close(
+    cx: &mut TestAppContext,
+) {
+    use super::{open_with_text, select_words};
+    const TEXT: &str = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers, so \
+every new café opens with more spaces than seats and the rent carries the bill for all of us.\n\
+\n\
+A second paragraph also has enough words for the reader's engine to consider it as a paragraph \
+worth reading on its own, which keeps the note typical rather than special; it says nothing much, \
+and that is the point of a typical note.\n";
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    // A paragraph is edited and left while the answer is still held: a read is owed.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(
+        &ws,
+        cx,
+        "it says nothing much, and that is the point of a typical note",
+    );
+    cx.simulate_input(
+        "the point of a typical note is that it says very little about anything at all",
+    );
+    draw(cx, &ws, (1360., 900.));
+    select_words(&ws, cx, "Cities keep copying the same parking quota");
+    for _ in 0..6 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    assert!(consent_open(&ws, cx), "the owed read opened the sheet");
+    // The flow opens over the note; the person agrees inside it.
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx), "the sheet is still up");
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
+    for _ in 0..12 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+    }
+    assert_eq!(mock.calls(), 0, "agreeing inside the flow made no AI call");
+    assert!(
+        http.seen().is_empty(),
+        "and no decision call either: {:?}",
+        http.seen()
+    );
+    // The flow closes: the owed read goes out now.
+    ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
+    for _ in 0..12 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+    }
+    assert!(
+        mock.calls() + http.seen().len() > 0,
+        "once the flow closed, the owed read started"
+    );
+    crate::design::motion::set_test_level(None);
+}
+
+/// Owner, 19 Dec 2026: closing the sheet turns nothing on; Check me asks as it does
+/// anywhere, and a later key does not bring the sheet back on its own.
+#[gpui::test]
+fn closing_the_flows_consent_sheet_turns_nothing_on(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, (1360., 900.));
+    ai_step_paste_openai_key(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
+    let (mock, _http) = fake_bridge_http(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx));
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !crate::settings::prefs().reader.is_confirmed(),
+        "nothing turned on"
+    );
+    assert!(cx.debug_bounds("gs-card").is_some(), "the card is back");
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-second-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        crate::delu_consent::key_saved(w, cx, Provider::Anthropic);
+    });
+    draw(cx, &ws, (1360., 900.));
+    assert!(
+        !consent_open(&ws, cx),
+        "a later key does not reopen it by itself"
+    );
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx), "Check me asks as today");
+    assert_eq!(mock.calls(), 0, "nothing was sent while held");
+    crate::design::motion::set_test_level(None);
+}
+
+/// Owner, 19 Dec 2026 (spec §13): once a key is in use on Meet Delu its row says what
+/// Delu uses with the Settings picker, the provider's default already chosen (OpenCode
+/// Go: Subq Savant 1.4 Free). Leaving by Skip or Start writing writes no pick.
+#[gpui::test]
+fn meet_delu_picker_starts_on_the_default_and_skip_writes_no_pick(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    go_picker_run(cx, "gs-skip");
+    crate::design::motion::set_test_level(None);
+}
+
+/// The same, leaving by Start writing.
+#[gpui::test]
+fn meet_delu_picker_starts_on_the_default_and_start_writing_writes_no_pick(
+    cx: &mut TestAppContext,
+) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    go_picker_run(cx, "gs-next");
+    crate::design::motion::set_test_level(None);
+}
+
+fn go_picker_run(cx: &mut TestAppContext, leave: &'static str) {
+    use crate::delu_settings::Provider;
+    {
+        let (ws, cx) = open_with_note(cx);
+        draw(cx, &ws, (1440., 1500.));
+        open_flow(&ws, cx, 5);
+        draw(cx, &ws, (1440., 1500.));
+        assert!(
+            cx.debug_bounds("gs-delu-uses").is_none(),
+            "no picker before a provider is connected"
+        );
+        // The real paste path: the Go row, the pasted key, reader_save_key and, with nothing
+        // in use, reader_activate. The key check's own answer is not planted: the real one
+        // writes no model pick either, and the test transport cannot accept the key.
+        click(cx, "OpenCode Go");
+        draw(cx, &ws, (1440., 1500.));
+        // Go's terms come first: nothing can be pasted until they are accepted.
+        click(cx, "reader-opt-in");
+        draw(cx, &ws, (1440., 1500.));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "oc_sk_00000000000000000001".to_string(),
+        ));
+        click(cx, "reader-paste");
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 1500.));
+        assert!(
+            consent_open(&ws, cx),
+            "a key added in the flow shows the consent sheet"
+        );
+        assert_eq!(
+            cx.update(|_, app| crate::delu_consent::named_provider(app, ws.entity_id())),
+            Some(Provider::OpenCodeGo),
+            "the sheet names the provider that was added"
+        );
+        ws.update(cx, |w, cx| w.consent_dismiss(cx));
+        draw(cx, &ws, (1440., 1500.));
+        assert!(!consent_open(&ws, cx), "the sheet is dismissed");
+        assert_eq!(
+            crate::settings::prefs().reader.provider,
+            Provider::OpenCodeGo
+        );
+        assert!(
+            cx.debug_bounds("gs-delu-uses").is_some(),
+            "the connected row says what Delu uses"
+        );
+        assert!(
+            cx.debug_bounds("Subq Savant 1.4 Free").is_some(),
+            "the default model is the one shown"
+        );
+        assert_eq!(
+            crate::settings::prefs()
+                .reader
+                .remembered_model(Provider::OpenCodeGo),
+            "",
+            "showing the default writes no pick"
+        );
+        // The picker itself is the Settings one (`model_field_for`); opening it starts a
+        // real model-list fetch, which a headless test cannot run, so the open menu is
+        // checked in the web pictures instead.
+        click(cx, leave);
+        draw(cx, &ws, (1440., 1500.));
+        assert!(
+            !ws.read_with(cx, |w, _| w.getting_started.open),
+            "{leave} left the flow"
+        );
+        assert_eq!(
+            crate::settings::prefs()
+                .reader
+                .remembered_model(Provider::OpenCodeGo),
+            "",
+            "leaving with {leave} writes no pick"
+        );
+    }
+}
+
+/// Owner, 20 Dec 2026: a long model list in a short window. The card's picker is the Settings
+/// menu itself (`model_field_for`): capped to the window, with the filter row once the list is
+/// long, and above the card. Every row stays reachable: a model far down the list is found by
+/// typing and picked.
+#[gpui::test]
+fn the_flows_model_menu_keeps_every_row_reachable_in_a_short_window(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let size = (1352., 700.);
+    draw(cx, &ws, size);
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, size);
+    let ids: Vec<String> = (0..40).map(|i| format!("long-list-model-{i:02}")).collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(
+            app,
+            Provider::OpenCodeGo,
+            "oc_sk_00000000000000000001",
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.provider = Provider::OpenCodeGo, cx);
+        // the list is already read, so opening the menu fetches nothing
+        crate::delu_settings::seed_test_live_models(cx, Provider::OpenCodeGo, &refs);
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
+    draw(cx, &ws, size);
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, size);
+    let frame = |cx: &mut gpui::VisualTestContext| {
+        // frames without a resize, which would close the menu
+        ws.update(cx, |_, cx| cx.notify());
+        for _ in 0..16 {
+            let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            if ran == 0 {
+                break;
+            }
+        }
+    };
+    let face = cx
+        .debug_bounds("reader-model")
+        .expect("the picker is in the card");
+    cx.simulate_click(face.center(), gpui::Modifiers::none());
+    frame(cx);
+    frame(cx);
+    let menu = cx
+        .debug_bounds("reader-model-menu")
+        .expect("the menu opens");
+    assert!(
+        menu.origin.y >= gpui::px(0.) && menu.bottom() <= gpui::px(size.1),
+        "the menu stays inside the window: {menu:?}"
+    );
+    assert!(
+        cx.debug_bounds("reader-model-filter").is_some(),
+        "a long list has the Settings menu's filter row"
+    );
+    let needle = ids.last().expect("a last model").clone();
+    for ch in needle.chars() {
+        cx.simulate_keystrokes(&ch.to_string());
+        frame(cx);
+    }
+    let filter = cx
+        .debug_bounds("reader-model-filter")
+        .expect("the filter row");
+    let tap = gpui::point(filter.center().x, filter.bottom() + gpui::px(10.));
+    assert!(
+        tap.y < gpui::px(size.1),
+        "the filtered row is in the window: {tap:?}"
+    );
+    cx.simulate_click(tap, gpui::Modifiers::none());
+    frame(cx);
+    assert_eq!(
+        crate::settings::prefs()
+            .reader
+            .remembered_model(Provider::OpenCodeGo),
+        needle,
+        "the last of forty models was reached and picked"
+    );
+    crate::design::motion::set_test_level(None);
 }

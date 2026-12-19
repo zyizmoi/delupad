@@ -286,6 +286,9 @@ pub(crate) enum Hold {
     None,
     /// The window lost focus.
     Window,
+    /// Getting started is open: the flow makes no AI call (spec §5.4), so no automatic read
+    /// starts until it closes (`gs_end` and `gs_end_back` evaluate again).
+    Flow,
     /// The system is in low-power mode.
     LowPower,
     /// On battery, with reads only when asked.
@@ -322,6 +325,7 @@ impl Hold {
         match self {
             Hold::None => "",
             Hold::Window => "window not focused",
+            Hold::Flow => "getting started",
             Hold::LowPower => "low-power mode",
             Hold::Battery => "on battery",
             Hold::DailyLimit => "daily limit reached",
