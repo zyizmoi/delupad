@@ -7,7 +7,8 @@
 //! allows and nothing else:
 //!
 //! - the person's edit (a typed word, its Undo, a rename of the note's title);
-//! - the links in other notes that follow a rename (`[[Old]]` becomes `[[New]]`);
+//! - the links in other notes that follow a rename (`[[Old]]` becomes `[[New]]`, in a front matter
+//!   property too), however many times the note is renamed;
 //! - the one `delu-id:` line, added only at the closed list of moments (`IdMoment` in the bridge: the
 //!   first comment, answering, keeping or dismissing a comment) and never changed afterwards;
 //! - the front-matter edge that Confirm writes when the person confirms a suggested relation (the body
@@ -116,9 +117,6 @@ struct Model {
     dismissed: Option<String>,
     /// Names and words made so far, so each is new.
     made: usize,
-    /// The notes renamed once already: a second rename of the same note is not tried (a finding, see the
-    /// ignored `a_second_rename_of_a_note_relinks_the_links_to_it` below).
-    renamed: std::collections::BTreeSet<String>,
 }
 
 fn strip_id(src: &str) -> String {
@@ -172,7 +170,6 @@ fn model_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Model {
         texts: BTreeMap::new(),
         dismissed: None,
         made: 0,
-        renamed: std::collections::BTreeSet::new(),
     };
     for id in note_ids(ws, cx) {
         let file = file_of(ws, cx, &id);
@@ -516,9 +513,6 @@ fn apply(
             true
         }
         Kind::Rename => {
-            if !m.renamed.insert(open.clone()) {
-                return false;
-            }
             m.made += 1;
             let new = format!("Renamed {}", m.made);
             let old = m.stem[&open].clone();
@@ -533,16 +527,11 @@ fn apply(
             // links to it in the others follow its name (Article 7 allows exactly that)
             for (id, body) in &mut m.body {
                 if *id != open {
-                    // FINDING 2: only the links in the text follow a rename; the `[[links]]` in the front
-                    // matter (the relations a Confirm writes: `supports: - "[[Habits]]"`) stay as they were.
-                    // That is the safe side of Article 7 (nothing is changed unasked), but the relation then
-                    // names a note that is gone. The model follows the app until the app owner decides.
-                    let cut = body.len() - after_front_matter(body).len();
-                    let (front, text) = body.split_at(cut);
-                    let text = text
+                    // the `[[links]]` in the front matter (the relations a Confirm writes:
+                    // `supports: - "[[Habits]]"`) follow too
+                    *body = body
                         .replace(&format!("[[{old}]]"), &format!("[[{new}]]"))
                         .replace(&format!("[[{old}|"), &format!("[[{new}|"));
-                    *body = format!("{front}{text}");
                     // the links in what the person typed before follow too
                     for t in m.texts.get_mut(id).into_iter().flatten() {
                         *t = t
@@ -667,14 +656,10 @@ fn notes_never_change_unless_the_person_changes_them(cx: &mut TestAppContext, mu
     );
 }
 
-/// FINDING (test audit proposal 6, found by the series above, seeds 2 and later): a note renamed a second
-/// time in one session does not take the links to it along. The first rename rewrites `[[Old]]` in the
-/// other notes; the second renames the file and leaves `[[Zed 1]]` pointing at nothing. Moving the note first
-/// or renaming a note in a folder changes nothing (the first rename of a note in a folder relinks). Article 7
-/// allows the link update, so the links should follow; the app is not changed by this work, so the series
-/// does not rename a note twice and this reproduction stays ignored until the app owner fixes it.
+/// A note renamed again and again in one session takes the links to it along each time, and back to
+/// its first name (found by the series above, seeds 2 and later: the second rename left `[[Zed 1]]`
+/// pointing at nothing).
 #[gpui::test]
-#[ignore = "finding: a second rename of the same note does not update the links to it"]
 fn a_second_rename_of_a_note_relinks_the_links_to_it(cx: &mut TestAppContext) {
     let (ws, cx) = open_files(cx, &library());
     draw(cx, &ws, SIZE);
@@ -692,7 +677,7 @@ fn a_second_rename_of_a_note_relinks_the_links_to_it(cx: &mut TestAppContext) {
     ws.update_in(cx, |w, window, cx| w.open(&newsletter, window, cx));
     cx.run_until_parked();
     draw(cx, &ws, SIZE);
-    for title in ["Zed 1", "Zed 2"] {
+    for title in ["Zed 1", "Zed 2", "Newsletter"] {
         ws.update(cx, |w, cx| {
             if let Some(ed) = w.editor.clone() {
                 ed.update(cx, |e, cx| e.set_title(title, cx));
