@@ -4255,15 +4255,15 @@ impl Workspace {
         let mut shown = !(self.unsaved && matches!(self.status, SaveStatus::Saving));
         self.status = SaveStatus::Saving;
         if !self.unsaved || self.dirty_since.is_none() {
-            self.dirty_since = Some(Instant::now());
+            self.dirty_since = Some(crate::clock::now());
         }
         self.unsaved = true;
         self.edits += 1;
         // Each edit replaces the timer (dropping a Task cancels it), so steady
         // typing would put the save off for as long as it lasts: the deadline
         // caps that at SAVE_MAX_DELAY after the oldest unsaved edit.
-        let left =
-            SAVE_MAX_DELAY.saturating_sub(self.dirty_since.map_or(Duration::ZERO, |t| t.elapsed()));
+        let left = SAVE_MAX_DELAY
+            .saturating_sub(self.dirty_since.map_or(Duration::ZERO, crate::clock::since));
         let delay = SAVE_DELAY.min(left);
         // Keep the list title live while typing; the body/snippet updates on save.
         if let (Some(id), Some(ed)) = (&self.current, &self.editor) {
@@ -5036,7 +5036,7 @@ impl Workspace {
             }
         }
         // A failed save tries again SAVE_MAX_DELAY after this attempt, not on every keystroke.
-        self.dirty_since = self.unsaved.then(Instant::now);
+        self.dirty_since = self.unsaved.then(crate::clock::now);
         cx.notify();
         submitted && !self.unsaved && !comment_blocked
     }

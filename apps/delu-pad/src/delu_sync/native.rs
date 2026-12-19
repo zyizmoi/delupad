@@ -227,9 +227,7 @@ fn next_wait_either(
 }
 
 fn now_secs() -> u64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    crate::clock::unix_ms() / 1000
 }
 
 /// The notes a stamp pass reads: the changed ones, plus the conflict copies beside a note that

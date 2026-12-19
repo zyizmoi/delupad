@@ -81,7 +81,7 @@ impl Toast {
             glad: false,
             worried: false,
             linger: false,
-            born: Instant::now(),
+            born: crate::clock::now(),
         }
     }
     #[cfg_attr(
@@ -346,7 +346,7 @@ struct Clock {
 
 impl Clock {
     fn elapsed(&self) -> f32 {
-        (self.ran + self.since.map_or(Duration::ZERO, |t| t.elapsed())).as_secs_f32()
+        (self.ran + self.since.map_or(Duration::ZERO, crate::clock::since)).as_secs_f32()
     }
     fn over(&self) -> bool {
         self.elapsed() >= self.life
@@ -371,12 +371,12 @@ impl Clock {
     }
     fn stop(&mut self) {
         if let Some(t) = self.since.take() {
-            self.ran += t.elapsed();
+            self.ran += crate::clock::since(t);
         }
     }
     fn go(&mut self) {
         if self.since.is_none() {
-            self.since = Some(Instant::now());
+            self.since = Some(crate::clock::now());
         }
     }
     /// Fade out now, whatever the pointer does. At Off it is over at once.
@@ -386,7 +386,7 @@ impl Clock {
         } else {
             Duration::from_secs_f32(self.life)
         };
-        self.since = Some(Instant::now());
+        self.since = Some(crate::clock::now());
         self.closing = true;
         self.started = true;
     }
@@ -699,13 +699,12 @@ pub fn toaster(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let playful = super::motion::playful();
     if super::motion::animating() && s.live.iter().any(|l| l.clock.fading())
         || playful
-            && (s
+            && (s.live.iter().any(|l| {
+                l.toast.glad && crate::clock::since(l.toast.born) < Duration::from_millis(600)
+            }) || s
                 .live
                 .iter()
-                .any(|l| l.toast.glad && l.toast.born.elapsed() < Duration::from_millis(600))
-                || s.live
-                    .iter()
-                    .any(|l| l.toast.worried && l.toast.born.elapsed() < worry))
+                .any(|l| l.toast.worried && crate::clock::since(l.toast.born) < worry))
     {
         window.request_animation_frame();
     }

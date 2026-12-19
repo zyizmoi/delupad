@@ -1394,7 +1394,7 @@ impl Workspace {
         };
         self.voice.unfiled = super::store::unfiled(&root);
         self.voice.surface = Surface::Unfiled;
-        self.voice.entered = Some(web_time::Instant::now());
+        self.voice.entered = Some(crate::clock::now());
         cx.notify();
     }
 }

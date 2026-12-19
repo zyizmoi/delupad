@@ -4393,7 +4393,7 @@ fn zoom_graph_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext, rel: &str, 
         if !settling(cx) {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        crate::clock::advance(std::time::Duration::from_millis(16));
     }
     assert!(!settling(cx), "the notes came to rest");
     ws.update(cx, |w, cx| {

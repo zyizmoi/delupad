@@ -239,7 +239,7 @@ impl HoverFade {
         if node.is_some() {
             self.shown = node;
         }
-        self.at = Some(web_time::Instant::now());
+        self.at = Some(crate::clock::now());
         true
     }
 }
@@ -932,13 +932,13 @@ impl Workspace {
             let at = match ps.reveal.get() {
                 Some((k, at)) if k == key => at,
                 _ => {
-                    let now = web_time::Instant::now();
+                    let now = crate::clock::now();
                     ps.reveal.set(Some((key, now)));
                     now
                 }
             };
             let per = (REVEAL_TOTAL / m.edges.len() as u32).min(REVEAL_STEP);
-            let shown = (at.elapsed().as_millis() / per.as_millis().max(1)) as usize;
+            let shown = (crate::clock::since(at).as_millis() / per.as_millis().max(1)) as usize;
             if shown < m.edges.len() {
                 self.gx.revealing.set(true);
                 m.edges.truncate(shown);

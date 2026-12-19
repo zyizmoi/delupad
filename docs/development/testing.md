@@ -66,6 +66,30 @@ filtersets ([nexte.st](https://nexte.st/docs/filtersets/)), `test(/regex/)` and 
 - A full run of the app: `cargo nextest run -p delu-pad`. The queue gives it the heavy lane, six test threads
   (`NEXTEST_TEST_THREADS`).
 
+## Time in a test
+
+`crate::clock` (`apps/delu-pad/src/clock.rs`) is the one clock the app's logic reads: `now`, `since` and
+`unix_ms`. In a test it is GPUI's own test clock (`crate::test_state::fresh` binds it), so:
+
+- **Time stands still** until the test moves it: `crate::clock::advance(d)` (which also fires the executor's
+  timers) or `cx.executor().advance_clock(d)`, the same thing. A test never sleeps for time to pass.
+- **A frame is 16 ms.** The `draw`, `plain_frame` and `frame` helpers of `render_tests.rs` advance the clock by one
+  display refresh (`FRAME`), so a loop that draws until something settles sees time go by on any machine.
+  A test that needs the time of each frame itself uses `frame_at_once` and `advance`.
+- **A window is read from the same clock.** A test that checks a window (the double-press window of New note,
+  a hold, a 5 s retry) works out how far the clock has moved since the start (`clock::since`), not how many
+  draws it made.
+- `motion::freeze` still pins the age of what begins after it (a screenshot lands on an exact frame, and the
+  quick web builds use it); it sits on this clock. `clock::set_unix_ms` sets the calendar reading for a test
+  that stamps data at a known moment.
+- What stays on the system clock, on purpose, is code that measures real work or waits on the OS (frame
+  timings, benches, the perf probes, a print job, a file lock). A unit test (`clock::tests::
+  logic_reads_the_app_clock_not_the_system_clock`) lists those files with a reason and fails on a direct
+  `Instant::now`, `SystemTime::now` or `.elapsed()` anywhere else. What a sleep is still right for: letting a
+  real thread run (the Graph's layout thread, a local loopback server).
+- Not on it yet: `delu_doc::time` (the calendar day for reminders and countdowns, in the document engine),
+  and the sign-in token expiry in `delu_reader/chatgpt.rs`. Both read the wall clock.
+
 ## Where the time went, and what changed
 
 Measured on this Mac (18 cores, shared with other worktrees' builds: the load average was 4 to 28 during
@@ -86,13 +110,13 @@ test threads. See the table at the end for the before and after.
   `opt-level = 1` took the heavy tests 1.5 to 2 times less CPU (24.5 s to 12.2 s for the slowest grid
   test, one process, user time). Level 2 gained nothing more. An incremental rebuild after an edit took the
   same 14 to 19 s at levels 0 and 1, because the link of the 218 MB test binary dominates.
-- **The wall clock in a test.** `phone_selection` held-finger tests counted frames and waited for the
-  autoscroll, which moves by real elapsed time per frame: at opt-level 1 the frames come faster, 400 of them
-  were less than the time the scroll needed, and two tests failed. They now step their own animation clock
-  by 16 ms a frame (`held_clock` and `tick`, with the `motion::freeze` the other tests use), so what a held
-  finger scrolls in a frame is the same on any machine. This is the same family as the audit's proposal 5
-  (one injectable clock); it is not the top cost, so the rest of proposal 5 waits.
-- **What is left.** The median test takes 0.25 s; 134 take over 5 s. The heaviest are still the key grids and
+- **The wall clock in a test (audit proposal 5, done).** Logic used to read `Instant::now` in about 150
+  places, so a test that checked a hold, a fade, a toast or an autoscroll had to outwait real time (110
+  sleeps) or pin one animation at a time (`freeze`, `hold_frame_clock`, `held_clock`), and a loaded machine
+  could still decide the result. The app now reads one clock, `crate::clock`: the system clock in a build,
+  GPUI's test clock in a test, the one `cx.executor().advance_clock` moves and `executor.timer` waits on
+  (Zed's pattern: `BackgroundExecutor::now`, `TestClock`). See "Time in a test" below.
+- **What is left.** The median test takes 0.27 s; 101 take over 5 s (124 before the one clock). The heaviest are still the key grids and
   `held_outside`. Fewer cells (audit proposal 2) needs a mutation run to be safe; the key rule as one pure
   function (proposal 11) is the cure. The queue's six test threads for a full run are a policy of the queue,
   not of the tests; a higher cap is the one lever left that needs no change to a test.
@@ -109,6 +133,8 @@ test threads. See the table at the end for the before and after.
 | before: opt-level 0, grids four at a time | 1348 s | 4042 s |
 | after, same three threads: opt-level 1, grids free | 505 s | 1514 s |
 | after, queue's heavy lane (six threads), what a plain run gets | 394 s | 2347 s |
+| a plain run before the one clock (3002 tests, a busier machine than the row above) | 551 s | 3282 s |
+| a plain run with the one clock (3006 tests, same machine and lane) | 422 s | 2518 s |
 
 Notes on the table. The before run and the first after run were taken with `--status-level slow`, which the
 queue then took for a name filter and gave the light lane's three test threads; that is fixed, which is why

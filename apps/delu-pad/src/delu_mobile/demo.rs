@@ -333,7 +333,7 @@ impl Render for MobileDemo {
                                 // it springs from where the finger left its top edge to the detent
                                 // (design/motion.md, "Phone bottom sheet": release)
                                 let from = dy.max(0.) + height(x, vh, content_h_now, 55.) - h;
-                                d.released = (from > 0.5).then(|| (from, web_time::Instant::now()));
+                                d.released = (from > 0.5).then(|| (from, crate::clock::now()));
                             }
                             Release::Close => {
                                 d.sheet_open = false;
@@ -366,7 +366,7 @@ impl Render for MobileDemo {
         // after a release the top edge springs home; frames are asked for only while it does
         let springing = self
             .released
-            .and_then(|(from, at)| crate::design::motion::release(from, at.elapsed()));
+            .and_then(|(from, at)| crate::design::motion::release(from, crate::clock::since(at)));
         if springing.is_some() {
             window.request_animation_frame();
         }

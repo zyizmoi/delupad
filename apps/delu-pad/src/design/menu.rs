@@ -905,11 +905,13 @@ fn menu_key(
             };
             let typed = TYPED.with(|t| {
                 let mut t = t.borrow_mut();
-                if t.1.is_none_or(|at| at.elapsed().as_millis() > 1000) {
+                if t.1
+                    .is_none_or(|at| crate::clock::since(at).as_millis() > 1000)
+                {
                     t.0.clear();
                 }
                 t.0.push_str(ch);
-                t.1 = Some(web_time::Instant::now());
+                t.1 = Some(crate::clock::now());
                 t.0.clone()
             });
             let labels: Vec<Option<&str>> = labels

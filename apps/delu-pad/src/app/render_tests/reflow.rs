@@ -4,8 +4,8 @@
 
 use super::{
     REFLOW_NOTE, assert_rewrap_fades, body_text, cancel_reflow, caret_point, column_and_fade, draw,
-    forced_frame, frame, open_reflow_note, open_with_text, painted_glyphs_at, plain_frame,
-    reflow_state, select_text, settle_open, text_block, text_drag_active, v4_hold_cross,
+    forced_frame, frame, open_reflow_note, open_with_text, painted_glyphs_at, reflow_state,
+    select_text, settle_open, text_block, text_drag_active, v4_hold_cross,
 };
 use crate::app::Workspace;
 use gpui::{Entity, TestAppContext, VisualTestContext, point, px, size};
@@ -354,6 +354,7 @@ fn a_width_change_moves_the_margin_cards_and_lands_them(cx: &mut TestAppContext)
             });
             window.draw(cx).clear(cx);
         });
+        crate::clock::advance(super::FRAME);
         cx.update(|window, _| {
             let text = window
                 .debug_bounds("page-text")
@@ -521,7 +522,7 @@ fn text_drag_escape_cancels_with_the_rewrap_after_a_width_change(cx: &mut TestAp
             ended = true;
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(4));
+        crate::clock::advance(std::time::Duration::from_millis(4));
     }
     assert!(ended, "Escape did not cancel the carried run");
     assert_eq!(
@@ -710,7 +711,7 @@ fn a_viewport_change_paints_its_first_frame_where_the_last_one_was(cx: &mut Test
     draw(cx, &ws, (1440., 900.));
     draw(cx, &ws, (1440., 900.));
     // The opening fade runs on the real clock; let it finish before freezing.
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    crate::clock::advance(std::time::Duration::from_millis(250));
     draw(cx, &ws, (1440., 900.));
     let (block, _) = text_block(&ws, cx);
     let old = painted_glyphs_at(&ws, cx, block, (1440., 900.));
@@ -917,7 +918,7 @@ fn a_first_change_after_a_load_lands_the_new_column_and_keeps_the_note_opaque(
     crate::design::motion::set_reflow_for_test(true);
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Playful));
     // The note opened before the clock was pinned: its fade is done by the change.
-    std::thread::sleep(std::time::Duration::from_millis(200));
+    crate::clock::advance(std::time::Duration::from_millis(200));
     crate::design::motion::freeze(Some(std::time::Duration::ZERO));
     forced_frame(cx, &ws, (1440., 900.));
     let (wide, _) = column_and_fade(&ws, cx);
@@ -995,7 +996,7 @@ fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
         "a column-only move registers a (width, width) change for the uniform x legs: {change:?}"
     );
     // The glide's frames, on the real clock (the legs age in real time in the app too).
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    crate::clock::advance(std::time::Duration::from_millis(250));
     frame(&ws, cx);
     let (active, blocks, change, column) = reflow_state(&ws, cx);
     let legs = ws.read_with(cx, |w, cx| {
@@ -1017,7 +1018,7 @@ fn a_settled_rewrap_asks_for_no_frames(cx: &mut TestAppContext) {
     });
     let mut requests = 0;
     for tick in 0..10 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        crate::clock::advance(std::time::Duration::from_millis(20));
         let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.update(|window, cx| {
             ws.update(cx, |_, cx| cx.notify());
@@ -1267,11 +1268,11 @@ fn a_settled_phone_note_asks_for_no_frames(cx: &mut TestAppContext) {
         window.refresh();
     });
     draw(cx, &ws, (390., 844.));
-    std::thread::sleep(std::time::Duration::from_millis(600));
+    crate::clock::advance(std::time::Duration::from_millis(600));
     draw(cx, &ws, (390., 844.));
     // Frames still owed by the settle itself, bounded: the walk below starts from rest.
     for _ in 0..8 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        crate::clock::advance(std::time::Duration::from_millis(20));
         cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
@@ -1282,7 +1283,7 @@ fn a_settled_phone_note_asks_for_no_frames(cx: &mut TestAppContext) {
     });
     let mut reflow = 0;
     for tick in 0..10 {
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        crate::clock::advance(std::time::Duration::from_millis(20));
         let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
         cx.update(|window, cx| window.draw(cx).clear(cx));
         let state = ws.read_with(cx, |w, cx| {
@@ -2558,7 +2559,6 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
     motion::freeze(Some(std::time::Duration::ZERO));
     lift_and_move_drag(cx, press, aim_horses, false);
     draw(cx, &ws, (1440., 900.));
-    motion::hold_frame_clock();
     let slot1 = ws.read_with(cx, |w, cx| {
         w.editor
             .as_ref()
@@ -2577,15 +2577,16 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
     ] {
         if retarget {
             move_drag_pointer(cx, press, aim, false);
-            plain_frame(cx);
+            // The registering frame, and no tick after it: a same-clock retarget sample reads
+            // that frame itself, and a tick would step the new legs a whole glide-age past
+            // the seed.
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            cx.run_until_parked();
         }
         motion::freeze(Some(std::time::Duration::from_millis(ms)));
-        // A same-clock retarget sample reads the registering frame itself: an
-        // extra tick would stamp the new legs at the frozen age and step them
-        // a whole glide-age past the seed.
         if !(retarget && ms == previous_ms) {
-            motion::advance_frame_clock(std::time::Duration::from_millis(3));
-            frame(&ws, cx);
+            crate::clock::advance(std::time::Duration::from_millis(3));
+            super::frame_at_once(&ws, cx);
         }
         previous_ms = ms;
         let glyphs = drag_glyphs_of(&ws, cx, block);
@@ -2639,7 +2640,6 @@ fn a_held_preview_retargets_across_slots_without_a_glyph_jump(cx: &mut TestAppCo
     release_drag(cx, press, aim_class, false);
     motion::freeze(None);
     motion::set_test_level(None);
-    motion::release_frame_clock();
 }
 
 /// Spec test 14 (drag half): mid-stream, the carried run's tint and a margin
@@ -3160,7 +3160,6 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
     // the last one. Each width opens fresh (a cold layout, as in production at that window
     // size) rather than resizing in place.
     crate::design::motion::freeze(Some(std::time::Duration::from_secs(2)));
-    crate::design::motion::hold_frame_clock();
     crate::design::motion::set_reflow_for_test(false);
     crate::design::motion::set_test_level(None);
     let text = "# A street is a room without a ceiling\n\nI have started to think that a street is a room without a ceiling. It has walls, which are the fronts of the buildings, and it has furniture, or it ought to. It has a door, which is a place to come in.\n\n- Somebody should learn how to be a room with a ceiling again\n- The rain kept off the people standing under the awnings\n";
@@ -3176,7 +3175,7 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
         for _ in 0..40 {
             cx.executor()
                 .advance_clock(std::time::Duration::from_millis(16));
-            crate::design::motion::advance_frame_clock(std::time::Duration::from_millis(16));
+            crate::clock::advance(std::time::Duration::from_millis(16));
             gpui::start_glyph_probe();
             draw(cx, &ws, (w, h));
             let taken = gpui::take_glyph_probe();
@@ -3230,7 +3229,6 @@ fn title_and_body_share_an_edge_at_narrow_widths(cx: &mut TestAppContext) {
             "{w}x{h}: body runs to {body_right}, past the pane"
         );
     }
-    crate::design::motion::release_frame_clock();
     crate::design::motion::freeze(None);
 }
 
@@ -3303,7 +3301,7 @@ fn a_resize_streams_without_piling_or_dropping_blocks(cx: &mut TestAppContext) {
             if reflow_state(ws, cx).1 == 0 {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
+            crate::clock::advance(std::time::Duration::from_millis(20));
             frame(ws, cx);
         }
     }

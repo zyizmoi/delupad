@@ -600,10 +600,7 @@ pub struct Preferences {
 /// A week between asks to move the library to real folders.
 const MIGRATE_ASK_EVERY: u64 = 7 * 24 * 3600;
 fn unix_now() -> u64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+    crate::clock::unix_ms() / 1000
 }
 
 /// 稍后 on the move to real folders: remember when.
@@ -1328,10 +1325,10 @@ pub fn paper_refresh(cx: &mut App) {
         let Ok(mut last) = PAPER_CHECK.lock() else {
             return;
         };
-        if last.is_some_and(|at| at.elapsed() < std::time::Duration::from_secs(20)) {
+        if last.is_some_and(|at| crate::clock::since(at) < std::time::Duration::from_secs(20)) {
             return;
         }
-        *last = Some(web_time::Instant::now());
+        *last = Some(crate::clock::now());
     }
     if PAPER_BUSY.swap(true, Ordering::Relaxed) {
         return;

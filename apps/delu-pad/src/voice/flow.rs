@@ -12,7 +12,6 @@ use delu_voice::{
 };
 use futures::StreamExt;
 use gpui::{Context, Window};
-use web_time::Instant;
 
 use super::{Surface, Undo, Voice, store};
 use crate::app::Workspace;
@@ -83,9 +82,7 @@ fn keep_offered(mut notes: Vec<NoteText>, s: &Suggestion) -> Vec<NoteText> {
 }
 
 pub(super) fn now_ms() -> i64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+    i64::try_from(crate::clock::unix_ms()).unwrap_or(i64::MAX)
 }
 
 pub(super) fn new_id() -> String {
@@ -175,7 +172,7 @@ impl Workspace {
         }
         self.voice.engine = Some(engine);
         self.voice.open_at_press = self.reader.path.clone();
-        self.voice.since = Some(Instant::now());
+        self.voice.since = Some(crate::clock::now());
         self.voice.last_heard = None;
         self.voice.paused_total = Duration::ZERO;
         self.voice.paused_at = None;
@@ -217,7 +214,7 @@ impl Workspace {
 
     pub(super) fn voice_surface(&mut self, s: Surface, cx: &mut Context<Self>) {
         self.voice.surface = s;
-        self.voice.entered = Some(Instant::now());
+        self.voice.entered = Some(crate::clock::now());
         cx.notify();
     }
 
@@ -227,7 +224,7 @@ impl Workspace {
             return;
         }
         if let Some(at) = self.voice.paused_at.take() {
-            self.voice.paused_total += at.elapsed();
+            self.voice.paused_total += crate::clock::since(at);
         }
         if let Some(e) = self.voice.engine.as_mut() {
             self.voice.session.stop(e.as_mut());
@@ -291,14 +288,14 @@ impl Workspace {
         };
         let rev = self.voice.session.words_revision();
         if self.voice.session.pump(engine.as_mut()) {
-            let now = Instant::now();
+            let now = crate::clock::now();
             self.voice.last_heard = Some(now);
             // New words draw at once; the level alone at most 12 times a second (motion M2).
             let words = rev != self.voice.session.words_revision();
             let due = self
                 .voice
                 .level_drawn
-                .is_none_or(|t| t.elapsed() >= Duration::from_millis(83));
+                .is_none_or(|t| crate::clock::since(t) >= Duration::from_millis(83));
             if words || due {
                 self.voice.level_drawn = Some(now);
                 cx.notify();

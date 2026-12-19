@@ -274,7 +274,7 @@ impl R<'_> {
         let id = b.id;
         let now = crate::time::now_ms();
         if !self.ghost {
-            ed.cd.drawn.borrow_mut().insert(id, Instant::now());
+            ed.cd.drawn.borrow_mut().insert(id, crate::clock::now());
             ed.countdown_arm(cx);
         }
         let left = c.remaining(now);
@@ -556,10 +556,10 @@ impl Editor {
         let now = crate::time::now_ms();
         let recent: Vec<BlockId> = {
             let mut drawn = self.cd.drawn.borrow_mut();
-            drawn.retain(|_, t| t.elapsed() < Duration::from_secs(5));
+            drawn.retain(|_, t| crate::clock::since(t) < Duration::from_secs(5));
             drawn
                 .iter()
-                .filter(|(_, t)| t.elapsed() < Duration::from_millis(1500))
+                .filter(|(_, t)| crate::clock::since(**t) < Duration::from_millis(1500))
                 .map(|(id, _)| *id)
                 .collect()
         };
@@ -636,7 +636,7 @@ impl Editor {
             .drawn
             .borrow()
             .iter()
-            .filter(|(_, drawn)| drawn.elapsed() < Duration::from_secs(5))
+            .filter(|(_, drawn)| crate::clock::since(**drawn) < Duration::from_secs(5))
             .filter_map(|(id, _)| match self.core.block(*id).map(|b| &b.kind) {
                 Some(BlockKind::Countdown(c)) if c.remaining(now) > 0 => {
                     next_change_ms(now, c.start)

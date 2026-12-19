@@ -64,7 +64,7 @@ fn a_click_takes_one_change(cx: &mut TestAppContext) {
     draw(cx, &ws, (1280., 800.));
     assert_eq!(taken(&ws, cx), vec![0], "one click takes one run");
     // A second click, past the double-click window, leaves it again.
-    std::thread::sleep(std::time::Duration::from_millis(450));
+    crate::clock::advance(std::time::Duration::from_millis(450));
     click_selector(cx, "pick-hunk-0");
     draw(cx, &ws, (1280., 800.));
     assert!(taken(&ws, cx).is_empty(), "clicking again leaves it");

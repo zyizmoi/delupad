@@ -1673,17 +1673,17 @@ fn text_drag_v4_glide_words_travel_between_their_places(cx: &mut TestAppContext)
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     // The slot change registers the legs; at 0 the frame still paints the
     // places the words had before the change.
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let start = painted_glyphs_at(&ws, cx, block, (1440., 900.));
     // Half the Playful glide (160 ms).
     motion::freeze(Some(Duration::from_millis(80)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let mid = painted_glyphs_at(&ws, cx, block, (1440., 900.));
     // The landing: every leg past its end.
     motion::freeze(Some(Duration::from_millis(160)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let end = painted_glyphs_at(&ws, cx, block, (1440., 900.));
     let starts: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
@@ -1754,7 +1754,6 @@ fn text_drag_v4_ink_chain_rows_forward_and_back(cx: &mut TestAppContext) {
     use crate::design::motion::{self, Level};
     use std::time::Duration;
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
-    motion::hold_frame_clock();
     for level in [Level::Off, Level::Gentle, Level::Playful] {
         for mid in [false, true] {
             for back in [false, true] {
@@ -1793,7 +1792,7 @@ fn text_drag_v4_ink_chain_rows_forward_and_back(cx: &mut TestAppContext) {
                     let last = i + 1 == seq.len();
                     let age = if last { 160 } else { 80 };
                     motion::freeze(Some(Duration::from_millis(age)));
-                    motion::advance_frame_clock(Duration::from_millis(3));
+                    crate::clock::advance(Duration::from_millis(3));
                     draw(cx, &ws, (700., 900.));
                     if last {
                         v4_assert_rest_ink(&ws, cx, &format!("{level:?} back {back} step {i}"));
@@ -1810,7 +1809,6 @@ fn text_drag_v4_ink_chain_rows_forward_and_back(cx: &mut TestAppContext) {
             }
         }
     }
-    motion::release_frame_clock();
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
 }
@@ -1829,7 +1827,7 @@ fn text_drag_v4_home_is_a_slot_like_any_other(cx: &mut TestAppContext) {
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
     motion::freeze(Some(Duration::from_millis(160)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let away = ws
         .read_with(cx, |w, cx| {
@@ -1853,7 +1851,7 @@ fn text_drag_v4_home_is_a_slot_like_any_other(cx: &mut TestAppContext) {
         gpui::Modifiers::none(),
     );
     motion::freeze(Some(Duration::from_millis(80)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let home = ws
         .read_with(cx, |w, cx| {
@@ -1886,7 +1884,7 @@ fn text_drag_v4_home_is_a_slot_like_any_other(cx: &mut TestAppContext) {
     // The landing is its own 160 ms glide; the settled frame is what must
     // paint every word at its own place.
     motion::freeze(Some(Duration::from_millis(160)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     assert_eq!(body_text(&ws, cx, block), source_text, "home drops no edit");
     let undo = ws.update(cx, |w, cx| {
@@ -1918,7 +1916,6 @@ fn text_drag_v4_at_home_at_chain(cx: &mut TestAppContext) {
     use crate::design::motion::{self, Level};
     use std::time::Duration;
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
-    motion::hold_frame_clock();
     for level in [Level::Off, Level::Gentle, Level::Playful] {
         let (ws, cx, block) = v4_hold_run_at_named(
             cx,
@@ -1936,7 +1933,7 @@ fn text_drag_v4_at_home_at_chain(cx: &mut TestAppContext) {
         cx.simulate_mouse_move(away, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
         draw(cx, &ws, (1440., 900.));
         motion::freeze(Some(Duration::from_millis(80)));
-        motion::advance_frame_clock(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let away_text = ws
             .read_with(cx, |w, cx| {
@@ -1963,7 +1960,7 @@ fn text_drag_v4_at_home_at_chain(cx: &mut TestAppContext) {
         );
         draw(cx, &ws, (1440., 900.));
         motion::freeze(Some(Duration::from_millis(300)));
-        motion::advance_frame_clock(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let home_text = ws
             .read_with(cx, |w, cx| {
@@ -1987,7 +1984,7 @@ fn text_drag_v4_at_home_at_chain(cx: &mut TestAppContext) {
         cx.simulate_mouse_move(back, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
         draw(cx, &ws, (1440., 900.));
         motion::freeze(Some(Duration::from_millis(80)));
-        motion::advance_frame_clock(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let second = ws
             .read_with(cx, |w, cx| {
@@ -2007,7 +2004,7 @@ fn text_drag_v4_at_home_at_chain(cx: &mut TestAppContext) {
         cx.simulate_mouse_up(back, gpui::MouseButton::Left, gpui::Modifiers::none());
         draw(cx, &ws, (1440., 900.));
         motion::freeze(Some(Duration::from_millis(300)));
-        motion::advance_frame_clock(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         assert_eq!(
             body_text(&ws, cx, block).trim(),
@@ -2023,7 +2020,6 @@ fn text_drag_v4_at_home_at_chain(cx: &mut TestAppContext) {
         assert!(undo, "{level:?}: the At drop is one undoable edit");
         v4_assert_rest_ink(&ws, cx, &format!("{level:?} final rest"));
     }
-    motion::release_frame_clock();
     motion::freeze(None);
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
@@ -2040,10 +2036,10 @@ fn text_drag_v4_scroll_and_above_height_do_not_start_a_glide(cx: &mut TestAppCon
     let (ws, cx, block) = v4_hold_run_at(cx, &note, "Habits are", 1440., motion::Level::Playful);
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(160)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     v4_assert_rest_ink(&ws, cx, "before the scroll");
     let carried_at = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
@@ -2095,7 +2091,7 @@ fn text_drag_v4_scroll_and_above_height_do_not_start_a_glide(cx: &mut TestAppCon
             ed.update(cx, |e, _| e.page.scroll_by(px(2.)));
         }
     });
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let after_at = carried_at(&ws, cx);
     let after_y = carried_y(&ws, cx, after_at);
@@ -2113,7 +2109,7 @@ fn text_drag_v4_scroll_and_above_height_do_not_start_a_glide(cx: &mut TestAppCon
     // A block above changes height by two lines; any slot re-read must still
     // carry the old paragraph place, not the old screen place.
     motion::freeze(Some(Duration::from_millis(160)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let above = block_with_text(&ws, cx, "When an adult says");
     motion::freeze(Some(Duration::ZERO));
@@ -2131,7 +2127,7 @@ fn text_drag_v4_scroll_and_above_height_do_not_start_a_glide(cx: &mut TestAppCon
             });
         }
     });
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let after_at = carried_at(&ws, cx);
     let after_y = carried_y(&ws, cx, after_at);
@@ -2171,10 +2167,10 @@ fn text_drag_v4_landing_ends_when_not_painted(cx: &mut TestAppContext) {
         let _ = block;
         let aim = v4_glide_aim(&ws, cx, block, "matters");
         cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         motion::freeze(Some(Duration::from_millis(80)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
         // The paragraph leaves the painted window before the landing's first
@@ -2185,7 +2181,7 @@ fn text_drag_v4_landing_ends_when_not_painted(cx: &mut TestAppContext) {
             }
         });
         motion::freeze(Some(Duration::from_millis(300)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         for _ in 0..3 {
             frame(&ws, cx);
@@ -2228,10 +2224,10 @@ fn text_drag_v4_landing_drops_stale_ranges_after_an_edit(cx: &mut TestAppContext
         );
         let aim = v4_glide_aim(&ws, cx, block, "matters");
         cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         motion::freeze(Some(Duration::from_millis(80)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
         // Type at the paragraph before the landing's first prepared frame.
@@ -2247,7 +2243,7 @@ fn text_drag_v4_landing_drops_stale_ranges_after_an_edit(cx: &mut TestAppContext
             }
         });
         motion::freeze(Some(Duration::from_millis(50)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         assert!(
             !ws.read_with(cx, |w, cx| {
@@ -2317,14 +2313,14 @@ fn text_drag_v4_new_drag_after_a_drop_ends_the_landing(cx: &mut TestAppContext) 
             );
             let aim = v4_glide_aim(&ws, cx, block, "matters");
             cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-            std::thread::sleep(Duration::from_millis(3));
+            crate::clock::advance(Duration::from_millis(3));
             draw(cx, &ws, (1440., 900.));
             motion::freeze(Some(Duration::from_millis(80)));
-            std::thread::sleep(Duration::from_millis(3));
+            crate::clock::advance(Duration::from_millis(3));
             draw(cx, &ws, (1440., 900.));
             cx.simulate_mouse_up(aim, gpui::MouseButton::Left, gpui::Modifiers::none());
             motion::freeze(Some(Duration::from_millis(50)));
-            std::thread::sleep(Duration::from_millis(3));
+            crate::clock::advance(Duration::from_millis(3));
             draw(cx, &ws, (1440., 900.));
             let target = if same {
                 block
@@ -2390,14 +2386,13 @@ fn text_drag_v4_release_mid_glide_lands_on_the_shown_slot(cx: &mut TestAppContex
     // whether the capture frame reads the held places or the frozen age depends on
     // how fast the machine drew the registering frame. Held only after the common
     // start's freeze: leg stamps before its instant read real elapsed instead.
-    motion::hold_frame_clock();
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(80)));
-    motion::advance_frame_clock(Duration::from_millis(3));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
     let preview_text = ws.read_with(cx, |w, cx| {
@@ -2443,8 +2438,8 @@ fn text_drag_v4_release_mid_glide_lands_on_the_shown_slot(cx: &mut TestAppContex
     // frame's tick): stamp them at the held time, then step the guard clock.
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(160)));
-    motion::advance_frame_clock(Duration::from_millis(3));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let settled = painted_glyphs_at(&ws, cx, block, (1440., 900.));
     let settled: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
@@ -2466,7 +2461,6 @@ fn text_drag_v4_release_mid_glide_lands_on_the_shown_slot(cx: &mut TestAppContex
         "the drop is the shown slot's text"
     );
     assert!(!text_drag_active(&ws, cx), "the release ends the drag");
-    motion::release_frame_clock();
     motion::freeze(None);
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
@@ -2481,15 +2475,14 @@ fn text_drag_v4_back_mid_glide_returns_home(cx: &mut TestAppContext) {
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
     let (ws, cx, block, _press, source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
     // Held frame clock, stepped by hand: see the release mid-glide test.
-    motion::hold_frame_clock();
     let original = body_text(&ws, cx, block);
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(80)));
-    motion::advance_frame_clock(Duration::from_millis(3));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
     cx.simulate_keystrokes("escape");
@@ -2506,8 +2499,8 @@ fn text_drag_v4_back_mid_glide_returns_home(cx: &mut TestAppContext) {
         );
     }
     motion::freeze(Some(Duration::from_millis(240)));
-    motion::advance_frame_clock(Duration::from_millis(3));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
         body_text(&ws, cx, block),
@@ -2528,7 +2521,6 @@ fn text_drag_v4_back_mid_glide_returns_home(cx: &mut TestAppContext) {
         );
     }
     assert!(!text_drag_active(&ws, cx), "Esc clears the drag");
-    motion::release_frame_clock();
     motion::freeze(None);
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
@@ -2542,14 +2534,13 @@ fn text_drag_v4_retarget_mid_glide_does_not_jump(cx: &mut TestAppContext) {
     use std::time::Duration;
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
     let (ws, cx, block, _press, _source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
-    motion::hold_frame_clock();
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(80)));
-    motion::advance_frame_clock(Duration::from_millis(3));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let held = painted_glyphs_at(&ws, cx, block, (1440., 900.));
     // A second slot, still in the same paragraph. The slot moves the run, so
@@ -2570,8 +2561,8 @@ fn text_drag_v4_retarget_mid_glide_does_not_jump(cx: &mut TestAppContext) {
     // time, then step the guard clock (as in the release test).
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(160)));
-    motion::advance_frame_clock(Duration::from_millis(3));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     let end = painted_glyphs_at(&ws, cx, block, (1440., 900.));
     let c = v4_sorted_positions(&end);
@@ -2588,7 +2579,6 @@ fn text_drag_v4_retarget_mid_glide_does_not_jump(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(aim2, gpui::MouseButton::Left, gpui::Modifiers::none());
     draw(cx, &ws, (1440., 900.));
     assert!(!text_drag_active(&ws, cx), "the drag ends");
-    motion::release_frame_clock();
     motion::freeze(None);
     motion::set_reflow_for_test(false);
     motion::set_test_level(None);
@@ -2684,13 +2674,13 @@ fn text_drag_v4_row_shift_moves_the_blocks_below_together(cx: &mut TestAppContex
     }
     let aim = chosen.expect("a slot that changes the paragraph's height");
     // Already aimed: the glide started at the previous frame's place.
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     motion::freeze(Some(Duration::from_millis(80)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (390., 1800.));
     let mid = painted_glyphs_at(&ws, cx, below, (390., 1800.));
     motion::freeze(Some(Duration::from_millis(160)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (390., 1800.));
     let end = painted_glyphs_at(&ws, cx, below, (390., 1800.));
     let before: std::collections::HashMap<usize, gpui::Bounds<gpui::Pixels>> =
@@ -2853,10 +2843,10 @@ fn text_drag_v4_glide_frames_stop_after_landing(cx: &mut TestAppContext) {
     let (ws, cx, block, _press, _source_glyphs) = v4_glide_common_start(cx, &note, "Habits are");
     let aim = v4_glide_aim(&ws, cx, block, "matters");
     cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     motion::freeze(Some(Duration::from_millis(160)));
-    std::thread::sleep(Duration::from_millis(3));
+    crate::clock::advance(Duration::from_millis(3));
     draw(cx, &ws, (1440., 900.));
     assert!(
         !ws.read_with(cx, |w, cx| {
@@ -3523,7 +3513,7 @@ fn text_drag_v4_cross_words_interpolate_between_frames(cx: &mut TestAppContext) 
         let aim_off = tgt_text.find("sailing").expect("the slot word");
         let aim = caret_point(&ws, cx, target, aim_off) + point(px(1.), px(6.));
         cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let units_src = ws.read_with(cx, |w, cx| {
             w.editor
@@ -3592,7 +3582,7 @@ fn text_drag_v4_cross_words_interpolate_between_frames(cx: &mut TestAppContext) 
         );
         // Mid-glide.
         motion::freeze(Some(Duration::from_millis(over_ms / 2)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let mid_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
         let mid_tgt = painted_glyphs_at(&ws, cx, target, (1440., 900.));
@@ -3600,7 +3590,7 @@ fn text_drag_v4_cross_words_interpolate_between_frames(cx: &mut TestAppContext) 
         let tm = cross_glyph(&mid_tgt, tgt_after);
         // End of the glide.
         motion::freeze(Some(Duration::from_millis(over_ms + 300)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let end_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
         let end_tgt = painted_glyphs_at(&ws, cx, target, (1440., 900.));
@@ -3784,7 +3774,7 @@ fn text_drag_v4_cross_row_shift_is_cumulative(cx: &mut TestAppContext) {
         let aim_off = tgt_now.find(slot_word).expect("slot word");
         let aim = caret_point(&ws, cx, target, aim_off) + point(px(1.), px(6.));
         cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let h_src = ws.read_with(cx, |w, cx| {
             w.editor
@@ -3841,12 +3831,12 @@ fn text_drag_v4_cross_row_shift_is_cumulative(cx: &mut TestAppContext) {
         // Mid-glide: the between row is strictly between its pre-drag place
         // and its settled place; below ends on its settled shift.
         motion::freeze(Some(Duration::from_millis(80)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let mid_mid = painted_glyphs_at(&ws, cx, middle, (1440., 900.));
         let mid_below = painted_glyphs_at(&ws, cx, below, (1440., 900.));
         motion::freeze(Some(Duration::from_millis(400)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let end_mid = painted_glyphs_at(&ws, cx, middle, (1440., 900.));
         let end_below = painted_glyphs_at(&ws, cx, below, (1440., 900.));
@@ -3932,10 +3922,10 @@ fn text_drag_v4_cross_landing_and_cancel(cx: &mut TestAppContext) {
         let aim_off = tgt_body.find("sailing").expect("slot");
         let aim = caret_point(&ws, cx, target, aim_off) + point(px(1.), px(6.));
         cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         motion::freeze(Some(Duration::from_millis(200)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         let held_src = painted_glyphs_at(&ws, cx, source, (1440., 900.));
         let held_tgt = painted_glyphs_at(&ws, cx, target, (1440., 900.));
@@ -3999,14 +3989,14 @@ fn text_drag_v4_cross_landing_and_cancel(cx: &mut TestAppContext) {
         let aim_off = original_tgt.find("sailing").expect("slot");
         let aim = caret_point(&ws, cx, target, aim_off) + point(px(1.), px(6.));
         cx.simulate_mouse_move(aim, Some(gpui::MouseButton::Left), gpui::Modifiers::none());
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         cx.simulate_keystrokes("escape");
         cx.run_until_parked();
         draw(cx, &ws, (1440., 900.));
         assert!(!text_drag_active(&ws, cx), "Esc clears the cross drag");
         motion::freeze(Some(Duration::from_millis(200)));
-        std::thread::sleep(Duration::from_millis(3));
+        crate::clock::advance(Duration::from_millis(3));
         draw(cx, &ws, (1440., 900.));
         assert_eq!(
             body_text(&ws, cx, source),

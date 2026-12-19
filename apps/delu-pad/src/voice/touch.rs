@@ -7,7 +7,6 @@
 use std::time::Duration;
 
 use gpui::{Context, Pixels, Point, Window};
-use web_time::Instant;
 
 use super::Surface;
 use crate::app::Workspace;
@@ -29,7 +28,7 @@ impl Workspace {
             return;
         };
         if self.voice.session.pause(engine.as_mut()) {
-            self.voice.paused_at = Some(Instant::now());
+            self.voice.paused_at = Some(crate::clock::now());
             // the clock's task ends: a paused note asks for no wake-ups but the engine's own
             self.voice.tasks.truncate(1);
             self.voice_pump(cx);
@@ -51,7 +50,7 @@ impl Workspace {
             return;
         }
         if let Some(at) = self.voice.paused_at.take() {
-            self.voice.paused_total += at.elapsed();
+            self.voice.paused_total += crate::clock::since(at);
         }
         let tick = self.voice_spawn_tick(cx);
         self.voice.tasks.push(tick);
@@ -80,7 +79,7 @@ impl Workspace {
         }
         self.voice_toggle(window, cx);
         if self.voice.listening() {
-            self.voice.hold = Some(Instant::now());
+            self.voice.hold = Some(crate::clock::now());
             self.voice.hold_from = Some(pos);
             self.voice.slide = (0., 0.);
             self.voice.locked = false;
@@ -92,7 +91,7 @@ impl Workspace {
         let (Some(from), Some(at)) = (self.voice.hold_from, self.voice.hold) else {
             return;
         };
-        if at.elapsed() < Duration::from_millis(HOLD_MS as u64) {
+        if crate::clock::since(at) < Duration::from_millis(HOLD_MS as u64) {
             return;
         }
         let dx = f32::from(pos.x - from.x);
@@ -126,7 +125,7 @@ impl Workspace {
         self.voice.hold_from = None;
         self.voice.slide = (0., 0.);
         match self.voice.hold.take() {
-            Some(at) if at.elapsed().as_millis() >= HOLD_MS => self.voice_stop(cx),
+            Some(at) if crate::clock::since(at).as_millis() >= HOLD_MS => self.voice_stop(cx),
             Some(_) => {}
             None if self.voice.locked => self.voice.locked = false,
             None if self.voice.listening() => self.voice_toggle(window, cx),
