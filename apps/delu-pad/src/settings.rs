@@ -5247,6 +5247,15 @@ impl Workspace {
                     w.show_toast(tr("版本号已复制", "Version copied"), cx);
                 }))))
             .children(built.map(|time| div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("构建于", "Built"), time))))
+            .children(crate::install_source::update_step(crate::install_source::here()).map(|step| {
+                // The version row's shape: caption text, then a Copy button when the step is a command.
+                div().debug_selector(|| "about-update".into()).w_full().max_w(px(600.)).flex().items_center().justify_center().gap(px(8.))
+                    .child(div().min_w_0().flex_shrink(1.).text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).text_center().child(step.line))
+                    .children(step.command.map(|command| button("copy-update", tr("复制", "Copy")).debug_name("about-update-copy").on_click(cx.listener(move |w, _, _, cx| {
+                        cx.write_to_clipboard(gpui::ClipboardItem::new_string(command.to_owned()));
+                        w.show_toast(tr("命令已复制", "Command copied"), cx);
+                    }))))
+            }))
             .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 7.)).text_color(Theme::text_caption()).child(tr("本地优先的笔记应用：无需账号，文档就是你电脑上的文件。", "Delupad is a writing app where Delu reads your drafts and asks questions, but never writes a word. Your notes stay plain Markdown files in a folder you own."))))
             // The welcome notes of this version beside the ones there are (an older library's, maybe).
             .child(group("group-guide", None, vec![

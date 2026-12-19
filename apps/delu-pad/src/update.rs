@@ -392,15 +392,7 @@ pub(crate) mod feed {
     /// never from the app (spec section 5.3). The web build has no environment to read.
     #[must_use]
     pub(crate) fn is_flatpak() -> bool {
-        #[cfg(target_family = "wasm")]
-        {
-            false
-        }
-        #[cfg(not(target_family = "wasm"))]
-        {
-            std::env::var_os("FLATPAK_ID").is_some()
-                || std::path::Path::new("/.flatpak-info").exists()
-        }
+        crate::install_source::here() == crate::install_source::InstallSource::Flatpak
     }
 
     /// Fetches the signed manifest from the compiled-in URL with the fixed
