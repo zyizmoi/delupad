@@ -405,9 +405,7 @@ impl GraphCanvas {
             return Some(s);
         }
         if self.spike_auto() {
-            let start = *self
-                .spike_started
-                .get_or_insert_with(web_time::Instant::now);
+            let start = *self.spike_started.get_or_insert_with(crate::clock::now);
             let t = (crate::design::motion::since(start).as_secs_f32() % 12.) / 12.;
             return Some(0.35 + 0.65 * t);
         }
@@ -573,7 +571,7 @@ impl GraphCanvas {
         self.excerpts.insert_read(
             key,
             Some(text),
-            web_time::Instant::now() - std::time::Duration::from_secs(1),
+            crate::clock::now() - std::time::Duration::from_secs(1),
         );
         if let Some(Entry::Ready { lines: slot, .. }) = self.excerpts.get_mut_entry(key) {
             *slot = Some(lines);
@@ -643,8 +641,7 @@ impl GraphCanvas {
                     .await;
                 let _ = this.update(cx, |t, cx| {
                     t.excerpt_tasks.retain(|(id, _)| *id != seq);
-                    t.excerpts
-                        .insert_read(&rel_read, text, web_time::Instant::now());
+                    t.excerpts.insert_read(&rel_read, text, crate::clock::now());
                     cx.notify();
                 });
             });
@@ -852,14 +849,14 @@ impl GraphCanvas {
                 Level::Gentle => Some(CamMove {
                     from,
                     to,
-                    at: web_time::Instant::now(),
+                    at: crate::clock::now(),
                     dur: motion::SHORT,
                     spring: false,
                 }),
                 Level::Playful => Some(CamMove {
                     from,
                     to,
-                    at: web_time::Instant::now(),
+                    at: crate::clock::now(),
                     dur: motion::CAMERA,
                     spring: true,
                 }),

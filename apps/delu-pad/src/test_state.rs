@@ -8,6 +8,8 @@ use gpui::TestAppContext;
 
 /// Start a test with its own state root, with no preferences or window state from earlier tests.
 pub(crate) fn fresh(cx: &TestAppContext) {
+    // The app reads time from the test's executor clock, which only the test moves.
+    crate::clock::bind(&cx.executor());
     // A fresh test starts with the animated re-wrap off: glyph-position tests assume a still
     // layout between frames; the re-wrap's own frame walks turn it on.
     crate::design::motion::set_reflow_for_test(false);

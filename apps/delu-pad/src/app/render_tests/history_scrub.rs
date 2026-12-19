@@ -217,7 +217,7 @@ fn release_settles_on_the_nearest_version(cx: &mut TestAppContext) {
             if morph_t(ws, cx).is_none() {
                 break;
             }
-            std::thread::sleep(std::time::Duration::from_millis(25));
+            crate::clock::advance(std::time::Duration::from_millis(25));
         }
         draw(cx, ws, (1280., 800.));
     };
@@ -434,7 +434,7 @@ fn nothing_is_drawn_at_rest(cx: &mut TestAppContext) {
         if morph_t(&ws, cx).is_none() {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
+        crate::clock::advance(std::time::Duration::from_millis(25));
     }
     assert!(morph_t(&ws, cx).is_none(), "settled: no blend at rest");
     assert!(

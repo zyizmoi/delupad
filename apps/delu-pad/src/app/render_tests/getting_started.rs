@@ -1026,7 +1026,7 @@ fn getting_started_idle_after_arrival_requests_no_frames(cx: &mut TestAppContext
     // before reading its per-frame count.
     let mut baseline = asked(cx);
     for _ in 0..40 {
-        std::thread::sleep(std::time::Duration::from_millis(25));
+        crate::clock::advance(std::time::Duration::from_millis(25));
         baseline = asked(cx);
     }
 
@@ -1725,6 +1725,9 @@ fn mid_transition_frame_keeps_chrome_still(cx: &mut TestAppContext) {
     crate::design::motion::freeze(Some(std::time::Duration::from_millis(400)));
     let (ws, cx) = open_with_note(cx);
     open_flow(&ws, cx, 1);
+    draw(cx, &ws, (1440., 900.));
+    // What began before the freeze keeps its real age: let that run out.
+    crate::clock::advance(std::time::Duration::from_secs(1));
     draw(cx, &ws, (1440., 900.));
     let settled1 = card(cx);
     let next1 = cx.debug_bounds("gs-next").expect("the primary control");

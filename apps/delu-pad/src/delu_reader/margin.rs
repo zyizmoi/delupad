@@ -481,7 +481,7 @@ impl Render for MarginView {
                     // its last EXIT before the 8 s undo window ends (one timer, glue.rs)
                     let exit = crate::design::motion::EXIT;
                     let tail = strip_end.map(|end| {
-                        let left = end.saturating_duration_since(web_time::Instant::now());
+                        let left = end.saturating_duration_since(crate::clock::now());
                         1. - (left.as_secs_f32() / exit.as_secs_f32()).min(1.)
                     });
                     crate::design::motion::arrive(
@@ -1328,7 +1328,7 @@ impl Element for Drift {
         let delay = self.delay;
         let (t, moving) = if let Some(gid) = global_id {
             window.with_element_state(gid, |start: Option<web_time::Instant>, _| {
-                let start = start.unwrap_or_else(web_time::Instant::now);
+                let start = start.unwrap_or_else(crate::clock::now);
                 let age = crate::design::motion::since(start);
                 let t = (age.saturating_sub(delay).as_secs_f32()
                     / crate::design::motion::DRIFT.as_secs_f32())

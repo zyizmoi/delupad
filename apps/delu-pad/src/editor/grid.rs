@@ -12,7 +12,6 @@ use gpui::{prelude::FluentBuilder, *};
 use rustc_hash::FxHasher;
 use std::hash::{Hash, Hasher};
 use std::time::Duration;
-use web_time::Instant;
 
 /// Visual gap between two column boxes.
 const GAP: f32 = 20.;
@@ -77,7 +76,7 @@ impl Editor {
         if let Some((from, t0)) = self.col_anim.get(&g.id)
             && from.len() == to.len()
         {
-            let t = (t0.elapsed().as_secs_f32() / ANIMATION.as_secs_f32()).min(1.);
+            let t = (crate::clock::since(t0).as_secs_f32() / ANIMATION.as_secs_f32()).min(1.);
             return from.iter().zip(&to).map(|(a, b)| a + (b - a) * t).collect();
         }
         to
@@ -96,7 +95,7 @@ impl Editor {
             out.push((d.grid, key(&d.live)));
         }
         for (&id, (_, t0)) in &self.col_anim {
-            out.push((id, key(&[t0.elapsed().as_secs_f32()])));
+            out.push((id, key(&[crate::clock::since(t0).as_secs_f32()])));
         }
         out.extend(self.table_override());
         out
@@ -104,7 +103,8 @@ impl Editor {
 
     /// Drops finished animations; true while one is running.
     pub(super) fn tick_grid_animations(&mut self) -> bool {
-        self.col_anim.retain(|_, (_, t0)| t0.elapsed() < ANIMATION);
+        self.col_anim
+            .retain(|_, (_, t0)| crate::clock::since(t0) < ANIMATION);
         !self.col_anim.is_empty()
     }
 
@@ -120,7 +120,7 @@ impl Editor {
             return;
         }
         from.insert(at.min(from.len()), 0.);
-        self.col_anim.insert(grid, (from, Instant::now()));
+        self.col_anim.insert(grid, (from, crate::clock::now()));
         self.gap_hover = None;
         window.focus(&self.focus, cx);
         self.changed(window, cx);

@@ -429,7 +429,7 @@ thread_local! {
 pub(crate) fn mark_dialog_layer(window: &Window) {
     let id = window.window_handle().window_id();
     DIALOG_DRAWN.with(|m| {
-        m.borrow_mut().insert(id, web_time::Instant::now());
+        m.borrow_mut().insert(id, crate::clock::now());
     });
 }
 
@@ -441,7 +441,7 @@ pub(crate) fn layer_open(window: &Window) -> bool {
         || DIALOG_DRAWN.with(|m| {
             m.borrow()
                 .get(&id)
-                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(150))
+                .is_some_and(|t| crate::clock::since(t) < std::time::Duration::from_millis(150))
         })
 }
 

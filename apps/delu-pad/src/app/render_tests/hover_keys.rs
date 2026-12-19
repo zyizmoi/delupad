@@ -252,6 +252,8 @@ fn a_pressed_callout_palette_takes_keys_and_esc_gives_them_back(cx: &mut TestApp
 
 #[gpui::test]
 fn a_hovered_link_more_borrows_no_keys(cx: &mut TestAppContext) {
+    // The pointer rests while the page holds still: a page that moves under it ends the hover.
+    let _held = Held::new().frozen(std::time::Duration::ZERO);
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nRead [site](https://example.com) about the town\n\nafter\n",
@@ -263,6 +265,8 @@ fn a_hovered_link_more_borrows_no_keys(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_hovered_link_more_after_a_key_borrows_no_keys(cx: &mut TestAppContext) {
+    // The pointer rests while the page holds still: a page that moves under it ends the hover.
+    let _held = Held::new().frozen(std::time::Duration::ZERO);
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nRead [site](https://example.com) about the town\n\nafter\n",
@@ -285,6 +289,8 @@ fn a_hovered_link_more_after_a_key_borrows_no_keys(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pressed_link_more_takes_keys_and_esc_gives_them_back(cx: &mut TestAppContext) {
+    // The pointer rests while the page holds still: a page that moves under it ends the hover.
+    let _held = Held::new().frozen(std::time::Duration::ZERO);
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nRead [site](https://example.com) about the town\n\nafter\n",

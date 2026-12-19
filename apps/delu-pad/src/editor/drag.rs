@@ -597,7 +597,7 @@ impl Editor {
                         .insert(*id, (Spring::from_to(by, [0.; 2]), fx.frame, true));
                 }
             }
-            self.drop_flash = Some((d.ids, Instant::now()));
+            self.drop_flash = Some((d.ids, crate::clock::now()));
             self.changed(window, cx);
             self.moved_toast(cx);
         }
@@ -974,7 +974,7 @@ impl Editor {
             .and_then(|d| d.drop.as_ref().map(|x| x.target).or(d.ids.first().copied()))
             .and_then(|id| Some((id, self.block_bounds.borrow().get(&id)?.top())));
         let fx = self.drag_fx.get_mut();
-        let now = Instant::now();
+        let now = crate::clock::now();
         fx.dt = fx.last.replace(now).map_or(1. / 120., |l| {
             now.duration_since(l).as_secs_f32().min(0.032)
         });
@@ -1211,7 +1211,7 @@ impl Editor {
             d.scrolled = None;
             return;
         }
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = d.scrolled.map_or(0., |t| (now - t).as_secs_f32().min(0.05));
         d.scrolled = Some(now);
         self.page.scroll_by(px(dir * 600. * dt));
@@ -1225,7 +1225,7 @@ impl Editor {
         if !ids.contains(&id) {
             return None;
         }
-        let k = t0.elapsed().as_secs_f32() / FLASH.as_secs_f32();
+        let k = crate::clock::since(t0).as_secs_f32() / FLASH.as_secs_f32();
         let a = if k < 0.2 {
             k / 0.2
         } else if k < 0.8 {
@@ -1246,7 +1246,7 @@ impl Editor {
     #[allow(dead_code, reason = "retained from the previous drag slice")]
     pub(super) fn tick_drop_flash(&mut self, window: &mut Window) {
         if let Some((_, t0)) = &self.drop_flash {
-            if t0.elapsed() >= FLASH {
+            if crate::clock::since(t0) >= FLASH {
                 self.drop_flash = None;
             }
             window.request_animation_frame();

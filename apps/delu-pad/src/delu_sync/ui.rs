@@ -30,9 +30,7 @@ fn host_of(url: &str) -> Option<String> {
 }
 
 fn now_secs() -> u64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    crate::clock::unix_ms() / 1000
 }
 
 /// Which Delu Sync sheet (mockup sections 2-9) is open, if any. Sheets draw as

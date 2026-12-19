@@ -211,23 +211,16 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, t: f32) -> f32 {
     at(y1, y2, (lo + hi) / 2.)
 }
 
-/// The dev clock: tests and the quick web builds (`dev-seed`, `devtools`) can freeze every
-/// animation at one elapsed time, so a screenshot lands on an exact frame (design/motion.md, "How
-/// to check"). Zed's pattern is a test clock that only the test advances (`TestClock` in
-/// `vendor/zed/crates/scheduler/src/clock.rs`, `advance_clock` in `gpui/src/executor.rs`); the
-/// app reads `web_time::Instant`, not the executor's clock, so the same switch lives here, behind
-/// `since`. Release builds have no switch: `since` is `start.elapsed()`.
+/// The animation clock reads [`crate::clock`], the app's one clock: the system's in a build, GPUI's
+/// test clock (moved by the test) in a test. On top of it, tests and the quick web builds
+/// (`dev-seed`, `devtools`) can freeze every animation at one elapsed time, so a screenshot lands
+/// on an exact frame (design/motion.md, "How to check"). Release builds have no switch: `since`
+/// is the age on the app clock.
 #[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
 mod dev_clock {
     use std::{cell::Cell, time::Duration};
     use web_time::Instant;
     thread_local! {
-    #[cfg(test)]
-    /// A test-held stand-in for wall time in the leg's first-paint guard.
-    /// Freezing above pins an animation's age; this only decides whether a
-    /// leg has had its same-frame first paint, so tests can step it without
-    /// relying on how long a draw took on a loaded machine.
-    static FRAME_NOW: Cell<Option<(Instant, Duration)>> = const { Cell::new(None) };
         /// The age everything that began after the first freeze is pinned at, and when that was.
         static FROZEN: Cell<Option<(Duration, Instant)>> = const { Cell::new(None) };
     }
@@ -235,31 +228,11 @@ mod dev_clock {
         FROZEN.get()
     }
     pub(super) fn set(age: Option<Duration>) {
-        FROZEN.set(age.map(|a| (a, FROZEN.get().map_or_else(Instant::now, |(_, at)| at))));
-    }
-    #[cfg(test)]
-    pub(super) fn hold_frame() {
-        FRAME_NOW.set(Some((Instant::now(), Duration::ZERO)));
-    }
-    #[cfg(test)]
-    pub(super) fn advance_frame(by: Duration) {
-        if let Some((at, age)) = FRAME_NOW.get() {
-            FRAME_NOW.set(Some((at, age + by)));
-        }
-    }
-    #[cfg(test)]
-    pub(super) fn release_frame() {
-        FRAME_NOW.set(None);
-    }
-    #[cfg(test)]
-    pub(super) fn frame_now() -> Instant {
-        FRAME_NOW
-            .get()
-            .map_or_else(Instant::now, |(at, age)| at + age)
+        FROZEN.set(age.map(|a| (a, FROZEN.get().map_or_else(crate::clock::now, |(_, at)| at))));
     }
 }
 
-/// How long ago `start` is on the animation clock: the real time, or the frozen age under
+/// How long ago `start` is on the animation clock: the app clock's age, or the frozen age under
 /// [`freeze`] (dev builds and tests) for what began after the freeze; what was already on screen
 /// keeps its real age, so it stays settled. Every animation reads its age here.
 pub fn since(start: Instant) -> Duration {
@@ -269,51 +242,20 @@ pub fn since(start: Instant) -> Duration {
     {
         return age;
     }
-    start.elapsed()
+    crate::clock::since(start)
 }
 
 /// The animation clock's now: a start for something that begins on this frame.
 pub fn now() -> Instant {
-    Instant::now()
+    crate::clock::now()
 }
 
-/// Dev builds and tests: freezes every animation at `at` since it began (None: back to real time).
-/// Only what begins after the first freeze is pinned: a surface that was already settled stays so. Not in
-/// release builds.
+/// Dev builds and tests: freezes every animation at `at` since it began (None: back to the app
+/// clock). Only what begins after the first freeze is pinned: a surface that was already settled
+/// stays so. Not in release builds.
 #[cfg(any(test, feature = "dev-seed", feature = "devtools"))]
 pub fn freeze(at: Option<Duration>) {
     dev_clock::set(at);
-}
-/// Test-only: pin the clock a leg's first-paint guard reads, then step it by
-/// hand. The animation clock itself is separate (`freeze`).
-#[cfg(test)]
-pub fn hold_frame_clock() {
-    dev_clock::hold_frame();
-}
-
-/// Advance the held first-paint clock. A no-op when it is not held.
-#[cfg(test)]
-pub fn advance_frame_clock(by: Duration) {
-    dev_clock::advance_frame(by);
-}
-
-/// Return the first-paint guard to wall time.
-#[cfg(test)]
-pub fn release_frame_clock() {
-    dev_clock::release_frame();
-}
-
-/// The clock a leg stamps its first paint with: wall time in the app, the
-/// held test clock when a test has pinned it.
-pub(crate) fn frame_now() -> Instant {
-    #[cfg(test)]
-    {
-        dev_clock::frame_now()
-    }
-    #[cfg(not(test))]
-    {
-        web_time::Instant::now()
-    }
 }
 
 /// Dev builds: the clock is frozen, so animations keep asking for frames (the page can change the
@@ -918,7 +860,7 @@ pub fn presence(kind: &'static str, n: u64, open: bool, window: &Window) -> Pres
             m.clear();
         }
         let mut slot = m.get(&(kind, n)).copied();
-        let now = Instant::now();
+        let now = crate::clock::now();
         let p = step(&mut slot, open, level, since, now);
         match slot {
             Some(s) => m.insert((kind, n), s),
@@ -1271,7 +1213,7 @@ impl Progress {
         self.run = Some(Move {
             from: self.p,
             to,
-            at: Instant::now(),
+            at: crate::clock::now(),
             dur: dur.mul_f32(span),
             curve,
         });
@@ -1395,7 +1337,7 @@ impl Fade {
         } else {
             EXIT.mul_f32(span)
         };
-        let now = Instant::now();
+        let now = crate::clock::now();
         self.run = Some(Move {
             from: self.p,
             to,
@@ -1523,7 +1465,7 @@ impl MenuShow {
         self.run = Some(Move {
             from: self.p,
             to,
-            at: Instant::now(),
+            at: crate::clock::now(),
             dur: dur.mul_f32(span),
             curve,
         });
@@ -1709,7 +1651,7 @@ impl Element for Arrive {
             self.now = frame(spec, since(start), level);
         } else if let Some(gid) = global_id {
             self.now = window.with_element_state(gid, |start: Option<Instant>, _| {
-                let start = start.unwrap_or_else(Instant::now);
+                let start = start.unwrap_or_else(crate::clock::now);
                 (frame(spec, since(start), level), start)
             });
         }
@@ -1791,7 +1733,7 @@ const VEIL_FROM: f32 = 0.7;
 /// "Theme switch"). [`GENTLE_MAX`] at Gentle, [`MEDIUM`] at Playful, nothing at Off.
 pub fn theme_blink(old_paper: gpui::Hsla) {
     if animating() {
-        VEIL.set(Some((old_paper, Instant::now())));
+        VEIL.set(Some((old_paper, crate::clock::now())));
     }
 }
 
@@ -2108,7 +2050,7 @@ mod tests {
 
     #[test]
     fn a_surface_stays_alive_for_its_exit_then_is_gone() {
-        let t0 = Instant::now();
+        let t0 = crate::clock::now();
         let go = |slot: &mut Option<Slot>, open, level, now: Instant| {
             step(
                 slot,
@@ -2205,10 +2147,11 @@ mod tests {
 
     #[test]
     fn a_frozen_clock_pins_every_age_and_thaws() {
-        let before = Instant::now();
+        let before = crate::clock::now();
+        crate::clock::advance(Duration::from_millis(1));
         freeze(Some(Duration::from_millis(80)));
         // began after the freeze
-        let start = Instant::now();
+        let start = crate::clock::now();
         assert!(frozen());
         assert_eq!(since(start), Duration::from_millis(80));
         // already on screen: keeps its real age

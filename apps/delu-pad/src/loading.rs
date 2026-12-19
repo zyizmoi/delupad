@@ -129,7 +129,7 @@ impl Global for Load {}
 
 impl Load {
     pub fn phase(&self) -> Phase {
-        Phase::at(self.started, self.done, self.fading, Instant::now())
+        Phase::at(self.started, self.done, self.fading, crate::clock::now())
     }
     /// (documents gone through, of how many; 0 until the folders are scanned).
     pub fn counts(&self) -> (usize, usize) {
@@ -167,13 +167,13 @@ pub fn drawn(cx: &mut App) {
         let l = cx.global_mut::<Load>();
         l.frames += 1;
         if l.frames >= 2 {
-            l.fading = Some(Instant::now());
+            l.fading = Some(crate::clock::now());
         }
     }
 }
 pub fn t(cx: &App) -> f32 {
     cx.try_global::<Load>()
-        .map_or(0., |l| l.started.elapsed().as_secs_f32())
+        .map_or(0., |l| crate::clock::since(l.started).as_secs_f32())
 }
 pub fn active(cx: &App) -> bool {
     phase(cx).loading()
@@ -237,7 +237,7 @@ fn start(
         .collect();
     let progress = Arc::new(ListProgress::default());
     let counted = progress.clone();
-    let started = Instant::now();
+    let started = crate::clock::now();
     // 手动排序 numbers every page the first time a folder is opened: for a
     // big library that is a write of every entry, done here too.
     let by_hand = crate::app::Workspace::sorts_by_hand(&store.settings());
@@ -269,7 +269,7 @@ fn start(
     {
         Ok(done) => {
             let entries = finish(store, done);
-            cx.global_mut::<Load>().done = Some(Instant::now());
+            cx.global_mut::<Load>().done = Some(crate::clock::now());
             Some(entries)
         }
         Err(task) => {
@@ -277,7 +277,7 @@ fn start(
             cx.spawn(async move |cx| {
                 let done = task.await;
                 cx.update(|cx| {
-                    let back = Instant::now();
+                    let back = crate::clock::now();
                     let mut store = cx.global::<crate::shared_store::SharedStore>().clone();
                     let entries = finish(&mut store, done);
                     cx.global_mut::<Load>().done = Some(back);

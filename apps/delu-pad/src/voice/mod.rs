@@ -316,8 +316,8 @@ impl Voice {
         let paused = self.paused_total
             + self
                 .paused_at
-                .map_or(std::time::Duration::ZERO, |p| p.elapsed());
-        t.elapsed().saturating_sub(paused)
+                .map_or(std::time::Duration::ZERO, crate::clock::since);
+        crate::clock::since(t).saturating_sub(paused)
     }
 
     #[cfg(feature = "voice")]
@@ -337,7 +337,7 @@ impl Voice {
     /// The voice was heard in the last moment.
     pub(crate) fn heard(&self) -> bool {
         self.last_heard
-            .is_some_and(|t| t.elapsed().as_millis() < 1200)
+            .is_some_and(|t| crate::clock::since(t).as_millis() < 1200)
     }
 }
 

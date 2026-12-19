@@ -541,6 +541,7 @@ fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppCont
         .expect("the sidebar New note");
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
+    let pressed = crate::clock::now();
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
@@ -548,10 +549,11 @@ fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppCont
         before + 1,
         "the double press made exactly one note"
     );
-    // The window is the executor clock's: just inside it (399 ms) a press
-    // is still the double press; just outside (401 ms) it is a new one.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(399));
+    // The window is the app clock's: just inside it (399 ms after the press) a press is still
+    // the double press; just outside (401 ms) it is a new one. The draw above took a frame.
+    crate::clock::advance(
+        std::time::Duration::from_millis(399).saturating_sub(crate::clock::since(pressed)),
+    );
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(
@@ -559,8 +561,7 @@ fn a_double_press_makes_one_note_but_double_cmd_n_makes_two(cx: &mut TestAppCont
         before + 1,
         "a press just inside the window makes no note"
     );
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(2));
+    crate::clock::advance(std::time::Duration::from_millis(2));
     cx.simulate_click(btn.center(), gpui::Modifiers::none());
     cx.run_until_parked();
     assert_eq!(

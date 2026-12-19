@@ -1551,7 +1551,7 @@ fn writing_surface_paragraph_fog_leaves_the_title_at_full_ink(cx: &mut TestAppCo
     let (ws, cx) = open_with_text(cx, &long_note());
     // The note's own opening fade is over first: at full opacity the veil's
     // paper is exactly the fog's colour, which is how the test finds it.
-    std::thread::sleep(Duration::from_millis(200));
+    crate::clock::advance(Duration::from_millis(200));
     draw(cx, &ws, SIZE);
     // Start from no fog at all, then light it under the frozen clock: the
     // crossfade's start lands after the freeze and settles on demand.
@@ -1606,7 +1606,7 @@ fn writing_surface_paragraph_fog_leaves_the_title_at_full_ink_from_the_title(
     use std::time::Duration;
     const SIZE: (f32, f32) = (1360., 1000.);
     let (ws, cx) = open_with_text(cx, &long_note());
-    std::thread::sleep(Duration::from_millis(200));
+    crate::clock::advance(Duration::from_millis(200));
     draw(cx, &ws, SIZE);
     ws.update(cx, |w, cx| w.set_paragraph_focus(false, false, cx));
     draw(cx, &ws, SIZE);

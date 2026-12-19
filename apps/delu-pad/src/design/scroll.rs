@@ -198,7 +198,7 @@ pub struct Tone {
 
 impl Tone {
     pub fn step(&self, target: f32, window: &mut Window, cx: &mut App) -> f32 {
-        let now = Instant::now();
+        let now = crate::clock::now();
         // Off: jump to the target, no wake (A15-01).
         if !super::motion::animating() {
             self.at.set(Some((target, now)));
@@ -236,7 +236,7 @@ pub struct Fade {
 impl Fade {
     /// `active`: the pointer is over the box or the thumb is held; `offset`: the scroll position.
     pub fn step(&self, active: bool, offset: f32, window: &mut Window, cx: &mut App) -> f32 {
-        let now = Instant::now();
+        let now = crate::clock::now();
         match self.moved.get() {
             Some((o, _)) if (o - offset).abs() < 0.5 => {}
             // The first frame is not a scroll.

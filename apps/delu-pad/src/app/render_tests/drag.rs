@@ -802,7 +802,7 @@ fn text_drag_settles_without_overlaps(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 800.));
     for _ in 0..60 {
         draw(cx, &ws, (1200., 800.));
-        std::thread::sleep(std::time::Duration::from_millis(8));
+        crate::clock::advance(std::time::Duration::from_millis(8));
     }
     draw(cx, &ws, (1200., 800.));
     let moving = ws.read_with(cx, |w, cx| {
@@ -1989,7 +1989,7 @@ fn text_drag_springs_settle_while_the_pointer_rests(cx: &mut TestAppContext) {
     draw(cx, &ws, (1200., 800.));
     for _ in 0..60 {
         draw(cx, &ws, (1200., 800.));
-        std::thread::sleep(std::time::Duration::from_millis(10));
+        crate::clock::advance(std::time::Duration::from_millis(10));
     }
     draw(cx, &ws, (1200., 800.));
     assert!(
