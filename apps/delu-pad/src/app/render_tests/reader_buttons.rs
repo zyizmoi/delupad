@@ -473,7 +473,7 @@ fn a_reply_closed_by_a_narrow_window_keeps_its_words(cx: &mut TestAppContext) {
         cx.run_until_parked();
     }
     assert_eq!(
-        ws.read_with(cx, |w, _| w.reader.reply_drafts.get(&card).cloned()),
+        ws.read_with(cx, |w, _| w.reader.drafts.get(&card).cloned()),
         Some("half ".to_owned()),
         "the card's draft is still its words"
     );
@@ -501,7 +501,7 @@ fn a_reply_survives_the_panel_being_refreshed_and_the_draft_saved(cx: &mut TestA
     the_reply_survives(cx, "a refresh and a save of the drafts", |ws, cx| {
         ws.update(cx, |w, cx| {
             w.reader_refresh(cx);
-            w.reader_keep_replies(cx);
+            w.reader_keep_drafts(cx);
             w.reader_refresh(cx);
         });
     });
@@ -513,13 +513,13 @@ fn a_reply_survives_the_panel_being_refreshed_and_the_draft_saved(cx: &mut TestA
 fn typed_words_are_the_cards_draft_at_once(cx: &mut TestAppContext) {
     let (ws, cx, card) = with_half_typed_reply(cx);
     assert_eq!(
-        ws.read_with(cx, |w, _| w.reader.reply_drafts.get(&card).cloned()),
+        ws.read_with(cx, |w, _| w.reader.drafts.get(&card).cloned()),
         Some("half ".to_owned()),
         "the draft holds the words before any timer ran"
     );
     cx.simulate_input("more");
     assert_eq!(
-        ws.read_with(cx, |w, _| w.reader.reply_drafts.get(&card).cloned()),
+        ws.read_with(cx, |w, _| w.reader.drafts.get(&card).cloned()),
         Some("half more".to_owned()),
         "and follows every key"
     );

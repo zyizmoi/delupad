@@ -78,19 +78,35 @@ fn stored(w: &mut Win) -> Vec<(State, String)> {
     })
 }
 
+/// The words of every comment not yet sent that this window holds: made nowhere, so they are in
+/// no store and no other window's margin, only in the draft.
+fn drafted(w: &mut Win) -> Vec<String> {
+    w.ws.read_with(&w.cx, |ws, _| {
+        ws.reader
+            .drafts
+            .iter()
+            .filter(|(id, _)| crate::delu_reader::own::is_draft_id(id))
+            .map(|(_, words)| words.clone())
+            .collect()
+    })
+}
+
 fn open_one(body: &str) -> Vec<(State, String)> {
     vec![(State::Open, body.to_owned())]
 }
 
 /// Every line of the comment logs.
 fn log_lines(w: &Win) -> usize {
+    // no folder yet: no comment was ever made in this library
     std::fs::read_dir(w.dir.join(".delu/annotations"))
-        .expect("the logs")
-        .map(|e| {
-            let text = std::fs::read_to_string(e.expect("a log").path()).expect("read");
-            text.lines().count()
+        .map(|dir| {
+            dir.map(|e| {
+                let text = std::fs::read_to_string(e.expect("a log").path()).expect("read");
+                text.lines().count()
+            })
+            .sum()
         })
-        .sum()
+        .unwrap_or(0)
 }
 
 fn comment_on_second(cx: &mut TestAppContext) -> Run {
@@ -152,7 +168,16 @@ fn another_window_coming_forward_leaves_the_comment_field_open(cx: &mut TestAppC
     typed(&mut run, " kept");
     open_with(&mut run.w, false, "half of a thought kept", "typing on");
     assert_eq!(run.note(), note, "nothing went into the note");
-    assert_eq!(stored(&mut run.w), open_one("half of a thought"), "safe");
+    assert_eq!(
+        stored(&mut run.w),
+        vec![],
+        "no comment is made without Done"
+    );
+    assert_eq!(
+        drafted(&mut run.w),
+        ["half of a thought kept".to_owned()],
+        "safe"
+    );
 
     // the caret stays where it was, not only at the end
     keys(&mut run, "left");
@@ -196,15 +221,25 @@ fn the_app_going_behind_leaves_the_comment_field_open(cx: &mut TestAppContext) {
     typed(&mut run, " of it");
     away_and_back(&mut run);
     open_with(&mut run.w, false, "half of it", "after the app came back");
-    assert_eq!(stored(&mut run.w), open_one("half of it"));
+    assert_eq!(
+        stored(&mut run.w),
+        vec![],
+        "no comment is made without Done"
+    );
+    assert_eq!(drafted(&mut run.w), ["half of it".to_owned()]);
     assert_eq!(run.note(), note);
     // nothing typed since: nothing is written again
     let lines = log_lines(&run.w);
     away_and_back(&mut run);
     run.flush();
+    assert_eq!(log_lines(&run.w), lines, "nothing written");
     keys(&mut run, "enter");
-    assert_eq!(log_lines(&run.w), lines, "nothing saved twice");
-    assert_eq!(stored(&mut run.w), open_one("half of it"));
+    assert_eq!(
+        stored(&mut run.w),
+        open_one("half of it"),
+        "Done makes the comment"
+    );
+    assert_eq!(drafted(&mut run.w), Vec::<String>::new());
     run.end();
 }
 
@@ -220,8 +255,8 @@ fn an_empty_new_comment_waits_in_its_field_and_goes_with_it(cx: &mut TestAppCont
         let other = run.other.as_mut().expect("a second window");
         assert_eq!(
             stored(other),
-            open_one(""),
-            "setup: the other window has it"
+            vec![],
+            "nothing is made for words not yet written: no blank comment anywhere"
         );
         other.ws.update(&mut other.cx, |ws, cx| {
             ws.reader_refresh(cx);
@@ -248,7 +283,12 @@ fn closing_the_window_is_leaving(cx: &mut TestAppContext) {
         ws.update(cx, |w, cx| assert!(w.save_for_close(cx, |_, _, _| {})));
     });
     assert_eq!(field(&mut run.w, false), None);
-    assert_eq!(stored(&mut run.w), open_one("done with this"));
+    assert_eq!(stored(&mut run.w), vec![], "closing the window is no Done");
+    assert_eq!(
+        drafted(&mut run.w),
+        ["done with this".to_owned()],
+        "its words wait as a draft"
+    );
     run.end();
 }
 
@@ -269,7 +309,8 @@ fn reading_mode_is_not_leaving(cx: &mut TestAppContext) {
             "reading {reading}"
         );
     }
-    assert_eq!(stored(&mut run.w), open_one("half"));
+    assert_eq!(stored(&mut run.w), vec![]);
+    assert_eq!(drafted(&mut run.w), ["half".to_owned()]);
     run.end();
 }
 

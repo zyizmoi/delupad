@@ -10,7 +10,7 @@ use super::{
     PermGuard, SIZES, WORDS, a_card, body_text, consent_open, consent_pending, draw,
     fake_bridge_http, finger, full_return_press, held_key_press, long_note, mock_bridge,
     note_markdown, note_snapshot, open_files, open_with_note, open_with_text, ready_remote,
-    ready_remote_as, select_text, select_words, text_block, text_blocks,
+    ready_remote_as, select_text, select_words, text_block, text_blocks, without_id_block,
 };
 use crate::app::{View, Workspace};
 use crate::delu_graph::ui::Mode;
@@ -2952,7 +2952,9 @@ fn a_detached_note_reattaches_and_deletes_from_the_keyboard(cx: &mut TestAppCont
 /// when ⌘N switches away, and a fresh comment left empty is removed
 /// again, leaving no empty annotation behind.
 #[gpui::test]
-fn a_half_typed_own_comment_survives_cmd_n_and_an_empty_one_is_removed(cx: &mut TestAppContext) {
+fn a_half_typed_own_comment_survives_cmd_n_as_a_draft_and_an_empty_one_is_kept_nowhere(
+    cx: &mut TestAppContext,
+) {
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
@@ -2998,10 +3000,24 @@ fn a_half_typed_own_comment_survives_cmd_n_and_an_empty_one_is_removed(cx: &mut 
     });
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
+    assert!(
+        own_body(&ws, cx).is_empty(),
+        "no comment is made without Done"
+    );
     assert_eq!(
-        own_body(&ws, cx),
+        drafted(&ws, cx),
         vec!["half typed words".to_owned()],
-        "the half-typed comment was kept in its own note"
+        "the half-typed comment was kept as its draft, in its own note"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, _| w
+            .reader
+            .cards
+            .iter()
+            .filter(|c| c.is_draft())
+            .count()),
+        1,
+        "and its card is back in the margin"
     );
     // A fresh comment left empty (no Enter, switch away): removed, no orphan.
     select_words(&ws, cx, "ferry town");
@@ -3019,10 +3035,11 @@ fn a_half_typed_own_comment_survives_cmd_n_and_an_empty_one_is_removed(cx: &mut 
     });
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
+    assert!(own_body(&ws, cx).is_empty());
     assert_eq!(
-        own_body(&ws, cx),
+        drafted(&ws, cx),
         vec!["half typed words".to_owned()],
-        "the empty fresh comment left no annotation behind"
+        "the empty fresh comment left nothing behind"
     );
 }
 
@@ -3037,10 +3054,7 @@ fn a_comment_that_cannot_be_saved_gets_its_own_dialog(cx: &mut TestAppContext) {
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
     );
     draw(cx, &ws, (1440., 900.));
-    select_words(&ws, cx, "parking quota");
-    cx.simulate_keystrokes("cmd-shift-k");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
+    reopen_own_comment(&ws, cx, "parking quota");
     assert!(
         ws.read_with(cx, |w, _| w.reader.editing.is_some()),
         "setup: the note field is open"
@@ -3203,7 +3217,11 @@ fn return_in_the_note_field_never_reaches_the_note(cx: &mut TestAppContext) {
     let (plain1, gen1, bytes1) = note_snapshot(&ws, cx);
     assert_eq!(plain1, plain0, "the note text is unchanged by the press");
     assert_eq!(gen1, gen0, "no edit step reached the note");
-    assert_eq!(bytes1, bytes0, "the note file is byte for byte the same");
+    assert_eq!(
+        without_id_block(&bytes1),
+        without_id_block(&bytes0),
+        "the note file is byte for byte the same (the first comment adds its id block)"
+    );
 }
 
 /// A comment that cannot be saved: Return keeps the words, the field and
@@ -3217,12 +3235,12 @@ fn return_with_an_unsavable_comment_keeps_the_keys_and_retries(cx: &mut TestAppC
     );
     draw(cx, &ws, (1440., 900.));
     let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
-    select_words(&ws, cx, "parking quota");
-    cx.simulate_keystrokes("cmd-shift-k");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
-    cx.simulate_input("words that will not save");
-    cx.run_until_parked();
+    reopen_own_comment(&ws, cx, "parking quota");
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("words that will not save", cx));
+    });
     draw(cx, &ws, (1440., 900.));
     let mut frozen = sidecar_frozen(&ws, cx);
     let (plain0, gen0, bytes0) = note_snapshot(&ws, cx);
@@ -3584,7 +3602,12 @@ fn held_return_in_the_comment_field_never_reaches_the_note_from_any_surface(
             "comment: the save closed the field"
         )
     });
-    assert_eq!(note_snapshot(&ws, cx), snap0, "comment: note byte for byte");
+    let (plain, steps, bytes) = note_snapshot(&ws, cx);
+    assert_eq!(
+        (plain, steps, without_id_block(&bytes)),
+        (snap0.0, snap0.1, without_id_block(&snap0.2)),
+        "comment: note byte for byte (the first comment adds its id block)"
+    );
     check_none(&ws, cx, "comment field");
 }
 
@@ -3718,12 +3741,12 @@ fn held_return_on_getting_started_never_reaches_the_note(cx: &mut TestAppContext
 fn held_return_on_the_save_failed_dialog_never_reaches_the_note(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, SURFACE_TEXT);
     draw(cx, &ws, SURFACE_SIZE);
-    select_words(&ws, cx, "parking quota");
-    cx.simulate_keystrokes("cmd-shift-k");
-    cx.run_until_parked();
-    draw(cx, &ws, SURFACE_SIZE);
-    cx.simulate_input("unsavable words");
-    cx.run_until_parked();
+    reopen_own_comment(&ws, cx, "parking quota");
+    ws.update(cx, |w, cx| {
+        w.reader
+            .note_field
+            .update(cx, |f, cx| f.set_text("unsavable words", cx));
+    });
     draw(cx, &ws, SURFACE_SIZE);
     let mut frozen = sidecar_frozen(&ws, cx);
     ws.update(cx, |w, cx| w.save_before(cx, |_, _, _| {}));
@@ -4047,7 +4070,7 @@ fn return_in_the_reply_field_never_reaches_the_note(cx: &mut TestAppContext) {
     // byte-for-byte witness here, with the generation.)
     let _ = bytes1;
     assert!(
-        ws.read_with(cx, |w, _| !w.reader.reply_drafts.contains_key(&card_id)),
+        ws.read_with(cx, |w, _| !w.reader.drafts.contains_key(&card_id)),
         "the reply sent (its draft is gone)"
     );
     assert_eq!(
@@ -4068,10 +4091,7 @@ fn after_cancelling_the_comment_dialog_the_note_still_saves(cx: &mut TestAppCont
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
     );
     draw(cx, &ws, (1440., 900.));
-    select_words(&ws, cx, "parking quota");
-    cx.simulate_keystrokes("cmd-shift-k");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
+    reopen_own_comment(&ws, cx, "parking quota");
     ws.update(cx, |w, cx| {
         w.reader
             .note_field
@@ -4223,7 +4243,7 @@ fn a_half_typed_reply_is_kept_as_a_draft_across_a_switch(cx: &mut TestAppContext
     }
     cx.run_until_parked();
     assert!(
-        ws.read_with(cx, |w, _| !w.reader.reply_drafts.contains_key(&card_id)),
+        ws.read_with(cx, |w, _| !w.reader.drafts.contains_key(&card_id)),
         "a sent reply leaves no draft behind"
     );
 }
@@ -7573,7 +7593,7 @@ fn argue_back_with_no_provider_toasts_the_refusal(cx: &mut TestAppContext) {
 /// terminate or Dock quit runs through the window's should-close handler)
 /// agrees on that first press, with no save-failed dialog held back.
 #[gpui::test]
-fn first_cmd_q_saves_a_half_typed_comment_and_quits(cx: &mut TestAppContext) {
+fn first_cmd_q_keeps_a_half_typed_comment_as_a_draft_and_quits(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
@@ -7614,10 +7634,14 @@ fn first_cmd_q_saves_a_half_typed_comment_and_quits(cx: &mut TestAppContext) {
             .unwrap_or_default();
         (bodies, w.confirm.is_some(), w.unsaved)
     });
+    assert!(
+        bodies.is_empty(),
+        "no comment is made without Done: {bodies:?}"
+    );
     assert_eq!(
-        bodies,
+        drafted(&ws, cx),
         vec!["half typed words".to_owned()],
-        "the half-typed comment was saved by the first ⌘Q"
+        "the half-typed comment is kept as its draft by the first ⌘Q"
     );
     assert!(!confirm, "no save-failed dialog holds the quit back");
     assert!(!unsaved, "the note's own edit was saved by the first ⌘Q");
@@ -7630,7 +7654,7 @@ fn first_cmd_q_saves_a_half_typed_comment_and_quits(cx: &mut TestAppContext) {
 /// ⌘W with the comment box open closes the window at the first press, the
 /// half-typed comment saved in its note.
 #[gpui::test]
-fn first_cmd_w_saves_a_half_typed_comment_and_closes(cx: &mut TestAppContext) {
+fn first_cmd_w_keeps_a_half_typed_comment_as_a_draft_and_closes(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(
         cx,
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
@@ -7666,10 +7690,14 @@ fn first_cmd_w_saves_a_half_typed_comment_and_closes(cx: &mut TestAppContext) {
             })
             .unwrap_or_default()
     });
+    assert!(
+        bodies.is_empty(),
+        "no comment is made without Done: {bodies:?}"
+    );
     assert_eq!(
-        bodies,
+        drafted(&ws, cx),
         vec!["half typed words".to_owned()],
-        "saved by the first ⌘W"
+        "kept as its draft by the first ⌘W"
     );
     assert_eq!(
         cx.windows().len(),
@@ -7974,6 +8002,27 @@ pub(super) fn own_comment_on(
     })
 }
 
+/// The words of every unsent text the window holds (replies and comments not yet sent).
+pub(super) fn drafted(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    ws.read_with(cx, |w, _| w.reader.drafts.values().cloned().collect())
+}
+
+/// A comment of yours made and sent (Done), then opened again for rewriting (the keys on its words):
+/// the field holds a note that exists, so keeping what is typed in it is a write into the
+/// sidecar, and can fail. (A comment not yet sent is a draft and writes nothing there.)
+pub(super) fn reopen_own_comment(
+    ws: &Entity<Workspace>,
+    cx: &mut VisualTestContext,
+    quote: &str,
+) -> String {
+    let id = own_comment_on(ws, cx, quote);
+    select_words(ws, cx, quote);
+    cx.simulate_keystrokes("cmd-shift-k");
+    cx.run_until_parked();
+    draw(cx, ws, (1440., 900.));
+    id
+}
+
 pub(super) fn pump_sync(cx: &mut VisualTestContext) {
     for _ in 0..8 {
         cx.executor()
@@ -8135,10 +8184,14 @@ fn quit_waits_bounded_for_a_file_task_then_quits(cx: &mut TestAppContext) {
             })
             .unwrap_or_default()
     });
+    assert!(
+        bodies.is_empty(),
+        "no comment is made without Done: {bodies:?}"
+    );
     assert_eq!(
-        bodies,
+        drafted(&ws, cx),
         vec!["half typed words".to_owned()],
-        "saved once the task landed, no second press"
+        "kept once the task landed, no second press"
     );
     assert!(
         cx.simulate_close(),
@@ -8601,10 +8654,7 @@ fn a_failed_comment_save_at_cmd_q_keeps_the_words_and_retries(cx: &mut TestAppCo
     );
     draw(cx, &ws, (1440., 900.));
     let a_path = ws.read_with(cx, |w, _| w.reader.path.clone().expect("reader path"));
-    select_words(&ws, cx, "parking quota");
-    cx.simulate_keystrokes("cmd-shift-k");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
+    reopen_own_comment(&ws, cx, "parking quota");
     assert!(
         ws.read_with(cx, |w, _| w.reader.editing.is_some()),
         "setup: box open"
@@ -8687,10 +8737,7 @@ fn giving_up_a_failed_comment_save_quits_anyway(cx: &mut TestAppContext) {
         "# Parking\n\nCities copy the same parking quota from each other and from the ferry town.\n",
     );
     draw(cx, &ws, (1440., 900.));
-    select_words(&ws, cx, "parking quota");
-    cx.simulate_keystrokes("cmd-shift-k");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
+    reopen_own_comment(&ws, cx, "parking quota");
     ws.update(cx, |w, cx| {
         w.reader
             .note_field
@@ -8728,10 +8775,7 @@ fn a_failed_comment_save_at_cmd_w_keeps_the_window_and_the_words(cx: &mut TestAp
     );
     draw(cx, &ws, (1440., 900.));
     let windows_before = cx.windows().len();
-    select_words(&ws, cx, "parking quota");
-    cx.simulate_keystrokes("cmd-shift-k");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
+    reopen_own_comment(&ws, cx, "parking quota");
     ws.update(cx, |w, cx| {
         w.reader
             .note_field
@@ -8760,10 +8804,7 @@ fn a_failed_comment_save_at_cmd_n_stays_on_the_note(cx: &mut TestAppContext) {
     );
     draw(cx, &ws, (1440., 900.));
     let here = ws.read_with(cx, |w, _| w.current.clone());
-    select_words(&ws, cx, "parking quota");
-    cx.simulate_keystrokes("cmd-shift-k");
-    cx.run_until_parked();
-    draw(cx, &ws, (1440., 900.));
+    reopen_own_comment(&ws, cx, "parking quota");
     ws.update(cx, |w, cx| {
         w.reader
             .note_field
@@ -10905,6 +10946,20 @@ fn a_comment_lands_right_after_a_new_note_title_renames_the_file(cx: &mut TestAp
     });
     assert!(editing.is_some(), "the comment field opened: {errors:?}");
     assert!(cards > 0, "its card is in the margin: {errors:?}");
+    // words typed in it are a draft: the note is as it was (no id line yet)
+    cx.simulate_input("a thought");
+    cx.run_until_parked();
+    let text = std::fs::read_to_string(&file).expect("the note");
+    assert!(
+        !text.contains("delu-id:"),
+        "a comment not yet sent leaves the note alone: {text:?}"
+    );
+    // Done makes the comment, and the note gets its id line
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    cx.run_until_parked();
     let text = std::fs::read_to_string(&file).expect("the note");
     assert!(
         text.contains("delu-id:"),
