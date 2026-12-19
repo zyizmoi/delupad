@@ -420,7 +420,7 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
             })
             .collect();
         // Views rendered and cached views replayed since the app started: a probe diffs two
-        // calls to see which views a step re-rendered (vendor/zed/crates/gpui/src/render_counts.rs).
+        // calls to see which views a step re-rendered (vendor/gpui/crates/gpui/src/render_counts.rs).
         let counts = gpui::render_counts::snapshot();
         serde_json::json!({
             "frames": frames,

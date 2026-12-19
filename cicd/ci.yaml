@@ -6,7 +6,7 @@
 # Each step runs under bash -eo pipefail.
 # The gates are `scripts/xtask.sh <command>` (xtask/), not shell scripts. The xtask-build step builds the binary once; the steps
 # that call it run the built binary (no cargo run, no build-lock race between parallel steps) and print why they failed.
-description: The CI. The cheap gates run first, so the slow builds start only after they pass. At most 3 steps at once, 3 cargo jobs each (docs/development/build-budget.md).
+description: The CI. The cheap gates run first, so the slow builds start only after they pass. At most 3 steps at once, 3 cargo jobs each (docs/development/build-queue.md#build-budget).
 # Two modes (owner, 8 Dec 2026). `full` is the complete run. `post-gate` is what main runs after the coordinator's
 # pre-merge gate accepted a batch: the gate already ran fmt, brand, links, screenshots, the clippies and the tests on
 # the same tree, so those steps carry a precondition on DELU_CI_MODE and `continue_on: skipped` (the steps below them
@@ -29,12 +29,12 @@ env:
   - NO_COLOR=1
   - PYTHONUNBUFFERED=1
   - PATH=${HOME}/.cargo/bin:${PATH}
-  # The CPU budget (docs/development/build-budget.md): max_active_steps x CARGO_BUILD_JOBS is about half the cores
+  # The CPU budget (docs/development/build-queue.md#build-budget): max_active_steps x CARGO_BUILD_JOBS is about half the cores
   # (18 cores here: 3 x 3 = 9). Everything runs niced: scripts/dagu.sh sources scripts/cargo-cache.sh. A machine with
   # a different core count changes these two numbers, nothing else.
   - CARGO_BUILD_JOBS=3
   # CI never benefits from incremental compilation (every run is a new commit; it mainly helps an editor loop),
-  # and the caches cost gigabytes per run (docs/development/disk-usage.md). The pre-merge gate uses the same rule.
+  # and the caches cost gigabytes per run. The pre-merge gate uses the same rule.
   - CARGO_INCREMENTAL=0
 
 # A step starts once every step in its depends has succeeded; steps without a
@@ -169,13 +169,11 @@ steps:
 
   # Off the build path: nothing depends on it, so the compile-heavy steps do not wait for it.
   - name: script-tests
-    description: the script self-tests (just test-scripts) - the Python unit tests in scripts/tests (size-gate, token-report) and tools/perf (perf_run, idle_probe), the Pixel lock and clean-agents in throwaway repos, and the sccache server TMPDIR rule; no phone, no build
+    description: the script self-tests (just test-scripts) - the Python unit tests in scripts/tests (size-gate, token-report) and tools/perf (perf_run, idle_probe), the Pixel lock in a throwaway repo, and the sccache server TMPDIR rule; no phone, no build
     run: |
       python3 -m unittest discover -s scripts/tests -p '*_test.py'
       python3 -m unittest discover -s tools/perf -p 'test_*.py'
       zsh scripts/test-pixel-lock.sh
-      scripts/test-clean-agents.sh
-      scripts/test-clean-agents-auto.sh
       scripts/test-beta-host.sh
       scripts/test-dmg-layout.sh
       scripts/test-sccache-tmpdir.sh
@@ -475,15 +473,6 @@ steps:
       export PERF_OUT="$PWD/target/perf-results/$DAG_RUN_ID"
       python3 tools/perf/perf_run.py report --required idle.cpu_pct.2k,idle.cpu_pct.15k,idle.settle_seconds.2k,idle.settle_seconds.15k
 
-  # Last: rustc's codegen objects and the incremental caches are dead once a link is done, and this run wrote
-  # gigabytes of them (docs/development/disk-usage.md). --trim-only never removes a worktree; every target with a
-  # live build is skipped, so other agents are safe. The object sweep covers every worktree of this repo.
-  - name: trim
-    description: delete the dead rustc objects and incremental caches this run wrote (clean-agents --trim-only)
-    depends: [token-report, app-build-dev-keys, app-check-android, app-clippy, app-clippy-wasm, app-clippy-wasm-dev, app-test, app-web, perf-sizes, perf-report]
-    timeout_sec: 900
-    run: 'scripts/clean-agents.sh --apply --trim-only --trim-ci'
-
 handler_on:
   failure:
-    run: 'echo "ci: a step failed. Run: scripts/dagu.sh status ci   (it prints each failing step and its log path)"; scripts/clean-agents.sh --apply --trim-only --trim-ci || true'
+    run: 'echo "ci: a step failed. Run: scripts/dagu.sh status ci   (it prints each failing step and its log path)"'

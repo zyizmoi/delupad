@@ -346,9 +346,9 @@ core_gt() {
 }
 
 # The next owner-release version on a channel (docs/development/versioning.md, "Owner releases"):
-# every build delivered for the owner or to closed-beta testers is a numbered pre-release of the
+# every build delivered for the owner or to beta testers is a numbered pre-release of the
 # next minor, so the tags alone decide it. Two channels share the minor line with separate
-# counters: alpha (the owner's own devices, embedded key; the default) and beta (closed-beta
+# counters: alpha (the owner's own devices, embedded key; the default) and beta (beta
 # testers, no key). SemVer orders them alpha.N < beta.N < the stable core. A pre-release line
 # whose core already has a stable tag is finished and never reused; within a live line the
 # existing tags win over the source version, except a hand-set source version of the requested

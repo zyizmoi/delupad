@@ -32,7 +32,7 @@ us.aws.cdn.hf.co
 # own server needs no row, exactly as a typed git remote does not)
 delu-sync.example.workers.dev
 
-# Closed-beta downloads (owner decision 13 Dec 2026): not an app call. The tester runs
+# Beta downloads (owner decision 13 Dec 2026): not an app call. The tester runs
 # platforms/beta-host/install.sh themselves (curl .../install.sh | sh); the app never
 # fetches this host. The beta downloads Worker serves the files from R2 and counts
 # downloads (file, version, country, curl or browser); the app sends nothing.

@@ -584,7 +584,7 @@ impl Editor {
     /// and the hover handle go (a hover left from before it opened must not flash through), and
     /// any floating layer still open closes; while it is open, [`Self::handle_block`] and
     /// [`Self::render_overlays`] draw nothing. The editor's previews are deferred draws, painted
-    /// after the whole element tree (vendor/zed/crates/gpui/src/window.rs, `paint_deferred_draws`),
+    /// after the whole element tree (vendor/gpui/crates/gpui/src/window.rs, `paint_deferred_draws`),
     /// so the overlay itself cannot cover them; the layers must not exist. A cached editor keeps
     /// its last deferred draws (window.rs, `rendered_frame.deferred_draws`), hence the re-render
     /// when the flag changes.

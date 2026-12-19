@@ -11,7 +11,7 @@
 #        VARIANT=release FORMAT=aab scripts/android-build.sh  -> target/android/delu-pad-<stamp>-arm64-release.aab
 #        VARIANT=release ALLOW_UNSIGNED=1 scripts/android-build.sh -> target/android/delu-pad-<stamp>-arm64-release-unsigned.apk
 #                                                       (CI size checks only: no key, never installable, never published)
-#        DELU_APP_FEATURES=beta scripts/android-build.sh    -> the closed-beta build (sync greyed out, as in
+#        DELU_APP_FEATURES=beta scripts/android-build.sh    -> the beta build (sync greyed out, as in
 #                                                       the Mac and Linux beta packages); a numbered beta's
 #                                                       release build has it by default
 #        ABI=x86_64 scripts/android-build.sh         (an x86_64 emulator; the default is arm64-v8a)
@@ -169,7 +169,7 @@ fi
 if (( trace )); then
   feature_list+=(trace-slices)
 fi
-# The closed-beta feature. A numbered beta's release APK is the one testers get, so it has it
+# The beta feature. A numbered beta's release APK is the one testers get, so it has it
 # unasked (scripts/lib/channel.sh); debug and personal builds keep live sync for development.
 app_features=${DELU_APP_FEATURES:-}
 if [ -z "$app_features" ] && [ "$variant" = release ] && numbered_beta "$root"; then app_features=beta; fi

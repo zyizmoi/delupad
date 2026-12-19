@@ -291,7 +291,7 @@ const backlinks = Object.keys(benchNotes).filter((x) => x !== OPEN_AT_START && l
             {platformRows.map((row) => (
               <tr class:list={["os__row", row.beta ? "is-beta" : "is-soon"]}>
                 <th scope="row"><OsIcon os={row.icon} /><span>{row.name}</span></th>
-                <td><span class="os__status">{row.beta ? "Closed beta, by invitation" : "Coming soon"}</span></td>
+                <td><span class="os__status">{row.beta ? "Beta" : "Coming soon"}</span></td>
               </tr>
             ))}
           </tbody>

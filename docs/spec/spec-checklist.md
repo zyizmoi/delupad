@@ -2,7 +2,7 @@
 
 Decides when Delupad is "done": the app looks and behaves exactly as specced and designed. Judged on branch `feat/foundation` at commit 2182f144, on 4 Dec 2026. Other branches are ignored.
 
-Sources: [BRIEF](BRIEF.md), [design/mockup.html](../../design/mockup.html), [design/design-notes.md](../../design/design-notes.md), [parity.md](parity.md), [research-harness.md](../research/research-harness.md), [research-tokens-evals.md](../research/research-tokens-evals.md). Scope changes from the owner: the Android companion is scrapped, and phones and tablets get the fully featured app in the mobile browser and natively on Android (spec: `design/mockup-mobile.html`, not yet written).
+Sources: [BRIEF](BRIEF.md), [design/mockup.html](../../design/mockup.html), [design/design-notes.md](../../design/design-notes.md), [parity.md](parity.md), research-harness.md, research-tokens-evals.md. Scope changes from the owner: the Android companion is scrapped, and phones and tablets get the fully featured app in the mobile browser and natively on Android (spec: `design/mockup-mobile.html`, not yet written).
 
 ## How to read this
 

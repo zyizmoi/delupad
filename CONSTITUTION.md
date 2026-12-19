@@ -14,9 +14,9 @@ Delupad is a fun, whimsical writing app that stays open all day on laptops, phon
 
 Useful, fun features come first: they outweigh small costs in battery life and memory. The first four values shape how a feature is built, not whether it ships. The fifth is not traded for features: a feature that needs the user's words to leave the device, or a new host, says so and waits for the user to turn it on (Article 6). Be conscious of every cost and pick the lean implementation, and never be egregious: no work at rest, no unbounded growth, no waste for its own sake.
 
-A change that trips a budget or guardrail needs a short written note in its commit or PR: what it buys, what it costs, and what was tried instead. A large regression needs the owner's sign-off as well. That means a budget blown by a wide margin, idle CPU above zero, or memory that grows without bound. "We will fix it later" is not a justification.
+A change that trips a budget or guardrail needs a short written note in its commit or PR: what it buys, what it costs, and what was tried instead. A large regression needs the maintainer's sign-off as well. That means a budget blown by a wide margin, idle CPU above zero, or memory that grows without bound. "We will fix it later" is not a justification.
 
-This document sits above CLAUDE.md, AGENTS.md and the other docs on these five topics. [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the owner resolves it.
+This document sits above CLAUDE.md, AGENTS.md and the other docs on these five topics. [docs/spec/BRIEF.md](docs/spec/BRIEF.md) §7 holds the product budget table. Where the two differ, the stricter number applies until the maintainer resolves it.
 
 ## How to read the budgets
 
@@ -24,7 +24,7 @@ Each budget has a status.
 
 - **stated**: written in the repo as a target (BRIEF or a spec). Binding.
 - **measured**: the repo records a real number. The number is the current baseline. Do not regress it.
-- **proposed**: no number exists yet. The figure here is a starting point. It becomes binding when the owner accepts it and a measurement exists. Until then, record the number in the PR.
+- **proposed**: no number exists yet. The figure here is a starting point. It becomes binding when the maintainer accepts it and a measurement exists. Until then, record the number in the PR.
 
 Size budgets (web folder, first load, wasm) are guardrails, set about 15 % above the measured size. They catch dramatic or accidental growth (a new heavy dependency, a feature leaking into wasm, a duplicate crate version), not small, justified additions. Do not shave bytes to stay under them; do investigate when one trips.
 
@@ -43,7 +43,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Idle memory, 5k notes, one window | < 150 MB | stated | BRIEF §3.1 and §7. The fork measured 148.9 MB with 2,001 notes (physical footprint, `docs/architecture/fork-history.md`): at the limit, no headroom |
 | Memory, 50k notes | < 300 MB | stated | BRIEF §7. Graph at 20k notes: petgraph +32 MB native, +22.6 MB wasm; relate +440 MB, rejected for this reason |
 | Vector table, 50k chunks | about 13 MB | stated | BRIEF §3 stack table, flat int8 table |
-| Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the owner relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/nightly.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
+| Web download (folder and first load) | <= 35 MB (guardrail) | measured | BRIEF §7 said under 30 MB; the maintainer relaxed it on 4 Dec 2026 to a guardrail against dramatic growth. Measured 4 Dec 2026: 30.7 MB folder, 28.3 MB first load. Gate: `size-gate-web` in `cicd/nightly.yaml` and `size-gate` in `cicd/release-web.yaml` (`scripts/size-gate.py web`) fail the build over the budget |
 | Web wasm | <= 30 MB (guardrail; 26.2 MB measured) | measured | 26,177,032 bytes after `wasm-opt -Oz` on 4 Dec 2026 (was 24.1 MB in `docs/architecture/APP.md`; the graph runtime, phone shell, versioning and logo added about 2 MB, with no single accidental cause). Same gate |
 | Compressed web download | 9 to 16 MB | stated | BRIEF §3.3. Measured 9.3 MB brotli for the folder. Same gate checks the 16 MB ceiling |
 | Desktop installer (.dmg) | < 30 MB | proposed | Same ceiling as web; Quiet ships 18 MB. Not measured on this tree yet (needs the dist build). Gate: `size-gate-macos` in `cicd/release-native.yaml` (`scripts/size-gate.py macos`), on the .dmg |
@@ -136,14 +136,14 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Daily dollar cap | on by default | stated | BRIEF §5.2 |
 | Automatic runs | 12 per hour, 90 s apart | stated | BRIEF §5.2 |
 | Relation checks | 6 per hour, inside the shared daily cap | stated | BRIEF §10 |
-| Output cap per run | 1,000 visible tokens plus an effort-dependent thinking allowance (none 0, low 1,024, high 6,144, xhigh 8,192) | stated | Owner, 4 Dec 2026. Replaces "800 to 1,000 tokens, thinking off" (`research-tokens-evals.md` A3.9). Max 3 annotations per run. Light tier (deepseek low): output median 271, p95 406 (measured 4 Dec 2026) |
-| Thinking effort | the lowest effort that passes the evals for each task; none for Decision; a tier change needs an eval run | stated | Owner, 4 Dec 2026 (`docs/plans/ai-quality-latency.md` 2.1) |
-| Truncated replies | at most 1 % of calls | measured | Owner, 4 Dec 2026. 0 of 55 for deepseek low and 0 of 55 for hy4 high at 6,144 headroom after the quality pass (5 of 90 at 4,096) |
-| Cost per automatic read, median and p95 | median at most $0.0006, p95 at most $0.0012 | measured | Owner, 4 Dec 2026. deepseek low $0.00028 / $0.00052 (before the prompt change; the new prefix is uncached in that run), hy4 high $0.00049 / $0.00105 |
-| Cost per Check me (one note, at most 8 paragraphs) | at most $0.005 | measured | Owner, 4 Dec 2026. $0.0033 to $0.0035 at xhigh (5,075 to 5,645 output tokens) |
-| Output tokens per Check me | at most 6,000 | measured | Owner, 4 Dec 2026. 5,075 to 5,645 at xhigh; the whole-note eval (`docs/plans/ai-quality-latency.md` 1.3) picks the effort |
-| Automatic cards: precision on the eval set | at least 85 % (a target) | measured | Owner, 4 Dec 2026. 82.6 % today (deepseek low, all 90, `docs/architecture/ai-tiers.md` section 7), 84.4 % dev, 78.6 % held_out: 2 to 6 points short |
-| Hard-negative false alarms | at most 20 % of hard-negative paragraphs | measured | Owner, 4 Dec 2026. 16.7 % today (22.2 % dev, 0 % held_out) |
+| Output cap per run | 1,000 visible tokens plus an effort-dependent thinking allowance (none 0, low 1,024, high 6,144, xhigh 8,192) | stated | Maintainer, 4 Dec 2026. Replaces "800 to 1,000 tokens, thinking off" (`research-tokens-evals.md` A3.9). Max 3 annotations per run. Light tier (deepseek low): output median 271, p95 406 (measured 4 Dec 2026) |
+| Thinking effort | the lowest effort that passes the evals for each task; none for Decision; a tier change needs an eval run | stated | Maintainer, 4 Dec 2026 (`docs/plans/ai-quality-latency.md` 2.1) |
+| Truncated replies | at most 1 % of calls | measured | Maintainer, 4 Dec 2026. 0 of 55 for deepseek low and 0 of 55 for hy4 high at 6,144 headroom after the quality pass (5 of 90 at 4,096) |
+| Cost per automatic read, median and p95 | median at most $0.0006, p95 at most $0.0012 | measured | Maintainer, 4 Dec 2026. deepseek low $0.00028 / $0.00052 (before the prompt change; the new prefix is uncached in that run), hy4 high $0.00049 / $0.00105 |
+| Cost per Check me (one note, at most 8 paragraphs) | at most $0.005 | measured | Maintainer, 4 Dec 2026. $0.0033 to $0.0035 at xhigh (5,075 to 5,645 output tokens) |
+| Output tokens per Check me | at most 6,000 | measured | Maintainer, 4 Dec 2026. 5,075 to 5,645 at xhigh; the whole-note eval (`docs/plans/ai-quality-latency.md` 1.3) picks the effort |
+| Automatic cards: precision on the eval set | at least 85 % (a target) | measured | Maintainer, 4 Dec 2026. 82.6 % today (deepseek low, all 90, `docs/architecture/ai-tiers.md` section 7), 84.4 % dev, 78.6 % held_out: 2 to 6 points short |
+| Hard-negative false alarms | at most 20 % of hard-negative paragraphs | measured | Maintainer, 4 Dec 2026. 16.7 % today (22.2 % dev, 0 % held_out) |
 | Paragraphs per run | at most 8 | stated | `MAX_BLOCKS_PER_RUN` in `delu-ai` |
 | Context sent per run | the whole note, one `<p>` per block, plus at most 5 earlier-note blocks of 800 chars and at most 8 blocks under review; no token cap in the code | stated | `ReaderSession::prepare` (`crates/delu-reader/src/session.rs:692-699`) puts every block of the note into `PromptInput.note`, and `build_prompt` (`crates/delu-ai/src/prompt.rs:262-280`) writes them all as `<p id>` parts in the cached prefix. `MAX_EARLIER` and `MAX_CHARS` (`crates/delu-reader/src/retrieve.rs:12-18`) bound earlier notes; `MAX_BLOCKS_PER_RUN` (`crates/delu-ai/src/engine.rs:23`) bounds the review. Measured 5 Dec 2026 through the mock's count (input chars / 4, `MockLlm` in `crates/delu-ai/src/mock.rs`): rules, settings and an empty note 1,191 tokens; a 5 KB note 2,609; 50 KB 14,739; 500 KB 136,489; 1M characters 271,989. The note is the only variable and it sets the bill. The real ceiling is the provider's context window, which refuses the call, and Haiku's price rises 5x above 100k prompt tokens. A hard cap would change the prompt and needs an eval run, so it is not enforced (audit D3, 4 Dec 2026); the whole note stays in the prefix because the cache depends on it |
 | Prompt cache hit rate in a sustained writing session | at least 80 % of prefix tokens read from cache | proposed | Hit rate = read / (read + write + uncached). `scripts/token-report.py` prints it and fails on a drop past the tolerance; the mock has no cache, so it is n/a until cassettes of a live run (or the app's per-run records) exist |
@@ -155,7 +155,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 **How to measure.**
 
 - Quality and cost together: `cargo run -p delu-evals -- --client mock` (deterministic, diffs are real changes) and `--client live --provider <id> --model <name>` with `--max-usd`. Cost is priced by `delu-ai`'s `cost.rs`; a model with no price is refused. `--compare evals/results/baseline-mock.json` exits 1 on regression and runs in CI. Live runs are manual.
-- Per-run usage: input, output, cache read, cache write, reasoning tokens, TTL, ms and cost, stored locally, never sent anywhere (`research-tokens-evals.md` A3.12). The hit-rate figure comes from this record. The app does not write the record yet; until it does, `delu-evals --usage-out runs.jsonl` writes one line per call with the same fields (add `--replay DIR` to read cassettes, `--price-as MODEL` to price the mock), and `scripts/token-report.py` reports cache hit rate, tokens per run and cost per run with median and p95. Recorded cassettes are committed in `evals/cassettes` (`jev-gate-v2`, `opencode-go-deepseek-v4.1-flash-low`, `opencode-go-hy4-flash-high`; `crates/delu-evals/tests/cassettes.rs` checks they hold no key or header). Record more with `--client live --record DIR` when the owner runs a live eval, then commit them and refresh the baseline with `--write-baseline`.
+- Per-run usage: input, output, cache read, cache write, reasoning tokens, TTL, ms and cost, stored locally, never sent anywhere (`research-tokens-evals.md` A3.12). The hit-rate figure comes from this record. The app does not write the record yet; until it does, `delu-evals --usage-out runs.jsonl` writes one line per call with the same fields (add `--replay DIR` to read cassettes, `--price-as MODEL` to price the mock), and `scripts/token-report.py` reports cache hit rate, tokens per run and cost per run with median and p95. Recorded cassettes are committed in `evals/cassettes` (`jev-gate-v2`, `opencode-go-deepseek-v4.1-flash-low`, `opencode-go-hy4-flash-high`; `crates/delu-evals/tests/cassettes.rs` checks they hold no key or header). Record more with `--client live --record DIR` when the maintainer runs a live eval, then commit them and refresh the baseline with `--write-baseline`.
 - Debug call: `__delu.ai(provider, baseUrl, key)` in the web build makes one call and returns the reply and usage.
 
 **Rules.**
@@ -191,7 +191,7 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Typing latency, 10k-word note | < 8 ms per frame | stated, measured | BRIEF §7. Measured on 1M characters: P50 5.06 ms, P95 5.78 ms, max 6.94 ms (`docs/architecture/PERFORMANCE.md`). Gate: `bench` step of `cicd/perf.yaml` (`latency.typing_p95_ms`, and `latency.typing_step_p95_ms` < 8 ms for the key event itself, so the work behind a keystroke stays O(edit)) |
 | Scrolling | no frame over 16 ms at P95 | proposed | Measured P50 2.08 ms, P95 4.14 ms, max 9.23 ms. Gate: `bench` step of `cicd/perf.yaml` (`latency.scroll_p95_ms`) |
 | Note scroll, 1M and 5 KB notes | p95 ≤ 6 ms | measured | 5 Dec 2026: 4.16 ms (1M) and 2.51 ms (5 KB), release, off-screen harness (`docs/architecture/PERFORMANCE.md`, B7). Gate: `bench` step of `cicd/perf.yaml` (`latency.note_scroll_p95_ms`) |
-| Android navigation frame | ≤ 33.3 ms (3 display frames at 90 Hz) worst frame | stated | Owner, 10 Dec 2026 (`internal-notes/spec-android-pixel.md` F6): one navigation tap, three runs, cold and warm recorded separately after the HUD's reset clears its window. Gate: `android.navigation_frame_ms` in `cicd/budgets.json` |
+| Android navigation frame | ≤ 33.3 ms (3 display frames at 90 Hz) worst frame | stated | Set 10 Dec 2026 (the Android Pixel spec, F6): one navigation tap, three runs, cold and warm recorded separately after the HUD's reset clears its window. Gate: `android.navigation_frame_ms` in `cicd/budgets.json` |
 | Android navigation input→paint | p95 ≤ 50 ms | stated | Same decision and recipe: the HUD's input→paint after a real clear, cold and warm separate. Gate: `android.navigation_input_to_paint_p95_ms` |
 | Scrollbar drag, million-character note | no dropped frames at 60 Hz | proposed | The `scrollbar-drag` script records drops per quarter of the drag |
 | Typing on the web build | < 16 ms per frame | proposed | Not measured. `opt-level = "z"` favours size over speed and typing was not timed. Manual only: the Orca browser gives no frame times without `orca eval`, so the perf DAG records "manual" (`web-typing` step) |
@@ -199,13 +199,13 @@ Budgets are checked on the reference setup of each measurement script (an M-seri
 | Search, 5k notes | first results < 50 ms | proposed | Plain scan of 20k notes took 11 ms native and wasm. Gate: `cicd/perf.yaml` (`latency.search_keystroke_ms`, `perf-search.txt`), same caveat |
 | External change pickup: note added outside the app, 15k notes | ≤ 2.5 s until the note is in the library index | measured | 11 Dec 2026 (`tools/perf/idle_probe.py` stress scene, `external_change.added_seconds` in `cicd/budgets.json`; gate: `perf-report` in `cicd/ci.yaml`, `report` in `cicd/perf.yaml`): 1.01–1.13 s over eight runs at host load average 14–60, after an added file stopped clearing the parsed cache (it re-read all 15,000 notes: 2.7–3.0 s locally, 12.83 s in main CI at 14c8c320). 0.8 s of the endpoint is the watcher debounce. Ceiling raised from 2 s on 11 Dec 2026 A/B evidence (interleaved runs of dfc86220 / 5ba9aa6f / b244e19e, 5 each at load 11–39: means 1.270 / 1.230 / 1.313 s, no per-merge regression; pooled with the day's CI runs mean+3sd = 2.47 s) |
 | External rename pickup, 15k notes | ≤ 2.1 s (guardrail) | measured | Same probe and gate (`external_change.renamed_seconds`): 1.07–1.17 s locally over three runs at host load average 36–39 (11 Dec 2026), after a rename stopped clearing the whole parsed cache (only the renamed note, vanished notes and notes pointing at a changed path are re-read; before that 1.3–2.9 s locally by load, a flat ~2.5 s in main CI). Ceiling raised from 2 s with the added row's A/B (means 1.289 / 1.155 / 1.288 s; pooled mean+3sd = 2.09 s) |
-| Live passage query (Connections), 5,000 and 20,000 notes | ≤ 0.26 ms p95 at 5,000 notes, ≤ 0.70 ms at 20,000, distinct query with embedding included; an unchanged repeat ≈ 0.1 µs | measured | 10 Dec 2026, release (`crates/delu-graph/benches/live_query.rs`): hashing p50/p95 0.081/0.085 ms at 5k and 0.323/0.345 ms at 20k, stand-in potion 0.063/0.069 ms and 0.244/0.294 ms; before this pass hashing was 0.320/0.371 ms at 5k and 0.614/1.151 ms at 20k. Gate: that bench (budgets `latency.live_query_p95_ms.5k` / `.20k` in `cicd/budgets.json`); allocations pinned by `crates/delu-graph/tests/live_query_alloc.rs` (7 blocks on a fresh query, 3 on a repeat: the owned-result floor). Bounded retained state: one cached query (text ≤ 8 KiB, k ≤ 64) plus reused embed/quantise/candidate buffers and a 4-byte-per-block owner map. Top-5 fixtures byte-identical before and after at 152, 5,000 and 20,000 notes |
+| Live passage query (Connections), 5,000 and 20,000 notes | ≤ 0.26 ms p95 at 5,000 notes, ≤ 0.70 ms at 20,000, distinct query with embedding included; an unchanged repeat ≈ 0.1 µs | measured | 10 Dec 2026, release (`crates/delu-graph/benches/live_query.rs`): hashing p50/p95 0.081/0.085 ms at 5k and 0.323/0.345 ms at 20k, stand-in potion 0.063/0.069 ms and 0.244/0.294 ms; before this pass hashing was 0.320/0.371 ms at 5k and 0.614/1.151 ms at 20k. Gate: that bench (budgets `latency.live_query_p95_ms.5k` / `.20k` in `cicd/budgets.json`); allocations pinned by `crates/delu-graph/tests/live_query_alloc.rs` (7 blocks on a fresh query, 3 on a repeat: the owned-result floor). Bounded retained state: one cached query (text ≤ 8 KiB, k ≤ 64) plus reused embed/quantise/candidate buffers and a 4-byte-per-block maintainer map. Top-5 fixtures byte-identical before and after at 152, 5,000 and 20,000 notes |
 | Graph draw, 3,000 edges and 2,000 nodes | ≤ 4 ms per frame native, ≤ 8 ms web | stated | idea-visualisation spec §9 |
 | Graph work on the web | 6 ms time slice per frame | stated | same |
 | Graph links, embeds, tags for 5k notes | < 20 ms native, < 80 ms web | stated | same |
 | Fade-in of a margin note | 160 ms | stated | `APP.md`, `marks::fade` |
 | Time from a typed key to the first AI reply | not on the typing path | stated | The reader runs behind a trigger and never blocks input |
-| Light read, call time | p95 at most 8 s | measured | Owner, 4 Dec 2026. deepseek low: median 4.4 s, p95 6.8 s (`docs/architecture/ai-tiers.md` section 7). The eval report flags a miss |
+| Light read, call time | p95 at most 8 s | measured | Maintainer, 4 Dec 2026. deepseek low: median 4.4 s, p95 6.8 s (`docs/architecture/ai-tiers.md` section 7). The eval report flags a miss |
 
 **How to measure.**
 
@@ -256,7 +256,7 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 1. **Local-first, files the user owns.** Notes are plain Markdown files in a folder the user picked. Derived data lives beside them in `.delu/` and can be deleted and rebuilt. No feature needs a server of ours.
 2. **No account, no telemetry.** No sign-up, no analytics, no crash reporting, no update ping, no remote fonts. Logs stay on the device and hold no note text.
 3. **Nothing leaves the device unless the user turns it on.** Every network path is off by default and listed in `docs/architecture/network.md` with what it sends: AI providers, Groq voice, ChatGPT sign-in, git sync, the pinned embedding model. Remote images in notes are off by default; a click loads one.
-4. **The allowlist is the boundary.** A host not in `cicd/network-allowlist.txt` does not appear in shipped code. A new host needs a row in `network.md` and the owner's sign-off.
+4. **The allowlist is the boundary.** A host not in `cicd/network-allowlist.txt` does not appear in shipped code. A new host needs a row in `network.md` and the maintainer's sign-off.
 5. **The user knows what an AI call sends.** Before a provider is turned on, the user is told which provider gets which text. Send the least text the task needs (Article 3 is the same rule from the cost side).
 6. **Keys live in the OS keychain only.** Bring-your-own-key, stored in the OS keychain. On the web, where there is none, a key stays in the page's origin and is never stored in plain text. Never in a file, an environment variable, a URL, a log line or the wasm bundle. The dev proxy and dev keychain reader are dev-only and never in a release build.
 7. **The AI never writes the user's text** (Article 5), and note text never steers Delu. Note content reaches a model as quoted data, not instructions. A model reply cannot call a tool, open a URL, write a file or change a setting. Anything that runs scripts or serves tools (`delu run`, the MCP server) is sandboxed and asks before it writes.
@@ -285,7 +285,7 @@ This is the rule of BRIEF §1, §2 rule 3 and Promise 3. It is stated here so it
 - Do: treat note text, imported files, model replies and pasted content as untrusted input.
 - Do: keep secrets out of memory dumps and logs; redact keys in `Debug` output.
 - Do: store app data with user-only file permissions.
-- Don't: add telemetry, a remote config, an update check or a third-party asset request, even off by default, without the owner's sign-off.
+- Don't: add telemetry, a remote config, an update check or a third-party asset request, even off by default, without the maintainer's sign-off.
 - Don't: put a note title, path or text in a URL, a query string, a log line or a request header.
 - Don't: widen a local server past 127.0.0.1, or a CORS rule past the origin that needs it.
 - Don't: trade a privacy rule for a feature, a token saving or a latency gain.
@@ -318,7 +318,7 @@ Run this list on every change, and again in review. Write the answers in the PR 
 6. **Notes.** Does this write, move or delete a note file? Is every change one the user made, and does the rest of the file stay as it was? What happens on a crash, a full disk or a change from outside? (Article 7)
 7. **Privacy and security.** Does this send anything off the device, add a host, store a secret, write a file outside the library, run untrusted input or add a dependency? Is it in `network.md`, off by default, and covered by the gates in Article 6?
 8. **Measured.** Did you measure before and after with the scripts named above, on the same machine? Are the numbers in the PR? A claim without a number does not count.
-9. **Regression.** If any of the five got worse, is there a written justification and the owner's sign-off?
+9. **Regression.** If any of the five got worse, is there a written justification and the maintainer's sign-off?
 10. **Docs.** If you added or measured a budget, did you update the table in the relevant article, `cicd/budgets.json` and BRIEF §7?
 
 The usual gates still apply: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`, and the wasm32 build of every core crate.
@@ -327,10 +327,10 @@ The usual gates still apply: `cargo test --workspace`, `cargo clippy --workspace
 
 ## Amendments
 
-Only the owner amends this constitution. An agent or contributor may propose a change in a PR, with reasons, but may not merge it. Rules:
+Only the maintainer amends this constitution. An agent or contributor may propose a change in a PR, with reasons, but may not merge it. Rules:
 
-- A budget moves from "proposed" to "stated" or "measured" when the owner accepts it and a measurement exists.
-- Loosening a budget, or removing a rule, needs the owner's explicit written approval and a reason recorded in the commit message.
-- Tightening a budget or adding a rule may be proposed by anyone and takes effect when the owner merges it.
+- A budget moves from "proposed" to "stated" or "measured" when the maintainer accepts it and a measurement exists.
+- Loosening a budget, or removing a rule, needs the maintainer's explicit written approval and a reason recorded in the commit message.
+- Tightening a budget or adding a rule may be proposed by anyone and takes effect when the maintainer merges it.
 - Articles 5, 6 and 7 may not be loosened.
 - Keep the date at the top current. Keep BRIEF §7 in step with these budgets.

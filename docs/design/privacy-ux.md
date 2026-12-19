@@ -1,6 +1,6 @@
 # Privacy UX and copy: audit B8 and B11
 
-Status: design for dev, 5 Dec 2026. Implements [the privacy and security audit](../audits/privacy-security-2026-12-04.md) findings **F6, F7, F14, F27 and F36** (batch B8) and **F35** (batch B11), under decision **D2**.
+Status: design for dev, 5 Dec 2026. Implements the privacy and security audit findings **F6, F7, F14, F27 and F36** (batch B8) and **F35** (batch B11), under decision **D2**.
 
 The visual reference is [design/mockup-privacy.html](../../design/mockup-privacy.html) (new, in the style of `mockup-voice.html` and `mockup-mobile.html`), with the tokens and components of [design/design-notes.md](../../design/design-notes.md) and [DESIGN.md](../../DESIGN.md). Where this page and the code disagree, this page wins until the code is changed; where this page and the mockup disagree on a visual, the mockup wins. The copy in §2.2 is canonical.
 

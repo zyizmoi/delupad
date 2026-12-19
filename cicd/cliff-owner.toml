@@ -2,7 +2,7 @@
 # docs/development/versioning.md, "Owner releases"). One section per release, in the
 # [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) shape: Added, Changed, Fixed.
 # Two channels share the config: alpha (the owner's own devices, embedded key, local only)
-# and beta (closed-beta testers, no key); the section intro line follows the tag.
+# and beta (beta testers, no key); the section intro line follows the tag.
 # User-facing entries only: chore, ci, docs, style, test, refactor and merges are skipped, and a
 # commit's Release-Note: footer (docs/spec/VERSIONING.md, section 8) replaces its subject line.
 #   git-cliff --config cicd/cliff-owner.toml --unreleased --tag v0.2.0-alpha.1 --output -
@@ -16,7 +16,7 @@ header = ""
 body = """
 ## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
 
-{% if version is containing("-beta.") %}*Pre-release closed-beta build of Delupad for testers.*
+{% if version is containing("-beta.") %}*Pre-release beta build of Delupad for testers.*
 {% else %}*Pre-release build of Delupad for the owner's own devices.*
 {% endif %}
 {% for group, commits in commits | group_by(attribute="group") %}

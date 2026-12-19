@@ -1,7 +1,7 @@
 //! What each shipped build left on a person's computer, opened by this build (test audit, 18 Dec 2026,
 //! proposal 7: "the 18 Dec miss: no test met a key saved by another build").
 //!
-//! `tests/fixtures/builds/<build>/` holds the saved shape of every closed-beta build: its `preferences.json`,
+//! `tests/fixtures/builds/<build>/` holds the saved shape of every beta build: its `preferences.json`,
 //! the keychain items it wrote (service, account, the attributes Delupad sets, a made-up value, never a
 //! real secret) and a small library with its sidecars. `README.md` there says where each shape came from
 //! and what is still to add. The tests open each one with a fake keychain (an in-memory map of

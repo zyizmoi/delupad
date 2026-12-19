@@ -188,7 +188,7 @@ impl Workspace {
         self.more_bounds.borrow().get(&format!("doc-{id}")).copied()
     }
     /// Scrolls the list so row `i` shows (Zed's project panel does the same with
-    /// `scroll_to_item`, vendor/zed/crates/project_panel/src/project_panel.rs). The refused
+    /// `scroll_to_item`, zed:crates/project_panel/src/project_panel.rs). The refused
     /// group's label takes one slot before its first row.
     pub(crate) fn tree_reveal(&mut self, i: usize) {
         let label = usize::from(i >= self.sidebar_model.rows.len());

@@ -255,19 +255,18 @@ queue_group() {
   lane_for "$@"
 }
 
-# Per-worktree priority (owner, 13 Dec 2026: beta-related work first, the rest behind it).
+# Per-worktree priority (a maintainer can put beta-related work first and the rest behind it).
 # `queue_priority <repo> <group>` prints the integer every `pueue add` below passes as
 # `--priority=N` (higher starts first within the group, pueue 4.0.4). Precedence: a valid
 # DELU_QUEUE_PRIORITY (an invalid one is ignored, like DELU_QUEUE_LANE), then the first line in
-# DELU_QUEUE_PRIORITY_FILE (default the coordinator's machine-local
-# ~/Documents/repos/delu-pad/internal-notes/queue-priority.txt) whose first field is
+# DELU_QUEUE_PRIORITY_FILE (default: none) whose first field is
 # the checkout basename (${repo##*/}: the git toplevel, or $PWD when there is none, so a run in a
 # crate subdirectory still reads as its worktree), then 0. File lines are
 # "<worktree-name> <priority>" with `#` comments and blank lines ignored; a missing or unreadable
 # file, a missing name, a missing value and a bad value all mean 0 (the first matching line
 # wins, bad or not). The `gate` group keeps its own behaviour: always 0, from neither source,
 # so the coordinator's slot is never reordered behind or ahead by this file.
-priority_file=${DELU_QUEUE_PRIORITY_FILE:-~/Documents/repos/delu-pad/internal-notes/queue-priority.txt}
+priority_file=${DELU_QUEUE_PRIORITY_FILE:-}
 
 # Prints $1 normalised (a leading `+` and leading zeros dropped, the sign kept only when
 # negative and non-zero), or nothing (return 1) when $1 is not a plain integer. More than nine

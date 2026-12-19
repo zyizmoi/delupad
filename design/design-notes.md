@@ -191,7 +191,7 @@ overlay, docked), and the margin column is a measured fit on the page pane (at l
 not a 1324 class. Type and target sizes come from the input mode, as §11.12 asks: the sidebar
 and every bar have one type with a mouse (13) and one with a finger (14.5), at every width
 above the phone. The tables above remain the per-device design; see
-[docs/plans/chrome-and-breakpoints.md](../docs/plans/chrome-and-breakpoints.md).
+the chrome and breakpoints plan (kept by the maintainers).
 
 ### 11.2 Layout per size (logical px)
 

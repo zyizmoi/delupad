@@ -4,16 +4,16 @@ Status: plan, 4 Dec 2026. Batches 1 and 2 are in (see PERFORMANCE.md, "Shell fra
 
 This plan refactors the app shell (`apps/delu-pad`) so that a frame redraws only the part of the window that changed, as Zed's workspace does. It serves CONSTITUTION Article 4 (latency and smoothness) and Article 2 (power: no work at rest, less work per frame). Every batch below measures before and after with `tools/perf/perf_run.py bench`.
 
-Upstream references are to zed-industries/zed at commit `fb729041c3c245389e60482d67f5340388aea396` (main, 4 Dec 2026), written `zed:<path>:<line>`. References into our pinned GPUI are `vendor/zed/crates/gpui/...`.
+Upstream references are to zed-industries/zed at commit `fb729041c3c245389e60482d67f5340388aea396` (main, 4 Dec 2026), written `zed:<path>:<line>`. References into our pinned GPUI are `vendor/gpui/crates/gpui/...`.
 
 ## 1. How GPUI decides what to render
 
 Four facts from our vendored GPUI drive the whole plan.
 
-1. **A notify dirties the view and all its ancestors.** `cx.notify()` puts the entity in `dirty_views`; at the start of the next draw `invalidate_entities` walks each one up the dispatch tree with `mark_view_dirty` (`vendor/zed/crates/gpui/src/window.rs:2528`, `:4009`). The root view is always an ancestor, so **the Workspace renders on every frame of every interaction**, whatever we do. The goal is not to stop that, it is to make that render cheap.
-2. **Only a cached view skips its render.** A child embedded with `Entity::cached(style)` or `AnyView::cached(style)` (`vendor/zed/crates/gpui/src/view.rs:46`, `:258`) replays last frame's prepaint and paint when its bounds, content mask, text style and opacity are unchanged and it is not dirty (`view.rs:545-551`). An entity embedded as a plain child (`.child(entity)`) renders whenever its parent does.
+1. **A notify dirties the view and all its ancestors.** `cx.notify()` puts the entity in `dirty_views`; at the start of the next draw `invalidate_entities` walks each one up the dispatch tree with `mark_view_dirty` (`vendor/gpui/crates/gpui/src/window.rs:2528`, `:4009`). The root view is always an ancestor, so **the Workspace renders on every frame of every interaction**, whatever we do. The goal is not to stop that, it is to make that render cheap.
+2. **Only a cached view skips its render.** A child embedded with `Entity::cached(style)` or `AnyView::cached(style)` (`vendor/gpui/crates/gpui/src/view.rs:46`, `:258`) replays last frame's prepaint and paint when its bounds, content mask, text style and opacity are unchanged and it is not dirty (`view.rs:545-551`). An entity embedded as a plain child (`.child(entity)`) renders whenever its parent does.
 3. **A cached view does not re-render when an entity it reads changes.** The cache check looks at the view's own id only. A view that reads another entity in its render must observe it: `cx.observe(&model, |_, _, cx| cx.notify())`. This is what Zed's dock and title bar do (`zed:crates/workspace/src/dock.rs:627`, `:1373`; `zed:crates/title_bar/src/title_bar.rs:499`).
-4. **Three things notify the view that rendered an element, not the entity you name:** `window.request_animation_frame()` (`window.rs:3067`), hover and group-hover style changes (`vendor/zed/crates/gpui/src/elements/div.rs:2961-2993`), and our `design::motion` arrive and presence helpers, which call `request_animation_frame`. Today every one of them, outside the editor, the margin and the graph canvas, notifies the Workspace. And `window.refresh()` (`window.rs:2703`) turns caching off for the whole next frame (`view.rs:550`, `!window.refreshing`).
+4. **Three things notify the view that rendered an element, not the entity you name:** `window.request_animation_frame()` (`window.rs:3067`), hover and group-hover style changes (`vendor/gpui/crates/gpui/src/elements/div.rs:2961-2993`), and our `design::motion` arrive and presence helpers, which call `request_animation_frame`. Today every one of them, outside the editor, the margin and the graph canvas, notifies the Workspace. And `window.refresh()` (`window.rs:2703`) turns caching off for the whole next frame (`view.rs:550`, `!window.refreshing`).
 
 ## 2. Where we are: audit of apps/delu-pad
 
@@ -174,7 +174,7 @@ Five Sonnet batches. Batches 1 and 2 run alone and in order; batches 3, 4 and 5 
 
 ### Batch 1: measure (alone, first)
 
-Files: `vendor/zed/crates/gpui/src/view.rs` and `vendor/zed/crates/gpui/Cargo.toml` (a `render-counts` feature: one counter call in `View for Entity<T>::render` and one in the cache-hit branch of `prepaint_view`, keyed by `type_name::<T>()`; recorded with `cargo xtask vendor save render-counts`), `apps/delu-pad/Cargo.toml` (`devtools` turns on `gpui/render-counts`), `apps/delu-pad/src/devtools.rs`, `tools/perf/perf_run.py`, `tools/harness/examples/perf-shell.txt` (new), `cicd/budgets.json`, `docs/architecture/PERFORMANCE.md`.
+Files: `vendor/gpui/crates/gpui/src/view.rs` and `vendor/gpui/crates/gpui/Cargo.toml` (a `render-counts` feature: one counter call in `View for Entity<T>::render` and one in the cache-hit branch of `prepaint_view`, keyed by `type_name::<T>()`; recorded with `cargo xtask vendor save render-counts`), `apps/delu-pad/Cargo.toml` (`devtools` turns on `gpui/render-counts`), `apps/delu-pad/src/devtools.rs`, `tools/perf/perf_run.py`, `tools/harness/examples/perf-shell.txt` (new), `cicd/budgets.json`, `docs/architecture/PERFORMANCE.md`.
 
 Work:
 - The counters, the `renders` and `reused` fields in the bench line, root render time, and the `idle <ms>` step.

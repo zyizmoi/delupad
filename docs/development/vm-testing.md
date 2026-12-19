@@ -78,7 +78,7 @@ for in-app screenshots at the default size.
 
 ## Keychain prompts
 
-The recipe for counting macOS keychain prompts across an update is in [QA recipe: keychain prompts](qa-keychain-prompts.md).
+The recipe for counting macOS keychain prompts across an update is kept by the maintainers.
 
 ## Disk
 

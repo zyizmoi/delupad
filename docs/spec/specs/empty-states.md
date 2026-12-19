@@ -2,7 +2,7 @@
 
 Status: owner decisions made 14 Dec 2026 (Q1 = A, Q2 = P with the sidebar rule in §6, Q3 direct create, Q4 keep trash illustration). Implementation follows §7–§8.
 Mockup: [design/mockup-empty-folder.html](../../../design/mockup-empty-folder.html).
-Audit captures: [design/empty-folder-audit/](../../../design/empty-folder-audit/) (web build on a fresh origin, 1280 and 390, light and dark, 13–14 Dec 2026; built-state captures `11`–`16` added 14 Dec 2026).
+Audit captures: design/empty-folder-audit/ (web build on a fresh origin, 1280 and 390, light and dark, 13–14 Dec 2026; built-state captures `11`–`16` added 14 Dec 2026).
 It amends DESIGN.md §7 "Empty states" (the anatomy there is quoted in §3) and the copy rules in DESIGN.md §2. Files named in §8 are the implementation surface when the owner approves.
 
 ## 1. Research (read 14 Dec 2026)

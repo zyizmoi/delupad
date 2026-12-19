@@ -2653,7 +2653,7 @@ impl Editor {
     }
 
     /// Distinct characters of the next screens, capped so one warm-up is bounded.
-    /// Zed's `prewarm_fonts` (vendor/zed/crates/gpui/src/text_system.rs:362) prepares fonts
+    /// Zed's `prewarm_fonts` (vendor/gpui/crates/gpui/src/text_system.rs:362) prepares fonts
     /// off the hot path; here the atlas tiles are per window, so the editor picks the glyphs
     /// from the items ahead of the scroll and GPUI fills them (`warm_glyphs`, window.rs).
     fn warm_chars(&self, range: std::ops::Range<usize>) -> String {

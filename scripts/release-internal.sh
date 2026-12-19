@@ -4,7 +4,7 @@
 #   alpha (the default): builds for the owner's own devices (Mac, Pixel, Surface), carrying the
 #     embedded key. Local only -- built here, delivered over the tailnet, never uploaded or
 #     hosted anywhere and never in a feed.
-#   beta: closed-beta builds for testers, never carrying a key; the only channel that may be
+#   beta: beta builds for testers, never carrying a key; the only channel that may be
 #     hosted (the release feed) once that exists.
 # Either way the version is a numbered pre-release of the next minor -- 0.2.0-alpha.1,
 # 0.2.0-beta.1, ... -- never a bare build stamp. The Pixel test APKs agents install while
@@ -102,7 +102,7 @@ fi
 if [ "$channel" = alpha ]; then
   audience="the owner's own devices (embedded key; local only, never hosted)"
 else
-  audience="closed-beta testers (no key; the only hosted channel)"
+  audience="beta testers (no key; the only hosted channel)"
 fi
 printf 'Delupad owner release %s\n' "$next"
 printf '  channel: %s -- %s\n' "$channel" "$audience"
@@ -125,7 +125,7 @@ fallback_section() {
     if [ "$channel" = alpha ]; then
       printf "*Pre-release build of Delupad for the owner's own devices.*\n"
     else
-      printf '*Pre-release closed-beta build of Delupad for testers.*\n'
+      printf '*Pre-release beta build of Delupad for testers.*\n'
     fi
   } >"$out"
   while IFS= read -r sha; do

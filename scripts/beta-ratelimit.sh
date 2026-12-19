@@ -20,7 +20,7 @@
 # the rule when it does not, and replaces the rule in place when one with
 # the same description is already there (so a changed path list or limit
 # lands without a second rule). No token is handled, stored or printed
-# by this script: cf uses its own signed-in session for the maintainer-cloudflare-account
+# by this script: cf uses its own signed-in session for the maintainer's Cloudflare
 # account (set DELU_BETA_CF_PROFILE only if a different cf profile is
 # wanted, DELU_BETA_ZONE only for a different zone). The --go path
 # needs python3 to read the ruleset cf returns. Shape per Cloudflare's

@@ -903,7 +903,7 @@ fn a_held_text_drag_never_starts_a_rewrap_glide(cx: &mut TestAppContext) {
 // ===== QA 74: the first change after a load, Off's forced frame, the cold frame, a held drag =====
 //
 // The web's ResizeObserver asks for one frame with cached views re-rendered
-// (`force_render`, vendor/zed/crates/gpui_web/src/window.rs), and a tab the compositor is not
+// (`force_render`, vendor/gpui/crates/gpui_platform_web/src/window.rs), and a tab the compositor is not
 // driving sends no other: QA 74 measured 0 frames in 6 s without a driver. These walk that one
 // forced frame, without delivering the next-frame callbacks a test's loop would.
 

@@ -400,7 +400,7 @@ a one-time 30 MB download, then it works on this device with no key.
 Teaching all of it before connecting keeps any implied dependency out
 of the picture. Idea labels are made deterministically from the note's
 own text with no model call
-([`graph-idea-nodes.md`](../../plans/graph-idea-nodes.md) §1.2, §2.1,
+(`graph-idea-nodes.md` §1.2, §2.1,
 §2.3); relation checks (notes that agree or disagree) are Delu's work
 and stay behind the AI screen and the consent gate — there is no hand
 way to mark agreement, and the screen promises none.

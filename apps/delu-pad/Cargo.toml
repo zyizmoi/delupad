@@ -92,7 +92,7 @@ personal = []
 # Dev only: GPUI compiles it out without debug assertions and src/main.rs refuses
 # a release build; cargo xtask guard no-hotpatch keeps it out of CI and release scripts.
 hotpatch = ["gpui/hot-reload", "dep:subsecond", "dep:dioxus-devtools-types", "dep:dioxus-cli-config", "web-sys/WebSocket", "web-sys/MessageEvent"]
-# Closed-beta builds (beta-mac.sh, beta-linux.sh, and a numbered beta's Linux and Android release
+# Beta builds (beta-mac.sh, beta-linux.sh, and a numbered beta's Linux and Android release
 # builds, scripts/lib/channel.sh): sync is greyed out
 # "Coming soon" in Settings and no sync code path can start a round or reach a
 # sync host (delu_sync::gate). Build-time only, never a runtime setting; off by

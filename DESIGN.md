@@ -175,7 +175,7 @@ Colour is never the only signal. Every kind also differs by underline style, gly
 There is no separate success, warning or info palette. Use ink, rules and words.
 
 - **Neutral state**: a 6 px dot in `--ink-4` plus text ("reader idle").
-- **Connected / OK**: ink text with the check icon ("Connected", "Key works"). Neutral, not green (owner decision, 4 Dec 2026). A local or idle state that is not a confirmation ("3 models") uses the neutral dot above. No kind hue is used outside annotations.
+- **Connected / OK**: ink text with the check icon ("Connected", "Key works"). Neutral, not green (maintainer decision, 4 Dec 2026). A local or idle state that is not a confirmation ("3 models") uses the neutral dot above. No kind hue is used outside annotations.
 - **Destructive**: `design::color::destructive()`, `#e7000b` light and `#ff6467` dark. It is listed in the design notes token table. Use it only on delete actions.
 - **Links in prose**: `delu_theme::link()`, an olive on the pear hue (`oklch(42% 0.11 108)`) in light, pear in dark. Wikilinks are a `--paper-3` chip in ink, not coloured text.
 
@@ -426,7 +426,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - Stepper: bordered `--rule-3`, mono 12.5, 28 × 26 keys.
 - Kind rows show a sample: the label, then "underlined like this" in serif with that kind's underline.
 - A privacy line with a lock icon sits under the provider list and names where the key lives.
-- Do: put cost-related settings beside the key. The Delu AI page is two tiers (owner, ux-simplify slice 10; three connect choices — ChatGPT, OpenAI, OpenCode — and the "More" disclosure renamed 13 Dec 2026, see `docs/spec/specs/delu-ai-settings.md`): connect choices, key or sign-in, model where a choice exists, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one More disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
+- Do: put cost-related settings beside the key. The Delu AI page is two tiers (maintainer, ux-simplify slice 10; three connect choices — ChatGPT, OpenAI, OpenCode — and the "More" disclosure renamed 13 Dec 2026, see `docs/spec/specs/delu-ai-settings.md`): connect choices, key or sign-in, model where a choice exists, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one More disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
 
 <a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu AI settings"></a>
 
@@ -449,7 +449,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 <a href="design/settings-general.png"><img src="design/settings-general.png" width="420" alt="General: one column of flat rows"></a>
 <a href="design/settings-appearance.png"><img src="design/settings-appearance.png" width="420" alt="Appearance: rows on the left, the sample page on the right"></a>
 
-**Leaving Settings** (decided 4 Dec 2026, audit 35; amended 5 Dec 2026; simplified 14 Dec 2026, owner). One control, one step: a labelled "Back to note" with a chevron at the top left of the settings page bar (tooltip "Back to *the note's title* (Esc)"), on every layout. There is no title-bar ✕ (it reads as closing the window) and no "Done" button. The section column's old first-row exit is gone; the header control replaces it, including on the tablet portrait pages popup, which carries no exit row of its own. On a phone the exit lives on the page-list bar; a page's "‹ Settings" chevron alone goes from a page to the page list, and Esc steps page → list → note, one layer per press (desktop Esc leaves in one press). The control leaves through the same history step as Back, ⌘W and Esc. It is designed with navigation (§10b, frames in `design/navigation/`). "esc back to writing" stays retired: the close says where it goes, not which mode it leaves.
+**Leaving Settings** (decided 4 Dec 2026, audit 35; amended 5 Dec 2026; simplified 14 Dec 2026, maintainer). One control, one step: a labelled "Back to note" with a chevron at the top left of the settings page bar (tooltip "Back to *the note's title* (Esc)"), on every layout. There is no title-bar ✕ (it reads as closing the window) and no "Done" button. The section column's old first-row exit is gone; the header control replaces it, including on the tablet portrait pages popup, which carries no exit row of its own. On a phone the exit lives on the page-list bar; a page's "‹ Settings" chevron alone goes from a page to the page list, and Esc steps page → list → note, one layer per press (desktop Esc leaves in one press). The control leaves through the same history step as Back, ⌘W and Esc. It is designed with navigation (§10b, frames in `design/navigation/`). "esc back to writing" stays retired: the close says where it goes, not which mode it leaves.
 
 ### Switches
 
@@ -578,7 +578,7 @@ Rules:
 
 - **Input first.** State changes at once and motion plays on top. Typing, the caret, selection and focus rings never animate, and a click on something still arriving works.
 - **Finite and triggered.** Every animation is one shot, started by a user action or an app event. No loops, spinners, shimmer or pulses. In GPUI a running animation requests frames, so when the last one ends the app must be asking for none: idle CPU is 0 %. The only periodic repaint is the caret blink, and it stops after a few idle seconds and when the window is inactive.
-- **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words. One exception: in the Graph, the target note's card follows the zoom; the hand drives it and nothing plays by itself, and leaving a note entered that way — Back, Esc or the Back swipe — plays the growth in reverse to the camera before the zoom, cutting at once at Motion Off ([motion.md](design/motion.md) §4 "Graph", owner decision 12 Dec 2026).
+- **Opacity plus one axis.** A surface fades and moves along the axis it came from: a card out of the margin, a sheet from the bottom edge, a menu from its button. An underline is drawn along its words. One exception: in the Graph, the target note's card follows the zoom; the hand drives it and nothing plays by itself, and leaving a note entered that way — Back, Esc or the Back swipe — plays the growth in reverse to the camera before the zoom, cutting at once at Motion Off ([motion.md](design/motion.md) §4 "Graph", maintainer decision 12 Dec 2026).
 - **Bounce is for small things.** Panels, pages and text never overshoot. The text column's width and wrap never animate per frame: when the sidebar's room opens or closes, the page keeps its width and glides by a prepaint x offset, and the room is laid out once, when the move lands (motion v2 §2.3). An opening note still pushes neighbours at once, and the in-flow card appears at full height.
 - **Delu has character.** The pad in the sidebar peeks at a new note, hops on "Check me", nods at "Fair point", looks sheepish at "Dismiss", perks up at "Argue back" and naps in focus mode. Every moment answers something the writer did, is rate-limited, and is dropped while they type ([motion.md §5](design/motion.md)). When voice ships (§11b), it listens in the voice surfaces too: perked up while you speak, one hop when you file.
 - Working state is a text change: "reading ¶6", "Reading notes for meaning · 140 of 412" (updated at most once a second). Timed things (the 8 s undo) are one scheduled callback, not a countdown that repaints.
@@ -604,7 +604,7 @@ Two independent things decide the layout ([design-notes §11](design/design-note
 
 A window shorter than 500 px keeps its width class but hides the dock and status strip.
 
-**Owner's change (6 Dec 2026).** The code now uses two thresholds, 600 and 1000, and three
+**Maintainer's change (6 Dec 2026).** The code now uses two thresholds, 600 and 1000, and three
 classes: the phone, a window where the sidebar overlays the page, and a window where it docks.
 1324 is no longer a class: the margin is a column when the page pane measures at least 1028 px
 (56 + 48 + 540 + 32 + 280 + 72), the gutter otherwise, which keeps the visual result of the
@@ -612,7 +612,7 @@ table below. Type and target sizes come from the input mode, not the width, as �
 notes already asked: a mouse has one type at 820, 1100 and 1440, and a finger has one type at
 820 and 1180. The table's tablet and desktop sizes are therefore unchanged per device; only
 the width-driven jump between them is gone. See
-[docs/plans/chrome-and-breakpoints.md](docs/plans/chrome-and-breakpoints.md).
+docs/plans/chrome-and-breakpoints.md.
 
 **What changes at each size**
 
@@ -667,7 +667,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 
 ## 10b. Navigation
 
-Source: [docs/spec/specs/navigation.md](docs/spec/specs/navigation.md) (§11 lists the screens N1 to N15; §14 holds the owner's decisions), the mockup [design/mockup-navigation.html](design/mockup-navigation.html) with its "Try it" window, frames in [design/navigation/](design/navigation/), motion in [design/motion.md](design/motion.md) (§4 "Navigation"). This is built (native, web and Android back; a Graph entry carries its focus, camera, view and relation chips, so Back returns to the Graph as you left it). The mockup and its frames are made by [design/mockup-navigation.build.mjs](design/mockup-navigation.build.mjs): `node design/mockup-navigation.build.mjs --shots`.
+Source: [docs/spec/specs/navigation.md](docs/spec/specs/navigation.md) (§11 lists the screens N1 to N15; §14 holds the maintainer's decisions), the mockup [design/mockup-navigation.html](design/mockup-navigation.html) with its "Try it" window, frames in [design/navigation/](design/navigation/), motion in [design/motion.md](design/motion.md) (§4 "Navigation"). This is built (native, web and Android back; a Graph entry carries its focus, camera, view and relation chips, so Back returns to the Graph as you left it). The mockup and its frames are made by [design/mockup-navigation.build.mjs](design/mockup-navigation.build.mjs): `node design/mockup-navigation.build.mjs --shots`.
 
 Every window remembers where you have been. Two arrows step back and forward through it, and every way out of a page says where it goes.
 
@@ -727,9 +727,9 @@ Both arrows are always drawn. A greyed arrow is not hidden, so the bar never shi
 
 **Settings on a tablet and a phone.** Landscape has the column, so it has the row. In portrait the sidebar button and the pair stay where they are in a note; the button opens the section list as the 320 drawer, with the same exit row first. On a phone Settings is a list of pages with "‹ *place*" above it, and each page says "‹ Settings". This is the design for discrepancy 32.
 
-**Phone.** The top-left control of a note is the sidebar icon (label "Show sidebar"), which opens the library as a drawer over the page with a scrim (owner, 5 Dec 2026). Right after it, when navigation history holds a Back entry, sits a 48 px Back chevron ("‹", icon only): its tooltip and accessible label name the place ("Back to *Parking reform*", "Back to Graph", a folder by its name), and the tap runs the same history step as the system Back, so leaving a note landed from the Graph plays the Graph zoom in reverse. With nothing behind it there is no control at all, not even a disabled one. The folder title gives way first (ellipsis); the controls never shrink. There is no Forward button: Forward is the palette command "Go forward" and ⌘] on a keyboard. The Graph and Trash are full screens with the same sidebar control. Settings sub-pages keep their "‹ Settings" chevron.
+**Phone.** The top-left control of a note is the sidebar icon (label "Show sidebar"), which opens the library as a drawer over the page with a scrim (maintainer, 5 Dec 2026). Right after it, when navigation history holds a Back entry, sits a 48 px Back chevron ("‹", icon only): its tooltip and accessible label name the place ("Back to *Parking reform*", "Back to Graph", a folder by its name), and the tap runs the same history step as the system Back, so leaving a note landed from the Graph plays the Graph zoom in reverse. With nothing behind it there is no control at all, not even a disabled one. The folder title gives way first (ellipsis); the controls never shrink. There is no Forward button: Forward is the palette command "Go forward" and ⌘] on a keyboard. The Graph and Trash are full screens with the same sidebar control. Settings sub-pages keep their "‹ Settings" chevron.
 
-**Owner's change (12 Dec 2026), which overrides the phone frames above:** the visible Back chevron described here replaces the system-back-only phone bar. The rest of the phone bar is held stable as links come and go: the Links slot is always drawn (enabled whenever the Connections panel can render, its empty state included; inert `--ink-4` with no fill only when no panel could render), and the reader count pill keeps its 36 px look inside a 48 px hit area, like every other control in the bar.
+**Maintainer's change (12 Dec 2026), which overrides the phone frames above:** the visible Back chevron described here replaces the system-back-only phone bar. The rest of the phone bar is held stable as links come and go: the Links slot is always drawn (enabled whenever the Connections panel can render, its empty state included; inert `--ink-4` with no fill only when no panel could render), and the reader count pill keeps its 36 px look inside a 48 px hit area, like every other control in the bar.
 
 **The web.** The address is the place, never its name: `#/n/<id>` for a note, `#/f/<key>` for a folder, `#/today`, `#/graph`, `#/trash`, `#/settings/<page>`. The tab says "Delupad" on every page, because browser history is often synced and titles are private. A link to a note that is not in this library opens the default page with one toast: "That note isn't in this library."
 
@@ -744,7 +744,7 @@ Do:
 Don't:
 
 - Write "Back", "Close", "Done" or "Back to writing" on an exit. Say where it goes; a bare ✕ carries the place in its tooltip.
-- Use × to close a dialog, a sheet or the palette where a chevron would do. A full-page surface that replaced the note is the one exception: one × at its bar's right end, always, is its close (owner, 5 Dec 2026). It never steps inside the surface.
+- Use × to close a dialog, a sheet or the palette where a chevron would do. A full-page surface that replaced the note is the one exception: one × at its bar's right end, always, is its close (maintainer, 5 Dec 2026). It never steps inside the surface.
 - Draw the history pair as chevrons, or give a chevron no name.
 - Slide a page on Back or Forward, or show which way it "came from". See motion.md §4.
 - Put a count, a dot or the pear on the arrows, or give Delu a reaction to a step.
@@ -1092,7 +1092,7 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 | 28 | Old phone frame | `mockup.html` still holds a "Mobile, writing" frame with 44 px dock controls | Superseded by `mockup-mobile.html` (48 px) and `delu_mobile` | Mobile mockup and code |
 | 29 | Web-only shell differences | `~/Notes · 412 files`, real traffic lights | Library name instead of a path; three grey dots drawn by the page | Code (intended; design-parity) |
 | 30 | Graph | Fully mocked up | Not implemented | Mockup and spec are the reference until code exists. |
-| 32 | Settings page switcher on phone and tablet portrait | Designed in §10b (4 Dec 2026): on a phone Settings is a list of pages and each page goes back to it; in tablet portrait the sidebar button opens the section list as the drawer; the landscape tablet has the nav pane | A tap on "Settings" in the bar opens a list of the pages (`delu_settings.rs`, `PagesOpen`) | Code, until §10b is built. The design is waiting for the owner's nod. |
+| 32 | Settings page switcher on phone and tablet portrait | Designed in §10b (4 Dec 2026): on a phone Settings is a list of pages and each page goes back to it; in tablet portrait the sidebar button opens the section list as the drawer; the landscape tablet has the nav pane | A tap on "Settings" in the bar opens a list of the pages (`delu_settings.rs`, `PagesOpen`) | Code, until §10b is built. The design is waiting for the maintainer's nod. |
 | 33 | Voice capture | Fully mocked up (§11b, `mockup-voice.html`, `design/voice/`) | Built behind the `voice` feature; off in every build (planned) | Code returns with the feature; mockup and spec are the reference until it ships. |
 | 34 | Delu's face outside the sidebar | §11b and motion.md §5 put it in the voice surfaces and the filed toast, with held poses and glad eyes | `delu_face.rs` draws it in the sidebar and the phone library header only, and every moment ends at rest | Design, when voice is built. The logo files still never change. |
 | 35 | Navigation: Back and Forward, the history list, the settings exit row | Fully mocked up (§10b, `mockup-navigation.html`, `design/navigation/`). `settings.png` and the settings frames of the mobile and ideas mockups show the exit row | The top bar has no arrows; Settings shows "esc back to writing" at the top right (`delu_settings.rs`, `settings-esc`); ⌘[ and ⌘] exist | Mockup and spec are the reference until code exists. |

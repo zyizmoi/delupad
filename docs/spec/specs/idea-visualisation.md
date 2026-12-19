@@ -1,6 +1,6 @@
 # Idea visualisation: concept spec
 
-*Written 4 Dec 2026. Status: decided. The owner's decisions of 4 Dec 2026 are folded in (§15.2), and v1 and v2 ship as one delivery (§12). Research and sources: [research-idea-visualisation.md](../../research/research-idea-visualisation.md) and the engine spike [research-graph-engine-spike.md](../../research/research-graph-engine-spike.md). Builds on [BRIEF.md](../BRIEF.md), [embeddings.md](../../architecture/embeddings.md) and [design-notes.md](../../../design/design-notes.md). Mockup: [mockup-ideas.html](../../../design/mockup-ideas.html), frames in [design/ideas/](../../../design/ideas/).*
+*Written 4 Dec 2026. Status: decided. The owner's decisions of 4 Dec 2026 are folded in (§15.2), and v1 and v2 ship as one delivery (§12). Research and sources: research-idea-visualisation.md and the engine spike research-graph-engine-spike.md. Builds on [BRIEF.md](../BRIEF.md), [embeddings.md](../../architecture/embeddings.md) and [design-notes.md](../../../design/design-notes.md). Mockup: [mockup-ideas.html](../../../design/mockup-ideas.html), frames in [design/ideas/](../../../design/ideas/).*
 
 ---
 

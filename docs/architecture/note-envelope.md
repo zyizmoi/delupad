@@ -709,7 +709,7 @@ implementing dev worker.
 
 `proptest` is **not** a declared dependency of any `delu-*` crate: no
 `crates/*/Cargo.toml` or `apps/*/Cargo.toml` lists it. The only declaration is the
-vendored `gpui`'s optional dependency (`vendor/zed/crates/gpui/Cargo.toml:104`, enabled
+vendored `gpui`'s optional dependency (`vendor/gpui/crates/gpui/Cargo.toml:104`, enabled
 by a feature at `:27`), so `proptest 1.12.0` sits in `Cargo.lock:5658` only through
 `gpui` (`Cargo.lock:2815`). Using it would
 require adding a new `[dev-dependencies]` entry to four crates — a new dependency

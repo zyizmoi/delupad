@@ -8,7 +8,7 @@
 #
 # The query goes through the signed-in cf CLI (cf analytics-engine sql
 # query), so no token is handled, stored or printed by this script; cf
-# uses its own session for the maintainer-cloudflare-account account (set
+# uses its own session for the maintainer's Cloudflare account (set
 # DELU_BETA_CF_PROFILE only if a different cf profile is wanted). The
 # dataset name defaults to beta_downloads (DELU_BETA_DATASET overrides).
 # Counts are weighted by _sample_interval, so a sampled row still counts

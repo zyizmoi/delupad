@@ -8,7 +8,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ## [0.2.0-beta.3] - 2026-12-18
 
-*Third closed-beta build for testers. Thank you for trying Delupad. Your build
+*Third beta build for testers. Thank you for trying Delupad. Your build
 stamp (in Settings → About) should read `0.2.0-beta.3` followed by the build
 time. Please include it in every bug report.*
 
@@ -136,7 +136,7 @@ guide (`docs/beta/tester-guide.md`, also hosted next to the download).
 
 ## [0.2.0-beta.2] - 2026-12-15
 
-*Second closed-beta build for testers. Thank you for trying Delupad. Your build
+*Second beta build for testers. Thank you for trying Delupad. Your build
 stamp (in Settings → About) should read `0.2.0-beta.2` followed by the build
 time. Please include it in every bug report.*
 
@@ -244,7 +244,7 @@ does not need it. Full steps, including Linux, are in the tester guide
 
 ## [0.2.0-beta.1] - 2026-12-13
 
-*First closed-beta build for testers. Thank you for trying Delupad. Your build
+*First beta build for testers. Thank you for trying Delupad. Your build
 stamp (in Settings → About) should read `0.2.0-beta.1` followed by the build
 time. Please include it in every bug report.*
 

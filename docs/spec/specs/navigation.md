@@ -57,7 +57,7 @@ User-facing words: "Back" and "Forward", the macOS and browser words. Tooltips: 
 
 ## 4. Reference: Zed's navigation history
 
-The generic mechanics follow Zed. Files are cited at the commit Delu vendors GPUI from, `e2f00a41ac6789f0ae52b229567ad5715266e400` ([vendor/zed/upstream.toml](../../../vendor/zed/upstream.toml)). Only the GPUI crates are vendored; `workspace` and `editor` are read from GitHub.
+The generic mechanics follow Zed. Files are cited at the commit Delu vendors GPUI from, `e2f00a41ac6789f0ae52b229567ad5715266e400` ([vendor/gpui/upstream.toml](../../../vendor/gpui/upstream.toml)). Only the GPUI crates are vendored; `workspace` and `editor` are read from GitHub.
 
 | What | Zed file | Lines (approx.) | What Delu takes |
 |---|---|---|---|
@@ -152,15 +152,15 @@ Plain scrolling, arrow keys, clicks in the text, find-in-note (⌘F) next and pr
 | Keyboard | ⌘[ | ⌘] | macOS | Existing. In a board, ⌘[ and ⌘] stay layer order (the board's key context is deeper) |
 | Keyboard | Ctrl+[ and Alt+← | Ctrl+] and Alt+→ | Windows, Linux | Existing |
 | Vim mode | Ctrl+O | Ctrl+I | all | Existing in `editor/vim.rs` |
-| Mouse button 4 and 5 | Back | Forward | Windows (`XBUTTON1/2`, [gpui_windows/src/events.rs](../../../vendor/zed/crates/gpui_windows/src/events.rs) line 364), Linux X11 buttons 8 and 9 ([x11/event.rs](../../../vendor/zed/crates/gpui_linux/src/linux/x11/event.rs) line 29), Wayland `BTN_SIDE`/`BTN_EXTRA` ([wayland/client.rs](../../../vendor/zed/crates/gpui_linux/src/linux/wayland/client.rs) line 2361) | GPUI turns these into `MouseButton::Navigate` ([gpui/src/interactive.rs](../../../vendor/zed/crates/gpui/src/interactive.rs) line 465). Listen on the window root with `on_mouse_down`, as Zed's pane does |
-| Swipe event | Swipe right | Swipe left | macOS | GPUI maps `NSEventType::Swipe` to `Navigate` ([gpui_macos/src/events.rs](../../../vendor/zed/crates/gpui_macos/src/events.rs) line 223). This covers mice that send swipes (Logitech MX), the Magic Mouse, and the trackpad when System Settings › Trackpad › "Swipe between pages" is set to three fingers |
+| Mouse button 4 and 5 | Back | Forward | Windows (`XBUTTON1/2`, `vendor/gpui/crates/gpui_platform_windows/src/events.rs` line 364), Linux X11 buttons 8 and 9 (`vendor/gpui/crates/gpui_platform_linux/src/linux/x11/event.rs` line 29), Wayland `BTN_SIDE`/`BTN_EXTRA` (`vendor/gpui/crates/gpui_platform_linux/src/linux/wayland/client.rs` line 2361) | GPUI turns these into `MouseButton::Navigate` ([gpui/src/interactive.rs](../../../vendor/gpui/crates/gpui/src/interactive.rs) line 465). Listen on the window root with `on_mouse_down`, as Zed's pane does |
+| Swipe event | Swipe right | Swipe left | macOS | GPUI maps `NSEventType::Swipe` to `Navigate` (`vendor/gpui/crates/gpui_platform_macos/src/events.rs` line 223). This covers mice that send swipes (Logitech MX), the Magic Mouse, and the trackpad when System Settings › Trackpad › "Swipe between pages" is set to three fingers |
 | Two-finger trackpad swipe | | | macOS | **Not in v1.** macOS's default two-finger "swipe between pages" arrives as horizontal scroll and needs `trackSwipeEventWithOptions`, which GPUI does not implement. A vendored patch could add it later; it would also have to give way to horizontal scrolling in tables and boards. The three-finger swipe works now |
 | Browser gestures | | | web | The browser's own two-finger swipe, Back button, mouse buttons and ⌘[ act on the browser history, which the app mirrors (§8). The app must not also act on them (§8.5) |
-| Edge swipe | | | iOS (later) | GPUI's iOS backend has `on_back_gesture` ([gpui/src/gestures.rs](../../../vendor/zed/crates/gpui/src/gestures.rs) line 400). design-notes §11.6 keeps edge swipes out on web and Android because the browser and the system own the edges. iOS is deferred |
+| Edge swipe | | | iOS (later) | GPUI's iOS backend has `on_back_gesture` ([gpui/src/gestures.rs](../../../vendor/gpui/crates/gpui/src/gestures.rs) line 400). design-notes §11.6 keeps edge swipes out on web and Android because the browser and the system own the edges. iOS is deferred |
 
 ### 6.3 Android system back
 
-Wire GPUI's `set_back_handler` and `set_back_enabled` ([gpui_android window.rs](../../../vendor/zed/crates/gpui_android/src/android/window.rs) lines 101 and 449; the trait methods are in [gpui/src/platform.rs](../../../vendor/zed/crates/gpui/src/platform.rs) line 1478). GPUI's `Window` has no public wrapper for them yet: add one in a small vendored patch (`cargo xtask vendor save android-back`).
+Wire GPUI's `set_back_handler` and `set_back_enabled` (`vendor/gpui/crates/gpui_platform_android/src/android/window.rs` lines 101 and 449; the trait methods are in [gpui/src/platform.rs](../../../vendor/gpui/crates/gpui/src/platform.rs) line 1478). GPUI's `Window` has no public wrapper for them yet: add one in a small vendored patch (`cargo xtask vendor save android-back`).
 
 One pure function decides what back does, in this order (it extends design-notes §11.6, "same as Esc"):
 
@@ -277,7 +277,7 @@ A reload keeps the browser's session history and its state objects, but the app'
 
 The browser already acts on mouse buttons 4 and 5, its own swipe, and on macOS ⌘[ and ⌘]. On the web build:
 
-- The app does **not** bind `MouseButton::Navigate` ([gpui_web/src/events.rs](../../../vendor/zed/crates/gpui_web/src/events.rs) line 1266 maps them); the browser's step arrives as `popstate`.
+- The app does **not** bind `MouseButton::Navigate` (`vendor/gpui/crates/gpui_platform_web/src/events.rs` line 1266 maps them); the browser's step arrives as `popstate`.
 - For ⌘[, ⌘], Ctrl+[ and Alt+←/→ the app calls `history.back()` or `forward()` and the key event must be `preventDefault`ed so the browser does not step too. Check in the Orca browser that one key press is one step (§12.3); if `gpui_web` does not prevent the default for handled keys, add that to the web patch set.
 
 ### 8.6 Layers on the phone-sized web

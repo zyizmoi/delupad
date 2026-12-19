@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Upload a closed-beta file set (macOS disk images and Linux packages) to the R2
+# Upload a beta file set (macOS disk images and Linux packages) to the R2
 # bucket behind beta.example.com (docs/beta/hosting.md). Preparation only
 # until the owner says go: with no flag the script is a dry run and prints the plan.
 #
@@ -24,7 +24,7 @@
 # fails, in dry-run mode too.
 #
 # Uploads, in this order, through the signed-in cf CLI (cf r2 objects put;
-# the cf session for the maintainer-cloudflare-account account is already on this machine):
+# the cf session for the maintainer's Cloudflare account is already on this machine):
 #   1. releases/<version>/<file>           (immutable objects: disk images, tarballs, AppImages)
 #   2. tester-guide.md                     (docs/beta/tester-guide.md)
 #   3. SHA256SUMS                          (current set, <sha>  <key> lines)

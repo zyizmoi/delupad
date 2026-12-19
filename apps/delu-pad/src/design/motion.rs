@@ -1114,7 +1114,7 @@ impl Arrive {
 /// 3, design/motion.md "Shell"). `shown` is the settled layout; `p` is how far it has travelled
 /// toward the other state, in either direction, so the page's offset and the sidebar's slide read
 /// one number. A second target turns the move around from the current `p` (Zed's `with_animation`
-/// keeps position and velocity across a retarget, `vendor/zed/crates/gpui/src/elements/animation.rs`);
+/// keeps position and velocity across a retarget, `vendor/gpui/crates/gpui/src/elements/animation.rs`);
 /// Off lands at once, and the move asks for no frame once it has landed.
 #[derive(Debug, Clone, Copy)]
 pub struct Progress {
@@ -1498,7 +1498,7 @@ pub fn bend(p: f32) -> f32 {
 
 /// Offsets `child` horizontally at prepaint: its layout, width and wrap stay as they are and only
 /// the painted box moves. The same `window.with_element_offset` [`Arrive`] uses; transparent to
-/// layout, so the child keeps its flex role (`vendor/zed/crates/gpui/src/window.rs`).
+/// layout, so the child keeps its flex role (`vendor/gpui/crates/gpui/src/window.rs`).
 pub fn slide_x(dx: f32, child: impl IntoElement) -> PaintOffset {
     paint_shift(dx, 0., 1., child)
 }
@@ -2170,7 +2170,7 @@ mod tests {
 
     /// A bare view whose only content is one arrival, to watch the frames it asks for. Zed's
     /// `AnimationElement` test drives `simulate_next_frame` the same way
-    /// (`vendor/zed/crates/gpui/src/elements/animation.rs`, `test_paused_spring_resumes_with_its_velocity`).
+    /// (`vendor/gpui/crates/gpui/src/elements/animation.rs`, `test_paused_spring_resumes_with_its_velocity`).
     struct Probe {
         over: Duration,
         level: Level,

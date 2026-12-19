@@ -101,7 +101,7 @@ Decision (4 Dec 2026): the desktop app uses GPUI, with no web engine. GPUI ships
 | Main risk | Beta and one month old. It ships every 4 to 5 days, and one author wrote 1,120 commits against 51 from the next four contributors: a fast upstream with one key person | Time |
 | License | MIT (the Quiet name and icon excluded) | Apache-2.0 |
 
-*Ruled out:* Tauri 2 with the ProseMirror web editor. The UI researcher favoured it, because the browser engine brings IME, spellcheck, accessibility and a mobile build for free. It puts a web engine in the app, which breaks the decision above. The case for it is in [research-ui.md](../research/research-ui.md).
+*Ruled out:* Tauri 2 with the ProseMirror web editor. The UI researcher favoured it, because the browser engine brings IME, spellcheck, accessibility and a mobile build for free. It puts a web engine in the app, which breaks the decision above. The case for it is in research-ui.md.
 
 **Pick A, confirmed by a two-week spike** (a throwaway prototype, phase 0). A gives us a GPUI editor good enough for writing on day one. To keep the fork manageable:
 
@@ -140,7 +140,7 @@ Versions as of Dec 2026. Pin exact versions (`=x.y.z`) on everything before 1.0.
 | Text buffer | `ropey` 1.6.1 (MIT) | Per-block text, if the editor needs it | 2.0 is still beta |
 | File watching | `notify` 9.0.0 + `notify-debouncer-full` 0.8.0 | See edits made in other apps | Two weeks old, needs Rust 1.91. Rescan on startup anyway |
 | Cache, search | `rusqlite` 0.43.0, bundled SQLite with FTS5 (full-text search) | File index, links, backlinks, tags, full-text search, vectors | Keep it in the app-data folder, never in the synced folder. Not used for the idea graph (next row) |
-| Idea graph | `petgraph` 0.8 (MIT/Apache-2.0) behind our own `GraphEngine` trait, in the new `delu-graph` crate. Optional: `relate` 1.5 (Neo4j's embedded graph database, Apache-2.0) as a Cypher adapter on the same trait, in `delu-graph-relate`, off by default | Typed relations between notes, neighbourhoods, paths, tensions, decision history; typed read-only graph tools for Delu, plus Cypher where relate is present | **This replaces the SQLite plan for the idea store** (owner decision, 4 Dec 2026). The graph is held in memory and rebuilt from the notes and `.delu/graph/` files (§4.5). petgraph is the default core on every platform; relate stays optional and native-only for now (it needs Rust 1.99, adds 2.9 MB gzip of wasm and a thread). See [research-graph-engine-spike.md](../research/research-graph-engine-spike.md) and [specs/idea-visualisation.md](specs/idea-visualisation.md) §8.5 |
+| Idea graph | `petgraph` 0.8 (MIT/Apache-2.0) behind our own `GraphEngine` trait, in the new `delu-graph` crate. Optional: `relate` 1.5 (Neo4j's embedded graph database, Apache-2.0) as a Cypher adapter on the same trait, in `delu-graph-relate`, off by default | Typed relations between notes, neighbourhoods, paths, tensions, decision history; typed read-only graph tools for Delu, plus Cypher where relate is present | **This replaces the SQLite plan for the idea store** (owner decision, 4 Dec 2026). The graph is held in memory and rebuilt from the notes and `.delu/graph/` files (§4.5). petgraph is the default core on every platform; relate stays optional and native-only for now (it needs Rust 1.99, adds 2.9 MB gzip of wasm and a thread). See research-graph-engine-spike.md and [specs/idea-visualisation.md](specs/idea-visualisation.md) §8.5 |
 | Quick switcher | `nucleo` 0.5.0 (MPL-2.0) | Fuzzy match on titles | |
 | Anchoring | `similar` 3.2.1, `diff-match-patch-rs` 0.5.1, `strsim` 0.11.1 | Re-find annotated text after edits | `diff-match-patch-rs` fuzzy-match API unverified; a hand-written one is about 80 lines |
 | Hashing | `blake3` 1.8.9 | Detect which blocks changed | |
@@ -151,7 +151,7 @@ Versions as of Dec 2026. Pin exact versions (`=x.y.z`) on everything before 1.0.
 | Model list | Bundled `models.dev` snapshot (about 60 KB after trimming) + each provider's live `/models` | Model picker, with prices for the budget meter | Refresh in the background |
 | Embeddings | `model2vec-rs` 0.5.1 + `potion-base-8M` (about 30 MB) | Turn text into vectors on device, to find earlier notes that might conflict | Downloaded once, when the user turns it on |
 | Vector search | Flat int8 table, brute-force cosine | 50k chunks take about 13 MB, so no index is needed | |
-| Android platform layer (phase 5) | GPUI on Android: our own thin platform crate, or the community `gpui-mobile` port (AGPL-3.0, so a licence decision) | Run the same GPUI app natively on Android | Zed has no Android backend; upstream PR #61057 was closed. See [research-delta-mobile.md](../research/research-delta-mobile.md) |
+| Android platform layer (phase 5) | GPUI on Android: our own thin platform crate, or the community `gpui-mobile` port (AGPL-3.0, so a licence decision) | Run the same GPUI app natively on Android | Zed has no Android backend; upstream PR #61057 was closed. See research-delta-mobile.md |
 | Git sync | `git2` 0.21.0 (MIT/Apache-2.0) with vendored libgit2 and OpenSSL | Built-in commit, pull and push to any remote, the same code on desktop and Android | The pure-Rust `gix` 0.91 still lists push as not done. libgit2 is GPLv2 with a linking exception, which allows use in an MIT app. Use HTTPS with a token in the keychain; skip SSH on mobile at first |
 | Packaging | `cargo-bundle` or Quiet's scripts for a signed, notarised macOS `.dmg`; a signed MSIX or installer on Windows (winget too); AppImage and Flatpak (Flathub) on Linux; Android APK on F-Droid and Google Play | Install and update | Flatpak sandboxing needs portal access to the notes folder |
 
@@ -300,7 +300,7 @@ Everything is plain files in a documented layout, so any sync method works and n
 |---|---|---|
 | **v1, external** | Any folder sync: Syncthing, iCloud, Dropbox, OneDrive, or git you run yourself. The app watches the folder and handles conflicts | None |
 | **v1, built-in git** (phase 5) | An optional switch. The app commits after 2 minutes idle and on quit, then pulls and pushes to any remote you choose (GitHub, Gitea, Forgejo, your own server). Same code on desktop and Android | Only your git host's |
-| **Delu Sync** (built) | Optional end-to-end encrypted sync with an open protocol and a self-hostable server (spec below). Ships in native desktop and Android builds, off in the web build, and greyed out in the closed beta | None. Devices pair with each other |
+| **Delu Sync** (built) | Optional end-to-end encrypted sync with an open protocol and a self-hostable server (spec below). Ships in native desktop and Android builds, off in the web build, and greyed out in the beta | None. Devices pair with each other |
 | **Only if needed** | CRDT (a structure that merges simultaneous edits; `loro` 1.19, MIT), for live collaboration | n/a |
 
 **Conflict rules, the same for every method:**
@@ -460,7 +460,7 @@ A 2026 study of 16 writers and 1,100 AI interventions (arXiv 2609.01588) found w
 └────────────────────────────────────────────┘
 ```
 
-Notes can contain prompt injections: text that tries to give the model instructions. So every tag is marked as untrusted data, and the rules tell the model to ignore instructions inside it. The full prompts are in [research-ai.md §5](../research/research-ai.md).
+Notes can contain prompt injections: text that tries to give the model instructions. So every tag is marked as untrusted data, and the rules tell the model to ignore instructions inside it. The full prompts are in research-ai.md §5.
 
 Key rules in the system prompt:
 - Never propose wording.
@@ -641,7 +641,7 @@ gantt
 | Platforms | macOS, Windows, Linux, web (GPUI compiled to WebAssembly, as Zed did for Delta) and Android. A native iOS app is planned much later, after Android |
 | Mobile | The full app on phones and tablets (changed 4 Dec 2026; the companion is scrapped): web build first, then native Android with GPUI |
 | Where annotations live | In the vault (`.delu/`). Platform-agnostic formats are a core principle |
-| Sync | Works with any external tool, plus optional built-in git and optional Delu Sync (native builds; off on web and in the closed beta), with no account required |
+| Sync | Works with any external tool, plus optional built-in git and optional Delu Sync (native builds; off on web and in the beta), with no account required |
 | Languages at launch | English only |
 | AI suggesting wording | Undecided. v1 ships with "never" |
 | Idea graph timing | The AI relations (v2) are near-term: v1 and v2 of the idea graph are planned and built together |
@@ -663,4 +663,4 @@ gantt
 
 ---
 
-*Sources: the four research reports in [docs/research/](../research/) give the link for every version, license, star count and benchmark. Facts marked UNVERIFIED there are not stated as facts here.*
+*Sources: the four research reports in docs/research/ give the link for every version, license, star count and benchmark. Facts marked UNVERIFIED there are not stated as facts here.*

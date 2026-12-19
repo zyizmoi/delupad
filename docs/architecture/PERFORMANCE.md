@@ -386,7 +386,7 @@ python3 tools/perf/mem_probe.py tools/perf/mem/library.txt $TMPDIR/perf/vault $T
 
 ## Shell baseline: render counts per view (4 Dec 2026)
 
-Taken on main before any batch of [perf-shell-plan.md](perf-shell-plan.md), by `perf_run.py bench` on a release build with `--features devtools` (batch 1 of that plan), 1280 x 800 pt window, Craft theme, 5,000-note vault (graph: 500 notes), mocked AI. `renders` is how many times each view type rendered per step and its frame (counted by the `render-counts` GPUI patch, `vendor/zed/patches/0099-render-counts.patch`, reachable only through `devtools`); `reused` is how many times a cached view replayed instead. Counts are deterministic; times are one run on one machine. `root` is the Workspace's own render time (its children not included). Later batches are judged against this table.
+Taken on main before any batch of [perf-shell-plan.md](perf-shell-plan.md), by `perf_run.py bench` on a release build with `--features devtools` (batch 1 of that plan), 1280 x 800 pt window, Craft theme, 5,000-note vault (graph: 500 notes), mocked AI. `renders` is how many times each view type rendered per step and its frame (counted by the `render-counts` GPUI patch, `vendor/gpui/patches/0099-render-counts.patch`, reachable only through `devtools`); `reused` is how many times a cached view replayed instead. Counts are deterministic; times are one run on one machine. `root` is the Workspace's own render time (its children not included). Later batches are judged against this table.
 
 Nothing in the app is embedded with `.cached()` yet, so `reused` is empty everywhere, and every notify renders the Workspace and, because the Editor is a plain child, the Editor with it.
 
@@ -490,7 +490,7 @@ The perf bench and probes used to park a floating window on every Space (`canJoi
 
 - The window opens and stays wholly past the edge of a display that has no neighbour (no sliver), at the normal window level, on its own Space only (`NSWindowCollectionBehaviorDefault | IgnoresCycle`), ordered to the back, never made key.
 - The app runs as an accessory app (`NSApplicationActivationPolicyAccessory`): no Dock icon, no menu bar, and nothing a script does activates it. The `activate` step (IME checks only) switches back to regular first.
-- Zed's pattern: `vendor/zed/crates/gpui_macos/src/window.rs` opens a window with `orderFront` and no `makeKeyAndOrderFront` when `focus` is false, and keeps the normal level for ordinary windows; only popups and panels get another level or all-Spaces behaviour. Apple: [NSWindow.CollectionBehavior](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior), [NSApplication.ActivationPolicy.accessory](https://developer.apple.com/documentation/appkit/nsapplication/activationpolicy/accessory), [NSWindow.OcclusionState](https://developer.apple.com/documentation/appkit/nswindow/occlusionstate).
+- Zed's pattern: `vendor/gpui/crates/gpui_platform_macos/src/window.rs` opens a window with `orderFront` and no `makeKeyAndOrderFront` when `focus` is false, and keeps the normal level for ordinary windows; only popups and panels get another level or all-Spaces behaviour. Apple: [NSWindow.CollectionBehavior](https://developer.apple.com/documentation/appkit/nswindow/collectionbehavior), [NSApplication.ActivationPolicy.accessory](https://developer.apple.com/documentation/appkit/nsapplication/activationpolicy/accessory), [NSWindow.OcclusionState](https://developer.apple.com/documentation/appkit/nswindow/occlusionstate).
 - Why measurements stay valid: a wholly off-screen window is reported occluded and loses its display-link callbacks, but `bench` does not use them: it calls `window.draw` synchronously after each step, so frame times are the same work. Checked: the scenes ran to the end, produced all bench lines and screenshots with real content, and the typing scene's frame times in this table come from such a window. While the scenes ran, a probe of the process's on-screen windows (CGWindowList through `tools/perf/idle_window.m`) counted 0 windows eight times in a row, and the app was never active.
 - `tools/harness/run.py` now owns the app's pid: it is stopped on normal exit, on timeout (`FDL_TIMEOUT`, default 600 s), on Ctrl-C and on SIGTERM or SIGHUP; `perf_run.py` stops its `run.py` child the same way and `idle_probe.py` stops its app on SIGTERM or SIGHUP. The scene scripts end with `quit`, which closes the window.
 - `idle_probe.py` is the exception that cannot be hidden: it measures an on-screen window's idle CPU and footprint, so its window is shown by design (about 90 s per scene). Run it only when the owner is away.
@@ -683,13 +683,13 @@ so idle figures are ranges, not a verdict.
 The profile above split a scroll frame into about 20 % glyph rasterisation on atlas misses,
 13 % shaping and 28 % Taffy/layout, with text entering the window twice a frame. Zed's
 patterns used here: `prewarm_fonts` in
-[text_system.rs](../../vendor/zed/crates/gpui/src/text_system.rs) prepares system font caches
-off the hot path, [line_layout.rs](../../vendor/zed/crates/gpui/src/text_system/line_layout.rs)
+[text_system.rs](../../vendor/gpui/crates/gpui/src/text_system.rs) prepares system font caches
+off the hot path, [line_layout.rs](../../vendor/gpui/crates/gpui/src/text_system/line_layout.rs)
 keeps shaped lines across frames, and `ListState::layout_items` in
-[list.rs](../../vendor/zed/crates/gpui/src/elements/list.rs) re-renders a list's visible items
+[list.rs](../../vendor/gpui/crates/gpui/src/elements/list.rs) re-renders a list's visible items
 twice a frame (the note page's own element does it once; the lists that remain are the phone
 library and the folder pages). GPUI's atlas belongs to a window and `Window::paint_glyph` in
-[window.rs](../../vendor/zed/crates/gpui/src/window.rs) was its only insertion point, so patch
+[window.rs](../../vendor/gpui/crates/gpui/src/window.rs) was its only insertion point, so patch
 0101 adds a bounded `Window::warm_glyphs` that fills tiles without drawing them. On a scroll
 the editor shapes at most 512 distinct characters from the next 40 items on the frame after
 the pointer moved the prepared range, and warms four horizontal subpixel variants. While the
@@ -782,9 +782,9 @@ compositor drawable — and `fps` comes from the intervals between presents, not
 On a 120 Hz display the sidebar's 300 ms close read fps 73.9, present 15.3 ms (max 43) and frame
 avg 1.1 ms (owner, 7 Dec 2026, a `just hot` debug build). One 120 Hz interval is 8.33 ms, so
 presents landed about 1.6 intervals apart while the app's own frame used an eighth of one. The wait
-is in `surface.get_current_texture()` (`vendor/zed/crates/gpui_wgpu/src/wgpu_renderer.rs`): on
+is in `surface.get_current_texture()` (`vendor/gpui/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs`): on
 macOS 14 and later a `CADisplayLink` only paces the window, and the renderer acquires a drawable and
-presents at once (`vendor/zed/crates/gpui_apple/src/display_link.rs`), so a frame that arrives close
+presents at once (`vendor/gpui/crates/gpui_platform_apple/src/display_link.rs`), so a frame that arrives close
 to a vsync waits for the next free drawable. That is compositor pacing, not app work: the
 hot-patch build does not change it (only `delu-pad` is unoptimised; the GPU crates are
 `opt-level = 3`), and a release build presents through the same path.
@@ -847,7 +847,7 @@ binding still runs.
 ## Opening a note: "Linked here" off the open path (5 Dec 2026)
 
 `latency.open_note_ms` was over its 100 ms target: 158-162 ms on the reference setup
-([gpui-sync audit](../audits/gpui-sync-native-2026-12-05.md)), and 150.8 ms on this machine before
+(gpui-sync audit), and 150.8 ms on this machine before
 the change below. Temporary phase marks in `Workspace::render_root` (a throwaway devtools build,
 removed again) showed where it went: of the opening frame's root render, `sync_sidebar_state` took
 **75 to 126 ms** on the five benched opens (75.0, 87.0, 99.2, 108.5 and 126.1 ms), and the rest of
@@ -1035,7 +1035,7 @@ A tab the browser is not compositing gets no animation frame and no ResizeObserv
 run in the rendering steps), so its canvas keeps its 1x1 backing store until the tab is shown; that
 is the browser's behaviour, not a wait in the app. Paint does not depend on rAF: the ResizeObserver
 that learns the canvas's size calls `request_frame` synchronously
-(`vendor/zed/crates/gpui_web/src/window.rs`, the closure from `create_resize_observer_closure`), so
+(`vendor/gpui/crates/gpui_platform_web/src/window.rs`, the closure from `create_resize_observer_closure`), so
 the resized frame is drawn inside the observer callback, before the browser paints; rAF carries
 only demand-driven frames afterwards. On this run the Mac's screen was locked: a tab that was not
 fronted sometimes missed the rendering step and its first render came when it was fronted, which is
@@ -1449,7 +1449,7 @@ which wgpu does not expose) rather than more images.
 ## Zed rendering parity (6 Dec 2026)
 
 An audit of Zed's text and UI rendering work against Delupad's own element code, at the vendored
-snapshot (`vendor/zed/upstream.toml`, Zed `0b8d056a5f`) and after the shell batches. The comparison
+snapshot (`vendor/gpui/upstream.toml`, Zed `0b8d056a5f`) and after the shell batches. The comparison
 is with Zed's editor (`crates/editor/src/element.rs` in the full clone), GPUI's text system and
 lists, and `crates/workspace`/`crates/project_panel`, plus the merged optimisation PRs around the
 snapshot. Each row says whether the pattern is adopted, missing, or not applicable here, and where.
@@ -1459,13 +1459,13 @@ snapshot. Each row says whether the pattern is adopted, missing, or not applicab
 | Cached regions (`AnyView::cached`) for chrome | Adopted | Sidebar, touch sidebar, top bar, status bar, folder page, palette, reader margin, Graph page and every graph panel (`apps/delu-pad/src/shell/mod.rs:40-160`, `apps/delu-pad/src/delu_graph/ui/page.rs:134-234`, `apps/delu-pad/src/delu_reader/glue.rs:222`), the editor (`apps/delu-pad/src/app.rs:4291`) and the phone's home library (`apps/delu-pad/src/shell/region.rs:76-80`). The phone's top bar and dock stay inline: a cached bar answered at the position it had before the window changed and the page bar slid (render-test regression), because the hitboxes a cached view replays are not invalidated by the slide and layout state it sits in; they are rebuilt with the Workspace render as before. Zed's pane and dock caching is `zed:crates/workspace/src/pane_group.rs:534`, `dock.rs:1352`. Settings and Trash stay inline: they are only on screen when no note is, nothing else notifies during their interactions except the Workspace that owns the values they show, and their own hovers go through `Context<Workspace>` listeners, so a cached copy would replay only on a background notify. Not measurable; left as they are. |
 | Editor lays out only the visible lines | Partial | The page is one custom element, `NotePageElement` (`apps/delu-pad/src/editor/page.rs`): it builds, measures, prepaints and positions only the rows around the viewport (+600 pt overdraw), so no `List` lays the page's items out twice a frame. Inside one tall block the row map is still shaped and built whole (cached by `CachedRows`), but paint walks only the rows under the page's content mask: `RichTextElement.window_rows` publishes the mask's row window (note page phase 2, `docs/plans/note-page-element.md` §9) and vendor patch 0130 adds `WrappedLine`'s row-windowed paint, which starts at the row's wrap boundary and stops after the last window row's underlines, strikethroughs and backgrounds. The whole map stays published, so the caret, IME, find, Vim and `apply_reveal` still answer an offset outside the window. Zed instead keeps a display map of estimated rows and builds `line_layouts` for `visible_display_row_range` only (`zed:crates/editor/src/element.rs:1170`, `:10665`); a pruned or virtual row map (or display-row shaping) is the remaining prepaint lever. Measured on `Perf Tall Blocks` at 1440 × 900, 90 frames, main and phase 2 interleaved: paint p50 0.6 → 0.3 ms at 60 px steps and 0.7 → 0.4 ms at 1 px steps; prepaint unchanged (0.5-0.7 ms); `Perf Scroll Note` and `Perf Million` within noise; the tall, scroll, phone and selection captures pixel-identical. |
 | `LineLayoutCache` reuse, `shape_line` vs `shape_text`, wrapped lines, font fallback | Adopted, plus block rows | GPUI swaps previous/current frame caches in `line_layout.rs:669-790`; the app's `Prepared` cache (256 blocks) skips shaping an unchanged block entirely (`apps/delu-pad/src/editor/text.rs:327-386`), and the new `CachedRows` cache reuses a block's visual rows and per-line row tops (same file, `rows_for`/`remember_rows`) instead of walking every line per frame. Font fallback is cached by the platform text system (vendor patches 0003, 0080, 0105). |
-| Glyph atlas: texture size, eviction, subpixel variants, scale | Adopted (parity) | `SUBPIXEL_VARIANTS_X = 4`, Y = 1 (`vendor/zed/crates/gpui/src/text_system.rs:53-56`), and `paint_glyph` snaps each origin to those variants before the atlas key (`window.rs:5723-5733`), exactly as Zed. The Metal atlas starts at 1024² and grows to 16384², with dedicated textures above 512 px and in-flight-frame tile removal (`vendor/zed/crates/gpui_apple/src/metal_atlas.rs:15-80`); wgpu the same. No app-specific limit is needed. |
+| Glyph atlas: texture size, eviction, subpixel variants, scale | Adopted (parity) | `SUBPIXEL_VARIANTS_X = 4`, Y = 1 (`vendor/gpui/crates/gpui/src/text_system.rs:53-56`), and `paint_glyph` snaps each origin to those variants before the atlas key (`window.rs:5723-5733`), exactly as Zed. The Metal atlas starts at 1024² and grows to 16384², with dedicated textures above 512 px and in-flight-frame tile removal (`vendor/gpui/crates/gpui_platform_apple/src/metal_atlas.rs:15-80`); wgpu the same. No app-specific limit is needed. |
 | `uniform_list` for fixed-height lists | Adopted where the list is long | Desktop sidebar tree (`apps/delu-pad/src/delu_shell.rs:1345`), folder rows and grid, catalogue, loose notes, font list and quick pages. The palette is capped at ~70 rows (commands + 5 recent or 8 matches + 4 folders + 12 tags, `delu_palette.rs`), the Graph table at 200 (`delu_graph/ui/lists.rs:821`), menus are short, so those stay ordinary lists. The phone library is now a virtual `List` of the sidebar model's rows (below). The tablet/drawer touch sidebar stays a cached region that builds its rows from the same model when it renders; its own scroll still builds every row, and it is the same model and row builder if it needs the list next. |
 | Element ids and keyed state (Zed #67222) | Adopted where state exists | Editor rows keep their place through `PageState::splice` keyed by block (`editor/render.rs:1774`); a `RichTextElement` has no element state of its own (its data lives in `LayoutCache`), so it needs no id. The web probe measured stable row ids and saw no change (`prof-mac-web`, "Cross-platform frame cost"), so none was added. |
-| Paint culling: content mask, off-screen children | Adopted | Each glyph is skipped before its atlas lookup when its font box misses the content mask (`vendor/zed/crates/gpui/src/text_system/line.rs:824-846`), and the scene drops any primitive whose clipped bounds are empty (`vendor/zed/crates/gpui/src/scene.rs:225-229`). Lists paint only their visible items. Background runs are not culled per glyph, but the scene drops their quads and they are bounded by the visible block. Shadows stay the design's one plane shadow and popovers; no blur is used (CONSTITUTION Article 2). |
+| Paint culling: content mask, off-screen children | Adopted | Each glyph is skipped before its atlas lookup when its font box misses the content mask (`vendor/gpui/crates/gpui/src/text_system/line.rs:824-846`), and the scene drops any primitive whose clipped bounds are empty (`vendor/gpui/crates/gpui/src/scene.rs:225-229`). Lists paint only their visible items. Background runs are not culled per glyph, but the scene drops their quads and they are bounded by the visible block. Shadows stay the design's one plane shadow and popovers; no blur is used (CONSTITUTION Article 2). |
 | Notify discipline | Adopted | `cx.notify()` only when something visible changed, observed and event edges for cached regions, `window.refresh()` removed from menu/scroll components (PERFORMANCE.md batches 2-5), the idle-after-typing watcher loop fixed, and a phone library scroll now notifies the library view, which builds only the rows in view (the root renders as its ancestor; the other regions replay). The remaining per-frame sites are user-driven or timed at the exact due time (`ReaderSession::next_wake`). |
 | Text measurement: avoid max-content then wrap | Adopted for the page | `NotePageElement::request_layout` asks only for the page's own box; the rows are laid out once, at their definite width, in `prepaint` (`apps/delu-pad/src/editor/page.rs`), so the page no longer takes the List's max-content pass. The keyed measured-layout variant on its own stays unadopted: prof-mac-web's probe measured no frame change (1.8 → 1.9 ms) from it. |
-| Images: decode off the thread, upload at the displayed size | Adopted | `DocImages` decodes on the background executor at the size shown and caches by display size (`apps/delu-pad/src/editor/image.rs:298-340`, `:526`), `img(..).load_visible_only()` defers a card's decode until it is painted in view (`vendor/zed/crates/gpui/src/elements/img.rs:209`), and the atlas drops tiles no window drew for 30 s or past 64 MiB. |
+| Images: decode off the thread, upload at the displayed size | Adopted | `DocImages` decodes on the background executor at the size shown and caches by display size (`apps/delu-pad/src/editor/image.rs:298-340`, `:526`), `img(..).load_visible_only()` defers a card's decode until it is painted in view (`vendor/gpui/crates/gpui/src/elements/img.rs:209`), and the atlas drops tiles no window drew for 30 s or past 64 MiB. |
 
 ### The phone library is a virtual list
 
@@ -1526,7 +1526,7 @@ one block an edit still shapes the block from end to end, so a 10,000-word parag
 pathological case (a normal paragraph is a few rows); a display map would reshape only the dirty
 rows. That change is large enough to need its own line of work; the visible-block list, the row
 cache above and the glyph-level culling already cover the parts that fit the block model. The scope
-and phases are in [note-page-element.md](../plans/note-page-element.md), which also records why
+and phases are in note-page-element.md, which also records why
 avoiding the ancestor render (a `window.refresh`-only scroll) is not the fix: GPUI renders the
 window's root view every frame and a refresh disables every cached region for that frame.
 
@@ -1615,7 +1615,7 @@ actually cost.
   almost no animation frames, so a scripted run cannot wait for the loop; this is the web equivalent
   of the harness's `bench` step, which calls `window.draw` after each input.
 - `__delu.perf(true | false | nothing)` starts, stops or reads GPUI's frame ring
-  (`vendor/zed/crates/gpui/src/render_counts.rs`): each frame's draw time and its
+  (`vendor/gpui/crates/gpui/src/render_counts.rs`): each frame's draw time and its
   layout/prepaint/paint/present split, its input-to-paint latency, its present interval, and now
   `SceneCounts` — the primitives the presented scene held, one count per GPU instance array (quads,
   shadows, paths, underlines, monochrome/subpixel/polychrome sprites, surfaces, and the replay log's
@@ -2073,7 +2073,7 @@ and the sections and callstacks in `docs/development/phone-trace.md` are how to 
 
 ## G1 GPU graph settle (spike, 6 Dec 2026)
 
-**The idea.** [gpu-ui-ideas.html](../plans/gpu-ui-ideas.html) card G1: two thousand notes, springs solved on the
+**The idea.** gpu-ui-ideas.html card G1: two thousand notes, springs solved on the
 GPU, one instanced sprite per note and one quad per edge, about 0.2-0.5 ms a frame during a capped settle and
 ~128 KB transient; appendix §6 names the hook (a `CustomQuad` primitive with a small uniform block, behind a
 `custom-shaders` feature). The rule for this spike was the owner's: measure the current CPU settle first, prototype

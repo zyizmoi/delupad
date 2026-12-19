@@ -58,7 +58,7 @@ Written following the Hallmark skill (v1.1.0). Where the task brief and Hallmark
    - **The bottom edge follows the layout switch (60 rem):** in two columns the page runs off the section's bottom edge, at rest too, with free space under the caret. In one column the editor ends inside the night section, one line under the caret, with rounded bottom corners and as much night below it as at its sides; while it rises it is clipped by the section edge. Its height is reserved from the start.
    - **Phones (under 37.5 rem), the finished page (owner, 16 Dec):** one empty line of the list's line height under the last item, the caret staying behind the last word, and more air spread on the 4 px scale (at 390: bar 48 px, 36 px lines, more room above and below the title and under the tag; type sizes unchanged). It rests 60 to 67 px under the text. The thoughts' flight is the one-column one, unchanged; the page is spaced as at 600 px while the words land, so none lands below the section's edge; once the last thought is swallowed it rises the rest of the way and opens out (0.3 s, `extra` and `data-dy` in `speed.ts`). At 768 and wider nothing differs.
 7. **Where do my notes live?** The small app's open note as a folder tree and as plain Markdown, updated live as the visitor works above. The pad is back asleep by the closing line; its z's arrive once.
-8. **Where does it run?** A table: platform mark, name, status (Closed beta, by invitation, or Coming soon). Windows and iOS are Coming soon. A download button appears only when `betaUrl` is set.
+8. **Where does it run?** A table: platform mark, name, status (Beta, or Coming soon). Windows and iOS are Coming soon. A download button appears only when `betaUrl` is set.
 
 ## Type
 
@@ -142,7 +142,7 @@ What was checked, and how (15 Dec 2026, Chromium, WebKit and Firefox):
 - **Type (37, 38a, 51):** three families. No italic anywhere. Display type wraps inside long words if it must.
 - **Colour (7, 22, 40, 41, 48):** every colour is an OKLCH token in `tokens.css`; no pure black or white, no zero-chroma grey. Text on pear uses the pear ink; the night chapters set their own ink. Key pairs measured AA in the browser.
 - **Chrome (42 to 45):** nav is the mark and one button; footer is one line; the hero fits a 1280 by 720 window with its headline, sentence and buttons showing; the only decoration in the hero is the product's own mark.
-- **Honesty (46):** no numbers anywhere. The keep-up section makes plain outcome claims and names Rust, GPUI and Zed without a single figure. Windows and iOS say Coming soon because there is no build; macOS, Linux and Android say Closed beta, by invitation.
+- **Honesty (46):** no numbers anywhere. The keep-up section makes plain outcome claims and names Rust, GPUI and Zed without a single figure. Windows and iOS say Coming soon because there is no build; macOS, Linux and Android say Beta.
 - **Motion (10 to 15, 27):** named properties only, small overshoot only on small things, focus rings appear at once, and reduced motion or no JS gives the complete still page (checked: nothing hidden, no pins, all marks drawn, bench and file view rendered). Scrolling the whole page at normal speed and fast, up and down, produced no console errors in Chromium, WebKit or Firefox.
 
 Fixed during the test: the bench's found-pair no longer arrives taller than its reserved space (it is server-rendered and re-rendered in place, so the page does not move); the reply thread now lands behind the card surface's growth, so no line ever shows below the card edge mid-animation.

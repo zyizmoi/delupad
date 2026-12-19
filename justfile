@@ -19,10 +19,6 @@ default:
 setup:
     scripts/install-hooks.sh
 
-# Warm a new worktree's target/ from main-ci's dev build output (docs/development/worktree-warming.md).
-warm-worktree *args:
-    scripts/warm-worktree.sh "$@"
-
 # Run a command through the pueue build queue (scripts/queue.sh, docs/development/build-queue.md). Heavy
 # cargo in this checkout is queued automatically; this is for anything else.
 queue *args:
@@ -100,7 +96,7 @@ linux-flatpak *args:
 linux-personal *args:
     scripts/linux-personal.sh "$@"
 
-# Closed-beta desktop packages (one build each, one queued heavy task labelled beta-mac/beta-linux
+# Beta desktop packages (one build each, one queued heavy task labelled beta-mac/beta-linux
 # <version>): Mac ad-hoc signed unsigned .dmg (scripts/beta-mac.sh) and Linux AppImage
 # (scripts/beta-linux.sh), both with the beta feature (sync greyed out, "Coming soon").
 beta-mac:
@@ -135,7 +131,7 @@ version *args:
     scripts/version.sh "$@"
 
 # Cut the next numbered owner release on a channel: alpha by default (the owner's own devices,
-# embedded key, local only; 0.2.0-alpha.1, .2, ...) or --beta (closed-beta testers, no key):
+# embedded key, local only; 0.2.0-alpha.1, .2, ...) or --beta (beta testers, no key):
 # changelog section, version bump, release commit and annotated local tag. Refuses a non-main
 # or dirty checkout; never pushes or publishes. '--dry-run' only prints the plan
 # (scripts/release-internal.sh; docs/development/versioning.md).
@@ -174,13 +170,11 @@ test-sccache-tmpdir:
 test-dev-features:
     scripts/test-dev-features.sh
 
-# The script self-tests: the Python unit tests in scripts/tests and tools/perf, the Pixel lock and clean-agents (CI's script-tests step). The keychain ones (test-dev-keys.sh, test-personal-keys.sh) stay by hand.
+# The script self-tests: the Python unit tests in scripts/tests and tools/perf, the Pixel lock (CI's script-tests step). The keychain ones (test-dev-keys.sh, test-personal-keys.sh) stay by hand.
 test-scripts:
     python3 -m unittest discover -s scripts/tests -p '*_test.py'
     python3 -m unittest discover -s tools/perf -p 'test_*.py'
     zsh scripts/test-pixel-lock.sh
-    scripts/test-clean-agents.sh
-    scripts/test-clean-agents-auto.sh
     scripts/test-beta-host.sh
     scripts/test-sccache-tmpdir.sh
     scripts/test-packaging.sh
@@ -230,11 +224,7 @@ sync-worker port="8841":
 evals *args:
     cargo run -p delu-evals -- --client mock --out evals-report.json --compare evals/results/baseline-mock.json --tolerance 0.02 "$@"
 
-# Free disk: finished agent worktrees (`.claude/worktrees` and $HOME/workspaces/delu-pad) and idle build output. Dry run by default; 'just clean-agents --apply --keep id1,id2' acts; 'just clean-agents --auto --apply' is the safe hourly sweep (scripts/clean-agents.sh).
-clean-agents *args:
-    scripts/clean-agents.sh "$@"
-
-# Dev recipes. Hot-patching is dev only: see docs/research/research-hot-reload.md.
+# Dev recipes. Hot-patching is dev only (Dioxus's `dx serve` subsecond patching).
 # Every dev recipe carries the Perf HUD (feature perf-hud): ⌘⇧P, or ⌘⌥⇧P where the browser keeps
 # it, and the first press also turns developer mode on (docs/development/perf-hud.md).
 

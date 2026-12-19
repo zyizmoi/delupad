@@ -60,7 +60,7 @@ Open http://127.0.0.1:8099. Dagu warns that no `auth.mode` is set and falls back
 
 ## What ci.yaml runs, and its two modes
 
-`depends` sets the order. Steps with no dependency between them run in parallel, at most `max_active_steps` (3) at once, each cargo with `CARGO_BUILD_JOBS=3`: see [the build budget](../docs/development/build-budget.md).
+`depends` sets the order. Steps with no dependency between them run in parallel, at most `max_active_steps` (3) at once, each cargo with `CARGO_BUILD_JOBS=3`: see [the build budget](../docs/development/build-queue.md#build-budget).
 
 The DAG has a `DELU_CI_MODE` parameter, default `full`; `scripts/ci-local.sh --post-gate` passes `post-gate`. **Post-gate** skips the steps the coordinator's pre-merge gate already ran on the same tree: `fmt`, `brand`, `check-screenshots`, `check-links`, `clippy`, `test`, `wasm32-clippy`, `app-clippy`, `app-clippy-wasm`, `app-clippy-wasm-dev` and `app-test`. They are recorded as skipped in the run, and `continue_on: skipped` lets the steps below them run. Main runs the DAG in post-gate mode after a batch of merges; the plain run is everything.
 
@@ -92,7 +92,6 @@ Both modes run:
 | `perf-idle` | `tools/perf/perf_run.py idle`: idle CPU, footprint and wake-ups on scratch 2,000- and 15,000-note libraries (temporary `DELU_HOME`, stops only its own pid). Depends on every other compile-heavy step, so it never measures beside cargo from this DAG |
 | `perf-report` | `tools/perf/perf_run.py report --required idle.cpu_pct.2k,idle.cpu_pct.15k`: the idle metrics against `cicd/budgets.json`, printed as a table, exit 1 over budget. The Mac frame bench is nightly-only (see "What perf.yaml runs") |
 | `pixel-frames` | optional Pixel 7 step (`scripts/pixel-perf.sh`), in parallel (depends only on `xtask-build`): prints `pixel: skipped (<reason>)` and passes when the phone is absent, locked or busy; see "The Pixel step" below |
-| `trim` | `scripts/clean-agents.sh --apply --trim-only --trim-ci`: dead rustc objects, last |
 
 Full mode also runs these; post-gate mode records them as skipped:
 
@@ -142,7 +141,7 @@ Main CI (`cicd/ci.yaml`, both modes since 10 Dec 2026) runs the idle probe and t
 
 ## The Pixel step (optional), and the Android probe by hand
 
-`pixel-frames` in `cicd/ci.yaml` runs in parallel with the Mac work (it depends only on `xtask-build`) and only when the shared Pixel 7 (serial `YOUR_PIXEL_SERIAL`) is attached as a device, unlocked, and free. Availability is checked read-only (`adb devices`, then `dumpsys window`/`dumpsys power` after the one allowed `KEYCODE_WAKEUP`); a locked phone is never unlocked. One holder at a time, via the lock in `scripts/pixel-lock.sh` (an atomic `mkdir` under `$TMPDIR` — stock macOS has no `flock` — with a pid file and a stale lock stolen after its pid dies and the lock ages past `DELU_PIXEL_LOCK_STALE_S`, default 300 s). If any check fails the step prints `pixel: skipped (<reason>)` and passes.
+`pixel-frames` in `cicd/ci.yaml` runs in parallel with the Mac work (it depends only on `xtask-build`) and only when the shared Pixel 7 (`ADB_SERIAL`, or the only attached device) is attached as a device, unlocked, and free. Availability is checked read-only (`adb devices`, then `dumpsys window`/`dumpsys power` after the one allowed `KEYCODE_WAKEUP`); a locked phone is never unlocked. One holder at a time, via the lock in `scripts/pixel-lock.sh` (an atomic `mkdir` under `$TMPDIR` — stock macOS has no `flock` — with a pid file and a stale lock stolen after its pid dies and the lock ages past `DELU_PIXEL_LOCK_STALE_S`, default 300 s). If any check fails the step prints `pixel: skipped (<reason>)` and passes.
 
 When it runs, `scripts/pixel-perf.sh` builds the personal APK (`just apk-personal`, so the owner's phone is never downgraded to a keyless build; the APK stays in `target/android/` and is never copied or published), prints its size against the proposed 60 MB `android.apk` budget as a **warning only** (the personal debug APK is over it; the blocking gate is the release APK in `cicd/release-native.yaml`), runs `tools/perf/android_frames_probe.py` (cold/warm drawer open and note switch, judged against `android.navigation_*` in `budgets.json`), then a 30 s idle sample with the demo library (`android.idle_cpu_pct`, `android.idle_ctxt_switches_per_s`). The app is force-stopped at the end and the lock released. Over-budget numbers fail the step; a skip never does. Phone rules: `install -r` only, no uninstall/`-d`/`pm clear`, no settings changed outside Delupad (no rotation, no screen timeout), demo library only.
 

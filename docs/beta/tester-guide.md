@@ -1,4 +1,4 @@
-# Delupad closed beta — tester guide
+# Delupad beta — tester guide
 
 Thank you for testing Delupad. This beta is for **macOS, Linux and
 Android**. This round is `0.2.0-beta.3`. These are tester builds from outside

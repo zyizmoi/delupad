@@ -7,7 +7,7 @@
 //! text column and the margin sat a half-room off until a later notify relaid them out, and the
 //! margin (a cached view) could keep the old base for one more frame, drawing its cards over the
 //! text. This wrapper records the width GPUI gives it in prepaint, around the child's prepaint,
-//! which is when a cached view renders (`vendor/zed/crates/gpui/src/view.rs`, `prepaint_view`).
+//! which is when a cached view renders (`vendor/gpui/crates/gpui/src/view.rs`, `prepaint_view`).
 //!
 //! It is transparent to layout: like [`crate::design::motion::slide_x`], it returns the child's
 //! layout id, so the child keeps its flex role and its measured size; nothing is offset or

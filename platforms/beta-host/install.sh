@@ -1,5 +1,5 @@
 #!/bin/sh
-# Delupad closed-beta installer for macOS and Linux.
+# Delupad beta installer for macOS and Linux.
 #
 #   curl -fsSL https://beta.example.com/install.sh | sh
 #

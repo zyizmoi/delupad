@@ -43,16 +43,16 @@ Write in blocks, and let Delu ask questions about what you wrote. Delu never wri
 - Use the same app on macOS, Windows, Linux, Android and in a web browser, with a phone layout on small screens.
 - Type with your system keyboard's dictation where your device offers it; the words land in the editor like any other text.
 - Choose light or dark, a page theme and a text size, and hide the chrome with Focus mode when you only want to write.
-- Sync to your own git remote from desktop and Android (the closed beta has no sync yet), or use any sync tool with the notes folder.
+- Sync to your own git remote from desktop and Android (the beta has no sync yet), or use any sync tool with the notes folder.
 
-**Status: in development (0.1.0 on main).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu idle until you connect a provider in Settings › Delu AI (ChatGPT sign-in, an OpenAI key, or one OpenCode option); with none connected it makes no reads. A closed beta for macOS and Linux is hosted at beta.example.com with no key in the build and the one-line installer in [docs/beta/tester-guide.md](docs/beta/tester-guide.md). The beta builds are unsigned and not notarized yet. The owner's alpha builds carry the owner's key and stay local only. Channels are in [docs/spec/VERSIONING.md](docs/spec/VERSIONING.md). First runs open the six-screen Getting started flow instead of a tour, and a new desktop install defaults to `Documents/Delupad/notes`. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
+**Status: in development (0.1.0 on main).** The desktop app (GPUI), the web build and the Android build run from this repo, with Delu idle until you connect a provider in Settings › Delu AI (ChatGPT sign-in, an OpenAI key, or one OpenCode option); with none connected it makes no reads. A beta for macOS and Linux is hosted at beta.example.com with no key in the build and the one-line installer in [docs/beta/tester-guide.md](docs/beta/tester-guide.md). The beta builds are unsigned and not notarized yet. The maintainer's alpha builds carry the maintainer's key and stay local only. Channels are in [docs/spec/VERSIONING.md](docs/spec/VERSIONING.md). First runs open the six-screen Getting started flow instead of a tour, and a new desktop install defaults to `Documents/Delupad/notes`. See [docs/spec/parity.md](docs/spec/parity.md) for what each platform has.
 
 ## Privacy and network
 
 Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
 
 - **Delu** sends the paragraphs it reads, and up to five short passages from earlier notes when it looks for contradictions, to the provider you pick. A one-time sheet names the host before the first read.
-- **Sync** sends this folder, including `.delu/`, to the git remote you name, or as encrypted envelopes to the Delu Sync server you name (Delupad's hosted server by default). Both syncs are off by default, off in the web build, and greyed out in the closed beta. Your own sync tool always works with the plain files.
+- **Sync** sends this folder, including `.delu/`, to the git remote you name, or as encrypted envelopes to the Delu Sync server you name (Delupad's hosted server by default). Both syncs are off by default, off in the web build, and greyed out in the beta. Your own sync tool always works with the plain files.
 - **Earlier-note search** downloads a 30 MB model once from huggingface.co, then runs on the device; matched passages can travel with a Delu read.
 - **Web images** are off by default; a click loads one.
 - **Voice** capture is planned, not available in this build: Delupad records no audio and no voice leaves the device. Groq transcription is likewise planned, not offered.
@@ -68,7 +68,7 @@ The download site counts downloads (file, version, country, curl or browser); th
 - Web
 - Android app (the same GPUI code, run natively)
 
-A native iOS app is planned much later, after Android; until then the web build runs in a browser there. The closed beta package is macOS and Linux only. Feature status on each platform is in [docs/spec/parity.md](docs/spec/parity.md).
+A native iOS app is planned much later, after Android; until then the web build runs in a browser there. The beta package is macOS and Linux only. Feature status on each platform is in [docs/spec/parity.md](docs/spec/parity.md).
 
 ## Repo layout
 
@@ -118,12 +118,12 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
 | `just dev-demo` | Alias for the default of `just dev` (the demo library in `target/demo-home`). `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
 | `just dev-release` | Release build of the mac app on the demo library, once. `just dev-release WATCH=1` rebuilds on change | `scripts/mac-dev.sh` with `RELEASE=1` |
-| `just app` | Release build bundled as `target/delu-mac/Delupad.app` (ad-hoc signed), then opened. Opening needs `DELU_HOME` on a scratch library, or `DELU_OWNER_REAL_LIBRARY=1` for the owner's real library. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
+| `just app` | Release build bundled as `target/delu-mac/Delupad.app` (ad-hoc signed), then opened. Opening needs `DELU_HOME` on a scratch library, or `DELU_OWNER_REAL_LIBRARY=1` for the maintainer's real library. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
 | `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands. The dev server sends `Cache-Control: no-cache` on every file, and the wasm URL carries its content hash, so a reload never gets an older build (QA 56 E1) | `scripts/web-dev.sh` with `WATCH=1` |
 | `just web-demo` | The show-off library as the default library of the quick web build, on `http://127.0.0.1:8792` (`PORT` changes it). Shares `target/web-dev` with `just web` and skips its own build while that one watches; `SKIP_BUILD=1` only serves. The browser keeps its copy of the library: `/reset` starts it again | `scripts/web-demo.sh` |
 | `just web-release` | Release web build in `target/web-release` | `scripts/web-build.sh` |
-| `just beta-mac` | Closed-beta macOS package for the beta host: ad-hoc signed, not notarized, no key in the build, sync greyed out | `scripts/beta-mac.sh` |
-| `just beta-linux` | Closed-beta Linux AppImage: no key in the build, sync greyed out | `scripts/beta-linux.sh` |
+| `just beta-mac` | Beta macOS package for the beta host: ad-hoc signed, not notarized, no key in the build, sync greyed out | `scripts/beta-mac.sh` |
+| `just beta-linux` | Beta Linux AppImage: no key in the build, sync greyed out | `scripts/beta-linux.sh` |
 | `just linux` | Linux release build (tarball and AppImage) in a container. `--arch aarch64` for arm64, `--distro-matrix` for the pinned smoke matrix | `scripts/linux-build.sh` |
 | `just android` | Debug APK (with the Perf HUD) on an emulator: builds, boots `AVD` (default `delu_phone`) if no device is attached, installs, launches `app.delu.pad` and follows its logcat. `ATTACH_ORCA=1` also runs `orca emulator attach` | `scripts/android-dev.sh` |
 | `just apk` | Debug APK only (with the Perf HUD), into `target/android/delu-pad-<stamp>-arm64-debug.apk` (and the stable `target/android/delu-pad-latest.apk` link; [versioning](docs/development/versioning.md)) | `scripts/android-build.sh` |
@@ -131,9 +131,9 @@ Run these from the repo root. [just](https://just.systems) runs them (`brew inst
 | `just web-ai` | Dev proxy plus the web dev build together; prints `http://127.0.0.1:8791/?debug&ai=proxy`, which preselects "OpenCode Go via dev proxy". `PORT` changes the page port, `PROXY_PORT` moves both the proxy and the page's build-time URL/CSP (dev only; a release build names no localhost). `WATCH=0` stops watching. Reuses a proxy already running, stops its own on exit | `scripts/web-ai.sh` |
 | `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
 | `just ci` | The CI: the DAG in `cicd/ci.yaml`, run with Dagu | `scripts/ci-local.sh` |
-| `just hot` | Opt-in hot patching of the native macOS app on the demo library, the same seed `just dev` opens in `target/demo-home`. `LIB=target/dev-library` opens the old scratch library; `DRY_RUN=1` prints `DELU_HOME` and stops without building or launching. Launches the GUI (see [docs/research/research-hot-reload.md](docs/research/research-hot-reload.md)). Its first full build goes through the pueue queue; `dx serve` and its patch rebuilds stay outside it | `scripts/mac-hot.sh` |
+| `just hot` | Opt-in hot patching of the native macOS app on the demo library, the same seed `just dev` opens in `target/demo-home`. `LIB=target/dev-library` opens the old scratch library; `DRY_RUN=1` prints `DELU_HOME` and stops without building or launching. Launches the GUI (see the hot-reload notes). Its first full build goes through the pueue queue; `dx serve` and its patch rebuilds stay outside it | `scripts/mac-hot.sh` |
 | `just ci-ui` | Dagu's web UI for the DAGs, on `http://127.0.0.1:8099` | `dagu server` ([cicd/README.md](cicd/README.md)) |
-| `just owner-release` | Cut the next alpha or beta release tag on `main`. Alpha is for the owner's own devices with the owner's key and stays local only. Beta is for testers with no key. `--dry-run` prints the plan ([versioning](docs/development/versioning.md#owner-releases)) | `scripts/release-internal.sh` |
+| `just owner-release` | Cut the next alpha or beta release tag on `main`. Alpha is for the maintainer's own devices with the maintainer's key and stays local only. Beta is for testers with no key. `--dry-run` prints the plan ([versioning](docs/development/versioning.md#owner-releases)) | `scripts/release-internal.sh` |
 | `?debug` (dev builds only) | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers. Release builds ignore it. | web page |
 | `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |
 | `?ai=proxy` | Web URL flag, dev build with `?debug`: preselects "OpenCode Go via dev proxy" (`just web-ai` prints the address) | web page |
@@ -174,7 +174,7 @@ scripts/dev-proxy                  # web build: http://127.0.0.1:8830, the app's
 
 - [docs/spec/BRIEF.md](docs/spec/BRIEF.md): the product and build brief. It is the spec.
 - [docs/product/FEATURES.md](docs/product/FEATURES.md): every feature by name, what it does and where it runs.
-- [docs/beta/tester-guide.md](docs/beta/tester-guide.md): installing the closed beta on macOS and Linux. The beta builds are hosted at beta.example.com.
+- [docs/beta/tester-guide.md](docs/beta/tester-guide.md): installing the beta on macOS and Linux. The beta builds are hosted on the maintainers' beta host; the guide says where.
 - [docs/README.md](docs/README.md): the docs index (architecture, research, plans, specs).
 - [design/](design/): mockups. Visual tokens are in [design/design-notes.md](design/design-notes.md).
 
