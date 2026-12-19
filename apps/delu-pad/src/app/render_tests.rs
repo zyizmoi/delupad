@@ -1325,7 +1325,6 @@ fn mock_bridge(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
         test_double: true,
         refusal: None,
         hold: hold.clone(),
-        builtin_key: false,
     };
     ws.update(cx, |w, cx| {
         if let Some(bridge) = w.reader.bridge.as_mut() {
@@ -1362,7 +1361,6 @@ fn fake_bridge_http(
         test_double: false,
         refusal: None,
         hold: hold.clone(),
-        builtin_key: false,
     };
     ws.update(cx, |w, _| {
         let bridge = w.reader.bridge.as_mut().expect("the note has a bridge");

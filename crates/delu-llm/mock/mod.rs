@@ -174,11 +174,11 @@ fn respond(path: &str, headers: &[(String, String)], body: &str) -> Reply {
         return err(401, "authentication_error", "bad key");
     }
     // The fallback scenario's first call names the withdrawn free model; its retry does not.
-    if scenario.ends_with("_fallback") && body.contains(delu_ai::GO_BUILTIN_KEY_MODEL) {
+    if scenario.ends_with("_fallback") && body.contains(delu_ai::GO_DEFAULT_MODEL) {
         return err(
             404,
             "model_not_found",
-            &format!("model {} not found", delu_ai::GO_BUILTIN_KEY_MODEL),
+            &format!("model {} not found", delu_ai::GO_DEFAULT_MODEL),
         );
     }
     let schema = body.contains("json_schema");

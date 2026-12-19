@@ -9,27 +9,21 @@
 //! | Tier | OpenCode Go model (no pick made) | Effort | Used for |
 //! |---|---|---|---|
 //! | [`ModelTier::Decision`] | `jev-1.14` (decision endpoint) | none, no tokens generated | "speak now?" gate, labels |
-//! | [`ModelTier::Heavy`] | `deepseek-v4.1-flash` | `high` | Check me, the whole note on request |
-//! | [`ModelTier::Light`] | `deepseek-v4.1-flash` | `low` | the automatic paragraph critique, Argue back, relation checks |
+//! | [`ModelTier::Heavy`] | `subq-savant-1.4-free` | `high` | Check me, the whole note on request |
+//! | [`ModelTier::Light`] | `subq-savant-1.4-free` | `high` | the automatic paragraph critique, Argue back, relation checks |
 //!
-//! The model the user picked in Settings is the model the Heavy and Light tiers run, at the
-//! tier's effort (owner decision, 15 Dec 2026): the table above is only the no-pick default.
-//! The Decision tier stays on Jev (`docs/architecture/ai-tiers.md` §1). The one effort
-//! exception is a picked `hy4-flash` on Light, which lists no `low` and runs at `high`
-//! (`wire_effort`).
+//! The no-pick default is one model whatever the key (owner decision, 19 Dec 2026: Subq Savant
+//! 1.4 Free, named by [`GO_DEFAULT_MODEL`]; it replaced `deepseek-v4.1-flash`, and with it the
+//! second rule that used to name the free model for the built-in key only). The model the user
+//! picked in Settings is the model the Heavy and Light tiers run, at the tier's effort (owner
+//! decision, 15 Dec 2026): Heavy at `high`, Light at `low`, so a pick behaves as it did before the
+//! default changed; only the free default reads at `high` on both. The Decision tier stays on Jev
+//! (`docs/architecture/ai-tiers.md` §1). The one effort exception is a picked `hy4-flash` on
+//! Light, which lists no `low` and runs at `high` (`wire_effort`). There is no automatic "deep" critique: the heavy tier runs only through
+//! Check me.
 //!
-//! The light tier's no-pick default moved from `hy4-flash` at `high` to `deepseek-v4.1-flash` at
-//! `low` on 4 Dec 2026 (owner decision, from the eval numbers in
-//! `docs/plans/ai-quality-latency.md`): about twice as fast, half the cost, and fewer truncated
-//! replies. There is no automatic "deep" critique: the heavy tier runs only through Check me.
-
-//! When a request runs on the built-in key the owner allowed to be embedded in alpha builds (a
-//! personal build's baked key, or the dev proxy's keychain key) and the user has picked no
-//! model, the Heavy and Light tiers instead run the free Go model named by
-//! [`GO_BUILTIN_KEY_MODEL`] at `high`; the Decision tier stays on Jev. A picked model always
-//! wins over the built-in key. [`ProviderKind::tier_model_for`] takes that fact as its
-//! `builtin_key` argument; this
-//! crate never reads a key itself.
+//! This crate never reads a key: which key a request uses is the app's business and decides no
+//! model.
 
 use serde::{Deserialize, Serialize};
 
@@ -38,20 +32,18 @@ use crate::schema::{Kind, Severity};
 
 /// The decision model on OpenCode Go (Jev, "System One").
 pub const GO_DECISION_MODEL: &str = "jev-1.14";
-/// The heavy-thinking model on OpenCode Go.
-pub const GO_HEAVY_MODEL: &str = "deepseek-v4.1-flash";
-/// The light model on OpenCode Go (the same model as the heavy tier, at a lower effort, so the two
-/// share one cache prefix family).
-pub const GO_LIGHT_MODEL: &str = GO_HEAVY_MODEL;
+/// The paid DeepSeek model on OpenCode Go: a pick in Settings, and the one model a refused free
+/// default retries on. Before 19 Dec 2026 it was the no-pick default of both read tiers.
+pub const GO_DEEPSEEK_MODEL: &str = "deepseek-v4.1-flash";
 /// The model the light tier used before 4 Dec 2026. Still priced and still known to
 /// [`wire_effort`], so old cassettes and a settings override keep working.
 pub const GO_HY4_MODEL: &str = "hy4-flash";
-/// The model the Heavy and Light tiers run on OpenCode Go when the request uses the built-in key
-/// and no model was picked (see [`ProviderKind::tier_model_for`]): `subq-savant-1.4-free`,
-/// on Go's live model list (`GET /v1/models`, checked Dec 2026) at $0. (The previous
-/// built-in model, `muse-ember-1.1-free`, was withdrawn by the provider with HTTP 410
-/// and is no longer offered anywhere in the app.)
-pub const GO_BUILTIN_KEY_MODEL: &str = "subq-savant-1.4-free";
+/// The model the Heavy and Light tiers run on OpenCode Go when no model was picked, whatever the
+/// key (see [`ProviderKind::tier_model`]): `subq-savant-1.4-free`, on Go's live model list
+/// (`GET /v1/models`, checked Dec 2026) at $0. (The built-in model before it,
+/// `muse-ember-1.1-free`, was withdrawn by the provider with HTTP 410 and is no longer offered
+/// anywhere in the app.)
+pub const GO_DEFAULT_MODEL: &str = "subq-savant-1.4-free";
 
 /// How much model a job gets.
 ///
@@ -196,9 +188,9 @@ impl ProviderKind {
     /// ```
     /// use delu_ai::{ModelTier, ProviderKind, Thinking};
     /// let heavy = ProviderKind::OpenCodeGo.tier_model(ModelTier::Heavy).unwrap();
-    /// assert_eq!((heavy.model.as_str(), heavy.thinking), ("deepseek-v4.1-flash", Thinking::High));
+    /// assert_eq!((heavy.model.as_str(), heavy.thinking), ("subq-savant-1.4-free", Thinking::High));
     /// let light = ProviderKind::OpenCodeGo.tier_model(ModelTier::Light).unwrap();
-    /// assert_eq!((light.model.as_str(), light.thinking), ("deepseek-v4.1-flash", Thinking::Low));
+    /// assert_eq!((light.model.as_str(), light.thinking), ("subq-savant-1.4-free", Thinking::High));
     /// assert!(ProviderKind::Anthropic.tier_model(ModelTier::Heavy).is_none());
     /// ```
     pub fn tier_model(&self, tier: ModelTier) -> Option<TierModel> {
@@ -228,13 +220,13 @@ impl ProviderKind {
                 min_severity_auto: Severity::Minor,
             },
             ModelTier::Heavy => TierModel {
-                model: GO_HEAVY_MODEL.to_owned(),
+                model: GO_DEFAULT_MODEL.to_owned(),
                 thinking: Thinking::High,
                 min_severity_auto: Severity::Minor,
             },
             ModelTier::Light => TierModel {
-                model: GO_LIGHT_MODEL.to_owned(),
-                thinking: Thinking::Low,
+                model: GO_DEFAULT_MODEL.to_owned(),
+                thinking: Thinking::High,
                 min_severity_auto: LIGHT_MIN_SEVERITY,
             },
         })
@@ -242,35 +234,29 @@ impl ProviderKind {
 }
 
 impl ProviderKind {
-    /// Like [`ProviderKind::tier_model`], but honouring the model the user picked in Settings and
-    /// whether the request runs on the built-in key. On OpenCode Go a picked model is the model
-    /// every Heavy and Light call runs, at the tier's effort (`hy4-flash` on Light runs at
-    /// `high`, the effort it lists); a picked model also wins over `builtin_key`. With no pick
-    /// made, `builtin_key` runs [`GO_BUILTIN_KEY_MODEL`] at `high` on Heavy and Light, and
-    /// otherwise [`ProviderKind::tier_model`] stands. The Decision tier stays on Jev
+    /// Like [`ProviderKind::tier_model`], but honouring the model the user picked in Settings. On
+    /// OpenCode Go a picked model is the model every Heavy and Light call runs, at the tier's
+    /// effort (Heavy `high`, Light `low`; `hy4-flash` on Light runs at `high`, the effort it
+    /// lists). With no pick made,
+    /// [`ProviderKind::tier_model`] stands: [`GO_DEFAULT_MODEL`] at `high` on Heavy and Light,
+    /// whatever key the request uses. The Decision tier stays on Jev
     /// (`docs/architecture/ai-tiers.md` §1) whatever was picked, on either OpenCode provider.
     ///
     /// ```
     /// use delu_ai::{ModelTier, ProviderKind, Thinking};
     /// let k = ProviderKind::OpenCodeGo;
-    /// let picked = k.tier_model_for(ModelTier::Light, "glm-5.2", false).unwrap();
+    /// let picked = k.tier_model_for(ModelTier::Light, "glm-5.2").unwrap();
     /// assert_eq!((picked.model.as_str(), picked.thinking), ("glm-5.2", Thinking::Low));
-    /// let heavy = k.tier_model_for(ModelTier::Heavy, "glm-5.2", true).unwrap();
+    /// let heavy = k.tier_model_for(ModelTier::Heavy, "glm-5.2").unwrap();
     /// assert_eq!((heavy.model.as_str(), heavy.thinking), ("glm-5.2", Thinking::High));
-    /// let hy4 = k.tier_model_for(ModelTier::Light, "hy4-flash", false).unwrap();
+    /// let hy4 = k.tier_model_for(ModelTier::Light, "hy4-flash").unwrap();
     /// assert_eq!((hy4.model.as_str(), hy4.thinking), ("hy4-flash", Thinking::High));
-    /// assert_eq!(k.tier_model_for(ModelTier::Light, "", false).unwrap().model, "deepseek-v4.1-flash");
-    /// let builtin = k.tier_model_for(ModelTier::Light, "", true).unwrap();
-    /// assert_eq!((builtin.model.as_str(), builtin.thinking), (delu_ai::GO_BUILTIN_KEY_MODEL, Thinking::High));
-    /// let decision = k.tier_model_for(ModelTier::Decision, "glm-5.2", true).unwrap();
+    /// let default = k.tier_model_for(ModelTier::Light, "").unwrap();
+    /// assert_eq!((default.model.as_str(), default.thinking), (delu_ai::GO_DEFAULT_MODEL, Thinking::High));
+    /// let decision = k.tier_model_for(ModelTier::Decision, "glm-5.2").unwrap();
     /// assert_eq!(decision.model, "jev-1.14");
     /// ```
-    pub fn tier_model_for(
-        &self,
-        tier: ModelTier,
-        chosen: &str,
-        builtin_key: bool,
-    ) -> Option<TierModel> {
+    pub fn tier_model_for(&self, tier: ModelTier, chosen: &str) -> Option<TierModel> {
         // OpenCode (one Console key): a picked read model stands as picked (`None` keeps
         // the caller's model), except a Go-plan-only pick, which may never read notes under
         // a user's own key (settings spec §4.3; the picker disables those rows, so this is
@@ -299,12 +285,13 @@ impl ProviderKind {
         }
         if !chosen.is_empty() {
             chosen.clone_into(&mut m.model);
-            if tier == ModelTier::Light && chosen == GO_HY4_MODEL {
-                m.thinking = Thinking::High;
-            }
-        } else if builtin_key {
-            GO_BUILTIN_KEY_MODEL.clone_into(&mut m.model);
-            m.thinking = Thinking::High;
+            // A pick runs at the tier's own effort, as it always did: Light low, Heavy high.
+            // Only the free default reads at `high` on both tiers.
+            m.thinking = match tier {
+                ModelTier::Light if chosen == GO_HY4_MODEL => Thinking::High,
+                ModelTier::Light => Thinking::Low,
+                _ => Thinking::High,
+            };
         }
         Some(m)
     }
@@ -344,7 +331,7 @@ pub const ARGUE_BACK_TRUNCATED_CEILING: u32 = 12_288;
 /// The `reasoning_effort` value to send an OpenCode Go chat model for `thinking`, from the efforts
 /// its live model list advertises (`GET /v1/models`, `capabilities.reasoning.effort`, checked
 /// 4 Dec 2026 for deepseek and hy4): `deepseek-v4.1-flash` lists low, high,
-/// max; `hy4-flash` lists none, high; the built-in-key model takes the full
+/// max; `hy4-flash` lists none, high; the default model takes the full
 /// minimal, low, medium, high, xhigh, max ladder. An effort the model does not list moves to the nearest listed one at or below it,
 /// or the top one for `XHigh`: `xhigh` on `deepseek-v4.1-flash` goes out as `max` (the endpoint
 /// also accepts a literal `xhigh`). `None` for `Thinking::Off`: send nothing.
@@ -371,9 +358,9 @@ pub fn wire_effort(model: &str, thinking: Thinking) -> Option<&'static str> {
         return None;
     }
     let listed: &[&str] = match model {
-        GO_HEAVY_MODEL => &["low", "high", "max"],
+        GO_DEEPSEEK_MODEL => &["low", "high", "max"],
         GO_HY4_MODEL => &["none", "high"],
-        GO_BUILTIN_KEY_MODEL => &["minimal", "low", "medium", "high", "xhigh", "max"],
+        GO_DEFAULT_MODEL => &["minimal", "low", "medium", "high", "xhigh", "max"],
         _ => return ladder.iter().find(|(t, _)| *t == thinking).map(|(_, n)| *n),
     };
     let wanted = ladder.iter().position(|(t, _)| *t == thinking)?;
@@ -423,66 +410,58 @@ mod tests {
         let k = ProviderKind::OpenCode;
         // A picked paid model stands as picked (no tier override), on either key.
         assert!(
-            k.tier_model_for(ModelTier::Light, "deepseek-v4.1-flash", false)
+            k.tier_model_for(ModelTier::Light, "deepseek-v4.1-flash")
                 .is_none()
         );
         assert!(
-            k.tier_model_for(ModelTier::Heavy, "deepseek-v4.1-flash", true)
+            k.tier_model_for(ModelTier::Heavy, "deepseek-v4.1-flash")
                 .is_none()
         );
         // A Go-plan-only pick falls back to the paid default for reads.
-        let go = k
-            .tier_model_for(ModelTier::Light, "hy4-flash", false)
-            .unwrap();
+        let go = k.tier_model_for(ModelTier::Light, "hy4-flash").unwrap();
         assert_eq!(go.model, "deepseek-v4.1-flash");
         // With no pick made, reads default to the free Console model; decisions ride Jev.
-        let muse = k.tier_model_for(ModelTier::Heavy, "", true).unwrap();
+        let muse = k.tier_model_for(ModelTier::Heavy, "").unwrap();
         assert_eq!(
             (muse.model.as_str(), muse.thinking),
             (crate::OPENCODE_DEFAULT_MODEL, Thinking::High)
         );
-        let decision = k.tier_model_for(ModelTier::Decision, "", false).unwrap();
+        let decision = k.tier_model_for(ModelTier::Decision, "").unwrap();
         assert_eq!(decision.model, crate::jev::DEFAULT_MODEL);
     }
 
     #[test]
-    fn a_picked_go_model_is_the_model_heavy_and_light_run_on_either_key() {
+    fn a_picked_go_model_is_the_model_heavy_and_light_run_on() {
         let k = ProviderKind::OpenCodeGo;
-        for builtin_key in [false, true] {
-            let light = k
-                .tier_model_for(ModelTier::Light, "glm-5.2", builtin_key)
-                .unwrap();
-            assert_eq!(
-                (light.model.as_str(), light.thinking),
-                ("glm-5.2", Thinking::Low),
-                "Light on builtin_key={builtin_key}"
-            );
-            let heavy = k
-                .tier_model_for(ModelTier::Heavy, "glm-5.2", builtin_key)
-                .unwrap();
-            assert_eq!(
-                (heavy.model.as_str(), heavy.thinking),
-                ("glm-5.2", Thinking::High),
-                "Heavy on builtin_key={builtin_key}"
-            );
-            // hy4 on Light keeps its listed effort; on Heavy it is the pick too.
-            let hy4_light = k
-                .tier_model_for(ModelTier::Light, "hy4-flash", builtin_key)
-                .unwrap();
-            assert_eq!(
-                (hy4_light.model.as_str(), hy4_light.thinking),
-                ("hy4-flash", Thinking::High)
-            );
-            let hy4_heavy = k
-                .tier_model_for(ModelTier::Heavy, "hy4-flash", builtin_key)
-                .unwrap();
-            assert_eq!(hy4_heavy.model, "hy4-flash");
-            // Decision stays on Jev whatever was picked (ai-tiers.md §1).
-            let decision = k
-                .tier_model_for(ModelTier::Decision, "glm-5.2", builtin_key)
-                .unwrap();
-            assert_eq!(decision.model, crate::jev::DEFAULT_MODEL);
-        }
+        let light = k.tier_model_for(ModelTier::Light, "glm-5.2").unwrap();
+        assert_eq!(
+            (light.model.as_str(), light.thinking),
+            ("glm-5.2", Thinking::Low)
+        );
+        let heavy = k.tier_model_for(ModelTier::Heavy, "glm-5.2").unwrap();
+        assert_eq!(
+            (heavy.model.as_str(), heavy.thinking),
+            ("glm-5.2", Thinking::High)
+        );
+        // A picked deepseek keeps its old Light effort (Subq is only the no-pick default).
+        let deepseek = k
+            .tier_model_for(ModelTier::Light, GO_DEEPSEEK_MODEL)
+            .unwrap();
+        assert_eq!(
+            (deepseek.model.as_str(), deepseek.thinking),
+            (GO_DEEPSEEK_MODEL, Thinking::Low)
+        );
+        // hy4 on Light keeps its listed effort; on Heavy it is the pick too.
+        let hy4_light = k.tier_model_for(ModelTier::Light, "hy4-flash").unwrap();
+        assert_eq!(
+            (hy4_light.model.as_str(), hy4_light.thinking),
+            ("hy4-flash", Thinking::High)
+        );
+        let hy4_heavy = k.tier_model_for(ModelTier::Heavy, "hy4-flash").unwrap();
+        assert_eq!(hy4_heavy.model, "hy4-flash");
+        // Decision stays on Jev whatever was picked (ai-tiers.md §1).
+        let decision = k.tier_model_for(ModelTier::Decision, "glm-5.2").unwrap();
+        assert_eq!(decision.model, crate::jev::DEFAULT_MODEL);
         // Every other provider has no tier map: the caller's pick stands.
         for p in [
             ProviderKind::Anthropic,
@@ -491,7 +470,7 @@ mod tests {
             ProviderKind::Ollama,
         ] {
             assert!(
-                p.tier_model_for(ModelTier::Heavy, "some-picked-model", true)
+                p.tier_model_for(ModelTier::Heavy, "some-picked-model")
                     .is_none(),
                 "{p:?}"
             );
@@ -513,47 +492,38 @@ mod tests {
     }
 
     #[test]
-    fn the_light_tier_is_deepseek_low_and_there_is_no_deep_automatic_task() {
+    fn the_light_tier_is_subq_high_and_there_is_no_deep_automatic_task() {
         let light = ProviderKind::OpenCodeGo
             .tier_model(ModelTier::Light)
             .unwrap();
         assert_eq!(
             (light.model.as_str(), light.thinking),
-            (GO_LIGHT_MODEL, Thinking::Low)
+            (GO_DEFAULT_MODEL, Thinking::High)
         );
         assert_eq!(AiTask::Critique.default_tier(), ModelTier::Light);
         assert_eq!(AiTask::ALL.len(), 9);
-        assert_eq!(wire_effort(&light.model, light.thinking), Some("low"));
+        assert_eq!(wire_effort(&light.model, light.thinking), Some("high"));
     }
 
     #[test]
-    fn the_builtin_key_without_a_pick_runs_the_free_model_at_high_and_no_key_keeps_the_default() {
+    fn no_pick_runs_the_free_default_at_high_on_heavy_and_light_whatever_the_key() {
         let k = ProviderKind::OpenCodeGo;
         for tier in [ModelTier::Heavy, ModelTier::Light] {
-            let muse = k.tier_model_for(tier, "", true).unwrap();
+            let m = k.tier_model_for(tier, "").unwrap();
             assert_eq!(
-                (muse.model.as_str(), muse.thinking),
-                (GO_BUILTIN_KEY_MODEL, Thinking::High),
-                "{tier:?} on the built-in key with no pick"
+                (m.model.as_str(), m.thinking),
+                (GO_DEFAULT_MODEL, Thinking::High),
+                "{tier:?} with no pick"
             );
-            assert_eq!(wire_effort(&muse.model, muse.thinking), Some("high"));
+            assert_eq!(wire_effort(&m.model, m.thinking), Some("high"));
+            // The table and the pick-aware call agree: there is one default.
+            assert_eq!(k.tier_model(tier).unwrap(), m);
         }
-        let decision = k.tier_model_for(ModelTier::Decision, "", true).unwrap();
+        let decision = k.tier_model_for(ModelTier::Decision, "").unwrap();
         assert_eq!(decision.model, crate::jev::DEFAULT_MODEL);
-        // The no-pick mapping on an ordinary key is unchanged.
-        let heavy = k.tier_model_for(ModelTier::Heavy, "", false).unwrap();
-        assert_eq!(
-            (heavy.model.as_str(), heavy.thinking),
-            (GO_HEAVY_MODEL, Thinking::High)
-        );
-        let light = k.tier_model_for(ModelTier::Light, "", false).unwrap();
-        assert_eq!(
-            (light.model.as_str(), light.thinking),
-            (GO_LIGHT_MODEL, Thinking::Low)
-        );
         assert!(
             ProviderKind::Anthropic
-                .tier_model_for(ModelTier::Heavy, "", true)
+                .tier_model_for(ModelTier::Heavy, "")
                 .is_none()
         );
     }
