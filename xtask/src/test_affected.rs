@@ -62,8 +62,10 @@ pub struct Plan {
     pub whole_workspace: Option<String>,
     /// Members whose tests all run.
     pub packages: BTreeSet<String>,
-    /// delu-pad: the module prefixes to run, when it is narrowed (and not in `packages`).
+    /// delu-pad: the modules whose own tests run, when it is narrowed (and not in `packages`).
     pub pad_modules: Option<BTreeSet<String>>,
+    /// The nextest filterset (without the package) that selects those tests.
+    pub pad_filter: Option<String>,
     /// Why each package is in the plan.
     pub reasons: Vec<String>,
     /// Changed files that no test can read.
@@ -180,14 +182,19 @@ pub fn plan(
         .collect();
     if !pad_files.is_empty() && !plan.packages.contains(PAD) {
         match pad_select(&pad_files) {
-            pad::Selection::Modules(mods, notes) => {
+            pad::Selection::Modules {
+                modules,
+                filter,
+                notes,
+            } => {
                 plan.reasons.push(format!(
-                    "{PAD}: {} source file(s) changed, narrowed to {} module prefix(es)",
+                    "{PAD}: {} source file(s) changed, narrowed to the tests of {} module(s)",
                     pad_files.len(),
-                    mods.len()
+                    modules.len()
                 ));
                 plan.caveats.extend(notes);
-                plan.pad_modules = Some(mods);
+                plan.pad_modules = Some(modules);
+                plan.pad_filter = Some(filter);
             }
             pad::Selection::Whole(why) => {
                 plan.reasons.push(format!("{PAD}: whole crate, {why}"));
@@ -204,6 +211,7 @@ pub fn plan(
     }
     if plan.packages.contains(PAD) {
         plan.pad_modules = None;
+        plan.pad_filter = None;
     }
     plan
 }
@@ -221,17 +229,12 @@ pub fn nextest_args(plan: &Plan, profile: Option<&str>) -> Vec<String> {
     for n in &names {
         a.extend(["-p".to_string(), (*n).to_string()]);
     }
-    if let Some(mods) = &plan.pad_modules {
+    if let Some(tests) = &plan.pad_filter {
         let mut parts: Vec<String> = plan
             .packages
             .iter()
             .map(|p| format!("package(={p})"))
             .collect();
-        let tests = mods
-            .iter()
-            .map(|m| format!("test(/^{m}::/)"))
-            .collect::<Vec<_>>()
-            .join(" | ");
         parts.push(format!("(package(={PAD}) & ({tests}))"));
         a.extend(["-E".to_string(), parts.join(" | ")]);
     }
@@ -484,7 +487,7 @@ fn print_plan(base: &str, changed: &[String], plan: &Plan) {
     }
     if let Some(mods) = &plan.pad_modules {
         let list = mods.iter().cloned().collect::<Vec<_>>().join(", ");
-        println!("test-affected: {PAD} narrowed to: {list}");
+        println!("test-affected: {PAD} narrowed to the tests of: {list}");
     }
     if !plan.ignored.is_empty() {
         let list = plan
@@ -591,7 +594,11 @@ mod tests {
     fn a_pad_source_file_is_narrowed_by_the_module_selection() {
         let sel = |f: &[String]| {
             assert_eq!(f, ["getting_started.rs"]);
-            pad::Selection::Modules(["getting_started".to_string()].into(), vec!["n".into()])
+            pad::Selection::Modules {
+                modules: ["getting_started".to_string()].into(),
+                filter: "test(/^getting_started::/)".into(),
+                notes: vec!["n".into()],
+            }
         };
         let p = plan(
             &graph(),
@@ -616,8 +623,10 @@ mod tests {
 
     #[test]
     fn a_narrowed_pad_and_a_whole_crate_share_one_filterset() {
-        let sel = |_: &[String]| {
-            pad::Selection::Modules(["a".to_string(), "b::c".to_string()].into(), vec![])
+        let sel = |_: &[String]| pad::Selection::Modules {
+            modules: ["a".to_string(), "b::c".to_string()].into(),
+            filter: "test(/^a::/) | test(/^b::c::/)".into(),
+            notes: vec![],
         };
         let p = plan(
             &graph(),
