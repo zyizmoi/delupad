@@ -2192,6 +2192,10 @@ mod tests {
             fn sandboxed(&self) -> bool {
                 true
             }
+            fn home(&self) -> Option<PathBuf> {
+                // The container: nothing the test makes is in it, wherever TMPDIR is.
+                Some(PathBuf::from("/nonexistent-container"))
+            }
         }
         let a = dir("pre-sandbox");
         let entries = vec![TopFolderEntry {

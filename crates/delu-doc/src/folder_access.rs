@@ -48,6 +48,13 @@ pub trait FolderAccess: Send + Sync {
     fn sandboxed(&self) -> bool {
         false
     }
+    /// The app's own home folder, where a folder needs no grant: the container when sandboxed. The
+    /// user's home folder by default. A test of the sandbox names its own, so where the test's
+    /// temporary folders sit (a TMPDIR under the real home, as in a repository checkout) does not
+    /// decide whether a folder is "outside".
+    fn home(&self) -> Option<PathBuf> {
+        dirs::home_dir()
+    }
 }
 
 static ACCESS: OnceLock<Box<dyn FolderAccess>> = OnceLock::new();
@@ -92,7 +99,7 @@ pub enum Restored {
 /// the sandbox is off) is left alone, except in the sandbox, where a folder outside the app's
 /// own home was never granted: `FirstGrant` (the list a migrated `folders.json` brings).
 pub fn restore(access: &dyn FolderAccess, entry: &mut TopFolderEntry) -> Restored {
-    restore_in(access, entry, dirs::home_dir().as_deref())
+    restore_in(access, entry, access.home().as_deref())
 }
 
 /// `restore` with the app's home folder given (the container, when sandboxed).
