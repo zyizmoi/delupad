@@ -1257,6 +1257,15 @@ fn menus_over(place: Place, menus: &'static [Menus]) {
 
 /// The menus over a place that holds the note's words or a field beside it: one module per place, one
 /// test per kind of menu.
+///
+/// One module per focus handle, not per place: what a menu takes the keys from and gives them back to
+/// is the handle that had them (`design::focus::borrow`, `give_back`, `restore`), so a place that
+/// shares its handle with another is the same menu cell. The title, a table cell and a code block
+/// are the note's one editor handle (the body stands for them), and an older comment is the new
+/// comment's `note_field`. Their presses, keys and world events stay below, one set per place. Cut
+/// in the commit of proposal 11 (the keyboard-focus rule is GPUI's focus, not a function of ours, so
+/// the grid is cut where two cells run the same code): 119 tests of the rule grid took 1569 test-seconds,
+/// these four modules 282 of them.
 macro_rules! over_a_note {
     ($($name:ident: $place:ident,)*) => {$(
         mod $name {
@@ -1282,12 +1291,8 @@ macro_rules! over_a_note {
 
 over_a_note! {
     menus_over_the_body: Body,
-    menus_over_the_title: Title,
-    menus_over_a_table_cell: Cell,
-    menus_over_a_code_block: Code,
     menus_over_a_caption: Caption,
     menus_over_a_new_comment: NewComment,
-    menus_over_an_older_comment: OwnComment,
     menus_over_a_reply: Reply,
     menus_over_find: Find,
     menus_over_a_rename: Rename,
