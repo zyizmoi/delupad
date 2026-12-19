@@ -145,36 +145,56 @@ pub(crate) fn update_step(source: InstallSource) -> Option<UpdateStep> {
 }
 
 /// Which way this running copy was installed: read once, since neither the environment nor the
-/// program's path changes while it runs.
-#[cfg(not(target_family = "wasm"))]
+/// program's path changes while it runs. The web build has no environment or path to read, so its
+/// probe says nothing and [`detect`] answers `Unknown`: no line there. One path on every target.
 pub(crate) fn here() -> InstallSource {
-    #[cfg(test)]
+    #[cfg(all(test, not(target_family = "wasm")))]
     if let Some(forced) = TEST_SOURCE.with(std::cell::Cell::get) {
         return forced;
     }
     static HERE: std::sync::OnceLock<InstallSource> = std::sync::OnceLock::new();
-    *HERE.get_or_init(|| {
-        let exe = std::env::current_exe().ok();
-        detect(&Probe {
-            platform: if cfg!(target_os = "linux") {
-                Platform::Linux
-            } else if cfg!(target_os = "macos") {
-                Platform::Macos
-            } else {
-                Platform::Other
-            },
-            flatpak_id: std::env::var_os("FLATPAK_ID").is_some(),
-            flatpak_info: Path::new("/.flatpak-info").exists(),
-            appimage: std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()),
-            exe: exe.as_deref(),
-        })
+    *HERE.get_or_init(read_here)
+}
+
+fn read_here() -> InstallSource {
+    let env = read_environment();
+    detect(&Probe {
+        platform: if cfg!(target_os = "linux") {
+            Platform::Linux
+        } else if cfg!(target_os = "macos") {
+            Platform::Macos
+        } else {
+            Platform::Other
+        },
+        flatpak_id: env.flatpak_id,
+        flatpak_info: env.flatpak_info,
+        appimage: env.appimage,
+        exe: env.exe.as_deref(),
     })
 }
 
-/// The web build has no environment or path: no source, no line.
+/// What the environment and the file system said, owned.
+#[derive(Default)]
+struct Environment {
+    flatpak_id: bool,
+    flatpak_info: bool,
+    appimage: bool,
+    exe: Option<std::path::PathBuf>,
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn read_environment() -> Environment {
+    Environment {
+        flatpak_id: std::env::var_os("FLATPAK_ID").is_some(),
+        flatpak_info: Path::new("/.flatpak-info").exists(),
+        appimage: std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()),
+        exe: std::env::current_exe().ok(),
+    }
+}
+
 #[cfg(target_family = "wasm")]
-pub(crate) fn here() -> InstallSource {
-    InstallSource::Unknown
+fn read_environment() -> Environment {
+    Environment::default()
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
