@@ -10,6 +10,7 @@
 //! | `core-wasm <build\|clippy>` | the core crates for wasm32-unknown-unknown |
 //! | `vendor <sync\|check\|save\|refresh>` | the vendored GPUI tree (vendor/PATCHES.md) |
 //! | `links` | every relative link in a tracked Markdown file resolves |
+//! | `shot <name>` | one picture tool (an ignored test that writes PNGs when its variable is set) |
 //!
 //! Dagu (cicd/*.yaml) calls these directly; the justfile is only a menu over them.
 
@@ -17,6 +18,7 @@ mod core_wasm;
 mod fmt;
 mod guard;
 mod links;
+mod shot;
 mod util;
 mod vendor;
 
@@ -41,8 +43,9 @@ fn run(args: &[String]) -> Result<()> {
         Some("core-wasm") => core_wasm::run(rest),
         Some("vendor") => vendor::run(rest),
         Some("links") => links::run(),
+        Some("shot") => shot::run(rest),
         _ => bail!(
-            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-voice|no-trial-ledger|patches|secrets|version|size|screenshots|english|no-nucleo> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh> | links>"
+            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-voice|no-trial-ledger|patches|secrets|version|size|screenshots|english|no-nucleo> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh> | links | shot <note-page|dsync|ai-settings|tone-sheet|state-word|narrow-reading|mermaid-dump>>"
         ),
     }
 }

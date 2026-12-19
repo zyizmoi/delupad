@@ -121,7 +121,7 @@ h3{font-size:15px;font-weight:700;margin:28px 0 10px}
 .g text.me{font-weight:650;fill:var(--ink)}.g .n{fill:var(--ink-3)}.g .me{fill:var(--hl);stroke:var(--hl-edge);stroke-width:1.5}
 .g .hot .n{fill:var(--ink)}.g .hot text{fill:var(--ink)}
 .g .e{fill:none}.e.similar{stroke:var(--rule-3);stroke-dasharray:2 3}.e.link{stroke:var(--rule-2)}
-.e.ag{stroke:var(--ink-2);stroke-width:1.5}.e.di{stroke:var(--contra);stroke-width:1.5}.ah{fill:var(--ink-2)}.tile{fill:var(--contra-tint)}.tg{stroke:var(--contra-ink);stroke-width:1.6;fill:none}.new .e.ag,.new .e.di{stroke-dasharray:1;animation:draw var(--medium) var(--out)}.new .e.similar,.new .e.link{animation:fade var(--short)}
+.e.ag{stroke:var(--ink-2);stroke-width:1.5}.e.di{stroke:var(--contra);stroke-width:1.5}.ah{fill:var(--ink-2)}.eq{fill:var(--paper);stroke:var(--rule-2)}.eqg{stroke:var(--ink-2);stroke-width:1.4;fill:none}.tile{fill:var(--contra-tint)}.tg{stroke:var(--contra-ink);stroke-width:1.6;fill:none}.new .e.ag,.new .e.di{stroke-dasharray:1;animation:draw var(--medium) var(--out)}.new .e.similar,.new .e.link{animation:fade var(--short)}
 .new .ah{animation:fade var(--micro) 200ms backwards}.new .tl{transform-box:fill-box;transform-origin:center;animation:pop var(--medium) var(--pop) 140ms backwards}
 .old{animation:fade var(--exit) reverse forwards}
 @keyframes draw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}@keyframes fade{from{opacity:0}}@keyframes pop{from{opacity:0;transform:scale(.4)}}
@@ -237,7 +237,7 @@ const ic={x:'<svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke=
  dn:'<svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 6 4.5 4.5L12.5 6"/></svg>'};
 /* the same lines as in the Graph, so the list explains the Graph */
 const line=k=>'<svg width="22" height="12" viewBox="0 0 22 12" aria-hidden="true" fill="none">'+({similar:'<path d="M1 6h20" stroke="var(--rule-3)" stroke-dasharray="2 3"/>',link:'<path d="M1 6h20" stroke="var(--rule-3)"/>',
- ag:'<path d="M1 6h14" stroke="var(--ink-2)" stroke-width="1.5"/><path d="M14 2l7 4-7 4z" fill="var(--ink-2)"/>',
+ ag:'<path d="M1 6h6M15 6h6" stroke="var(--ink-2)" stroke-width="1.5"/><path d="M8 4h6M8 8h6" stroke="var(--ink-2)" stroke-width="1.4"/>',
  di:'<path d="M1 4.2h20M1 7.8h20" stroke="var(--contra)" stroke-width="1.5"/>'}[k])+'</svg>';
 const SAY={similar:'Similar topic',link:'Linked',ag:'Agrees',di:'Disagrees'};
 /* read aloud the word is a whole sentence */
@@ -277,7 +277,7 @@ function fold(bd,h){if(still()||!h)return;const d=document.createElement('div');
 
 const inF=(id,f)=>{const k=kind(id);return f==='all'||(f==='tensions'?k==='di':f==='links'?by(id).b==='link':k==='ag'||k==='similar')};
 function list(){const a=seen();
- return [['Tensions',a.filter(n=>S.top.includes(n.id))],['Similar topic',a.filter(n=>n.b==='similar'&&!S.top.includes(n.id))],['Links',a.filter(n=>n.b==='link'&&!S.top.includes(n.id))]].map(([h,l])=>{l=l.filter(n=>inF(n.id,S.filter));return l.length?'<div class="gh">'+h+'<span>'+l.length+'</span></div>'+l.map(card).join(''):''}).join('')||'<div class="none">'+(S.filter==='tensions'?'No tensions here yet.':'Nothing here yet.')+'</div>'}
+ return [['Tensions',a.filter(n=>S.top.includes(n.id))],['Similar',a.filter(n=>n.b==='similar'&&!S.top.includes(n.id))],['Links',a.filter(n=>n.b==='link'&&!S.top.includes(n.id))]].map(([h,l])=>{l=l.filter(n=>inF(n.id,S.filter));return l.length?'<div class="gh">'+h+'<span>'+l.length+'</span></div>'+l.map(card).join(''):''}).join('')||'<div class="none">'+(S.filter==='tensions'?'No tensions here yet.':'Nothing here yet.')+'</div>'}
 function toast(){const t=S.toast;if(!t)return '';return '<div class="toast" role="status">'+(t.bad?'':ic.ck)+'<span>'+t.m+'</span><button class="lk" data-do="'+(t.bad?'retry':'undo')+'">'+(t.bad?'Try again':'Undo')+'</button></div>'}
 
 /* Settings, Delu AI, as the app has it: the only place with the providers */
@@ -297,7 +297,7 @@ function showSheet(){$('#veil').innerHTML=sheet();$$('.note,.pn,.gr,.rail,.sp').
 
 /* graph */
 function edge(id){const n=by(id),k=kind(id),[f,t,rf,rt]=held(id)?[n,ME,9,n.y>ME.y+60?42:15]:[ME,n,15,9],dx=t.x-f.x,dy=t.y-f.y,d=Math.hypot(dx,dy),ux=dx/d,uy=dy/d,a=[f.x+ux*rf,f.y+uy*rf],z=[t.x-ux*rt,t.y-uy*rt],P=(o,e=0)=>'M'+(a[0]-uy*o)+' '+(a[1]+ux*o)+'L'+(z[0]-uy*o-ux*e)+' '+(z[1]+ux*o-uy*e),mx=(a[0]+z[0])/2,my=(a[1]+z[1])/2;
- if(k==='ag')return '<path class="e ag" pathLength="1" d="'+P(0,6)+'"/><path class="ah" d="M'+z[0]+' '+z[1]+'l'+(-ux*9-uy*4.5)+' '+(-uy*9+ux*4.5)+'l'+(uy*9)+' '+(-ux*9)+'z"/>';
+ if(k==='ag')return '<path class="e ag" pathLength="1" d="'+P(0,6)+'"/><path class="ah" d="M'+z[0]+' '+z[1]+'l'+(-ux*9-uy*4.5)+' '+(-uy*9+ux*4.5)+'l'+(uy*9)+' '+(-ux*9)+'z"/><g class="tl"><rect class="eq" x="'+(mx-8)+'" y="'+(my-8)+'" width="16" height="16" rx="5"/><path class="eqg" d="M'+(mx-4)+' '+(my-2)+'h8M'+(mx-4)+' '+(my+2)+'h8"/></g>';
  if(k==='di')return '<path class="e '+k+'" pathLength="1" d="'+P(1.75)+'"/><path class="e '+k+'" pathLength="1" d="'+P(-1.75)+'"/><g class="tl"><rect class="tile" x="'+(mx-10)+'" y="'+(my-10)+'" width="20" height="20" rx="6"/><path class="tg" d="M'+(mx-4.5)+' '+(my-2)+'h9M'+(mx-4.5)+' '+(my+2)+'h9M'+(mx+2.5)+' '+(my-5)+'l-5 10"/></g>';
  return '<path class="e '+k+'" d="'+P(0)+'"/>'}
 const drawn={},ek=id=>kind(id)+held(id); /* the same word from the other side turns the arrow */
@@ -323,7 +323,7 @@ function sync(){if(S.page){put('#prov',prov());tell();return}
  if(key){const c=key[0]&&$('[data-id="'+key[0]+'"]',bd),q=key[2]?$('.hint .btn',bd):c&&($('[data-do="'+key[1]+'"]',c)||$('.rel',c)||$('.tt',c));q?.focus({preventScroll:true})}
  const m=$('.mn',bd);if(m){const r=m.getBoundingClientRect(),b=bd.getBoundingClientRect();if(r.bottom>b.bottom)m.classList.add('up')}
  const a=seen();$('#cnt').textContent=a.length;status();
- $('#fl').innerHTML=[['all','All'],['tensions','Tensions'],['related','Related'],['links','Links']].map(([f,w])=>'<button data-f="'+f+'" aria-pressed="'+(S.filter===f)+'">'+w+'<i>'+a.filter(n=>inF(n.id,f)).length+'</i></button>').join('');
+ $('#fl').innerHTML=[['all','All'],['tensions','Tensions'],['related','Similar'],['links','Links']].map(([f,w])=>'<button data-f="'+f+'" aria-pressed="'+(S.filter===f)+'">'+w+'<i>'+a.filter(n=>inF(n.id,f)).length+'</i></button>').join('');
  const dock=isPhone()||$('#stage').clientWidth<=1120,T=$(dock?'#toastDock':'#toastNote'),O=$(dock?'#toastNote':'#toastDock'),h=toast();O.innerHTML='';O.dataset.h='';if(T.dataset.h!==h){T.dataset.h=h;T.innerHTML=h}
  edges();tell()}
 /* the one place that says Delu is at work; read aloud when the word changes, not at every MB */

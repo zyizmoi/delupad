@@ -571,43 +571,66 @@ pub(crate) fn blank_mentions(doc: &mut Document) {
     });
 }
 
+/// The page name inside the `[[…]]` whose inside (`inner`, the brackets off) starts at byte `at` of the
+/// file: its range, without the surrounding spaces, the `#heading`, the `|alias` or an escaped `\|`.
+fn name_range(inner: &str, at: usize) -> Option<Range<usize>> {
+    let mut cut = inner.find(['#', '|']).unwrap_or(inner.len());
+    if inner[cut..].starts_with('|') && inner[..cut].ends_with('\\') {
+        cut -= 1;
+    }
+    let name = &inner[..cut];
+    let start = name.len() - name.trim_start().len();
+    let end = name.trim_end().len();
+    (start < end).then(|| at + start..at + end)
+}
+
 /// The byte ranges of the page names in the `[[…]]` links and `![[…]]` embeds of `text` (a name's
-/// surrounding spaces, its `#heading`, its `|alias` and an escaped `\|` are not part of it).
-/// Only what is a link: not what front matter, code (indented, fenced, inline), math or an HTML comment
-/// holds, which `delu_md::links` (the CommonMark reading of the file) leaves out.
+/// surrounding spaces, its `#heading`, its `|alias` and an escaped `\|` are not part of it): the
+/// front matter's (properties such as `related: "[[Note]]"`, comments left out: `frontmatter_link_spans`)
+/// and the body's. Only what is a link in the body: not what code (indented, fenced, inline), math or an
+/// HTML comment holds, which `delu_md::links` (the CommonMark reading of the file) leaves out.
 pub(crate) fn wiki_targets(text: &str) -> Vec<Range<usize>> {
-    let mut out: Vec<Range<usize>> = delu_md::links(text)
+    let mut out: Vec<Range<usize>> = delu_md::frontmatter_link_spans(text)
         .into_iter()
-        .filter(|l| l.kind == delu_md::LinkKind::Wiki)
-        .filter_map(|l| {
-            let raw = text.get(l.range.clone())?;
-            let open = if raw.starts_with("![[") {
-                3
-            } else if raw.starts_with("[[") {
-                2
-            } else {
-                return None;
-            };
-            if !raw.ends_with("]]") {
-                return None;
-            }
-            let inner = raw.get(open..raw.len().checked_sub(2)?)?;
-            let mut cut = inner.find(['#', '|']).unwrap_or(inner.len());
-            if inner[cut..].starts_with('|') && inner[..cut].ends_with('\\') {
-                cut -= 1;
-            }
-            let name = &inner[..cut];
-            let start = name.len() - name.trim_start().len();
-            let end = name.trim_end().len();
-            (start < end).then(|| {
-                let at = l.range.start + open;
-                at + start..at + end
-            })
-        })
+        .filter_map(|span| name_range(text.get(span.clone())?, span.start))
         .collect();
+    out.extend(
+        delu_md::links(text)
+            .into_iter()
+            .filter(|l| l.kind == delu_md::LinkKind::Wiki)
+            .filter_map(|l| {
+                let raw = text.get(l.range.clone())?;
+                let open = if raw.starts_with("![[") {
+                    3
+                } else if raw.starts_with("[[") {
+                    2
+                } else {
+                    return None;
+                };
+                if !raw.ends_with("]]") {
+                    return None;
+                }
+                name_range(
+                    raw.get(open..raw.len().checked_sub(2)?)?,
+                    l.range.start + open,
+                )
+            }),
+    );
     out.sort_by_key(|r| r.start);
     // (a link inside the text of another cannot be written over twice)
     out.dedup_by(|b, a| b.start < a.end);
+    out
+}
+
+/// The page names the `[[…]]` links in the front matter of `text` give, as written, each once.
+pub(crate) fn front_names(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = delu_md::frontmatter_link_spans(text)
+        .into_iter()
+        .filter_map(|span| name_range(text.get(span.clone())?, span.start))
+        .filter_map(|r| text.get(r).map(str::to_string))
+        .collect();
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -1336,9 +1359,9 @@ mod tests {
 
     #[test]
     fn only_the_names_of_links_outside_code_are_found() {
-        let text = "---\nrelated: \"[[Front]]\"\n---\n[[A]] ![[ B ]] [[C#h|x]] [[D\\|alias]] [[ ]]\n\nText.\n\n    [[Code]]\n\n<!-- [[Comment]] -->\n\n`[[Inline]]` $[[Math]]$\n\n~~~\n[[Fence]]\n~~~\n\n```\n[[Fence]]\n```\n";
+        let text = "---\nrelated: \"[[Front]]\" # [[Comment]]\n---\n[[A]] ![[ B ]] [[C#h|x]] [[D\\|alias]] [[ ]]\n\nText.\n\n    [[Code]]\n\n<!-- [[Comment]] -->\n\n`[[Inline]]` $[[Math]]$\n\n~~~\n[[Fence]]\n~~~\n\n```\n[[Fence]]\n```\n";
         let got: Vec<&str> = wiki_targets(text).into_iter().map(|r| &text[r]).collect();
-        assert_eq!(got, ["A", "B", "C", "D"]);
+        assert_eq!(got, ["Front", "A", "B", "C", "D"]);
     }
 
     #[test]

@@ -15,11 +15,55 @@ thread_local! {
     static TEST_MEANING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_STARTED: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+// What a press saved on this thread. The saved file is one for the whole test process, and
+// the switch decides which links exist, so a press must not reach the tests running beside it.
+#[cfg(test)]
+thread_local! {
+    static TEST_SAVED_MEANING: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+// Who is owed the files, per test thread: a yes in one test must not start a download in the
+// tests running beside it.
+#[cfg(test)]
+thread_local! {
+    static TEST_OWED: std::cell::Cell<Owed> = const { std::cell::Cell::new(Owed::No) };
+}
+
+/// Sets who is owed the files on one test thread.
+#[cfg(test)]
+pub(crate) fn set_owed_for_test(owed: Owed) {
+    TEST_OWED.with(|c| c.set(owed));
+}
+
+/// Overrides "the similar-notes files were asked for" for one test thread. None restores.
+#[cfg(test)]
+pub(crate) fn set_started_for_test(value: Option<bool>) {
+    TEST_STARTED.with(|c| c.set(value));
+}
+
 /// Overrides the saved meaning-search switch for one test thread. None restores.
 #[cfg(test)]
 pub(crate) fn set_meaning_for_test(value: Option<bool>) {
     TEST_MEANING.with(|c| c.set(value));
 }
+/// Who asked for the similar-notes files that are not here yet.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Owed {
+    /// Nobody: nothing is fetched by itself.
+    #[default]
+    No,
+    /// The consent sheet's yes, which named the size: waits for Wi-Fi.
+    ByYes,
+    /// A press on Turn on or the row: fetches on any connection.
+    ByPress,
+}
+
 /// The sync and earlier-note-search settings. Git sync is off until turned
 /// on; earlier-note search defaults on for new saves (Option A: the wish
 /// defaults on, the download waits for an explicit tap — see `embed_armed`).
@@ -41,6 +85,12 @@ pub(crate) struct SyncPrefs {
     pub(crate) last_sync_secs: u64,
     /// Earlier-note search by meaning (a local embedding model, downloaded on first use).
     pub(crate) meaning_search: bool,
+    /// A press once asked for the similar-notes files, or they were found on this device.
+    /// Without it a switch that is on but has no files shows off: it was never fetched.
+    pub(crate) similar_started: bool,
+    /// Who is still owed the similar-notes files, so a restart does not forget a download
+    /// that waits for Wi-Fi or a connection (ai-connections.md §6.1).
+    pub(crate) similar_owed: Owed,
     /// Delu Sync (encrypted sync) of one library folder; see `dsync` in this module.
     pub(crate) delu_enabled: bool,
     /// The library folder Delu Sync is on for (absolute path), set when it is turned on.
@@ -84,6 +134,8 @@ impl SyncPrefs {
             device: String::new(),
             last_sync_secs: 0,
             meaning_search: false,
+            similar_started: false,
+            similar_owed: Owed::No,
             delu_enabled: false,
             delu_root: String::new(),
             delu_vault_id: String::new(),
@@ -167,12 +219,23 @@ fn path() -> std::path::PathBuf {
 
 /// The saved settings (read from disk the first time).
 pub(crate) fn get() -> SyncPrefs {
-    let saved = get_saved();
+    #[cfg_attr(
+        not(test),
+        expect(unused_mut, reason = "only the test overrides write it")
+    )]
+    let mut saved = get_saved();
     #[cfg(test)]
-    if let Some(m) = TEST_MEANING.with(|c| c.get()) {
-        let mut p = saved;
-        p.meaning_search = m;
-        return p;
+    {
+        if let Some(m) = TEST_SAVED_MEANING.with(|c| c.get()) {
+            saved.meaning_search = m;
+        }
+        if let Some(m) = TEST_MEANING.with(|c| c.get()) {
+            saved.meaning_search = m;
+        }
+        if let Some(s) = TEST_STARTED.with(|c| c.get()) {
+            saved.similar_started = s;
+        }
+        saved.similar_owed = TEST_OWED.with(|c| c.get());
     }
     saved
 }
@@ -195,6 +258,16 @@ fn get_saved() -> SyncPrefs {
 
 /// Saves `next`.
 pub(crate) fn put(next: &SyncPrefs) -> std::io::Result<()> {
+    #[cfg(test)]
+    let next = &{
+        TEST_SAVED_MEANING.with(|c| c.set(Some(next.meaning_search)));
+        TEST_OWED.with(|c| c.set(next.similar_owed));
+        SyncPrefs {
+            meaning_search: true,
+            similar_owed: Owed::No,
+            ..next.clone()
+        }
+    };
     if let Ok(mut p) = PREFS.write() {
         *p = Some(next.clone());
     }

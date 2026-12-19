@@ -264,9 +264,19 @@ impl GraphData {
         out
     }
 
-    /// Adds an edge unless one with the same id exists. Returns whether it was added.
+    /// Adds an edge. One with the same id stays the one edge and takes over the new one's
+    /// statements, so no note that states a relation is lost. Returns whether it was added.
     pub fn add_edge(&mut self, edge: Edge) -> bool {
-        if self.by_id.contains_key(&edge.id) {
+        if let Some(kept) = self
+            .by_id
+            .get(&edge.id)
+            .and_then(|&at| self.edges.get_mut(at))
+        {
+            for s in edge.stated {
+                if let Err(at) = kept.stated.binary_search(&s) {
+                    kept.stated.insert(at, s);
+                }
+            }
             return false;
         }
         self.by_id.insert(edge.id.clone(), self.edges.len());

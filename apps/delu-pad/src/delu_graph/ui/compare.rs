@@ -435,13 +435,8 @@ impl Workspace {
             .child(body)
     }
 
-    /// The side-by-side page, in place of the Tensions or Proposed list.
+    /// The side-by-side page, in place of the Tensions list.
     pub(crate) fn gx_compare_view(&mut self, cmp: Compare, cx: &mut Context<Self>) -> AnyElement {
-        let from = if self.gx.mode == super::Mode::Proposed {
-            "Proposed"
-        } else {
-            "Tensions"
-        };
         let left = self.compare_column(0, &cmp, cx);
         let right = self.compare_column(1, &cmp, cx);
         div()
@@ -460,19 +455,19 @@ impl Workspace {
                     .px(px(30.))
                     .border_b_1()
                     .border_color(c(Token::Rule))
-                    .child(
-                        btn("cmp-back", &format!("\u{2039} {from}")).on_click(cx.listener(
-                            |w, _, _, cx| {
-                                w.gx.compare = None;
-                                cx.notify();
-                            },
-                        )),
-                    )
-                    .child(
-                        div().text_size(px(13.)).text_color(c(Token::Ink3)).child(
-                            "Side by side. Read only; the passage each side quotes is marked.",
-                        ),
-                    )
+                    .child(btn("cmp-back", "\u{2039} Tensions").on_click(cx.listener(
+                        |w, _, _, cx| {
+                            w.gx.compare = None;
+                            cx.notify();
+                        },
+                    )))
+                    .child(div().text_size(px(13.)).text_color(c(Token::Ink3)).child(
+                        if cmp.left.quote.is_empty() && cmp.right.quote.is_empty() {
+                            "Side by side. Read only."
+                        } else {
+                            "Side by side. Read only; the passage each side quotes is marked."
+                        },
+                    ))
                     .child(div().flex_1())
                     .child(kbd_s("esc", c(Token::Ink3))),
             )
@@ -491,11 +486,7 @@ impl Workspace {
                             .mt(px(2.))
                             .text_size(px(22.))
                             .text_color(c(Token::Ink2))
-                            .child(if from == "Tensions" {
-                                "\u{2260}"
-                            } else {
-                                "\u{2192}"
-                            }),
+                            .child("\u{2260}"),
                     )
                     .child(right),
             )

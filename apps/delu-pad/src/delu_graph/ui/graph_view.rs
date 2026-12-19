@@ -7,7 +7,9 @@ use gpui::*;
 
 use super::atoms::{btn, btn_primary, c, icon_btn, kbd, kbd_s, kg_plum, mono, num, sample};
 use super::canvas::{Cells, GraphCanvas, Input, Out, Sink};
-use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS};
+use super::last_line::EndLine;
+use super::note_cards::in_filter;
+use super::scene::{ALL_ON, Camera, Filter, ONLY_TENSIONS, hidden_words};
 use super::{Mode, PathState, ZoomLanded};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -16,7 +18,7 @@ use crate::ui::TitleBarExt;
 
 impl Workspace {
     /// How many relations of one filter the scene holds, all of them (before the
-    /// chip mask): the chip's count is a count, like the Tensions and Proposed
+    /// chip mask): the chip's count is a count, like the Tensions
     /// chips beside the row (item 1; the 1-8 keys still work, unlabelled).
     fn gx_filter_count(&self, f: Filter) -> usize {
         // Round 5: counted once when the scene was built; a chip lookup is O(1).
@@ -74,9 +76,9 @@ impl Workspace {
             .child(
                 div()
                     .opacity(if on && available { 1. } else { 0.55 })
-                    .child(sample(f, false, 28., bg)),
+                    .child(sample(f, 28., bg)),
             )
-            .child(f.label())
+            .child(f.chip())
             .when_some(count, |d, n| {
                 d.child(
                     div()
@@ -97,7 +99,6 @@ impl Workspace {
 
     pub(super) fn gx_top_bar(
         &self,
-        props: usize,
         tens: usize,
         find_on: bool,
         pane_w: f32,
@@ -133,7 +134,6 @@ impl Workspace {
                      count: String,
                      show_count: bool,
                      on: bool,
-                     plum_tile: bool,
                      m: Mode,
                      cx: &mut Context<Self>| {
             div()
@@ -158,21 +158,7 @@ impl Workspace {
                 .font_weight(FontWeight(600.))
                 .text_size(px(12.5))
                 .cursor_pointer()
-                .child(if plum_tile {
-                    kg_plum(20.).into_any_element()
-                } else {
-                    div()
-                        .size(px(20.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_dashed()
-                        .border_color(c(Token::Ink4))
-                        .child(icon("dl-plus", 12., c(Token::Ink3)))
-                        .into_any_element()
-                })
+                .child(kg_plum(20.))
                 .child(label.to_owned())
                 .when(show_count, |d| d.child(num(count)))
                 .on_click(cx.listener(move |w, _, _, cx| {
@@ -339,12 +325,8 @@ impl Workspace {
                     .child("Graph")
                     .into_any_element(),
             ),
-            Mode::Tensions | Mode::Proposed => {
-                let label = if mode == Mode::Tensions {
-                    "Tensions"
-                } else {
-                    "Proposed"
-                };
+            Mode::Tensions => {
+                let label = "Tensions";
                 // back's px(4) padding and mx(-4) margin cancel; its text is 13 regular.
                 let w = text_w("Graph", 13., FontWeight(400.))
                     + 8.
@@ -398,22 +380,6 @@ impl Workspace {
             parts.push((220., find.into_any_element()));
             parts.push((layout_w, layout.into_any_element()));
             parts.push((0., div().flex_1().into_any_element()));
-            if props > 0 {
-                parts.push((
-                    tchip_w("Proposed", &props.to_string()),
-                    tchip(
-                        "tb-props",
-                        "Proposed",
-                        props.to_string(),
-                        true,
-                        mode == Mode::Proposed,
-                        false,
-                        Mode::Proposed,
-                        cx,
-                    )
-                    .into_any_element(),
-                ));
-            }
             parts.push((
                 tchip_w("Tensions", &tens_text),
                 tchip(
@@ -422,7 +388,6 @@ impl Workspace {
                     tens_text.clone(),
                     true,
                     mode == Mode::Tensions,
-                    true,
                     Mode::Tensions,
                     cx,
                 )
@@ -431,7 +396,7 @@ impl Workspace {
             if show_pen {
                 parts.push((28., self.new_note_compact("tb-new-note", 28., cx)));
             }
-            parts.push((28., icon_btn("gx-more", "dots").into_any_element()));
+            parts.push((28., self.gx_more_button(28., cx)));
             parts.push((6., div().w(px(6.)).flex_none().into_any_element()));
             parts.push((
                 crate::shell::chrome::target(),
@@ -451,37 +416,23 @@ impl Workspace {
             let toggle = crate::shell::chrome::bar_owns_toggle()
                 .then_some(crate::shell::chrome::Toggle::Library);
             let (_, group_dx) = crate::shell::chrome::bar_move(toggle.is_some());
-            let leading = crate::shell::chrome::leading(self, toggle, !phone, true, group_dx, cx);
+            // a phone's bar gives the view's name the air before it, so the name stays whole
+            let title_gap = !(phone && mode == Mode::Tensions);
+            let leading =
+                crate::shell::chrome::leading(self, toggle, !phone, title_gap, group_dx, cx);
             // the phone's view switch lives in its filter sheet, so its bar keeps the title
             // and its empty strip drags the window (owner's chrome rule); a tablet keeps the tabs
-            let tabs = div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .when(!phone && props > 0, |d| {
-                    d.child(tchip(
-                        "tb-props",
-                        "Proposed",
-                        props.to_string(),
-                        pane_w >= 760.,
-                        mode == Mode::Proposed,
-                        false,
-                        Mode::Proposed,
-                        cx,
-                    ))
-                })
-                .when(!phone, |d| {
-                    d.child(tchip(
-                        "tb-tens",
-                        "Tensions",
-                        tens_text.clone(),
-                        pane_w >= 760.,
-                        mode == Mode::Tensions,
-                        true,
-                        Mode::Tensions,
-                        cx,
-                    ))
-                });
+            let tabs = div().flex().items_center().gap(px(6.)).when(!phone, |d| {
+                d.child(tchip(
+                    "tb-tens",
+                    "Tensions",
+                    tens_text.clone(),
+                    pane_w >= 760.,
+                    mode == Mode::Tensions,
+                    Mode::Tensions,
+                    cx,
+                ))
+            });
             return div()
                 .id("gx-top")
                 .debug_selector(|| "gx-top".into())
@@ -497,8 +448,16 @@ impl Workspace {
                 .border_color(c(Token::Rule))
                 .title_bar()
                 .child(crate::shell::chrome::by(group_dx, leading))
-                .child(crate::shell::chrome::by(group_dx, crumb_touch(mode, cx)))
-                .child(div().flex_1())
+                .child(
+                    div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .child(crate::shell::chrome::by(
+                            group_dx,
+                            crumb_touch(mode, phone, cx),
+                        )),
+                )
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
                 // in its filter sheet (design/ideas/phone-graph-filters.png)
                 .when(!phone, |d| d.child(make_scope(cx)))
@@ -554,6 +513,7 @@ impl Workspace {
                 })
                 .child(tabs)
                 .children(show_pen.then(|| self.new_note_compact("tb-new-note", 28., cx)))
+                .child(self.gx_more_button(if phone { 44. } else { 28. }, cx))
                 .child(crate::shell::chrome::close(self, "graph-close", cx));
         }
         div()
@@ -602,7 +562,7 @@ impl Workspace {
                     + 2.
                     + 28.
                     + 6.
-                    + label_w(f.label())
+                    + label_w(f.chip())
                     + count_w(&self.gx_filter_count(*f).to_string())
             })
             .collect();
@@ -968,21 +928,13 @@ impl Workspace {
     /// line, so it is also the legend), the "Only tensions" preset, what is
     /// hidden, and Done.
     pub(crate) fn gx_filter_sheet(&self, ready: bool, cx: &mut Context<Self>) -> AnyElement {
-        let hidden = Filter::ALL
-            .iter()
-            .filter(|f| self.gx.mask & f.bit() == 0)
-            .count();
         let only = self.gx.only_tensions();
         let scope_line = if self.gx.scope.scope == super::scope::Scope::All {
             None
         } else {
             self.gx_scope_line()
         };
-        let summary = match hidden {
-            0 => "Nothing hidden".to_owned(),
-            1 => "1 type hidden".to_owned(),
-            n => format!("{n} types hidden"),
-        };
+        let summary = hidden_words(self.gx.mask).unwrap_or_else(|| "Nothing hidden".to_owned());
         div()
             .id("gx-filters-sheet")
             .when(cfg!(test), |d| {
@@ -1022,7 +974,7 @@ impl Workspace {
                     ))),
             )
             .child({
-                let (props, tens) = self.gx_counts(cx);
+                let tens = self.gx_counts(cx);
                 let mode = self.gx.mode;
                 let view = |id: &'static str,
                             label: String,
@@ -1033,7 +985,7 @@ impl Workspace {
                         .id(id)
                         .h(px(36.))
                         // Item 7 (follow-up): tighter pills so View (Links, Table,
-                        // Tensions, Proposed) fits one row at 390 and 360 alike.
+                        // Tensions) fits one row at 390 and 360 alike.
                         .px(px(8.))
                         .flex()
                         .items_center()
@@ -1090,16 +1042,6 @@ impl Workspace {
                         Mode::Tensions,
                         cx,
                     ));
-                // Item 42: the phone sheet always offers Proposed (count 0
-                // included), so the queue is reachable before anything is
-                // proposed, as Tensions already was.
-                row = row.child(view(
-                    "gx-view-props",
-                    format!("Proposed {props}"),
-                    mode == Mode::Proposed,
-                    Mode::Proposed,
-                    cx,
-                ));
                 if mode == Mode::Tensions {
                     row = row.child(
                         div()
@@ -1117,7 +1059,7 @@ impl Workspace {
                     .font_family(mono())
                     .text_color(c(Token::Ink3))
                     .pb(px(8.))
-                    .child("Show these relations"),
+                    .child("Show these lines"),
             )
             .child(
                 div()
@@ -1226,22 +1168,13 @@ impl Workspace {
                 .as_ref()
                 .and_then(|e| self.gx_edge_mark(&scene, e))
         });
-        // frames only while something moves: a path being drawn, a confirmed line drawing in (the canvas asks for its
-        // own: a layout settling, a hover fading)
-        let draw = self.gx.drawn.as_ref().and_then(|(id, at)| {
-            let t = crate::design::motion::since(*at).as_secs_f32()
-                / crate::design::motion::MEDIUM.as_secs_f32();
-            (t < 1. && crate::design::motion::playful())
-                .then(|| (id.clone(), crate::design::motion::ease_out(t)))
-        });
-        if draw.is_none() && self.gx.drawn.is_some() {
-            self.gx.drawn = None;
-        }
+        // frames only while something moves: a path being drawn (the canvas asks for its own:
+        // a layout settling, a hover fading)
         // Item 20: Show in graph asked for the focused note centred; the canvas
         // keeps it centred while the layout settles and the person has not moved
         // the camera (gx_open clears the flag on the next plain open).
         let centre_selected = self.gx.fit_next;
-        let animate = self.gx.revealing.get() || draw.is_some();
+        let animate = self.gx.revealing.get();
         let scope = self.gx.scope.set(
             &scene,
             self.reader.path.as_deref(),
@@ -1260,7 +1193,6 @@ impl Workspace {
             show_all: self.gx.show_all,
             touch: self.gx_touch(),
             path,
-            draw,
             scope,
             animate,
             hold: self.mobile.drawer,
@@ -1337,6 +1269,8 @@ impl Workspace {
     pub(crate) fn gx_canvas_out(&mut self, out: Out, cx: &mut Context<Self>) {
         match out {
             // the peek card is drawn by the overlay: the Workspace and the other regions stay as they are
+            // a line passing under an open menu does not take its card away
+            Out::Peek(Some(_)) if self.gx.card_menu.is_some() && self.gx.peek.is_some() => {}
             Out::Peek(Some(hit)) => {
                 self.gx.peek_close = None;
                 if self.gx.peek != Some(hit) {
@@ -1747,7 +1681,8 @@ impl Workspace {
     /// The pointer left the line or the card: the card closes after `wait`, unless the pointer is on it or on
     /// another line by then.
     fn gx_peek_leave(&mut self, wait: std::time::Duration, cx: &mut Context<Self>) {
-        if self.gx.peek.is_none() || self.gx.peek_hold {
+        // the card stays while its menu is open, which hangs outside it
+        if self.gx.peek.is_none() || self.gx.peek_hold || self.gx.card_menu.is_some() {
             return;
         }
         self.gx.peek_close = Some(cx.spawn(async move |this, cx| {
@@ -1775,9 +1710,11 @@ impl Workspace {
     }
 
     /// The peek card on a line (spec 6.9): the relation, the two quotes, where it comes from.
+    /// A line between two notes carries their card's line, which opens the same menu as in the list.
     pub(super) fn gx_peek(
-        &self,
+        &mut self,
         scene: &super::scene::Scene,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let e = scene.edges.get(self.gx.peek? as usize)?;
@@ -1785,11 +1722,19 @@ impl Workspace {
             scene.nodes.get(e.a as usize)?,
             scene.nodes.get(e.b as usize)?,
         );
+        let card = self.gx_card_between(a.key.as_str(), b.key.as_str(), cx);
+        let found = card
+            .as_ref()
+            .and_then(|c| c.find())
+            .map(|f| f.edge().clone());
         let g = self.graph.read(cx);
-        let view = e
-            .rels
-            .iter()
-            .find_map(|r| g.engine().and_then(|en| en.edge(&r.1)))?;
+        let view = found
+            .and_then(|id| g.engine().and_then(|en| en.edge(&id)))
+            .or_else(|| {
+                e.rels
+                    .iter()
+                    .find_map(|r| g.engine().and_then(|en| en.edge(&r.1)))
+            })?;
         let quotes: Vec<(String, String)> = view
             .quotes
             .iter()
@@ -1804,12 +1749,6 @@ impl Workspace {
                 )
             })
             .collect();
-        let src = match view.origin {
-            delu_graph::Origin::Authored => "from your link".to_owned(),
-            delu_graph::Origin::Computed => format!("found by meaning \u{b7} {:.2}", view.weight),
-            _ => format!("from Delu, {}", super::day_month(view.at)),
-        };
-        let derived = !matches!(view.origin, delu_graph::Origin::Authored);
         let id = view.id.clone();
         let sz = self.gx.size.get();
         let open_rel = {
@@ -1820,6 +1759,36 @@ impl Workspace {
                 a
             };
             far.key.as_str().to_owned()
+        };
+        // Only a similar topic has its own "Not related" here; the rest is in the card's menu.
+        let similar = match &card {
+            Some(card) => super::note_cards::only_similar(card),
+            None => matches!(view.origin, delu_graph::Origin::Computed),
+        };
+        let source: Vec<String> = match &card {
+            Some(card) => self
+                .gx_card_foot(card, cx)
+                .into_iter()
+                .map(|l| l.words)
+                .filter(|words| !words.is_empty())
+                .collect(),
+            None => match view.origin {
+                delu_graph::Origin::Authored => Vec::new(),
+                delu_graph::Origin::Computed => vec!["Found on this device, no AI".into()],
+                _ => vec!["Found by Delu".into()],
+            },
+        };
+        let heading = match card {
+            Some(card) => self.gx_card_line(&card, super::note_cards::Spot::Line, window, cx),
+            None => div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .text_size(px(14.))
+                .font_weight(FontWeight(700.))
+                .child(sample(Filter::of(view.ty), 28., c(Token::Raised)))
+                .child(super::panel::capitalise(&view.label))
+                .into_any_element(),
         };
         Some(
             div()
@@ -1841,41 +1810,40 @@ impl Workspace {
                 .flex()
                 .flex_col()
                 .gap(px(6.))
-                .child(
+                .child({
+                    let (one, two) = (a.title.clone(), b.title.clone());
+                    let words = format!("{one} and {two}");
                     div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .text_size(px(14.))
-                        .font_weight(FontWeight(700.))
-                        .child(sample(Filter::of(view.ty), false, 28., c(Token::Raised)))
-                        .child(super::panel::capitalise(&view.label)),
-                )
+                        .debug_selector(move || format!("gx-peek-names {one} / {two}"))
+                        .truncate()
+                        .font_weight(FontWeight(650.))
+                        .child(words)
+                })
+                .child(heading)
                 .children(
                     quotes
                         .into_iter()
                         .map(|(t, q)| super::panel::quote(&t, &q, 3).into_any_element()),
                 )
-                .child(
+                .children(source.into_iter().map(|words| {
                     div()
                         .mt(px(4.))
                         .font_family(mono())
                         .text_size(px(11.))
                         .text_color(c(Token::Ink3))
-                        .child(src),
-                )
+                        .child(words)
+                }))
                 .child(
                     div()
                         .flex()
                         .gap(px(6.))
                         .mt(px(6.))
-                        .when(derived, |d| {
+                        .when(similar, |d| {
                             d.child(
                                 btn("pk-no", "Not related")
                                     .h(px(26.))
                                     .px(px(8.))
                                     .text_size(px(12.))
-                                    .child(kbd_s("D", c(Token::Ink3)))
                                     .on_click(cx.listener(move |w, _, window, cx| {
                                         w.gx_dismiss(&id, window, cx);
                                         w.gx.peek = None;
@@ -2473,10 +2441,7 @@ impl Workspace {
             left.push(crate::delu_reader::state::say::PERMISSION.to_owned());
         }
         let frame = self.gx.frame.borrow();
-        let hidden = Filter::ALL
-            .iter()
-            .filter(|f| self.gx.mask & f.bit() == 0)
-            .count();
+        let hidden = hidden_words(self.gx.mask);
 
         let (connected, loose) = scene.map_or((0, 0), |s| (s.connected(), s.loose.len()));
         let building = match st.phase {
@@ -2499,9 +2464,8 @@ impl Workspace {
             if let Some((d, t)) = building {
                 left.push(format!("Reading notes for meaning \u{b7} {d} of {t}"));
             } else {
-                let total = scene.map_or(0, |s| s.connections);
-                let shown = scene.map_or(0, |s| s.connections_visible(self.gx.mask));
-                let lines = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
+                let total = scene.map_or(0, |s| s.edges.len());
+                let shown = scene.map_or(0, |s| s.lines_visible(self.gx.mask));
                 let focus = if phone_focused || !self.gx_touch_phone() {
                     self.gx.selected.as_ref().map(|sel| {
                         let title = self
@@ -2510,14 +2474,12 @@ impl Workspace {
                             .find(|e| e.meta.rel.eq_ignore_ascii_case(sel))
                             .map(|e| crate::settings::display_title(&e.title))
                             .unwrap_or_else(|| sel.clone());
-                        let groups = self.gx_connections(sel, cx);
-                        let conn: usize = groups.iter().map(|(_, h)| h.len()).sum();
-                        let notes: std::collections::HashSet<String> = groups
+                        let connections = self
+                            .gx_cards(sel, cx)
                             .iter()
-                            .flat_map(|(_, h)| h)
-                            .filter_map(|h| h.other.note().map(|k| k.as_str().to_owned()))
-                            .collect();
-                        (title, self.gx.depth, conn, notes.len())
+                            .filter(|c| in_filter(c, self.gx.mask))
+                            .count();
+                        (title, self.gx.depth, connections)
                     })
                 } else {
                     None
@@ -2527,9 +2489,7 @@ impl Workspace {
                     areas: st.areas,
                     total,
                     shown,
-                    lines,
                     focus,
-                    small_no_areas: st.notes <= 10 && st.areas == 0,
                     short: self.gx_touch_phone(),
                 }));
                 if let Some(line) = self.gx_scope_line()
@@ -2537,21 +2497,14 @@ impl Workspace {
                 {
                     left.push(line);
                 }
-                if self.gx.mode == Mode::Proposed {
-                    left.push(format!(
-                        "{} of {} checks used this hour",
-                        st.checks_used, st.checks_cap
-                    ));
-                    left.push(format!(
-                        "${:.2} of ${:.2} spent today",
-                        st.spent_micro as f64 / 1_000_000.,
-                        st.cap_micro as f64 / 1_000_000.
-                    ));
-                }
             }
         }
         let guard = frame.as_ref().is_some_and(|f| f.guard);
         let phone = self.gx_touch_phone();
+        // a phone's line is one run that ends in an ellipsis: what is hidden leads it
+        if phone && let Some(words) = &hidden {
+            left.insert(0, words.clone());
+        }
         // A phone or tablet draws edge to edge: the footer's line sits above the home indicator,
         // as the note's status bar and the library's footer do (design-notes 11.10). The bar
         // itself keeps its 28 px and adds the inset below the line.
@@ -2610,31 +2563,26 @@ impl Workspace {
                     .child(e.display_line()),
             );
         }
-        if hidden > 0 {
+        if let Some(words) = hidden {
             row = row
-                // a phone's line is short: the count goes, its action stays (the filters sheet
-                // names what is hidden)
                 .when(!phone, |d| {
-                    d.child(div().text_color(c(Token::Ink2)).child(if hidden == 1 {
-                        format!(
-                            "{} hidden",
-                            Filter::ALL
-                                .iter()
-                                .find(|f| self.gx.mask & f.bit() == 0)
-                                .map_or("", |f| f.label())
-                        )
-                    } else {
-                        format!("{hidden} types hidden")
-                    }))
+                    d.child(
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "st-hidden".into())
+                            .text_color(c(Token::Ink2))
+                            .child(words),
+                    )
                 })
                 .child(
                     div()
                         .id("st-all")
                         .flex_none()
+                        .debug_selector(|| "st-all".into())
                         .text_color(c(Token::Ink2))
                         .underline()
                         .cursor_pointer()
-                        .child("Show all types")
+                        .child("Show all")
                         .on_click(cx.listener(|w, _, _, cx| {
                             w.gx.mask = ALL_ON;
                             cx.notify();
@@ -2676,6 +2624,7 @@ impl Workspace {
 
     /// The whole Graph screen, in place of the editor.
     pub(crate) fn gx_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.gx_need_similar(cx);
         let st = self.graph.read(cx).status();
         let notes = st.notes;
         let ready = notes >= 2;
@@ -2693,12 +2642,11 @@ impl Workspace {
                 // reserved empty strip that stopped the line at the panel's edge goes.
                 self.gx_cached_chips(cx)
             }
-            Mode::Tensions | Mode::Proposed if self.gx_touch_phone() => div().into_any_element(),
-            Mode::Tensions | Mode::Proposed => self.gx_view_row(cx).into_any_element(),
+            Mode::Tensions if self.gx_touch_phone() => div().into_any_element(),
+            Mode::Tensions => self.gx_view_row(cx).into_any_element(),
         };
         let body: AnyElement = match (mode, scene.clone()) {
-            (Mode::Tensions, _) => self.gx_tensions(cx),
-            (Mode::Proposed, _) => self.gx_proposed(cx),
+            (Mode::Tensions, _) => self.gx_tensions(window, cx),
             (Mode::Table, Some(s)) => {
                 // Item 40: the phone's filter button opens its sheet over the Table
                 // too (it was only wired over the canvas).
@@ -2792,38 +2740,27 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The notice strip when earlier-note search is off (spec 6.5).
+    /// The Graph's strip: the list's last line (ai-connections.md §5.2) in the same words, with
+    /// the same button and the same × state. A build that cannot find similar notes says so.
     pub(crate) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
-        let capability = meaning_search(self);
-        if self.gx.notice_dismissed || capability == MeaningSearch::Ready {
+        if !self.gx_notice_shows() {
             return None;
         }
         let touch = self.gx_touch();
-        let (line, turn_on) = match capability {
-            MeaningSearch::DesktopOnly => (
-                "Similar notes need search by meaning (30 MB, on this device). Off in this browser build.",
-                false,
-            ),
-            MeaningSearch::NeedsDownload => (
-                "Similar notes need search by meaning (30 MB, on this device).",
-                true,
-            ),
-            MeaningSearch::Ready => ("", false),
-        };
-        // The strip is as tall as its button and a margin; on a wide pane the line never wraps
-        // (it ends in an ellipsis when narrow). On a phone it wraps instead of cutting off
-        // mid-sentence (item 31), growing past that height as needed.
+        let line = self.gx_end_line();
+        let words = line.map_or(
+            "Similar notes work only in the desktop app and on Android.",
+            |l| l.words(super::last_line::own_model()),
+        );
+        // As tall as its button and a margin, and taller where the words wrap: never cut.
         let mut strip = div()
             .debug_selector(|| "gx-notice".into())
             .absolute()
             .left_0()
             .right_0()
             .top_0()
-            .when(touch, |d| {
-                d.min_h(px(super::page::notice_h(touch))).py(px(6.))
-            })
-            .when(!touch, |d| d.h(px(super::page::notice_h(touch))))
+            .min_h(px(super::page::notice_h(touch)))
+            .py(px(if touch { 6. } else { 3. }))
             .flex()
             .items_center()
             .gap(px(12.))
@@ -2834,45 +2771,58 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .text_size(px(12.5))
             .text_color(c(Token::Ink2))
-            .when(!touch, |d| d.whitespace_nowrap())
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .when(touch, |d| d.child(line))
-                    .when(!touch, |d| d.overflow_hidden().text_ellipsis().child(line)),
-            );
-        if turn_on {
+            .child(div().min_w_0().flex_1().child(words));
+        if let Some(line) = line {
             strip = strip.child(
-                btn("nt-on", "Turn on")
+                btn("nt-on", line.button())
                     .debug_selector(|| "gx-notice-btn".into())
                     .flex_none()
                     .h(px(super::page::notice_btn_h(touch)))
                     .text_size(px(12.))
-                    .on_click(cx.listener(|w, _, _, cx| {
-                        w.open_settings(crate::settings::Page::Reader, cx)
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        w.gx_press_line(line, cx);
+                        w.gx_line_not_in_list();
                     })),
             );
         }
-        Some(
-            strip
-                .child(
-                    div()
-                        .id("nt-x")
-                        .flex_none()
-                        .size(px(24.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .child(icon("dl-x", 16., c(Token::Ink3)))
-                        .on_click(cx.listener(|w, _, _, cx| {
+        // Download now is no offer to put away.
+        if !matches!(line, Some(EndLine::DownloadNow)) {
+            strip = strip.child(
+                div()
+                    .id("nt-x")
+                    .debug_selector(|| "gx-notice-x".into())
+                    .flex_none()
+                    .size(px(24.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .role(Role::Button)
+                    .aria_label("Hide this line")
+                    .child(icon("dl-x", 16., c(Token::Ink3)))
+                    .on_click(cx.listener(move |w, _, _, cx| match line {
+                        Some(line) => {
+                            w.gx_hide_line(line, cx);
+                            w.gx_line_not_in_list();
+                        }
+                        None => {
                             w.gx.notice_dismissed = true;
                             cx.notify();
-                        })),
-                )
-                .into_any_element(),
-        )
+                        }
+                    })),
+            );
+        }
+        Some(strip.into_any_element())
+    }
+
+    /// Whether the Graph's strip is up.
+    fn gx_notice_shows(&self) -> bool {
+        use crate::delu_sync::capability::{MeaningSearch, meaning_search};
+        if meaning_search(self) == MeaningSearch::DesktopOnly {
+            !self.gx.notice_dismissed
+        } else {
+            self.gx_end_line().is_some()
+        }
     }
 
     /// First open with at least 12 notes (spec 6.16). Shown once: dismissing it is kept in the preferences.
@@ -2880,10 +2830,10 @@ impl Workspace {
         if self.gx.onboarding_dismissed || crate::settings::prefs().graph.onboarded || notes < 12 {
             return None;
         }
-        let top = if self.gx.notice_dismissed || self.graph_embedder_on() {
-            16.
-        } else {
+        let top = if self.gx_notice_shows() {
             super::page::notice_h(self.gx_touch()) + 16.
+        } else {
+            16.
         };
         // a library with no areas gets the wording about loose notes; one with areas, the one about areas (never both)
         let loose = self
@@ -2903,7 +2853,7 @@ impl Workspace {
             ),
             None => (
                 "Your notes, grouped by how they connect".to_owned(),
-                "A dashed line is a relation Delu proposes; it counts only if you confirm it."
+                "Delu also finds notes that agree or disagree. Wrong? Change it on the line's card."
                     .to_owned(),
                 "Show tensions",
             ),
@@ -3053,6 +3003,20 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// Connections or the Graph is on screen: ask for similar notes, outside the draw.
+    pub(crate) fn gx_need_similar(&mut self, cx: &mut Context<Self>) {
+        // whether the files are here decides the words of the last line; looked up once
+        self.similar_check(cx);
+        if !self.similar_wants_load(cx) {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |w, cx| w.similar_need(true, cx));
+        })
+        .detach();
+    }
+
+    #[cfg(test)]
     pub(crate) fn graph_embedder_on(&self) -> bool {
         self.graph_embedder().is_some()
     }
@@ -3133,15 +3097,19 @@ pub(crate) fn fmt_n(n: usize) -> String {
 }
 
 /// The breadcrumb of the touch top bar: "Graph", then the view when it is not the graph itself.
-fn crumb_touch(mode: Mode, cx: &mut Context<Workspace>) -> Div {
+/// A phone's bar has room for one word, so it shows the view's name alone, whole; the arrow
+/// beside it goes back.
+fn crumb_touch(mode: Mode, phone: bool, cx: &mut Context<Workspace>) -> Div {
     let tail = match mode {
         Mode::Tensions => Some("Tensions"),
-        Mode::Proposed => Some("Proposed"),
         Mode::Graph | Mode::Table => None,
     };
     let crumb = crate::shell::chrome::crumb();
     match tail {
         None => crumb.child(crate::shell::chrome::crumb_title("Graph")),
+        Some(t) if phone => {
+            crumb.child(crate::shell::chrome::crumb_title_named(t, "gx-crumb-view"))
+        }
         Some(t) => crumb
             .child(
                 crate::shell::chrome::crumb_word("Graph")
@@ -3175,22 +3143,20 @@ pub(crate) struct StatusLineState {
     pub(crate) areas: usize,
     pub(crate) total: usize,
     pub(crate) shown: usize,
-    pub(crate) lines: usize,
-    /// Title, depth, unique neighbours and connections at that depth.
-    pub(crate) focus: Option<(String, u8, usize, usize)>,
-    pub(crate) small_no_areas: bool,
-    /// Phone strip: the long forms (the focus title, "shown of", the lines-drawn
-    /// sentence, and the library counts beside a focus) are dropped so the whole
-    /// line fits a 360 px strip without an ellipsis.
+    /// Title, depth and connections of the focused note.
+    pub(crate) focus: Option<(String, u8, usize)>,
+    /// Phone strip: the long forms (the focus title, "shown of" and the library counts
+    /// beside a focus) are dropped so the whole line fits a 360 px strip without an
+    /// ellipsis.
     pub(crate) short: bool,
 }
 
 pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
     let mut left = Vec::new();
-    if let Some((title, depth, conn, notes)) = &s.focus {
-        // Items 8/21: the focused note's own counts replace the library's, in
-        // plain words ("1 step out", "12 connections to 9 notes") with no
-        // second, contradicting note count beside the library total.
+    if let Some((title, depth, conn)) = &s.focus {
+        // Items 8/21: the focused note's own count replaces the library's, in
+        // plain words ("1 step out", "9 connections") with no second, contradicting
+        // note count beside the library total.
         if !s.short {
             left.push(title.clone());
         }
@@ -3200,11 +3166,9 @@ pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
             if *depth == 1 { "" } else { "s" }
         ));
         left.push(format!(
-            "{} connection{} to {} note{}",
+            "{} connection{}",
             fmt_n(*conn),
-            if *conn == 1 { "" } else { "s" },
-            fmt_n(*notes),
-            if *notes == 1 { "" } else { "s" }
+            if *conn == 1 { "" } else { "s" }
         ));
         return left;
     }
@@ -3229,13 +3193,6 @@ pub(crate) fn status_line(s: &StatusLineState) -> Vec<String> {
             if s.shown == 1 { "" } else { "s" }
         ));
     }
-    if s.small_no_areas && s.lines > 0 && !s.short {
-        left.push(format!(
-            "{} line{} drawn: a pair with several relations shares one line and a count",
-            fmt_n(s.lines),
-            if s.lines == 1 { "" } else { "s" }
-        ));
-    }
     left
 }
 
@@ -3244,59 +3201,35 @@ mod status_line_tests {
     use super::{StatusLineState, status_line};
 
     #[test]
-    fn a_library_with_areas_never_says_lines_drawn() {
+    fn a_library_says_its_notes_areas_and_connections() {
         let line = status_line(&StatusLineState {
             notes: 412,
             areas: 9,
             total: 12,
             shown: 12,
-            lines: 9,
             focus: None,
-            small_no_areas: false,
             short: false,
         })
         .join(" \u{b7} ");
         assert_eq!(line, "412 notes \u{b7} 9 areas \u{b7} 12 connections");
-        assert!(!line.contains("lines drawn"));
     }
 
     #[test]
-    fn the_ten_note_library_says_lines_drawn_in_full() {
-        let line = status_line(&StatusLineState {
-            notes: 10,
-            areas: 0,
-            total: 14,
-            shown: 14,
-            lines: 12,
-            focus: None,
-            small_no_areas: true,
-            short: false,
-        })
-        .join(" \u{b7} ");
-        assert_eq!(
-            line,
-            "10 notes \u{b7} 14 connections \u{b7} 12 lines drawn: a pair with several relations shares one line and a count"
-        );
-    }
-
-    #[test]
-    fn a_focus_names_the_focus_connection_and_note_counts() {
+    fn a_focus_names_the_focus_and_its_connections() {
         let line = status_line(&StatusLineState {
             notes: 2014,
             areas: 41,
             total: 6880,
             shown: 6880,
-            lines: 1234,
-            focus: Some(("Stop making cities build parking".into(), 1, 12, 9)),
-            small_no_areas: false,
+            focus: Some(("Stop making cities build parking".into(), 1, 12)),
             short: false,
         })
         .join(" \u{b7} ");
         // Item 8/21: no "focus:"/"depth" internal words, and no second note count
-        // beside the library's: the focused note's own counts say it plainly.
+        // beside the library's: the focused note's own count says it plainly.
         assert_eq!(
             line,
-            "Stop making cities build parking \u{b7} 1 step out \u{b7} 12 connections to 9 notes"
+            "Stop making cities build parking \u{b7} 1 step out \u{b7} 12 connections"
         );
     }
 
@@ -3307,9 +3240,7 @@ mod status_line_tests {
             areas: 41,
             total: 19210,
             shown: 6880,
-            lines: 1234,
             focus: None,
-            small_no_areas: false,
             short: false,
         })
         .join(" \u{b7} ");
@@ -3326,21 +3257,17 @@ mod status_line_tests {
             areas: 41,
             total: 19210,
             shown: 6880,
-            lines: 1234,
-            focus: Some(("Stop making cities build parking".into(), 1, 12, 9)),
-            small_no_areas: false,
+            focus: Some(("Stop making cities build parking".into(), 1, 12)),
             short: true,
         })
         .join(" \u{b7} ");
-        assert_eq!(line, "1 step out \u{b7} 12 connections to 9 notes");
+        assert_eq!(line, "1 step out \u{b7} 12 connections");
         let plain = status_line(&StatusLineState {
             notes: 2014,
             areas: 41,
             total: 6880,
             shown: 6880,
-            lines: 1234,
             focus: None,
-            small_no_areas: false,
             short: true,
         })
         .join(" \u{b7} ");

@@ -218,6 +218,8 @@ libgit2-sys = "0.18"
 openssl-sys = "0.9"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# The handler Network.framework's path monitor calls (src/delu_sync/link.rs); already in the graph through GPUI.
+block2 = "0.6"
 core-graphics = "0.24"
 core-foundation = "=0.10.0"
 objc = "0.2"
@@ -228,6 +230,8 @@ objc = "0.2"
 [dev-dependencies]
 gpui = { path = "../../vendor/gpui/crates/gpui", features = ["test-support", "debug-selectors"] }
 delu-doc = { workspace = true, features = ["test-state-root"] }
+# Tests only: the seeded `StdRng` that `#[gpui::test(iterations = N)]` passes (render_tests/notes_kept.rs).
+rand.workspace = true
 # Tests only: the offline stand-in client behind the test bridges. A dev-dependency, so no app
 # build (default, beta, release web, Android) enables it; `cargo xtask guard no-mock` proves it.
 delu-ai = { workspace = true, features = ["mock"] }

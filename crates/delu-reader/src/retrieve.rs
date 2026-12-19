@@ -166,13 +166,13 @@ impl KeywordIndex {
         }
     }
 
-    /// The best `limit` blocks of other notes that share keywords with `review`.
+    /// The best `limit` blocks of the notes `out` lets in that share keywords with `review`.
     ///
     /// Ties break by note id then block id, so the result is deterministic.
     pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &Workspace<V, C, I>,
-        own: &VaultPath,
+        out: &dyn Fn(&VaultPath) -> bool,
         review: &[BlockText],
         limit: usize,
     ) -> Vec<Earlier> {
@@ -182,7 +182,7 @@ impl KeywordIndex {
         }
         self.sync(ws);
         let mut scored: Vec<(usize, &VaultPath, &BlockSpot)> = Vec::new();
-        for (path, note) in self.notes.iter().filter(|(p, _)| *p != own) {
+        for (path, note) in self.notes.iter().filter(|(p, _)| !out(p)) {
             for (spot, kw) in &note.blocks {
                 let overlap = kw.intersection(&wanted).count();
                 if overlap >= MIN_OVERLAP {
@@ -212,7 +212,7 @@ pub(crate) fn retrieve<V: Vault, C: Clock, I: IdGen>(
     review: &[BlockText],
     limit: usize,
 ) -> Vec<Earlier> {
-    KeywordIndex::default().retrieve(ws, own, review, limit)
+    KeywordIndex::default().retrieve(ws, &|p| p == own, review, limit)
 }
 
 #[cfg(test)]
@@ -310,14 +310,17 @@ mod tests {
         let own = VaultPath::new("zz.md").unwrap();
         let mut idx = KeywordIndex::default();
         let q = review("parking mandates housing");
-        assert_eq!(idx.retrieve(&w, &own, &q, 5).len(), 1);
+        assert_eq!(idx.retrieve(&w, &|p| *p == own, &q, 5).len(), 1);
         let a = VaultPath::new("a.md").unwrap();
         let h = idx.notes[&a].hash;
-        assert_eq!(idx.retrieve(&w, &own, &q, 5).len(), 1);
+        assert_eq!(idx.retrieve(&w, &|p| *p == own, &q, 5).len(), 1);
         assert_eq!(idx.notes[&a].hash, h);
         block_on(w.apply_block_edit(&a, 0, "Tomatoes need sun and water every summer day."))
             .unwrap();
-        assert!(idx.retrieve(&w, &own, &q, 5).is_empty(), "the edit is seen");
+        assert!(
+            idx.retrieve(&w, &|p| *p == own, &q, 5).is_empty(),
+            "the edit is seen"
+        );
         assert_ne!(idx.notes[&a].hash, h);
     }
 

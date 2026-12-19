@@ -14,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use delu_graph::EdgeId;
 use gpui::*;
 
 use super::HoverFade;
@@ -115,8 +114,6 @@ pub(crate) struct Input {
     pub(crate) show_all: bool,
     pub(crate) touch: bool,
     pub(crate) path: Option<PathMark>,
-    /// A relation being drawn in: its id and how far along (0 to 1).
-    pub(crate) draw: Option<(EdgeId, f32)>,
     /// The notes the scope button keeps in full ink (its number changes with the set), if it narrows them.
     pub(crate) scope: Option<(u64, Rc<HashSet<u32>>)>,
     /// Something moves (a path being drawn, a line drawing in): the canvas asks for frames until it is whole.
@@ -152,7 +149,6 @@ struct Key {
     show_all: bool,
     touch: bool,
     path: Option<PathMark>,
-    draw: Option<(EdgeId, u32)>,
     scope: u64,
     cam: [u32; 3],
     size: [u32; 2],
@@ -173,12 +169,11 @@ struct Key {
 }
 
 impl Key {
-    /// What the lines' geometry depends on: all but where the camera is (a pan), how far a line is drawn in and how far
+    /// What the lines' geometry depends on: all but where the camera is (a pan), how far
     /// the others have faded. A zoom changes `cam[2]`, so it is kept.
     fn epoch(&self) -> Self {
         let mut k = self.clone();
         k.cam = [0, 0, self.cam[2]];
-        k.draw = k.draw.map(|(id, _)| (id, 0));
         k.hover.1 = 0;
         // the planes move the notes and labels on screen, not the line geometry: a pan keeps its cached paths
         k.planes = Depth::default();
@@ -1176,7 +1171,6 @@ impl GraphCanvas {
             show_all: inp.show_all,
             touch: inp.touch,
             path: inp.path.clone().filter(|m| !m.nodes.is_empty()),
-            draw: inp.draw.as_ref().map(|(id, t)| (id.clone(), t.to_bits())),
             scope: inp.scope.as_ref().map_or(0, |s| s.0),
             cam: [cam.x.to_bits(), cam.y.to_bits(), cam.zoom.to_bits()],
             size: [size[0].to_bits(), size[1].to_bits()],
@@ -1305,7 +1299,6 @@ impl GraphCanvas {
                     show_all: inp.show_all,
                     touch: inp.touch,
                     hover: near.as_deref().map(|s| (s, level)),
-                    draw: inp.draw.as_ref().map(|(id, t)| (id, *t)),
                     depth: planes,
                     // the card: left 20 + 320 wide, top 16 (52 under the notice), ~170 tall
                     card: inp.onboarding.then_some([0., 0., 352., 232.]),

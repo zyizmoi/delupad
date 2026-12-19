@@ -644,7 +644,10 @@ fn open_keys(
     // Only the keyboard lights one (the ring flag is true after a key, false after a press);
     // opened by a press, the menu itself keeps the focus, so ↓ goes to the first row, ↑ to the
     // last and ↩ runs nothing.
-    let lit = first_row || keyboard || super::focus::visible();
+    // A tap is not the keys, though the last key typed still marks the ring's flag: the press
+    // that clears it may not reach the window's root (a touch, or a press from a sheet).
+    let keyed = super::focus::visible() && !window.last_input_was_touch();
+    let lit = first_row || keyboard || keyed;
     if let Some(field) = entry {
         window.focus(&field, cx);
     } else if !walks && lit {

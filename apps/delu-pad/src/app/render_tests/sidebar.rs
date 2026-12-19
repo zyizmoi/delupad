@@ -1115,7 +1115,7 @@ fn links_is_whole_or_the_glyph_never_gone_from_700_up(cx: &mut TestAppContext) {
         for title in ["Parking", long_title] {
             let rel = format!("{folder}/{title}.md");
             open_links_sweep_note(&ws, cx, &rel);
-            let expected_all = ws.read_with(cx, |w, cx| w.gx_chip(cx).map(|(all, _, _)| all));
+            let expected_all = ws.read_with(cx, |w, cx| w.gx_chip(cx).map(|(all, _)| all));
             assert!(
                 expected_all.is_some_and(|all| all >= seeded),
                 "{rel}: panel counts at least the seeded links (got {expected_all:?})"
@@ -1182,6 +1182,45 @@ fn the_margin_has_no_cadence_row_at_any_width(cx: &mut TestAppContext) {
             "no cadence button at {w} px wide"
         );
     }
+}
+
+/// Rest 8: with questions off the schedule commands tick nothing and save nothing; the press
+/// is answered with the way to turn questions on.
+#[gpui::test]
+fn the_schedule_commands_say_questions_are_off(cx: &mut TestAppContext) {
+    use crate::delu_settings::Cadence;
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.questions_enabled = false, cx)
+    });
+    draw(cx, &ws, (1440., 900.));
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_search(window, cx);
+            w.search.update(cx, |f, cx| f.set_text(">Read", cx));
+            cx.notify();
+        })
+    });
+    draw(cx, &ws, (1440., 900.));
+    assert!(cx.debug_bounds("pal-cadence-now").is_none(), "no tick");
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ix = w
+                .palette_rows(cx)
+                .iter()
+                .position(|r| {
+                    matches!(r, crate::delu_palette::Row::Command(c)
+                        if crate::delu_palette::COMMANDS[*c].act
+                            == crate::delu_palette::Act::CadenceOnAsk)
+                })
+                .expect("the command is listed");
+            w.run_palette_row(ix, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    assert_eq!(crate::settings::prefs().reader.cadence, Cadence::Paragraph);
+    assert!(cx.debug_bounds("toaster").is_some(), "it says why");
 }
 
 /// The palette commands set the schedule: each is saved like Settings does, the bridge
