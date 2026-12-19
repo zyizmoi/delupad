@@ -1,14 +1,21 @@
 #!/bin/sh
-# Blocks a commit that stages a provider key or private key (cargo xtask guard secrets --staged), that names
+# Blocks a commit made under any identity but the project's GitHub noreply address (scripts/check-identity.sh), one
+# that stages a provider key or private key (cargo xtask guard secrets --staged), that names
 # the old fork outside docs (cargo xtask guard brand), and one whose staged Rust files are not rustfmt-clean
 # (CI's first step is cargo xtask fmt --check).
 # Enabled by scripts/install-hooks.sh (git config core.hooksPath .githooks). Bypass: git commit --no-verify.
 # Checks only staged .rs files for secrets and format, skips vendored code (any vendor/ directory) and merge
 # commits. Paths are matched by glob, so it works for app/ and apps/<name>/ layouts and inside git worktrees.
 
-git rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1 && exit 0
-
 cd "$(git rev-parse --show-toplevel)" || exit 0
+
+# Only the project's GitHub noreply identity may commit here (scripts/check-identity.sh). Checked first and for merge
+# commits too, so a wrong git config is found before anything else runs.
+if [ -x scripts/check-identity.sh ]; then
+  sh scripts/check-identity.sh --config || exit 1
+fi
+
+git rev-parse -q --verify MERGE_HEAD > /dev/null 2>&1 && exit 0
 PATH="$HOME/.cargo/bin:$PATH"
 
 # Secret scan of the staged files. Uses the built xtask (scripts/xtask.sh): this worktree's, else the main
