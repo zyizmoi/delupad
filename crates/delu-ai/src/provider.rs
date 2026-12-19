@@ -210,7 +210,8 @@ pub fn host_is_loopback(host: &str, bracketed: bool) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ConfigError {
-    /// The model name is empty.
+    /// No model is picked and the provider has no default to stand in
+    /// ([`ProviderKind::default_model`]).
     #[error("Choose a model in Settings \u{203a} Delu AI.")]
     NoModel,
     /// The provider needs the user to accept its warning first.
@@ -266,11 +267,30 @@ impl ProviderConfig {
         }
     }
 
-    /// The model reference for requests.
+    /// The model this config runs: the pick, or with no pick (an empty saved model) the
+    /// provider's own default ([`ProviderKind::default_model`]). Empty only for a provider
+    /// with no default, which [`ProviderConfig::validate`] refuses.
+    ///
+    /// ```
+    /// use delu_ai::{GO_DEFAULT_MODEL, ProviderConfig, ProviderKind};
+    /// assert_eq!(ProviderConfig::new(ProviderKind::OpenCodeGo, "").effective_model(), GO_DEFAULT_MODEL);
+    /// assert_eq!(ProviderConfig::new(ProviderKind::OpenCodeGo, "glm-5.2").effective_model(), "glm-5.2");
+    /// assert_eq!(ProviderConfig::new(ProviderKind::Ollama, " ").effective_model(), "");
+    /// ```
+    pub fn effective_model(&self) -> &str {
+        let pick = self.model.trim();
+        if pick.is_empty() {
+            self.provider.default_model().unwrap_or("")
+        } else {
+            &self.model
+        }
+    }
+
+    /// The model reference for requests ([`ProviderConfig::effective_model`]).
     pub fn model_ref(&self) -> ModelRef {
         ModelRef {
             provider: self.provider.clone(),
-            model: self.model.clone(),
+            model: self.effective_model().to_owned(),
         }
     }
 
@@ -279,7 +299,7 @@ impl ProviderConfig {
     /// # Errors
     /// See [`ConfigError`].
     pub fn validate(&self, web: bool) -> Result<(), ConfigError> {
-        if self.model.trim().is_empty() {
+        if self.effective_model().is_empty() {
             return Err(ConfigError::NoModel);
         }
         if web && !self.provider.available_on_web() {
@@ -435,6 +455,38 @@ mod tests {
                 .capabilities()
                 .explicit_cache_breakpoints
         );
+    }
+
+    #[test]
+    fn no_pick_is_the_providers_default_and_only_a_provider_without_one_says_no_model() {
+        // One owner: an empty model resolves through `ProviderKind::default_model`, in
+        // validate and in the model the request names.
+        for kind in [ProviderKind::OpenCodeGo, ProviderKind::OpenCode] {
+            let default = kind.default_model().expect("a default");
+            for empty in ["", "  "] {
+                let mut c = ProviderConfig::new(kind.clone(), empty);
+                c.accepted_warning = true;
+                assert_eq!(c.validate(false), Ok(()), "{kind:?} with no pick");
+                assert_eq!(c.effective_model(), default);
+                assert_eq!(c.model_ref().model, default);
+            }
+            let mut picked = ProviderConfig::new(kind.clone(), "glm-5.2");
+            picked.accepted_warning = true;
+            assert_eq!(picked.model_ref().model, "glm-5.2", "a pick stays a pick");
+        }
+        for kind in [
+            ProviderKind::Anthropic,
+            ProviderKind::Ollama,
+            ProviderKind::LmStudio,
+            ProviderKind::OpenAiCompatible {
+                base_url: "http://localhost:8080/v1".into(),
+            },
+        ] {
+            assert_eq!(kind.default_model(), None, "{kind:?}");
+            let mut c = ProviderConfig::new(kind.clone(), "");
+            c.accepted_warning = true;
+            assert_eq!(c.validate(false), Err(ConfigError::NoModel), "{kind:?}");
+        }
     }
 
     #[test]
