@@ -184,7 +184,9 @@ lane_for() {
         ;;
       --filterset=* | -E?*) lf_filtered=1 ;;
       -P | --partition | --retries | --test-threads | --build-jobs | --run-ignored | --archive-file | \
-        --message-format | --max-fail | --user-config-file | --config-file | --tool-config-file)
+        --message-format | --message-format-version | --max-fail | --user-config-file | --config-file | \
+        --tool-config-file | --status-level | --final-status-level | --success-output | --failure-output | \
+        --show-progress | --max-progress-running | --no-tests | --stress-count | --stress-duration)
         # nextest options that take a value (the nextest profile after -P is not a cargo profile)
         if [ "$#" -gt 0 ]; then shift; fi
         ;;
