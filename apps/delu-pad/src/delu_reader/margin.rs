@@ -152,7 +152,7 @@ impl Render for MarginView {
         };
         let r = &ws.read(cx).reader;
         let (cards, selected, replying) = (r.cards.clone(), r.selected.clone(), r.replying.clone());
-        let drafts = r.reply_drafts.clone();
+        let drafts = r.drafts.clone();
         // the comments hidden with their Undo on offer: when the offer ends, and if it was a deletion
         let undo: Vec<(String, web_time::Instant, bool)> = cx
             .try_global::<UndoList>()
@@ -174,7 +174,7 @@ impl Render for MarginView {
             r.note_field.clone(),
         );
         // The note whose save failed: its card carries the retry line.
-        let failed_note = r.comment_failed.as_ref().map(|(id, _, _)| id.clone());
+        let failed_note = r.comment_failed.as_ref().map(|(id, _)| id.clone());
         let keys = card_keys(r, window, cx);
         let comments_trouble = r.comments_trouble;
         let card_failed = r.card_failed.clone();
@@ -405,7 +405,10 @@ impl Render for MarginView {
         // The position total is the one comment count (yours and Delu's
         // together, PO-FINDINGS 58): the bar, the pill and the card
         // position all count the same set, in document order.
-        let live = cards.iter().filter(|c| c.state != State::Dismissed).count();
+        let live = cards
+            .iter()
+            .filter(|c| c.state != State::Dismissed && !c.is_draft())
+            .count();
         let col = div()
             .id("reader-margin")
             .relative()
@@ -430,9 +433,15 @@ impl Render for MarginView {
                     && c.state == State::Dismissed
                     && editing.as_deref() != Some(c.id.as_str());
                 let open = *open && !dismissed;
-                if c.state != State::Dismissed {
+                if c.state != State::Dismissed && !c.is_draft() {
                     seen_live += 1;
                 }
+                // a comment not yet sent is no position among the comments
+                let at = if c.is_draft() {
+                    (0, 0)
+                } else {
+                    (seen_live, n_live)
+                };
                 let measure = {
                     let (heights, id, entity) = (heights.clone(), c.id.clone(), entity.clone());
                     canvas(
@@ -493,6 +502,7 @@ impl Render for MarginView {
                         failed_note.as_deref() == Some(c.id.as_str()),
                         card_failed_text(&card_failed, &c.id),
                         hls.iter().any(|h| h.quote == c.quote),
+                        drafts.get(&c.id).cloned(),
                         note_field.clone(),
                         now,
                         cx,
@@ -507,7 +517,7 @@ impl Render for MarginView {
                         drafts.get(&c.id).cloned(),
                         card_failed_text(&card_failed, &c.id),
                         field.clone(),
-                        (seen_live, n_live),
+                        at,
                         now,
                         drifts.get(&c.id).is_some_and(|d| d.is_zero()),
                         cx,
@@ -586,7 +596,7 @@ impl Render for MarginView {
                             drafts.get(&c.id).cloned(),
                             None,
                             field.clone(),
-                            (seen_live, n_live),
+                            at,
                             now,
                             false,
                             cx,
@@ -619,6 +629,7 @@ impl Render for MarginView {
                             false,
                             None,
                             hls.iter().any(|h| h.quote == c.quote),
+                            None,
                             note_field.clone(),
                             now,
                             cx,
@@ -633,7 +644,7 @@ impl Render for MarginView {
                             drafts.get(&c.id).cloned(),
                             None,
                             field.clone(),
-                            (seen_live, n_live),
+                            at,
                             now,
                             false,
                             cx,
@@ -1019,7 +1030,7 @@ impl MarginView {
         // opening yours never changes the total under the other tabs.
         let live: Vec<&Card> = cards
             .iter()
-            .filter(|c| c.state != State::Dismissed)
+            .filter(|c| c.state != State::Dismissed && !c.is_draft())
             .collect();
         // the phone sheet stays alive for its exit (design/motion.md, "Phone bottom sheet")
         let sheet_now = compact && shown;
@@ -1550,31 +1561,23 @@ fn card(
         }))
         .child(label_row(c, open, pos));
     // A half-typed reply waits in its card, in the field's own box; a press opens the field on it.
+    // The box of a comment not yet sent is the card's own: a press on it opens that comment's field
+    // (the card's press), not a reply.
+    let unsent = c.is_draft();
     let waiting = draft.filter(|_| !replying).map(|words| {
         let id = c.id.clone();
-        div()
+        draft_box(words)
             .id(SharedString::from(format!("draft-{}", c.id)))
             .debug_selector(|| "reply-draft".into())
-            .w_full()
-            .rounded(px(6.))
-            .border_1()
-            .border_color(color::input())
-            .bg(color::field())
-            .px(px(8.))
-            .py(px(4.))
-            .cursor_text()
-            .font_family(theme::PROSE_FONT)
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .text_color(ink(Token::Ink2))
-            .child(words)
-            .on_click(cx.listener(move |this, _, window, cx| {
-                cx.stop_propagation();
-                let id = id.clone();
-                let _ = this
-                    .ws
-                    .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
-            }))
+            .when(!unsent, |d| {
+                d.on_click(cx.listener(move |this, _, window, cx| {
+                    cx.stop_propagation();
+                    let id = id.clone();
+                    let _ = this
+                        .ws
+                        .update(cx, |w, cx| w.reader_begin_reply(&id, window, cx));
+                }))
+            })
     });
     if !open {
         // closed: marginalia, no box
@@ -1795,6 +1798,25 @@ fn card(
         .child(col)
 }
 
+/// Unsent words waiting in a card, in the field's own box: a half-typed reply, or a comment of
+/// your own not yet sent. One face for both, so a draft looks the same wherever it waits.
+fn draft_box(words: String) -> Div {
+    div()
+        .w_full()
+        .rounded(px(6.))
+        .border_1()
+        .border_color(color::input())
+        .bg(color::field())
+        .px(px(8.))
+        .py(px(4.))
+        .cursor_text()
+        .font_family(theme::PROSE_FONT)
+        .text_size(px(14.))
+        .line_height(px(20.))
+        .text_color(ink(Token::Ink2))
+        .child(words)
+}
+
 /// A note of the author's (mockup `.mn.k-you`): a pear swatch, "You", what it is on, then the words in
 /// the author's own serif, italic. Open: when it was made, and Edit and Delete. Editing: the field.
 fn own_card(
@@ -1805,6 +1827,7 @@ fn own_card(
     failed: bool,
     card_failed_line: Option<String>,
     on_highlight: bool,
+    draft: Option<String>,
     field: Entity<crate::input::TextField>,
     now: i64,
     cx: &mut Context<MarginView>,
@@ -1889,7 +1912,17 @@ fn own_card(
                     }),
             );
     } else {
-        col = col.child(words(c.body.clone()));
+        if c.is_draft() {
+            // not sent yet: its words wait in the field's own box, as an unsent reply's do; a
+            // press on the card opens the field again
+            col = col.children(draft.map(|w| {
+                div()
+                    .pl(px(28.))
+                    .child(draft_box(w).debug_selector(|| "comment-draft".into()))
+            }));
+        } else {
+            col = col.child(words(c.body.clone()));
+        }
         if open {
             col = col.child(
                 div()

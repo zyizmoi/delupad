@@ -1483,7 +1483,7 @@ impl Bridge {
     /// note. The person's words, so they stay until sent, emptied, or the card
     /// or the note is gone for good. `None` when the file is there and cannot
     /// be read, which is not the same as no drafts.
-    pub(crate) fn reply_drafts(&self, note: &str) -> Option<BTreeMap<String, String>> {
+    pub(crate) fn drafts(&self, note: &str) -> Option<BTreeMap<String, String>> {
         let Some(file) = drafts_file(note) else {
             return Some(BTreeMap::new());
         };
@@ -1496,7 +1496,7 @@ impl Bridge {
     /// Keeps `drafts` as that note's half-typed replies; an empty map removes
     /// the file. False when it could not be written (the words are still in
     /// memory, and the next save tries again).
-    pub(crate) fn set_reply_drafts(&self, note: &str, drafts: &BTreeMap<String, String>) -> bool {
+    pub(crate) fn set_drafts(&self, note: &str, drafts: &BTreeMap<String, String>) -> bool {
         let Some(file) = drafts_file(note) else {
             return false;
         };
@@ -2453,6 +2453,19 @@ impl Bridge {
             self.refresh_home(&id);
         }
         Ok(made)
+    }
+
+    /// Whether a comment on `selected` could be anchored in the note's mirror; the same test
+    /// [`Self::annotate_user`] makes, with nothing written.
+    pub(crate) fn check_anchor(
+        &self,
+        path: &str,
+        selected: &str,
+        before: &str,
+        after: &str,
+    ) -> Result<(), BridgeError> {
+        let vp = Self::path(path)?;
+        self.mirror_range(&vp, selected, before, after).map(drop)
     }
 
     /// Deletes an annotation of the author's choosing (a highlight, a note, a detached one).

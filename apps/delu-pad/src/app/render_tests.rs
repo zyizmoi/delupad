@@ -2955,6 +2955,20 @@ fn note_snapshot(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> (String,
     })
 }
 
+/// A note's bytes without the id block the first comment puts at its top (the note needs an
+/// id when its first comment is sent, and not before): what is left is the writer's own file.
+fn without_id_block(bytes: &[u8]) -> Vec<u8> {
+    let text = String::from_utf8_lossy(bytes);
+    if let Some((front, body)) = text
+        .strip_prefix("---\n")
+        .and_then(|r| r.split_once("\n---\n"))
+        && front.lines().all(|l| l.starts_with("delu-id:"))
+    {
+        return body.as_bytes().to_vec();
+    }
+    bytes.to_vec()
+}
+
 fn body_text(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,

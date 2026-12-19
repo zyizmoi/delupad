@@ -742,6 +742,34 @@ pub(crate) fn ago(now_ms: i64, at_ms: i64) -> String {
 }
 
 impl Card {
+    /// The card of a comment being written and not yet sent: it has no annotation, and stands
+    /// in the margin (and keeps its words) only through the draft store. Never counted, and
+    /// it has no Edit or Delete: the words are written in its field, and Done sends them.
+    pub(crate) fn draft(place: &super::own::Place) -> Self {
+        Self {
+            id: place.id(),
+            kind: Kind::Comment,
+            label: kinds::style(Kind::Comment).label,
+            fallacy: None,
+            title: String::new(),
+            body: String::new(),
+            hint: None,
+            question: None,
+            sources: Vec::new(),
+            state: State::Open,
+            thread: Vec::new(),
+            quote: place.selected.clone(),
+            block: None,
+            model: String::new(),
+            at: 0,
+        }
+    }
+
+    /// True for a comment not yet sent (see [`Card::draft`]).
+    pub(crate) fn is_draft(&self) -> bool {
+        super::own::is_draft_id(&self.id)
+    }
+
     /// A note the author wrote (drawn in the author's serif, with Edit and Delete), not the reader's.
     pub(crate) fn is_own(&self) -> bool {
         self.kind.is_user()
@@ -871,18 +899,15 @@ pub(crate) struct DeluReader {
     pub(crate) detached_open: bool,
     /// The author's own note being written or rewritten.
     pub(crate) editing: Option<String>,
-    /// A note just made and still empty: removed again if left empty.
-    pub(crate) fresh: bool,
     /// The words that note had when its field opened, for Esc and Cancel.
     pub(crate) edit_before: String,
     /// The words last written from the field.
     pub(crate) edit_kept: String,
     /// The note being written whose save failed at a flush (quit, switch,
-    /// save): its annotation id, why it could not be saved, and whether it
-    /// was fresh. The field keeps its words and `editing` is restored, so
+    /// save): its annotation id and why it could not be saved. The field keeps its words and `editing` is restored, so
     /// Try again can resubmit and Cancel leaves the half-written note
     /// open; only leaving without it clears them.
-    pub(crate) comment_failed: Option<(String, String, bool)>,
+    pub(crate) comment_failed: Option<(String, String)>,
     /// What the comments' line says, if anything: opening them failed, or
     /// the ones on screen could not take a change. The margin shows one
     /// plain line where the comments are, with Try again — never the
@@ -926,10 +951,11 @@ pub(crate) struct DeluReader {
     /// The note whose reply field is open.
     pub(crate) replying: Option<String>,
     pub(crate) reply_field: Entity<TextField>,
-    /// Half-typed replies by annotation id, saved beside their note's
-    /// comments (`Workspace::reader_keep_replies`): a reply is never sent by
-    /// itself, so the words wait here and show again in their card.
-    pub(crate) reply_drafts: HashMap<String, String>,
+    /// The one owner of every unsent text: half-typed replies by card id, and comments
+    /// being written by their place ([`super::own::Place`] id; no annotation exists until
+    /// Done). Saved beside their note's comments (`Workspace::reader_keep_drafts`): nothing
+    /// is sent by itself, so the words wait here and show again in their card.
+    pub(crate) drafts: HashMap<String, String>,
     /// Per note id, the drafts as this window last read or wrote them on
     /// disk: what tells a change made here from one made in another window.
     pub(crate) drafts_saved: HashMap<String, BTreeMap<String, String>>,
@@ -1070,7 +1096,6 @@ impl DeluReader {
             detached_hint_until: 0,
             detached_hint_id: None,
             editing: None,
-            fresh: false,
             edit_before: String::new(),
             edit_kept: String::new(),
             comment_failed: None,
@@ -1097,7 +1122,7 @@ impl DeluReader {
             hover: None,
             replying: None,
             reply_field: cx.new(|cx| TextField::new("Argue back", cx)),
-            reply_drafts: HashMap::new(),
+            drafts: HashMap::new(),
             drafts_saved: HashMap::new(),
             drafts_due: None,
             offered: Vec::new(),
@@ -1402,9 +1427,12 @@ impl DeluReader {
 
     /// Every comment standing in the margin of the open note, in document
     /// order: Delu's and your own, dismissed excluded. Detached comments
-    /// are counted apart, where the Detached list shows them.
+    /// are counted apart, where the Detached list shows them. A comment
+    /// not yet sent (a draft) is no comment yet: it is not counted.
     pub(crate) fn comments(&self) -> impl Iterator<Item = &Card> {
-        self.cards.iter().filter(|c| c.state != State::Dismissed)
+        self.cards
+            .iter()
+            .filter(|c| c.state != State::Dismissed && !c.is_draft())
     }
 
     /// The Detached list as drawn: its live entries, with the deleted ones still on offer back

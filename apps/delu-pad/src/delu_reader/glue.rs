@@ -789,14 +789,15 @@ impl Workspace {
         }
     }
 
-    /// Saves the open note's half-typed replies beside its comments and
-    /// brings back the ones kept there: words a person typed are never lost,
-    /// and never sent by themselves. Called wherever a half-typed comment is
-    /// saved, after a pause in typing a reply, when a draft goes, and when the
-    /// window comes forward. Another window may hold the same note, so each
-    /// draft is settled by [`merge_draft`], the open field's included.
-    pub(crate) fn reader_keep_replies(&mut self, cx: &mut gpui::App) {
-        self.reader_stash_reply(cx);
+    /// Saves the open note's unsent texts (half-typed replies, and comments
+    /// written and not yet sent) beside its comments and brings back the ones
+    /// kept there: words a person typed are never lost, and never sent by
+    /// themselves. Called wherever a half-typed comment is saved, after a
+    /// pause in typing, when a draft goes, and when the window comes forward.
+    /// Another window may hold the same note, so each draft is settled by
+    /// [`merge_draft`], the open field's included.
+    pub(crate) fn reader_keep_drafts(&mut self, cx: &mut gpui::App) {
+        self.reader_stash_drafts(cx);
         if cx.try_global::<crate::app::DataRemoved>().is_some() {
             return;
         }
@@ -809,15 +810,35 @@ impl Workspace {
         };
         let base = self.reader.drafts_saved.remove(&note).unwrap_or_default();
         // A file that cannot be read says nothing: as if no one else had written.
-        let disk = b.reply_drafts(&note).unwrap_or_else(|| base.clone());
+        let disk = b.drafts(&note).unwrap_or_else(|| base.clone());
         let cards = b.annotations(path);
         let mut ids: BTreeSet<String> = disk.keys().chain(base.keys()).cloned().collect();
         ids.extend(cards.iter().map(|a| a.id.to_string()));
+        // A comment not yet sent has no card in the store: its draft is its only mark. Only the
+        // ones on words of this note are its own (a note with no id keeps its drafts in memory
+        // until it has one, and they must not be written into another note's file).
+        let texts = self.reader_block_texts(cx);
+        let plain: Vec<&str> = texts.iter().map(|(_, t)| t.as_str()).collect();
+        let here = |id: &String| {
+            self.reader.editing.as_ref() == Some(id)
+                || own::Place::from_id(id).is_some_and(|p| {
+                    anchor::locate_multi(&plain, &p.selected, &p.before, &p.after).is_some()
+                })
+        };
+        let unsent: Vec<String> = self
+            .reader
+            .drafts
+            .keys()
+            .filter(|id| own::is_draft_id(id) && here(id))
+            .cloned()
+            .collect();
+        ids.extend(unsent);
         let mut next = BTreeMap::new();
         let mut changed = false;
         let mut open_field = None;
+        let mut open_note = None;
         for id in ids {
-            let mine = self.reader.reply_drafts.get(&id);
+            let mine = self.reader.drafts.get(&id);
             let mut kept = merge_draft(base.get(&id), mine, disk.get(&id));
             // A card dismissed or deleted past its undo (in any window) is gone for good, its
             // draft with it.
@@ -835,9 +856,12 @@ impl Workspace {
                 if self.reader.replying.as_ref() == Some(&id) {
                     open_field = Some(kept.clone().unwrap_or_default());
                 }
+                if self.reader.editing.as_ref() == Some(&id) {
+                    open_note = Some(kept.clone().unwrap_or_default());
+                }
                 match &kept {
-                    Some(text) => self.reader.reply_drafts.insert(id.clone(), text.clone()),
-                    None => self.reader.reply_drafts.remove(&id),
+                    Some(text) => self.reader.drafts.insert(id.clone(), text.clone()),
+                    None => self.reader.drafts.remove(&id),
                 };
             }
             if let Some(text) = kept {
@@ -846,7 +870,7 @@ impl Workspace {
         }
         // After a write that fails, what was read is the base: these words still
         // count as new here, and the next save tries again.
-        let saved = if next == disk || b.set_reply_drafts(&note, &next) {
+        let saved = if next == disk || b.set_drafts(&note, &next) {
             next
         } else {
             disk
@@ -859,35 +883,52 @@ impl Workspace {
                 .reply_field
                 .update(cx, |f, cx| f.take_text(&text, cx));
         }
+        if let Some(text) = open_note {
+            self.reader
+                .note_field
+                .update(cx, |f, cx| f.take_text(&text, cx));
+        }
         if changed {
             self.reader_notify_margin(cx);
         }
     }
 
-    /// A keystroke in the reply field: one save when the typing pauses.
-    fn reader_reply_typed(&mut self, cx: &mut Context<Self>) {
+    /// A keystroke in the reply field or in the field of a comment not yet sent: one save when
+    /// the typing pauses.
+    fn reader_draft_typed(&mut self, cx: &mut Context<Self>) {
         // The words are the card's draft the moment they are typed: the field only shows them,
         // and the pause below decides when they reach the file. Whatever rebuilds the panel
         // around the field, the draft is there to read back.
-        self.reader_stash_reply(cx);
+        self.reader_stash_drafts(cx);
         self.reader.drafts_due = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(crate::app::SAVE_DELAY).await;
-            let _ = this.update(cx, |w, cx| w.reader_keep_replies(cx));
+            let _ = this.update(cx, |w, cx| w.reader_keep_drafts(cx));
         }));
     }
 
-    /// Keeps the open reply field's words as that note's draft (an emptied
-    /// field clears it). A reply is never sent by itself: it costs money,
-    /// so leaving the note keeps the words instead of sending them.
-    pub(crate) fn reader_stash_reply(&mut self, cx: &gpui::App) {
-        let Some(id) = self.reader.replying.clone() else {
-            return;
-        };
-        let text = self.reader.reply_field.read(cx).text.to_string();
-        if text.trim().is_empty() {
-            self.reader.reply_drafts.remove(&id);
-        } else {
-            self.reader.reply_drafts.insert(id, text);
+    /// Keeps the open fields' words as their drafts (an emptied field clears it): the reply
+    /// field's under its card, and the comment field's when that comment is not yet sent. Nothing
+    /// is sent by itself (a reply costs money, a comment is the person's to finish), so leaving
+    /// the note keeps the words instead of sending them.
+    pub(crate) fn reader_stash_drafts(&mut self, cx: &gpui::App) {
+        let mut open = Vec::new();
+        if let Some(id) = self.reader.replying.clone() {
+            open.push((id, self.reader.reply_field.read(cx).text.to_string()));
+        }
+        if let Some(id) = self
+            .reader
+            .editing
+            .clone()
+            .filter(|id| own::is_draft_id(id))
+        {
+            open.push((id, self.reader.note_field.read(cx).text.to_string()));
+        }
+        for (id, text) in open {
+            if text.trim().is_empty() {
+                self.reader.drafts.remove(&id);
+            } else {
+                self.reader.drafts.insert(id, text);
+            }
         }
     }
 
@@ -902,6 +943,20 @@ impl Workspace {
     pub(crate) fn reader_reset_note(&mut self, cx: &mut gpui::App) {
         // Leaving the note closes the Undo offers made on it.
         self.reader_end_undos(cx);
+        // The unsent comments stay in their note's draft file; a comment's draft is named by its
+        // words alone, so it must not wait here for another note that holds the same words.
+        self.reader_keep_drafts(cx);
+        // A note with no id yet has no draft file to keep them in (its id line is written with its
+        // first comment, and a draft never writes into the note): they wait here for the session.
+        if self
+            .reader
+            .path
+            .as_deref()
+            .zip(self.reader.bridge.as_ref())
+            .is_some_and(|(path, b)| b.note_id_at(path).is_some())
+        {
+            self.reader.drafts.retain(|id, _| !own::is_draft_id(id));
+        }
         self.reader.cards.clear();
         self.reader.detached.clear();
         self.reader.detached_gone.clear();
@@ -913,7 +968,6 @@ impl Workspace {
         self.reader.hover = None;
         self.reader.replying = None;
         self.reader.editing = None;
-        self.reader.fresh = false;
         self.reader.caret_text = None;
         self.reader.caret_block = None;
         self.reader.pending_move = None;
@@ -1044,7 +1098,7 @@ impl Workspace {
             }
         }
         // The note's half-typed replies come back to their cards.
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
         self.reader_jump(cx);
         self.reader_evaluate(cx);
         // A note opened after an App was torn down may hold the manual check that App had in
@@ -1913,6 +1967,12 @@ impl Workspace {
                         w.reader_note_cancel(cx);
                         w.reader_focus_editor(window, cx);
                     }
+                    // a comment not yet sent is its draft as it is typed, as a reply is
+                    crate::input::TextFieldEvent::Changed
+                        if w.reader.editing.as_deref().is_some_and(own::is_draft_id) =>
+                    {
+                        w.reader_draft_typed(cx)
+                    }
                     _ => {}
                 },
             ));
@@ -1921,12 +1981,12 @@ impl Workspace {
                 window,
                 |w, _, ev: &crate::input::TextFieldEvent, window, cx| match ev {
                     crate::input::TextFieldEvent::Submit => w.reader_submit_reply(cx),
-                    crate::input::TextFieldEvent::Changed => w.reader_reply_typed(cx),
+                    crate::input::TextFieldEvent::Changed => w.reader_draft_typed(cx),
                     crate::input::TextFieldEvent::Cancel => {
                         // Esc is the author's own discard: the draft goes too.
                         if let Some(id) = w.reader.replying.take() {
-                            w.reader.reply_drafts.remove(&id);
-                            w.reader_keep_replies(cx);
+                            w.reader.drafts.remove(&id);
+                            w.reader_keep_drafts(cx);
                         }
                         // the field goes, its card stays open: the keys are the card's again
                         window.focus(&w.reader.focus, cx);
@@ -3744,7 +3804,7 @@ impl Workspace {
             return;
         }
         // Whatever the answer folds away, a half-typed reply is saved first.
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -3854,7 +3914,7 @@ impl Workspace {
                 if !w.reader_switched(cx) {
                     w.reader_close_undos(&[serial], cx);
                     w.reader_refresh(cx);
-                    w.reader_keep_replies(cx);
+                    w.reader_keep_drafts(cx);
                 }
             });
         })
@@ -3884,7 +3944,7 @@ impl Workspace {
                         (self.reader.path.as_deref(), self.reader.bridge.as_mut())
                     && b.remove(path, &AnnotationId::new(id.as_str())).is_ok()
                 {
-                    self.reader.reply_drafts.remove(id);
+                    self.reader.drafts.remove(id);
                 }
             }
         }
@@ -3893,11 +3953,11 @@ impl Workspace {
     /// Ends every Undo this window offered (leaving the note, closing, quitting). Half-typed
     /// replies are kept first, those of the comments that go then leave with them.
     pub(crate) fn reader_end_undos(&mut self, cx: &mut gpui::App) {
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
         let offered = std::mem::take(&mut self.reader.offered);
         if !offered.is_empty() {
             self.reader_close_undos(&offered, cx);
-            self.reader_keep_replies(cx);
+            self.reader_keep_drafts(cx);
         }
     }
 
@@ -3996,16 +4056,11 @@ impl Workspace {
     ) {
         // The field being left keeps its words as that note's draft; the
         // field being opened shows its own draft again.
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
         self.reader.selected = Some(id.to_owned());
         self.reader.replying = Some(id.to_owned());
         crate::delu_face::play(crate::delu_face::Moment::Perk, cx);
-        let draft = self
-            .reader
-            .reply_drafts
-            .get(id)
-            .cloned()
-            .unwrap_or_default();
+        let draft = self.reader.drafts.get(id).cloned().unwrap_or_default();
         self.reader
             .reply_field
             .update(cx, |f, cx| f.set_text(&draft, cx));
@@ -4033,7 +4088,7 @@ impl Workspace {
         // Stored, the field clears itself; held for the consent sheet or refused, the words stay
         // in it and are saved.
         self.reader_reply(&id, &body, cx);
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
     }
 
     /// Whether the note on screen holds the comment `id`.
@@ -4073,10 +4128,8 @@ impl Workspace {
         ) {
             // Still the person's words until the reply is stored: kept as this card's draft,
             // whatever they answer and whatever happens to the note meanwhile.
-            self.reader
-                .reply_drafts
-                .insert(id.to_owned(), body.to_owned());
-            self.reader_keep_replies(cx);
+            self.reader.drafts.insert(id.to_owned(), body.to_owned());
+            self.reader_keep_drafts(cx);
             cx.notify();
             return true;
         }
@@ -4115,8 +4168,8 @@ impl Workspace {
         // The words are in the note's log now: the draft has done its job, and a field still
         // holding them clears (one typed on since keeps what it holds).
         // Newer words for the same card (another window's) stay its draft.
-        if self.reader.reply_drafts.get(id).is_some_and(|d| d == body) {
-            self.reader.reply_drafts.remove(id);
+        if self.reader.drafts.get(id).is_some_and(|d| d == body) {
+            self.reader.drafts.remove(id);
         }
         if self.reader.replying.as_deref() == Some(id)
             && self.reader.reply_field.read(cx).text == body
@@ -4125,7 +4178,7 @@ impl Workspace {
                 .reply_field
                 .update(cx, |f, cx| f.set_text("", cx));
         }
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
         self.reader_refresh(cx);
         cx.spawn(async move |this, cx| {
             let t0 = super::clock::now_ms();
@@ -4603,8 +4656,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // leaving a note you are writing keeps what is written (an empty new note is dropped);
-        // the caret stays where it is, which after a press in the text is where it was pressed
+        // A comment not yet sent has no card to open: its field opens, with its words.
+        if let Some(draft) = id.clone().filter(|id| own::is_draft_id(id))
+            && self.reader.editing.as_ref() != Some(&draft)
+            && !self.reader_switched(cx)
+        {
+            self.reader_edit_draft(&draft, window, cx);
+            return;
+        }
+        // leaving a note you are writing keeps what is written (a comment not yet sent stays its
+        // draft); the caret stays where it is, which after a press in the text is where it was pressed
         if self.reader.editing.is_some()
             && self.reader.editing != id
             && !self.reader_switched(cx)
@@ -4628,7 +4689,7 @@ impl Workspace {
         if self.reader.replying != self.reader.selected {
             // Choosing another card closes the reply field: its words stay
             // as that note's draft, to be shown again here.
-            self.reader_keep_replies(cx);
+            self.reader_keep_drafts(cx);
             self.reader.replying = None;
         }
         if self.reader.selected.is_some() {
@@ -5008,16 +5069,8 @@ impl Workspace {
         // locate each quote in the editor's own text
         let texts = self.reader_block_texts(cx);
         let plain: Vec<&str> = texts.iter().map(|(_, t)| t.as_str()).collect();
-        let anchors: std::collections::HashMap<
-            String,
-            (usize, Vec<(usize, std::ops::Range<usize>)>),
-        > = anns
-            .iter()
-            .filter_map(|a| {
-                anchor::locate_multi(&plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
-                    .map(|l| (a.id.to_string(), l))
-            })
-            .collect();
+        let drafts = self.reader_draft_places();
+        let anchors = Self::reader_anchors(&anns, &drafts, &plain);
         // Detached: the log says so, or the text is no longer in the editor. Listed, never dropped.
         // A hidden one is judged by the state Undo would give it back.
         let lost = |a: &delu_annot::Annotation| {
@@ -5133,6 +5186,13 @@ impl Workspace {
                 })
             })
             .collect();
+        // the comments written and not yet sent: cards of the draft store, no annotation behind
+        // them (and not counted); the open field's is drawn whatever became of its words
+        for (id, place) in &drafts {
+            if anchors.contains_key(id) || editing == Some(id.as_str()) {
+                cards.push(Card::draft(place));
+            }
+        }
         // focus mode keeps pinned notes only, and the one being written
         if self.reader.calm {
             cards.retain(|c| {
@@ -5238,7 +5298,7 @@ impl Workspace {
             self.reader_submit_editing(cx);
         }
         if replying_gone {
-            self.reader_keep_replies(cx);
+            self.reader_keep_drafts(cx);
             self.reader.replying = None;
         }
         if let Some(id) = selected_gone {
@@ -5325,15 +5385,49 @@ impl Workspace {
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_ref()) else {
             return;
         };
-        let anchors = b
-            .annotations(&path)
-            .iter()
-            .filter_map(|a| {
-                anchor::locate_multi(&plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
-                    .map(|l| (a.id.to_string(), l))
-            })
-            .collect();
+        let anchors =
+            Self::reader_anchors(&b.annotations(&path), &self.reader_draft_places(), &plain);
         self.reader_sync_marks_with(&texts, &anchors, cx);
+    }
+
+    /// Where each annotation and each comment not yet sent sits in the editor's block texts.
+    fn reader_anchors(
+        anns: &[delu_annot::Annotation],
+        drafts: &[(String, own::Place)],
+        plain: &[&str],
+    ) -> std::collections::HashMap<String, (usize, Vec<(usize, std::ops::Range<usize>)>)> {
+        let placed = anns.iter().filter_map(|a| {
+            anchor::locate_multi(plain, &a.anchor.exact, &a.anchor.prefix, &a.anchor.suffix)
+                .map(|l| (a.id.to_string(), l))
+        });
+        let unsent = drafts.iter().filter_map(|(id, p)| {
+            anchor::locate_multi(plain, &p.selected, &p.before, &p.after).map(|l| (id.clone(), l))
+        });
+        placed.chain(unsent).collect()
+    }
+
+    /// The comments written and not yet sent in the open note: every unsent comment of the draft
+    /// store, and the one whose field is open (its words may be emptied meanwhile).
+    fn reader_draft_places(&self) -> Vec<(String, own::Place)> {
+        let mut ids: Vec<&String> = self
+            .reader
+            .drafts
+            .keys()
+            .filter(|id| own::is_draft_id(id))
+            .collect();
+        if let Some(open) = self
+            .reader
+            .editing
+            .as_ref()
+            .filter(|id| own::is_draft_id(id))
+            && !ids.contains(&open)
+        {
+            ids.push(open);
+        }
+        ids.sort();
+        ids.into_iter()
+            .filter_map(|id| own::Place::from_id(id).map(|p| (id.clone(), p)))
+            .collect()
     }
 
     fn reader_sync_marks_with(
@@ -5626,7 +5720,8 @@ impl Workspace {
             }
         };
         let mut why = None;
-        let mut made = None;
+        // A comment is only words in their field until Done: its place, no annotation.
+        let mut draft = None;
         {
             // Snapshot before the bridge borrow: failure lines are shared free
             // functions because `self` is borrowed here.
@@ -5647,17 +5742,24 @@ impl Workspace {
                         &block_text[..range.start],
                         &block_text[range.end..],
                     );
-                    match b.annotate_user(&path, kind, sel, before, after, "") {
-                        Ok(id) if kind == Kind::Comment => made = Some(id),
-                        Ok(_) => {}
-                        Err(e) => why = Some(crate::delu_settings::bridge_failure_line(&prefs, &e)),
+                    let done = if kind == Kind::Comment {
+                        // Done will anchor it here: find out now whether it can be.
+                        b.check_anchor(&path, sel, before, after).map(|()| {
+                            draft = Some(own::Place::new(sel, before, after));
+                        })
+                    } else {
+                        b.annotate_user(&path, kind, sel, before, after, "")
+                            .map(drop)
+                    };
+                    if let Err(e) = done {
+                        why = Some(crate::delu_settings::bridge_failure_line(&prefs, &e));
                     }
                 }
             }
         }
-        if let Some(id) = made {
-            self.reader.fresh = true;
-            self.reader_begin_edit(id.as_str(), "", window, cx);
+        if let Some(place) = draft {
+            // the same words again find their draft, with what was typed on them
+            self.reader_edit_draft(&place.id(), window, cx);
         }
         self.reader_drain_reservations();
         why
@@ -5739,8 +5841,13 @@ impl Workspace {
         else {
             return;
         };
-        self.reader.fresh = false;
         self.reader_begin_edit(id, &body, window, cx);
+    }
+
+    /// Opens the field of a comment not yet sent, with the words typed on it so far.
+    fn reader_edit_draft(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let words = self.reader.drafts.get(id).cloned().unwrap_or_default();
+        self.reader_begin_edit(id, &words, window, cx);
     }
 
     fn reader_begin_edit(
@@ -5750,7 +5857,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.reader_stash_reply(cx);
+        self.reader_stash_drafts(cx);
         if self.reader.editing.as_deref() == Some(id) {
             // Already editing this note: the words in the field are newer
             // than the card's stored body, so keep them and just take the
@@ -5788,21 +5895,83 @@ impl Workspace {
         window.request_virtual_keyboard();
     }
 
-    /// Enter in the note field: keep the words (an empty new note is dropped).
-    /// True when they are saved (or nothing was being written): the caller
-    /// may hand the keys back to the note. False when the save failed: the
+    /// Enter or Done in the note field: keep the words. This is the one place a new comment is
+    /// made (its words, no empty one before). True when they are saved (or nothing was being
+    /// written): the caller may hand the keys back to the note. False when the save failed: the
     /// field, its words and the keys stay where they are.
     pub(crate) fn reader_note_submit(&mut self, cx: &mut Context<Self>) -> bool {
         if self.reader_switched(cx) {
             return false;
         }
-        let id = self.reader.editing.clone();
-        if !self.reader_submit_editing(cx) {
+        let mut id = self.reader.editing.clone();
+        if let Some(draft) = id.clone().filter(|id| own::is_draft_id(id)) {
+            let Some(made) = self.reader_send_comment(&draft, cx) else {
+                return false;
+            };
+            id = made;
+        } else if !self.reader_submit_editing(cx) {
             return false;
         }
         self.reader_refresh(cx);
         self.reader_caret_after_saved_note(id.as_deref(), cx);
         true
+    }
+
+    /// Done on a comment not yet sent: its words become a comment of the note, and the draft
+    /// is gone. Words that were emptied send nothing and keep nothing. `Some` when it is done
+    /// (the new comment's id, if one was made); `None` when the write failed: the draft, the
+    /// field and its keys stay for another try.
+    fn reader_send_comment(
+        &mut self,
+        draft: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Option<String>> {
+        // Nothing is written under a library's removed data.
+        if cx.try_global::<crate::app::DataRemoved>().is_some() {
+            return Some(None);
+        }
+        let body = self.reader.note_field.read(cx).text.trim().to_owned();
+        let mut made = None;
+        if !body.is_empty() {
+            let Some(place) = own::Place::from_id(draft) else {
+                return Some(None);
+            };
+            // The mirror holds what is on screen before the words are anchored in it.
+            self.reader_sync_now(cx);
+            let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut())
+            else {
+                let why =
+                    crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
+                self.reader_local_failure(why.clone(), cx);
+                self.reader.comment_failed = Some((draft.to_owned(), why));
+                return None;
+            };
+            match b.annotate_user(
+                &path,
+                Kind::Comment,
+                &place.selected,
+                &place.before,
+                &place.after,
+                &body,
+            ) {
+                Ok(id) => made = Some(id.to_string()),
+                Err(e) => {
+                    // The comment could not be saved: the card carries the line (and a flush
+                    // its dialog), the field keeps its words and the keys for another try.
+                    let why = e.friendly();
+                    self.reader_local_failure(why.clone(), cx);
+                    self.reader.comment_failed = Some((draft.to_owned(), why));
+                    return None;
+                }
+            }
+            self.reader_drain_reservations();
+        }
+        self.reader.comment_failed = None;
+        self.reader.editing = None;
+        self.reader.drafts.remove(draft);
+        self.reader.selected = made.clone();
+        self.reader_keep_drafts(cx);
+        Some(made)
     }
 
     /// After a saved note of your own, a plain caret at the end of the
@@ -5836,9 +6005,11 @@ impl Workspace {
     }
 
     /// The person is done with the field (Return, Done, another comment,
-    /// leaving the note, quitting): its words go into their note (an empty
-    /// new note is dropped) and the field closes. True when nothing is being
-    /// written, or the words are safely in their note. The path is the note
+    /// leaving the note, quitting): the words of a note of theirs go into it
+    /// and the field closes; the words of a comment not yet sent stay its
+    /// draft (only Done sends them, [`Self::reader_note_submit`]; an emptied
+    /// field keeps nothing). True when nothing is being written, or the words
+    /// are safely kept. The path is the note
     /// the field belongs to, so no guard may stop it at the last moment it is
     /// still current. Callers that act at the first press (quit, close,
     /// switch, replace) must not proceed over a false. Everything else that
@@ -5860,7 +6031,7 @@ impl Workspace {
     /// Cancel in the field, Give up in the dialog) lets the words go.
     fn reader_save_editing(&mut self, close: bool, cx: &mut Context<Self>) -> bool {
         // A half-typed reply is kept at the same moments.
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
         // Nothing is written back under a library's removed data.
         if cx.try_global::<crate::app::DataRemoved>().is_some() {
             return true;
@@ -5868,30 +6039,33 @@ impl Workspace {
         let Some(id) = self.reader.editing.clone() else {
             return true;
         };
+        if own::is_draft_id(&id) {
+            // already kept as the draft above; the field only closes
+            if close {
+                self.reader.editing = None;
+                if self.reader.selected.as_deref() == Some(id.as_str()) {
+                    self.reader.selected = None;
+                }
+            }
+            return true;
+        }
         let Some(path) = self.reader.path.clone() else {
             return false;
         };
         let body = self.reader.note_field.read(cx).text.trim().to_owned();
-        let fresh = self.reader.fresh;
-        // A new note left empty goes only when the person is done with it.
-        let discard = close && fresh && body.is_empty();
         // Nothing typed since the last write: nothing is written again, and
         // words another window has saved meanwhile stay. A note cleared to
         // empty keeps its stored words.
-        if discard || (!body.is_empty() && body != self.reader.edit_kept) {
+        if !body.is_empty() && body != self.reader.edit_kept {
             let Some(b) = self.reader.bridge.as_mut() else {
                 let why =
                     crate::settings::tr("无法保存你的注释", "Could not save your note").to_owned();
                 self.reader_local_failure(why.clone(), cx);
-                self.reader.comment_failed = Some((id, why, fresh));
+                self.reader.comment_failed = Some((id, why));
                 return false;
             };
             let ann = AnnotationId::new(id.as_str());
-            let r = if discard {
-                b.remove(&path, &ann)
-            } else {
-                b.edit(&path, &ann, &body)
-            };
+            let r = b.edit(&path, &ann, &body);
             if let Err(e) = r {
                 // The comment could not be saved: the card carries the
                 // line (and a flush its dialog), the field keeps its
@@ -5899,7 +6073,7 @@ impl Workspace {
                 // no read failed, and the bar stays as it was.
                 let why = e.friendly();
                 self.reader_local_failure(why.clone(), cx);
-                self.reader.comment_failed = Some((id, why, fresh));
+                self.reader.comment_failed = Some((id, why));
                 return false;
             }
             self.reader.edit_kept = body;
@@ -5908,22 +6082,26 @@ impl Workspace {
             .reader
             .comment_failed
             .as_ref()
-            .is_some_and(|(failed, _, _)| *failed == id)
+            .is_some_and(|(failed, _)| *failed == id)
         {
             self.reader.comment_failed = None;
         }
         if close {
             self.reader.editing = None;
-            self.reader.fresh = false;
         }
         true
     }
 
-    /// The person lets the field's words go: a new note goes with them, an
-    /// older one gets back the words it had when the field opened (a save
+    /// The person lets the field's words go: a comment not yet sent goes with them (its
+    /// draft), an older note gets back the words it had when the field opened (a save
     /// made meanwhile may have written newer ones). A note another window has
     /// rewritten since is left as it is.
-    fn reader_take_back(&mut self, id: &str, fresh: bool, cx: &mut Context<Self>) {
+    fn reader_take_back(&mut self, id: &str, cx: &mut Context<Self>) {
+        if own::is_draft_id(id) {
+            self.reader.drafts.remove(id);
+            self.reader_keep_drafts(cx);
+            return;
+        }
         let (Some(path), Some(b)) = (self.reader.path.clone(), self.reader.bridge.as_mut()) else {
             return;
         };
@@ -5935,14 +6113,10 @@ impl Workspace {
         if !ours {
             return;
         }
-        let r = if fresh {
-            b.remove(&path, &ann)
-        } else if self.reader.edit_kept != self.reader.edit_before {
-            b.edit(&path, &ann, &self.reader.edit_before)
-        } else {
+        if self.reader.edit_kept == self.reader.edit_before {
             return;
-        };
-        if let Err(e) = r {
+        }
+        if let Err(e) = b.edit(&path, &ann, &self.reader.edit_before) {
             self.reader_local_failure(e.friendly(), cx);
         }
     }
@@ -5953,23 +6127,21 @@ impl Workspace {
         let Some(id) = self.reader.editing.take() else {
             return;
         };
-        let fresh = std::mem::take(&mut self.reader.fresh);
-        self.reader_take_back(&id, fresh, cx);
+        self.reader_take_back(&id, cx);
     }
 
-    /// Leaving without the comment whose save failed: its words go, a
-    /// fresh one is removed from the sidecar again, and the held-back
-    /// flush (quit, switch, save) may proceed.
+    /// Leaving without the comment whose save failed: its words go (a comment
+    /// not yet sent loses its draft), and the held-back flush (quit, switch,
+    /// save) may proceed.
     pub(crate) fn reader_discard_failed_comment(&mut self, cx: &mut Context<Self>) {
-        let Some((id, _, fresh)) = self.reader.comment_failed.take() else {
+        let Some((id, _)) = self.reader.comment_failed.take() else {
             return;
         };
         self.reader.editing = None;
-        self.reader.fresh = false;
         self.reader
             .note_field
             .update(cx, |f, cx| f.set_text("", cx));
-        self.reader_take_back(&id, fresh, cx);
+        self.reader_take_back(&id, cx);
         self.reader_refresh(cx);
     }
 
@@ -5985,12 +6157,11 @@ impl Workspace {
             .reader
             .comment_failed
             .as_ref()
-            .is_some_and(|(failed, _, _)| *failed == id)
+            .is_some_and(|(failed, _)| *failed == id)
         {
             self.reader.comment_failed = None;
         }
-        let fresh = std::mem::take(&mut self.reader.fresh);
-        self.reader_take_back(&id, fresh, cx);
+        self.reader_take_back(&id, cx);
         self.reader_refresh(cx);
     }
 
@@ -6009,7 +6180,7 @@ impl Workspace {
             return;
         }
         // Undo brings a half-typed reply back: saved before the card goes.
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
         let Some(path) = self.reader.path.clone() else {
             return;
         };
@@ -6066,7 +6237,7 @@ impl Workspace {
                 .reader
                 .comment_failed
                 .as_ref()
-                .is_some_and(|(failed, _, _)| failed == id)
+                .is_some_and(|(failed, _)| failed == id)
             {
                 self.reader.comment_failed = None;
             }
