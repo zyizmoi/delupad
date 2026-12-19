@@ -1806,7 +1806,7 @@ impl Workspace {
                     this.look_at_reminders(cx);
                     crate::settings::paper_refresh(cx);
                     // Another window may have typed, sent or thrown away a reply meanwhile.
-                    this.reader_keep_replies(cx);
+                    this.reader_keep_drafts(cx);
                     if let Some(id) = &this.current {
                         crate::quick_note::used(id, cx);
                     }
@@ -4826,7 +4826,7 @@ impl Workspace {
         self.cancel_card_drag(cx);
         self.cancel_shortcut_recording(cx);
         // Also on the busy branch below: a reply's draft needs no library lock.
-        self.reader_keep_replies(cx);
+        self.reader_keep_drafts(cx);
         if cx.try_global::<DataRemoved>().is_none() {
             if !self.store.file_task_busy() && !self.tree_writes_pending() {
                 self.flush(cx);
@@ -5144,7 +5144,7 @@ impl Workspace {
         self.reader
             .comment_failed
             .as_ref()
-            .map(|(_, why, _)| why.clone())
+            .map(|(_, why)| why.clone())
             .unwrap_or_else(|| crate::settings::text("保存失败").to_string())
     }
 

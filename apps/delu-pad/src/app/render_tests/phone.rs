@@ -2631,6 +2631,102 @@ fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// The phone's sheet: a new comment typed and closed with the × without Done makes no comment
+/// (no count, no Edit or Delete), and the draft comes back when its words are pressed.
+#[gpui::test]
+fn phone_new_comment_stays_a_draft_until_done(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\none two three four five six\n");
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let in_store = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, _| {
+            let (Some(path), Some(b)) = (w.reader.path.as_deref(), w.reader.bridge.as_ref()) else {
+                return 0;
+            };
+            b.annotations(path)
+                .iter()
+                .filter(|a| a.kind == delu_annot::Kind::Comment)
+                .count()
+        })
+    };
+    let (stored, counted) = (
+        in_store(&ws, cx),
+        ws.read_with(cx, |w, _| w.reader.comment_count()),
+    );
+    select_text(&ws, cx, block, 4, 7);
+    ws.update_in(cx, |w, window, cx| w.reader_margin_note(window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("own-note-field").is_some(),
+        "the sheet has its editor"
+    );
+    let field = ws.read_with(cx, |w, _| w.reader.note_field.clone());
+    field.update(cx, |f, cx| f.set_text("typed on the phone", cx));
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(in_store(&ws, cx), stored, "typing stores no comment");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comment_count()),
+        counted,
+        "and counts none"
+    );
+    // the sheet's × closes it without Done
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    let close = cx.debug_bounds("sheet-close").expect("the sheet's ×");
+    cx.simulate_click(close.center(), gpui::Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(in_store(&ws, cx), stored, "closing makes no comment");
+    assert_eq!(ws.read_with(cx, |w, _| w.reader.comment_count()), counted);
+    // the sheet's exit has run its course
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    draw(cx, &ws, (390., 844.));
+    assert!(cx.debug_bounds("own-edit").is_none(), "a draft has no Edit");
+    assert!(cx.debug_bounds("own-delete").is_none(), "and no Delete");
+    let draft = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.is_draft())
+            .map(|c| c.id.clone())
+    });
+    let draft = draft.expect("the draft stays");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.drafts.get(&draft).cloned())
+            .as_deref(),
+        Some("typed on the phone")
+    );
+    // a press on its words brings it back, field and words
+    ws.update_in(cx, |w, window, cx| w.reader_show(draft.clone(), window, cx));
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("own-note-field").is_some(),
+        "the editor is back"
+    );
+    assert_eq!(
+        ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).text.to_string()),
+        "typed on the phone"
+    );
+    // Done makes the comment
+    ws.update(cx, |w, cx| w.reader_note_submit(cx));
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(in_store(&ws, cx), stored + 1, "Done makes one comment");
+    assert_eq!(
+        ws.read_with(cx, |w, _| w.reader.comment_count()),
+        counted + 1
+    );
+    ws.read_with(cx, |w, _| {
+        assert!(w.reader.drafts.is_empty());
+        assert!(w.reader.cards.iter().all(|c| !c.is_draft()));
+    });
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// A phone own-note save that cannot land: the sheet's line says to tap
 /// Done (no keyboard in hand), and the bar keeps its calm face.
 #[gpui::test]

@@ -252,12 +252,27 @@ fn way_out(cx: &mut TestAppContext, steps: &[Do], edit: bool) {
         run.step(*step);
     }
     run.flush();
-    let kept = run.w.ws.read_with(&run.w.cx, |ws, _| {
+    let (stored, drafted) = run.w.ws.read_with(&run.w.cx, |ws, _| {
         let bridge = ws.reader.bridge.as_ref().expect("bridge");
         let all = bridge.annotations(&path);
-        all.iter().any(|a| a.body.contains("HALFTYPED"))
+        let on_disk = bridge
+            .note_id_at(&path)
+            .and_then(|note| bridge.drafts(&note))
+            .is_some_and(|d| d.values().any(|w| w.contains("HALFTYPED")));
+        (
+            all.iter().any(|a| a.body.contains("HALFTYPED")),
+            on_disk || ws.reader.drafts.values().any(|w| w.contains("HALFTYPED")),
+        )
     });
-    assert!(kept, "the words are kept");
+    // Return is Done: the one way out that makes the comment
+    let sent = steps.iter().any(|s| matches!(s, Do::Keys("enter")));
+    if edit || sent {
+        assert!(stored, "the words are kept");
+    } else {
+        // only Done makes a new comment: before it the words are its draft
+        assert!(!stored, "no comment is made without Done");
+        assert!(drafted, "the words are kept as the comment's draft");
+    }
     if run.size == PHONE {
         run.w
             .cx
