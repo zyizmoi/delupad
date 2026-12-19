@@ -1,6 +1,6 @@
 #!/bin/zsh
-# The Pixel lock: one holder at a time for the shared Pixel 7 (serial
-# YOUR_PIXEL_SERIAL). CI's pixel step (scripts/pixel-perf.sh) takes it, and QA
+# The Pixel lock: one holder at a time for the shared Pixel 7 (the one
+# phone ADB_SERIAL names). CI's pixel step (scripts/pixel-perf.sh) takes it, and QA
 # workers doing anything with the phone take it the same way, so a CI run
 # and a hand session never drive the phone at once.
 #

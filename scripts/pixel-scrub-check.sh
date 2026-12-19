@@ -30,7 +30,8 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 setopt PIPE_FAIL
 root=${0:A:h:h}
 cd "$root"
-serial=${ADB_SERIAL:-YOUR_PIXEL_SERIAL}
+# ADB_SERIAL names the phone; unset, the only attached device is used (none, or several, leaves it empty).
+serial=${ADB_SERIAL:-$(adb devices 2> /dev/null | awk 'NR > 1 && $2 == "device" { print $1 }' | awk 'NR == 1 { s = $0 } END { if (NR == 1) print s }')}
 package=app.delu.pad
 source "$root/scripts/pixel-lock.sh"
 lock_dir=$(pixel_lock_dir)

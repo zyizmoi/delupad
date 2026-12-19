@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Android navigation frames on the Pixel: cold/warm drawer open and note switch.
 
-The probe that fails on the pre-fix build and guards the fix (docs/plans/
-android-frames-rootcause.md, internal-notes/android-frames-rootcause-spec.md):
+The probe that fails on the pre-fix build and guards the fix (the maintainers'
+Android frames root-cause notes):
 cold drawer open paid a synchronous IME-dismiss Binder sleep plus the first
 drawer build in its first frames; a note switch paid a full editor rebuild on
 every caret blink. Budgets (cicd/budgets.json): worst navigation frame
@@ -21,8 +21,7 @@ launch the demo library, settle, start a Perfetto light-mode capture
 (`-a app.delu.pad`, so the app's gpui.* ATrace slices record), tap, pull the
 trace, and read gpui.frame + the following gpui.present on android_main with
 trace_processor. The tap lands ~1 s into the capture; the trace's own first
-timestamp anchors the windows. Traces land in --out (never in the repo tree
-outside internal-notes/frames-fix by default) and are not committed.
+timestamp anchors the windows. Traces land in --out (target/frames-probe by default, inside the ignored target/ tree) and are not committed.
 
 Phone rules honored: install -r only, no settings changes, KEYCODE_WAKEUP
 only (a locked phone is an error, never a pass attempt), demo library only,
@@ -33,7 +32,7 @@ scripts/pixel-perf.sh exports) and fails the run when refused.
 
 Example (baseline numbers want the pre-fix APK):
     python3 tools/perf/android_frames_probe.py --apk target/android/<personal>.apk \
-        --case all --runs 3 --out internal-notes/frames-fix/probe-after
+        --case all --runs 3 --out target/frames-probe-after
 
 Coordinates are the Pixel 7's (1080x2400) from the root-cause captures; every
 one is overridable from the environment (DELU_PROBE_TOGGLE_X, ..._Y,
@@ -368,12 +367,14 @@ def run_case(phone, tp, case, run_ix, out_dir):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--apk", type=Path, help="personal APK to install -r (skipped if omitted)")
-    ap.add_argument("--serial", default=os.environ.get("ADB_SERIAL", "YOUR_PIXEL_SERIAL"))
+    ap.add_argument("--serial", default=os.environ.get("ADB_SERIAL", ""), help="the device serial (adb devices); default: ADB_SERIAL")
     ap.add_argument("--case", choices=["cold", "warm", "switch", "scrub", "all"], default="all")
     ap.add_argument("--runs", type=int, default=3)
-    ap.add_argument("--out", type=Path, default=REPO / "internal-notes/frames-fix/probe")
+    ap.add_argument("--out", type=Path, default=REPO / "target/frames-probe")
     ap.add_argument("--skip-install", action="store_true")
     args = ap.parse_args()
+    if not args.serial:
+        ap.error("pass --serial or set ADB_SERIAL (adb devices lists the serials)")
 
     phone = Phone(args.serial)
     phone.wake()

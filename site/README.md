@@ -104,7 +104,7 @@ What `worker/cloudflare.config.ts` declares:
 - `assets.runWorkerFirst: ["/e"]`: only the click endpoint runs the Worker first; every page, picture and font comes straight from the assets with no Worker call. (`run_worker_first` becomes `worker.assets.runWorkerFirst`.)
 - `env.ASSETS: bindings.assets()` and, in `worker/wrangler.config.ts`, `assetsDirectory: "../dist"`: the Astro build, served as static assets. (`assets.directory` is a build setting and lives in `wrangler.config.ts`, not in `cloudflare.config.ts`.)
 - `env.CLICKS: bindings.analyticsEngineDataset({ name: "delupad_clicks" })`: the click counts. There is nothing to create first; the dataset is created on the first write.
-- `domains: ["beta.example.com"]`: the custom domain. It is applied when the Worker is deployed, and Cloudflare creates the DNS record and certificate.
+- `domains: ["beta.example.com"]`: the custom domain (a placeholder: put the deployment's own domain here, and set `PUBLIC_SITE_URL`, `PUBLIC_SITE_HOST`, `PUBLIC_CREDIT_NAME` and `PUBLIC_CREDIT_URL` when building). It is applied when the Worker is deployed, and Cloudflare creates the DNS record and certificate.
 - `observability.enabled: false`: no request logs, which would hold IP addresses and user agents.
 
 To deploy (only on the owner's go; live since 14 December 2026):
@@ -130,7 +130,7 @@ cd worker
 CF_SEND_TELEMETRY=0 npx cf dev -- --port 8787 --ip localhost
 ```
 
-Then open http://localhost:8787. The bindings run locally, and the page only sends clicks on `beta.example.com`, `localhost:8787` and `127.0.0.1:8787` (`clicks.hosts` in `src/config.ts`). The handler's tests: `cd worker && bun test`.
+Then open http://localhost:8787. The bindings run locally, and the page only sends clicks on the host named by `PUBLIC_SITE_HOST` at build time, `localhost:8787` and `127.0.0.1:8787` (`clicks.hosts` in `src/config.ts`). The handler's tests: `cd worker && bun test`.
 
 Live logs are off on purpose. `cf` has no `tail` yet; the docs point to `npx wrangler tail delupad-site` for that.
 
@@ -160,7 +160,7 @@ How it works:
 | `beta_download` | "Download the beta" (shown once `site.betaUrl` is set) | |
 | `foot_home` | Footer logo | |
 | `foot_top` | Footer "Back to top" | |
-| `credit_link` | Footer "Delupad contributors" (example.com) | |
+| `credit_link` | Footer credit (`credit` in `src/config.ts`) | |
 
 The page says so in its footer: "This site counts anonymous visits and clicks."
 

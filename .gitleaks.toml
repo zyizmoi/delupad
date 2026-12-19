@@ -1,0 +1,23 @@
+# gitleaks configuration (gitleaks git --config .gitleaks.toml .). The default rules apply; the allowlists below name
+# the only things they flag in this repository's history, each checked by hand (20 Dec 2026):
+#   - 315 recorded-reply files under evals/cassettes/: the flagged "key" is the 64-hex request hash that is also the
+#     file's name, not a credential (the recorder refuses secret markers; docs in crates/delu-evals/src/cassette.rs);
+#   - 4 made-up test values in the old ai-harness package (packages/ai-harness, long gone from the tree);
+#   - 1 LM Studio model listing, whose "key" is a model id (crates/delu-llm/tests/local_servers.rs).
+# Provider keys, tokens and private keys of any other shape are not allowed: add an entry here only after reading the hit.
+title = "Delupad gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "cassette request hashes (the file name is the key)"
+paths = ['''^evals/cassettes/.*\.json$''']
+
+[[allowlists]]
+description = "made-up values in the retired ai-harness package"
+paths = ['''^packages/ai-harness/''']
+
+[[allowlists]]
+description = "a model id named key in a recorded local-server listing"
+paths = ['''^crates/delu-llm/tests/local_servers\.rs$''']

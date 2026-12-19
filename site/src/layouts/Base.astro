@@ -8,7 +8,7 @@ import fileFont from "@fontsource/geist-mono/files/geist-mono-latin-400-normal.w
 import { getImage } from "astro:assets";
 import icon from "../assets/logo/app-icon.png";
 import Logo from "../components/Logo.astro";
-import { site } from "../config";
+import { credit, site } from "../config";
 import { SHARE, SHARE_ALT } from "../og/share";
 
 interface Props { title?: string; description?: string; path?: string; home?: boolean }
@@ -89,7 +89,7 @@ const faces = [
           <a class="foot__home" href={top} aria-label="Delupad, home" data-ev="foot_home"><Logo class="foot__logo" /></a>
           <ul class="foot__links">
             <li>MIT licence</li>
-            <li>Made by&nbsp;<a href="https://example.com" data-ev="credit_link">Delupad contributors</a></li>
+            <li>Made by&nbsp;<a href={credit.url} data-ev="credit_link">{credit.name}</a></li>
             <li><a href="#top" data-ev="foot_top">Back to top</a></li>
           </ul>
         </div>

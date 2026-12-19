@@ -331,10 +331,12 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--scenario", choices=list(SCENARIOS), required=True)
     ap.add_argument("--apk", type=Path, help="personal APK to install -r (skipped if omitted)")
-    ap.add_argument("--serial", default=os.environ.get("ADB_SERIAL", "YOUR_PIXEL_SERIAL"))
+    ap.add_argument("--serial", default=os.environ.get("ADB_SERIAL", ""), help="the device serial (adb devices); default: ADB_SERIAL")
     ap.add_argument("--out", type=Path, default=None)
     ap.add_argument("--skip-install", action="store_true")
     args = ap.parse_args()
+    if not args.serial:
+        ap.error("pass --serial or set ADB_SERIAL (adb devices lists the serials)")
 
     try:
         check_lease(args.serial)
