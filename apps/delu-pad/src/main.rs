@@ -27,6 +27,7 @@ mod changelog;
 mod clipboard;
 #[cfg(feature = "devtools")]
 mod devtools;
+mod install_source;
 #[cfg(feature = "perf-hud")]
 mod perf_hud;
 /// The provider key a personal build bakes in (build.rs, feature `personal`): decoded on first
@@ -275,11 +276,7 @@ pub(crate) fn main_window_options(
         display_id,
         window_background: crate::theme::window_background(),
         app_id: Some(crate::APP_ID.into()),
-        window_decorations: if cfg!(target_os = "linux") {
-            Some(WindowDecorations::Client)
-        } else {
-            None
-        },
+        window_decorations: ui::requested_decorations(),
         titlebar: Some(TitlebarOptions {
             title: Some("Delupad".into()),
             appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),

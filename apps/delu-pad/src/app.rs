@@ -1794,7 +1794,12 @@ impl Workspace {
                 }
             }),
             // The system switched between light and dark (or the app's own look changed).
-            cx.observe_window_appearance(window, |this, _, cx| {
+            cx.observe_window_appearance(window, |this, window, cx| {
+                // The compositor answers the decoration request after the window opens (xdg-decoration
+                // and wm_capabilities both land here): draw again with the buttons it allows.
+                if crate::ui::sync_caption_buttons(window) {
+                    cx.notify();
+                }
                 if crate::settings::sync_dark(cx) {
                     crate::delu_face::play(crate::delu_face::Moment::Blink, cx);
                     crate::settings::refresh_all(this, cx);
@@ -5355,6 +5360,8 @@ pub(crate) const HEADER_ACTIONS_H: f32 = 32.;
 pub(crate) const HEADER_ACTIONS_GAP: f32 = 2.;
 
 #[cfg(all(test, target_os = "macos"))]
+mod about_update_shots;
+#[cfg(all(test, target_os = "macos"))]
 mod offscreen_capture;
 #[cfg(test)]
 mod render_tests;
@@ -5384,6 +5391,8 @@ impl Render for Workspace {
     /// The window root. Goes through `hot::call` so a hot patch reaches the whole frame.
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let _root = crate::devtools::root_timer();
+        // The caption buttons, before any bar measures the room they leave at the header's right.
+        crate::ui::sync_caption_buttons(window);
         // where the dock's Check me painted is this frame's business: a hidden dock must not keep
         // last frame's box, or a touch under the keyboard would find it (the canvas sets it again
         // when the dock draws)
