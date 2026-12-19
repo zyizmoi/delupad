@@ -1887,6 +1887,29 @@ fn viewport_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> gpui::Pix
     })
 }
 
+thread_local! {
+    /// Frames drawn on this thread's animation clock since [`held_clock`].
+    static TICKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// The animation clock of a test with a finger held at an edge: it moves on by one frame (16 ms) at
+/// each [`tick`], not by however long the draws took. The autoscroll reads that clock, so a held finger
+/// scrolls the same distance in a frame on any machine, and a test that waits for it waits a number
+/// of frames, not a number of milliseconds (it failed on a machine that draws faster than the one it
+/// was written on). Keep the guard for the whole test.
+fn held_clock() -> super::Held {
+    TICKS.set(0);
+    super::Held::new().frozen(std::time::Duration::ZERO)
+}
+
+/// One frame, 16 ms on from the last on the held clock.
+fn tick(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    let n = TICKS.get() + 1;
+    TICKS.set(n);
+    crate::design::motion::freeze(Some(std::time::Duration::from_millis(16 * n)));
+    draw(cx, ws, (390., 844.));
+}
+
 /// Draws with the finger held still until `done` reads the selection, bounded so a broken
 /// autoscroll fails the assert instead of hanging the test.
 fn draw_until(
@@ -1895,7 +1918,7 @@ fn draw_until(
     done: impl Fn(&str) -> bool,
 ) -> bool {
     for _ in 0..160 {
-        draw(cx, ws, (390., 844.));
+        tick(cx, ws);
         if done(&selected_text(ws, cx)) {
             return true;
         }
@@ -1907,6 +1930,7 @@ fn draw_until(
 /// under the still finger; lifting the finger stops both.
 #[gpui::test]
 fn a_handle_held_at_the_bottom_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
+    let _held = held_clock();
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &many_paras(60));
     draw(cx, &ws, (390., 844.));
@@ -1931,7 +1955,7 @@ fn a_handle_held_at_the_bottom_edge_scrolls_with_a_still_finger(cx: &mut TestApp
         if scroll_top(&ws, cx) - before > px(80.) {
             break;
         }
-        draw(cx, &ws, (390., 844.));
+        tick(cx, &ws);
     }
     let scrolled = scroll_top(&ws, cx) - before;
     cx.simulate_event(touch_ev(31, gpui::TouchPhase::Ended, target));
@@ -1963,6 +1987,7 @@ fn a_handle_held_at_the_bottom_edge_scrolls_with_a_still_finger(cx: &mut TestApp
 /// selection grows upward under a still finger.
 #[gpui::test]
 fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
+    let _held = held_clock();
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &many_paras(60));
     draw(cx, &ws, (390., 844.));
@@ -1994,7 +2019,7 @@ fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppCon
         if before - scroll_top(&ws, cx) > px(80.) {
             break;
         }
-        draw(cx, &ws, (390., 844.));
+        tick(cx, &ws);
     }
     let scrolled_up = before - scroll_top(&ws, cx);
     cx.simulate_event(touch_ev(32, gpui::TouchPhase::Ended, target));
@@ -2014,6 +2039,7 @@ fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppCon
 /// everything stops, finger still down: no more scrolling, no more extending.
 #[gpui::test]
 fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
+    let _held = held_clock();
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &many_paras(40));
     draw(cx, &ws, (390., 844.));
@@ -2032,7 +2058,7 @@ fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
     let last_text = "paragraph 39 has a few words to fill a line";
     let mut reached = false;
     for _ in 0..400 {
-        draw(cx, &ws, (390., 844.));
+        tick(cx, &ws);
         if selected_text(&ws, cx).ends_with(last_text) {
             reached = true;
             break;
@@ -2043,7 +2069,7 @@ fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
     let mut at_end_scroll = scroll_top(&ws, cx);
     let mut still_for = 0;
     for _ in 0..400 {
-        draw(cx, &ws, (390., 844.));
+        tick(cx, &ws);
         let now = scroll_top(&ws, cx);
         if now == at_end_scroll {
             still_for += 1;
@@ -2058,7 +2084,7 @@ fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
     let at_end_sel = selected_text(&ws, cx);
     // The finger is still at the edge: nothing may move any more.
     for _ in 0..12 {
-        draw(cx, &ws, (390., 844.));
+        tick(cx, &ws);
     }
     cx.simulate_event(touch_ev(33, gpui::TouchPhase::Ended, target));
     draw(cx, &ws, (390., 844.));
@@ -2098,6 +2124,7 @@ fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
 /// bottom edge with a still finger, it keeps extending word by word as the page scrolls.
 #[gpui::test]
 fn a_long_press_extend_held_at_the_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
+    let _held = held_clock();
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &many_paras(60));
     draw(cx, &ws, (390., 844.));
@@ -2116,12 +2143,12 @@ fn a_long_press_extend_held_at_the_edge_scrolls_with_a_still_finger(cx: &mut Tes
     draw(cx, &ws, (390., 844.));
     let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 2 has"));
     // As in the handle test: the aim reaches paragraph 2 at once, so keep drawing until the
-    // still finger has actually scrolled the page (pace-proof under load).
+    // still finger has actually scrolled the page (a frame is 16 ms on the held clock).
     for _ in 0..300 {
         if scroll_top(&ws, cx) - before > px(80.) {
             break;
         }
-        draw(cx, &ws, (390., 844.));
+        tick(cx, &ws);
     }
     let scrolled = scroll_top(&ws, cx) - before;
     cx.simulate_event(touch_ev(34, gpui::TouchPhase::Ended, target));
