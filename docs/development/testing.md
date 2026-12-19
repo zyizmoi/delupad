@@ -93,8 +93,17 @@ test threads. See the table at the end for the before and after.
   finger scrolls in a frame is the same on any machine. This is the same family as the audit's proposal 5
   (one injectable clock); it is not the top cost, so the rest of proposal 5 waits.
 - **What is left.** The median test takes 0.25 s; 134 take over 5 s. The heaviest are still the key grids and
-  `held_outside`. Fewer cells (audit proposal 2) needs a mutation run to be safe; the key rule as one pure
-  function (proposal 11) is the cure. The queue's six test threads for a full run are a policy of the queue,
+  `held_outside`. Fewer cells (audit proposal 2) needs a mutation run to be safe. The audit's proposal 11 (the key
+  rule as one pure function, `holder(state)`) was **not feasible as worded**: who gets the next key is
+  GPUI's own focus (a `FocusHandle` and its `KeyContext`, as in Zed), moved from about 150
+  `window.focus` call sites in some 40 files, and the shared rules (a press keeps the keys, a layer
+  returns them, a menu borrows and gives back) already have one owner, `design/focus.rs`. No place
+  asks a holder function, so there is nothing to replace with one short of writing our own focus state
+  machine over the whole window, which would risk typing everywhere and depart from Zed. The grids
+  are large because the test multiplies that one rule by 17 places, so the cure is a smaller grid:
+  the menus cells run once per focus handle (the title, a table cell and a code block are the
+  editor's one handle, the body stands for them; an older comment is the new comment's field), and
+  every place keeps its own presses, keys and world events. Measured below. The queue's six test threads for a full run are a policy of the queue,
   not of the tests; a higher cap is the one lever left that needs no change to a test.
 - **One build per half.** `cargo nextest run --workspace` builds delu-pad together with the other crates, and
   delu-pad's dev-dependencies switch on features in them: delu-doc's `test-state-root` (a test's data folder
@@ -118,3 +127,17 @@ on a shared machine slow each other, not because the tests got heavier. The whol
 `cargo nextest run -p delu-pad` 394 s, 2966 tests, 0 failed; doctests of the other crates pass in under
 20 s) is 889 s of tests, a little under 15 minutes against the old 20, and builds come on top the first time.
 The machine was shared with other worktrees (load average 5 to 14 during these runs).
+
+### The key rule grid, before and after the menus cut
+
+`cargo nextest run -p delu-pad -E 'test(/card_keys::table::rule::/)'` (the keys_rule.rs grids), heavy lane, six
+threads, on a shared machine (so the seconds carry load noise: the sum of per-test times is the steadier figure,
+and the four removed modules took 282 s of the first run).
+
+| Run | Tests | Wall time | Test CPU (sum of per-test times) |
+| --- | --- | --- | --- |
+| before | 119 | 526 s | 1569 s |
+| after: no menus cells for the title, a table cell, a code block, an older comment | 107 | 404 s | 1161 s |
+
+A full `cargo nextest run -p delu-pad` after the cut: 2990 passed, 654.7 s wall (the machine was busy with other
+worktrees' builds; the 394 s of the table above was a quieter hour).
