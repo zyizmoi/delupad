@@ -905,7 +905,7 @@ mod tests {
 
     #[test]
     fn a_refusal_the_graph_meets_holds_the_reader_and_the_graph_for_ten_minutes() {
-        crate::delu_reader::clock::hold_now_ms(T0);
+        crate::clock::set_unix_ms(T0);
         let (_secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
         flaky.deny(true);
         // The graph's check goes first and meets the system prompt, refused.
@@ -926,12 +926,11 @@ mod tests {
             );
         }
         assert_eq!(flaky.reads(), 1, "ten minutes sent no read");
-        crate::delu_reader::clock::release_now_ms();
     }
 
     #[test]
     fn a_refusal_the_reader_meets_holds_the_graph_too() {
-        crate::delu_reader::clock::hold_now_ms(T0);
+        crate::clock::set_unix_ms(T0);
         let (_secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
         flaky.deny(true);
         assert_eq!(automatic_read(&reader_hold, &reader_src, T0), Some(false));
@@ -941,12 +940,11 @@ mod tests {
             assert_eq!(automatic_read(&reader_hold, &reader_src, now), None);
         }
         assert_eq!(flaky.reads(), 1);
-        crate::delu_reader::clock::release_now_ms();
     }
 
     #[test]
     fn a_press_that_is_answered_clears_the_hold_for_every_caller() {
-        crate::delu_reader::clock::hold_now_ms(T0);
+        crate::clock::set_unix_ms(T0);
         let (secrets, flaky, (reader_hold, reader_src), (graph_hold, graph_src)) = two_callers();
         flaky.deny(true);
         assert_eq!(automatic_read(&graph_hold, &graph_src, T0), Some(false));
@@ -970,12 +968,11 @@ mod tests {
             automatic_read(&graph_hold, &graph_src, T0 + 4_000),
             Some(true)
         );
-        crate::delu_reader::clock::release_now_ms();
     }
 
     #[test]
     fn a_new_key_or_a_sign_in_clears_the_hold() {
-        crate::delu_reader::clock::hold_now_ms(T0);
+        crate::clock::set_unix_ms(T0);
         let (secrets, flaky, (reader_hold, reader_src), _) = two_callers();
         flaky.deny(true);
         assert_eq!(automatic_read(&reader_hold, &reader_src, T0), Some(false));
@@ -986,12 +983,11 @@ mod tests {
             .expect("answers")
             .expect("the new key lands");
         assert!(!reader_hold.held(T0 + 2));
-        crate::delu_reader::clock::release_now_ms();
     }
 
     #[test]
     fn the_hold_is_per_credential_and_session_only() {
-        crate::delu_reader::clock::hold_now_ms(T0);
+        crate::clock::set_unix_ms(T0);
         let (secrets, flaky, (openai, openai_src), _) = two_callers();
         let other = KeyHold::for_choice(&secrets, &choice_for(Provider::Anthropic));
         flaky.deny(true);
@@ -1007,21 +1003,19 @@ mod tests {
         let (fresh, _) = flaky_secrets();
         assert!(!KeyHold::for_choice(&fresh, &choice_for(Provider::OpenAi)).held(T0 + 1));
         assert!(secrets.keys().take_changes().is_empty());
-        crate::delu_reader::clock::release_now_ms();
     }
 
     #[test]
     fn a_hold_nobody_ends_lapses_after_a_day_and_keeps_its_first_moment() {
-        crate::delu_reader::clock::hold_now_ms(T0);
+        crate::clock::set_unix_ms(T0);
         let (_secrets, flaky, (hold, src), _) = two_callers();
         flaky.deny(true);
         assert_eq!(automatic_read(&hold, &src, T0), Some(false));
         // A press refused again later does not move the moment the hold rose.
-        crate::delu_reader::clock::hold_now_ms(T0 + 60_000);
+        crate::clock::set_unix_ms(T0 + 60_000);
         assert!(drive(src.key()).expect("answers").is_err());
         assert_eq!(hold.since(T0 + 61_000), Some(T0));
         assert!(hold.held(T0 + HOLD_MS - 1));
         assert!(!hold.held(T0 + HOLD_MS), "a day, not for ever");
-        crate::delu_reader::clock::release_now_ms();
     }
 }

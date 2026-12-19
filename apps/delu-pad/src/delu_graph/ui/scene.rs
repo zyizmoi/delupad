@@ -424,7 +424,7 @@ impl Scene {
         if moved {
             self.settle = Some(Settle {
                 from,
-                at: web_time::Instant::now(),
+                at: crate::clock::now(),
             });
         }
         self

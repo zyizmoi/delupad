@@ -120,7 +120,7 @@ impl Editor {
                 let (offset, content, view) = page.estimated_scroll_metrics();
                 let mut grab = sb.held.get();
                 if let Some(g) = grab {
-                    if let Some(to) = reaim(&g, offset, content, view, Instant::now()) {
+                    if let Some(to) = reaim(&g, offset, content, view, crate::clock::now()) {
                         sb.held.set(Some(Grab {
                             tries: g.tries - 1,
                             ..g
@@ -195,7 +195,7 @@ impl Editor {
                                 h,
                                 f,
                                 tries: TRIES,
-                                moved: Instant::now(),
+                                moved: crate::clock::now(),
                                 down: true,
                             }));
                             page.set_overdraw(px(0.));
@@ -221,7 +221,7 @@ impl Editor {
                                 sb.held.set(Some(Grab {
                                     f,
                                     tries: TRIES,
-                                    moved: Instant::now(),
+                                    moved: crate::clock::now(),
                                     ..g
                                 }));
                                 let (_, content, view) = page.estimated_scroll_metrics();
@@ -378,7 +378,6 @@ pub(super) fn table_scrollbar(
 mod tests {
     use super::{Grab, REST, TRIES, aim, drifted, reaim, thumb};
     use gpui::px;
-    use std::time::Instant;
 
     fn held(f: f32) -> Option<Grab> {
         Some(Grab {
@@ -386,7 +385,7 @@ mod tests {
             h: px(40.),
             f,
             tries: TRIES,
-            moved: Instant::now(),
+            moved: crate::clock::now(),
             down: true,
         })
     }

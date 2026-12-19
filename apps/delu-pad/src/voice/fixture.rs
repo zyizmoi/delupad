@@ -168,7 +168,7 @@ impl SpeechEngine for Driven {
         self.inner.set_wake(wake);
     }
     fn start(&mut self, o: &delu_ports::SpeechOptions) -> Result<(), delu_ports::SpeechError> {
-        self.last = Some(web_time::Instant::now());
+        self.last = Some(crate::clock::now());
         self.inner.start(o)
     }
     fn stop(&mut self) {
@@ -187,7 +187,7 @@ impl SpeechEngine for Driven {
         self.inner.pause()
     }
     fn resume(&mut self) -> Result<(), delu_ports::SpeechError> {
-        self.last = Some(web_time::Instant::now());
+        self.last = Some(crate::clock::now());
         self.inner.resume()
     }
     fn drain(&mut self) -> Vec<delu_ports::SpeechEvent> {
@@ -199,8 +199,8 @@ impl SpeechEngine for Driven {
 impl Driven {
     fn step(&mut self) {
         if let Some(l) = self.last.as_mut() {
-            let ms = u32::try_from(l.elapsed().as_millis()).unwrap_or(u32::MAX);
-            *l = web_time::Instant::now();
+            let ms = u32::try_from(crate::clock::since(*l).as_millis()).unwrap_or(u32::MAX);
+            *l = crate::clock::now();
             self.inner.advance(ms);
         }
     }

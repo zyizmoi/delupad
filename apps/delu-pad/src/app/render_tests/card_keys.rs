@@ -95,9 +95,9 @@ fn open(cx: &mut TestAppContext, kind: Kind) -> Win {
             // window runs on the wall clock: on a loaded machine it would end between two steps
             // of a test. The card is made at one pinned instant and the test then stands a minute
             // later, so every step sees it settled.
-            crate::delu_reader::clock::hold_now_ms(PINNED);
+            crate::clock::set_unix_ms(PINNED);
             let id = a_card(&ws, cx);
-            crate::delu_reader::clock::hold_now_ms(PINNED + 60_000);
+            crate::clock::set_unix_ms(PINNED + 60_000);
             id
         }
         Kind::Yours | Kind::Detached => {

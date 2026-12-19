@@ -1055,7 +1055,7 @@ fn a_second_press_on_the_library_switcher_closes_its_menu_in_the_phone_drawer(
         "the drawer is open"
     );
     // it slides in on the real clock (`motion::since`)
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     second_press_closes(
         &ws,

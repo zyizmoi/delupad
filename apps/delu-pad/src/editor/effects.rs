@@ -228,13 +228,13 @@ impl Editor {
                 .and_then(|(b, o)| cache.borrow().get(&b).map(|l| l.position_for(o)))
                 && self.fx.last != Some(at)
             {
-                self.fx.from = Some((from, Instant::now()));
+                self.fx.from = Some((from, crate::clock::now()));
             }
         }
         if let Some((from, since)) = self.fx.from {
             // A block that has to scroll in lays out in this frame; give it one
             // frame, then let the caret be.
-            if since.elapsed() > Duration::from_millis(80) {
+            if crate::clock::since(since) > Duration::from_millis(80) {
                 self.fx.from = None;
             } else if let Some(layout) = cache.borrow().get(&head.block) {
                 let to = layout.position_for(head.offset);
@@ -325,7 +325,7 @@ impl Editor {
         if !motion::animating() {
             return;
         }
-        let now = Instant::now();
+        let now = crate::clock::now();
         if self
             .fx
             .last_hint
@@ -369,7 +369,7 @@ impl Editor {
         if self.mid_word(due.block, due.offset) {
             return;
         }
-        let now = Instant::now();
+        let now = crate::clock::now();
         if self
             .fx
             .last_hint

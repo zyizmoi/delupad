@@ -273,7 +273,7 @@ impl DrawerFlow {
             from: self.p,
             to,
             v0: 0.,
-            at: web_time::Instant::now(),
+            at: crate::clock::now(),
             over,
         });
     }
@@ -291,7 +291,7 @@ impl DrawerFlow {
         // A claimed drag owns the drawer until the finger lifts; an unclaimed one (the list's
         // vertical scroll) owns nothing, even if its release never arrives.
         if let Some(mut d) = self.drag.filter(|d| d.claimed) {
-            let idle = web_time::Instant::now().saturating_duration_since(d.at);
+            let idle = crate::clock::now().saturating_duration_since(d.at);
             if idle >= std::time::Duration::from_millis(80) && d.v != 0. {
                 d.v *= 0.5;
                 if d.v.abs() < 0.02 {
@@ -345,7 +345,7 @@ impl DrawerFlow {
                 claimed: false,
                 last_p: self.p,
                 v: 0.,
-                at: web_time::Instant::now(),
+                at: crate::clock::now(),
             });
         }
         if self.flinging {
@@ -359,7 +359,7 @@ impl DrawerFlow {
                 claimed: false,
                 last_p: self.p,
                 v: 0.,
-                at: web_time::Instant::now(),
+                at: crate::clock::now(),
             });
             d.spent_x += dx.abs();
             d.spent_y += dy.abs();
@@ -369,7 +369,7 @@ impl DrawerFlow {
                 }
                 d.claimed = true;
             }
-            let now = web_time::Instant::now();
+            let now = crate::clock::now();
             let dt = now.saturating_duration_since(d.at).as_secs_f32().max(1e-3);
             // the drawer follows the hand: dragging left closes it
             let p = (self.p + dx / width).clamp(0., 1.);
@@ -418,7 +418,7 @@ impl DrawerFlow {
                 from: self.p,
                 to,
                 v0: d.v,
-                at: web_time::Instant::now(),
+                at: crate::clock::now(),
                 over,
             });
         }

@@ -1555,7 +1555,7 @@ impl Workspace {
                 *m == base_stamp
             })
         {
-            *used = web_time::Instant::now();
+            *used = crate::clock::now();
             return t.clone();
         }
         // A child-page list shows the other pages in the document's folder, as in
@@ -1621,7 +1621,7 @@ impl Workspace {
         if let Some((m, t, used)) = self.folder_page.thumbs.borrow_mut().get_mut(&e.id)
             && *m == full_stamp
         {
-            *used = web_time::Instant::now();
+            *used = crate::clock::now();
             if t.has_subpages && t.listed != listed {
                 *t = Rc::new(ThumbContent {
                     blocks: t.blocks.clone(),
@@ -1700,7 +1700,7 @@ impl Workspace {
                 thumbs.remove(&id);
             }
         }
-        thumbs.insert(e.id.clone(), (stamp, t.clone(), web_time::Instant::now()));
+        thumbs.insert(e.id.clone(), (stamp, t.clone(), crate::clock::now()));
         t
     }
 

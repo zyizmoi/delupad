@@ -195,7 +195,7 @@ impl Workspace {
                 let landed_edits = job.edits;
                 self.saved_ok(job.id, ed, meta, name_due, parts, clean, cx);
                 self.discard_pause_copies(&landed_id, landed_edits);
-                self.dirty_since = (self.unsaved && here).then(Instant::now);
+                self.dirty_since = (self.unsaved && here).then(crate::clock::now);
                 cx.notify();
                 here && !clean
             }
@@ -204,7 +204,7 @@ impl Workspace {
             // saved again (a no-op when the sibling's text is the same) and only then clean.
             Err(e) if e.downcast_ref::<crate::store::Superseded>().is_some() => {
                 let here = self.current.as_deref() == Some(job.id.as_str());
-                self.dirty_since = (self.unsaved && here).then(Instant::now);
+                self.dirty_since = (self.unsaved && here).then(crate::clock::now);
                 cx.notify();
                 here && self.unsaved
             }
@@ -226,7 +226,7 @@ impl Workspace {
                     "Could not save: {}",
                     crate::settings::diagnostic(&e.to_string())
                 ));
-                self.dirty_since = self.unsaved.then(Instant::now);
+                self.dirty_since = self.unsaved.then(crate::clock::now);
                 cx.notify();
                 false
             }

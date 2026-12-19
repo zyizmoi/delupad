@@ -637,7 +637,7 @@ fn wait(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
         cx.executor().advance_clock(Duration::from_millis(200));
         settle(cx, ws, WIDE);
     }
-    std::thread::sleep(Duration::from_millis(200));
+    crate::clock::advance(Duration::from_millis(200));
     settle(cx, ws, WIDE);
 }
 
@@ -735,7 +735,7 @@ fn a_find_is_lit_where_it_stands(cx: &mut TestAppContext) {
     draw(cx, &ws, WIDE);
     assert_eq!(answers.calls().len(), 1, "the press is the ask");
     assert!(cx.debug_bounds("gx-card-lit").is_some(), "lit");
-    std::thread::sleep(Duration::from_millis(1600));
+    crate::clock::advance(Duration::from_millis(1600));
     ws.update(cx, |_, cx| cx.notify());
     draw(cx, &ws, WIDE);
     assert!(cx.debug_bounds("gx-card-lit").is_none(), "the light goes");

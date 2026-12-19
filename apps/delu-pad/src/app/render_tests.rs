@@ -116,6 +116,12 @@ use gpui::{
     point, px, size,
 };
 
+/// How far the app's clock moves on for each frame a test draws: one refresh of a 60 Hz display.
+/// A test display has no refresh of its own, and the time a draw took on the machine would make
+/// every run different; the animations, the autoscroll and the holds read the clock, which moves
+/// by this and by what a test advances.
+const FRAME: std::time::Duration = std::time::Duration::from_millis(16);
+
 /// A phone, a tablet and a desktop window.
 const SIZES: [(f32, f32); 3] = [(390., 844.), (820., 1100.), (1360., 900.)];
 
@@ -609,6 +615,8 @@ fn draw(cx: &mut VisualTestContext, ws: &Entity<Workspace>, (w, h): (f32, f32)) 
         }
         cx.update(|window, cx| window.draw(cx).clear(cx));
     }
+    // One refresh of the display, however many frames the page asked for to settle its layout.
+    crate::clock::advance(FRAME);
 }
 
 /// One frame as the app's loop draws it: only the views that were told they changed. No resize,
@@ -618,6 +626,7 @@ fn plain_frame(cx: &mut VisualTestContext) {
         window.draw(cx).clear(cx);
     });
     cx.run_until_parked();
+    crate::clock::advance(FRAME);
 }
 
 /// Frames only as the app asks for them: a window it marked as changed is drawn (the test app does
@@ -3343,7 +3352,7 @@ fn text_drag_escape_settles(cx: &mut TestAppContext, level: crate::design::motio
             assert_eq!(body_text(&ws, cx, block), "one two three four five");
             return;
         }
-        std::thread::sleep(std::time::Duration::from_millis(4));
+        crate::clock::advance(std::time::Duration::from_millis(4));
     }
     panic!("Escape did not settle at {level:?}");
 }
@@ -3440,6 +3449,12 @@ const REFLOW_NOTE: &str = "# Talent is a rumour\n\nWhen an adult says another ad
 /// One frame of the page: the editor and the shell re-render, nothing else changes (the motion
 /// clock is whatever the test set).
 fn frame(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    frame_at_once(ws, cx);
+    crate::clock::advance(FRAME);
+}
+
+/// [`frame`] with no refresh after it, for a test that sets the time of each frame itself.
+fn frame_at_once(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
     cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
             if let Some(editor) = w.editor.clone() {
@@ -3957,14 +3972,14 @@ fn drawer_swipe(
     const STEPS: usize = 6;
     for step in 1..=STEPS {
         if !pause.is_zero() {
-            std::thread::sleep(pause);
+            crate::clock::advance(pause);
         }
         let x = from + (to - from) * step as f32 / STEPS as f32;
         phone_touch(cx, id, gpui::TouchPhase::Moved, point(px(x), px(y)));
         plain_frame(cx);
     }
     if !pause.is_zero() {
-        std::thread::sleep(pause);
+        crate::clock::advance(pause);
     }
     phone_touch(cx, id, gpui::TouchPhase::Ended, point(px(to), px(y)));
     plain_frame(cx);

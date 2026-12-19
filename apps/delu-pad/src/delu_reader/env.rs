@@ -91,7 +91,7 @@ pub(crate) fn power() -> (Option<bool>, Option<bool>) {
         Err(_) => return (None, None),
     };
     match cached {
-        Some((at, v)) if at.elapsed() < Duration::from_secs(20) => v,
+        Some((at, v)) if crate::clock::since(at) < Duration::from_secs(20) => v,
         // Stale: the gates take the last reading now and a background thread reads again (A09-07).
         // Reading means forking `pmset` or `powerprofilesctl` and an IOKit query, which must not
         // hold a frame; the next evaluate sees the fresh value.
@@ -102,7 +102,7 @@ pub(crate) fn power() -> (Option<bool>, Option<bool>) {
                     .spawn(|| {
                         let fresh = (native_on_battery(), native_low_power());
                         if let Ok(mut c) = CACHE.lock() {
-                            *c = Some((Instant::now(), fresh));
+                            *c = Some((crate::clock::now(), fresh));
                         }
                         REFRESHING.store(false, Ordering::Release);
                     });
@@ -116,7 +116,7 @@ pub(crate) fn power() -> (Option<bool>, Option<bool>) {
         _ => {
             let v = (native_on_battery(), native_low_power());
             if let Ok(mut c) = CACHE.lock() {
-                *c = Some((Instant::now(), v));
+                *c = Some((crate::clock::now(), v));
             }
             v
         }

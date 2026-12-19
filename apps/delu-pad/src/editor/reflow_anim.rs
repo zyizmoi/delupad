@@ -262,7 +262,7 @@ impl Leg {
     /// and the frozen test clock would read the landing's age on the second one, ending the glide
     /// before it was ever painted. Two real milliseconds cover a same-frame render.
     fn age(at: Instant) -> Duration {
-        if motion::frame_now().saturating_duration_since(at) < Duration::from_millis(2) {
+        if crate::clock::now().saturating_duration_since(at) < Duration::from_millis(2) {
             Duration::ZERO
         } else {
             motion::since(at)
@@ -644,7 +644,7 @@ impl ReflowAnim {
             self.clear();
             return false;
         }
-        let now = motion::frame_now();
+        let now = crate::clock::now();
         let mut moving = false;
         let (column_carries, width_carries) = (self.column.carries(), self.width_leg.carries());
         if self.column.at.is_none() && column_carries {

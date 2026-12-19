@@ -103,9 +103,7 @@ pub(crate) fn line_of(lines: &[Line], note: usize) -> usize {
 }
 
 fn now_secs() -> u64 {
-    web_time::SystemTime::now()
-        .duration_since(web_time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs())
+    crate::clock::unix_ms() / 1000
 }
 
 /// How many notes the bottom row shows in `width` px (250 each), leaving room for "+n more" when some are left out.

@@ -1600,7 +1600,7 @@ fn the_drawer_hides_the_selection_bar_and_handles_and_keeps_their_touches_out(
         .expect("the phone's sidebar control");
     cx.simulate_click(toggle.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    crate::clock::advance(std::time::Duration::from_millis(300));
     draw(cx, &ws, (390., 844.));
     assert!(
         ws.read_with(cx, |w, _| w.mobile.drawer),
@@ -1635,7 +1635,7 @@ fn the_drawer_hides_the_selection_bar_and_handles_and_keeps_their_touches_out(
     );
     // Closing gives them back, with the selection.
     cx.simulate_click(point(px(350.), px(400.)), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(
         !ws.read_with(cx, |w, _| w.mobile.drawer),
@@ -1887,26 +1887,12 @@ fn viewport_top(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> gpui::Pix
     })
 }
 
-thread_local! {
-    /// Frames drawn on this thread's animation clock since [`held_clock`].
-    static TICKS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// The animation clock of a test with a finger held at an edge: it moves on by one frame (16 ms) at
-/// each [`tick`], not by however long the draws took. The autoscroll reads that clock, so a held finger
-/// scrolls the same distance in a frame on any machine, and a test that waits for it waits a number
-/// of frames, not a number of milliseconds (it failed on a machine that draws faster than the one it
-/// was written on). Keep the guard for the whole test.
-fn held_clock() -> super::Held {
-    TICKS.set(0);
-    super::Held::new().frozen(std::time::Duration::ZERO)
-}
-
-/// One frame, 16 ms on from the last on the held clock.
+/// One frame, 16 ms on from the last: the app's clock moves a frame at a time, not by however long
+/// the draws took. The autoscroll reads that clock, so a held finger scrolls the same distance in a
+/// frame on any machine, and a test that waits for it waits a number of frames, not a number of
+/// milliseconds.
 fn tick(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
-    let n = TICKS.get() + 1;
-    TICKS.set(n);
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(16 * n)));
+    crate::clock::advance(std::time::Duration::from_millis(16));
     draw(cx, ws, (390., 844.));
 }
 
@@ -1930,7 +1916,6 @@ fn draw_until(
 /// under the still finger; lifting the finger stops both.
 #[gpui::test]
 fn a_handle_held_at_the_bottom_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
-    let _held = held_clock();
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &many_paras(60));
     draw(cx, &ws, (390., 844.));
@@ -1987,7 +1972,6 @@ fn a_handle_held_at_the_bottom_edge_scrolls_with_a_still_finger(cx: &mut TestApp
 /// selection grows upward under a still finger.
 #[gpui::test]
 fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
-    let _held = held_clock();
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &many_paras(60));
     draw(cx, &ws, (390., 844.));
@@ -2039,7 +2023,6 @@ fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppCon
 /// everything stops, finger still down: no more scrolling, no more extending.
 #[gpui::test]
 fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
-    let _held = held_clock();
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &many_paras(40));
     draw(cx, &ws, (390., 844.));
@@ -2124,7 +2107,6 @@ fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
 /// bottom edge with a still finger, it keeps extending word by word as the page scrolls.
 #[gpui::test]
 fn a_long_press_extend_held_at_the_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
-    let _held = held_clock();
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
     let (ws, cx) = open_with_text(cx, &many_paras(60));
     draw(cx, &ws, (390., 844.));

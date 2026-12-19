@@ -381,7 +381,7 @@ mod tests {
     use super::*;
 
     fn at() -> web_time::Instant {
-        web_time::Instant::now()
+        crate::clock::now()
     }
 
     #[test]

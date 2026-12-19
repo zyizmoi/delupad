@@ -1974,7 +1974,7 @@ fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext)
     // Pin the reader clock so the 90 s gap can be crossed by holding time
     // forward instead of waiting in real time.
     let t0 = crate::delu_reader::clock::now_ms();
-    crate::delu_reader::clock::hold_now_ms(t0);
+    crate::clock::set_unix_ms(t0);
     let paras = [
         "Parking minimums are a land tax dressed as safety.",
         "The council voted for them in secret last winter.",
@@ -1993,7 +1993,7 @@ fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext)
         "the bar says the finished paragraphs are waiting out the gap: {waiting}"
     );
     // Let the gap end: one coalesced run for the three waiting paragraphs.
-    crate::delu_reader::clock::hold_now_ms(t0 + 95_000);
+    crate::clock::set_unix_ms(t0 + 95_000);
     ws.update(cx, |w, cx| w.reader_evaluate(cx));
     for _ in 0..200 {
         cx.run_until_parked();
@@ -2006,7 +2006,6 @@ fn enter_after_each_of_four_short_paragraphs_reads_them(cx: &mut TestAppContext)
     cx.run_until_parked();
     let calls = mock.calls();
     let gates = gate_posts(&http, http_before);
-    crate::delu_reader::clock::release_now_ms();
     crate::delu_reader::env::set_power_for_test(None);
     assert_eq!(
         calls, 2,
@@ -11234,10 +11233,9 @@ fn a_refused_press_with_no_ai_never_says_reading(cx: &mut TestAppContext) {
     ws.update(cx, |w, cx| w.reader_evaluate(cx));
     let (word, _, line, ..) = shown(&ws, cx);
     assert_eq!(word, "will read", "{line}");
-    crate::delu_reader::clock::hold_now_ms(crate::delu_reader::clock::now_ms() + 120_000);
+    crate::clock::set_unix_ms(crate::delu_reader::clock::now_ms() + 120_000);
     ws.update(cx, |w, cx| w.reader_evaluate(cx));
     pump_clock(cx, 30);
-    crate::delu_reader::clock::release_now_ms();
     assert!(mock.calls() > 0, "the planned read ran");
 }
 
@@ -11347,7 +11345,7 @@ fn a_refused_key_store_holds_the_reader_and_the_graph_until_it_answers(cx: &mut 
     ws.update(cx, |w, cx| w.reader_key_hold_changed(cx));
     // Ten simulated minutes, a note saved every half minute: nothing asks again.
     for step in 1..=20_u64 {
-        crate::delu_reader::clock::hold_now_ms(t0 + step * 30_000);
+        crate::clock::set_unix_ms(t0 + step * 30_000);
         ws.update(cx, |w, cx| w.reader_evaluate(cx));
         graph_looks(&ws, cx);
         pump_clock(cx, 2);
@@ -11381,10 +11379,9 @@ fn a_refused_key_store_holds_the_reader_and_the_graph_until_it_answers(cx: &mut 
 
     // The store answers (a press, a new key, a sign-in): both are free, and the owed read goes.
     keys.learned_get(NAME, &Ok(None));
-    crate::delu_reader::clock::hold_now_ms(t0 + 11 * 60_000);
+    crate::clock::set_unix_ms(t0 + 11 * 60_000);
     ws.update(cx, |w, cx| w.reader_key_hold_changed(cx));
     pump_clock(cx, 30);
-    crate::delu_reader::clock::release_now_ms();
     assert!(mock.calls() > 0, "the read went once the hold ended");
     assert_eq!(graph_held(&ws, cx), "", "the graph is free too");
     assert_ne!(ws.read_with(cx, |w, _| w.reader.held), Hold::Stopped);

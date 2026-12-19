@@ -1223,7 +1223,7 @@ impl PreviewGlide {
             }
             return true;
         }
-        let now = motion::frame_now();
+        let now = crate::clock::now();
         let mut moving = false;
         {
             let mut table = self.paint.units.borrow_mut();
@@ -1409,7 +1409,7 @@ impl TextDrag {
         TextDrag {
             source,
             started: motion::now(),
-            held_from: Instant::now(),
+            held_from: crate::clock::now(),
             layout_width: 0.,
             press,
             press_para,
