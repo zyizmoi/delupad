@@ -228,11 +228,7 @@ pub fn open_document(document: Option<String>, opener: Option<Opener>, cx: &mut 
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_background: crate::theme::window_background(),
                 app_id: Some(crate::APP_ID.into()),
-                window_decorations: if cfg!(target_os = "linux") {
-                    Some(WindowDecorations::Client)
-                } else {
-                    None
-                },
+                window_decorations: crate::ui::requested_decorations(),
                 titlebar: Some(TitlebarOptions {
                     title: Some(crate::settings::text("Delupad · 快速笔记").into()),
                     appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
