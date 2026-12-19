@@ -1107,11 +1107,11 @@ mod tests {
         assert!(super::draw("pie title Only a title", &style, frame(), &r).is_ok());
     }
 
-    /// `FDL_MERMAID_DUMP=<dir> cargo test --release mermaid::tests::dump -- --ignored`:
+    /// `FDL_MERMAID_DUMP=<dir> cargo xtask shot mermaid-dump` (add `--release` for the speed of the app):
     /// every sample and fixture in both looks as PNG, drawn by resvg at 2× as
     /// `img()` does (a fixture that fails leaves its message as .txt).
     #[test]
-    #[ignore]
+    #[ignore = "a picture tool, not a check: run it with cargo xtask shot mermaid-dump"]
     fn dump() {
         let Some(dir) = std::env::var_os("FDL_MERMAID_DUMP") else {
             return;

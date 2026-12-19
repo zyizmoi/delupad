@@ -126,6 +126,20 @@ lane_for() {
   [ "$#" -gt 0 ] || { printf '%s\n' heavy; return; }
   lf_sub=$1
   shift
+  # `cargo nextest run` is a test run: same lane rules as `cargo test`. Its other subcommands
+  # (list, archive, show-config) are not queued here and run as an unknown command: heavy.
+  if [ "$lf_sub" = nextest ]; then
+    case ${1:-} in
+      run | r)
+        lf_sub=test
+        shift
+        ;;
+      *)
+        printf '%s\n' heavy
+        return
+        ;;
+    esac
+  fi
   case $lf_sub in
     fmt) printf '%s\n' light; return ;;
     build | check | clippy | test) ;;
@@ -154,14 +168,25 @@ lane_for() {
         ;;
       --package=*) lf_pkgs="$lf_pkgs ${lf_a#*=}" ;;
       -p*) lf_pkgs="$lf_pkgs ${lf_a#-p}" ;;
-      --profile)
+      --profile | --cargo-profile)
         if [ "$#" -gt 0 ]; then
           if [ "$1" = release ]; then lf_release=1; fi
           shift
         fi
         ;;
-      --profile=*)
+      --profile=* | --cargo-profile=*)
         if [ "${lf_a#*=}" = release ]; then lf_release=1; fi
+        ;;
+      -E | --filterset)
+        # nextest's filterset narrows the run, as a name filter does
+        lf_filtered=1
+        if [ "$#" -gt 0 ]; then shift; fi
+        ;;
+      --filterset=* | -E?*) lf_filtered=1 ;;
+      -P | --partition | --retries | --test-threads | --build-jobs | --run-ignored | --archive-file | \
+        --message-format | --max-fail | --user-config-file | --config-file | --tool-config-file)
+        # nextest options that take a value (the nextest profile after -P is not a cargo profile)
+        if [ "$#" -gt 0 ]; then shift; fi
         ;;
       --jobs | -j | --target | --target-dir | --manifest-path | --color | --config | --features | -F | \
         --exclude | --bin | --test | --bench | --example)
@@ -372,7 +397,12 @@ apply_worker_cap() {
   wc_jobs=$(lane_cap_value "$1" "${RUST_TEST_THREADS:-}")
   if [ -n "$wc_jobs" ]; then RUST_TEST_THREADS=$wc_jobs; fi
   case $1 in
-    heavy | light) export CARGO_BUILD_JOBS RUST_TEST_THREADS ;;
+    heavy | light)
+      # cargo-nextest does not read RUST_TEST_THREADS: give it the same cap through its own variable
+      # (a value the caller set stands, and so does --test-threads on the command line).
+      NEXTEST_TEST_THREADS=${NEXTEST_TEST_THREADS:-$RUST_TEST_THREADS}
+      export CARGO_BUILD_JOBS RUST_TEST_THREADS NEXTEST_TEST_THREADS
+      ;;
   esac
 }
 
