@@ -292,15 +292,16 @@ const DRAG_REGIONS: &[(&str, usize)] = &[
 /// meant to take the keys that way: what the pointer types in, or a control with keys of its own.
 /// Everything else, every container above all, tracks its handle with `focus::HoldsFocus::holds`.
 const TAKES_THE_POINTER: &[(&str, usize, usize)] = &[
-    // cards, rows and chips with keys; the sixth tab stop is the width strip, which holds
-    ("delu_graph/ui/panel.rs", 5, 6),
-    ("delu_graph/ui/note_cards.rs", 1, 1), // a card's line, which opens its menu and keeps the keys
-    ("delu_mobile/bottom_bar.rs", 1, 0),   // the notes pill
-    ("design/control.rs", 1, 0),           // a slider
-    ("design/focus.rs", 2, 0),             // `holds` and `holds_blank` themselves
-    ("editor/render.rs", 1, 0),            // the text
-    ("editor/view.rs", 1, 0),              // a clash's version label, a button
-    ("input.rs", 1, 0),                    // a field
+    // rows and chips with keys; the fifth tab stop is the width strip, which holds
+    ("delu_graph/ui/panel.rs", 4, 5),
+    // a card's line, which opens its menu and keeps the keys; and its title, a link with a stop of its own
+    ("delu_graph/ui/note_cards.rs", 1, 2),
+    ("delu_mobile/bottom_bar.rs", 1, 0), // the notes pill
+    ("design/control.rs", 1, 0),         // a slider
+    ("design/focus.rs", 2, 0),           // `holds` and `holds_blank` themselves
+    ("editor/render.rs", 1, 0),          // the text
+    ("editor/view.rs", 1, 0),            // a clash's version label, a button
+    ("input.rs", 1, 0),                  // a field
 ];
 
 #[test]
