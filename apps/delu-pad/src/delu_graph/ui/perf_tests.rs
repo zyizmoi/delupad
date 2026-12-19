@@ -66,19 +66,33 @@ fn grid_graph(
 /// A scene of `n` notes laid on a jittered grid with `2n` lines between near neighbours.
 pub(super) fn grid_scene(n: usize) -> Scene {
     let (g, pos) = grid_graph(n, 1, 3);
-    Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new())
+    Scene::build(
+        &g,
+        &super::scene::cards_of(&g),
+        &pos,
+        &[],
+        |_| None,
+        &std::collections::HashMap::new(),
+    )
 }
 
 /// The same grid, at its places and moved (a layout landing), for the settle bench.
 fn moved_grid_scene(n: usize, down_every: usize, diag_every: usize) -> (Scene, Scene) {
     let (g, pos) = grid_graph(n, down_every, diag_every);
     let empty = std::collections::HashMap::new();
-    let at = Scene::build(&g, &pos, &[], |_| None, &empty);
+    let at = Scene::build(&g, &super::scene::cards_of(&g), &pos, &[], |_| None, &empty);
     let moved: Vec<_> = pos
         .iter()
         .map(|(k, p)| (k.clone(), [p[0] * 0.94 + 12., p[1] * 1.06 + 8.]))
         .collect();
-    let to = Scene::build(&g, &moved, &[], |_| None, &empty);
+    let to = Scene::build(
+        &g,
+        &super::scene::cards_of(&g),
+        &moved,
+        &[],
+        |_| None,
+        &empty,
+    );
     (at, to)
 }
 
@@ -95,7 +109,6 @@ pub(super) fn params(cam: Camera) -> Params<'static> {
         show_all: false,
         touch: false,
         hover: None,
-        draw: None,
         depth: Default::default(),
         card: None,
         excerpts: None,
@@ -133,7 +146,7 @@ fn frame_cost_for_500_notes_and_1000_lines() {
     let f = s.frame(&p);
     let links = link_edges(&f);
     let o = gpui::point(gpui::px(0.), gpui::px(0.));
-    let st = stroke_of(EdgeStyle::Link, false, 1);
+    let st = stroke_of(EdgeStyle::Link, 1);
     let tess_us = avg_us(50, || {
         std::hint::black_box(line_path(&links, o, &st, 0.));
     });
@@ -164,7 +177,7 @@ fn filter_counts_match_a_brute_force_scan() {
             .edges
             .iter()
             .flat_map(|e| &e.rels)
-            .filter(|(ty, _, _)| F::of(*ty) == f)
+            .filter(|(ty, _)| F::of(*ty) == f)
             .count();
         assert_eq!(s.filter_counts[f as usize], brute, "filter {f:?}");
     }
@@ -283,7 +296,6 @@ fn rig_with(cx: &mut TestAppContext, scene: Rc<Scene>) -> (Rig, &mut gpui::Visua
             show_all: false,
             touch: false,
             path: None,
-            draw: None,
             scope: None,
             animate: false,
             hold: false,
@@ -710,7 +722,7 @@ fn moving_a_built_line_path_does_not_cut_it_again() {
     let f = s.frame(&params(cam));
     let links = link_edges(&f);
     let o = gpui::point(gpui::px(0.), gpui::px(0.));
-    let st = stroke_of(EdgeStyle::Link, false, 1);
+    let st = stroke_of(EdgeStyle::Link, 1);
     let path = line_path(&links, o, &st, 0.).expect("a path for the lines");
     assert_eq!(
         LINE_PATHS.with(Cell::get),
@@ -894,7 +906,6 @@ fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
             show_all: false,
             touch: false,
             path: None,
-            draw: None,
             scope: None,
             animate: false,
             hold: false,
@@ -1100,7 +1111,14 @@ fn frame_cost_for_2000_notes(cx: &mut TestAppContext) {
             prev_idea = Some(node);
         }
     }
-    let with_ideas = Scene::build(&g, &pos, &[], |_| None, &std::collections::HashMap::new());
+    let with_ideas = Scene::build(
+        &g,
+        &super::scene::cards_of(&g),
+        &pos,
+        &[],
+        |_| None,
+        &std::collections::HashMap::new(),
+    );
     let sel_ix = pos
         .iter()
         .enumerate()
@@ -1274,13 +1292,10 @@ fn measure_settle(
     // the last settle frame: its lines' CPU cost, and the instance records a custom primitive would build instead
     motion::freeze(Some(step * (frames - 1)));
     let last = Rc::new(scene.frame(&wide));
-    let mut grouped: std::collections::HashMap<(u8, bool), Vec<&super::scene::DrawEdge>> =
+    let mut grouped: std::collections::HashMap<u8, Vec<&super::scene::DrawEdge>> =
         Default::default();
     for e in &last.edges {
-        grouped
-            .entry((e.style as u8, e.proposed))
-            .or_default()
-            .push(e);
+        grouped.entry(e.style as u8).or_default().push(e);
     }
     let groups: Vec<_> = grouped.into_values().collect();
     let o = point(px(0.), px(0.));
@@ -1291,7 +1306,7 @@ fn measure_settle(
     let line_us = avg_us(20, || {
         let mut n = 0usize;
         for es in &groups {
-            let st = stroke_of(es[0].style, es[0].proposed, es[0].count);
+            let st = stroke_of(es[0].style, es[0].count);
             let offsets: &[f32] = if es[0].style == EdgeStyle::Tension {
                 &[-1.75, 1.75]
             } else {
@@ -1307,7 +1322,7 @@ fn measure_settle(
         std::hint::black_box(n);
     });
     for es in &groups {
-        let st = stroke_of(es[0].style, es[0].proposed, es[0].count);
+        let st = stroke_of(es[0].style, es[0].count);
         if let Some(p) = line_path(es, o, &st, 0.) {
             tiles +=
                 PaintedPath::new(p, 1., mask, Background::from(transparent_black())).tile_count();
@@ -1317,7 +1332,7 @@ fn measure_settle(
     let paths: Vec<PaintedPath> = groups
         .iter()
         .flat_map(|es| {
-            let st = stroke_of(es[0].style, es[0].proposed, es[0].count);
+            let st = stroke_of(es[0].style, es[0].count);
             let offsets: &[f32] = if es[0].style == EdgeStyle::Tension {
                 &[-1.75, 1.75]
             } else {
@@ -1353,7 +1368,7 @@ fn measure_settle(
             nodes.push([n.p[0], n.p[1], n.r, n.style as u8 as f32]);
         }
         for e in &last.edges {
-            let w = stroke_of(e.style, e.proposed, e.count).width;
+            let w = stroke_of(e.style, e.count).width;
             edges.push([e.a[0], e.a[1], e.b[0], e.b[1], w, e.style as u8 as f32]);
         }
         std::hint::black_box((nodes.len(), edges.len()));

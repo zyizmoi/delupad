@@ -27,6 +27,22 @@ pub(crate) fn set_for_test(value: Option<MeaningSearch>) {
     TEST_CAPABILITY.with(|c| c.set(value));
 }
 
+#[cfg(test)]
+thread_local! {
+    static TEST_KEPT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Says whether the similar-notes files are "on this device" for one test thread.
+#[cfg(test)]
+pub(crate) fn set_similar_files_for_test(kept: bool) {
+    TEST_KEPT.with(|c| c.set(kept));
+}
+
+#[cfg(test)]
+pub(crate) fn similar_files_for_test() -> bool {
+    TEST_KEPT.with(|c| c.get())
+}
+
 /// The capability from its two inputs: a forced test answer otherwise whether an
 /// embedder stands ready. No build is forced desktop-only any more (slice E): with
 /// no embedder every build needs the download — on the web the model lands in the

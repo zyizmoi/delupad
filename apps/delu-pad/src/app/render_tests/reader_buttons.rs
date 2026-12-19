@@ -143,7 +143,7 @@ fn walking_the_getting_started_tour_keeps_the_buttons_on_the_first_note(cx: &mut
     std::fs::create_dir_all(&parent).expect("parent");
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.getting_started_seen = false, cx);
-        w.gs_open_at(0, true, cx);
+        w.gs_open_at(1, true, cx);
         w.getting_started.awaiting_create = true;
         w.getting_started.pending_parent = Some(parent.clone());
         w.gs_refresh_folder_line();

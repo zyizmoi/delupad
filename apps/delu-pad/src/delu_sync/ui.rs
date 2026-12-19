@@ -1,12 +1,8 @@
 //! What sync draws: the status line, the conflict banner, the merge view and the Settings
 //! section. Colours are the design tokens (design/design-notes.md); parts are the design system's.
 
-#[cfg(not(target_family = "wasm"))]
-use gpui::prelude::FluentBuilder;
 use gpui::*;
 
-#[cfg(not(target_family = "wasm"))]
-use super::EmbedPhase;
 #[cfg(not(target_family = "wasm"))]
 use super::model::Status;
 #[cfg(not(target_family = "wasm"))]
@@ -662,95 +658,5 @@ impl Workspace {
             ));
         }
         vec![crate::settings::group("group-sync", Some("Sync"), rows).into_any_element()]
-    }
-
-    /// The "Earlier-note search" row of Settings > Delu: the switch, and the model's state.
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let on = prefs::get().meaning_search;
-        let ink3 = delu::color(Token::Ink3);
-        let armed = self.sync.embed_armed;
-        let ready = matches!(self.sync.embed, EmbedPhase::Ready);
-        // The switch shows the truth, not just the saved wish: off until the
-        // person turns it on (the saved default is only a wish), on while the
-        // model loads or is ready.
-        let shown_on = on && (armed || !matches!(self.sync.embed, EmbedPhase::Off));
-        let download_pct =
-            super::embed::percent_of(self.sync.embed_received, self.sync.embed_total);
-        let status: Option<(String, bool)> = match &self.sync.embed {
-            EmbedPhase::Failed(e) => Some((super::embed::failed_copy(e), true)),
-            EmbedPhase::Downloading => Some((
-                match download_pct {
-                    Some(p) if self.sync.embed_verifying => {
-                        format!("Checking the model on this device\u{2026} {p}%")
-                    }
-                    Some(p) => format!("Downloading from huggingface.co\u{2026} {p}%"),
-                    None => "Downloading from huggingface.co\u{2026}".to_owned(),
-                },
-                false,
-            )),
-            EmbedPhase::Verifying => Some((
-                "Checking the model on this device\u{2026}".to_owned(),
-                false,
-            )),
-            EmbedPhase::Loading => {
-                Some(("Loading the model on this device\u{2026}".to_owned(), false))
-            }
-            EmbedPhase::Ready => None,
-            EmbedPhase::Off => (!ready).then(|| ("One 30 MB download.".to_owned(), false)),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .min_h(px(30.))
-                    .text_size(px(13.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .items_baseline()
-                            .child("Earlier-note search")
-                            .child(
-                                div()
-                                    .ml(px(8.))
-                                    .whitespace_normal()
-                                    .text_size(px(12.))
-                                    .text_color(ink3)
-                                    .child("Finds contradictions in your library."),
-                            ),
-                    )
-                    .child(div().ml_auto().flex_none().child(
-                        crate::settings::switch("search-meaning", shown_on).on_click(cx.listener(
-                            move |w, _, _, cx| {
-                                let cur = prefs::get().meaning_search;
-                                let arm_only = cur
-                                    && matches!(w.sync.embed, EmbedPhase::Off)
-                                    && !w.sync.embed_armed;
-                                w.sync_set_meaning_search(!cur || arm_only, cx)
-                            },
-                        )),
-                    )),
-            )
-            .children(status.clone().map(|(t, _)| {
-                div()
-                    .whitespace_normal()
-                    .text_size(px(12.))
-                    .text_color(ink3)
-                    .child(t)
-            }))
-            .when(status.as_ref().is_some_and(|s| s.1), |d| {
-                d.child(
-                    crate::settings::button("search-retry", "Try again")
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))),
-                )
-            })
-            .into_any_element()
     }
 }

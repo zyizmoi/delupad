@@ -11,46 +11,24 @@ use std::sync::Arc;
 use delu_annot::Annotation;
 use delu_embed::Embedder;
 use delu_graph::{
-    AreaView, CACHE_FORMAT, ConfirmRequest, Decisions, EdgeId, EdgeType, EmbeddedNote, GraphCache,
-    GraphEngine, GraphError, GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath,
-    PathQuery, PetGraphEngine, Places, Point, RelationEvent, SimilarPassage, Status, StemResolver,
-    Tension, TensionQuery, confirm_relation, content_hash, link_text, take_back_relation,
+    AreaView, CACHE_FORMAT, Cards, Decisions, EdgeId, EdgeType, EmbeddedNote, GraphCache,
+    GraphEngine, GraphStore, Hop, Manifest, NeighbourQuery, NoteKey, Path as GraphPath, PathQuery,
+    PetGraphEngine, Places, Point, RelationEvent, Seen, SimilarPassage, Status, StemResolver,
+    Tension, content_hash,
 };
-use delu_md::FrontmatterEdit;
 use delu_ports::IdGen;
 
 use super::build::{BuildSpec, Built, UpdateJob, UpdateOutcome, UpdateSpec, basis};
 use super::library::{list_notes, read_note};
 use super::prefs::GraphPrefs;
+use super::rules::LinkRules;
 use super::vault::VfsVault;
 use crate::delu_reader::bridge::drive;
 
-/// What Confirm did, in the words the toast needs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Confirmation {
-    /// The relation.
-    pub(crate) edge: EdgeId,
-    /// The note whose frontmatter has the key now.
-    pub(crate) note: NoteKey,
-    /// The key (`supports`, ...).
-    pub(crate) key: String,
-    /// The link written, as it is inside `[[ ]]`.
-    pub(crate) target: String,
-    /// False when the key already listed the target and nothing was written.
-    pub(crate) wrote: bool,
-}
-
-impl Confirmation {
-    /// Item 19: the toast in plain words ("Link saved in this note"); the
-    /// frontmatter key is how, not what the person needs to hear.
-    pub(crate) fn toast(&self) -> String {
-        if self.wrote {
-            "Link saved in this note".to_owned()
-        } else {
-            "This link is already saved in this note".to_owned()
-        }
-    }
-}
+#[cfg(test)]
+mod pairs_tests;
+mod picks;
+pub(crate) use picks::{PickUndo, Picked};
 
 /// Why an action did not happen, as one line for the toast.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,20 +38,6 @@ impl std::fmt::Display for ActionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
     }
-}
-
-fn frontmatter_failure(e: &GraphError) -> ActionError {
-    match e {
-        GraphError::Frontmatter(_) => {
-            ActionError("Couldn't save this link: the header isn't valid YAML.".into())
-        }
-        other => ActionError(format!("Couldn't save this link: {other}")),
-    }
-}
-
-struct Undo {
-    event: RelationEvent,
-    edit: Option<FrontmatterEdit>,
 }
 
 /// What is read back from disk at start.
@@ -88,37 +52,6 @@ pub(crate) struct Persisted {
     )]
     pub(crate) decisions: delu_graph::Decisions,
     pub(crate) positions: HashMap<NoteKey, Point>,
-}
-
-/// A proposal as the card shows it (spec 6.20).
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ProposalCard {
-    /// The relation's id; what Confirm and Not related take.
-    pub(crate) edge: EdgeId,
-    /// `supports`, `expands_on`, `pulls_against` or `same_question`.
-    pub(crate) ty: EdgeType,
-    /// "backs up", "expands on", ...
-    pub(crate) label: &'static str,
-    /// Left note: the one that backs up or expands on the other.
-    pub(crate) left: NoteKey,
-    /// Its title.
-    pub(crate) left_title: String,
-    /// Its verbatim quote.
-    pub(crate) left_quote: String,
-    /// Right note.
-    pub(crate) right: NoteKey,
-    /// Its title.
-    pub(crate) right_title: String,
-    /// Its verbatim quote.
-    pub(crate) right_quote: String,
-    /// The reader's one-line reason (at most 140 characters). Shown, never written into a note.
-    pub(crate) reason: String,
-    /// The model that proposed it.
-    pub(crate) model: String,
-    /// When, Unix ms.
-    pub(crate) at: i64,
-    /// What Confirm will write: the note, the key and the link.
-    pub(crate) will_write: (NoteKey, &'static str, String),
 }
 
 /// The order connections are listed in: what the person decided and wrote first, then what Delu found.
@@ -182,7 +115,6 @@ pub(crate) struct GraphCore {
     /// Hubness `r` per idea from the last build, beside `idea_refs`.
     idea_r: HashMap<delu_graph::IdeaId, f32>,
     cache_dirty: bool,
-    undo: Option<Undo>,
     /// Edge changes since the areas were found (an update finds them again past a threshold).
     churn: usize,
     /// Where notes the decisions are about have moved (`.delu/graph/places.json`), read once.
@@ -194,6 +126,12 @@ pub(crate) struct GraphCore {
     /// installed engine by `apply_pending`. Bounded: past the cap the oldest are
     /// dropped here (the log still holds them, so the next build refolds them).
     pending: Vec<delu_graph::RelationEvent>,
+    /// The switches the installed graph is cut to.
+    rules: LinkRules,
+    /// The edges the last cut took out of the drawing, with the status each had.
+    hidden: HashMap<EdgeId, Status>,
+    /// One card per pair of the installed graph, made by the last cut.
+    cards: Cards,
 }
 
 impl GraphCore {
@@ -218,12 +156,97 @@ impl GraphCore {
             idea_refs: HashMap::new(),
             idea_r: HashMap::new(),
             cache_dirty: false,
-            undo: None,
             churn: 0,
             places: None,
             places_unsaved: false,
             pending: Vec::new(),
+            rules: LinkRules::default(),
+            hidden: HashMap::new(),
+            cards: Cards::default(),
         }
+    }
+
+    /// The switches links exist under.
+    pub(crate) fn rules(&self) -> &LinkRules {
+        &self.rules
+    }
+
+    /// Takes new switches, and says whether they differ. What they no longer allow leaves the
+    /// installed graph at once; what they allow again comes with the next build.
+    pub(crate) fn set_rules(&mut self, rules: LinkRules) -> bool {
+        if self.rules == rules {
+            return false;
+        }
+        self.rules = rules;
+        self.cut();
+        true
+    }
+
+    /// The one place that decides which links exist: run after anything that puts edges into
+    /// the installed graph (a build, an update, a decision or a reply).
+    fn cut(&mut self) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        // What the last cut changed comes back first, so each cut judges the graph as it
+        // is, not as it was last drawn.
+        let back: Vec<(EdgeId, Status)> = engine
+            .data()
+            .edges()
+            .iter()
+            .filter(|e| matches!(e.status, Status::Stale | Status::Live))
+            .filter_map(|e| Some((e.id.clone(), *self.hidden.get(&e.id)?)))
+            .collect();
+        engine.set_statuses(&back);
+        let data = engine.data();
+        let gone: HashSet<EdgeId> = data
+            .edges()
+            .iter()
+            .filter(|e| self.rules.hides(data, e))
+            .map(|e| e.id.clone())
+            .collect();
+        // Live hits and pair passages are asked of the index, not of the edges.
+        let index_goes = !self.rules.topic() && engine.similarity().is_some();
+        engine.retain_edges(|e| !gone.contains(&e.id));
+        if index_goes {
+            engine.drop_similarity();
+        }
+        // One card per pair, from each edge's own status: every list, line and count reads
+        // this table until the graph changes again.
+        let data = engine.data();
+        self.cards = Cards::new(
+            data,
+            engine.decisions(),
+            self.rules.left_out(),
+            Seen {
+                finds: self.rules.finds(),
+                saved_finds: self.rules.similar(),
+            },
+        );
+        // Two notes have one line (§3): the other finds and marks stay in the log and in
+        // the data, only out of the drawing.
+        let hide: HashSet<EdgeId> = delu_graph::hidden_edges(data, &self.cards)
+            .into_iter()
+            .collect();
+        // What Delu found counts at once (§5.1): an unanswered find from an earlier
+        // build's log is drawn like any other.
+        let changed: Vec<(EdgeId, Status, Status)> = data
+            .edges()
+            .iter()
+            .filter_map(|e| {
+                let to = if hide.contains(&e.id) {
+                    Status::Stale
+                } else if e.status == Status::Proposed {
+                    Status::Live
+                } else {
+                    return None;
+                };
+                Some((e.id.clone(), e.status, to))
+            })
+            .collect();
+        self.hidden = changed.iter().map(|c| (c.0.clone(), c.1)).collect();
+        let drawn: Vec<(EdgeId, Status)> = changed.into_iter().map(|c| (c.0, c.2)).collect();
+        engine.set_statuses(&drawn);
     }
 
     /// Where notes have moved, read from the library on first use.
@@ -461,8 +484,8 @@ impl GraphCore {
             root: self.root.clone(),
             paths: list_notes(&self.root),
             cfg: prefs.build_config(),
-            similar: prefs.similar,
-            same_question: prefs.same_question,
+            similar: prefs.similar && self.rules.topic(),
+            same_question: prefs.same_question && self.rules.question(),
             embedder: embedder.map(|(e, _)| e),
             decisions,
             places,
@@ -490,6 +513,7 @@ impl GraphCore {
         self.engine = Some(built.engine);
         self.churn = 0;
         self.apply_pending();
+        self.cut();
         // Notes that moved are remembered, so the next load of the log follows them.
         // A move told while this build ran is newer than what the build read: it stays,
         // and the build the move asked for starts from it.
@@ -518,6 +542,8 @@ impl GraphCore {
             return Vec::new();
         };
         let known = engine.rename_notes(&pairs);
+        // The card table names notes by path.
+        self.cut();
         let to: HashMap<&NoteKey, &NoteKey> = known.iter().map(|(a, b)| (a, b)).collect();
         for k in &mut self.keys {
             if let Some(n) = to.get(k) {
@@ -568,8 +594,8 @@ impl GraphCore {
             root: self.root.clone(),
             paths,
             cfg: prefs.build_config(),
-            similar: prefs.similar,
-            same_question: prefs.same_question,
+            similar: prefs.similar && self.rules.topic(),
+            same_question: prefs.same_question && self.rules.question(),
             embedder,
             decisions,
             annotation_notes: annotations.1.values().cloned().collect(),
@@ -598,6 +624,7 @@ impl GraphCore {
                 self.cache_dirty |= u.vectors_changed;
                 self.churn = u.churn;
                 self.apply_pending();
+                self.cut();
                 true
             }
             UpdateOutcome::Full {
@@ -612,6 +639,7 @@ impl GraphCore {
                 self.idea_refs = idea_refs;
                 self.idea_r = idea_r;
                 self.apply_pending();
+                self.cut();
                 false
             }
         }
@@ -743,34 +771,31 @@ impl GraphCore {
         out
     }
 
-    /// Neighbours up to `depth` steps out.
-    pub(crate) fn neighbours(&self, path: &str, depth: u8) -> Vec<Hop> {
-        let (Some(key), Some(engine)) = (self.key(path), self.engine()) else {
-            return Vec::new();
-        };
-        let mut q = NeighbourQuery::new(key);
-        q.depth = depth.clamp(1, 3);
-        q.limit = 500;
-        engine.neighbours(&q).unwrap_or_default()
+    /// One card per pair of notes, as the last change of the graph left them.
+    pub(crate) fn card_table(&self) -> &Cards {
+        &self.cards
     }
 
-    /// Tensions of a note, or of the library.
+    /// Tensions of a note, or of the library: the pairs whose card says Disagrees, so the
+    /// Graph counts what the list counts. Walks the library: asked once per model change.
     pub(crate) fn tensions(&self, path: Option<&str>) -> Vec<Tension> {
-        let Some(engine) = self.engine() else {
+        let Some(engine) = &self.engine else {
             return Vec::new();
         };
         let note = path.and_then(|p| self.key(p));
         if path.is_some() && note.is_none() {
             return Vec::new();
         }
-        engine
-            .tensions(&TensionQuery {
-                note,
-                include_dismissed: false,
-                include_proposed: false,
-                limit: 200,
+        let cards: Vec<_> = self
+            .cards
+            .tensions()
+            .filter(|c| {
+                note.as_ref()
+                    .is_none_or(|n| c.open() == n || c.other() == n)
             })
-            .unwrap_or_default()
+            .cloned()
+            .collect();
+        engine.tensions_of_cards(&cards)
     }
 
     /// The cheapest chain of connections between two notes.
@@ -803,63 +828,35 @@ impl GraphCore {
         self.engine().map(GraphEngine::areas).unwrap_or_default()
     }
 
-    /// Proposed relations as cards, newest first; for one note when `path` is given.
-    pub(crate) fn proposals(&self, path: Option<&str>) -> Vec<ProposalCard> {
+    /// The text of a few notes, read now. The graph keeps none.
+    /// What Delu's pair checks found and no one has answered, about the note at `path` or
+    /// anywhere.
+    #[cfg(test)]
+    pub(crate) fn found_edges(&self, path: Option<&str>) -> Vec<delu_graph::EdgeView> {
         let Some(engine) = &self.engine else {
             return Vec::new();
         };
-        let only = path.and_then(|p| self.key(p));
-        let mut cards: Vec<ProposalCard> = engine
+        engine
             .data()
             .edges()
             .iter()
-            .filter(|e| e.status == Status::Proposed && e.ty.is_confirmable())
+            .filter(|e| e.status == Status::Live)
+            .filter(|e| {
+                engine
+                    .decisions()
+                    .get(&e.id)
+                    .is_some_and(|d| d.status == Status::Proposed)
+            })
             .filter_map(|e| engine.edge(&e.id))
-            .filter_map(|v| self.card(&v))
-            .filter(|c| only.as_ref().is_none_or(|k| &c.left == k || &c.right == k))
-            .collect();
-        cards.sort_by(|a, b| b.at.cmp(&a.at).then(a.edge.as_str().cmp(b.edge.as_str())));
-        cards
+            .filter(|v| {
+                path.is_none_or(|p| {
+                    v.from.note().is_some_and(|k| k.as_str() == p)
+                        || v.to.note().is_some_and(|k| k.as_str() == p)
+                })
+            })
+            .collect()
     }
 
-    fn card(&self, v: &delu_graph::EdgeView) -> Option<ProposalCard> {
-        let key = v.ty.frontmatter_key()?;
-        let (left, right) = (v.from.note()?.clone(), v.to.note()?.clone());
-        let title = |e: &delu_graph::Endpoint| match e {
-            delu_graph::Endpoint::Note { title, .. } => title.clone(),
-            _ => String::new(),
-        };
-        let quote_of = |k: &NoteKey| {
-            v.quotes
-                .iter()
-                .find(|q| &q.note == k)
-                .map(|q| q.exact.clone())
-                .unwrap_or_default()
-        };
-        // Directed: the left note gets the key. Undirected: the one edited last would; the edge's first note stands in
-        // until the UI says which note it confirms from.
-        let target = link_text(&right, &self.resolver);
-        Some(ProposalCard {
-            edge: v.id.clone(),
-            ty: v.ty,
-            label: v.ty.label(),
-            left_title: title(&v.from),
-            left_quote: quote_of(&left),
-            right_title: title(&v.to),
-            right_quote: quote_of(&right),
-            // A proposal whose reason line was dropped (internal passage names,
-            // owner 15 Dec 2026) still stands as a card — the line is gone, the
-            // relation and its quotes remain.
-            reason: v.reason.clone().unwrap_or_default(),
-            model: v.model.clone().unwrap_or_default(),
-            at: v.at,
-            will_write: (left.clone(), key, target),
-            left,
-            right,
-        })
-    }
-
-    /// The text of a few notes, read now. The graph keeps none.
     pub(crate) fn texts(&self, keys: &[&NoteKey]) -> HashMap<NoteKey, String> {
         keys.iter()
             .filter_map(|k| read_note(&self.root, k.as_str()).map(|t| ((*k).clone(), t)))
@@ -953,98 +950,6 @@ impl GraphCore {
             .unwrap_or((None, None))
     }
 
-    /// Confirm: writes the key to one note's frontmatter, as the person's action, logs it, and keeps
-    /// what undo needs. `from_note` is the note confirmed from (it gets the key for undirected relations).
-    /// Nothing is logged unless the write succeeded.
-    pub(crate) fn confirm(
-        &mut self,
-        edge: &EdgeId,
-        from_note: Option<&str>,
-        now: i64,
-    ) -> Result<Confirmation, ActionError> {
-        // With no engine installed (an update is in flight), the folded decisions
-        // still say whether this edge is a live proposal between two notes.
-        let (ty, a, b) = match self.engine.as_ref() {
-            Some(engine) => {
-                let v = engine
-                    .edge(edge)
-                    .ok_or_else(|| ActionError("That relation is gone.".into()))?;
-                // A reader tension is Live until kept: Keep both confirms it like a proposal
-                // (the frontmatter key is the confirmation; the reader annotation is untouched).
-                let tension_live =
-                    v.ty == delu_graph::EdgeType::PullsAgainst && v.status == Status::Live;
-                if !v.ty.is_confirmable() || (v.status != Status::Proposed && !tension_live) {
-                    return Err(ActionError(
-                        "Only a proposed relation can be confirmed.".into(),
-                    ));
-                }
-                let (Some(a), Some(b)) = (v.from.note().cloned(), v.to.note().cloned()) else {
-                    return Err(ActionError(
-                        "That relation is not between two notes.".into(),
-                    ));
-                };
-                (v.ty, a, b)
-            }
-            None => {
-                let d = self
-                    .followed_decisions()
-                    .get(edge)
-                    .filter(|d| d.status == Status::Proposed)
-                    .map(|d| (d.ty, d.a.clone(), d.b.clone()))
-                    .ok_or_else(|| ActionError("The graph is not ready yet.".into()))?;
-                if !d.0.is_confirmable() {
-                    return Err(ActionError(
-                        "Only a proposed relation can be confirmed.".into(),
-                    ));
-                }
-                d
-            }
-        };
-        let from = from_note
-            .and_then(|f| NoteKey::new(f).ok())
-            .unwrap_or_else(|| a.clone());
-        let (a_idea, b_idea) = self.proposal_refs(edge);
-        let req = ConfirmRequest {
-            edge: edge.clone(),
-            ty,
-            a,
-            b,
-            from_note: from,
-            eid: self.ids.new_id(),
-            a_idea,
-            b_idea,
-            now,
-        };
-        let done = drive(confirm_relation(
-            &self.vault,
-            &self.store(),
-            &self.resolver,
-            &req,
-        ))
-        .ok_or_else(|| ActionError("Couldn't save this link: the file did not answer.".into()))?
-        .map_err(|e| frontmatter_failure(&e))?;
-        let RelationEvent::Confirmed { wrote, .. } = &done.event else {
-            return Err(ActionError("Couldn't save this link.".into()));
-        };
-        let out = Confirmation {
-            edge: edge.clone(),
-            note: wrote.note.clone(),
-            key: wrote.key.clone(),
-            target: wrote.target.clone(),
-            wrote: done.edit.is_some(),
-        };
-        if let Some(e) = self.engine.as_mut() {
-            e.apply_event(done.event.clone());
-        } else {
-            self.queue_pending(done.event.clone());
-        }
-        self.undo = Some(Undo {
-            event: done.event,
-            edit: done.edit,
-        });
-        Ok(out)
-    }
-
     /// "Not related": writes nothing to any note. The pair is not proposed again unless a passage changes.
     pub(crate) fn dismiss(&mut self, edge: &EdgeId, now: i64) -> Result<(), ActionError> {
         let (ty, a, b) = match self.engine.as_ref() {
@@ -1089,11 +994,11 @@ impl GraphCore {
 
     /// "Not related" for a live passage hit: writes nothing to any note. Records a
     /// passage-basis dismissal on the derived SimilarTo edge id (the id `add_edges`
-    /// mints for the pair), so if the pair later becomes a Similar edge the decision
-    /// already applies. `basis` is the caller's passage basis (hashes of the query
-    /// text and the hit block); the dismissal lapses only when a passage changes,
-    /// which the live-layer filter decides from the raw log. The pair need not be an
-    /// edge yet.
+    /// mints for the pair). It hides that passage and answers nothing about the two
+    /// notes: the fold leaves it out, and the live-layer filter reads it from the raw
+    /// log. `basis` is the caller's passage basis (hashes of the query text and the
+    /// hit block); the dismissal lapses only when a passage changes. The pair need
+    /// not be an edge yet.
     pub(crate) fn dismiss_passage(
         &mut self,
         a: &NoteKey,
@@ -1150,9 +1055,14 @@ impl GraphCore {
         text: &str,
         k: usize,
     ) -> Vec<SimilarPassage> {
-        self.engine.as_ref().map_or_else(Vec::new, |e| {
+        if self.rules.leaves_out(exclude.as_str()) {
+            return Vec::new();
+        }
+        let mut hits = self.engine.as_ref().map_or_else(Vec::new, |e| {
             e.query_similar_passages(embedder, exclude, text, k)
-        })
+        });
+        hits.retain(|h| !self.rules.leaves_out(h.key.as_str()));
+        hits
     }
 
     /// True once a build has installed a similarity index (the block table the live
@@ -1163,73 +1073,6 @@ impl GraphCore {
             .is_some_and(|e| e.similarity().is_some())
     }
 
-    /// Takes a confirmation back: the toast's Undo and Cmd+Z (`undo`: the relation is proposed again) or
-    /// "Remove relation" (it is removed and not proposed again). The note goes back byte for byte when
-    /// nothing else changed it.
-    pub(crate) fn take_back(
-        &mut self,
-        edge: &EdgeId,
-        undo: bool,
-        now: i64,
-    ) -> Result<NoteKey, ActionError> {
-        let held = self.undo.take().filter(|u| u.event.edge() == edge);
-        let (event, edit) = match held {
-            Some(u) => (u.event, u.edit),
-            None => {
-                // From the installed engine's fold, or (while an update has it
-                // away) from the log itself: the Undo toast must not fail just
-                // because a build is running.
-                let mut found = self.engine.as_ref().and_then(|e| {
-                    e.decisions()
-                        .events()
-                        .iter()
-                        .rev()
-                        .find(|ev| {
-                            matches!(ev, RelationEvent::Confirmed { .. }) && ev.edge() == edge
-                        })
-                        .cloned()
-                });
-                if found.is_none() {
-                    found = self
-                        .followed_decisions()
-                        .events()
-                        .iter()
-                        .rev()
-                        .find(|ev| {
-                            matches!(ev, RelationEvent::Confirmed { .. }) && ev.edge() == edge
-                        })
-                        .cloned();
-                }
-                let found = found
-                    .ok_or_else(|| ActionError("That relation was not confirmed here.".into()))?;
-                (found, None)
-            }
-        };
-        let note = match &event {
-            RelationEvent::Confirmed { wrote, .. } => wrote.note.clone(),
-            _ => return Err(ActionError("That relation was not confirmed here.".into())),
-        };
-        let removed = drive(take_back_relation(
-            &self.vault,
-            &self.store(),
-            &event,
-            edit.as_ref(),
-            undo,
-            &self.ids.new_id(),
-            now,
-        ))
-        .ok_or_else(|| ActionError("Couldn't take it back: the file did not answer.".into()))?
-        .map_err(|e| ActionError(format!("Couldn't take it back: {e}")))?;
-        if let Some(e) = self.engine.as_mut() {
-            e.apply_event(removed);
-        } else {
-            self.queue_pending(removed);
-        }
-        Ok(note)
-    }
-
-    /// The splice Undo would reverse, if the last action was a Confirm: which relation, for the toast.
-    /// Dev builds only (feature dev-seed): Delu's proposals of design/mockup-ideas.html, made the
     /// way `check_relation` makes them from a reply, so the Graph has Proposed rows to show. Returns how many.
     #[cfg(feature = "dev-seed")]
     pub(crate) fn dev_seed(&mut self, now: i64) -> usize {
@@ -1299,6 +1142,7 @@ impl GraphCore {
             .map_err(|e| ActionError(format!("Couldn't save the decision: {e}")))?;
         if let Some(e) = self.engine.as_mut() {
             e.apply_event(ev);
+            self.cut();
         } else {
             self.queue_pending(ev);
         }
@@ -1308,11 +1152,6 @@ impl GraphCore {
     /// A fresh id for an event.
     pub(crate) fn new_id(&self) -> String {
         self.ids.new_id()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn last_confirmed(&self) -> Option<EdgeId> {
-        self.undo.as_ref().map(|u| u.event.edge().clone())
     }
 
     #[cfg(test)]
@@ -1330,6 +1169,7 @@ pub(crate) mod tests {
 
     use super::*;
     use crate::delu_graph::build::{BuildJob, tests::temp};
+    use delu_graph::{Card, CardWord, Pick};
 
     pub(crate) struct Seq(Cell<u32>);
 
@@ -1407,21 +1247,198 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn delu_confirm_writes_the_key_byte_exact_and_undo_restores_the_file() {
+    fn delu_a_hidden_find_stays_hidden_through_a_decision_on_another() {
         let (dir, mut core) = library();
-        let edge = propose(&mut core, EdgeType::Supports);
-        assert_eq!(core.proposals(None).len(), 1);
-        let card = &core.proposals(None)[0];
-        assert!(
-            card.reason.chars().count() <= 140
-                && !card.left_quote.is_empty()
-                && !card.right_quote.is_empty()
+        std::fs::create_dir_all(dir.join("Journal")).unwrap();
+        std::fs::write(dir.join("Journal/Lots.md"), LOTS).unwrap();
+        build(&mut core, None);
+        let kept = propose(&mut core, EdgeType::Supports);
+        // A second find, about the note in the folder about to be left out.
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Journal/Lots.md").unwrap(),
         );
-        let done = core.confirm(&edge, None, 30).unwrap();
-        assert!(done.wrote && done.key == "supports" && done.target == "Lots");
-        let after = std::fs::read_to_string(dir.join("Essay.md")).unwrap();
+        let texts = core.texts(&[&a, &b]);
+        let raw = delu_graph::RawRelation {
+            relation: "expands_on".into(),
+            from: Some("a".into()),
+            quote_a: "Parking mandates are a hidden tax".into(),
+            quote_b: "Minimum lot sizes are the same trick".into(),
+            reason: "Does this one develop that one?".into(),
+            confidence: "high".into(),
+        };
+        let id = core.new_id();
+        let engine = core.engine().unwrap();
+        match delu_graph::check_relation(engine, &texts, &a, &b, &raw, "mock", &id, 21) {
+            delu_graph::CheckOutcome::Proposed(ev) => core.record(*ev).unwrap(),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(found(&core), 2);
+        let prefs = GraphPrefs {
+            ignore_folders: vec!["Journal".to_owned()],
+            ..GraphPrefs::default()
+        };
+        assert!(core.set_rules(LinkRules::of(&prefs)));
+        assert_eq!(found(&core), 1, "gone at once");
+        core.dismiss(&kept, 30).unwrap();
+        assert_eq!(found(&core), 0, "the log applied again");
+        assert!(core.set_rules(LinkRules::default()));
+        build(&mut core, None);
+        assert_eq!(found(&core), 1, "and back, from the log");
+    }
+
+    /// The button under a passage in "Near this paragraph": it hides that passage and
+    /// leaves what Delu found about the two notes, whichever was logged first.
+    #[test]
+    fn delu_not_related_about_a_passage_keeps_what_was_found_between_the_notes() {
+        let passage = |core: &mut GraphCore| {
+            let (a, b) = (
+                NoteKey::new("Essay.md").unwrap(),
+                NoteKey::new("Lots.md").unwrap(),
+            );
+            let made = basis(content_hash("one passage"), content_hash("another"));
+            core.dismiss_passage(&a, &b, made, 25).unwrap();
+        };
+        for passage_first in [true, false] {
+            let (dir, mut core) = library();
+            if passage_first {
+                passage(&mut core);
+                propose(&mut core, EdgeType::Supports);
+            } else {
+                propose(&mut core, EdgeType::Supports);
+                passage(&mut core);
+            }
+            assert_eq!(card_of(&core).word(), CardWord::Agrees);
+            assert!(card_of(&core).find().is_some());
+            // A build reads the log again.
+            build(&mut core, None);
+            assert_eq!(card_of(&core).word(), CardWord::Agrees);
+            assert!(card_of(&core).find().is_some());
+            assert_eq!(
+                core.passage_dismissals().len(),
+                1,
+                "the passage stays hidden"
+            );
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    }
+
+    /// An older build's Confirm: the line it wrote in the note, and its two events.
+    fn confirmed_by_an_older_build(dir: &Path, core: &mut GraphCore) {
+        let edge = propose(core, EdgeType::PullsAgainst);
+        let (a, b) = (
+            NoteKey::new("Essay.md").unwrap(),
+            NoteKey::new("Lots.md").unwrap(),
+        );
+        std::fs::write(
+            dir.join("Essay.md"),
+            ESSAY.replace("draft\n", "draft\npulls_against: \"[[Lots]]\"\n"),
+        )
+        .unwrap();
+        core.record(RelationEvent::Confirmed {
+            eid: core.new_id(),
+            edge,
+            ty: EdgeType::PullsAgainst,
+            a: a.clone(),
+            b,
+            a_idea: None,
+            b_idea: None,
+            wrote: delu_graph::Wrote {
+                note: a,
+                key: "pulls_against".into(),
+                target: "Lots".into(),
+            },
+            by: delu_graph::Actor::User,
+            at: 25,
+        })
+        .unwrap();
+        build(core, None);
+    }
+
+    /// The relations the graph draws between the two notes.
+    fn drawn(core: &GraphCore) -> Vec<EdgeType> {
+        core.petgraph().map_or_else(Vec::new, |e| {
+            e.data()
+                .edges()
+                .iter()
+                .filter(|e| e.status.is_visible())
+                .map(|e| e.ty)
+                .collect()
+        })
+    }
+
+    #[test]
+    fn delu_an_old_confirm_follows_the_header_after_a_pick_and_a_hand_edit() {
+        let (dir, mut core) = library();
+        confirmed_by_an_older_build(&dir, &mut core);
+        assert_eq!(card_of(&core).word(), CardWord::Disagrees);
+        assert_eq!(drawn(&core), [EdgeType::PullsAgainst]);
+        core.pick(&card_of(&core), Pick::Agrees, 30).unwrap();
+        build(&mut core, None);
+        let card = card_of(&core);
+        assert_eq!(card.word(), CardWord::Agrees);
+        let ticked: Vec<Pick> = card
+            .picks()
+            .rows()
+            .iter()
+            .filter(|r| r.is_ticked())
+            .map(|r| r.pick())
+            .collect();
+        assert_eq!(ticked, [Pick::Agrees], "one tick");
+        assert_eq!(drawn(&core), [EdgeType::Supports]);
+        // The person deletes the line themselves.
+        std::fs::write(dir.join("Essay.md"), ESSAY).unwrap();
+        build(&mut core, None);
+        assert_eq!(core.cards("Essay.md", true), []);
+        assert_eq!(drawn(&core), [] as [EdgeType; 0]);
+        assert_eq!(essay(&dir), ESSAY, "the old record writes no note");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// How many notes Delu has found something between the essay and.
+    fn found(core: &GraphCore) -> usize {
+        core.cards("Essay.md", true)
+            .iter()
+            .filter(|c| c.find().is_some())
+            .count()
+    }
+
+    fn card_of(core: &GraphCore) -> Card {
+        core.cards("Essay.md", true)
+            .into_iter()
+            .find(|c| c.other().as_str() == "Lots.md")
+            .expect("a card for the other note")
+    }
+
+    fn essay(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("Essay.md")).unwrap()
+    }
+
+    #[test]
+    fn delu_a_find_writes_nothing_and_counts_at_once() {
+        let (dir, mut core) = library();
+        propose(&mut core, EdgeType::Supports);
+        assert_eq!(essay(&dir), ESSAY);
+        assert_eq!(std::fs::read_to_string(dir.join("Lots.md")).unwrap(), LOTS);
+        let card = card_of(&core);
+        assert_eq!(card.word(), CardWord::Agrees);
+        assert!(card.question().is_some(), "Delu's question stands");
         assert_eq!(
-            after,
+            core.connections("Essay.md").len(),
+            1,
+            "and it is in the list"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn delu_picking_the_word_writes_the_key_byte_exact_and_undo_restores_the_file() {
+        let (dir, mut core) = library();
+        propose(&mut core, EdgeType::Supports);
+        let done = core.pick(&card_of(&core), Pick::Agrees, 30).unwrap();
+        assert_eq!(done.message, "Marked as agreeing");
+        assert_eq!(
+            essay(&dir),
             "---\nstatus: draft\nsupports:\n  - \"[[Lots]]\"\n---\n# Essay\n\nParking mandates are a hidden tax on every renter in the city.\n"
         );
         assert_eq!(
@@ -1429,65 +1446,50 @@ pub(crate) mod tests {
             LOTS,
             "the other note is untouched"
         );
-        assert!(core.proposals(None).is_empty(), "it left the queue");
-        assert_eq!(core.last_confirmed(), Some(edge.clone()));
-        // Undo: the file is byte-identical, and the relation is proposed again.
-        core.take_back(&edge, true, 40).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
-            ESSAY
-        );
-        assert_eq!(core.proposals(None).len(), 1);
+        core.undo_pick(&done.undo, 40).unwrap();
+        assert_eq!(essay(&dir), ESSAY);
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A hand-edited note: CRLF line ends, a YAML comment, other keys around the new one, no final
-    /// newline. Confirm must change only the key it adds; undo must give the same bytes back.
+    /// A hand-edited note: CRLF line ends, a YAML comment, other keys around the new one, no
+    /// final newline. A pick must change only the key it adds; undo gives the same bytes back.
     #[test]
-    fn delu_confirm_keeps_crlf_comments_and_every_other_byte_of_a_hand_edited_note() {
+    fn delu_a_pick_keeps_crlf_comments_and_every_other_byte_of_a_hand_edited_note() {
         let dir = temp("core-crlf");
-        let essay = "---\r\n# my own comment\r\ntags: [a, b]\r\nstatus: draft\r\n---\r\n# Essay\r\n\r\nParking mandates are a hidden tax on every renter in the city.";
-        std::fs::write(dir.join("Essay.md"), essay).unwrap();
+        let text = "---\r\n# my own comment\r\ntags: [a, b]\r\nstatus: draft\r\n---\r\n# Essay\r\n\r\nParking mandates are a hidden tax on every renter in the city.";
+        std::fs::write(dir.join("Essay.md"), text).unwrap();
         std::fs::write(dir.join("Lots.md"), LOTS).unwrap();
         let mut core = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
         build(&mut core, None);
-        let edge = propose(&mut core, EdgeType::Supports);
-        core.confirm(&edge, None, 30).unwrap();
-        let after = std::fs::read_to_string(dir.join("Essay.md")).unwrap();
+        propose(&mut core, EdgeType::Supports);
+        let done = core.pick(&card_of(&core), Pick::Agrees, 30).unwrap();
+        let after = essay(&dir);
         // everything of the original is still there, in order, with only the new lines added
         let kept: String = after
             .lines()
             .filter(|l| !l.contains("supports") && !l.contains("[[Lots]]"))
             .collect::<Vec<_>>()
             .join("\n");
-        let orig: String = essay.lines().collect::<Vec<_>>().join("\n");
+        let orig: String = text.lines().collect::<Vec<_>>().join("\n");
         assert_eq!(kept, orig, "only the key's lines were added: {after:?}");
-        assert!(after.contains("# my own comment") && after.contains("tags: [a, b]"));
         assert!(after.ends_with("in the city."), "no newline was invented");
-        core.take_back(&edge, true, 40).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
-            essay
-        );
+        core.undo_pick(&done.undo, 40).unwrap();
+        assert_eq!(essay(&dir), text);
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
-    fn delu_remove_relation_later_removes_it_for_good() {
+    fn delu_a_pick_fails_cleanly_when_the_note_cannot_be_written_and_logs_nothing() {
         let (dir, mut core) = library();
-        let edge = propose(&mut core, EdgeType::Supports);
-        core.confirm(&edge, None, 30).unwrap();
-        // The undo token is gone (a later session): "Remove relation" works from the log alone.
-        core.undo = None;
-        core.take_back(&edge, false, 50).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
-            ESSAY
-        );
-        assert!(
-            core.proposals(None).is_empty(),
-            "removed, not proposed again"
-        );
+        propose(&mut core, EdgeType::Supports);
+        let card = card_of(&core);
+        let log = dir.join(".delu/graph/relations.jsonl");
+        let before = std::fs::read_to_string(&log).unwrap();
+        std::fs::remove_file(dir.join("Essay.md")).unwrap();
+        let err = core.pick(&card, Pick::Disagrees, 30).err().unwrap();
+        assert_eq!(err.0, "Could not save. Nothing changed.");
+        assert!(!dir.join("Essay.md").exists());
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), before);
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1514,28 +1516,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn delu_confirm_fails_cleanly_when_the_note_cannot_be_written_and_logs_nothing() {
-        let (dir, mut core) = library();
-        let edge = propose(&mut core, EdgeType::Supports);
-        std::fs::remove_file(dir.join("Essay.md")).unwrap();
-        let err = core.confirm(&edge, None, 30).unwrap_err();
-        assert!(err.0.starts_with("Couldn't save this link"), "{err}");
-        assert!(!dir.join("Essay.md").exists());
-        assert!(
-            !std::fs::read_to_string(dir.join(".delu/graph/relations.jsonl"))
-                .unwrap()
-                .contains("confirmed")
-        );
-        assert_eq!(core.proposals(None).len(), 1, "it stays proposed");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
     fn delu_not_related_writes_no_note_and_lapses_only_when_a_passage_changes() {
         let (dir, mut core) = library();
         let edge = propose(&mut core, EdgeType::PullsAgainst);
         core.dismiss(&edge, 30).unwrap();
-        assert!(core.proposals(None).is_empty());
+        assert_eq!(found(&core), 0);
         assert_eq!(
             std::fs::read_to_string(dir.join("Essay.md")).unwrap(),
             ESSAY
@@ -1560,14 +1545,14 @@ pub(crate) mod tests {
     fn delu_a_proposal_goes_stale_when_a_passage_changes() {
         let (dir, mut core) = library();
         propose(&mut core, EdgeType::Supports);
-        assert_eq!(core.proposals(None).len(), 1);
+        assert_eq!(found(&core), 1);
         std::fs::write(
             dir.join("Lots.md"),
             "# Lots\n\nSomething else entirely now.\n",
         )
         .unwrap();
         build(&mut core, None);
-        assert!(core.proposals(None).is_empty(), "withdrawn silently");
+        assert_eq!(found(&core), 0, "withdrawn silently");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1582,7 +1567,7 @@ pub(crate) mod tests {
         let mut again = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());
         assert_eq!(again.load().decisions.events().len(), 1);
         build(&mut again, None);
-        assert_eq!(again.proposals(None).len(), 1);
+        assert_eq!(found(&again), 1);
         // Vectors and layout come back from the cache, and a different model id misses it.
         let emb: Arc<dyn Embedder> = Arc::new(delu_embed::HashingEmbedder::new(32));
         let mut first = GraphCore::new(dir.clone(), dir.join(".cache"), "lib", Seq::boxed());

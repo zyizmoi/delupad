@@ -842,7 +842,7 @@ impl Store {
             })
             .filter(|(k, c)| {
                 let dir = parent_rel(&c.rel);
-                self.parsed.get(*k).map(|p| &p.2).is_none_or(|p| {
+                self.parsed_as_on_disk(k).is_none_or(|p| {
                     p.links.iter().any(|l| new_rel.contains_key(&l.target))
                         || p.files
                             .iter()
@@ -1456,9 +1456,9 @@ impl Store {
                 continue;
             }
             rels.insert(self.index[k].rel.as_str(), k);
-            match self.parsed.get(k) {
+            match self.parsed_as_on_disk(k) {
                 Some(p) => {
-                    if let Some(d) = &p.2.delu_id {
+                    if let Some(d) = &p.delu_id {
                         carriers.insert(d.clone());
                     }
                 }
@@ -1476,10 +1476,10 @@ impl Store {
             let Some(k) = rels.get(home.as_str()).or_else(|| rels.get(norm.as_str())) else {
                 continue;
             };
-            let Some(p) = self.parsed.get(*k) else {
+            let Some(p) = self.parsed_as_on_disk(k) else {
                 continue;
             };
-            if self.home_evidence_ok(did, &p.2, &self.top_dir.join(home)) {
+            if self.home_evidence_ok(did, p, &self.top_dir.join(home)) {
                 carriers.insert(did.clone());
             }
         }
@@ -1814,10 +1814,10 @@ pub fn carry_orphaned_logs(tops: &[&Store]) -> Result<Vec<(usize, String)>> {
             let Some(k) = rels.get(home).or_else(|| rels.get(&norm)) else {
                 continue;
             };
-            let Some(p) = top.parsed.get(k) else {
+            let Some(p) = top.parsed_as_on_disk(k) else {
                 continue;
             };
-            if top.home_evidence_ok(did, &p.2, &top.top_dir.join(home)) {
+            if top.home_evidence_ok(did, p, &top.top_dir.join(home)) {
                 mine.insert(did.clone());
                 let e = carriers.entry(did.clone()).or_insert((0, ti));
                 e.0 += 1;

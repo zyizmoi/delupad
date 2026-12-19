@@ -1,0 +1,111 @@
+# Mutation testing with cargo-mutants, local only (no GitHub Actions). Proposal 10 of the test audit
+# (18 Dec 2026, "Mutation-test the pure modules, then prune"). A mutant is a small change to the code; a mutant that no test notices is a missing
+# test, or a test that checks nothing. The runs are a review aid: survivors are listed in the log and in
+# target/mutants/<name>/mutants.out/missed.txt, and do not fail the run (MUTANTS_FAIL_ON_SURVIVORS=1 does).
+#
+#   scripts/dagu.sh start cicd/mutants.yaml                    mutants on the lines this branch changed (--in-diff), per module
+#   scripts/dagu.sh start cicd/mutants.yaml -- MODE=family     one family of the app on a long timeout (FAMILY=auto picks by month)
+#   scripts/dagu.sh start cicd/mutants.yaml -- MODE=family FAMILY=drag
+#   scripts/dagu.sh start cicd/mutants-monthly.yaml            the family run, as the monthly schedule starts it
+#
+# Install once, into ~/.cargo (not vendored): cargo install cargo-mutants --locked
+# The work is in scripts/mutants.sh, which also runs by hand: scripts/mutants.sh module nav-history
+description: cargo-mutants over the lines a branch changed in delu_settings, nav_history, transfer, delu-doc and the front-matter editor (MODE=diff), or one family of the app on a long timeout (MODE=family).
+params:
+  - MODE=diff     # diff | family
+  - FAMILY=auto   # settings | drag | keys | auto (by month); only for MODE=family
+  - BASE=main     # the branch --in-diff compares against
+# Logs (cicd/README.md, "Logs"): stdout and stderr of each step in one interleaved log, kept 60 days (the
+# survivor lists are the product; a month of runs is the history).
+log_output: merged
+hist_retention_days: 60
+working_dir: ..
+shell: /bin/bash -eo pipefail
+env:
+  - CARGO_TERM_COLOR=never
+  - CARGO_TERM_PROGRESS_WHEN=never
+  - NO_COLOR=1
+  - PYTHONUNBUFFERED=1
+  - PATH=${HOME}/.cargo/bin:${PATH}
+  # One mutant build at a time, three cargo jobs: the app's build is the cost (docs/development/build-budget.md).
+  - CARGO_BUILD_JOBS=3
+  - CARGO_INCREMENTAL=0
+timeout_sec: 86400
+max_active_steps: 1
+
+steps:
+  - name: tool
+    description: cargo-mutants is installed
+    run: 'command -v cargo-mutants && cargo mutants --version'
+
+  # Each diff step mutates only the lines that overlap the diff of its module against BASE, tested by that
+  # module's own unit tests (a render test would cost minutes a mutant). No change in the module: nothing runs.
+  - name: delu-settings
+    description: delu_settings.rs lines changed against BASE
+    depends: tool
+    preconditions:
+      - condition: "${MODE}"
+        expected: "diff"
+    continue_on:
+      skipped: true
+    timeout_sec: 14400
+    run: 'MUTANTS_BASE="${BASE}" scripts/mutants.sh diff delu-settings'
+
+  - name: nav-history
+    description: nav_history.rs lines changed against BASE
+    depends: delu-settings
+    preconditions:
+      - condition: "${MODE}"
+        expected: "diff"
+    continue_on:
+      skipped: true
+    timeout_sec: 14400
+    run: 'MUTANTS_BASE="${BASE}" scripts/mutants.sh diff nav-history'
+
+  - name: transfer
+    description: transfer.rs lines changed against BASE
+    depends: nav-history
+    preconditions:
+      - condition: "${MODE}"
+        expected: "diff"
+    continue_on:
+      skipped: true
+    timeout_sec: 14400
+    run: 'MUTANTS_BASE="${BASE}" scripts/mutants.sh diff transfer'
+
+  - name: delu-doc
+    description: crates/delu-doc lines changed against BASE, tested by the crate's own tests
+    depends: transfer
+    preconditions:
+      - condition: "${MODE}"
+        expected: "diff"
+    continue_on:
+      skipped: true
+    timeout_sec: 21600
+    run: 'MUTANTS_BASE="${BASE}" scripts/mutants.sh diff delu-doc'
+
+  - name: frontmatter
+    description: crates/delu-md front-matter editor lines changed against BASE, tested by the crate's own tests
+    depends: delu-doc
+    preconditions:
+      - condition: "${MODE}"
+        expected: "diff"
+    continue_on:
+      skipped: true
+    timeout_sec: 7200
+    run: 'MUTANTS_BASE="${BASE}" scripts/mutants.sh diff frontmatter'
+
+  # One family of the app (its source files, with the unit and render tests that exercise them). A render
+  # test builds a whole Workspace, so a mutant costs minutes: the timeout is long, six times the baseline and
+  # at least ten minutes, and the run takes hours. The diff runs' docs warn that --in-diff can miss what a
+  # full run finds, so once a month a family is mutated whole (scripts/mutants.sh list).
+  - name: family
+    description: every mutant of one family of the app, on a long timeout
+    depends: tool
+    preconditions:
+      - condition: "${MODE}"
+        expected: "family"
+    continue_on:
+      skipped: true
+    timeout_sec: 82800
+    run: 'scripts/mutants.sh family "${FAMILY}"'

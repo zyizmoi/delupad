@@ -1,4 +1,4 @@
-//! Tensions, the Proposed queue and the Table (spec 6.12, 6.18, 6.19; mockup frames 12, 13, 14, 19).
+//! Tensions and the Table (spec 6.12, 6.18; mockup frames 12, 13, 19).
 
 use delu_graph::{EdgeId, EdgeType, Endpoint, Tension};
 use gpui::prelude::FluentBuilder;
@@ -8,7 +8,7 @@ use super::Mode;
 use super::atoms::{btn, btn_primary, c, kbd_s, mono, sample};
 use super::compare::Side;
 use super::paint::plum;
-use super::panel::{ago, gx_reader_line};
+use super::panel::{plain_evidence, shown_quote};
 use super::scene::{Filter, Scene};
 use crate::app::Workspace;
 use crate::delu_theme::Token;
@@ -18,25 +18,77 @@ fn serif() -> &'static str {
     "Newsreader"
 }
 
+/// One side of a tension: the passage with its note's name under it, or, with no passage
+/// to show, the name alone.
 fn well_quote(
     text: &str,
     title: &str,
     date: &str,
     rel: &str,
     id: String,
+    side: String,
     cx: &mut Context<Workspace>,
 ) -> Div {
     let rel = rel.to_owned();
-    div()
-        .flex_1()
-        .min_w_0()
-        .flex()
+    let open = div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .font_family(mono())
+        .text_size(px(12.))
+        .text_color(c(Token::Ink2))
+        .underline()
+        .cursor_pointer()
+        .child("open")
+        .on_click(cx.listener(move |w, _, window, cx| w.gx_open_note(&rel, window, cx)));
+    let meta = |text: String| {
+        div()
+            .font_family(mono())
+            .text_size(px(12.))
+            .text_color(c(Token::Ink3))
+            .child(text)
+    };
+    let well = || {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .rounded(px(10.))
+            .bg(c(Token::Well))
+            .px(px(18.))
+    };
+    // With no quote the box holds only the note's name, so it is one row, not a mostly
+    // empty box.
+    if text.is_empty() {
+        return well()
+            .debug_selector(move || format!("gx-tension-note-{side}"))
+            .items_baseline()
+            .gap(px(8.))
+            .py(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(15.))
+                    .line_height(px(21.))
+                    .font_weight(FontWeight(650.))
+                    .text_color(c(Token::Ink))
+                    .child(title.to_owned()),
+            )
+            .when(!date.is_empty(), |d| {
+                d.child(meta(date.to_owned()).flex_none())
+            })
+            .child(open);
+    }
+    let from = if date.is_empty() {
+        title.to_owned()
+    } else {
+        format!("{title} \u{b7} {date}")
+    };
+    well()
+        .debug_selector(move || format!("gx-tension-quote-{side}"))
         .flex_col()
         .justify_between()
-        .rounded(px(10.))
-        .bg(c(Token::Well))
-        .p(px(14.))
-        .px(px(18.))
+        .py(px(14.))
         .min_h(px(80.))
         .child(
             div()
@@ -53,34 +105,15 @@ fn well_quote(
                 .flex()
                 .items_baseline()
                 .gap(px(8.))
-                .font_family(mono())
-                .text_size(px(12.))
-                .text_color(c(Token::Ink3))
                 .child(
-                    div()
+                    meta(from)
                         .flex_1()
                         .min_w_0()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(if date.is_empty() {
-                            title.to_owned()
-                        } else {
-                            format!("{title} \u{b7} {date}")
-                        }),
+                        .text_ellipsis(),
                 )
-                .child(
-                    div()
-                        .id(SharedString::from(id))
-                        .flex_none()
-                        .text_color(c(Token::Ink2))
-                        .underline()
-                        .cursor_pointer()
-                        .child("open")
-                        .on_click(
-                            cx.listener(move |w, _, window, cx| w.gx_open_note(&rel, window, cx)),
-                        ),
-                ),
+                .child(open),
         )
 }
 
@@ -92,10 +125,12 @@ pub(crate) struct TableRow {
     pub(crate) to: String,
     pub(crate) to_path: String,
     pub(crate) ty: EdgeType,
-    pub(crate) proposed: bool,
     pub(crate) source: &'static str,
     pub(crate) strength: Option<f32>,
 }
+
+/// The most tension cards the Tensions page draws at once.
+const TENSION_CARDS: usize = 200;
 
 const TABLE_WIDTHS: [f32; 5] = [160., 146., 166., 70., 82.];
 
@@ -120,7 +155,7 @@ impl Workspace {
             .unwrap_or_default()
     }
 
-    /// The view row of Tensions and Proposed: scope, sort, move keys (spec 6.12).
+    /// The view row of Tensions: scope, sort, move keys (spec 6.12).
     pub(crate) fn gx_view_row(&self, cx: &mut Context<Self>) -> Div {
         let only = self.gx.only_this;
         let one = |label: &'static str, on: bool, v: bool, cx: &mut Context<Self>| {
@@ -209,7 +244,7 @@ impl Workspace {
                 .child(dd("Most recent first"))
         } else {
             row.child(div().w(px(10.)))
-                .child(plain("Relation"))
+                .child(plain("Connection"))
                 .child(dd("All"))
         };
         row.child(div().flex_1()).child(
@@ -234,13 +269,17 @@ impl Workspace {
     }
 
     /// Tensions: pairs of areas, one card per tension (spec 6.12).
-    pub(crate) fn gx_tensions(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn gx_tensions(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some(cmp) = self.gx.compare.clone() {
             return self.gx_compare_view(cmp, cx);
         }
         let scope = self.gx_scope();
         let phone = self.gx_touch_phone();
-        let col = self.gx_tensions_body(scope.as_deref(), phone, cx);
+        let col = self.gx_tensions_body(scope.as_deref(), phone, window, cx);
         div()
             .id("gx-tensions")
             .flex_1()
@@ -251,6 +290,80 @@ impl Workspace {
             .into_any_element()
     }
 
+    /// "Check the whole library" and what it would cost: nothing is sent before the press.
+    /// While it runs, how much is left and Stop. None while nothing would be compared (no AI,
+    /// or comparing is off).
+    fn gx_check_library(&self, phone: bool, cx: &mut Context<Self>) -> Option<Div> {
+        let prefs = crate::settings::prefs();
+        if prefs.reader.provider == crate::delu_settings::Provider::NotConnected
+            || !crate::delu_ai_rows::comparing_on(&prefs)
+        {
+            return None;
+        }
+        let graph = self.graph.read(cx);
+        let running = graph.library_pass_running();
+        let (pairs, cost) = graph.library_estimate();
+        let held = graph.status().held;
+        let s = if pairs == 1 { "" } else { "s" };
+        let estimate = if running {
+            let now = match held {
+                "" => "Comparing".to_owned(),
+                held => crate::delu_graph::checks::waiting_words(held),
+            };
+            format!("{now} \u{b7} {pairs} left")
+        } else if pairs == 0 {
+            "Nothing to compare".to_owned()
+        } else if prefs.reader.provider.is_local() {
+            format!("About {pairs} comparison{s}, on this computer")
+        } else {
+            format!("About {pairs} comparison{s}, up to {cost}")
+        };
+        let off = !running && pairs == 0;
+        let (id, label): (&'static str, &'static str) = if running {
+            ("gx-pass-stop", "Stop")
+        } else {
+            ("gx-pass", "Check the whole library")
+        };
+        let button = btn(id, label)
+            .debug_selector(move || if off { format!("{id}-off") } else { id.into() })
+            .when(phone, |d| d.h(px(44.)));
+        let button = if off {
+            button
+                .opacity(0.5)
+                .cursor_default()
+                .role(Role::Button)
+                .aria_label(SharedString::from(format!("{label}, unavailable")))
+                .into_any_element()
+        } else {
+            crate::design::focus::focusable(button, 6.)
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    let asked_by = cx.entity_id();
+                    w.graph.update(cx, |g, cx| {
+                        if running {
+                            g.stop_library_pass(cx);
+                        } else {
+                            g.start_library_pass(asked_by, cx);
+                        }
+                    })
+                }))
+                .into_any_element()
+        };
+        Some(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c(Token::Ink3))
+                        .child(estimate),
+                )
+                .child(button),
+        )
+    }
+
     /// The tensions of `scope` as one column for the Graph page, which scrolls it.
     /// (The Connections panel keeps its own tensions group and in-panel compare,
     /// slice B; this body serves the Graph page only.)
@@ -258,18 +371,21 @@ impl Workspace {
         &mut self,
         scope: Option<&str>,
         phone: bool,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         self.gx.pairs.clear();
         let list = self.gx_tensions_of(scope, cx);
+        // Every count says all of them; the column draws the newest, as it has no virtual list.
+        let drawn = &list[..list.len().min(TENSION_CARDS)];
         let area_labels: std::collections::HashMap<u32, String> = self
             .gx
             .scene
             .as_ref()
             .map(|s| s.areas.iter().map(|a| (a.id, a.label.clone())).collect())
             .unwrap_or_default();
-        let groups = group_tensions(&list, &|id| area_labels.get(&id).cloned());
-        let total: usize = groups.iter().map(|g| g.items.len()).sum();
+        let groups = group_tensions(drawn, &|id| area_labels.get(&id).cloned());
+        let total = list.len();
         let mut col = div()
             .flex()
             .flex_col()
@@ -278,14 +394,29 @@ impl Workspace {
             .pb(px(30.))
             .gap(px(6.));
         // The count under the intro: the chip and the top bar read the same passage-backed list.
-        if total > 0 {
-            let all = self.gx_tensions_of(None, cx).len();
+        // A wide screen's top bar already says it, unless the page is cut to one note.
+        // Beside it, the one press that compares the whole library (ai-connections §10.2),
+        // there while Delu compares at all.
+        let all = self.gx_tensions_of(None, cx).len();
+        let count = (total > 0 && (phone || total != all)).then(|| {
+            div()
+                .debug_selector(|| "gx-tension-count".into())
+                .font_family(mono())
+                .text_size(px(11.5))
+                .text_color(c(Token::Ink3))
+                .child(tension_line(total, all))
+        });
+        let check = self.gx_check_library(phone, cx);
+        if count.is_some() || check.is_some() {
             col = col.child(
                 div()
-                    .font_family(mono())
-                    .text_size(px(11.5))
-                    .text_color(c(Token::Ink3))
-                    .child(tension_line(total, groups.len(), all)),
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.))
+                    .child(div().children(count))
+                    .children(check),
             );
         }
         if total == 0 {
@@ -384,10 +515,11 @@ impl Workspace {
                         .unwrap_or_default()
                 };
                 let reason = e.reason.clone();
-                let id2 = e.id.clone();
+                let line = self.gx_card_between(&fa, &fb, cx).map(|card| {
+                    self.gx_card_line(&card, super::note_cards::Spot::Tensions, window, cx)
+                });
                 let pinned = self.gx.pinned.contains(&e.id);
-                let (pin_id, from_id) = (e.id.clone(), fa.clone());
-                let pin_toggle_id = pin_id.clone();
+                let pin_toggle_id = e.id.clone();
                 let (side_a, side_b) = (
                     Side {
                         rel: fa.clone(),
@@ -420,6 +552,11 @@ impl Workspace {
                             gpui::transparent_black()
                         })
                         .when(pinned, |d| d.child(icon("pin", 12., c(Token::Ink3))))
+                        .children(line.map(|line| {
+                            div()
+                                .debug_selector(move || format!("tn-line-{idx}"))
+                                .child(line)
+                        }))
                         .child(
                             div()
                                 .flex()
@@ -431,16 +568,19 @@ impl Workspace {
                                     &self.note_date(&fa),
                                     &fa,
                                     format!("tn-o1-{idx}"),
+                                    format!("{idx}a"),
                                     cx,
                                 ))
                                 .child(
                                     div()
+                                        .debug_selector(move || format!("gx-tension-sign-{idx}"))
                                         .w(px(70.))
-                                        .when(phone, |d| d.h(px(16.)).w_full())
+                                        .when(phone, |d| d.w_full())
                                         .flex_none()
                                         .flex()
                                         .justify_center()
                                         .text_size(px(24.))
+                                        .line_height(px(28.))
                                         .text_color(c(Token::Ink2))
                                         .child("\u{2260}"),
                                 )
@@ -450,31 +590,30 @@ impl Workspace {
                                     &self.note_date(&fb),
                                     &fb,
                                     format!("tn-o2-{idx}"),
+                                    format!("{idx}b"),
                                     cx,
                                 )),
                         )
                         .children(reason.map(|r| {
                             div()
                                 .flex()
-                                .items_baseline()
+                                .items_start()
                                 .gap(px(10.))
                                 .text_size(px(13.5))
+                                .line_height(px(20.))
                                 .text_color(c(Token::Ink2))
-                                .child(icon("delu-mark", 16., c(Token::Ink3)))
+                                // beside the question's first line, however many it takes
+                                .child(div().flex_none().pt(px(2.)).child(icon(
+                                    "delu-mark",
+                                    16.,
+                                    c(Token::Ink3),
+                                )))
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w_0()
                                         .debug_selector(move || format!("gx-tension-why-{idx}"))
                                         .child(r),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(mono())
-                                        .text_size(px(12.))
-                                        .flex_none()
-                                        .text_color(c(Token::Ink3))
-                                        .child(format!("Delu \u{b7} noticed {}", ago(e.at))),
                                 )
                         }))
                         .child(
@@ -487,35 +626,13 @@ impl Workspace {
                                         SharedString::from(format!("tn-both-{idx}")),
                                         "Open both",
                                     )
+                                    .debug_selector(move || format!("tn-both-{idx}"))
                                     .h(px(if phone { 44. } else { 28. }))
                                     .children((!phone).then(|| kbd_s("\u{21b5}", c(Token::Paper3))))
                                     .on_click(cx.listener(
                                         move |w, _, _, cx| {
                                             w.gx_compare(side_a.clone(), side_b.clone(), cx)
                                         },
-                                    )),
-                                )
-                                .child(
-                                    btn(SharedString::from(format!("tn-conf-{idx}")), "Confirm")
-                                        .h(px(if phone { 44. } else { 28. }))
-                                        .children((!phone).then(|| kbd_s("A", c(Token::Ink3))))
-                                        .on_click(cx.listener(move |w, _, window, cx| {
-                                            w.gx_confirm_id(&pin_id, Some(&from_id), window, cx)
-                                        })),
-                                )
-                                .child(
-                                    btn(
-                                        SharedString::from(format!("tn-dis-{idx}")),
-                                        if phone { "Dismiss" } else { "Dismiss tension" },
-                                    )
-                                    .h(px(if phone { 44. } else { 28. }))
-                                    .children((!phone).then(|| kbd_s("D", c(Token::Ink3))))
-                                    .when(cfg!(test), |d| {
-                                        let name = format!("tn-dis-{idx}");
-                                        d.debug_selector(move || name.clone())
-                                    })
-                                    .on_click(cx.listener(
-                                        move |w, _, window, cx| w.gx_dismiss(&id2, window, cx),
                                     )),
                                 )
                                 .child(
@@ -535,237 +652,6 @@ impl Workspace {
             }
         }
         col
-    }
-
-    /// The Proposed queue (spec 6.19).
-    pub(crate) fn gx_proposed(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(cmp) = self.gx.compare.clone() {
-            return self.gx_compare_view(cmp, cx);
-        }
-        self.gx.pairs.clear();
-        let scope = self.gx_scope();
-        let list = self.graph.read(cx).proposals(scope.as_deref());
-        let phone = self.gx_touch_phone();
-        let mut col = div()
-            .flex()
-            .flex_col()
-            .px(px(40.))
-            .pt(px(26.))
-            .pb(px(30.))
-            .gap(px(6.));
-        col = col.child(div().text_size(px(28.)).font_weight(FontWeight(750.)).line_height(px(31.)).text_color(c(Token::Ink)).child("Proposed"))
-            .child(div().max_w(px(560.)).mb(px(14.)).text_size(px(14.5)).line_height(px(21.)).text_color(c(Token::Ink2)).child("Relations Delu suggests between your notes. Confirming saves the link in the note it belongs to."));
-        if list.is_empty() {
-            let on = crate::settings::prefs().graph.ai_relations_on();
-            col = col.child(
-                div()
-                    .text_size(px(14.))
-                    .text_color(c(Token::Ink2))
-                    .child(if on {
-                        "Nothing proposed. Relation checks run while you write."
-                    } else {
-                        "Turn on Find relations with your model in Settings."
-                    }),
-            );
-        }
-        let order = [
-            (
-                vec![EdgeType::Supports, EdgeType::ExpandsOn],
-                "Backs up \u{b7} Expands on",
-            ),
-            (vec![EdgeType::PullsAgainst], "Pulls against"),
-            (vec![EdgeType::SameQuestion], "Same question"),
-        ];
-        let mut idx = 0;
-        for (tys, head) in order {
-            let items: Vec<_> = list
-                .iter()
-                .filter(|p| tys.contains(&p.ty))
-                .cloned()
-                .collect();
-            if items.is_empty() {
-                continue;
-            }
-            col = col.child(
-                div()
-                    .mt(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(sample(Filter::of(tys[0]), true, 28., c(Token::Paper)))
-                    .child(
-                        div()
-                            .text_size(px(19.))
-                            .font_weight(FontWeight(650.))
-                            .child(head),
-                    )
-                    .child(
-                        div()
-                            .font_family(mono())
-                            .text_size(px(12.))
-                            .text_color(c(Token::Ink3))
-                            .child(items.len().to_string()),
-                    ),
-            );
-            for p in items {
-                let focus = idx == self.gx.card;
-                let (e1, e2) = (p.clone(), p.edge.clone());
-                let (l, r) = (p.left.as_str().to_owned(), p.right.as_str().to_owned());
-                let (side_l, side_r) = (
-                    Side {
-                        rel: l.clone(),
-                        title: p.left_title.clone(),
-                        quote: p.left_quote.clone(),
-                    },
-                    Side {
-                        rel: r.clone(),
-                        title: p.right_title.clone(),
-                        quote: p.right_quote.clone(),
-                    },
-                );
-                self.gx.pairs.push((side_l.clone(), side_r.clone()));
-                let whose = if p.will_write.0 == p.left {
-                    "the left note"
-                } else {
-                    "the right note"
-                };
-                let mid = if p.ty.is_directed() {
-                    "\u{2192}"
-                } else {
-                    "\u{2260}"
-                };
-                let rel_line = if p.ty.is_directed() {
-                    format!(
-                        "both passages found word for word \u{b7} left {} right",
-                        p.label
-                    )
-                } else {
-                    "both passages found word for word".to_owned()
-                };
-                col = col.child(
-                    div()
-                        .id(SharedString::from(format!("pq-{idx}")))
-                        .max_w(px(960.))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.))
-                        .p(px(10.))
-                        .rounded(px(14.))
-                        .mb(px(8.))
-                        .border_1()
-                        .border_color(c(Token::Ink4))
-                        .border_dashed()
-                        .when(focus, |d| d.border_2().border_color(c(Token::Focus)))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .when(phone, |d| d.flex_col().items_stretch())
-                                .child(well_quote(
-                                    &p.left_quote,
-                                    &p.left_title,
-                                    &self.note_date(&l),
-                                    &l,
-                                    format!("pq-o1-{idx}"),
-                                    cx,
-                                ))
-                                .child(
-                                    div()
-                                        .w(px(70.))
-                                        .when(phone, |d| d.h(px(16.)).w_full())
-                                        .flex_none()
-                                        .flex()
-                                        .justify_center()
-                                        .text_size(px(24.))
-                                        .text_color(c(Token::Ink3))
-                                        .child(mid),
-                                )
-                                .child(well_quote(
-                                    &p.right_quote,
-                                    &p.right_title,
-                                    &self.note_date(&r),
-                                    &r,
-                                    format!("pq-o2-{idx}"),
-                                    cx,
-                                )),
-                        )
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .items_center()
-                                .gap(px(6.))
-                                .font_family(mono())
-                                .text_size(px(12.))
-                                .text_color(c(Token::Ink3))
-                                .child(icon("dl-check", 12., c(Token::Ink3)))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .overflow_hidden()
-                                        .whitespace_nowrap()
-                                        .text_ellipsis()
-                                        .child(rel_line),
-                                ),
-                        )
-                        .child(gx_reader_line(
-                            p.reason.clone(),
-                            "Delu \u{b7} shown here only",
-                            format!("gx-proposal-card-{idx}"),
-                            cx,
-                        ))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .items_center()
-                                .gap(px(8.))
-                                .child(
-                                    btn_primary(
-                                        SharedString::from(format!("pq-ok-{idx}")),
-                                        "Confirm",
-                                    )
-                                    .child(kbd_s("A", c(Token::Paper3)))
-                                    .on_click(cx.listener(
-                                        move |w, _, window, cx| w.gx_confirm(&e1, None, window, cx),
-                                    )),
-                                )
-                                .child(
-                                    btn(SharedString::from(format!("pq-no-{idx}")), "Not related")
-                                        .child(kbd_s("D", c(Token::Ink3)))
-                                        .on_click(cx.listener(move |w, _, window, cx| {
-                                            w.gx_dismiss(&e2, window, cx)
-                                        })),
-                                )
-                                .child(
-                                    btn(SharedString::from(format!("pq-open-{idx}")), "Open both")
-                                        .child(kbd_s("\u{21b5}", c(Token::Ink3)))
-                                        .on_click(cx.listener(move |w, _, _, cx| {
-                                            w.gx_compare(side_l.clone(), side_r.clone(), cx)
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .ml(px(8.))
-                                        .font_family(mono())
-                                        .text_size(px(12.))
-                                        .text_color(c(Token::Ink3))
-                                        .child(format!("Saves this link in {whose}")),
-                                ),
-                        ),
-                );
-                idx += 1;
-            }
-        }
-        div()
-            .id("gx-proposed")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .track_scroll(&self.gx.list_scroll)
-            .child(col)
-            .into_any_element()
     }
 
     /// The Table view: one compact row per relation, virtualised, with a focused row and a footer.
@@ -840,7 +726,7 @@ impl Workspace {
             .border_color(c(Token::Rule))
             .bg(c(Token::Paper2))
             .child(head(0, "From", cx))
-            .child(head(1, "Relation", cx))
+            .child(head(1, "Connection", cx))
             .child(head(2, "To", cx))
             .when(!compact, |d| d.child(head(3, "Source", cx)))
             .when(!compact, |d| d.child(head(4, "Strength", cx)))
@@ -860,7 +746,7 @@ impl Workspace {
                 ((at + height) / 28.).ceil() as usize,
             )
         };
-        let sort_label = ["From", "Relation", "To", "Source", "Strength"][self.gx.sort.0.min(4)];
+        let sort_label = ["From", "Connection", "To", "Source", "Strength"][self.gx.sort.0.min(4)];
         let keys = table_key_hints(!self.gx_touch());
         let foot = div()
             .h(px(28.))
@@ -906,19 +792,23 @@ impl Workspace {
         };
         let focus = i == self.gx.table_row;
         let f = Filter::of(r.ty);
-        let label = if r.proposed {
-            format!("{} \u{b7} proposed", r.ty.label())
-        } else {
-            r.ty.label().to_owned()
-        };
+        let label = r.ty.label().to_owned();
+        // The passage in its words alone, as a card shows it; empty when the line quotes none.
         let evidence = self
             .gx_why(&r.id, cx)
             .first()
-            .map_or_else(|| "None".to_owned(), |q| q.exact.clone());
+            .map_or_else(String::new, |q| {
+                plain_evidence(&shown_quote(&q.exact, q.cut))
+            });
         let compact = self.gx_touch_phone();
         let widths = table_widths(compact);
         let mut row = div()
             .id(SharedString::from(format!("tr-{i}")))
+            .when(cfg!(test), |d| {
+                d.debug_selector(move || format!("gx-table-row-{i}"))
+            })
+            // every row is the list's width, so their rules end at one place
+            .w_full()
             .h(px(28.))
             .flex_none()
             .flex()
@@ -959,7 +849,7 @@ impl Workspace {
                     .gap(px(8.))
                     .whitespace_nowrap()
                     .overflow_hidden()
-                    .child(sample(f, r.proposed, 28., c(Token::Paper)))
+                    .child(sample(f, 28., c(Token::Paper)))
                     .child(label),
             )
             .child(
@@ -1142,17 +1032,15 @@ fn table_key_hints(keyboard: bool) -> bool {
     keyboard
 }
 
-/// The strip's count of tensions: "7 tensions in 3 pairs of areas", and when the list is cut to one note, how many
-/// the library has, so the page never seems to disagree with the chip in the top bar.
-fn tension_line(shown: usize, pairs: usize, all: usize) -> String {
+/// The count of tensions in plain words. Cut to one note it also says how many the library
+/// has, so the page never seems to disagree with the chip in the top bar.
+fn tension_line(shown: usize, all: usize) -> String {
     let noun = if shown == 1 { "tension" } else { "tensions" };
-    let of = if shown == all {
-        String::new()
+    if shown == all {
+        format!("{shown} {noun}")
     } else {
-        format!(" (of {all} in all notes)")
-    };
-    let pair = if pairs == 1 { "pair" } else { "pairs" };
-    format!("{shown} {noun}{of} in {pairs} {pair} of areas")
+        format!("{shown} {noun} in this note, {all} in all notes")
+    }
 }
 
 #[cfg(test)]
@@ -1162,11 +1050,8 @@ mod tension_line_tests {
     /// QA 31: the Tensions page said 1 while the Table header said 7.
     #[test]
     fn a_page_cut_to_one_note_says_how_many_the_library_has() {
-        assert_eq!(tension_line(7, 3, 7), "7 tensions in 3 pairs of areas");
-        assert_eq!(
-            tension_line(1, 1, 7),
-            "1 tension (of 7 in all notes) in 1 pair of areas"
-        );
+        assert_eq!(tension_line(7, 7), "7 tensions");
+        assert_eq!(tension_line(1, 7), "1 tension in this note, 7 in all notes");
     }
 }
 
@@ -1184,7 +1069,7 @@ mod group_tensions_tests {
             edge: delu_graph::EdgeView {
                 id: EdgeId::derive(EdgeType::PullsAgainst, a, b, ""),
                 ty: EdgeType::PullsAgainst,
-                label: "pulls against".into(),
+                label: "disagrees".into(),
                 from: note(a),
                 to: note(b),
                 origin: Origin::Authored,
@@ -1259,8 +1144,8 @@ mod table_foot_tests {
     #[test]
     fn the_foot_line_reads_as_the_design() {
         assert_eq!(
-            table_foot_line(1236, 23, 45, "Relation"),
-            "1,236 connections \u{b7} sorted by Relation \u{b7} 23\u{2013}45 of 1,236 in view"
+            table_foot_line(1236, 23, 45, "Connection"),
+            "1,236 connections \u{b7} sorted by Connection \u{b7} 23\u{2013}45 of 1,236 in view"
         );
     }
 
