@@ -3850,10 +3850,10 @@ impl Workspace {
     /// Gives the caret back to the open note after a surface closes, or a step lands on it: the
     /// editor's focus handle takes the focus, which draws the caret and, on Android, registers the
     /// text input handler again — `reconcile_keyboard` in
-    /// `vendor/zed/crates/gpui_android/src/android/window.rs` then shows the IME, so a writer who
+    /// `vendor/gpui/crates/gpui_platform_android/src/android/window.rs` then shows the IME, so a writer who
     /// was typing before Settings keeps typing after it. The same call on every platform, as a tap
     /// on the text does: GPUI routes focus through each platform's `focus` (web: the hidden
-    /// textarea in `vendor/zed/crates/gpui_web/src/ime_mirror.rs`; Android: the input connection).
+    /// textarea in `vendor/gpui/crates/gpui_platform_web/src/ime_mirror.rs`; Android: the input connection).
     /// A palette, a dialog or a rename keeps its focus, since it owns the keyboard while it is
     /// open. Nothing happens off a note.
     pub(crate) fn focus_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

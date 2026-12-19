@@ -782,7 +782,7 @@ fn two_fingers_spreading_zoom_the_canvas(cx: &mut TestAppContext) {
 /// One finger dragged across the canvas pans it (idea-visualisation §7.2), on both axes at once: the canvas opts out
 /// of the recognizer's dominant-axis lock (GPUI's `free_touch_pan`), so a diagonal drag keeps the content under the
 /// finger. Android delivers the drag as a `TouchEvent` stream, and GPUI's recognizer turns it into scroll events
-/// (`TouchPhase` + `ScrollSource::Touch`, vendor/zed/crates/gpui/src/gestures.rs).
+/// (`TouchPhase` + `ScrollSource::Touch`, vendor/gpui/crates/gpui/src/gestures.rs).
 #[gpui::test]
 fn one_finger_drag_pans_the_canvas(cx: &mut TestAppContext) {
     use gpui::{TouchEvent, TouchId, TouchPhase};
@@ -826,7 +826,7 @@ fn one_finger_drag_pans_the_canvas(cx: &mut TestAppContext) {
 /// Momentum is the platform's (design/motion.md, Graph, "Pan and pinch: follow the fingers, momentum is the
 /// platform's"): GPUI's recognizer sends the fling as further touch-sourced scroll steps after the finger lifts, and
 /// every step, whatever its phase, pans. GPUI's own tests pin the fling curve
-/// (vendor/zed/crates/gpui/src/gestures.rs, `fast_release_starts_momentum_that_decays_to_a_stop`); this pins the
+/// (vendor/gpui/crates/gpui/src/gestures.rs, `fast_release_starts_momentum_that_decays_to_a_stop`); this pins the
 /// canvas's side of it, with no wall clock.
 #[gpui::test]
 fn every_touch_scroll_step_pans_the_canvas(cx: &mut TestAppContext) {

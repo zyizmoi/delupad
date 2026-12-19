@@ -4858,7 +4858,7 @@ impl Editor {
                         self.moved_toast(cx);
                         // The edit replaces the rows the press put focus in.
                         // Restore it to the editor as Zed does after a drop
-                        // (vendor/zed/crates/gpui/src/window.rs:3012, focus):
+                        // (vendor/gpui/crates/gpui/src/window.rs:3012, focus):
                         // the very next cmd-Z belongs to this note (QA 75 N35).
                         window.focus(&self.focus, cx);
                         for (frame, glide) in &landings {

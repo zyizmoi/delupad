@@ -13,7 +13,7 @@ README.md text eol=lf
 # Compared byte for byte by the 思源笔记 import's tests: never converted on checkout.
 # Compatibility corpora are compared byte for byte (CRLF and BOM files included): never converted.
 crates/delu-doc/tests/fixtures/compat/** -text
-# The closed-beta corpus fixtures are compared byte for byte (CRLF and BOM files included):
+# The beta corpus fixtures are compared byte for byte (CRLF and BOM files included):
 # never converted on checkout either.
 crates/delu-doc/tests/fixtures/corpus50/** -text
 # The demo library's awkward files are tests: one keeps its CRLF endings and one its BOM.

@@ -1,4 +1,4 @@
-//! The table of internal-notes/KEYS-OWNER.md: after each change, where the next letters go.
+//! The table of where the next letters go after each change (the maintainers' keys table).
 //! Real keys and presses; the note's file is compared byte for byte.
 
 use super::super::ai::pump_sync;

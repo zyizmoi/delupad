@@ -1,5 +1,5 @@
 //! The Graph canvas as a view of its own (Zed's pattern: a heavy, fast-changing surface is an `Entity` that notifies
-//! itself, see vendor/zed/crates/editor and its `EditorElement`). Pan, zoom and hover notify this entity only; the
+//! itself, see zed:crates/editor and its `EditorElement`). Pan, zoom and hover notify this entity only; the
 //! Workspace hears of a pick, an edge peek or a click, through the [Sink]. It also keeps what a frame costs:
 //!
 //! - the last [Frame], reused while nothing it depends on changed (the Workspace redrawing for another reason, a
@@ -920,7 +920,7 @@ impl GraphCanvas {
     /// Pans the camera by a finger's travel in this step: the point under the finger stays under it. A one-finger
     /// drag reaches a canvas as scroll events from GPUI's touch recognizer, not as mouse moves (its
     /// `ScrollSource::Touch` steps, and the platform's fling after the finger lifts:
-    /// vendor/zed/crates/gpui/src/gestures.rs). Idea-visualisation §7.2: one-finger drag pans the canvas.
+    /// vendor/gpui/crates/gpui/src/gestures.rs). Idea-visualisation §7.2: one-finger drag pans the canvas.
     pub(crate) fn pan_by(&mut self, dx: f32, dy: f32, cx: &mut Context<Self>) {
         if !dx.is_finite() || !dy.is_finite() {
             return;

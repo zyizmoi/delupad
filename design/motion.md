@@ -25,7 +25,7 @@ the carried run; the floating copy follows the pointer while travelling and
 folds into the slot after a short rest. At Off the copy snaps and no frame is
 asked for once the pointer stops.
 
-**On by default.** Every GPU UI idea in [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html) ships on in every build — local dev, test and release alike. The default level is Playful, where W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift, G5's depth planes and T3's bent edge play; W3's paragraph fog, the document outline and typewriter mode default on as well. A person's own switch wins over the default (a stored off stays off), and the effects still obey Settings › Motion Off and the OS's reduced-motion setting. A new idea lands on by default too, with a switch that only turns it off.
+**On by default.** Every GPU UI idea in docs/plans/gpu-ui-ideas.html ships on in every build — local dev, test and release alike. The default level is Playful, where W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift, G5's depth planes and T3's bent edge play; W3's paragraph fog, the document outline and typewriter mode default on as well. A person's own switch wins over the default (a stored off stays off), and the effects still obey Settings › Motion Off and the OS's reduced-motion setting. A new idea lands on by default too, with a switch that only turns it off.
 
 ## 2. Tokens
 
@@ -151,11 +151,11 @@ No Delu moment for navigation: it answers nothing the writer did to Delu.
 
 Nothing here animates. A typed letter appears on its frame. The caret moves at once and its blink is the only periodic repaint in the app; it restarts solid on every key and stops when the window is inactive or after a few idle seconds. Selection paints at once. No letter fade, no typing "pop".
 
-One exception, from [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html) W2 "A caret that lands": at the **Playful** level a caret moved by a pointer or a named jump (the palette, a margin note, the outline) travels to the new line over `--dur-micro` (90 ms, `ease_out`) when the move is more than about one line, with three faint trail carets. A move caused by a typed key is instant, and **Gentle** and **Off** jump. The caret is hidden while it glides; nothing is shaped or laid out per frame.
+One exception, from docs/plans/gpu-ui-ideas.html W2 "A caret that lands": at the **Playful** level a caret moved by a pointer or a named jump (the palette, a margin note, the outline) travels to the new line over `--dur-micro` (90 ms, `ease_out`) when the move is more than about one line, with three faint trail carets. A move caused by a typed key is instant, and **Gentle** and **Off** jump. The caret is hidden while it glides; nothing is shaped or laid out per frame.
 
 ### Writing surface effects (W2, W3, W5, A3)
 
-These are the owner-picked ideas from [docs/plans/gpu-ui-ideas.html](../docs/plans/gpu-ui-ideas.html). Each is a state change or one shot, triggered by what the writer did; none is a loop, and each asks for frames only while it runs.
+These are the owner-picked ideas from docs/plans/gpu-ui-ideas.html. Each is a state change or one shot, triggered by what the writer did; none is a loop, and each asks for frames only while it runs.
 
 | Effect | What moves | Playful | Gentle | Off |
 |---|---|---|---|---|
@@ -615,7 +615,7 @@ The tokens and the two levels live in `apps/delu-pad/src/design/motion.rs`; Delu
 | Focus mode | The desktop top bar fades out as the focus strip fades in; the margin notes fade back on leaving. Not built: the margin notes fading out on entering |
 | Graph empty state, node settle, camera, hover | Built. Nodes settle on their spring (ζ 0.60, 520 ms, 9.5 % overshoot) and the camera eases to a pick, Focus and the zoom buttons (ζ 0.65, 420 ms; a wheel, pinch or one-finger pan cancels it). A finger's pan arrives as GPUI's touch-recognized scroll steps and follows it 1:1 on both axes at once (the canvas opts out of the recognizer's dominant-axis lock, which lists keep), and the platform's fling carries the pan on in the same direction after the finger lifts; a tap is a click. Hovering a note also fades the lines of notes that are not its neighbours with the labels (`--dur-micro`) |
 | Graph confirm | Built: the line is dashed first and drawn solid along its length over `--dur-medium`. Undo is instant, as designed |
-| Graph zoom into a note (the card, landing, leaving) | Not built. Designed in [mockup-graph-zoom.html](mockup-graph-zoom.html); slices 3 to 5 of [graph-zoom-into-note.md](../docs/plans/graph-zoom-into-note.md), owner decisions 12 Dec 2026 |
+| Graph zoom into a note (the card, landing, leaving) | Not built. Designed in [mockup-graph-zoom.html](mockup-graph-zoom.html); slices 3 to 5 of graph-zoom-into-note.md, owner decisions 12 Dec 2026 |
 | Slash menu rows stagger | Built |
 | History scrub track and blend (§4) | Built: the drawer track (desktop) and the compact-banner track (phone) drive the same blend in the preview page (`editor/version_morph.rs`, painted through the editor's text element). Playful slides and fades words, Gentle crossfades blocks, Off steps at the midpoint. The handle label shows on hover and drag; end labels are the oldest date and Now |
 | Drag lift | Not built |

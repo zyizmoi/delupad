@@ -28,7 +28,7 @@ This table lists 722 packages from `cargo metadata` and their declared licenses,
 
 Run `scripts/licences.sh` to regenerate the table from the full dependency list.
 
-GPUI and its Zed dependencies (the `gpui*`, `collections`, `refineable`, `derive_refineable`, `sum_tree`, `scheduler`, `http_client`, `ztracing` and `ztracing_macro` packages at versions 0.1.0 / 0.2.2 in the table) come from [Zed](https://github.com/zed-industries/zed) under Apache-2.0. The pinned snapshot lives in `vendor/zed/crates`, with the full license in `vendor/zed/LICENSE-APACHE`. Local patches in `vendor/zed/patches` mark changes with `quiet.md:` comments. See [Vendored patches](vendor/PATCHES.md).
+GPUI and its Zed dependencies (the `gpui*`, `collections`, `refineable`, `derive_refineable`, `sum_tree`, `scheduler`, `http_client`, `ztracing` and `ztracing_macro` packages at versions 0.1.0 / 0.2.2 in the table) come from [Zed](https://github.com/zed-industries/zed) under Apache-2.0. The pinned snapshot lives in `vendor/gpui/crates`, with the full license in `vendor/gpui/LICENSE-APACHE`. Local patches in `vendor/gpui/patches` mark changes with `delu:` comments. See [Vendored patches](vendor/PATCHES.md).
 
 `xim-ctext` is vendored in `vendor/xim-ctext` with a rewritten decoder. It comes from [xim-rs](https://github.com/Riey/xim-rs) under MIT, and the license is in `vendor/xim-ctext/LICENSE`.
 
@@ -765,7 +765,7 @@ Sparkle 2 (the macOS update framework, MIT) is vendored prebuilt in `vendor/spar
 
 ## Android platform backend
 
-`vendor/zed/crates/gpui_android/` is adapted from the Android support in [Zed pull request 61057](https://github.com/zed-industries/zed/pull/61057) (branch `feat-android-support` of monzeromer-lab/zed), Apache-2.0, ported to this snapshot's platform traits (patch 0061). The Gradle host in `platforms/android/` follows that PR's `android-host` example (`NativeBridge.java` is copied). The notice is in `gpui_android/NOTICE`. The AGPL ports (itsbalamurali/gpui-mobile, longbridge/gpui-mobile) were not read or copied.
+`zed:crates/gpui_android/` is adapted from the Android support in [Zed pull request 61057](https://github.com/zed-industries/zed/pull/61057) (branch `feat-android-support` of monzeromer-lab/zed), Apache-2.0, ported to this snapshot's platform traits (patch 0061). The Gradle host in `platforms/android/` follows that PR's `android-host` example (`NativeBridge.java` is copied). The notice is in `gpui_android/NOTICE`. The AGPL ports (itsbalamurali/gpui-mobile, longbridge/gpui-mobile) were not read or copied.
 
 ## Mermaid renderer
 

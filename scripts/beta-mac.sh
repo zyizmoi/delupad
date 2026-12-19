@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Closed-beta macOS package: the dist build with the `beta` Cargo feature (sync greyed out,
+# Beta macOS package: the dist build with the `beta` Cargo feature (sync greyed out,
 # "Coming soon"; no sync round can start), packed by scripts/release.sh as an ad-hoc signed,
 # unnotarized .dmg (and the updater .zip from the same bundle) for the tester guide in
 # docs/beta/. One run is one build, queued as one heavy task by scripts/release.sh and labelled

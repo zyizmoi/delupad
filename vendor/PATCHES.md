@@ -2,7 +2,7 @@
 
 Delu Pad takes GPUI from the [standalone GPUI repository](https://github.com/zed-industries/gpui) (tag `v0.3.0` since the 2026-12-10 trial-B re-base; before that, a Zed snapshot in `vendor/gpui`). The tree in `vendor/gpui` combines a pinned upstream snapshot and an ordered local patch series. `vendor/gpui/upstream.toml` records the commit and selected crates. Numbered patches in `vendor/gpui/patches`, applied in number order, produce `vendor/gpui/crates`, which the app consumes through Cargo path dependencies. Patched sites carry a `delu:` comment.
 
-Vendoring the selected crates avoids fetching the entire GPUI repository for a contributor's first build or CI run. The old Zed snapshot tree in `vendor/zed` stays until the switch is proven, then is removed. The app consumes `vendor/gpui` through Cargo path dependencies.
+Vendoring the selected crates avoids fetching the entire GPUI repository for a contributor's first build or CI run. The app consumes `vendor/gpui` through Cargo path dependencies.
 
 ## Other vendored crates
 
@@ -270,8 +270,7 @@ owner's decision of 2026-12-05 keeps them as local patches for now (docs/plans/z
 ## Sync notes: trial B, Zed `0b8d056a5f` -> standalone GPUI `531fd5df` (v0.3.0)
 
 The standalone `zed-industries/gpui` repository at tag `v0.3.0` replaces the Zed monorepo
-snapshot (Zed deleted `crates/gpui*` upstream; see `internal-notes/gpui-crate-assessment.md`
-§1.1). Crate directories were renamed (`gpui_apple` -> `gpui_platform_apple`, `gpui_wgpu` ->
+snapshot (Zed deleted `crates/gpui*` upstream). Crate directories were renamed (`gpui_apple` -> `gpui_platform_apple`, `gpui_wgpu` ->
 `gpui_renderer_wgpu`, `gpui_web` -> `gpui_platform_web`, `gpui_linux` -> `gpui_platform_linux`,
 `gpui_ios` -> `gpui_platform_ios`, `gpui_macos` -> `gpui_platform_macos`, `gpui_windows` ->
 `gpui_platform_windows`, `scheduler` -> `gpui_scheduler`); `collections`, `ztracing*` are gone

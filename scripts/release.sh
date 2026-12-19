@@ -120,7 +120,7 @@ if [ -n "${DELU_APP_FEATURES:-}" ]; then
   case "$DELU_APP_FEATURES" in
     beta) ;;
     *)
-      echo "release.sh: DELU_APP_FEATURES='$DELU_APP_FEATURES' is not allowed; only 'beta' may be passed (closed-beta packages)" >&2
+      echo "release.sh: DELU_APP_FEATURES='$DELU_APP_FEATURES' is not allowed; only 'beta' may be passed (beta packages)" >&2
       exit 1
       ;;
   esac

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Closed-beta Linux package: the dist build with the `beta` Cargo feature (sync greyed out,
+# Beta Linux package: the dist build with the `beta` Cargo feature (sync greyed out,
 # "Coming soon"; no sync round can start), packed by scripts/linux-build.sh as a tarball and
 # an AppImage for the tester guide in docs/beta/. Arguments pass through (--arch aarch64,
 # --profile test, --smoke, --preflight); one run is one container build and the whole run

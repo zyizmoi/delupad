@@ -217,7 +217,7 @@ feature_args=()
 if [ -n "${DELU_APP_FEATURES:-}" ]; then
   feature_args=(-e "DELU_APP_FEATURES=$DELU_APP_FEATURES")
   case $DELU_APP_FEATURES in
-    beta) echo "linux-build: DELU_APP_FEATURES=beta (closed-beta package: sync greyed out)" ;;
+    beta) echo "linux-build: DELU_APP_FEATURES=beta (beta package: sync greyed out)" ;;
     *) echo "linux-build: DELU_APP_FEATURES=$DELU_APP_FEATURES (a dev-feature variant, never a release artefact)" ;;
   esac
 fi
@@ -247,7 +247,7 @@ set -e
 # The packaged binaries, not the build tree: no dev-key reader, personal-build marker or dev-proxy entry
 # in what ships (cargo xtask guard no-dev-keys --no-build, as release-native.yaml does for the APK and
 # the .app). A DELU_APP_FEATURES variant is a dev build and is not scanned, except the allow-listed
-# shipping feature `beta` (the closed-beta package, scripts/beta-linux.sh), which is scanned exactly
+# shipping feature `beta` (the beta package, scripts/beta-linux.sh), which is scanned exactly
 # like the plain build: a scan failure here stops the run before the artefacts are handed out.
 scan_ok=0
 case "${DELU_APP_FEATURES:-}" in

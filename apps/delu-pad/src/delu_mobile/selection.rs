@@ -220,7 +220,7 @@ pub(crate) struct BarView {
 
 /// Places the selection bar beside the selection, never over chrome. This is the one
 /// placement both bars share (the desktop floating toolbar and the touch bar): like
-/// GPUI's `anchored` (vendor/zed `elements/anchored.rs`, which Zed's popovers use), it
+/// GPUI's `anchored` (`zed:crates/gpui/src/elements/anchored.rs`, which Zed's popovers use), it
 /// prefers the side above the selection, flips below when that side overflows, and
 /// snaps inside the bounds -- but the bounds here are the editor viewport with chrome
 /// cut away, not the window, so flipping and snapping cannot cover the top bar.

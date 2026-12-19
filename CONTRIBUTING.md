@@ -31,7 +31,9 @@ FDL_FUZZ_SEEDS=2000 cargo test --release random_edits   # more random edits, for
 
 The pre-commit hook (`.githooks/`, enabled by `scripts/install-hooks.sh`) checks formatting of staged Rust files.
 
-CI runs locally: `scripts/ci-local.sh` (`cicd/ci.yaml` on Dagu) runs the checks on the owner's Mac. Packages and self-tests are not in CI; run them by hand (tools/harness/README.md).
+**Commit identity.** Commits and tags in this repository carry one identity, the project's GitHub noreply address (`68458835+zyizmoi@users.noreply.github.com`), so no personal address ends up in public history. Set it for this clone only: `git config user.name "Delupad contributors"` and `git config user.email 68458835+zyizmoi@users.noreply.github.com` (never `--global`). `scripts/check-identity.sh` refuses any other address: the pre-commit hook checks what you commit with, the commit-message hook refuses a personal address in a `Co-Authored-By` trailer, and the pre-push hook checks every commit and tag before anything is pushed. `scripts/test-check-identity.sh` proves the check.
+
+CI runs locally: `scripts/ci-local.sh` (`cicd/ci.yaml` on Dagu) runs the checks on the maintainer's Mac. Packages and self-tests are not in CI; run them by hand (tools/harness/README.md).
 
 ## Platform builds
 
@@ -98,7 +100,7 @@ Use [Conventional Commits](https://www.conventionalcommits.org/): `type(scope): 
 - Every change ships with tests. Unit tests go in `#[cfg(test)]` modules next to the code. Integration tests go in `tests/`.
 - Test the error paths as well as the happy path.
 - Doc examples are doc tests, and they must pass.
-- Run the scoped checks for the crates you touched before you commit (see AGENTS.md). The whole-workspace run and `scripts/ci-local.sh` are the owner's gate on main.
+- Run the scoped checks for the crates you touched before you commit (see AGENTS.md). The whole-workspace run and `scripts/ci-local.sh` are the maintainer's gate on main.
 
 ## Format and lints
 
@@ -163,7 +165,7 @@ scripts/release.sh
 MACOS_TARGET=x86_64-apple-darwin scripts/release.sh
 ```
 
-Each run keeps its output in a separate `dist-release.*` directory. Intel packages use `macos-x86_64`; Apple Silicon packages keep `macos-arm64`. Both are built on the owner's Apple Silicon Mac; check the binary architectures and signatures by hand. `SIGNING_IDENTITY=-` skips notarization and creates ad-hoc signed `-unsigned.zip` and `-unsigned.dmg` validation packages, which must not be distributed.
+Each run keeps its output in a separate `dist-release.*` directory. Intel packages use `macos-x86_64`; Apple Silicon packages keep `macos-arm64`. Both are built on the maintainer's Apple Silicon Mac; check the binary architectures and signatures by hand. `SIGNING_IDENTITY=-` skips notarization and creates ad-hoc signed `-unsigned.zip` and `-unsigned.dmg` validation packages, which must not be distributed.
 
 ### Windows
 
@@ -188,7 +190,7 @@ On every platform, never commit credentials, private keys or certificate files.
 
 ### Uploads and in-app updates
 
-The app has no updater (docs/architecture/network.md). Closed beta builds are hosted at beta.example.com and uploaded by the owner with `scripts/beta-upload.sh`. TODO: when the release feed exists (docs/spec/specs/release-feed.md), add an opt-in updater back.
+The app has no updater (docs/architecture/network.md). Beta builds are hosted on the maintainers' beta host and uploaded with `scripts/beta-upload.sh`. TODO: when the release feed exists (docs/spec/specs/release-feed.md), add an opt-in updater back.
 
 ### Linux (experimental)
 

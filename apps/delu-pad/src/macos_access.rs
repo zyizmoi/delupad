@@ -2,7 +2,7 @@
 //! owns the tests; this is only the Foundation calls behind its `FolderAccess`). Apple's
 //! documented API: `NSURL bookmarkDataWithOptions:` with `NSURLBookmarkCreationWithSecurityScope`,
 //! `URLByResolvingBookmarkData:options:` with `NSURLBookmarkResolutionWithSecurityScope`, then
-//! `startAccessingSecurityScopedResource`. Zed (vendor/zed) is not sandboxed and has no
+//! `startAccessingSecurityScopedResource`. Zed is not sandboxed and has no
 //! bookmark code to follow; the Objective-C messages are sent the way `import_sources.rs` does.
 //!
 //! Outside the sandbox the same calls work (a bookmark also finds a moved folder), so one

@@ -210,7 +210,7 @@ pub fn in_field(window: &Window) -> bool {
 
 /// A text input has the caret (a `TextField`, or the note's editor): the page's single-key shortcuts
 /// (the Graph's T, P, A, D, 1-8, /) must not fire, the keys are the input's. One rule for every page,
-/// read from the key contexts as Zed scopes its bindings (`vendor/zed/crates/gpui/src/key_dispatch.rs`).
+/// read from the key contexts as Zed scopes its bindings (`vendor/gpui/crates/gpui/src/key_dispatch.rs`).
 pub fn typing(window: &Window) -> bool {
     typing_in(&window.context_stack())
 }

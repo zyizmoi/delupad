@@ -9,7 +9,7 @@
 //!
 //! [`PageState`] keeps what `ListState` kept for the page: each row's measured height (at the
 //! current width) and the row at the page's top with the offset into it. The estimate rules for
-//! the scrollbar are `ListState`'s (`vendor/zed/crates/gpui/src/elements/list.rs`,
+//! the scrollbar are `ListState`'s (`vendor/gpui/crates/gpui/src/elements/list.rs`,
 //! `estimated_scroll_metrics`, `max_offset_for_scrollbar`), so the thumb moves as it did.
 
 use super::scrollbar::OVERDRAW;

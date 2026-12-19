@@ -1,8 +1,7 @@
 # Profiling: which tool for which question
 
 Short map of the toolkit and how to run each piece. The full evaluation, spikes and
-ranked adoption plan are in the profiling REPORT (`internal-notes/profiling/REPORT.html`
-in the main checkout); budgets live in `cicd/budgets.json` and CONSTITUTION.md. Everything
+ranked adoption plan are in the maintainers' profiling report; budgets live in `cicd/budgets.json` and CONSTITUTION.md. Everything
 here is dev-only or external: normal builds pay nothing, and heavy builds go through the
 queue (`docs/development/build-queue.md`). Tools install repo-local under `target/tools`.
 

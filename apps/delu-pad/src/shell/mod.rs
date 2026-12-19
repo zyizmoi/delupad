@@ -3,7 +3,7 @@
 //! GPUI dirties a view and all its ancestors on `notify`, so the Workspace root renders on every
 //! frame of every interaction. What can be avoided is rendering the *regions* under it: a region
 //! embedded with `.cached(..)` replays last frame's prepaint and paint unless it was itself
-//! notified (`vendor/zed/crates/gpui/src/view.rs`). Zed's workspace does the same for its panes,
+//! notified (`vendor/gpui/crates/gpui/src/view.rs`). Zed's workspace does the same for its panes,
 //! docks and status bar (`zed:crates/workspace/src/pane_group.rs:534`, `dock.rs:1352`). Here the
 //! sidebar, the top bar and the status bar are such views ([`region`]); each calls today's
 //! builder on the Workspace and follows the Workspace through `cx.observe`, which fires when the

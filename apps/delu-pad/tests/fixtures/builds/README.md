@@ -1,6 +1,6 @@
 # Build fixtures: what each shipped build left on a computer
 
-One directory per closed-beta build. A test opens each with this build, the way an upgrade does
+One directory per beta build. A test opens each with this build, the way an upgrade does
 (test audit 18 Dec 2026, proposal 7: "the 18 Dec miss: no test met a key saved by another build").
 
 | Build | Tag (commit) | `PREFS_SCHEMA` | `store::FORMAT` | AI keys service | Sync and git service |

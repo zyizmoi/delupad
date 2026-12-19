@@ -1,5 +1,5 @@
 //! Audit "My notes should never be touched outside of my own writing" (16 Dec 2026):
-//! findings F1… in internal-notes/NOTES-UNTOUCHED-AUDIT.md.
+//! findings F1… of the maintainers' notes-untouched audit.
 //!
 //! Each sample is fictional Markdown written for this audit. For every sample:
 //! (a) open + save with no edit changes no byte and not the modification time;
