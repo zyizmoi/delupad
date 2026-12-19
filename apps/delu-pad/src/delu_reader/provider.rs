@@ -54,6 +54,8 @@ pub(crate) struct Choice {
     /// the custom loopback server), set by the settings page from the preferences.
     /// `None` for every other provider.
     pub(crate) local_kind: Option<delu_ai::ProviderKind>,
+    /// Where Ollama or LM Studio listens when not at its own default address.
+    pub(crate) local_base: Option<String>,
 }
 
 impl Choice {
@@ -83,6 +85,7 @@ impl fmt::Debug for Choice {
             .field("chatgpt_free", &self.chatgpt_free)
             .field("builtin_key", &self.builtin_key)
             .field("local_kind", &self.local_kind)
+            .field("local_base", &self.local_base)
             .finish()
     }
 }
@@ -226,6 +229,15 @@ pub(crate) fn target(c: &Choice) -> Result<Option<Target>, String> {
         (delu_ai::AuthMethod::ChatGptOAuth, _) => ProviderAuth::default(),
         _ => ProviderAuth::default(),
     };
+    // Ollama and LM Studio found away from their default address are called where they were found.
+    let mut auth = auth;
+    if matches!(
+        kind,
+        delu_ai::ProviderKind::Ollama | delu_ai::ProviderKind::LmStudio
+    ) && c.local_base.is_some()
+    {
+        auth.base_url.clone_from(&c.local_base);
+    }
     Ok(Some(Target { kind, auth }))
 }
 
@@ -249,6 +261,7 @@ mod tests {
             chatgpt: false,
             chatgpt_free: false,
             builtin_key: false,
+            local_base: None,
             local_kind: match provider {
                 Provider::Ollama => Some(ProviderKind::Ollama),
                 Provider::LmStudio => Some(ProviderKind::LmStudio),

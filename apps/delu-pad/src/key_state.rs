@@ -860,6 +860,7 @@ mod tests {
             chatgpt_free: false,
             builtin_key: false,
             local_kind: None,
+            local_base: None,
         }
     }
 

@@ -81,6 +81,12 @@ impl Rewrite {
                 }
             }
             root.insert("keep_alive".into(), json!("5m"));
+            // Never cut the prompt to fit: Ollama's default drops text silently
+            // (`server/routes.go`: `truncate := req.Truncate == nil || *req.Truncate`),
+            // and a shifted context drops more while it writes. With both off it
+            // refuses instead, and the refusal is said.
+            root.insert("truncate".into(), json!(false));
+            root.insert("shift".into(), json!(false));
         }
         serde_json::to_vec(&v).ok().map(Bytes::from)
     }

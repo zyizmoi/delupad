@@ -1259,6 +1259,7 @@ fn the_top_bar_only_grows_with_the_window(cx: &mut TestAppContext) {
                         reset_ms: None,
                         provider: String::new(),
                         model: String::new(),
+                        gone: false,
                     });
                 }
                 _ => {}

@@ -2629,6 +2629,7 @@ fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
                     id: "qwen3:4b".into(),
                     size_bytes: None,
                     context_length: None,
+                    chat: None,
                 }],
             }),
         );
@@ -2663,7 +2664,7 @@ fn nothing_in_use_then_ready_ollama_comes_into_use(cx: &mut TestAppContext) {
         "the sentence reads Ollama and its model"
     );
     assert!(
-        cx.debug_bounds("Your writing stays on this computer.")
+        cx.debug_bounds("It sends the paragraphs it checks to Ollama, on this computer.")
             .is_some(),
         "the local status line follows the provider in use"
     );
@@ -2761,6 +2762,7 @@ fn missing_model_reads_not_found_and_is_never_replaced(cx: &mut TestAppContext) 
                     id: "qwen3:4b".into(),
                     size_bytes: None,
                     context_length: None,
+                    chat: None,
                 }],
             }),
         );
@@ -3286,6 +3288,7 @@ fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
                     id: "qwen3:4b".into(),
                     size_bytes: None,
                     context_length: None,
+                    chat: None,
                 }],
             }),
         );
@@ -3312,7 +3315,7 @@ fn removing_another_key_keeps_the_local_privacy_line(cx: &mut TestAppContext) {
     );
     click_and_draw(cx, &ws, "reader-advanced", (1440., 1200.));
     assert!(
-        cx.debug_bounds("Nothing. Ollama is on this computer.")
+        cx.debug_bounds("The paragraphs Delu checks go to Ollama, on this computer.")
             .is_some(),
         "the privacy block still follows the local provider in use"
     );

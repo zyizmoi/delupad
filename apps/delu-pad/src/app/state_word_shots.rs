@@ -64,6 +64,7 @@ fn set_state(w: &mut Workspace, state: &str, cx: &mut gpui::Context<Workspace>) 
                 reset_ms: None,
                 provider: String::new(),
                 model: String::new(),
+                gone: false,
             });
         }
         "waiting" => w.reader.wake_at = Some(now + 60_000),
@@ -75,6 +76,7 @@ fn set_state(w: &mut Workspace, state: &str, cx: &mut gpui::Context<Workspace>) 
                 reset_ms: None,
                 provider: String::new(),
                 model: String::new(),
+                gone: true,
             });
         }
         "nothing-new" => w.reader.nothing_until = now + 60_000,

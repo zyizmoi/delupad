@@ -66,6 +66,7 @@ fn state_word_readable_at_every_width(cx: &mut TestAppContext) {
                             reset_ms: None,
                             provider: String::new(),
                             model: String::new(),
+                            gone: false,
                         });
                     }
                 }
@@ -919,6 +920,180 @@ fn every_bar_state_opens_the_phone_sheet_with_its_sentence(cx: &mut TestAppConte
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
+/// H5: a local model that thinks inside its reply drafts a card there. It never reaches
+/// the margin, neither while the reply streams nor when it ends.
+#[gpui::test]
+fn a_local_models_thinking_never_becomes_a_comment(cx: &mut TestAppContext) {
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "mock".to_owned();
+            },
+            cx,
+        );
+    });
+    let draft = r#"{"annotations":[{"block_id":"b1","quote":"Everyone always agrees","kind":"question","severity":"minor","confidence":"high","title":"Who agrees?","body":"Which people agree about the rent?","question_for_author":"Who agrees?","sources":[]}]}"#;
+    let reply = format!(
+        "Let me try: {draft} No, that is weak.</think>{{\"annotations\":[],\"nothing_to_flag\":true}}"
+    );
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_responses([reply]));
+    install_local_mock(cx, &ws, mock.clone());
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert!(calls >= 1, "the press sent its request (calls {calls})");
+    let cards = ws.read_with(cx, |w, _| w.reader.cards.len());
+    assert_eq!(cards, 0, "a drafted card in the thinking was stored");
+}
+
+/// A local server that says its model is loading and then keeps still.
+struct StillLoading;
+
+impl delu_ai::LlmClient for StillLoading {
+    fn complete(
+        &self,
+        _: delu_ai::CompletionRequest,
+    ) -> delu_ai::LlmFuture<'_, Result<delu_ai::CompletionResponse, delu_ai::LlmError>> {
+        Box::pin(futures::future::pending())
+    }
+
+    fn complete_stream<'a>(
+        &'a self,
+        req: delu_ai::CompletionRequest,
+        sink: &'a mut delu_ai::StreamSink<'a>,
+    ) -> delu_ai::LlmFuture<'a, Result<delu_ai::CompletionResponse, delu_ai::LlmError>> {
+        sink(delu_ai::StreamEvent::Loading);
+        self.complete(req)
+    }
+}
+
+/// A note open with local AI on and Ollama picked, ready for a mock client.
+fn open_on_ollama<'a>(
+    cx: &'a mut TestAppContext,
+    text: &str,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, text);
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Ollama;
+                p.reader.model = "mock".to_owned();
+            },
+            cx,
+        );
+    });
+    (ws, cx)
+}
+
+fn settle(cx: &mut VisualTestContext) {
+    for _ in 0..10 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+    }
+}
+
+fn note_line(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.errors.get(&key).cloned()
+    })
+}
+
+/// H4: a server still loading its model is said on the status line.
+#[gpui::test]
+fn a_loading_local_model_says_so(cx: &mut TestAppContext) {
+    let (ws, cx) = open_on_ollama(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    install_local_mock(cx, &ws, std::sync::Arc::new(StillLoading));
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle(cx);
+    let shown = ws.read_with(cx, |w, _| {
+        let key = w.reader.note_key().expect("a note").to_owned();
+        w.reader.runs[&key]
+            .progress
+            .as_ref()
+            .map(|p| p.shown.clone())
+    });
+    assert_eq!(shown.as_deref(), Some("Loading your local model\u{2026}"));
+}
+
+/// H3: a note that only partly fits the model's window says what was read.
+#[gpui::test]
+fn a_shrunk_local_read_says_what_was_read(cx: &mut TestAppContext) {
+    // Two paragraphs of about 10,000 tokens each: one fits Ollama's 16,384, both do not.
+    let paragraph = "word ".repeat(8_000);
+    let (ws, cx) = open_on_ollama(cx, &format!("# Parking\n\n{paragraph}\n\n{paragraph}\n"));
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_responses([
+        r#"{"annotations":[],"nothing_to_flag":true}"#,
+    ]));
+    install_local_mock(cx, &ws, mock.clone());
+    draw(cx, &ws, (1360., 900.));
+    let calls = check_me_and_wait(&ws, cx, &mock);
+    assert!(calls >= 1, "the press sent its request (calls {calls})");
+    assert_eq!(
+        note_line(&ws, cx).as_deref(),
+        Some("Read 1 of 2 paragraphs. Check again for the rest.")
+    );
+    // The next press reads the other one: the note is read, so there is no rest to ask for.
+    let again = check_me_and_wait(&ws, cx, &mock);
+    assert!(again > calls, "the second press sent its own request");
+    assert_eq!(note_line(&ws, cx).as_deref(), Some("read · nothing to ask"));
+}
+
+/// Puts a counting mock behind a local Ollama client, after the prefs sync, so the
+/// press-time sync sees the same choice and keeps it.
+fn install_local_mock(
+    cx: &mut VisualTestContext,
+    ws: &Entity<Workspace>,
+    shared: std::sync::Arc<dyn delu_ai::LlmClient + Send + Sync>,
+) {
+    let client = crate::delu_egress::Egress::with_fake_llm_http(
+        shared,
+        delu_ports::ReplayHttp::new(),
+        false,
+    );
+    let hold = client.test_hold();
+    let built = crate::delu_egress::Built {
+        client: delu_reader::SharedLlm::new(client),
+        model: delu_ai::ModelRef {
+            provider: delu_ai::ProviderKind::Ollama,
+            model: "mock".into(),
+        },
+        test_double: true,
+        refusal: None,
+        hold: hold.clone(),
+    };
+    ws.update(cx, |w, cx| {
+        if let Some(bridge) = w.reader.bridge.as_mut() {
+            bridge.set_client(&built);
+        }
+        w.reader.choice = Some(crate::delu_settings::reader_choice(cx));
+        w.reader.test_double = true;
+        w.reader.refusal = None;
+        w.reader.llm = Some((built.client.clone(), built.model.clone()));
+        w.reader.hold = Some(hold);
+        w.reader.consent_held = false;
+    });
+}
+
 /// The saved model missing from the last answered list: the press asks the
 /// server once before refusing (header neutral, nothing sent), and when the
 /// model is back on the server the next press's own look finds it and the
@@ -1195,6 +1370,7 @@ fn a_replaced_look_drops_the_waiting_press(cx: &mut TestAppContext) {
                     id: "fake-model-0:latest".to_owned(),
                     size_bytes: None,
                     context_length: None,
+                    chat: None,
                 }],
             }),
         );
@@ -1325,7 +1501,7 @@ fn a_look_in_another_window_drops_then_resumes_the_press_in_its_own(cx: &mut Tes
     let mut tcx = cx.cx.clone();
     let (ws2, vcx2) = tcx.add_window_view(Workspace::new);
     vcx2.run_until_parked();
-    ws2.update(cx, |w, cx| w.reader_probe_local_again(cx));
+    ws2.update(cx, |w, cx| w.reader_probe_saved_server(true, cx));
     vcx2.run_until_parked();
     pump_ms(cx, 3);
     let (pending, why) = press_recheck_state(&ws, cx);
@@ -1921,6 +2097,7 @@ fn stopped_plan_holds_automatic_reads_and_check_me_still_tries(cx: &mut TestAppC
             reset_ms: None,
             provider: String::new(),
             model: String::new(),
+            gone: false,
         });
         w.reader.replying = Some("n1".into());
     });
@@ -9508,6 +9685,7 @@ fn on_this_computer_states_draw_at_1440(cx: &mut TestAppContext) {
         id: id.to_owned(),
         size_bytes: size,
         context_length: None,
+        chat: None,
     };
     let states: Vec<(
         &str,
@@ -9664,6 +9842,7 @@ fn first_open_local_states(cx: &mut TestAppContext) {
             id: "some-model".into(),
             size_bytes: None,
             context_length: None,
+            chat: None,
         }],
     };
     for (name, seed) in [
@@ -9749,6 +9928,7 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
                     id: "some-model".into(),
                     size_bytes: None,
                     context_length: None,
+                    chat: None,
                 }],
             }),
         );
@@ -9776,6 +9956,482 @@ fn stopped_later_shows_not_found(cx: &mut TestAppContext) {
         "stopped later: Try again draws"
     );
 }
+
+// ---------------------------------------------------- servers on this computer
+
+/// Fake servers by port: each answer is picked by port, path ending and a word of the
+/// request body; a port that is not listed refuses the connection.
+struct Ports(Vec<(u16, &'static str, &'static str, &'static str)>);
+
+impl delu_ports::HttpClient for Ports {
+    fn send(
+        &self,
+        request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        let on = |port: u16| request.url.contains(&format!(":{port}/"));
+        let body = String::from_utf8_lossy(&request.body).into_owned();
+        let answer = self.0.iter().find(|(port, path, word, _)| {
+            on(*port) && request.url.ends_with(path) && body.contains(word)
+        });
+        let reply = match answer {
+            Some((.., json)) => Ok(delu_ports::HttpResponse {
+                status: 200,
+                headers: Vec::new(),
+                body: json.as_bytes().to_vec(),
+            }),
+            None if self.0.iter().any(|(port, ..)| on(*port)) => Ok(delu_ports::HttpResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: b"{}".to_vec(),
+            }),
+            None => Err(delu_ports::PortError::Io("connection refused".into())),
+        };
+        Box::pin(std::future::ready(reply))
+    }
+}
+
+const OLLAMA_TAGS: &str = r#"{"models":[{"name":"qwen3:4b","size":2500000000}]}"#;
+const CHATS: &str = r#"{"capabilities":["completion"]}"#;
+const LLAMA_LIST: &str =
+    r#"{"object":"list","data":[{"id":"m.gguf","object":"model","owned_by":"llamacpp"}]}"#;
+
+/// Settings open on the Delu AI page with "On this computer" in use, nothing chosen yet,
+/// and `ports` as this computer.
+fn open_local_page(
+    cx: &mut TestAppContext,
+    ports: Ports,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nEveryone always agrees about parking.\n");
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| p.reader.provider = crate::delu_settings::Provider::OnThisComputer,
+            cx,
+        );
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(ports);
+    cx.update(|_, app| crate::delu_settings::set_local_http_for_test(app, Some(http)));
+    look(cx, &ws);
+    (ws, cx)
+}
+
+fn look(cx: &mut VisualTestContext, ws: &Entity<Workspace>) {
+    settle(cx);
+    ws.update(cx, |w, cx| w.reader_probe_local_now(cx));
+    settle(cx);
+    draw(cx, ws, (1360., 900.));
+}
+
+fn saved_server() -> (crate::delu_settings::LocalKind, String, String) {
+    let prefs = crate::settings::prefs().reader;
+    (
+        prefs.local_kind,
+        prefs.local_address.clone(),
+        prefs
+            .remembered_model(crate::delu_settings::Provider::OnThisComputer)
+            .to_owned(),
+    )
+}
+
+/// H1: with two servers running both are listed, and the chosen one keeps its address:
+/// saved, named, sent to, and not swapped back by the next look.
+#[gpui::test]
+fn two_local_servers_are_listed_and_the_chosen_one_is_kept(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalKind;
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![
+            (11434, "/api/tags", "", OLLAMA_TAGS),
+            (11434, "/api/show", "", CHATS),
+            (9931, "/v1/models", "", LLAMA_LIST),
+        ]),
+    );
+    assert_eq!(
+        saved_server(),
+        (LocalKind::Ollama, String::new(), "qwen3:4b".to_owned())
+    );
+    crate::app::render_tests::getting_started::click(cx, "reader-local-server-1");
+    look(cx, &ws);
+    let address = "http://127.0.0.1:9931/v1".to_owned();
+    assert_eq!(
+        saved_server(),
+        (LocalKind::Custom, address.clone(), "m.gguf".to_owned())
+    );
+    let prefs = crate::settings::prefs().reader;
+    assert_eq!(
+        crate::delu_settings::sentence_provider_name(prefs.provider, &prefs, None),
+        "llama.cpp"
+    );
+    let sent_to = cx.update(|_, app| crate::delu_settings::reader_choice(app).local_kind);
+    assert_eq!(
+        sent_to,
+        Some(delu_ai::ProviderKind::OpenAiCompatible { base_url: address })
+    );
+}
+
+/// An app Delupad does not recognise is listed and waits for the person: nothing is saved
+/// or put to use until they choose it.
+#[gpui::test]
+fn an_unrecognised_server_waits_to_be_chosen(cx: &mut TestAppContext) {
+    use crate::delu_settings::{LocalKind, LocalProbe};
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![(
+            8000,
+            "/v1/models",
+            "",
+            r#"{"object":"list","data":[{"id":"gpt-x","object":"model"}]}"#,
+        )]),
+    );
+    assert_eq!(
+        saved_server(),
+        (LocalKind::default(), String::new(), String::new()),
+        "nothing picked for them"
+    );
+    assert_eq!(
+        cx.update(|_, app| crate::delu_settings::local_probe_snapshot(app)),
+        (LocalProbe::Listed, 0)
+    );
+    assert!(cx.debug_bounds("reader-local-server-0").is_some());
+    crate::app::render_tests::getting_started::click(cx, "reader-local-server-0");
+    look(cx, &ws);
+    assert_eq!(
+        saved_server(),
+        (
+            LocalKind::Custom,
+            "http://127.0.0.1:8000/v1".to_owned(),
+            "gpt-x".to_owned()
+        )
+    );
+}
+
+/// A server the line names by its app (llama.cpp, vLLM) stops counting as found once a
+/// read gets no answer from it, as Ollama and LM Studio do.
+#[gpui::test]
+fn a_named_app_that_stops_answering_is_no_longer_found(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalProbe;
+    let (ws, cx) = open_local_page(cx, Ports(vec![(9931, "/v1/models", "", LLAMA_LIST)]));
+    let probe = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| crate::delu_settings::local_probe_snapshot(app).0)
+    };
+    assert_eq!(probe(cx), LocalProbe::Found);
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_results([Err(
+        delu_ai::LlmError::Network("connection refused".into()),
+    )]));
+    install_local_mock(cx, &ws, mock.clone());
+    // The server is gone: the page's own next look must not be what says so.
+    let gone: crate::delu_egress::HttpArc = std::sync::Arc::new(Ports(Vec::new()));
+    cx.update(|_, app| crate::delu_settings::set_local_http_for_test(app, Some(gone)));
+    assert!(check_me_and_wait(&ws, cx, &mock) >= 1);
+    assert_eq!(
+        note_line(&ws, cx).as_deref(),
+        Some("llama.cpp isn't answering. Open it, then try again.")
+    );
+    assert_eq!(probe(cx), LocalProbe::NotFound);
+}
+
+/// `Ports` that notes every address asked.
+struct Asked(Ports, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl delu_ports::HttpClient for Asked {
+    fn send(
+        &self,
+        request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        self.1.lock().expect("lock").push(request.url.clone());
+        self.0.send(request)
+    }
+}
+
+/// The other ports are asked only while the person is looking at the setting: a Check me
+/// whose saved model is gone asks the saved server alone, and a reader with no server
+/// saved asks nothing.
+#[gpui::test]
+fn outside_the_setting_only_the_saved_server_is_asked(cx: &mut TestAppContext) {
+    // A server at an address of its own, so nothing here ever names an app's port.
+    let (ws, cx) = open_with_text(cx, "# Parking\n\nEveryone always agrees about parking.\n");
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_address = "http://127.0.0.1:7001/v1".to_owned();
+                p.reader.model = "gone".to_owned();
+                p.reader
+                    .set_model_for(crate::delu_settings::Provider::OnThisComputer, "gone");
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+            },
+            cx,
+        );
+        w.open_settings(Page::Reader, cx);
+    });
+    draw(cx, &ws, (1360., 900.));
+    let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(Asked(
+        Ports(vec![(
+            7001,
+            "/v1/models",
+            "",
+            r#"{"object":"list","data":[{"id":"other","object":"model"}]}"#,
+        )]),
+        asked.clone(),
+    ));
+    cx.update(|_, app| crate::delu_settings::set_local_http_for_test(app, Some(http)));
+    look(cx, &ws);
+    let ports_asked = || {
+        let mut ports: Vec<String> = asked
+            .lock()
+            .expect("lock")
+            .drain(..)
+            .filter_map(|url| url.split(['/', ':']).nth(4).map(str::to_owned))
+            .collect();
+        ports.sort();
+        ports.dedup();
+        ports
+    };
+    assert!(ports_asked().len() > 1, "the look itself asks every port");
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle(cx);
+    assert_eq!(ports_asked(), ["7001"]);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.local_kind = crate::delu_settings::LocalKind::default();
+                p.reader.local_address.clear();
+                p.reader.model.clear();
+                p.reader
+                    .set_model_for(crate::delu_settings::Provider::OnThisComputer, "");
+            },
+            cx,
+        );
+        w.reader_sync_client(cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(ports_asked(), Vec::<String>::new());
+}
+
+/// `Ports` that notes which addresses were asked with a key.
+struct Keyed(Ports, std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl delu_ports::HttpClient for Keyed {
+    fn send(
+        &self,
+        request: delu_ports::HttpRequest,
+    ) -> delu_ports::PortFuture<'_, Result<delu_ports::HttpResponse, delu_ports::PortError>> {
+        if request
+            .headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+        {
+            self.1.lock().expect("lock").push(request.url.clone());
+        }
+        self.0.send(request)
+    }
+}
+
+/// A key belongs to the one address it was typed for: choosing another server from the
+/// list sends it nowhere else.
+#[gpui::test]
+fn a_key_is_sent_only_to_the_address_it_was_typed_for(cx: &mut TestAppContext) {
+    let list = r#"{"object":"list","data":[{"id":"m","object":"model"}]}"#;
+    let ports = || {
+        Ports(vec![
+            (7001, "/v1/models", "", list),
+            (8000, "/v1/models", "", list),
+        ])
+    };
+    let (ws, cx) = open_local_page(cx, ports());
+    let keyed = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let http: crate::delu_egress::HttpArc = std::sync::Arc::new(Keyed(ports(), keyed.clone()));
+    cx.update(|_, app| {
+        crate::delu_settings::set_local_http_for_test(app, Some(http));
+        crate::delu_settings::save_test_key(
+            app,
+            crate::delu_settings::Provider::OnThisComputer,
+            "local-test-key-0123456789",
+        );
+        // Pasted before any address: it takes the first one the person uses.
+        crate::delu_settings::type_local_address(app, "127.0.0.1:7001");
+    });
+    ws.update(cx, |w, cx| w.reader_use_local_address(cx));
+    settle(cx);
+    let asked = |port: u16| {
+        keyed
+            .lock()
+            .expect("lock")
+            .iter()
+            .any(|url| url.contains(&format!(":{port}/")))
+    };
+    let has_key = |cx: &mut VisualTestContext| {
+        cx.update(|_, app| crate::delu_settings::reader_choice(app).keyed)
+    };
+    assert!(asked(7001), "the address it was typed for gets it");
+    assert!(has_key(cx));
+    look(cx, &ws);
+    keyed.lock().expect("lock").clear();
+    crate::app::render_tests::getting_started::click(cx, "reader-local-server-1");
+    look(cx, &ws);
+    assert_eq!(saved_server().1, "http://127.0.0.1:8000/v1");
+    assert!(!asked(8000), "{:?}", keyed.lock().expect("lock"));
+    assert!(!has_key(cx));
+}
+
+/// H1: a saved server that stops answering is never swapped for another one.
+#[gpui::test]
+fn a_silent_saved_server_is_not_replaced_behind_the_persons_back(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalKind;
+    let (ws, cx) = open_local_page(cx, Ports(vec![(1234, "/v1/models", "", LLAMA_LIST)]));
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.local_kind = LocalKind::Ollama;
+                p.reader.local_address.clear();
+            },
+            cx,
+        );
+    });
+    look(cx, &ws);
+    assert_eq!(saved_server().0, LocalKind::Ollama);
+    assert!(
+        cx.debug_bounds("reader-local-server-0").is_some(),
+        "the server that does answer is offered"
+    );
+}
+
+/// H1: an Ollama typed at another port stays Ollama there: its own wire, at its address.
+#[gpui::test]
+fn a_typed_ollama_address_stays_ollama_at_that_address(cx: &mut TestAppContext) {
+    use crate::delu_settings::LocalKind;
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![
+            (11999, "/api/tags", "", OLLAMA_TAGS),
+            (11999, "/api/show", "", CHATS),
+        ]),
+    );
+    cx.update(|_, app| crate::delu_settings::type_local_address(app, "127.0.0.1:11999"));
+    ws.update(cx, |w, cx| w.reader_use_local_address(cx));
+    settle(cx);
+    let address = "http://127.0.0.1:11999".to_owned();
+    assert_eq!(
+        saved_server(),
+        (LocalKind::Ollama, address.clone(), "qwen3:4b".to_owned())
+    );
+    let choice = cx.update(|_, app| crate::delu_settings::reader_choice(app));
+    assert_eq!(choice.local_kind, Some(delu_ai::ProviderKind::Ollama));
+    let target = crate::delu_reader::provider::target(&choice)
+        .expect("runs")
+        .expect("connected");
+    assert_eq!(target.auth.base_url, Some(address));
+}
+
+/// H2: a model that cannot chat is neither offered nor picked, however early it is
+/// listed; a saved pick that is gone is said to be gone.
+#[gpui::test]
+fn only_models_that_can_chat_are_offered_or_picked(cx: &mut TestAppContext) {
+    let (ws, cx) = open_local_page(
+        cx,
+        Ports(vec![
+            (
+                11434,
+                "/api/tags",
+                "",
+                r#"{"models":[{"name":"nomic-embed-text"},{"name":"qwen3:4b"}]}"#,
+            ),
+            (
+                11434,
+                "/api/show",
+                "nomic",
+                r#"{"capabilities":["embedding"]}"#,
+            ),
+            (11434, "/api/show", "qwen3", CHATS),
+        ]),
+    );
+    let offered = cx.update(|_, app| crate::delu_settings::effective_local_models(app));
+    assert_eq!(offered, ["qwen3:4b"]);
+    assert_eq!(saved_server().2, "qwen3:4b");
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.set_model_for(
+                    crate::delu_settings::Provider::OnThisComputer,
+                    "nomic-embed-text",
+                );
+            },
+            cx,
+        );
+    });
+    look(cx, &ws);
+    assert_eq!(
+        saved_server().2,
+        "nomic-embed-text",
+        "a saved pick is never replaced"
+    );
+    let prefs = crate::settings::prefs().reader;
+    assert!(
+        crate::delu_settings::missing_saved_model(&prefs.model, Some(&offered))
+            .is_some_and(|line| line.contains("nomic-embed-text isn't on this computer"))
+    );
+}
+
+/// No test reaches a real port: a saved local server with no mock installed gets a client
+/// that answers nothing, and the look at servers is faked. The server here is this test's
+/// own, on a free port.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_saved_local_server_without_a_mock_is_never_connected_to(cx: &mut TestAppContext) {
+    let server = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+    server.set_nonblocking(true).expect("nonblocking");
+    let address = format!("http://{}/v1", server.local_addr().expect("its address"));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    draw(cx, &ws, (1360., 900.));
+    crate::delu_settings::set_local_ai_on_for_test(true);
+    ws.update(cx, |w, cx| {
+        w.set_pref(
+            |p| {
+                p.reader.provider = crate::delu_settings::Provider::OnThisComputer;
+                p.reader.local_kind = crate::delu_settings::LocalKind::Custom;
+                p.reader.local_address = address.clone();
+                p.reader.model = "m".to_owned();
+                p.reader
+                    .set_model_for(crate::delu_settings::Provider::OnThisComputer, "m");
+                p.reader.consent_once = true;
+                p.reader.kinds = [true; 5];
+            },
+            cx,
+        );
+    });
+    draw(cx, &ws, (1360., 900.));
+    ws.update(cx, |w, cx| w.reader_check_me(cx));
+    settle(cx);
+    let (local, refusal) = ws.read_with(cx, |w, _| {
+        let local = w.reader.llm.as_ref().map(|(_, m)| m.provider.is_local());
+        (local, w.reader.refusal.clone())
+    });
+    assert_eq!(
+        (local, refusal),
+        (Some(true), None),
+        "read on the saved server"
+    );
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1360., 900.));
+    look(cx, &ws);
+    // A real client sends from a network thread of its own: give it real time to arrive.
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(
+        server.accept().is_err(),
+        "a test connected to a server on this computer"
+    );
+}
+
 // ---- the sentence table, phone and desktop
 
 /// Every row of the sentence table draws its sentence and its action in the
@@ -10773,6 +11429,7 @@ fn the_bar_says_reading_only_while_a_retry_can_run(cx: &mut TestAppContext) {
                 reset_ms: None,
                 provider: String::new(),
                 model: String::new(),
+                gone: false,
             });
             w.reader.clear_trouble_at(&key);
             if failed {
@@ -10966,4 +11623,57 @@ fn a_comment_lands_right_after_a_new_note_title_renames_the_file(cx: &mut TestAp
         text.contains("delu-id:"),
         "the first comment wrote the note's id line: {text:?}"
     );
+}
+
+/// A model deleted from this computer: the stop says so in the local words, holds only
+/// until the server lists the model again, and then ends by itself.
+#[gpui::test]
+fn a_local_model_that_is_gone_stops_until_the_server_lists_it_again(cx: &mut TestAppContext) {
+    use crate::delu_reader::state::say;
+    let (ws, cx) = open_on_ollama(
+        cx,
+        "# Parking\n\nEveryone always agrees that the rent carries the bill for every cafe on the street and nobody checks the numbers at all here today now.\n",
+    );
+    let mock = std::sync::Arc::new(delu_ai::MockLlm::with_results([Err(
+        delu_ai::LlmError::ModelGone {
+            model: "mock".into(),
+            provider: "Ollama".into(),
+        },
+    )]));
+    install_local_mock(cx, &ws, mock.clone());
+    draw(cx, &ws, (1360., 900.));
+    assert_eq!(check_me_and_wait(&ws, cx, &mock), 1);
+    let bar = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let bare = w.reader.bar_status(cx, ws.entity_id());
+            (bare.word.clone(), bare.tip.clone())
+        })
+    };
+    let (word, tip) = bar(&ws, cx);
+    assert_eq!(word, "model gone");
+    let mut said = say::model_gone_here("mock");
+    said[..1].make_ascii_uppercase();
+    assert!(tip.starts_with(&said), "the local words: {tip:?}");
+
+    // The model is pulled again, and the look from the setting lists it.
+    ws.update(cx, |w, cx| w.open_settings(Page::Reader, cx));
+    draw(cx, &ws, (1360., 900.));
+    settle(cx);
+    cx.update(|_, app| {
+        crate::delu_settings::seed_local_probe(
+            app,
+            Some(delu_llm::DiscoveredLocalServer {
+                kind: delu_llm::LocalServerKind::Ollama,
+                root: delu_llm::OLLAMA_ROOT.into(),
+                models: vec![delu_llm::LocalModelInfo {
+                    id: "mock".into(),
+                    size_bytes: None,
+                    context_length: None,
+                    chat: None,
+                }],
+            }),
+        );
+    });
+    ws.update(cx, |w, cx| w.reader_refresh_stopped(cx));
+    assert_ne!(bar(&ws, cx).0, "model gone", "no one had to turn it off");
 }
