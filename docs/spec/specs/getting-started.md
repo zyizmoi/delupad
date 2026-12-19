@@ -52,8 +52,8 @@ Page 0 is the intro (§13): no number, no Skip, no Back, one button,
 **Begin**. Controls on every numbered screen (owner, 19 Dec 2026, §13): a
 close affordance and one footer row, always the same four things 8 px
 apart — the dots, **Skip** (ghost; it moves to the next screen, and on
-screen 5, which has no next one, ends the tour like the close
-affordance), **Back** (outline; on screen 1 it returns to the intro)
+screen 5, which has no next one, finishes the tour exactly as Start
+writing does, through the same unsaved-key guard), **Back** (outline; on screen 1 it returns to the intro)
 and one primary control — Continue on screens 1–4, then **Start
 writing** on screen 5. No slot is ever reserved or hidden. Screen 5's primary
 label is the exit the whole flow promises: a caret in the open
@@ -538,9 +538,13 @@ needs no key, and neither does a model running on this computer.
   person's: since 19 Dec 2026 a key added here shows the consent
   sheet right away (§13), and the first send of writing is still
   gated just in time, whenever it happens, and the user's own press
-  starts every one of these.
-- **Skip.** Skip here ends the tour like the close affordance (there is
-  no next screen). Connecting is never required to finish.
+  starts every one of these. Agreeing in the sheet starts no read
+  either: automatic reads wait while the flow is open (`Hold::Flow`,
+  one gate in `reader_evaluate`) and start once it closes.
+- **Skip.** Skip here finishes like Start writing (there is no next
+  screen), through the same unsaved-key guard below: only the close
+  affordance, Esc and the scrim end the tour without it. Connecting is
+  never required to finish.
   If a key was typed into the open field but not saved when Start
   writing is pressed, the flow stays and says so ("A key you typed
   is not saved yet. Save it, or clear the field, to finish.")

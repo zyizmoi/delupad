@@ -764,9 +764,9 @@ impl Workspace {
     }
 
     /// Ends the flow, writing the device's seen flag: the one writer, for every
-    /// explicit way out — the close affordance, Esc, a scrim press, and Skip or
-    /// Start writing on the last screen (Skip elsewhere advances, through
-    /// `gs_next`). Already-made appearance picks stay made. On a beta first run
+    /// explicit way out — the close affordance, Esc, a scrim press, and the last
+    /// screen's finish (Skip and Start writing, both through `gs_next`, which
+    /// guards an unsaved key first). Already-made appearance picks stay made. On a beta first run
     /// the notes folder is created first, so closing the flow still leaves a
     /// place to write. The Back ladder uses `gs_end_back` instead.
     pub(crate) fn gs_end(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -792,6 +792,8 @@ impl Workspace {
             },
             cx,
         );
+        // Automatic reads wait while the flow is open (`Hold::Flow`): they start now.
+        self.reader_evaluate(cx);
         cx.notify();
     }
 
@@ -825,6 +827,7 @@ impl Workspace {
         Self::clear_reader_typed_key(cx);
         self.getting_started.end();
         self.getting_started.auto_offered = true;
+        self.reader_evaluate(cx);
         cx.notify();
     }
 
@@ -923,16 +926,12 @@ impl Workspace {
         };
     }
 
-    /// Skip, through the one footer handler both layouts share: it moves to the next
-    /// screen, the way Continue does. The last screen has no next one, so Skip there
-    /// ends the tour the way × does. Only ×, Esc and the scrim end it earlier. Off is
-    /// "not now" on the merged Graph screen, so Skip there needs no exit of its own.
+    /// Skip, through the one footer handler both layouts share: it is Continue's path
+    /// (`gs_next`), so on the last screen it finishes the tour the way Start writing does,
+    /// through the same unsaved-key guard. Only ×, Esc and the scrim end the tour directly.
+    /// Off is "not now" on the merged Graph screen, so Skip there needs no exit of its own.
     pub(crate) fn gs_skip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.getting_started.step >= LAST_SCREEN {
-            self.gs_end(window, cx);
-        } else {
-            self.gs_next(window, cx);
-        }
+        self.gs_next(window, cx);
     }
     /// Next (or, on screen 5, Start writing, which ends the flow and writes seen).
     /// Continuing past screen 1 on a beta first run creates the notes folder there and
@@ -945,8 +944,8 @@ impl Workspace {
             return;
         }
         if self.getting_started.step >= LAST_SCREEN {
-            // Start writing is the last screen's only finish: a key typed but
-            // not yet saved (Enter or Paste saves it) is named, not discarded.
+            // The last screen's one finish, for Start writing and Skip alike: a key typed
+            // but not yet saved (Enter or Paste saves it) is named, not discarded.
             if self.gs_unsaved_key(cx) {
                 self.getting_started.unsaved_note = true;
                 cx.notify();

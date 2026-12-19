@@ -2378,6 +2378,7 @@ fn ai_step_paste_openai_key(ws: &gpui::Entity<Workspace>, cx: &mut VisualTestCon
 /// zero reader calls and zero consent prompts; Start writing then finishes.
 #[gpui::test]
 fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (1360., 900.));
     open_flow(&ws, cx, 5);
@@ -2460,6 +2461,7 @@ fn ai_step_pick_saves_credential_and_sends_nothing(cx: &mut TestAppContext) {
         "Start writing finishes from the last screen"
     );
     assert!(seen(), "finishing wrote seen");
+    crate::design::motion::set_test_level(None);
 }
 
 /// Spec §8.13: Start writing on the last screen without connecting leaves the
@@ -2943,6 +2945,70 @@ fn unsaved_typed_key_blocks_start_writing(cx: &mut TestAppContext) {
     );
     assert!(seen(), "finishing wrote seen");
     crate::design::motion::set_test_level(None);
+}
+
+/// Review round 1 (20 Dec 2026): Skip on the last screen is the same finish as Start writing,
+/// so it goes through the same unsaved-key guard; the typed key is named, not thrown away.
+/// ×, Esc and the scrim still close directly.
+#[gpui::test]
+fn skip_on_the_last_screen_keeps_a_typed_unsaved_key(cx: &mut TestAppContext) {
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.getting_started_seen = false, cx)
+    });
+    typed_unsaved_key(&ws, cx);
+    click(cx, "gs-skip");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        ws.read_with(cx, |w, _| w.getting_started.open),
+        "Skip did not discard the typed key"
+    );
+    assert!(!seen(), "the flow is not finished");
+    assert!(
+        cx.debug_bounds("gs-unsaved-key-note").is_some(),
+        "the unsaved key is named"
+    );
+    for _ in 0..17 {
+        cx.simulate_keystrokes("backspace");
+    }
+    cx.run_until_parked();
+    draw(cx, &ws, (1440., 900.));
+    click(cx, "gs-skip");
+    draw(cx, &ws, (1440., 900.));
+    assert!(
+        !ws.read_with(cx, |w, _| w.getting_started.open),
+        "with the field cleared, Skip finishes"
+    );
+    assert!(seen(), "finishing wrote seen");
+    crate::design::motion::set_test_level(None);
+}
+
+/// The sheet names the provider whose key was just saved, not the one in use.
+#[gpui::test]
+fn the_consent_sheet_names_the_provider_whose_key_was_saved(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    let (ws, cx) = open_with_note(cx);
+    draw(cx, &ws, (1360., 900.));
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(app, Provider::OpenAi, "sk-in-use-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.pick_provider(Provider::OpenAi), cx);
+    });
+    assert!(!consent_open(&ws, cx), "arrange: nothing asked yet");
+    cx.update(|_, app| {
+        crate::delu_settings::save_test_key(app, Provider::Anthropic, "sk-ant-added-0000000000");
+    });
+    ws.update(cx, |w, cx| {
+        crate::delu_consent::key_saved(w, cx, Provider::Anthropic);
+    });
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::named_provider(app, ws.entity_id())),
+        Some(Provider::Anthropic),
+        "the sheet names the key just added, not OpenAI in use"
+    );
 }
 
 /// Opens Meet Delu with a typed, unsaved OpenAI key (the M1 arrange step).
@@ -4950,9 +5016,14 @@ fn a_key_added_in_the_flow_asks_consent_once_and_agreeing_spares_check_me(cx: &m
     );
     ai_step_paste_openai_key(&ws, cx);
     ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
-    let (_mock, _http) = fake_bridge_http(&ws, cx);
+    let (mock, _http) = fake_bridge_http(&ws, cx);
     draw(cx, &ws, (1360., 900.));
     assert!(consent_open(&ws, cx), "the sheet shows right away");
+    assert_eq!(
+        cx.update(|_, app| crate::delu_consent::named_provider(app, ws.entity_id())),
+        Some(Provider::OpenAi),
+        "the sheet names the provider that was added"
+    );
     assert!(
         cx.debug_bounds("gs-card").is_none(),
         "the card waits under it"
@@ -4976,6 +5047,13 @@ fn a_key_added_in_the_flow_asks_consent_once_and_agreeing_spares_check_me(cx: &m
         crate::settings::prefs().reader.is_confirmed(),
         "the yes is saved"
     );
+    // The flow makes no AI call (spec 5.4, 13): agreeing may not start an automatic read.
+    // Reads wait for the flow to close.
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(30));
+    cx.run_until_parked();
+    assert_eq!(mock.calls(), 0, "agreeing inside the flow made no AI call");
     assert!(cx.debug_bounds("gs-card").is_some(), "the card is back");
     assert_eq!(
         ws.read_with(cx, |w, _| w.getting_started.step),
@@ -4999,6 +5077,79 @@ fn a_key_added_in_the_flow_asks_consent_once_and_agreeing_spares_check_me(cx: &m
     cx.run_until_parked();
     draw(cx, &ws, (1360., 900.));
     assert!(!consent_open(&ws, cx), "Check me does not ask again");
+    crate::design::motion::set_test_level(None);
+}
+
+/// Review round 1 (20 Dec 2026): the flow makes no AI call (spec 5.4, 13), so a read that is due
+/// when the person agrees inside it waits. It starts once the flow closes (`Hold::Flow`).
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn a_read_due_when_consent_is_agreed_in_the_flow_waits_for_the_flow_to_close(
+    cx: &mut TestAppContext,
+) {
+    use super::{open_with_text, select_words};
+    const TEXT: &str = "# Parking\n\n\
+Cities keep copying the same parking quota from each other and nobody checks the numbers, so \
+every new café opens with more spaces than seats and the rent carries the bill for all of us.\n\
+\n\
+A second paragraph also has enough words for the reader's engine to consider it as a paragraph \
+worth reading on its own, which keeps the note typical rather than special; it says nothing much, \
+and that is the point of a typical note.\n";
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_text(cx, TEXT);
+    draw(cx, &ws, (1360., 900.));
+    ready_remote(&ws, cx);
+    draw(cx, &ws, (1360., 900.));
+    let (mock, http) = fake_bridge_http(&ws, cx);
+    ws.update(cx, |w, _| w.reader.window_active = true);
+    // A paragraph is edited and left while the answer is still held: a read is owed.
+    cx.update(|window, cx| {
+        ws.update(cx, |w, cx| {
+            let ed = w.editor.clone().expect("editor");
+            window.focus(&ed.read(cx).focus.clone(), cx);
+        })
+    });
+    select_words(
+        &ws,
+        cx,
+        "it says nothing much, and that is the point of a typical note",
+    );
+    cx.simulate_input(
+        "the point of a typical note is that it says very little about anything at all",
+    );
+    draw(cx, &ws, (1360., 900.));
+    select_words(&ws, cx, "Cities keep copying the same parking quota");
+    for _ in 0..6 {
+        draw(cx, &ws, (1360., 900.));
+    }
+    assert!(consent_open(&ws, cx), "the owed read opened the sheet");
+    // The flow opens over the note; the person agrees inside it.
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, (1360., 900.));
+    assert!(consent_open(&ws, cx), "the sheet is still up");
+    ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
+    for _ in 0..12 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+    }
+    assert_eq!(mock.calls(), 0, "agreeing inside the flow made no AI call");
+    assert!(
+        http.seen().is_empty(),
+        "and no decision call either: {:?}",
+        http.seen()
+    );
+    // The flow closes: the owed read goes out now.
+    ws.update_in(cx, |w, window, cx| w.gs_end(window, cx));
+    for _ in 0..12 {
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(500));
+    }
+    assert!(
+        mock.calls() + http.seen().len() > 0,
+        "once the flow closed, the owed read started"
+    );
     crate::design::motion::set_test_level(None);
 }
 
@@ -5074,25 +5225,32 @@ fn go_picker_run(cx: &mut TestAppContext, leave: &'static str) {
             cx.debug_bounds("gs-delu-uses").is_none(),
             "no picker before a provider is connected"
         );
-        // The key lands as a paste would leave it: stored and in use, with no model
-        // picked (the check's own answer is not planted: the test helper for it writes
-        // the model, which the product does not).
-        cx.update(|_, app| {
-            crate::delu_settings::use_test_secrets(app);
-            crate::delu_settings::save_test_key(
-                app,
-                Provider::OpenCodeGo,
-                "oc_sk_00000000000000000001",
-            );
-        });
-        ws.update(cx, |w, cx| {
-            w.set_pref(|p| p.reader.provider = Provider::OpenCodeGo, cx);
-        });
-        cx.run_until_parked();
-        ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
+        // The real paste path: the Go row, the pasted key, reader_save_key and, with nothing
+        // in use, reader_activate. The key check's own answer is not planted: the real one
+        // writes no model pick either, and the test transport cannot accept the key.
+        click(cx, "OpenCode Go");
         draw(cx, &ws, (1440., 1500.));
+        // Go's terms come first: nothing can be pasted until they are accepted.
+        click(cx, "reader-opt-in");
+        draw(cx, &ws, (1440., 1500.));
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+            "oc_sk_00000000000000000001".to_string(),
+        ));
+        click(cx, "reader-paste");
+        cx.run_until_parked();
+        draw(cx, &ws, (1440., 1500.));
+        assert!(
+            consent_open(&ws, cx),
+            "a key added in the flow shows the consent sheet"
+        );
+        assert_eq!(
+            cx.update(|_, app| crate::delu_consent::named_provider(app, ws.entity_id())),
+            Some(Provider::OpenCodeGo),
+            "the sheet names the provider that was added"
+        );
         ws.update(cx, |w, cx| w.consent_dismiss(cx));
         draw(cx, &ws, (1440., 1500.));
+        assert!(!consent_open(&ws, cx), "the sheet is dismissed");
         assert_eq!(
             crate::settings::prefs().reader.provider,
             Provider::OpenCodeGo

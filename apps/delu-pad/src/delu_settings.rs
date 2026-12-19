@@ -1824,17 +1824,9 @@ pub(crate) fn seed_test_key_check(cx: &mut App, p: Provider, check: KeyCheck) {
         ui.key_checks.insert(p, check);
         ui.pending_activate.remove(&p)
     };
-    // Mirror the real completion: a Works answer for the provider in use
-    // applies its model; an accepted key comes into use when it was a
-    // deliberate connect, or when nothing connected was in use.
-    if let Some(model) = &works_model {
-        let prefs = crate::settings::prefs().reader;
-        if prefs.provider == p && !model.is_empty() {
-            let mut next = crate::settings::prefs();
-            next.reader.set_model_for(p, model);
-            crate::settings::set_prefs_for_test(next);
-        }
-    }
+    // Mirror the real completion: a Works answer lists the models and writes no model pick
+    // (the pick is the person's, or the provider's default shown unpicked); an accepted key
+    // comes into use when it was a deliberate connect, or when nothing connected was in use.
     if accepted && (pending || nothing_connected_in_use(cx, &crate::settings::prefs().reader)) {
         let prefs = crate::settings::prefs().reader;
         if prefs.provider != p {
@@ -2808,34 +2800,20 @@ pub(crate) fn model_withdrawn(cx: &App, prefs: &ReaderPrefs, p: Provider, model:
     })
 }
 
-/// The one model name the sentence, the row and the Model box show, and
-/// the model the run really sends: for every provider except the two
-/// tier-mapped OpenCode rows it is exactly [`choice_model`]'s answer over
-/// the effective list (a missing saved pick stays, flagged, and the run
-/// refuses it at client build, so nothing is sent under a gone model).
-/// The OpenCode rows keep their display default: the tier map, not one
-/// model, decides what runs there. Returns (model id, missing).
+/// The one model name the sentence, the row, the Model box and the toast show, and the model
+/// the run really sends: both come out of [`resolve_model`], the same answer
+/// [`reader_choice`] hands the run (a missing saved pick stays, flagged, and the run refuses it
+/// at client build, so nothing is sent under a gone model). Returns (model id, missing).
 #[must_use]
 pub(crate) fn shown_model(cx: &App, prefs: &ReaderPrefs, p: Provider) -> (String, bool) {
     let saved = prefs.remembered_model(p).to_owned();
     let live = live_models_for(cx, p);
-    if pick_missing(p, &saved, live.as_deref()) {
+    let alpha_go = alpha_go_form(prefs, p);
+    if !alpha_go && pick_missing(p, &saved, live.as_deref()) {
         return (saved, true);
     }
-    // No pick: the provider's own default when it has one (the one a read runs).
-    if saved.is_empty()
-        && let Some(default) = p.kind().and_then(|k| k.default_model())
-    {
-        return (default.to_owned(), false);
-    }
     let list = p.effective_models(live.as_deref(), &saved);
-    if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
-        if !saved.is_empty() {
-            return (saved, false);
-        }
-        return (list.first().cloned().unwrap_or_default(), false);
-    }
-    (choice_model(p, &saved, &list, false), false)
+    (resolve_model(p, &saved, &list, alpha_go).shown, false)
 }
 
 /// connected. Nothing downstream then renders its detail, probes for it, or
@@ -3240,10 +3218,7 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     let chatgpt_free = signed_in && prefs.chatgpt_is_free();
     let chatgpt = signed_in && !chatgpt_free;
     let list = p.effective_models(live_models_for(cx, p).as_deref(), &prefs.model);
-    // The alpha built-in form (the Go row, a baked key, no key of the author's own):
-    // it shows no picker and names the free model, so a stale saved pick must not
-    // override what Settings says (the same condition the form renders under).
-    let alpha_go = opencode_builtin_form(p, builtin::present(p)) && !prefs.key_saved(p);
+    let alpha_go = alpha_go_form(&prefs, p);
     crate::delu_reader::provider::Choice {
         provider: p,
         model: choice_model(p, &prefs.model, &list, alpha_go),
@@ -3259,28 +3234,62 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     }
 }
 
-/// The model string the session and the graph hand the tier layer as the user's pick.
-/// For the tier-mapped OpenCode rows that is the saved model when their list still has
-/// it, else empty: empty means no pick was made, and the tier map decides what runs
-/// (on OpenCode Go the free default at `high`, whatever key). Replacing empty with the list's first row here would silently
-/// turn "no pick" into that pick and break the built-in default. Every other provider
-/// has no tier map, so its first listed model simply is its model. The alpha built-in
-/// form shows no picker, so there a stale saved pick is no pick either.
-fn choice_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> String {
-    if alpha_go {
-        return String::new();
-    }
-    if matches!(p, Provider::OpenCodeGo | Provider::OpenCode) {
+/// What one provider's model comes to: the name Settings shows and the pick the run is handed.
+struct ModelAnswer {
+    /// The model named on every surface.
+    shown: String,
+    /// The model string the session and the graph hand the tier layer as the user's pick.
+    /// For the tier-mapped OpenCode rows that is the saved model when their list still has
+    /// it, else empty: empty means no pick was made, and the tier map decides what runs
+    /// (on OpenCode Go the free default at `high`, whatever key). Replacing empty with the
+    /// list's first row would silently turn "no pick" into that pick and break the built-in
+    /// default. Every other provider has no tier map, so its first listed model simply is its
+    /// model.
+    pick: String,
+}
+
+/// The one resolver behind "which model": the pick wins when the list has it; without one the
+/// tier-mapped rows run (and so show) the provider's own default
+/// ([`delu_ai::ProviderKind::default_model`], the model the tier map names), every other
+/// provider its first listed model. The alpha built-in form shows no picker, so there a stale
+/// saved pick is no pick either.
+fn resolve_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> ModelAnswer {
+    let pick = if alpha_go {
+        String::new()
+    } else if matches!(p, Provider::OpenCodeGo | Provider::OpenCode) {
         if !saved.is_empty() && list.iter().any(|m| m == saved) {
-            return saved.to_owned();
+            saved.to_owned()
+        } else {
+            String::new()
         }
-        return String::new();
-    }
-    list.iter()
-        .find(|m| m.as_str() == saved)
-        .or_else(|| list.first())
-        .cloned()
-        .unwrap_or_default()
+    } else {
+        list.iter()
+            .find(|m| m.as_str() == saved)
+            .or_else(|| list.first())
+            .cloned()
+            .unwrap_or_default()
+    };
+    let shown = if pick.is_empty() {
+        p.kind()
+            .and_then(|k| k.default_model())
+            .unwrap_or_default()
+            .to_owned()
+    } else {
+        pick.clone()
+    };
+    ModelAnswer { shown, pick }
+}
+
+/// The run's half of [`resolve_model`].
+fn choice_model(p: Provider, saved: &str, list: &[String], alpha_go: bool) -> String {
+    resolve_model(p, saved, list, alpha_go).pick
+}
+
+/// The alpha built-in form (the Go row, a baked key, no key of the author's own): it shows no
+/// picker and names the free model, so a stale saved pick must not override what Settings says
+/// (the same condition the form renders under).
+fn alpha_go_form(prefs: &ReaderPrefs, p: Provider) -> bool {
+    opencode_builtin_form(p, builtin::present(p)) && !prefs.key_saved(p)
 }
 
 /// The alpha built-in form's model line: the model the built-in key runs when no pick
@@ -7300,12 +7309,18 @@ impl Workspace {
         // is in use is "Connect and use": that switch is the person's, and waits for the
         // check to accept the key so a mistyped key never takes the place of one that works.
         // A replace never switches by itself.
-        if nothing_connected_in_use(cx, &crate::settings::prefs().reader) {
+        // The switch announces itself (the consent sheet, or the toast once consent is
+        // answered); only a key that does not switch asks on its own.
+        let prefs_now = crate::settings::prefs().reader;
+        let switches = nothing_connected_in_use(cx, &prefs_now) && prefs_now.provider != p;
+        if nothing_connected_in_use(cx, &prefs_now) {
             self.reader_activate(p, cx);
         } else if deliberate {
             cx.global_mut::<ReaderUi>().pending_activate.insert(p);
         }
-        crate::delu_consent::key_saved(self, cx, p);
+        if !switches {
+            crate::delu_consent::key_saved(self, cx, p);
+        }
         self.reader_apply_prefs(cx);
         {
             let field = cx.global::<ReaderUi>().field.clone();
