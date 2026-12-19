@@ -585,7 +585,11 @@ pub struct Preferences {
     /// Delu settings that are not secret (delu_settings.rs).
     #[serde(default)]
     pub reader: crate::delu_settings::ReaderPrefs,
-    /// Connections and graph settings (delu_graph/prefs.rs).
+    /// The pair of facts the list's last line was hidden in with ×, until either changes
+    /// (ai-connections.md §5.2). No counters, no note names.
+    #[serde(default)]
+    pub agree_hint: Option<delu_graph::LinePair>,
+    /// What the idea graph saves (delu_graph/prefs.rs).
     #[serde(default)]
     pub graph: crate::delu_graph::prefs::GraphPrefs,
     /// Voice capture settings (voice/prefs.rs).
@@ -667,6 +671,7 @@ impl Default for Preferences {
             vim_ime: true,
             code_keys: false,
             reader: Default::default(),
+            agree_hint: None,
             graph: Default::default(),
             voice: Default::default(),
         }
@@ -716,6 +721,41 @@ fn path() -> std::path::PathBuf {
     crate::store::Store::settings_dir().join("preferences.json")
 }
 
+/// The "off" a person chose for the two switches that came with the Delu AI page. An older
+/// build drops keys it doesn't know when it saves preferences.json, which would switch them
+/// back on, so they are kept here too, in a file it never writes.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct AiOffs {
+    questions: bool,
+    disagreements: bool,
+}
+
+fn ai_offs_path() -> std::path::PathBuf {
+    crate::store::Store::settings_dir().join("delu-ai-offs.json")
+}
+
+/// Puts the kept offs back over what preferences.json says. It only ever switches off.
+fn keep_ai_offs(p: &mut Preferences) {
+    if let Some(offs) = read_json_or_set_aside::<AiOffs>(&ai_offs_path()) {
+        p.reader.questions_enabled &= !offs.questions;
+        p.reader.tensions_row &= !offs.disagreements;
+    }
+}
+
+/// Records them, once there is anything to record.
+fn write_ai_offs(p: &Preferences) -> anyhow::Result<()> {
+    let offs = AiOffs {
+        questions: !p.reader.questions_enabled,
+        disagreements: !p.reader.tensions_row,
+    };
+    let path = ai_offs_path();
+    if offs != AiOffs::default() || delu_doc::vfs::read(&path).is_ok() {
+        delu_doc::vfs::write_private(path, serde_json::to_vec(&offs)?)?;
+    }
+    Ok(())
+}
+
 /// Reads a JSON settings file. A missing file is `None`. A file that cannot be read or parsed is
 /// logged, and one that does not parse is moved aside to `<name>.bad` (replacing an older one),
 /// so the defaults used in its place never overwrite it on the next save (A06-02).
@@ -756,6 +796,8 @@ pub(crate) fn read_json_or_set_aside<T: serde::de::DeserializeOwned>(p: &Path) -
 /// 正文字号 the top-level folder in front's own (W21: they go with its folder).
 pub fn load() {
     let mut p = read_json_or_set_aside::<Preferences>(&path()).unwrap_or_default();
+    // Before anything below writes the file back.
+    keep_ai_offs(&mut p);
     // A preferences file from before the tour existed (a stamped seen_version
     // but no getting_started_seen key) counts as seen, so an update never
     // re-offers the first run. A current file always carries the key (false
@@ -1043,7 +1085,10 @@ pub fn font_changed(cx: &mut App) {
 /// Tell the OS which look the app wants (macOS: the window material, menus
 /// and dialogs follow it); empty follows the system.
 pub fn apply_appearance(pref: &str) {
-    #[cfg(target_os = "macos")]
+    // Not in a test process: `[NSApplication sharedApplication]` registers the process with the
+    // window server as an app, and a test run is one process for each test under nextest (an app
+    // opening and closing for every test). No test reads the OS's look; they read the preference.
+    #[cfg(all(target_os = "macos", not(test)))]
     // SAFETY: called on the main thread (startup and settings handlers), where AppKit may be
     // used. NSApplication.sharedApplication is the process singleton; NSString and
     // NSAppearance class methods take a valid NUL-terminated C string (a `c""` literal) and
@@ -1067,7 +1112,7 @@ pub fn apply_appearance(pref: &str) {
         };
         let _: () = msg_send![app, setAppearance: look];
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(not(target_os = "macos"), test))]
     let _ = pref;
 }
 
@@ -1429,6 +1474,7 @@ pub fn prefs() -> Preferences {
 fn write_prefs(p: &Preferences) -> anyhow::Result<()> {
     let root = crate::store::Store::settings_dir();
     delu_doc::vfs::create_private_dir_all(&root)?;
+    write_ai_offs(p)?;
     delu_doc::vfs::write_private(path(), serde_json::to_vec_pretty(p)?)?;
     Ok(())
 }
@@ -1524,7 +1570,6 @@ pub enum Page {
     General,
     Appearance,
     Reader,
-    Graph,
     #[cfg(feature = "voice")]
     Voice,
     Shortcuts,
@@ -1543,7 +1588,6 @@ impl Page {
             Page::General => "General",
             Page::Appearance => "Appearance",
             Page::Reader => "Delu AI",
-            Page::Graph => "Connections and graph",
             #[cfg(feature = "voice")]
             Page::Voice => "Voice",
             Page::Shortcuts => "Shortcuts",
@@ -1558,7 +1602,6 @@ impl Page {
             Page::General => "Opening, saving, searching, writing and your folders.",
             Page::Appearance => "Theme, fonts and size. The preview shows your choice.",
             Page::Reader => "Delupad asks questions about your writing. It never writes for you.",
-            Page::Graph => "See how your notes connect. Delu suggests; it never writes your words.",
             #[cfg(feature = "voice")]
             Page::Voice => "Speak a note instead of typing it.",
             Page::Shortcuts => "One key for each command. Click a key to change it.",
@@ -1576,7 +1619,6 @@ pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::General),
     Some(Page::Appearance),
     Some(Page::Reader),
-    Some(Page::Graph),
     #[cfg(feature = "voice")]
     Some(Page::Voice),
     Some(Page::Shortcuts),
@@ -3701,9 +3743,23 @@ impl Workspace {
         if p.reader != old.reader {
             self.reader_apply_prefs(cx);
         }
-        if p.graph != old.graph {
-            let g = p.graph.clone();
-            self.graph.update(cx, |m, cx| m.set_prefs(g, cx));
+        // Neither single switch left: nothing uses the similar-notes model.
+        let uses = |p: &Preferences| p.graph.similar || p.graph.same_question;
+        if uses(&old) && !uses(&p) {
+            self.similar_unused(cx);
+        }
+        // A folder put on the list is not read from here on; one taken off may be again.
+        if p.graph.ignore_folders != old.graph.ignore_folders {
+            self.reader_sync_client(cx);
+            self.reader_evaluate(cx);
+        }
+        // The agree row gates the comparing of notes, which the graph holds, and whether what
+        // Delu found is shown.
+        if p.graph != old.graph
+            || p.reader.tensions_row != old.reader.tensions_row
+            || crate::delu_ai_rows::agree_on(&p) != crate::delu_ai_rows::agree_on(&old)
+        {
+            crate::delu_graph::model::switches_changed(&self.graph, cx);
         }
         if p.appearance != old.appearance {
             apply_appearance(&p.appearance);
@@ -3745,6 +3801,7 @@ impl Workspace {
         {
             refresh_all(self, cx);
         }
+        self.gx_line_settle(cx);
         cx.notify();
     }
 
@@ -4219,7 +4276,7 @@ impl Workspace {
         if crate::delu_mobile::metrics::current() == crate::delu_mobile::Layout::Compact
             && crate::delu_settings::phone_list_open(cx)
         {
-            return self.phone_settings_list(cx);
+            return self.phone_settings_list(window, cx);
         }
         let page = self.settings_page;
         let content = if page == Page::Reader {
@@ -4232,7 +4289,6 @@ impl Workspace {
                 #[cfg(feature = "perf-hud")]
                 Page::Developer => self.developer_page(cx),
                 Page::About => self.about_page(cx),
-                Page::Graph => self.graph_page(cx),
                 #[cfg(feature = "voice")]
                 Page::Voice => self.voice_page(cx),
                 Page::Reader => div().into_any_element(),
@@ -4288,11 +4344,16 @@ impl Workspace {
                                                     d.flex_1().min_w_0()
                                                 })
                                                 .whitespace_nowrap()
-                                                .px(px(4.))
                                                 .text_size(px(28.))
                                                 .line_height(px(31.))
                                                 .font_weight(FontWeight(750.))
-                                                .child(page.title_en()),
+                                                .child(
+                                                    div()
+                                                        .debug_selector(|| {
+                                                            "settings-title-text".into()
+                                                        })
+                                                        .child(page.title_en()),
+                                                ),
                                         )
                                         .when(page == Page::Shortcuts, |d| {
                                             d.child(self.shortcut_actions(cx))
@@ -4300,7 +4361,6 @@ impl Workspace {
                                 )
                                 .child(
                                     div()
-                                        .px(px(4.))
                                         .mt(px(-16.))
                                         .text_size(px(14.5))
                                         .line_height(px(21.))
@@ -4321,7 +4381,7 @@ impl Workspace {
             .bg(Theme::bg_body())
             .text_color(Theme::text())
             .font_family(theme::ui_family())
-            .child(self.settings_bar(cx))
+            .child(self.settings_bar(window, cx))
             .child(
                 div()
                     .flex_1()
@@ -4529,6 +4589,24 @@ impl Workspace {
             }))
             .children(self.editing_groups(cx))
             .children(self.library_groups(cx))
+            .child(group(
+                "group-troubleshooting",
+                Some("Troubleshooting"),
+                vec![
+                    row(
+                        "Rebuild the graph",
+                        desc(
+                            "Deletes Delupad's saved working copy and rebuilds it from your notes. Your notes and decisions are kept.",
+                        ),
+                        button("graph-rebuild", "Rebuild")
+                            .debug_name("graph-rebuild")
+                            .on_click(cx.listener(|w, _, _, cx| {
+                                w.graph.update(cx, |g, cx| g.rebuild(cx))
+                            })),
+                    )
+                    .into_any_element(),
+                ],
+            ))
             .into_any_element()
     }
 
@@ -6835,6 +6913,35 @@ mod preference_tests {
             current,
             "a current file is not rewritten"
         );
+    }
+
+    /// Rest 1: a switch a person turned off stays off after an older build, which drops the new
+    /// keys, has saved in between; turned on again it stays on.
+    #[gpui::test]
+    fn a_switch_turned_off_stays_off_after_an_older_build_saves(cx: &mut gpui::TestAppContext) {
+        crate::test_state::fresh(cx);
+        let file = crate::store::Store::settings_dir().join("preferences.json");
+        let older_build_saves = || {
+            let mut saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&file).expect("saved")).expect("json");
+            let reader = saved["reader"].as_object_mut().expect("reader");
+            reader.remove("questions_enabled");
+            reader.remove("tensions_row");
+            std::fs::write(&file, serde_json::to_vec(&saved).expect("json")).expect("rewritten");
+        };
+        for on in [false, true] {
+            let mut p = crate::settings::prefs();
+            p.reader.questions_enabled = on;
+            p.reader.tensions_row = on;
+            crate::settings::save(&p).expect("saved");
+            older_build_saves();
+            crate::settings::load();
+            let p = crate::settings::prefs();
+            assert_eq!(
+                (p.reader.questions_enabled, p.reader.tensions_row),
+                (on, on)
+            );
+        }
     }
 
     /// A beta.2-era preferences file (seen_version stamped, no tour key yet)

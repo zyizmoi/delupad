@@ -1,0 +1,20 @@
+# The monthly family mutation run (cicd/mutants.yaml, MODE=family): the first of the month at 04:00 local time when
+# scripts/dagu.sh scheduler runs. One family of the app per month, in the order of scripts/mutants.sh (settings, drag, keys).
+# Local only. It takes hours on a busy queue: start it by hand when the machine is idle if the schedule does not.
+#   scripts/dagu.sh start cicd/mutants-monthly.yaml
+description: Monthly family run of cargo-mutants on the app (the family follows the month), as a child run of cicd/mutants.yaml.
+schedule: "0 4 1 * *"
+log_output: merged
+hist_retention_days: 60
+working_dir: ..
+shell: /bin/bash -eo pipefail
+env:
+  - PATH=${HOME}/.cargo/bin:${PATH}
+timeout_sec: 86400
+
+steps:
+  - name: family
+    description: the family run (cicd/mutants.yaml as a child run, MODE=family FAMILY=auto)
+    timeout_sec: 82800
+    call: mutants
+    params: "MODE=family FAMILY=auto"

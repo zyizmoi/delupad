@@ -56,11 +56,13 @@ mod schema;
 mod stop;
 mod text;
 mod tiers;
+mod tokens;
 mod usage;
 mod voice;
 
 pub use cards::{CardStream, wrap_card};
 pub use catalogue::{CatalogueModel, bundled_catalogue};
+pub use client::PROMPT_TOO_LONG;
 pub use client::{
     CacheTtl, CompletionRequest, CompletionResponse, LlmClient, LlmError, LlmFuture, Message,
     ModelRef, Part, ProviderKind, Role, SessionKey, SessionKeyError, StreamEvent, StreamSink,
@@ -87,8 +89,8 @@ pub use opencode::{
 pub use postprocess::DropCounts;
 pub use postprocess::DropReason;
 pub use postprocess::{
-    ProcessError, ValidatedAnnotation, extract_json, process_response, try_process_response,
-    try_process_response_counted,
+    ProcessError, ValidatedAnnotation, extract_json, extract_json_local, process_response,
+    strip_reply_thinking, strip_think_spans, try_process_response, try_process_response_counted,
 };
 pub use prompt::{
     BlockText, EarlierBlock, PromptInput, build_prompt, escape_untrusted, system_prompt,
@@ -107,6 +109,10 @@ pub use tiers::{
     ARGUE_BACK_TRUNCATED_CEILING, AiTask, CHECK_ME_TRUNCATED_CEILING, GO_DECISION_MODEL,
     GO_DEEPSEEK_MODEL, GO_DEFAULT_MODEL, GO_HY4_MODEL, LOCAL_TIER_KINDS, ModelTier, TierModel,
     TierSettings, thinking_headroom, wire_effort,
+};
+pub use tokens::{
+    OLLAMA_MAX_NUM_CTX, estimate_prompt_tokens, estimate_request_tokens, estimate_text_tokens,
+    ollama_num_ctx,
 };
 pub use usage::Usage;
 pub use voice::{

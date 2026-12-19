@@ -5,21 +5,18 @@ pub(crate) fn counted(n: usize, noun: &str) -> String {
     format!("{n} {noun}{}", if n == 1 { "" } else { "s" })
 }
 
-/// The connection chip's parts: "1 connection", "2 tensions", "3 proposed".
+/// The connection chip's parts: "1 connection", "2 tensions".
 /// Test-only now: the top bar's count text is gone (slice 6), and the Connections
 /// panel still reads its count from `gx_chip` directly.
 #[cfg(test)]
-pub(crate) fn chip_parts(n: usize, t: usize, p: usize) -> Vec<String> {
-    let mut parts = vec![if n + p == 0 {
+pub(crate) fn chip_parts(n: usize, t: usize) -> Vec<String> {
+    let mut parts = vec![if n == 0 {
         "Connections".to_string()
     } else {
         counted(n, "connection")
     }];
     if t > 0 {
         parts.push(counted(t, "tension"));
-    }
-    if p > 0 {
-        parts.push(format!("{p} proposed"));
     }
     parts
 }
@@ -39,11 +36,8 @@ mod tests {
 
     #[test]
     fn chip_reads_right() {
-        assert_eq!(chip_parts(1, 1, 0), ["1 connection", "1 tension"]);
-        assert_eq!(
-            chip_parts(3, 2, 1),
-            ["3 connections", "2 tensions", "1 proposed"]
-        );
-        assert_eq!(chip_parts(0, 0, 0), ["Connections"]);
+        assert_eq!(chip_parts(1, 1), ["1 connection", "1 tension"]);
+        assert_eq!(chip_parts(3, 2), ["3 connections", "2 tensions"]);
+        assert_eq!(chip_parts(0, 0), ["Connections"]);
     }
 }

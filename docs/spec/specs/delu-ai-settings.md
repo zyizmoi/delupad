@@ -76,7 +76,7 @@ Meet Delu shares these rows, words and rules in its own layout.
 | Intro | Delu asks questions about your writing. It never writes for you. |
 | Sentence | Delu uses **Anthropic** with [Claude Sonnet 5.5]. Local: **Ollama**, **LM Studio**, or **your own server** for another address. Nothing in use: heading "Delu isn't connected yet" |
 | Line under the sentence, cloud fine | Only the link "What leaves this device" |
-| Line, local fine | Stays on this computer |
+| Line, local fine | It sends the paragraphs it checks to Ollama, on this computer. |
 | Line, key refused | Anthropic refused your key · [Replace key] |
 | Line, server not running | Ollama isn't running · [Look again] |
 | Line, model missing | No line; the model menu reads "qwen3:4b · not found", the mark is worried · [Look again] |
@@ -100,7 +100,7 @@ Meet Delu shares these rows, words and rules in its own layout.
 | More: daily limit | Daily limit + stepper, no line under it |
 | More: comments | At most 3 comments per check, one per paragraph |
 | What leaves this device (cloud) | The note you are writing, and up to five short passages from earlier notes, go to Anthropic (api.anthropic.com). When you Argue back, your reply and Delu's note go too. Graph checks send passages from the two notes being compared. Your key goes only to Anthropic. <per-provider facts: who bills, training, log retention> Your own comments, highlights, search index and graph stay on this device. |
-| What leaves this device (local) | Nothing. Ollama is on this computer. |
+| What leaves this device (local) | The paragraphs Delu checks go to Ollama, on this computer. |
 
 Verified against the code (16 Dec 2026): a critique run sends the
 whole note, not only the paragraphs under review
@@ -549,6 +549,13 @@ model loads with. An answered-but-empty list is a found server with
 no models installed, said plainly. Delupad never downloads a model
 of its own suggestion.
 
+**Which one Delupad picks by itself** (17 Dec 2026). Only an app it
+recognised by the app's own answer: Ollama (its native list), LM Studio
+(its REST list) or llama.cpp (its own signs). Anything else on a port
+is listed and waits for the person's choice, since a local proxy may
+send the text on. "On this computer" says where the server is; the app
+never says that nothing leaves it.
+
 **Picking.** The picker shows only what the server listed, with the
 size when the server reports it. No built-in model names stand in
 when the server has none. Under the picker: "Local models ask
@@ -556,6 +563,17 @@ questions. They don't look for tensions between notes yet." (the
 local tier's kinds, BRIEF §5.6 tier 1: questions, assumptions,
 evidence gaps and ambiguity only; fallacy and contradiction are
 dropped before the prompt and again after it).
+
+**Its key** (17 Dec 2026). A key pasted here belongs to one address: the one in the field
+when it was pasted, else the saved one, else the first one then used. It is sent there
+and nowhere else; choosing another server from the list sends it nothing. The key row
+says which address it is for.
+
+**Its states** (17 Dec 2026). Loading the model, not running and model gone are worded
+in the app's one place for state words (`delu_reader::state::say`), and every surface says
+those words. A model the server says it no longer has stops automatic reads, as a
+withdrawn cloud model does. The stop ends by itself: when a look finds the model listed
+again, on Check me, when another model is picked, or after a day.
 
 **Another server on this computer.** An address field for other
 servers that speak the OpenAI API (llama.cpp, Jan, vLLM). Loopback
@@ -592,12 +610,19 @@ and silently cuts what does not fit, so Delupad sets the window per
 request (`options.num_ctx`, sized from the prompt estimate, at most
 16,384, with `keep_alive` 5m; docs.ollama.com/api/chat). For every
 local server with a known cap (Ollama's ceiling, or a context length
-the server reported), a request over the cap first shrinks the way
-the engine already can (no earlier passages for a local model, then
-one paragraph under review) and is only then not sent, with the
-plain line "This note is too long for this model. Try a larger model,
-or a shorter note." Nothing is ever trimmed silently. With no known
-cap, the run goes ahead. A reply that cannot be read (broken JSON,
+the server reported), a request over the cap is read in parts (no
+earlier passages for a local model, and as many paragraphs under
+review as fit: unread or changed ones first, the newest edit first,
+then the note's order, sent in the note's order). The rest stays
+unread, and the line says how far the note is read: "Read 3 of 12
+paragraphs. Check again for the rest." (no "Check again" for an
+automatic read, which goes on by itself under the same gap and hourly
+cap). Once all of it is read, a further Check me starts over. A
+paragraph too big for the window even alone is never sent or cut:
+"One paragraph is too long for this model. Try a larger model, or
+shorten it." A note where nothing fits says "This note is too long for
+this model. Try a larger model, or a shorter note." Nothing is ever
+trimmed silently. With no known cap, the run goes ahead. A reply that cannot be read (broken JSON,
 a reply cut off at the cap) is not read-and-empty: nothing is
 stored, the blocks stay unchecked for one automatic retry and
 settle only after the second unreadable answer (a manual press

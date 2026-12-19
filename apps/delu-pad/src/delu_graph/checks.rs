@@ -6,14 +6,15 @@
 //! word, a reason of at most 140 characters) before it is logged as a proposal. Nothing here writes a
 //! note, and the reason is shown on the card and nowhere else.
 
+use std::borrow::Cow;
 use std::collections::{HashSet, VecDeque};
 
 use delu_ai::{CacheTtl, CompletionRequest, Message, ModelRef, Part, Role, SessionKey};
 #[cfg(test)]
 use delu_graph::Reason;
 use delu_graph::{
-    CheckOutcome, Denied, Dropped, EdgeId, EdgeType, NoteKey, NoteTexts, RawRelation,
-    RelationEvent, Status, check_relation,
+    CheckOutcome, Denied, Dropped, EdgeType, NoteKey, NoteTexts, RawRelation, RelationEvent,
+    Status, check_relation,
 };
 
 use super::build::basis;
@@ -158,6 +159,16 @@ struct ReplyPair {
     confidence: String,
 }
 
+/// The answer in a reply. A model on this computer may think inside it, drafts and braces
+/// included; a cloud model's reply is read as it came.
+pub(crate) fn answer_of(text: &str, local: bool) -> Cow<'_, str> {
+    if local {
+        Cow::Owned(delu_ai::strip_reply_thinking(text))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
 /// Reads a reply: the pair number and what the model said about it. A reply that does not match the
 /// schema is an error and costs nothing more.
 pub(crate) fn parse_reply(text: &str) -> Result<Vec<(usize, RawRelation)>, String> {
@@ -243,28 +254,10 @@ fn hash_of(core: &GraphCore, k: &NoteKey) -> u64 {
     core.hash(k).unwrap_or(0)
 }
 
-fn already_related(core: &GraphCore, a: &NoteKey, b: &NoteKey) -> bool {
-    let Some(pg) = core.petgraph() else {
-        return false;
-    };
-    [
-        EdgeType::Supports,
-        EdgeType::ExpandsOn,
-        EdgeType::PullsAgainst,
-        EdgeType::SameQuestion,
-    ]
-    .into_iter()
-    .any(|ty| {
-        [(a, b), (b, a)].into_iter().any(|(x, y)| {
-            let id = EdgeId::derive(ty, x.as_str(), y.as_str(), "");
-            pg.data().edge(&id).is_some() || pg.decisions().get(&id).is_some()
-        })
-    })
-}
-
-/// The pairs worth a check: each note's similar edges and same-question edges (cheap and local), not
-/// in the ignored folders, not already related, decided or checked. Best score first. With `scope`,
-/// only pairs that include one of those notes ("when a block settles, only that note's candidates").
+/// The pairs worth a check: the cards Delu has an open question about (similar topic or same
+/// question, not marked, answered or found), without those already checked. Best score first.
+/// With `scope`, only pairs that include one of those notes ("when a block settles, only that
+/// note's candidates").
 pub(crate) fn candidates(
     core: &GraphCore,
     prefs: &GraphPrefs,
@@ -273,45 +266,17 @@ pub(crate) fn candidates(
     model: &str,
     limit: usize,
 ) -> Vec<(NoteKey, NoteKey)> {
-    let Some(pg) = core.petgraph() else {
-        return Vec::new();
-    };
-    let mut found: Vec<(f32, NoteKey, NoteKey)> = Vec::new();
-    for e in pg.data().edges() {
-        if !matches!(e.ty, EdgeType::SimilarTo | EdgeType::SameQuestion) || e.status != Status::Live
-        {
-            continue;
-        }
-        let (Some(a), Some(b)) = (
-            pg.data().note(e.from).map(|n| n.key.clone()),
-            pg.data().note(e.to).map(|n| n.key.clone()),
-        ) else {
-            continue;
-        };
-        if prefs.ignores(a.as_str()) || prefs.ignores(b.as_str()) {
-            continue;
-        }
-        if scope.is_some_and(|s| !s.contains(&a) && !s.contains(&b)) {
-            continue;
-        }
-        if checked.has(&Checked::key(hash_of(core, &a), hash_of(core, &b), model))
-            || already_related(core, &a, &b)
-        {
-            continue;
-        }
-        found.push((e.weight.get(), a, b));
-    }
-    found.sort_by(|x, y| {
-        y.0.total_cmp(&x.0)
-            .then_with(|| x.1.cmp(&y.1))
-            .then_with(|| x.2.cmp(&y.2))
-    });
-    let mut seen = HashSet::new();
-    found
+    core.card_table()
+        .check_candidates()
         .into_iter()
-        .filter(|(_, a, b)| seen.insert((a.clone(), b.clone())))
+        .map(|c| (c.a, c.b))
+        .filter(|(a, b)| {
+            !prefs.ignores(a.as_str())
+                && !prefs.ignores(b.as_str())
+                && scope.is_none_or(|s| s.contains(a) || s.contains(b))
+                && !checked.has(&Checked::key(hash_of(core, a), hash_of(core, b), model))
+        })
         .take(limit)
-        .map(|(_, a, b)| (a, b))
         .collect()
 }
 
@@ -415,6 +380,11 @@ pub(crate) struct Plan {
     /// asked with at plan time, so a result is found again as checked. (The
     /// tier-substituted name the call ran under is for the proposal record.)
     pub(crate) model: String,
+    /// Part of a check of the whole library, which the person pressed: the hour's limit, which
+    /// paces what Delu starts by itself, neither holds it nor counts it.
+    pub(crate) pressed: bool,
+    /// The look at one note the person asked for: what it finds is lit where it stands.
+    pub(crate) asked: bool,
 }
 
 /// Picks the next batch and builds its request; `None` when there is nothing worth a call.
@@ -425,8 +395,9 @@ pub(crate) fn plan(
     checked: &Checked,
     model: &ModelRef,
     session: Option<SessionKey>,
+    most: usize,
 ) -> Option<Plan> {
-    let picks = candidates(core, prefs, scope, checked, &model.to_string(), MAX_PAIRS);
+    let picks = candidates(core, prefs, scope, checked, &model.to_string(), most);
     let pairs: Vec<Pair> = picks
         .iter()
         .filter_map(|(a, b)| pair_of(core, a, b))
@@ -435,6 +406,8 @@ pub(crate) fn plan(
         request: build_request(model.clone(), session, &pairs),
         pairs,
         model: model.to_string(),
+        pressed: false,
+        asked: false,
     })
 }
 
@@ -468,6 +441,10 @@ pub(crate) fn apply_reply(
         let Some(pair) = n.checked_sub(1).and_then(|i| plan.pairs.get(i)) else {
             continue;
         };
+        // Switched off while the call was on its way: its answer is dropped.
+        if !core.rules().may_compare(&pair.a, &pair.b) {
+            continue;
+        }
         let Some(engine) = core.engine() else { break };
         let eid = core.new_id();
         match check_relation(engine, &texts, &pair.a, &pair.b, &raw, model, &eid, now) {
@@ -480,7 +457,11 @@ pub(crate) fn apply_reply(
     // time. A pair edited in flight keeps its new hashes uncredited, so it is
     // planned again against the new text instead of vanishing until the next edit.
     for pair in &plan.pairs {
-        if hash_of(core, &pair.a) == pair.hash_a && hash_of(core, &pair.b) == pair.hash_b {
+        // A dropped answer is not a result: the pair is asked again once it is allowed.
+        if core.rules().may_compare(&pair.a, &pair.b)
+            && hash_of(core, &pair.a) == pair.hash_a
+            && hash_of(core, &pair.b) == pair.hash_b
+        {
             out.checked
                 .push(Checked::key(pair.hash_a, pair.hash_b, &plan.model));
         }
@@ -525,8 +506,23 @@ pub(crate) fn held_reason(
 /// Why the caps said no, for the status strip.
 pub(crate) fn denied_reason(d: Denied) -> &'static str {
     match d {
-        Denied::HourlyCap => "hourly limit reached",
+        // No control shows this limit, so the line doesn't name one.
+        Denied::HourlyCap => "more comparisons later",
         _ => "daily limit reached",
+    }
+}
+
+/// What a check of the whole library that is not sending says it waits for, in the words the
+/// bar and the Connections panel use.
+pub(crate) fn waiting_words(held: &str) -> String {
+    use crate::delu_reader::state::{Hold, held_phrase};
+    let phrase = Hold::from_reason(held)
+        .and_then(held_phrase)
+        .unwrap_or("paused");
+    let mut c = phrase.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().chain(c).collect(),
+        None => String::new(),
     }
 }
 
@@ -536,7 +532,7 @@ pub(crate) fn reason_ok(s: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::Arc;
 
     use delu_ai::{CompletionResponse, LlmClient, LlmError, LlmFuture, ProviderKind, Usage};
@@ -739,6 +735,14 @@ mod tests {
 
     #[test]
     fn delu_replies_are_parsed_strictly() {
+        let thought = "<think>Maybe {\"pairs\":[] is wrong</think>\n{\"pairs\":[]}";
+        assert!(parse_reply(&answer_of(thought, true)).unwrap().is_empty());
+        assert_eq!(
+            answer_of(thought, false),
+            thought,
+            "cloud replies as they came"
+        );
+
         let ok = r#"{"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":"q","quote_b":"r","reason":"Why?","confidence":"high"}]}"#;
         assert_eq!(parse_reply(ok).unwrap()[0].1.relation, "supports");
         assert!(parse_reply(&format!("```json\n{ok}\n```")).is_ok());
@@ -754,17 +758,24 @@ mod tests {
         use delu_ai::{DailyBudget, MicroUsd};
         let mut gate = RelationGate::new(2);
         let budget = DailyBudget::new(MicroUsd(10_000));
-        assert!(gate.try_start(0, 0, &budget, MicroUsd(1_000)).is_ok());
-        assert!(gate.try_start(1, 0, &budget, MicroUsd(1_000)).is_ok());
+        assert!(gate.try_start(0, 1, 0, &budget, MicroUsd(1_000)).is_ok());
+        assert!(gate.try_start(1, 1, 0, &budget, MicroUsd(1_000)).is_ok());
         assert_eq!(
-            denied_reason(gate.try_start(2, 0, &budget, MicroUsd(1_000)).unwrap_err()),
-            "hourly limit reached"
+            denied_reason(
+                gate.try_start(2, 1, 0, &budget, MicroUsd(1_000))
+                    .unwrap_err()
+            ),
+            "more comparisons later"
         );
         let mut fresh = RelationGate::new(6);
         let mut spent = DailyBudget::new(MicroUsd(10_000));
         spent.record(0, MicroUsd(9_500));
         assert_eq!(
-            denied_reason(fresh.try_start(0, 0, &spent, MicroUsd(1_000)).unwrap_err()),
+            denied_reason(
+                fresh
+                    .try_start(0, 1, 0, &spent, MicroUsd(1_000))
+                    .unwrap_err()
+            ),
             "daily limit reached"
         );
         assert_eq!(fresh.used(0), 0, "a refused check is not counted");
@@ -850,7 +861,8 @@ mod tests {
         build(&mut core, Some(emb));
         let prefs = GraphPrefs::default();
         let checked = Checked::default();
-        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+        // The best pair alone.
+        let plan = plan(&core, &prefs, None, &checked, &model(), None, 1)
             .expect("the two notes are similar candidates");
         assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
         let pair = &plan.pairs[0];
@@ -873,18 +885,29 @@ mod tests {
             .to_string();
         let out = apply_reply(&mut core, &plan, &reply_text, "test-model", 99).unwrap();
         assert_eq!(out.proposed, 1, "dropped: {:?}", out.dropped);
-        let cards = core.proposals(None);
-        assert_eq!(cards.len(), 1);
-        let c = &cards[0];
-        assert!(c.reason.chars().count() <= 140 && reason_ok(&c.reason));
-        assert!(!c.left_quote.is_empty() && !c.right_quote.is_empty());
-        let before = std::fs::read_to_string(dir.join(c.will_write.0.as_str())).unwrap();
-        let done = core.confirm(&c.edge.clone(), None, 100).unwrap();
-        let after = std::fs::read_to_string(dir.join(done.note.as_str())).unwrap();
-        assert!(after.contains(&format!("{}:", done.key)) && after.contains("[["));
+        let finds = core.found_edges(None);
+        assert_eq!(finds.len(), 1);
+        let from = finds[0].from.note().unwrap().clone();
+        let card = core
+            .cards(from.as_str(), true)
+            .into_iter()
+            .find(|c| c.find().is_some())
+            .expect("the find has a card");
+        let asked = card.question().expect("Delu asks").as_str().to_owned();
+        assert!(asked.chars().count() <= 140 && reason_ok(&asked));
+        assert_eq!(card.find().unwrap().passages().len(), 2);
+        let before = std::fs::read_to_string(dir.join(from.as_str())).unwrap();
+        let pick = if relation == "expands_on" {
+            delu_graph::Pick::KeepRelation(delu_graph::RelationKey::ExpandsOn)
+        } else {
+            delu_graph::Pick::Agrees
+        };
+        core.pick(&card, pick, 100).unwrap();
+        let after = std::fs::read_to_string(dir.join(from.as_str())).unwrap();
+        assert!(after.contains("[["), "{after}");
         assert!(
-            !after.contains(&c.reason),
-            "Delu's reason is never written into a note"
+            !after.contains(&asked),
+            "Delu's question is never written into a note"
         );
         assert_ne!(before, after);
         // The answered pair is remembered and not asked again.
@@ -892,7 +915,12 @@ mod tests {
         for k in out.checked {
             checked.add(k);
         }
-        assert!(candidates(&core, &prefs, None, &checked, &model().to_string(), 5).is_empty());
+        let left = candidates(&core, &prefs, None, &checked, &model().to_string(), 5);
+        let answered = &plan.pairs[0];
+        assert!(
+            !left.contains(&(answered.a.clone(), answered.b.clone())),
+            "{left:?}"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -939,7 +967,8 @@ mod tests {
         build(&mut core, Some(emb));
         let prefs = GraphPrefs::default();
         let checked = Checked::default();
-        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+        // The best pair alone.
+        let plan = plan(&core, &prefs, None, &checked, &model(), None, 1)
             .expect("the two notes are similar candidates");
         assert_eq!(plan.pairs.len(), 1, "{:?}", plan.pairs);
         let reply =
@@ -966,6 +995,8 @@ mod tests {
             request: build_request(model(), None, std::slice::from_ref(&pair)),
             pairs: vec![pair],
             model: "m".into(),
+            pressed: false,
+            asked: false,
         };
         let reply = |q: &str, reason: &str| {
             serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":q,"quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string()
@@ -1004,7 +1035,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(o.proposed, 0);
-        assert!(core.proposals(None).is_empty());
+        assert!(core.found_edges(None).is_empty());
         assert!(apply_reply(&mut core, &plan, "not json", "m", 1).is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -1029,44 +1060,44 @@ mod tests {
                 request: build_request(model(), None, std::slice::from_ref(&pair)),
                 pairs: vec![pair],
                 model: "m".into(),
+                pressed: false,
+                asked: false,
             };
             let reply = serde_json::json!({"pairs":[{"pair":1,"relation":"supports","from":"a","quote_a":"Parking mandates are a hidden tax","quote_b":"Minimum lot sizes are the same trick","reason":reason,"confidence":"high"}]}).to_string();
             let o = apply_reply(&mut core, &plan, &reply, "m", 1).unwrap();
             build(&mut core, None);
-            let cards = core.proposals(None);
+            let reasons: Vec<String> = core
+                .found_edges(None)
+                .into_iter()
+                .map(|e| e.reason.unwrap_or_default())
+                .collect();
             let _ = std::fs::remove_dir_all(dir);
-            (o.proposed, cards)
+            (o.proposed, reasons)
         };
         let (proposed, cards) =
             run("Does a listing everyday gains make b's walk-home claim more convincing?");
         assert_eq!(proposed, 1, "the card stands");
         assert_eq!(cards.len(), 1);
-        assert!(cards[0].reason.trim().is_empty(), "the line is dropped");
+        assert!(cards[0].trim().is_empty(), "the line is dropped");
         let (proposed, cards) = run("Does the second note rest on the first?");
         assert_eq!(proposed, 1);
-        assert_eq!(cards[0].reason, "Does the second note rest on the first?");
+        assert_eq!(cards[0], "Does the second note rest on the first?");
         let (proposed, cards) = run("Does a bus depot make the walk viable?");
         assert_eq!(proposed, 1);
-        assert_eq!(cards[0].reason, "Does a bus depot make the walk viable?");
+        assert_eq!(cards[0], "Does a bus depot make the walk viable?");
         // Review Low possessives: the person's own English keeps its line.
         let (proposed, cards) = run("Does vitamin a's evidence settle plan b's second step?");
         assert_eq!(proposed, 1);
         assert_eq!(
-            cards[0].reason,
+            cards[0],
             "Does vitamin a's evidence settle plan b's second step?"
         );
         let (proposed, cards) = run("Does a support b here?");
         assert_eq!(proposed, 1);
-        assert!(
-            cards[0].reason.trim().is_empty(),
-            "internal a/b lose the line"
-        );
+        assert!(cards[0].trim().is_empty(), "internal a/b lose the line");
         let (proposed, cards) = run("Either a or b, the claim stands.");
         assert_eq!(proposed, 1);
-        assert!(
-            cards[0].reason.trim().is_empty(),
-            "\"a or b\" loses the line"
-        );
+        assert!(cards[0].trim().is_empty(), "\"a or b\" loses the line");
     }
 
     #[test]
@@ -1118,11 +1149,13 @@ mod tests {
         build(&mut core, Some(emb));
         let prefs = GraphPrefs::default();
         let checked = Checked::default();
-        let plan = plan(&core, &prefs, None, &checked, &model(), None)
+        let plan = plan(&core, &prefs, None, &checked, &model(), None, MAX_PAIRS)
             .expect("the two notes are similar candidates");
         let out = apply_reply(&mut core, &plan, "{\"pairs\":[]}", "mock", 99).unwrap();
         assert_eq!(out.proposed, 0);
-        assert_eq!(out.checked.len(), 1, "the omitted pair is still checked");
+        // Two pairs have a "Similar topic" card: one by the whole notes, one by a paragraph of
+        // each. Both are asked.
+        assert_eq!(out.checked.len(), 2, "an omitted pair is still checked");
         let mut checked = Checked::default();
         for k in out.checked {
             checked.add(k);

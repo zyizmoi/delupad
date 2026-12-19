@@ -32,6 +32,9 @@ pub enum ReaderError {
     /// Feedback actions apply to AI annotations only.
     #[error("not an AI annotation: {0}")]
     NotAiAnnotation(String),
+    /// The note is in a folder Delu skips: nothing of it is sent by itself.
+    #[error("the note is in a skipped folder")]
+    Skipped,
     /// Every kind a local model may raise is turned off: no check runs.
     #[error("all kinds are off")]
     NoKinds,
@@ -59,6 +62,9 @@ impl ReaderError {
             Self::Engine(delu_ai::EngineError::NotNow(why)) => format!("Not now: {why}."),
             Self::Engine(delu_ai::EngineError::NoKinds) | Self::NoKinds => {
                 format!("{NO_KINDS_LINE} Turn one back on in Settings \u{203a} Delu AI.")
+            }
+            Self::Skipped => {
+                "This note is in a folder Delu skips. Press Check me to read it.".into()
             }
             Self::Engine(_) => "Delu can't read right now. Try again in a moment.".into(),
             Self::Core(_) => "Delu could not use the note. Reopen it and try again.".into(),
@@ -100,6 +106,9 @@ pub fn friendly_llm(e: &delu_ai::LlmError) -> String {
         }
         E::Network(_) => {
             "Delu couldn't reach the model. Check your connection and try again.".into()
+        }
+        E::ModelLoading => {
+            "Your local model was still loading. Try again in a moment.".into()
         }
         E::Unavailable { .. } => {
             "The AI service is unavailable right now. Try again in a minute.".into()
@@ -613,6 +622,11 @@ pub fn plain_llm_failure(e: &delu_ai::LlmError, now_ms: u64, tz_offset_ms: i64) 
             plain("took too long", FailureAction::TryAgain, None)
         }
         E::Network(_) => plain("couldn't reach the model", FailureAction::TryAgain, None),
+        E::ModelLoading => plain(
+            "your local model was still loading",
+            FailureAction::TryAgain,
+            None,
+        ),
         E::Unavailable { .. } => plain(
             "the AI service is unavailable",
             FailureAction::TryAgain,
@@ -635,6 +649,20 @@ mod tests {
     };
 
     const NOW: u64 = 1_766_105_600_000; // 2025-12-15T00:00:00Z
+
+    /// H7: a server that was loading its model answered, so neither line says it
+    /// could not be reached.
+    #[test]
+    fn a_loading_model_is_never_called_unreachable() {
+        let e = delu_ai::LlmError::ModelLoading;
+        for line in [
+            super::friendly_llm(&e),
+            plain_llm_failure(&e, NOW, 0).display_line(),
+        ] {
+            assert!(line.to_lowercase().contains("still loading"), "{line}");
+            assert!(!line.contains("reach"), "{line}");
+        }
+    }
 
     #[test]
     fn a_stream_cut_off_for_silence_reads_as_took_too_long() {

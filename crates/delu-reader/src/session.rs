@@ -18,7 +18,7 @@ use crate::error::ReaderError;
 use crate::locate::locate_quote;
 use crate::reply::{accept_reply, build_reply_request};
 use crate::retrieve::{Earlier, KeywordIndex, MAX_EARLIER};
-use crate::run::{PendingRun, RunOutcome, from_kind, to_kind, to_new_annotation};
+use crate::run::{PartRead, PendingRun, RunOutcome, from_kind, to_kind, to_new_annotation};
 use crate::semantic::{QuoteMemory, SemanticIndex};
 
 /// The pointer a [`ReaderSession`] shares its model client through. `Arc` natively, where a run
@@ -33,12 +33,37 @@ pub type SharedLlm<L> = std::rc::Rc<L>;
 /// Output budget for one critique.
 const MAX_TOKENS: u32 = 1024;
 
-/// A local model pays time, not money, per token: 1024 cut a four-card
-/// reply in the middle of its last item (922 tokens for three short cards
-/// in one capture), so local runs get 2048; the schema bounds the item
-/// count and lengths, and a cut reply keeps the items that arrived whole.
-fn output_tokens(local: bool, thinking: delu_ai::Thinking) -> u32 {
-    (if local { 2048 } else { MAX_TOKENS }) + delu_ai::thinking_headroom(thinking)
+/// Output budget for one critique on this computer. It costs time, not money: 1024 cut a
+/// four-card reply in the middle of its last item (922 tokens for three short cards in one
+/// capture).
+const LOCAL_MAX_TOKENS: u32 = 2048;
+
+/// The least a local critique is given, however small the window: the prompt asks for three
+/// short cards at most, and this is over a third more than the capture above.
+const LOCAL_MIN_TOKENS: u32 = 1280;
+
+/// What the note is fitted against. A small known `window` counts a third of itself for
+/// the answer and leaves the note the rest: at LM Studio's default 4,096 the full budget
+/// left only about 600 tokens of note beside the prompt, a third leaves about 1,300.
+/// [`answer_room`] then gives the answer what the chosen prompt did not use.
+fn output_tokens(local: bool, window: Option<u32>, thinking: delu_ai::Thinking) -> u32 {
+    let answer = if local {
+        window.map_or(LOCAL_MAX_TOKENS, |w| {
+            (w / 3).clamp(LOCAL_MIN_TOKENS, LOCAL_MAX_TOKENS)
+        })
+    } else {
+        MAX_TOKENS
+    };
+    answer + delu_ai::thinking_headroom(thinking)
+}
+
+/// The output budget of a local request once its prompt is chosen: the room the prompt
+/// leaves in the window, up to the full budget and never under the window's own share.
+fn answer_room(cap: u32, request: &delu_ai::CompletionRequest, thinking: delu_ai::Thinking) -> u32 {
+    let prompt = u32::try_from(delu_ai::estimate_prompt_tokens(request)).unwrap_or(u32::MAX);
+    cap.saturating_sub(prompt)
+        .min(output_tokens(true, None, thinking))
+        .max(output_tokens(true, Some(cap), thinking))
 }
 
 /// Where reading has reached in the synced note text: the block holding the
@@ -136,6 +161,140 @@ fn merge_drop_counts(
     }
     base.sort_by_key(|(k, _)| *k);
     base
+}
+
+/// How a request came to fit a local model's window.
+#[derive(Default)]
+struct Fit {
+    /// No paragraph under review fits, so nothing is sent.
+    too_long: bool,
+    /// The reviewed blocks left out.
+    unsent: Vec<BlockText>,
+    /// Unread paragraphs of `unsent` that do not fit even alone.
+    oversize: Vec<delu_ai::BlockId>,
+    /// Every paragraph that fits had been read, so this one starts over: the read marks
+    /// to drop, so the next presses move through the note again.
+    reread: Vec<delu_ai::BlockId>,
+}
+
+/// Over the window, the request is rebuilt around as many paragraphs under review as fit,
+/// with the headings for sense: unread or changed ones first, the newest edit first, then
+/// the note's order. They are sent in the note's order and the rest stays unread. `cap`
+/// is `None` for a cloud model or an unknown window; `state` says whether a block was
+/// read and when it was last edited.
+fn fit_window(
+    cap: Option<u32>,
+    snapshot: &[BlockText],
+    review: &mut Vec<BlockText>,
+    request: &mut delu_ai::CompletionRequest,
+    state: impl Fn(&delu_ai::BlockId) -> (bool, u64),
+    build: impl Fn(&[BlockText], &[BlockText]) -> delu_ai::CompletionRequest,
+) -> Fit {
+    let mut fit = Fit::default();
+    let Some(cap) = cap.map(|c| usize::try_from(c).unwrap_or(usize::MAX)) else {
+        return fit;
+    };
+    if delu_ai::estimate_request_tokens(request) <= cap {
+        return fit;
+    }
+    if review.is_empty() {
+        fit.too_long = true;
+        return fit;
+    }
+    let part = |chosen: &[BlockText]| -> Vec<BlockText> {
+        snapshot
+            .iter()
+            .filter(|b| b.heading || chosen.iter().any(|c| c.block_id == b.block_id))
+            .cloned()
+            .collect()
+    };
+    let size =
+        |chosen: &[BlockText]| delu_ai::estimate_request_tokens(&build(&part(chosen), chosen));
+    let base = size(&[]);
+    let heading = |id: &delu_ai::BlockId| snapshot.iter().any(|b| b.heading && &b.block_id == id);
+    let position = |id: &delu_ai::BlockId| snapshot.iter().position(|b| &b.block_id == id);
+    // Headings go along as context anyway; they are reviewed only when nothing else is.
+    let prose = review.iter().any(|b| !heading(&b.block_id));
+    // Each paragraph's own cost, and whether it was read.
+    let mut fitting: Vec<(&BlockText, usize, bool, u64)> = Vec::new();
+    for b in review.iter().filter(|b| !prose || !heading(&b.block_id)) {
+        let cost = size(std::slice::from_ref(b)).saturating_sub(base);
+        let (read, edited) = state(&b.block_id);
+        if base + cost <= cap {
+            fitting.push((b, cost, read, edited));
+        } else if !read {
+            fit.oversize.push(b.block_id.clone());
+        }
+    }
+    if fitting.iter().all(|&(_, _, read, _)| read) {
+        fit.reread = fitting.iter().map(|f| f.0.block_id.clone()).collect();
+    } else {
+        fitting.retain(|&(_, _, read, _)| !read);
+    }
+    fitting.sort_by_key(|&(b, _, _, edited)| (std::cmp::Reverse(edited), position(&b.block_id)));
+    let mut total = base;
+    let mut chosen: Vec<BlockText> = fitting
+        .iter()
+        .take_while(|&&(_, cost, _, _)| {
+            total += cost;
+            total <= cap
+        })
+        .map(|f| f.0.clone())
+        .collect();
+    // The costs are each rounded down on their own: build the whole request and check it.
+    loop {
+        let mut in_order = chosen.clone();
+        in_order.sort_by_key(|b| position(&b.block_id));
+        *request = build(&part(&in_order), &in_order);
+        if delu_ai::estimate_request_tokens(request) <= cap || chosen.len() <= 1 {
+            break;
+        }
+        chosen.pop();
+    }
+    chosen.sort_by_key(|b| position(&b.block_id));
+    fit.too_long = chosen.is_empty() || delu_ai::estimate_request_tokens(request) > cap;
+    if fit.too_long {
+        chosen.clear();
+    }
+    fit.unsent = review
+        .iter()
+        .filter(|b| !chosen.iter().any(|c| c.block_id == b.block_id))
+        .cloned()
+        .collect();
+    *review = chosen;
+    fit
+}
+
+/// Whether a local server's own count says it did not read the whole prompt: a count at
+/// or near the window it had (within a thirty-second of it), or under half of what was
+/// sent. The count includes tokens it took from its cache.
+fn prompt_was_cut(
+    usage: delu_ai::Usage,
+    request: &delu_ai::CompletionRequest,
+    context_cap: Option<u32>,
+) -> bool {
+    let counted =
+        u64::from(usage.input) + u64::from(usage.cache_read) + u64::from(usage.cache_write);
+    if counted == 0 {
+        return false;
+    }
+    // Ollama's window is the one asked for with the request; elsewhere it is what the
+    // server reported for the model.
+    let window = if request.model.provider == delu_ai::ProviderKind::Ollama {
+        let asked = delu_ai::ollama_num_ctx(request);
+        Some(context_cap.map_or(asked, |cap| cap.min(asked)))
+    } else {
+        context_cap
+    };
+    let near_window = window.is_some_and(|w| counted >= u64::from(w - w / 32));
+    let sent = delu_ai::estimate_prompt_tokens(request) as u64;
+    let cut = near_window || (sent >= 64 && counted * 2 < sent);
+    if cut {
+        log::warn!(
+            "local server cut the prompt: sent ~{sent} tokens, it counted {counted} (window {window:?})"
+        );
+    }
+    cut
 }
 
 /// (settled until the text changes); fresh blocks fail the run (left
@@ -245,6 +404,18 @@ fn map_frontier(
         .map(|text| (fid.clone(), off.min(text.chars().count())))
 }
 
+/// True when `path` is one of `folders` or inside one.
+fn in_skipped(folders: &[String], path: &VaultPath) -> bool {
+    let path = path.as_str();
+    folders.iter().any(|f| {
+        let f = f.trim_matches('/');
+        !f.is_empty()
+            && path
+                .strip_prefix(f)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
 fn note_key<V: Vault, C: Clock, I: IdGen>(ws: &Workspace<V, C, I>, path: &VaultPath) -> NoteId {
     match ws.note(path).and_then(|n| n.id.as_ref()) {
         Some(id) => NoteId::new(id.as_str()),
@@ -322,6 +493,8 @@ pub struct ReaderSession<L> {
     /// pushed into every open note's engine so its gate can match stops.
     subject: delu_ai::StopSubject,
     feedback: Feedback,
+    /// Folders the person told Delu to skip (see [`ReaderSession::set_skipped_folders`]).
+    skipped: Vec<String>,
     notes: BTreeMap<VaultPath, NoteState>,
     meta: BTreeMap<AnnotationId, AnnotationMeta>,
     /// Embeddings for earlier-note retrieval; `None` means keyword overlap.
@@ -365,6 +538,7 @@ impl<L: LlmClient> ReaderSession<L> {
             key: String::new(),
             subject,
             feedback: Feedback::default(),
+            skipped: Vec::new(),
             notes: BTreeMap::new(),
             meta: BTreeMap::new(),
             embedder: None,
@@ -405,6 +579,20 @@ impl<L: LlmClient> ReaderSession<L> {
         }
     }
 
+    /// The folders Delu skips, as paths from the library root (`Journal`, `Work/Private`; a
+    /// single note's path works too). A note in one is never read or sent by itself: no
+    /// automatic read starts for it, and no passage of it goes with a read of another note.
+    /// A check the person asks for on the note itself still reads it.
+    pub fn set_skipped_folders(&mut self, folders: Vec<String>) {
+        self.skipped = folders;
+    }
+
+    /// True when `path` is in a folder Delu skips.
+    #[must_use]
+    pub fn skips(&self, path: &VaultPath) -> bool {
+        in_skipped(&self.skipped, path)
+    }
+
     /// Turns meaning-based retrieval of earlier notes on (`Some`) or off (`None`).
     ///
     /// With an embedder, related blocks are the nearest neighbours by meaning. Without one, or
@@ -436,7 +624,8 @@ impl<L: LlmClient> ReaderSession<L> {
         };
         let mut slot = self.semantic.lock().unwrap_or_else(PoisonError::into_inner);
         let index = slot.get_or_insert_with(|| SemanticIndex::new(Arc::clone(e)));
-        index.strongest(ws, path, text) >= STRONG_SIMILARITY
+        let out = |p: &VaultPath| p == path || self.skips(p);
+        index.strongest(ws, &out, text) >= STRONG_SIMILARITY
     }
 
     /// True when a run of a note may carry passages of other notes: `contradiction` is enabled
@@ -452,15 +641,17 @@ impl<L: LlmClient> ReaderSession<L> {
         path: &VaultPath,
         blocks: &[delu_ai::BlockText],
     ) -> Vec<Earlier> {
+        // Never the note itself, and never a note in a skipped folder.
+        let out = |p: &VaultPath| p == path || self.skips(p);
         if let Some(e) = self.embedder.as_ref().filter(|e| e.available()) {
             let mut slot = self.semantic.lock().unwrap_or_else(PoisonError::into_inner);
             let index = slot.get_or_insert_with(|| SemanticIndex::new(Arc::clone(e)));
-            return index.retrieve(ws, path, blocks, MAX_EARLIER);
+            return index.retrieve(ws, &out, blocks, MAX_EARLIER);
         }
         self.keywords
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retrieve(ws, path, blocks, MAX_EARLIER)
+            .retrieve(ws, &out, blocks, MAX_EARLIER)
     }
 
     /// Starts from a saved feedback ledger. Feedback filed under a note's path (from before
@@ -641,14 +832,17 @@ impl<L: LlmClient> ReaderSession<L> {
 
     /// Sets the known context cap (tokens) of the local model, or `None` when the server
     /// does not report one. With a cap, `prepare` first shrinks an over-long local request
-    /// (no earlier passages, one paragraph under review) and only then declines to send
-    /// it; without one, local runs go ahead. Cloud runs never consult it.
+    /// (no earlier passages, as many paragraphs under review as fit) and only declines to
+    /// send it when none fits; without one, local runs go ahead. Cloud runs never consult it.
     pub fn set_local_context_cap(&mut self, cap: Option<u32>) {
         self.local_context_cap = cap;
     }
 
     /// Settled blocks of `path` that the decision model has not been asked about yet.
     pub fn blocks_for_remote(&self, path: &VaultPath, now: u64) -> Vec<BlockText> {
+        if self.skips(path) {
+            return Vec::new();
+        }
         self.notes
             .get(path)
             .map_or_else(Vec::new, |st| st.engine.blocks_for_remote(now))
@@ -1082,7 +1276,7 @@ impl<L: LlmClient> ReaderSession<L> {
             if let Some(b) = doc.block(i).filter(|b| reviewable(b)) {
                 // Registration only: a manual run sets the baseline on
                 // completion, so a failed Check me leaves nothing dirty.
-                st.engine.track_block(id, &b.text, now);
+                st.engine.track_block(id, &b.text);
                 ids.push(id.clone());
                 windows_by_id.push((
                     id.clone(),
@@ -1138,6 +1332,9 @@ impl<L: LlmClient> ReaderSession<L> {
         now: u64,
         env: EnvState,
     ) -> Result<PendingRun, ReaderError> {
+        if self.skips(path) {
+            return Err(ReaderError::Skipped);
+        }
         self.open_note(ws, path)?;
         self.sync(ws, path, None, now)?;
         let doc = delu_md::parse(ws.text(path).unwrap_or_default());
@@ -1187,7 +1384,7 @@ impl<L: LlmClient> ReaderSession<L> {
     ) -> Result<Option<PendingRun>, ReaderError> {
         self.repair_stops(now);
         self.sync_engines();
-        if self.gone_refusal(AiTask::Critique, now).is_some() {
+        if self.skips(path) || self.gone_refusal(AiTask::Critique, now).is_some() {
             return Ok(None);
         }
         self.open_note(ws, path)?;
@@ -1237,6 +1434,7 @@ impl<L: LlmClient> ReaderSession<L> {
         let looked: Vec<(VaultPath, delu_ai::BlockId, u64, bool)> = this
             .notes
             .iter()
+            .filter(|(p, _)| !this.skips(p))
             .flat_map(|(p, st)| {
                 // With contradiction off or muted no other note is searched at all.
                 let wanted = this.wants_earlier(&st.engine.settings().enabled_kinds, &st.key, now);
@@ -1260,7 +1458,12 @@ impl<L: LlmClient> ReaderSession<L> {
         // the library together, and restored reads start one at a time,
         // the 90 s gap apart, across notes. The per-note gap still applies
         // inside each engine.
-        let mut order: Vec<VaultPath> = self.notes.keys().cloned().collect();
+        let mut order: Vec<VaultPath> = self
+            .notes
+            .keys()
+            .filter(|p| !self.skips(p))
+            .cloned()
+            .collect();
         order.sort_by_key(|p| {
             (
                 self.notes
@@ -1314,7 +1517,10 @@ impl<L: LlmClient> ReaderSession<L> {
     pub fn next_wake(&self, now: u64) -> Option<u64> {
         let recent = self.library_run_starts(now);
         let mut best: Option<u64> = None;
-        for st in self.notes.values() {
+        for (path, st) in &self.notes {
+            if self.skips(path) {
+                continue;
+            }
             let Some(mut w) = st.engine.next_wake(now) else {
                 continue;
             };
@@ -1487,6 +1693,10 @@ impl<L: LlmClient> ReaderSession<L> {
         (snapshot, title_block)
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one run's request, built in wire order"
+    )]
     fn prepare<V: Vault, C: Clock, I: IdGen>(
         &mut self,
         ws: &Workspace<V, C, I>,
@@ -1548,9 +1758,9 @@ impl<L: LlmClient> ReaderSession<L> {
                 plan.blocks.retain(|b| &b.block_id != title);
             }
         }
-        // The build, twice at most: a local request over the model's known context is
-        // first shrunk to one paragraph under review (earlier passages are already gone
-        // for a local model), and only when even that does not fit is it not sent.
+        // A local request over the model's known context is shrunk to as many paragraphs
+        // under review as fit (earlier passages are already gone for a local model), and
+        // only when none fits is it not sent.
         let kinds = plan.kinds.clone();
         let max_per_block = plan.max_per_block;
         let max_per_run = plan.max_per_run;
@@ -1561,9 +1771,10 @@ impl<L: LlmClient> ReaderSession<L> {
             delu_ai::CacheTtl::FiveMinutes
         };
         let session_key = delu_ai::SessionKey::derive(&[plan.note_id.as_str()]);
+        let cap = self.local_context_cap.filter(|_| model.provider.is_local());
         let earlier_blocks: Vec<delu_ai::EarlierBlock> =
             earlier.iter().map(|e| e.block.clone()).collect();
-        let build = |review: &[BlockText]| {
+        let build = |note: &[BlockText], review: &[BlockText]| {
             let previous: Vec<BlockText> = st.map_or_else(Vec::new, |st| {
                 review
                     .iter()
@@ -1581,8 +1792,8 @@ impl<L: LlmClient> ReaderSession<L> {
                 language: None,
                 max_per_block,
                 max_per_run,
-                max_tokens: output_tokens(model.provider.is_local(), thinking),
-                note: snapshot.clone(),
+                max_tokens: output_tokens(model.provider.is_local(), cap, thinking),
+                note: note.to_vec(),
                 earlier: earlier_blocks.clone(),
                 review: review.to_vec(),
                 previous,
@@ -1591,18 +1802,31 @@ impl<L: LlmClient> ReaderSession<L> {
                 thinking,
             })
         };
-        let mut request = build(&plan.blocks);
-        let mut too_long = false;
-        if model.provider.is_local()
-            && let Some(cap) = self.local_context_cap
-        {
-            let cap = usize::try_from(cap).unwrap_or(usize::MAX);
-            if crate::run::estimate_tokens(&request) > cap && plan.blocks.len() > 1 {
-                plan.blocks.truncate(1);
-                request = build(&plan.blocks);
-            }
-            too_long = crate::run::estimate_tokens(&request) > cap;
+        let mut request = build(&snapshot, &plan.blocks);
+        let asked: Vec<delu_ai::BlockId> = plan.blocks.iter().map(|b| b.block_id.clone()).collect();
+        let Fit {
+            too_long,
+            unsent,
+            oversize,
+            reread,
+        } = fit_window(
+            cap,
+            &snapshot,
+            &mut plan.blocks,
+            &mut request,
+            |id| {
+                st.map_or((false, 0), |st| {
+                    (st.engine.is_read(id), st.engine.last_edit_ms(id))
+                })
+            },
+            build,
+        );
+        // The window's share only decides what is sent: the answer then gets all the room
+        // that prompt leaves, so a note that fits is never cut for the window's sake.
+        if let Some(cap) = cap {
+            request.max_output_tokens = Some(answer_room(cap, &request, thinking));
         }
+        let part = self.settle_left_out(ws, path, &plan, &asked, &unsent, &oversize, &reread);
         // A manual Check me whose reply truncates at the tier cap retries once
         // with the cap raised toward the task ceiling (both attempts counted);
         // an automatic run never raises (Article 3 budget decision, tiers).
@@ -1621,8 +1845,57 @@ impl<L: LlmClient> ReaderSession<L> {
             earlier,
             allowed: Vec::new(),
             too_long,
+            part,
             no_kinds,
         }
+    }
+
+    /// Records what a shrunk run left out, and says how much of the note that leaves read
+    /// once this run lands: of the paragraphs asked about for a manual run, of the whole
+    /// note's for an automatic one.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parts of one fit, read against one plan"
+    )]
+    fn settle_left_out<V: Vault, C: Clock, I: IdGen>(
+        &mut self,
+        ws: &Workspace<V, C, I>,
+        path: &VaultPath,
+        plan: &delu_ai::RunPlan,
+        asked: &[delu_ai::BlockId],
+        unsent: &[BlockText],
+        oversize: &[delu_ai::BlockId],
+        reread: &[delu_ai::BlockId],
+    ) -> Option<PartRead> {
+        if unsent.is_empty() {
+            return None;
+        }
+        let st = self.notes.get_mut(path)?;
+        // Out of the run now, not when it lands: typing in a paragraph that was never
+        // sent leaves the run alone, and nothing unsent is ever marked read.
+        st.engine.leave_unread(plan.run_id, unsent);
+        st.engine.forget_read(reread);
+        st.engine.set_aside(plan.run_id, oversize);
+        let doc = delu_md::parse(ws.text(path).unwrap_or_default());
+        let paragraphs: Vec<delu_ai::BlockId> = doc
+            .blocks()
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| reviewable(b) && b.text.chars().any(char::is_alphanumeric))
+            .filter_map(|(i, _)| st.tracker.id_at(i).cloned())
+            .filter(|id| !plan.manual || asked.contains(id))
+            .collect();
+        let sent = |id: &delu_ai::BlockId| plan.blocks.iter().any(|b| &b.block_id == id);
+        let read = paragraphs
+            .iter()
+            .filter(|id| sent(id) || st.engine.is_read(id))
+            .count();
+        let too_long = paragraphs.iter().filter(|id| oversize.contains(id)).count();
+        (paragraphs.len() > 1).then_some(PartRead {
+            read,
+            of: paragraphs.len(),
+            too_long,
+        })
     }
 
     /// Sends a run to the model and applies the reply. Nothing else can touch the session
@@ -1734,6 +2007,7 @@ impl<L: LlmClient> ReaderSession<L> {
         // The reply is checked against the feedback as filed under the note's current key.
         run.plan.note_id = self.sync_key(ws, &path)?;
         let run_id = run.plan.run_id;
+        let local_context_cap = self.local_context_cap;
         let Some(st) = self.notes.get_mut(&path) else {
             return Ok(RunOutcome::Discarded);
         };
@@ -1772,6 +2046,29 @@ impl<L: LlmClient> ReaderSession<L> {
             return Ok(RunOutcome::TooLong);
         }
         let call_ok = result.is_ok();
+        // A local server that refused the prompt as too long (its window was
+        // unknown here, so prepare sent it): settle exactly like the
+        // declined run above, never as a failure of the model or the note.
+        if run.request.model.provider.is_local()
+            && matches!(&result, Err(delu_ai::LlmError::InvalidResponse(m)) if m == delu_ai::PROMPT_TOO_LONG)
+        {
+            st.engine.run_completed(run_id);
+            st.streaming = None;
+            return Ok(RunOutcome::TooLong);
+        }
+        // A server that cut the prompt answered about part of the note only, so the
+        // reply is not read-and-empty, whatever it says: it settles as too long for
+        // the model, with the counts in the log.
+        if run.request.model.provider.is_local()
+            && let Ok(reply) = &result
+            && prompt_was_cut(reply.usage, &run.request, local_context_cap)
+        {
+            st.engine.run_completed(run_id);
+            st.streaming = None;
+            // The server did answer: whatever stop named this model is over.
+            self.clear_stops_for(&run.request.model, now);
+            return Ok(RunOutcome::TooLong);
+        }
         let mut validate_drops: delu_ai::DropCounts = Vec::new();
         let validated = match result.map_err(ReaderError::from).and_then(|r| {
             let (processed, counts) = delu_ai::try_process_response_counted(
@@ -2445,7 +2742,12 @@ impl<L: LlmClient> ReaderSession<L> {
             .unwrap_or(path);
         match result {
             Ok(r) => {
-                let text = accept_reply(&r.text);
+                // A local model's thinking is never the answer (nor a comment).
+                let text = if request.model.provider.is_local() {
+                    accept_reply(&delu_ai::strip_reply_thinking(&r.text))
+                } else {
+                    accept_reply(&r.text)
+                };
                 // A fallback answer is labelled with the model that actually answered.
                 let mut served_ref = request.model.clone();
                 served_ref.model = r.served_model(&request.model.model).to_owned();
@@ -2984,7 +3286,10 @@ mod tests {
                 .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
                 .unwrap();
             assert!(run.too_long_for_model(), "planned but declined to send");
-            assert_eq!(run.plan().blocks.len(), 1, "shrunk to one paragraph first");
+            assert!(
+                run.plan().blocks.is_empty(),
+                "no paragraph fits, so none goes"
+            );
             let outcome = session.run(&mut ws, run, 1_000).await.unwrap();
             assert_eq!(outcome, RunOutcome::TooLong);
         });
@@ -2993,6 +3298,317 @@ mod tests {
             session.tick(&ws, 200_000, ENV).is_empty(),
             "the run settled its blocks instead of replanning them"
         );
+        assert!(!read(&session, &path, 2), "never judged, so never read");
+    }
+
+    /// Whether block `index` of the note counts as read.
+    fn read(session: &Session, path: &VaultPath, index: usize) -> bool {
+        let id = session.block_id(path, index).unwrap();
+        session.notes[path].engine.reviewed_text(id).is_some()
+    }
+
+    /// Shrinking to fit the known window records how many blocks were
+    /// planned, so the host can say the read covered the first paragraph
+    /// only instead of looking whole.
+    #[test]
+    fn a_run_shrunk_to_the_window_records_what_it_covered() {
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let whole = session
+            .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+            .unwrap();
+        assert_eq!(whole.part(), None);
+        let two = window_taking(whole.request());
+        // A fresh session: the first prepare left a run in flight.
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        session.set_local_context_cap(Some(two - 1));
+        let shrunk = session
+            .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+            .unwrap();
+        assert_eq!(
+            shrunk.part(),
+            Some(PartRead {
+                read: 1,
+                of: 2,
+                too_long: 0
+            })
+        );
+        assert_eq!(shrunk.plan().blocks.len(), 1);
+        let sent: String = shrunk
+            .request()
+            .messages
+            .iter()
+            .flat_map(|m| m.content.iter().map(|p| p.text.as_str()))
+            .collect();
+        assert!(sent.contains("minimum parking"), "the first paragraph goes");
+        assert!(
+            !sent.contains("rides the bus"),
+            "the second one does not: {sent}"
+        );
+        assert!(
+            !shrunk.too_long_for_model(),
+            "the shrunk run fits: it is sent"
+        );
+    }
+
+    /// A local server's too-long refusal (unknown window, sent anyway)
+    /// settles as `TooLong` with its plain line, never as a failed run.
+    #[test]
+    fn a_local_too_long_refusal_settles_as_too_long() {
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_results([Err(delu_ai::LlmError::InvalidResponse(
+                delu_ai::PROMPT_TOO_LONG.into(),
+            ))]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let outcome = session.run(&mut ws, run, 2_000).await.unwrap();
+            assert_eq!(outcome, RunOutcome::TooLong);
+        });
+    }
+
+    /// A reply whose reported prompt tokens are far below what was sent
+    /// means the server cut the prompt: the answer is not read-and-empty.
+    #[test]
+    fn a_server_that_counted_half_the_prompt_did_not_read_it() {
+        let (mut ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            let reply = delu_ai::CompletionResponse {
+                text: "{\"nothing_to_flag\":true,\"annotations\":[]}".into(),
+                usage: delu_ai::Usage {
+                    input: 1,
+                    ..delu_ai::Usage::default()
+                },
+                model: "m".into(),
+            };
+            let outcome = session
+                .finish(&mut ws, run, Ok(reply), 2_000)
+                .await
+                .unwrap();
+            assert_eq!(outcome, RunOutcome::TooLong, "a cut prompt");
+        });
+    }
+
+    /// A cut prompt is still an answer from the server, so a stop raised earlier for the
+    /// same model ends with it.
+    #[test]
+    fn a_cut_reply_still_ends_the_stop_for_its_model() {
+        let (mut ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        futures::executor::block_on(async {
+            let check = [BlockRef::Index(1)];
+            let run = session.check_me(&ws, &path, &check, 1_000).unwrap();
+            let slow = delu_ai::LlmError::RateLimited {
+                retry_after_ms: None,
+            };
+            assert!(
+                session
+                    .finish(&mut ws, run, Err(slow), 2_000)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(session.settings().stops.len(), 1, "stopped");
+            let run = session.check_me(&ws, &path, &check, 3_000).unwrap();
+            let reply = delu_ai::CompletionResponse {
+                text: "{\"nothing_to_flag\":true,\"annotations\":[]}".into(),
+                usage: counted(1, 0),
+                model: "m".into(),
+            };
+            let outcome = session.finish(&mut ws, run, Ok(reply), 4_000).await;
+            assert_eq!(outcome.unwrap(), RunOutcome::TooLong);
+            assert!(session.settings().stops.is_empty(), "the server answered");
+        });
+    }
+
+    /// What a run over one note settles as when the server's reply says it counted
+    /// `usage` prompt tokens.
+    fn outcome_counting(
+        provider: ProviderKind,
+        cap: Option<u32>,
+        text: &str,
+        usage: delu_ai::Usage,
+    ) -> RunOutcome {
+        let (mut ws, mut session, path, _llm) = setup_with(MockLlm::new(), provider, text);
+        session.set_local_context_cap(cap);
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1)], 1_000)
+                .unwrap();
+            assert!(!run.too_long_for_model(), "it is sent");
+            let reply = delu_ai::CompletionResponse {
+                text: "{\"nothing_to_flag\":true,\"annotations\":[]}".into(),
+                usage,
+                model: "m".into(),
+            };
+            session
+                .finish(&mut ws, run, Ok(reply), 2_000)
+                .await
+                .unwrap()
+        })
+    }
+
+    fn counted(input: u32, cache_read: u32) -> delu_ai::Usage {
+        delu_ai::Usage {
+            input,
+            cache_read,
+            ..delu_ai::Usage::default()
+        }
+    }
+
+    /// H6: a count at the window is a cut prompt, even when it is far more than half
+    /// of what was sent. Well under the window, the reply is a full answer.
+    #[test]
+    fn a_count_at_the_window_is_never_a_full_answer() {
+        let lm = |input| {
+            outcome_counting(
+                ProviderKind::LmStudio,
+                Some(4096),
+                TWO_PARAS,
+                counted(input, 0),
+            )
+        };
+        assert_eq!(lm(4_000), RunOutcome::TooLong);
+        assert!(matches!(lm(900), RunOutcome::Empty { .. }), "{:?}", lm(900));
+        // Ollama's window is the 8,192 asked for, not the 16,384 ceiling.
+        let ollama = |input| {
+            outcome_counting(
+                ProviderKind::Ollama,
+                Some(delu_ai::OLLAMA_MAX_NUM_CTX),
+                TWO_PARAS,
+                counted(input, 0),
+            )
+        };
+        assert_eq!(ollama(8_000), RunOutcome::TooLong);
+        assert!(matches!(ollama(900), RunOutcome::Empty { .. }));
+    }
+
+    /// Tokens a server took from its cache were still read: they count.
+    #[test]
+    fn a_cached_prompt_is_not_a_cut_one() {
+        let outcome = outcome_counting(ProviderKind::LmStudio, None, TWO_PARAS, counted(3, 900));
+        assert!(matches!(outcome, RunOutcome::Empty { .. }), "{outcome:?}");
+    }
+
+    /// H6 for Chinese text: a quarter of the bytes is far too few tokens, so a note
+    /// that cannot fit is not sent, and one cut to the window is seen to be cut.
+    #[test]
+    fn chinese_text_is_counted_by_the_character() {
+        let note = format!("# T\n\n{}\n", "今天天气很好我们去公园散步。".repeat(400));
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+        let whole = session
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+            .unwrap();
+        let tokens = delu_ai::estimate_prompt_tokens(whole.request());
+        assert!(tokens > 5_600, "one per character: {tokens}");
+        let output = whole.request().max_output_tokens.unwrap();
+        let window = u32::try_from(tokens).unwrap() + output - 500;
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+        session.set_local_context_cap(Some(window));
+        let run = session
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+            .unwrap();
+        assert!(
+            run.too_long_for_model(),
+            "bytes/4 would have let it through"
+        );
+        // No window known: a server that kept 2,048 of them cut the note.
+        let outcome = outcome_counting(ProviderKind::LmStudio, None, &note, counted(2_048, 0));
+        assert_eq!(outcome, RunOutcome::TooLong);
+    }
+
+    /// A small window counts the answer for less, so more of the note is sent; the answer
+    /// then gets the room that prompt leaves.
+    #[test]
+    fn a_small_window_gets_a_smaller_answer_budget() {
+        let off = delu_ai::Thinking::Off;
+        assert_eq!(output_tokens(true, None, off), 2048);
+        assert_eq!(output_tokens(true, Some(16_384), off), 2048);
+        assert_eq!(output_tokens(true, Some(4096), off), 1365);
+        assert_eq!(output_tokens(true, Some(2048), off), 1280);
+        assert_eq!(output_tokens(false, Some(4096), off), 1024);
+        // About a thousand tokens of note now fit LM Studio's default window.
+        let note = format!("# T\n\n{}\n", "word ".repeat(800));
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+        session.set_local_context_cap(Some(4096));
+        let run = session
+            .check_me(&ws, &path, &[BlockRef::Index(1)], 0)
+            .unwrap();
+        assert!(!run.too_long_for_model());
+        let prompt = u32::try_from(delu_ai::estimate_prompt_tokens(run.request())).unwrap();
+        assert!(prompt > 4096 - 2048, "the note needs the room: {prompt}");
+        assert_eq!(run.request().max_output_tokens, Some(4096 - prompt));
+    }
+
+    /// Every window from 2,048 to 8,192: the answer keeps the full budget wherever the
+    /// whole note fits beside it, which it always had before the budget followed the
+    /// window (then counted as a quarter of the bytes, plus 2,048). Only a note that needs
+    /// the room shrinks it, never under the window's own share.
+    #[test]
+    fn a_note_that_fits_gets_the_full_answer_at_every_window() {
+        let off = delu_ai::Thinking::Off;
+        for n in [2, 12, 60, 120] {
+            let note = parts_note(n, english);
+            let (ws, mut session, path, _llm) =
+                setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+            let whole = session.check_me(&ws, &path, &blocks(n), 0).unwrap();
+            let request = whole.request();
+            let parts = request.messages.iter().flat_map(|m| m.content.iter());
+            let bytes = request.system.len() + parts.map(|p| p.text.len()).sum::<usize>();
+            let fitted_from = u32::try_from(bytes / 4).unwrap() + LOCAL_MAX_TOKENS;
+            for window in (2048..=8192).step_by(64) {
+                let (ws, mut session, path, _llm) = windowed(&note, window);
+                let run = session.check_me(&ws, &path, &blocks(n), 0).unwrap();
+                let given = run.request().max_output_tokens.unwrap();
+                let at = format!("{n} paragraphs, window {window}");
+                if fitted_from <= window {
+                    assert_eq!(given, LOCAL_MAX_TOKENS, "{at}");
+                    assert_eq!(run.part(), None, "{at}");
+                }
+                if !run.too_long_for_model() {
+                    assert!(given >= output_tokens(true, Some(window), off), "{at}");
+                    assert!(given <= LOCAL_MAX_TOKENS, "{at}");
+                    let needs = delu_ai::estimate_request_tokens(run.request());
+                    assert!(needs <= window as usize, "{at}: needs {needs}");
+                }
+            }
+        }
+    }
+
+    /// H3: what a shrunk run did not send is still unread afterwards.
+    #[test]
+    fn a_shrunk_run_leaves_the_rest_unread() {
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::Ollama, TWO_PARAS);
+        let whole = session
+            .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+            .unwrap();
+        let two = window_taking(whole.request());
+        let (mut ws, mut session, path, _llm) = setup_with(
+            MockLlm::with_responses(["{\"nothing_to_flag\":true,\"annotations\":[]}"]),
+            ProviderKind::Ollama,
+            TWO_PARAS,
+        );
+        session.set_local_context_cap(Some(two - 1));
+        futures::executor::block_on(async {
+            let run = session
+                .check_me(&ws, &path, &[BlockRef::Index(1), BlockRef::Index(2)], 0)
+                .unwrap();
+            session.run(&mut ws, run, 1_000).await.unwrap();
+        });
+        assert!(read(&session, &path, 1), "the sent paragraph is read");
+        assert!(!read(&session, &path, 2), "the other one is not");
     }
 
     /// A weak local answer (broken JSON) settles as nothing usable: no error, no
@@ -3049,9 +3665,9 @@ mod tests {
             let (title_id, para_id) = (ids[0].clone(), ids[1].clone());
             let plan = {
                 let st = session.notes.get_mut(&path).expect("open");
-                st.engine.track_block(&title_id, "# T", 0);
+                st.engine.track_block(&title_id, "# T");
                 st.engine
-                    .track_block(&para_id, "Everyone always agrees with this.", 0);
+                    .track_block(&para_id, "Everyone always agrees with this.");
                 st.engine
                     .manual_request(&[title_id.clone(), para_id.clone()], 0)
                     .unwrap()
@@ -3699,5 +4315,229 @@ mod tests {
                 "a cloud broken reply still fails: {err:?}"
             );
         });
+    }
+
+    /// A title and `n` paragraphs of one size, each naming its number.
+    fn parts_note(n: usize, line: impl Fn(usize) -> String) -> String {
+        let paragraphs: Vec<String> = (1..=n).map(line).collect();
+        format!("# T\n\n{}\n", paragraphs.join("\n\n"))
+    }
+
+    fn english(i: usize) -> String {
+        format!(
+            "Paragraph {i:02} says that parking mandates raise the price of every new home, \
+             that nobody has shown otherwise, and that the matter is therefore settled for good."
+        )
+    }
+
+    fn chinese(i: usize) -> String {
+        format!(
+            "第{i:02}段。停车位配建标准抬高了每一套新房的价格，没有人证明过相反的结论，所以这件事已经有了定论。"
+        )
+    }
+
+    fn blocks(n: usize) -> Vec<BlockRef> {
+        (0..=n).map(BlockRef::Index).collect()
+    }
+
+    /// The smallest window that takes this request's prompt beside the answer budget it
+    /// is then given.
+    fn window_taking(request: &delu_ai::CompletionRequest) -> u32 {
+        let prompt = u32::try_from(delu_ai::estimate_prompt_tokens(request)).unwrap();
+        (prompt + LOCAL_MIN_TOKENS)
+            .max((prompt * 3).div_ceil(2))
+            .min(prompt + LOCAL_MAX_TOKENS)
+    }
+
+    /// The window a whole local read of a note with `n` paragraphs needs.
+    fn window_for(n: usize, line: impl Fn(usize) -> String) -> u32 {
+        let (ws, mut session, path, _llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &parts_note(n, line));
+        let whole = session.check_me(&ws, &path, &blocks(n), 0).unwrap();
+        window_taking(whole.request()) + 8
+    }
+
+    /// A local session over `note` with that window.
+    fn windowed(note: &str, window: u32) -> (Ws, Session, VaultPath, Arc<MockLlm>) {
+        let (ws, mut session, path, llm) = setup_with(MockLlm::new(), ProviderKind::LmStudio, note);
+        session.set_local_context_cap(Some(window));
+        (ws, session, path, llm)
+    }
+
+    /// The paragraph numbers a run sends, as the request carries them, in order.
+    fn sent(run: &PendingRun, n: usize, line: impl Fn(usize) -> String) -> Vec<usize> {
+        let text: String = run
+            .request()
+            .messages
+            .iter()
+            .flat_map(|m| m.content.iter().map(|p| p.text.as_str()))
+            .collect();
+        let mut at: Vec<(usize, usize)> = (1..=n)
+            .filter_map(|i| text.find(&line(i)).map(|at| (at, i)))
+            .collect();
+        at.sort_unstable();
+        at.into_iter().map(|(_, i)| i).collect()
+    }
+
+    fn press(
+        ws: &mut Ws,
+        session: &mut Session,
+        path: &VaultPath,
+        n: usize,
+        line: impl Fn(usize) -> String,
+        now: u64,
+    ) -> (Vec<usize>, Option<PartRead>) {
+        let run = session.check_me(ws, path, &blocks(n), now).unwrap();
+        let out = (sent(&run, n, line), run.part());
+        assert!(!run.too_long_for_model(), "what is chosen fits");
+        futures::executor::block_on(session.run(ws, run, now)).unwrap();
+        out
+    }
+
+    fn edit(ws: &mut Ws, session: &mut Session, path: &VaultPath, i: usize, text: &str, now: u64) {
+        futures::executor::block_on(ws.apply_block_edit(path, i, text)).unwrap();
+        session
+            .block_edited(ws, path, &BlockRef::Index(i), now)
+            .unwrap();
+    }
+
+    fn part(read: usize, of: usize, too_long: usize) -> PartRead {
+        PartRead { read, of, too_long }
+    }
+
+    /// H3: Check me moves on with every press until the whole note is read, each paragraph
+    /// once, the newest edit first; a further press starts over.
+    #[test]
+    fn check_me_reads_a_long_note_in_parts_newest_first() {
+        for line in [english as fn(usize) -> String, chinese] {
+            let note = parts_note(12, line);
+            let (mut ws, mut session, path, llm) = windowed(&note, window_for(5, line));
+            let (three, nine) = (line(3), line(9));
+            edit(&mut ws, &mut session, &path, 3, &three, 10);
+            edit(&mut ws, &mut session, &path, 9, &nine, 20);
+            let (s, p) = press(&mut ws, &mut session, &path, 12, line, 1_000);
+            assert_eq!(s, [1, 2, 3, 4, 9], "the edited two, then the note's order");
+            assert_eq!(p, Some(part(5, 12, 0)));
+            let (s, p) = press(&mut ws, &mut session, &path, 12, line, 2_000);
+            assert_eq!((s, p), (vec![5, 6, 7, 8, 10], Some(part(10, 12, 0))));
+            let (s, p) = press(&mut ws, &mut session, &path, 12, line, 3_000);
+            assert_eq!((s, p), (vec![11, 12], Some(part(12, 12, 0))));
+            for i in 1..=12 {
+                assert!(read(&session, &path, i), "paragraph {i} is read");
+            }
+            // All read: the next press starts over, and the one after moves on again.
+            let (s, p) = press(&mut ws, &mut session, &path, 12, line, 4_000);
+            assert_eq!((s, p), (vec![1, 2, 3, 4, 9], Some(part(5, 12, 0))));
+            let (s, _) = press(&mut ws, &mut session, &path, 12, line, 5_000);
+            assert_eq!(s, [5, 6, 7, 8, 10]);
+            assert_eq!(llm.calls(), 5, "one press, one call");
+        }
+    }
+
+    /// H3: a paragraph changed between two presses comes first in the next one.
+    #[test]
+    fn typing_between_presses_puts_the_changed_paragraph_first() {
+        let note = parts_note(12, english);
+        let (mut ws, mut session, path, _llm) = windowed(&note, window_for(5, english));
+        let (s, _) = press(&mut ws, &mut session, &path, 12, english, 1_000);
+        assert_eq!(s, [1, 2, 3, 4, 5]);
+        let changed = english(2).replace("for good", "forever");
+        edit(&mut ws, &mut session, &path, 2, &changed, 2_000);
+        let line = |i: usize| if i == 2 { changed.clone() } else { english(i) };
+        let (s, p) = press(&mut ws, &mut session, &path, 12, line, 3_000);
+        assert_eq!(s, [2, 6, 7, 8, 9]);
+        assert_eq!(p, Some(part(9, 12, 0)));
+        let (s, p) = press(&mut ws, &mut session, &path, 12, line, 4_000);
+        assert_eq!((s, p), (vec![10, 11, 12], Some(part(12, 12, 0))));
+    }
+
+    /// A paragraph bigger than the window is never sent, cut or whole, and never counts as
+    /// read; the others are read round and round as before.
+    #[test]
+    fn a_paragraph_bigger_than_the_window_is_left_out_and_said() {
+        let huge = "Nobody ever rides the bus by choice and every route runs empty. ".repeat(200);
+        let line = |i: usize| {
+            if i == 3 {
+                huge.trim().to_owned()
+            } else {
+                english(i)
+            }
+        };
+        let note = parts_note(5, line);
+        let (mut ws, mut session, path, llm) = windowed(&note, window_for(4, english));
+        let (s, p) = press(&mut ws, &mut session, &path, 5, line, 1_000);
+        assert_eq!((s, p), (vec![1, 2, 4, 5], Some(part(4, 5, 1))));
+        assert!(!read(&session, &path, 3), "never sent, so never read");
+        let (s, p) = press(&mut ws, &mut session, &path, 5, line, 2_000);
+        assert_eq!(
+            (s, p),
+            (vec![1, 2, 4, 5], Some(part(4, 5, 1))),
+            "starts over"
+        );
+        assert_eq!(llm.calls(), 2);
+    }
+
+    /// An automatic read of one huge paragraph sends nothing, leaves it unread and does not
+    /// come back to it until it changes.
+    #[test]
+    fn an_automatic_read_of_a_huge_paragraph_is_planned_once() {
+        let huge = "Nobody ever rides the bus by choice and every route runs empty. ".repeat(200);
+        let note = format!("# T\n\n{}\n\n{}\n", english(1), english(2));
+        let (mut ws, mut session, path, llm) =
+            setup_with(MockLlm::new(), ProviderKind::LmStudio, &note);
+        session.set_local_context_cap(Some(3_000));
+        edit(&mut ws, &mut session, &path, 2, huge.trim(), 0);
+        let mut runs = session.tick(&ws, 30_000, ENV);
+        let run = runs.remove(0);
+        assert!(run.too_long_for_model());
+        assert_eq!(run.part(), Some(part(0, 2, 1)));
+        let outcome = futures::executor::block_on(session.run(&mut ws, run, 30_000)).unwrap();
+        assert_eq!(outcome, RunOutcome::TooLong);
+        assert_eq!(llm.calls(), 0);
+        assert!(!read(&session, &path, 2));
+        assert!(session.tick(&ws, 300_000, ENV).is_empty());
+        assert_eq!(session.next_wake(300_000), None);
+    }
+
+    /// Typing in a paragraph that was not sent leaves the run alone.
+    #[test]
+    fn typing_in_an_unsent_paragraph_keeps_the_read_out() {
+        let note = parts_note(2, english);
+        let (mut ws, mut session, path, _llm) = windowed(&note, window_for(1, english));
+        let run = session.check_me(&ws, &path, &blocks(2), 1_000).unwrap();
+        assert_eq!(sent(&run, 2, english), [1]);
+        let changed = english(2).replace("for good", "forever");
+        edit(&mut ws, &mut session, &path, 2, &changed, 2_000);
+        let outcome = futures::executor::block_on(session.run(&mut ws, run, 3_000)).unwrap();
+        assert_ne!(outcome, RunOutcome::Discarded);
+        assert!(read(&session, &path, 1));
+        assert!(!read(&session, &path, 2));
+    }
+
+    /// Automatic reads take the newest edit first and go on by themselves, one per gap.
+    #[test]
+    fn automatic_reads_take_the_parts_under_the_same_gap() {
+        let note = parts_note(3, english);
+        let (mut ws, mut session, path, llm) = windowed(&note, window_for(1, english));
+        for (i, at) in [(1, 10), (2, 20), (3, 30)] {
+            let text = english(i).replace("for good", "forever");
+            edit(&mut ws, &mut session, &path, i, &text, at);
+        }
+        let line = |i: usize| english(i).replace("for good", "forever");
+        let mut now = 60_000;
+        for (want, read) in [(3, 1), (2, 2), (1, 3)] {
+            let run = session.tick(&ws, now, ENV).remove(0);
+            assert_eq!(sent(&run, 3, line), [want]);
+            assert_eq!(run.part().map_or(3, |p| p.read), read);
+            futures::executor::block_on(session.run(&mut ws, run, now)).unwrap();
+            assert!(
+                session.tick(&ws, now + 89_999, ENV).is_empty(),
+                "the gap holds"
+            );
+            now += 90_000;
+        }
+        assert!(session.tick(&ws, now + 90_000, ENV).is_empty());
+        assert_eq!(llm.calls(), 3);
+        assert_eq!(session.library_run_starts(now).len(), 3);
     }
 }
