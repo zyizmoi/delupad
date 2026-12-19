@@ -720,7 +720,7 @@ mod tests {
             .map_or_else(|| src.to_owned(), |e| e.apply(src).unwrap())
     }
 
-    fn spans<'a>(src: &'a str) -> Vec<&'a str> {
+    fn spans(src: &str) -> Vec<&str> {
         frontmatter_link_spans(src)
             .into_iter()
             .map(|r| &src[r])
@@ -733,8 +733,8 @@ mod tests {
         assert_eq!(spans(src), ["A#h|x", "B", "C"]);
         let bom = format!("\u{feff}{src}");
         assert_eq!(spans(&bom), ["A#h|x", "B", "C"]);
-        assert!(spans("Body [[A]]\n").is_empty());
-        assert!(spans("---\nnever closed: [[A]]\n").is_empty());
+        assert_eq!(spans("Body [[A]]\n"), Vec::<&str>::new());
+        assert_eq!(spans("---\nnever closed: [[A]]\n"), Vec::<&str>::new());
     }
 
     #[test]
