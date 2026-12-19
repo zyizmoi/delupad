@@ -2822,6 +2822,12 @@ pub(crate) fn shown_model(cx: &App, prefs: &ReaderPrefs, p: Provider) -> (String
     if pick_missing(p, &saved, live.as_deref()) {
         return (saved, true);
     }
+    // No pick: the provider's own default when it has one (the one a read runs).
+    if saved.is_empty()
+        && let Some(default) = p.kind().and_then(|k| k.default_model())
+    {
+        return (default.to_owned(), false);
+    }
     let list = p.effective_models(live.as_deref(), &saved);
     if matches!(p, Provider::OpenCode | Provider::OpenCodeGo) {
         if !saved.is_empty() {
@@ -7084,8 +7090,8 @@ impl Workspace {
 
     /// Switches what Delu uses to `p` (the row's Use, or a key the check
     /// accepted): the sentence changes, a toast says "Delu now uses
-    /// <provider> with <model>." with Undo, and focus goes to the sentence
-    /// on the next Settings render. Looking at a row never calls this.
+    /// <provider> with <model>." with Undo (unless the consent sheet is up and says it
+    /// instead), and focus goes to the sentence on the next Settings render. Looking at a row never calls this.
     pub(crate) fn reader_activate(&mut self, p: Provider, cx: &mut Context<Self>) {
         let prefs_now = crate::settings::prefs().reader;
         if prefs_now.provider == p {
@@ -7131,6 +7137,13 @@ impl Workspace {
         self.set_pref(|prefs| prefs.reader.pick_provider(p), cx);
         if p.is_remote() {
             crate::delu_consent::key_saved(self, cx, p);
+            // One surface announces the switch: the consent sheet names the provider and
+            // what leaves, so with it up (just opened, or already) the toast and its Undo are
+            // not offered over its title. Once consent is answered the toast speaks alone.
+            if crate::delu_consent::is_open(cx, cx.entity_id()) {
+                cx.global_mut::<ReaderUi>().switch_undo = None;
+                return;
+            }
         }
         let ws = cx.entity().downgrade();
         let toast = crate::design::Toast::new(crate::design::ToastTone::Success, title).action(
@@ -8535,17 +8548,9 @@ impl Workspace {
         // A saved pick the provider no longer lists stays the pick, shown
         // as not found (and named so in the menu); it is never replaced.
         let saved_missing = pick_missing(provider, &saved_pick, live.as_deref());
-        let current =
-            if saved_missing || (!saved_pick.is_empty() && list.iter().any(|m| m == &saved_pick)) {
-                saved_pick.clone()
-            } else if saved_pick.is_empty()
-                && let Some(default) = provider.kind().and_then(|k| k.default_model())
-            {
-                // No pick: the provider's own default, the one a read runs.
-                default.to_owned()
-            } else {
-                list.first().cloned().unwrap_or_default()
-            };
+        // The ticked row, the face, the row's line and the "Delu now uses" toast all name this
+        // one answer (`shown_model`: the pick, else the provider's default, else its first model).
+        let current = shown_model(cx, prefs, provider).0;
         // A menu shown for a provider only being looked at never changes
         // what is active or its model.
         let menu_live = provider == effective_provider(prefs);
