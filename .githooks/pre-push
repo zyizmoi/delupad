@@ -1,5 +1,6 @@
 #!/bin/sh
-# Blocks a push whose commits leave Rust files not rustfmt-clean (CI's first step is cargo xtask fmt --check).
+# Blocks a push while any commit or tag of this clone is by an identity other than the project's GitHub noreply address
+# (scripts/check-identity.sh --all), and a push whose commits leave Rust files not rustfmt-clean (CI's first step is cargo xtask fmt --check).
 # Covers merge commits, which pre-commit skips. Enabled with the other hooks by scripts/install-hooks.sh.
 # Bypass: git push --no-verify.
 # Range: the refs git sends on stdin (remote_sha..local_sha; a new branch is checked against every remote ref);
@@ -8,6 +9,13 @@
 
 cd "$(git rev-parse --show-toplevel)" || exit 0
 PATH="$HOME/.cargo/bin:$PATH"
+
+# Identity first: nothing leaves this clone under a personal address. This one is not skipped when rustfmt is missing.
+if [ -x scripts/check-identity.sh ]; then
+  sh scripts/check-identity.sh --all || exit 1
+fi
+# The refs git sends on stdin are read once here and replayed to the format check below.
+refs=$(cat)
 command -v rustfmt > /dev/null 2>&1 || { echo "pre-push: rustfmt not found, skipping the format check" >&2; exit 0; }
 
 zero=0000000000000000000000000000000000000000
@@ -15,7 +23,7 @@ changed() { git log -m --first-parent --name-only --format= --diff-filter=ACMR "
 
 files=
 seen_ref=
-while read -r _lref lsha _rref rsha; do
+[ -n "$refs" ] && while read -r _lref lsha _rref rsha; do
   seen_ref=1
   [ "$lsha" = "$zero" ] && continue
   if [ "$rsha" = "$zero" ]; then
@@ -25,7 +33,9 @@ $(changed "$lsha" --not --remotes)"
     files="$files
 $(changed "$rsha..$lsha")"
   fi
-done
+done << EOF
+$refs
+EOF
 
 if [ -z "$seen_ref" ]; then
   if git rev-parse -q --verify '@{u}' > /dev/null 2>&1; then
