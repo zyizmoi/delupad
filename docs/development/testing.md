@@ -29,19 +29,26 @@ chooses by these rules. Run it with `--dry-run` to see which applied.
    crate.
 4. **delu-pad**, which is one crate of about 340 files, is narrowed further, but only when every changed file
    in it is a `.rs` file under `apps/delu-pad/src/` and nothing else made it affected. The narrowing is a nextest
-   filterset of module prefixes, `package(=delu-pad) & (test(/^getting_started::/) | …)`, because a test's name is
-   its module path (`getting_started::tests::x`, `app::render_tests::getting_started::y`).
-   Which modules: the changed ones and everything under them, then every file that refers to one of them
-   (`crate::a::b`, `use crate::{…}`, `super::`, a child module named bare), and the files that refer to those,
-   and so on. It runs the whole crate instead when it is unsure: the changed file is `main.rs`, the
-   Workspace (`app.rs`, `app/` outside `app/render_tests/`), a module used by 20 or more files (the theme,
-   settings, design tokens, the motion clock), or the chain reaches more than 60 files.
+   filterset of test-name prefixes, `package(=delu-pad) & (test(/^getting_started::/) | …)`, because a test's name
+   is its module path (`getting_started::tests::x`, `app::render_tests::getting_started::y`).
+   Which modules: the changed ones, then every file that refers to one of them (`crate::a::b`,
+   `use crate::{…}`, `super::`, a child module named bare), and the files that refer to those, and so on.
+   For each module it runs the tests written in its own file: the prefix, less the modules that have files of
+   their own below it (`test(/^app::render_tests::/) & not test(/^app::render_tests::(ai|cards|…)::/)`).
+   A test module (a path segment `tests` or ending `_tests`, such as `app::render_tests`) is selected when it
+   refers to an affected module, but not followed out of: what refers to a test helper is another test.
+   It runs the whole crate instead when it is unsure: the changed file is `main.rs`, the Workspace
+   (`app.rs`, `app/` outside `app/render_tests/`), a module used by 20 or more files (the theme, settings,
+   design tokens, the motion clock, `delu_shell`), or the chain reaches more than 60 files. For a change to
+   `getting_started.rs` it runs `getting_started`'s own tests and `app::render_tests::getting_started`
+   (about 95 of 2966 tests); for `transfer.rs`, `transfer` and `import_sources`.
 5. A change in any crate under `crates/` that delu-pad depends on runs the whole of delu-pad.
 
 **What it does not prove.** Inside delu-pad the narrowing reads the source text, not the call graph. It does
-not follow a reference into `app.rs`, which wires every module together: a render test that draws the whole
-Workspace without naming the changed module is not selected. The output says so (`NOTE app.rs wires every
-module together and is not followed`). That is the one deliberate bet, and it is why the full run stays the
+not follow a reference into `app.rs`, which wires every module together, nor out of a test helper such as
+`app/render_tests.rs`: a render test that draws the whole Workspace without naming the changed module is
+not selected. The output says so (`NOTE app.rs wires every module together and is not followed`). That is
+the deliberate bet, and it is why the full run stays the
 owner's, on main (`cargo nextest run -p delu-pad`, then `scripts/ci-local.sh --post-gate`). When you are not
 sure, run `cargo nextest run -p delu-pad` yourself; it no longer takes 20 minutes.
 
