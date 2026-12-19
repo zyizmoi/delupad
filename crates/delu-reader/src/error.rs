@@ -637,6 +637,15 @@ mod tests {
     const NOW: u64 = 1_766_105_600_000; // 2025-12-15T00:00:00Z
 
     #[test]
+    fn a_stream_cut_off_for_silence_reads_as_took_too_long() {
+        // The one message delu-llm gives a streamed reply that went silent (its silence rule).
+        let e = delu_ai::LlmError::Network("the reply timed out".into());
+        let f = plain_llm_failure(&e, NOW, 0);
+        assert_eq!(f.line, "took too long");
+        assert_eq!(f.action, FailureAction::TryAgain);
+    }
+
+    #[test]
     fn only_the_named_reset_field_counts() {
         // An earlier epoch-like field must not win over the named reset.
         let body = "{\"code\":1700000000,\"resets_at\":1893456000}";
