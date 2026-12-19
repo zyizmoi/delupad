@@ -93,6 +93,7 @@ mod sidebar;
 mod surfaces;
 
 mod title_travel;
+mod window_controls;
 
 use super::{OpenSettings, SaveStatus, View, Workspace};
 use crate::delu_graph::ui::Mode;
