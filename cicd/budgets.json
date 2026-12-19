@@ -209,7 +209,7 @@
   "android.navigation_frame_ms": {
     "max": 33.3,
     "status": "stated",
-    "source": "Owner, 10 Dec 2026 (internal-notes/spec-android-pixel.md F6): worst gpui.frame of one navigation tap at 90 Hz, three runs, cold and warm recorded separately; the HUD's reset clears its window first. QA's 58.6 and 80.8 ms failed it.",
+    "source": "Set 10 Dec 2026 (the Android Pixel spec, F6): worst gpui.frame of one navigation tap at 90 Hz, three runs, cold and warm recorded separately; the HUD's reset clears its window first. QA's 58.6 and 80.8 ms failed it.",
     "measured": null
   },
   "android.navigation_input_to_paint_p95_ms": {
@@ -405,22 +405,6 @@
   "screenshots": {
     "status": "stated",
     "source": "cargo xtask guard screenshots: every file in docs/screenshots is named by a tracked doc, so evidence screenshots do not pile up. A series that a doc describes with a pattern is listed here (one * each).",
-    "allow_globs": [
-      "responsive-before-*.png",
-      "responsive-after-*.png",
-      "responsive-android-*.png",
-      "graph-entry/*.png",
-      "text-drag-v5/*.png",
-      "text-drag-v6/*.png",
-      "text-drag-v8/*.png",
-      "text-drag-v9/*.png",
-      "text-drag-v10/*.png",
-      "text-drag-v11/*.png",
-      "text-drag-v12/*.png",
-      "rewrap-v1/*.webp",
-      "rewrap-v2/*.webp",
-      "rewrap-v3/*.webp",
-      "rewrap-v4/*.webp"
-    ]
+    "allow_globs": []
   }
 }
