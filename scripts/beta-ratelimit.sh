@@ -55,8 +55,8 @@ case $ZONE in
     ;;
 esac
 
-RULE_JSON=$(printf '{"description":"%s","expression":"(http.request.uri.path wildcard \\"/releases/*\\" or http.request.uri.path wildcard \\"/beta/*\\")","action":"block","ratelimit":{"characteristics":["ip.src"],"period":%s,"requests_per_period":%s,"mitigation_timeout":%s}}' "$DESCRIPTION" "$PERIOD" "$REQUESTS" "$MITIGATION")
-RULESET_JSON=$(printf '{"name":"default","kind":"root","phase":"http_ratelimit","description":"Rate limiting rules for %s","rules":[%s]}' "$ZONE" "$RULE_JSON")
+RULE_JSON=$(printf '{"description":"%s","expression":"(http.request.uri.path wildcard \\"/releases/*\\" or http.request.uri.path wildcard \\"/beta/*\\")","action":"block","ratelimit":{"characteristics":["cf.colo.id","ip.src"],"period":%s,"requests_per_period":%s,"mitigation_timeout":%s}}' "$DESCRIPTION" "$PERIOD" "$REQUESTS" "$MITIGATION")
+RULESET_JSON=$(printf '{"name":"default","kind":"zone","phase":"http_ratelimit","description":"Rate limiting rules for %s","rules":[%s]}' "$ZONE" "$RULE_JSON")
 
 CFARGS=()
 if [ -n "${DELU_BETA_CF_PROFILE:-}" ]; then
