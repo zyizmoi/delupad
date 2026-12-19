@@ -95,17 +95,19 @@ time. Please include it in every bug report.*
 - The disk image opens with a designed window that shows where to drag
   Delupad.
 
-### How to install (Mac)
+### How to install (Mac and Linux)
 
 Quit Delupad if it is open, then run this in Terminal:
 
 ```sh
-curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/downloads/install.sh | sh
+curl -fsSL https://beta.example.com/install.sh | sh
 ```
 
-It downloads the current beta for your Mac's chip, checks the download against
-the published SHA256SUMS file, refuses to run while Delupad is open, and puts
-Delupad in your Applications folder. It installs nothing if any check fails.
+It downloads the current beta for your computer's chip, checks the download against
+the published SHA256SUMS file, refuses to run while Delupad is open, and installs
+it: on a Mac in your Applications folder, on Linux (x86_64 and aarch64) in your home
+folder with an entry in your applications menu, no sudo. It installs nothing if any
+check fails.
 
 Prefer a file you can keep? Download the `.dmg` from the same host, drag
 Delupad into Applications, and open it once. This build is signed for
