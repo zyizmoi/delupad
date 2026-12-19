@@ -589,6 +589,18 @@ fn the_phone_selection_bar_never_covers_chrome_at_the_top_or_keyboard(cx: &mut T
 }
 
 /// The annotations of one kind on the open note, as their stored quotes.
+/// The words each comment not yet sent is on.
+fn drafts_on(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<String> {
+    ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .filter(|c| c.is_draft())
+            .map(|c| c.quote.clone())
+            .collect()
+    })
+}
+
 fn quotes_of_kind(
     ws: &Entity<Workspace>,
     cx: &mut VisualTestContext,
@@ -836,9 +848,13 @@ fn the_note_button_and_key_both_add_a_margin_note(cx: &mut TestAppContext) {
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
-        quotes_of_kind(&ws, cx, Kind::Comment),
+        drafts_on(&ws, cx),
         vec!["parking quota".to_owned()],
-        "a press on the bar adds the note"
+        "a press on the bar starts the note on those words"
+    );
+    assert!(
+        quotes_of_kind(&ws, cx, Kind::Comment).is_empty(),
+        "and it is no comment until Done"
     );
     ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
     ws.update(cx, |w, cx| w.reader_note_cancel(cx));
@@ -852,10 +868,11 @@ fn the_note_button_and_key_both_add_a_margin_note(cx: &mut TestAppContext) {
     cx.run_until_parked();
     draw(cx, &ws, (1440., 900.));
     assert_eq!(
-        quotes_of_kind(&ws, cx, Kind::Comment),
+        drafts_on(&ws, cx),
         vec!["parking quota".to_owned()],
-        "⌘⇧K adds the note after the first was cancelled"
+        "⌘⇧K starts the note after the first was cancelled"
     );
+    assert!(quotes_of_kind(&ws, cx, Kind::Comment).is_empty());
     ws.read_with(cx, |w, _| assert_eq!(w.reader.error(), None));
 }
 

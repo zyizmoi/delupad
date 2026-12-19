@@ -15,6 +15,52 @@ pub(crate) struct Portion {
     pub(crate) range: Range<usize>,
 }
 
+/// The prefix of a card id that is no card yet: a comment being written, not yet sent. The rest of
+/// the id is its [`Place`].
+const DRAFT_PREFIX: &str = "new:";
+
+/// The words a comment not yet sent is on, and the text around them (as many characters as an
+/// annotation keeps for its anchor). The card draft store (`DeluReader::drafts`) keys an unsent
+/// comment by this place: no annotation exists until Done, and writing on the same words again
+/// finds the same draft.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Place {
+    pub(crate) selected: String,
+    pub(crate) before: String,
+    pub(crate) after: String,
+}
+
+impl Place {
+    /// The place of `selected` inside its block: `before` and `after` are the rest of the block.
+    pub(crate) fn new(selected: &str, before: &str, after: &str) -> Self {
+        let (before, after) = (
+            before.chars().rev().take(32).collect::<Vec<_>>(),
+            after.chars().take(32).collect::<String>(),
+        );
+        Self {
+            selected: selected.to_owned(),
+            before: before.into_iter().rev().collect(),
+            after,
+        }
+    }
+
+    /// The draft's id: its place, so no id has to be handed out for words not yet a comment.
+    pub(crate) fn id(&self) -> String {
+        let json = serde_json::to_string(self).unwrap_or_default();
+        format!("{DRAFT_PREFIX}{json}")
+    }
+
+    /// The place a draft id names; `None` for the id of a card.
+    pub(crate) fn from_id(id: &str) -> Option<Self> {
+        serde_json::from_str(id.strip_prefix(DRAFT_PREFIX)?).ok()
+    }
+}
+
+/// True for the id of a comment not yet sent (see [`Place`]).
+pub(crate) fn is_draft_id(id: &str) -> bool {
+    id.starts_with(DRAFT_PREFIX)
+}
+
 /// A highlight already in the text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Existing {
@@ -309,6 +355,23 @@ pub(crate) fn snippet(quote: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_draft_is_named_by_its_place() {
+        let place = Place::new(
+            "the words",
+            &"x".repeat(40),
+            "after the words, and more after",
+        );
+        assert_eq!(place.before, "x".repeat(32));
+        assert_eq!(place.after, "after the words, and more after");
+        let id = place.id();
+        assert!(is_draft_id(&id));
+        assert_eq!(Place::from_id(&id), Some(place));
+        assert!(!is_draft_id("0a1b2c"));
+        assert_eq!(Place::from_id("0a1b2c"), None);
+        assert_eq!(Place::from_id("new:not json"), None);
+    }
 
     #[test]
     fn a_quote_reads_as_text_not_markdown() {

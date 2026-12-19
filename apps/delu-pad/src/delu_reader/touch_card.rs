@@ -108,12 +108,12 @@ impl MarginView {
                     .reader
                     .comment_failed
                     .as_ref()
-                    .is_some_and(|(id, _, _)| id == &c.id)
+                    .is_some_and(|(id, _)| id == &c.id)
             });
         let draft = self
             .ws
             .upgrade()
-            .and_then(|ws| ws.read(cx).reader.reply_drafts.get(&c.id).cloned());
+            .and_then(|ws| ws.read(cx).reader.drafts.get(&c.id).cloned());
         // A card action that could not be saved: its line, in this card only.
         let tap_done = crate::delu_mobile::metrics::current().phone()
             && !(crate::delu_mobile::touch_density() && crate::delu_mobile::shortcut_hints());

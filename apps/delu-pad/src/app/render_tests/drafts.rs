@@ -9,7 +9,7 @@ use std::time::Duration;
 use delu_ai::MockLlm;
 use gpui::{Entity, TestAppContext, VisualTestContext};
 
-use super::{a_card, draw, open_files, ready_remote};
+use super::{a_card, draw, open_files, ready_remote, select_text, text_block};
 use crate::app::Workspace;
 use crate::shared_store::SharedStore;
 
@@ -426,7 +426,7 @@ fn a_window_opened_during_undo_keeps_the_half_typed_reply(cx: &mut TestAppContex
             }
         });
         let (b, mut bx) = second(cx);
-        b.update(&mut bx, |w, cx| w.reader_keep_replies(cx));
+        b.update(&mut bx, |w, cx| w.reader_keep_drafts(cx));
         assert_eq!(saved(&dir), WORDS, "delete={delete}: the draft stays");
         bx.update(|window, _| window.remove_window());
         drop(b);
@@ -495,7 +495,7 @@ fn close_field(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
 }
 
 fn draft(ws: &Entity<Workspace>, cx: &mut VisualTestContext, card: &str) -> Option<String> {
-    ws.read_with(cx, |w, _| w.reader.reply_drafts.get(card).cloned())
+    ws.read_with(cx, |w, _| w.reader.drafts.get(card).cloned())
 }
 
 /// The one draft file's words, `""` with none.
@@ -641,8 +641,8 @@ fn a_closed_window_writes_no_old_words(cx: &mut TestAppContext) {
 fn the_newer_words_come_back_after_a_restart(cx: &mut TestAppContext) {
     two_windows!(cx => a, ax, b, bx, card, dir);
     // quit: every window saves, the one not looked at last
-    b.update(&mut bx, |w, cx| w.reader_keep_replies(cx));
-    a.update(ax, |w, cx| w.reader_keep_replies(cx));
+    b.update(&mut bx, |w, cx| w.reader_keep_drafts(cx));
+    a.update(ax, |w, cx| w.reader_keep_drafts(cx));
     bx.update(|window, _| window.remove_window());
     drop(b);
     let (ws, cx) = restart(a, ax, &dir);
@@ -694,10 +694,241 @@ fn an_unreadable_drafts_file_empties_no_field(cx: &mut TestAppContext) {
     let mode =
         |m: u32| std::fs::set_permissions(&file, std::fs::Permissions::from_mode(m)).expect("mode");
     mode(0o000);
-    ws.update(cx, |w, cx| w.reader_keep_replies(cx));
+    ws.update(cx, |w, cx| w.reader_keep_drafts(cx));
     let (text, kept) = (field(&ws, cx), draft(&ws, cx, &card));
     mode(0o600);
     assert_eq!(text, WORDS);
     assert_eq!(kept.as_deref(), Some(WORDS));
     assert_eq!(saved(&dir), WORDS);
+}
+
+// A comment of one's own, not yet sent: its words are a draft until Done, as a reply's are.
+
+/// The words are selected and the comment's field opened on them (the margin note key).
+fn start_comment(ws: &Entity<Workspace>, cx: &mut VisualTestContext, a: usize, b: usize) {
+    let (block, _) = text_block(ws, cx);
+    select_text(ws, cx, block, a, b);
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_margin_note(window, cx)));
+    draw(cx, ws, DESKTOP);
+}
+
+/// The comments of the open note in its store, with their words: what exists, not what is drafted.
+fn comments_in_store(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<(String, String)> {
+    ws.read_with(cx, |w, _| {
+        let (Some(path), Some(b)) = (w.reader.path.as_deref(), w.reader.bridge.as_ref()) else {
+            return Vec::new();
+        };
+        b.annotations(path)
+            .iter()
+            .filter(|a| a.kind == delu_annot::Kind::Comment)
+            .map(|a| (a.id.to_string(), a.body.clone()))
+            .collect()
+    })
+}
+
+/// What the margin, the bar and the pill count.
+fn counted(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    ws.read_with(cx, |w, _| w.reader.comment_count())
+}
+
+/// The id of the comment not yet sent whose field is open.
+fn unsent(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Option<String> {
+    ws.read_with(cx, |w, _| {
+        w.reader
+            .editing
+            .clone()
+            .filter(|id| crate::delu_reader::own::is_draft_id(id))
+    })
+}
+
+fn note_field(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> String {
+    ws.read_with(cx, |w, cx| w.reader.note_field.read(cx).text.to_string())
+}
+
+/// The draft cards in the margin.
+fn draft_cards(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> usize {
+    ws.read_with(cx, |w, _| {
+        w.reader.cards.iter().filter(|c| c.is_draft()).count()
+    })
+}
+
+/// Typing a new comment and closing it without Done makes no comment: nothing is stored, nothing
+/// is counted, the note is untouched, and the words come back on the same words.
+#[gpui::test]
+fn a_new_comment_stays_a_draft_until_done(cx: &mut TestAppContext) {
+    let Setup { ws, cx, dir, .. } = setup(cx);
+    let (note, stored, count) = (
+        note_bytes(&dir),
+        comments_in_store(&ws, cx),
+        counted(&ws, cx),
+    );
+    start_comment(&ws, cx, 0, 8);
+    let id = unsent(&ws, cx).expect("the field is open on a comment not yet sent");
+    cx.simulate_input("my own words");
+    cx.run_until_parked();
+    assert_eq!(
+        draft(&ws, cx, &id).as_deref(),
+        Some("my own words"),
+        "typed words are the draft"
+    );
+    assert_eq!(
+        comments_in_store(&ws, cx),
+        stored,
+        "nothing is stored while typing"
+    );
+    assert_eq!(
+        counted(&ws, cx),
+        count,
+        "no comment is counted while typing"
+    );
+    assert_eq!(
+        draft_cards(&ws, cx),
+        1,
+        "the draft stands in the margin while it is written"
+    );
+    pause(cx);
+    assert!(
+        on_disk(&dir).contains("my own words"),
+        "the draft file keeps the words"
+    );
+    assert_eq!(note_bytes(&dir), note, "the note file is untouched");
+    // closed without Done
+    close_field(&ws, cx);
+    draw(cx, &ws, DESKTOP);
+    assert_eq!(
+        comments_in_store(&ws, cx),
+        stored,
+        "closing makes no comment"
+    );
+    assert_eq!(counted(&ws, cx), count, "closing changes no count");
+    assert_eq!(note_bytes(&dir), note, "the note file is still untouched");
+    assert!(unsent(&ws, cx).is_none(), "the field is closed");
+    assert!(
+        cx.debug_bounds("comment-draft").is_some(),
+        "its words wait in the margin, in the field's own box"
+    );
+    assert_eq!(
+        draft(&ws, cx, &id).as_deref(),
+        Some("my own words"),
+        "the words are kept"
+    );
+    assert_eq!(draft_cards(&ws, cx), 1, "the draft is still in the margin");
+    // back on the same words: the draft returns
+    start_comment(&ws, cx, 0, 8);
+    assert_eq!(
+        unsent(&ws, cx).as_deref(),
+        Some(id.as_str()),
+        "the same draft"
+    );
+    assert_eq!(note_field(&ws, cx), "my own words", "the words come back");
+    // Done is the one thing that makes the comment
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.reader_note_submit(cx)));
+    draw(cx, &ws, DESKTOP);
+    let made = comments_in_store(&ws, cx);
+    assert_eq!(made.len(), stored.len() + 1, "Done makes one comment");
+    assert!(made.iter().any(|(_, body)| body == "my own words"));
+    assert_eq!(counted(&ws, cx), count + 1, "and it is counted");
+    assert_eq!(draft_cards(&ws, cx), 0, "no draft is left");
+    assert_eq!(draft(&ws, cx, &id), None);
+    pause(cx);
+    assert!(
+        !on_disk(&dir).contains("my own words"),
+        "the draft file lets go of it"
+    );
+}
+
+/// A new comment opened and closed with nothing typed keeps nothing, and so does one whose words
+/// were typed and taken out again.
+#[gpui::test]
+fn an_empty_new_comment_is_kept_nowhere(cx: &mut TestAppContext) {
+    let Setup { ws, cx, dir, .. } = setup(cx);
+    let (stored, count) = (comments_in_store(&ws, cx), counted(&ws, cx));
+    start_comment(&ws, cx, 0, 8);
+    close_field(&ws, cx);
+    draw(cx, &ws, DESKTOP);
+    assert_eq!(draft_cards(&ws, cx), 0, "no card is kept for nothing");
+    assert!(ws.read_with(cx, |w, _| w.reader.drafts.is_empty()));
+    start_comment(&ws, cx, 0, 8);
+    cx.simulate_input("oops");
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| {
+        w.reader.note_field.update(cx, |f, cx| f.set_text("", cx));
+        w.reader_stash_drafts(cx);
+    });
+    close_field(&ws, cx);
+    pause(cx);
+    assert!(
+        ws.read_with(cx, |w, _| w.reader.drafts.is_empty()),
+        "emptied words keep nothing"
+    );
+    assert_eq!(on_disk(&dir), "", "and nothing is on disk");
+    assert_eq!(comments_in_store(&ws, cx), stored);
+    assert_eq!(counted(&ws, cx), count);
+    // Done on an emptied field sends nothing either
+    start_comment(&ws, cx, 0, 8);
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.reader_note_submit(cx)));
+    assert_eq!(
+        comments_in_store(&ws, cx),
+        stored,
+        "Done with no words makes no comment"
+    );
+    assert_eq!(draft_cards(&ws, cx), 0);
+}
+
+/// Esc is the person's own discard, as it is in a reply: the draft goes with it.
+#[gpui::test]
+fn escape_lets_a_new_comment_go(cx: &mut TestAppContext) {
+    let Setup { ws, cx, dir, .. } = setup(cx);
+    let stored = comments_in_store(&ws, cx);
+    start_comment(&ws, cx, 0, 8);
+    cx.simulate_input("never mind");
+    cx.run_until_parked();
+    pause(cx);
+    assert!(on_disk(&dir).contains("never mind"));
+    ws.update(cx, |w, cx| w.reader_note_cancel(cx));
+    pause(cx);
+    assert!(ws.read_with(cx, |w, _| w.reader.drafts.is_empty()));
+    assert_eq!(on_disk(&dir), "");
+    assert_eq!(comments_in_store(&ws, cx), stored);
+}
+
+/// The draft is still there after the app is closed and opened again, in the margin and in its
+/// field; opening it and pressing Done sends it.
+#[gpui::test]
+fn a_new_comment_draft_comes_back_after_a_restart(cx: &mut TestAppContext) {
+    let Setup { ws, cx, dir, .. } = setup(cx);
+    start_comment(&ws, cx, 0, 8);
+    cx.simulate_input("half a thought");
+    cx.run_until_parked();
+    close_field(&ws, cx);
+    pause(cx);
+    let (ws, cx) = restart(ws, cx, &dir);
+    let stored = comments_in_store(&ws, cx);
+    ws.update(cx, |w, cx| w.reader_keep_drafts(cx));
+    ws.update(cx, |w, cx| w.reader_refresh(cx));
+    draw(cx, &ws, DESKTOP);
+    assert_eq!(draft_cards(&ws, cx), 1, "the draft is in the margin again");
+    assert!(
+        stored.iter().all(|(_, body)| body != "half a thought"),
+        "and is no comment"
+    );
+    let id = ws.read_with(cx, |w, _| {
+        w.reader
+            .cards
+            .iter()
+            .find(|c| c.is_draft())
+            .map(|c| c.id.clone())
+    });
+    let id = id.expect("the draft card");
+    // a press on it opens its field, with the words
+    cx.update(|window, cx| ws.update(cx, |w, cx| w.reader_show(id.clone(), window, cx)));
+    draw(cx, &ws, DESKTOP);
+    assert_eq!(unsent(&ws, cx).as_deref(), Some(id.as_str()));
+    assert_eq!(note_field(&ws, cx), "half a thought");
+    cx.update(|_, cx| ws.update(cx, |w, cx| w.reader_note_submit(cx)));
+    assert!(
+        comments_in_store(&ws, cx)
+            .iter()
+            .any(|(_, body)| body == "half a thought")
+    );
 }
