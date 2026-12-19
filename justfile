@@ -154,6 +154,10 @@ ci-post-gate:
 ci-ui:
     scripts/dagu.sh server --host 127.0.0.1 --port "$(scripts/port-check.sh 8099 dagu)" --dags cicd
 
+# Only the tests a change can affect, from the diff against main (docs/development/testing.md); 'just test-affected --dry-run' says what it would run and why.
+test-affected *args:
+    cargo xtask test-affected "$@"
+
 # Tests of the default members: the libraries, the CLI and xtask, no GPUI. The app: 'just test -p delu-pad'.
 test *args:
     cargo test "$@"

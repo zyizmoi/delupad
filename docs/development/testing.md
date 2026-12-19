@@ -1,0 +1,96 @@
+# Testing
+
+How the tests run, how to run only the ones a change can affect, and where the time of a full run goes.
+
+## Run what a change touches
+
+```sh
+cargo xtask test-affected                # the tests your change can affect, through the build queue
+cargo xtask test-affected --dry-run      # say what it would run and why, run nothing
+cargo xtask test-affected --base main    # the base of the diff (default: the merge-base with main, else origin/main)
+cargo xtask test-affected -- --no-fail-fast   # anything after -- goes to cargo nextest run
+```
+
+It reads the diff of your working tree against the base (committed, staged, unstaged and untracked files) and
+chooses by these rules. Run it with `--dry-run` to see which applied.
+
+1. **Crates.** `cargo metadata` gives every package and its dependencies (normal, dev and build). A changed
+   file belongs to the package whose folder holds it. That package and every package that depends on it,
+   directly or not, run: `cargo nextest run -p <each>` (the queue takes it like any test run), then
+   `cargo test --doc -p <each>` for the ones with a library, because nextest does not run doctests. A change
+   under `vendor/` runs what depends on the vendored crate; the vendored crate's own tests are not run.
+2. **The whole workspace** runs when the root `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`,
+   `clippy.toml`, `.cargo/config.toml` or `.config/nextest.toml` changes.
+3. **Files no package owns** (docs, scripts, design files, data) and **Markdown files anywhere** run the
+   members whose Rust source names the file in a string literal (the first two path segments, as
+   `include_str!` and `join("docs/releases")` write them; the file name for a file at the root or a
+   `.md` file). A line in a comment does not count. A file nobody names is listed as ignored. A source that
+   builds the path from pieces (`.join("evals").join("data")`) is not seen: write the path whole, or run the
+   crate.
+4. **delu-pad**, which is one crate of about 340 files, is narrowed further, but only when every changed file
+   in it is a `.rs` file under `apps/delu-pad/src/` and nothing else made it affected. The narrowing is a nextest
+   filterset of module prefixes, `package(=delu-pad) & (test(/^getting_started::/) | …)`, because a test's name is
+   its module path (`getting_started::tests::x`, `app::render_tests::getting_started::y`).
+   Which modules: the changed ones and everything under them, then every file that refers to one of them
+   (`crate::a::b`, `use crate::{…}`, `super::`, a child module named bare), and the files that refer to those,
+   and so on. It runs the whole crate instead when it is unsure: the changed file is `main.rs`, the
+   Workspace (`app.rs`, `app/` outside `app/render_tests/`), a module used by 20 or more files (the theme,
+   settings, design tokens, the motion clock), or the chain reaches more than 60 files.
+5. A change in any crate under `crates/` that delu-pad depends on runs the whole of delu-pad.
+
+**What it does not prove.** Inside delu-pad the narrowing reads the source text, not the call graph. It does
+not follow a reference into `app.rs`, which wires every module together: a render test that draws the whole
+Workspace without naming the changed module is not selected. The output says so (`NOTE app.rs wires every
+module together and is not followed`). That is the one deliberate bet, and it is why the full run stays the
+owner's, on main (`cargo nextest run -p delu-pad`, then `scripts/ci-local.sh --post-gate`). When you are not
+sure, run `cargo nextest run -p delu-pad` yourself; it no longer takes 20 minutes.
+
+Sources: cargo metadata ([cargo book](https://doc.rust-lang.org/cargo/commands/cargo-metadata.html)); nextest
+filtersets ([nexte.st](https://nexte.st/docs/filtersets/)), `test(/regex/)` and `package(=name)`;
+`--no-tests=pass` for a selection that holds no test; test impact analysis as Fowler describes it
+([The Rise of Test Impact Analysis](https://martinfowler.com/articles/rise-test-impact-analysis.html)).
+
+## The runners
+
+- `cargo nextest run -p <crate> [filter]` is the day-to-day runner: a time per test
+  (`target/nextest/default/junit.xml`), the slow flag at 20 s, `retries = 0`. Profile and notes in
+  `.config/nextest.toml`; queue and lanes in [build-queue.md](build-queue.md).
+- `cargo test` is still the runner of the gate and CI, and the only one that runs doctests.
+- A full run of the app: `cargo nextest run -p delu-pad`. The queue gives it the heavy lane, six test threads
+  (`NEXTEST_TEST_THREADS`).
+
+## Where the time went, and what changed
+
+Measured on this Mac (18 cores, shared with other worktrees' builds: the load average was 4 to 28 during
+the runs, so the figures carry that noise). `cargo nextest run -p delu-pad`, 2966 tests, heavy lane, six
+test threads. See the table at the end for the before and after.
+
+- **Two thirds of the CPU is the key grids.** `app::render_tests::card_keys` (261 tests) took 2626 of the
+  4042 test-seconds. Each draws whole Workspaces for every place and every key. The audit's proposals 1 and 2
+  (more shards, fewer cells) are done or wait for a mutation run; what was left was a limit on how many
+  ran at once, and the cost of each.
+- **A limit of four at a time** (`key-grids`, in `.config/nextest.toml`) held the grids to a third of the
+  six threads the queue allows. It was put there for fear that many grids at once draw slower than the
+  500 ms animation guard of `keys_rule.rs`. The grids passed without it, in a full run on a machine
+  with other builds going, so the group is gone. The note in `.config/nextest.toml` says how to bring it
+  back if one ever fails only under load.
+- **The app's test binary at opt-level 0.** The dependencies (GPUI above all) were already at 3, but the app's
+  own view code was not, and the render tests are that code. `[profile.test.package.delu-pad]`
+  `opt-level = 1` took the heavy tests 1.5 to 2 times less CPU (24.5 s to 12.2 s for the slowest grid
+  test, one process, user time). Level 2 gained nothing more. An incremental rebuild after an edit took the
+  same 14 to 19 s at levels 0 and 1, because the link of the 218 MB test binary dominates.
+- **The wall clock in a test.** `phone_selection` held-finger tests counted frames and waited for the
+  autoscroll, which moves by real elapsed time per frame: at opt-level 1 the frames come faster, 400 of them
+  were less than the time the scroll needed, and two tests failed. They now step their own animation clock
+  by 16 ms a frame (`held_clock` and `tick`, with the `motion::freeze` the other tests use), so what a held
+  finger scrolls in a frame is the same on any machine. This is the same family as the audit's proposal 5
+  (one injectable clock); it is not the top cost, so the rest of proposal 5 waits.
+- **What is left.** The median test takes 0.25 s; 134 take over 5 s. The heaviest are still the key grids and
+  `held_outside`. Fewer cells (audit proposal 2) needs a mutation run to be safe; the key rule as one pure
+  function (proposal 11) is the cure. The queue's six test threads for a full run are a policy of the queue,
+  not of the tests: the same suite on 12 threads would take about half the time again.
+
+| Run | Wall time | Test CPU (sum of per-test times) |
+| --- | --- | --- |
+| before: opt-level 0, grids four at a time | 1348 s | 4042 s |
+| after: opt-level 1, grids free | RESULT_AFTER | RESULT_AFTER_CPU |
