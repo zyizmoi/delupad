@@ -4957,9 +4957,21 @@ fn a_key_added_in_the_flow_asks_consent_once_and_agreeing_spares_check_me(cx: &m
         cx.debug_bounds("gs-card").is_none(),
         "the card waits under it"
     );
+    assert!(
+        !cx.update(|_, app| crate::design::toast::titles(app))
+            .iter()
+            .any(|t| t.starts_with("Delu now uses")),
+        "the sheet is the announcement: no switch toast over its title"
+    );
     ws.update_in(cx, |w, window, cx| w.consent_confirm(window, cx));
     draw(cx, &ws, (1360., 900.));
     assert!(!consent_open(&ws, cx), "agreeing closes the sheet");
+    assert!(
+        !cx.update(|_, app| crate::design::toast::titles(app))
+            .iter()
+            .any(|t| t.starts_with("Delu now uses")),
+        "and no toast follows it: the switch was announced once"
+    );
     assert!(
         crate::settings::prefs().reader.is_confirmed(),
         "the yes is saved"
@@ -5117,4 +5129,90 @@ fn go_picker_run(cx: &mut TestAppContext, leave: &'static str) {
             "leaving with {leave} writes no pick"
         );
     }
+}
+
+/// Owner, 20 Dec 2026: a long model list in a short window. The card's picker is the Settings
+/// menu itself (`model_field_for`): capped to the window, with the filter row once the list is
+/// long, and above the card. Every row stays reachable: a model far down the list is found by
+/// typing and picked.
+#[gpui::test]
+fn the_flows_model_menu_keeps_every_row_reachable_in_a_short_window(cx: &mut TestAppContext) {
+    use crate::delu_settings::Provider;
+    crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));
+    let (ws, cx) = open_with_note(cx);
+    let size = (1352., 700.);
+    draw(cx, &ws, size);
+    open_flow(&ws, cx, 5);
+    draw(cx, &ws, size);
+    let ids: Vec<String> = (0..40).map(|i| format!("long-list-model-{i:02}")).collect();
+    let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+    cx.update(|_, app| {
+        crate::delu_settings::use_test_secrets(app);
+        crate::delu_settings::save_test_key(
+            app,
+            Provider::OpenCodeGo,
+            "oc_sk_00000000000000000001",
+        );
+    });
+    ws.update(cx, |w, cx| {
+        w.set_pref(|p| p.reader.provider = Provider::OpenCodeGo, cx);
+        // the list is already read, so opening the menu fetches nothing
+        crate::delu_settings::seed_test_live_models(cx, Provider::OpenCodeGo, &refs);
+    });
+    cx.run_until_parked();
+    ws.update(cx, |w, cx| w.reader_apply_prefs(cx));
+    draw(cx, &ws, size);
+    ws.update(cx, |w, cx| w.consent_dismiss(cx));
+    draw(cx, &ws, size);
+    let frame = |cx: &mut gpui::VisualTestContext| {
+        // frames without a resize, which would close the menu
+        ws.update(cx, |_, cx| cx.notify());
+        for _ in 0..16 {
+            let ran = cx.update(|window, cx| window.simulate_next_frame(cx));
+            cx.run_until_parked();
+            if ran == 0 {
+                break;
+            }
+        }
+    };
+    let face = cx
+        .debug_bounds("reader-model")
+        .expect("the picker is in the card");
+    cx.simulate_click(face.center(), gpui::Modifiers::none());
+    frame(cx);
+    frame(cx);
+    let menu = cx
+        .debug_bounds("reader-model-menu")
+        .expect("the menu opens");
+    assert!(
+        menu.origin.y >= gpui::px(0.) && menu.bottom() <= gpui::px(size.1),
+        "the menu stays inside the window: {menu:?}"
+    );
+    assert!(
+        cx.debug_bounds("reader-model-filter").is_some(),
+        "a long list has the Settings menu's filter row"
+    );
+    let needle = ids.last().expect("a last model").clone();
+    for ch in needle.chars() {
+        cx.simulate_keystrokes(&ch.to_string());
+        frame(cx);
+    }
+    let filter = cx
+        .debug_bounds("reader-model-filter")
+        .expect("the filter row");
+    let tap = gpui::point(filter.center().x, filter.bottom() + gpui::px(10.));
+    assert!(
+        tap.y < gpui::px(size.1),
+        "the filtered row is in the window: {tap:?}"
+    );
+    cx.simulate_click(tap, gpui::Modifiers::none());
+    frame(cx);
+    assert_eq!(
+        crate::settings::prefs()
+            .reader
+            .remembered_model(Provider::OpenCodeGo),
+        needle,
+        "the last of forty models was reached and picked"
+    );
+    crate::design::motion::set_test_level(None);
 }
