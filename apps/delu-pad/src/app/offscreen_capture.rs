@@ -28,7 +28,7 @@
 //!
 //! ```sh
 //! NPE_SHOT=/tmp/shot.png NPE_LIB=/tmp/lib NPE_NOTE=Blocks NPE_SIZE=1000x900 \
-//!   cargo test -p delu-pad --bin delu-pad note_page_offscreen -- --exact
+//!   cargo xtask shot note-page
 //! ```
 
 use crate::app::Workspace;
@@ -69,6 +69,7 @@ fn checked_lib() -> std::path::PathBuf {
 }
 
 #[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot note-page"]
 fn note_page_offscreen() {
     let Ok(shot) = std::env::var("NPE_SHOT") else {
         return;
@@ -841,6 +842,7 @@ fn note_page_offscreen() {
 /// recover-working, recover-done, consent-recover, remove, delete),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
 #[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot dsync"]
 fn dsync_offscreen() {
     let Some(shot_raw) = std::env::var("DSYNC_SHOT").ok() else {
         return;
@@ -1056,9 +1058,10 @@ fn dsync_offscreen() {
 ///
 /// ```sh
 /// AI_SHOT=target/shots/ai-settings/in-use-anthropic-light-1280.png \
-///   cargo test -p delu-pad --bin delu-pad ai_settings_offscreen -- --exact
+///   cargo xtask shot ai-settings
 /// ```
 #[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot ai-settings"]
 fn ai_settings_offscreen() {
     use crate::delu_settings::{KeyCheck, Provider, ReaderUi};
     let Some(out_raw) = std::env::var("AI_SHOT").ok() else {
@@ -1441,9 +1444,10 @@ fn ai_settings_offscreen() {
 ///
 /// ```sh
 /// TONE_SHOT_DIR=target/shots/tone-live \
-///   cargo test -p delu-pad --bin delu-pad tone_sheet_offscreen -- --exact
+///   cargo xtask shot tone-sheet
 /// ```
 #[test]
+#[ignore = "a picture tool, not a check: run it with cargo xtask shot tone-sheet"]
 fn tone_sheet_offscreen() {
     use crate::delu_reader::state::{Card, CoreKind};
     use delu_annot::{Anchor, Annotation, Author, Kind};

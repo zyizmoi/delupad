@@ -1043,7 +1043,10 @@ pub fn font_changed(cx: &mut App) {
 /// Tell the OS which look the app wants (macOS: the window material, menus
 /// and dialogs follow it); empty follows the system.
 pub fn apply_appearance(pref: &str) {
-    #[cfg(target_os = "macos")]
+    // Not in a test process: `[NSApplication sharedApplication]` registers the process with the
+    // window server as an app, and a test run is one process for each test under nextest (an app
+    // opening and closing for every test). No test reads the OS's look; they read the preference.
+    #[cfg(all(target_os = "macos", not(test)))]
     // SAFETY: called on the main thread (startup and settings handlers), where AppKit may be
     // used. NSApplication.sharedApplication is the process singleton; NSString and
     // NSAppearance class methods take a valid NUL-terminated C string (a `c""` literal) and
@@ -1067,7 +1070,7 @@ pub fn apply_appearance(pref: &str) {
         };
         let _: () = msg_send![app, setAppearance: look];
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(any(not(target_os = "macos"), test))]
     let _ = pref;
 }
 
