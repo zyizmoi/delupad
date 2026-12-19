@@ -431,6 +431,10 @@ impl RigClient {
     async fn send_once(
         &self,
         req: &CompletionRequest,
+        #[cfg_attr(
+            target_family = "wasm",
+            expect(unused_variables, reason = "the browser has no timer to apply it")
+        )]
         budget: Duration,
     ) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
         let built = plan::build(req, &self.auth).map_err(|e| (e, false, None))?;
