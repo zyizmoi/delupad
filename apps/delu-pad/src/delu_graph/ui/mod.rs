@@ -1,5 +1,5 @@
 //! The idea graph's screens (docs/spec/specs/idea-visualisation.md 6, design/mockup-ideas.html): the Connections panel,
-//! the Graph with its canvas, Tensions, the Proposed queue and the Table. They read the model's API
+//! the Graph with its canvas, Tensions and the Table. They read the model's API
 //! ([super::GraphModel]) and keep only view state here. Nothing in this tree writes a note: Confirm and undo go
 //! through [crate::app::Workspace::graph_confirm] and friends.
 
@@ -12,8 +12,11 @@ pub(crate) mod compare;
 pub(crate) mod compass;
 pub(crate) mod excerpts;
 pub(crate) mod graph_view;
+pub(crate) mod last_line;
 pub(crate) mod lists;
 pub(crate) mod loose;
+pub(crate) mod more;
+pub(crate) mod note_cards;
 pub(crate) mod page;
 pub(crate) mod paint;
 pub(crate) mod panel;
@@ -40,7 +43,6 @@ use scene::{ALL_ON, Camera, Filter, Frame, ONLY_TENSIONS, PathMark, Scene};
 pub(crate) enum Mode {
     Graph,
     Tensions,
-    Proposed,
     Table,
 }
 
@@ -50,7 +52,6 @@ impl Mode {
         match self {
             Self::Graph => 0,
             Self::Tensions => 1,
-            Self::Proposed => 2,
             Self::Table => 3,
         }
     }
@@ -58,56 +59,57 @@ impl Mode {
     /// The view of a [`Mode::code`]; the Graph for anything else.
     pub(crate) fn from_code(code: u8) -> Self {
         match code {
-            1 => Self::Tensions,
-            2 => Self::Proposed,
+            // 2 was the queue of proposals: an old history entry opens Tensions.
+            1 | 2 => Self::Tensions,
             3 => Self::Table,
             _ => Self::Graph,
         }
     }
 }
 
-/// What the Connections panel's filter chips keep on screen: one list, group
-/// headings, and only the matching group under a chip other than All. The
-/// while-you-write passages ("Near this paragraph") are Related items, not a
-/// chip of their own (gallery redesign, 15 Dec 2026).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// The list's four chips. There is one set of hidden line types, shared with the Graph's own
+/// row of chips ([GraphUi::mask]); each of these is a ready-made set of it, and a set made in
+/// the Graph that is none of the four leaves no chip chosen. The while-you-write passages
+/// ("Near this paragraph") are Similar items, not a chip of their own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PanelFilter {
-    #[default]
     All,
     Tensions,
-    Related,
+    Similar,
     Links,
 }
 
 impl PanelFilter {
+    const CHIPS: [Self; 4] = [Self::All, Self::Tensions, Self::Similar, Self::Links];
+
+    /// The line types this chip shows.
+    pub(crate) fn mask(self) -> u16 {
+        match self {
+            Self::All => ALL_ON,
+            Self::Tensions => ONLY_TENSIONS,
+            Self::Similar => ALL_ON & !(Filter::Links.bit() | Filter::Pulls.bit()),
+            Self::Links => Filter::Links.bit(),
+        }
+    }
+
+    /// The chip that shows exactly these types, if one does.
+    pub(crate) fn of_mask(mask: u16) -> Option<Self> {
+        Self::CHIPS.into_iter().find(|f| f.mask() == mask)
+    }
+
+    /// The chip's element id in the list's row.
+    pub(crate) fn id(self) -> gpui::ElementId {
+        gpui::ElementId::Name(format!("cx-chip-{}", self.label()).into())
+    }
+
     /// The chip's label (the mockup's filter chips).
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::All => "All",
             Self::Tensions => "Tensions",
-            Self::Related => "Related",
+            Self::Similar => "Similar",
             Self::Links => "Links",
         }
-    }
-}
-
-/// The chip a relation type belongs to, proposed or confirmed alike: a proposed
-/// pulls-against is a tension, a proposed backs-up/expands-on/same-question is
-/// related, and anything link-shaped is a link. Similar passages are related
-/// (they are how the note relates; the Live chip is the while-you-write query
-/// over the current paragraph, a different item with its own provenance).
-pub(crate) fn panel_chip_of(ty: delu_graph::EdgeType) -> PanelFilter {
-    use delu_graph::EdgeType as Ty;
-    match ty {
-        Ty::PullsAgainst => PanelFilter::Tensions,
-        Ty::LinksTo | Ty::Embeds | Ty::RelatesTo => PanelFilter::Links,
-        Ty::Supports
-        | Ty::ExpandsOn
-        | Ty::SameQuestion
-        | Ty::SimilarTo
-        | Ty::Cites
-        | Ty::Tagged => PanelFilter::Related,
-        _ => PanelFilter::Related,
     }
 }
 
@@ -122,10 +124,8 @@ pub(crate) fn panel_chip_of(ty: delu_graph::EdgeType) -> PanelFilter {
 pub(crate) struct PanelCounts {
     pub all: usize,
     pub tensions: usize,
-    pub related: usize,
+    pub similar: usize,
     pub links: usize,
-    /// Proposals among the above (the top bar chip's third figure).
-    pub proposed: usize,
 }
 
 impl PanelCounts {
@@ -134,7 +134,7 @@ impl PanelCounts {
         match filter {
             PanelFilter::All => self.all,
             PanelFilter::Tensions => self.tensions,
-            PanelFilter::Related => self.related,
+            PanelFilter::Similar => self.similar,
             PanelFilter::Links => self.links,
         }
     }
@@ -180,7 +180,6 @@ pub(crate) struct PanelPreview {
 pub(crate) struct PanelPos {
     pub(crate) open: bool,
     pub(crate) expanded: Option<PanelPreview>,
-    pub(crate) filter: PanelFilter,
     pub(crate) scroll_y: f32,
 }
 
@@ -260,31 +259,41 @@ pub(crate) struct PathState {
     pub(crate) reveal: std::cell::Cell<Option<(u64, web_time::Instant)>>,
 }
 
-/// A Confirm result waiting on the toast with Undo.
+/// What a pick did, waiting on the toast with Undo.
 #[derive(Debug, Clone)]
 pub(crate) struct UndoToast {
     pub(crate) text: String,
-    pub(crate) edge: Option<delu_graph::EdgeId>,
+    /// A pick from a card's menu, for its Undo.
+    pub(crate) pick: Option<Rc<crate::delu_graph::glue::PickedHere>>,
+    /// A pick that could not be saved, for Try again.
+    pub(crate) retry: Option<Rc<(delu_graph::Card, delu_graph::Pick)>>,
 }
+
+/// Queries run, hits held and whether they are for this note.
+type LiveState = (usize, usize, bool);
 
 /// What the engine answered for the last draw. Pan, zoom and hover redraw many times a second with the model
 /// unchanged, so these are asked once and dropped when the model changes (`gx_changed`).
 #[derive(Default)]
 pub(crate) struct Memo {
     /// Proposals and tensions in the library, for the top bar.
-    counts: Option<(usize, usize)>,
+    counts: Option<usize>,
+    /// The open note's count in the top bar, keyed by the note and the state of its
+    /// near-this-paragraph hits (the rest it counts changes only with the model).
+    chip: Option<(String, LiveState, (usize, usize))>,
     /// The tensions of the library (`None`) or of one note: the one list the chip, the page, its strip and
     /// the move keys all read.
-    tensions: Option<(Option<String>, Rc<Vec<delu_graph::Tension>>)>,
+    tensions: Option<Rc<Vec<delu_graph::Tension>>>,
+    note_tensions: Option<(String, Rc<Vec<delu_graph::Tension>>)>,
     /// Connections of a note, by relation.
     connections: Option<(
         String,
         Rc<Vec<(delu_graph::EdgeType, Vec<delu_graph::Hop>)>>,
     )>,
-    /// A note's direct neighbours, for the compass.
-    neighbours: Option<(String, Rc<Vec<delu_graph::Hop>>)>,
-    /// A note's proposals.
-    proposals: Option<(String, Rc<Vec<super::core::ProposalCard>>)>,
+    /// Each note's cards, and whether it could be written when they were made.
+    cards: HashMap<String, (bool, Rc<Vec<delu_graph::Card>>)>,
+    /// The opening paragraph of notes a card quotes.
+    openings: HashMap<String, String>,
     /// A note's shared tags (tag, sharing notes), for the panel's Related group.
     tags: Option<(String, Rc<Vec<(String, usize)>>)>,
     /// A note's shared citation sources, for the panel's Related group.
@@ -360,11 +369,13 @@ pub(crate) struct ZoomLanded {
 pub(crate) struct GraphUi {
     /// The engine's answers kept between draws.
     pub(crate) memo: RefCell<Memo>,
+    /// How often a note's cards were copied into a list, for the tests of what a draw costs.
+    #[cfg(test)]
+    pub(crate) listed: std::cell::Cell<usize>,
     pub(crate) mode: Mode,
     /// The note's Connections sheet/column, only while its note is on screen.
     pub(crate) note_connections: bool,
     /// The panel's filter chip (`All` shows every group).
-    pub(crate) panel_filter: PanelFilter,
     /// The Connections row previewed in place, if any (slice A): a tap on a row or a
     /// mini-graph node expands it here instead of navigating. Session-only; the panel
     /// snapshot in the navigation history carries it across an Open and back.
@@ -391,7 +402,7 @@ pub(crate) struct GraphUi {
     pub(crate) loose_open: bool,
     pub(crate) loose_sel: usize,
     pub(crate) loose_scroll: gpui::UniformListScrollHandle,
-    /// Which card of Tensions or Proposed has the keyboard.
+    /// Which card of Tensions has the keyboard.
     pub(crate) card: usize,
     /// Tensions the writer pinned: they stay at the top of the page and survive a narrow scope.
     pub(crate) pinned: HashSet<delu_graph::EdgeId>,
@@ -399,10 +410,11 @@ pub(crate) struct GraphUi {
     pub(crate) table_row: usize,
     /// The Table's virtualised list scroll, for the visible range and arrow navigation.
     pub(crate) table_scroll: gpui::UniformListScrollHandle,
-    /// The scope of Tensions and Proposed: only the open note.
+    /// The scope of Tensions: only the open note.
     pub(crate) only_this: bool,
     /// The scope button and its menu.
     pub(crate) scope: scope::ScopeUi,
+    pub(crate) more: more::MoreUi,
     pub(crate) sort: (usize, bool),
     pub(crate) peek: Option<u32>,
     /// The pointer is on the peek card, and the pending close of a card the pointer left the line of: the
@@ -412,11 +424,19 @@ pub(crate) struct GraphUi {
     /// A path is being drawn: the canvas asks for frames until it is whole.
     pub(crate) revealing: std::cell::Cell<bool>,
     pub(crate) toast: Option<UndoToast>,
+    /// The card whose menu is open, by its two notes.
+    pub(crate) card_menu: Option<note_cards::CardKey>,
+    /// Where each card's line was drawn, for its menu.
+    pub(crate) card_anchors:
+        Rc<std::cell::RefCell<HashMap<note_cards::CardKey, gpui::Bounds<gpui::Pixels>>>>,
+    /// Each card line's focus.
+    pub(crate) card_focus: HashMap<note_cards::CardKey, gpui::FocusHandle>,
+    /// The groups and order of the open note's cards as they were at its first pick: a
+    /// marked card keeps its place until the list is next opened.
+    pub(crate) kept: Option<(String, Vec<(delu_graph::NoteKey, note_cards::Group)>)>,
     /// The pending clear of the current toast. Stored (and replaced by each new
     /// toast) so an earlier toast's timer cannot clear a newer toast early.
     pub(crate) toast_task: Option<gpui::Task<()>>,
-    /// The relation just confirmed and when: its line is drawn in over `--dur-medium`.
-    pub(crate) drawn: Option<(delu_graph::EdgeId, web_time::Instant)>,
     /// The "Find a note" field in the top bar, made on first draw, and its subscription and focus marks.
     pub(crate) find_field: Option<gpui::Entity<crate::input::TextField>>,
     pub(crate) find_subs: Vec<gpui::Subscription>,
@@ -470,7 +490,8 @@ pub(crate) struct GraphUi {
     pub(crate) live_for: Option<LiveQuery>,
     pub(crate) live_wake: Option<gpui::Task<()>>,
     pub(crate) live_queries_run: usize,
-    pub(crate) live_consent: bool,
+    /// The list's last line (§5.2), [last_line].
+    pub(crate) line: last_line::LineState,
     /// (note, paragraph hash) of the last query that actually ran: the same context
     /// text is never queried twice (owner, CPU first). Cleared on switch-off.
     pub(crate) live_queried: Option<(String, u64)>,
@@ -480,10 +501,11 @@ impl Default for GraphUi {
     fn default() -> Self {
         Self {
             memo: RefCell::default(),
+            #[cfg(test)]
+            listed: Default::default(),
             loose_sel: 0,
             mode: Mode::Graph,
             note_connections: false,
-            panel_filter: PanelFilter::All,
             focus_edge: None,
             expanded: None,
             mask: ALL_ON,
@@ -503,6 +525,7 @@ impl Default for GraphUi {
             table_scroll: gpui::UniformListScrollHandle::new(),
             only_this: false,
             scope: scope::ScopeUi::default(),
+            more: more::MoreUi::default(),
             days: RefCell::default(),
             sort: (1, false),
             peek: None,
@@ -510,8 +533,11 @@ impl Default for GraphUi {
             peek_close: None,
             revealing: std::cell::Cell::new(false),
             toast: None,
+            card_menu: None,
+            card_anchors: Rc::default(),
+            card_focus: HashMap::new(),
+            kept: None,
             toast_task: None,
-            drawn: None,
             find_field: None,
             find_subs: Vec::new(),
             scene: None,
@@ -540,7 +566,7 @@ impl Default for GraphUi {
             live_for: None,
             live_wake: None,
             live_queries_run: 0,
-            live_consent: false,
+            line: Default::default(),
             live_queried: None,
         }
     }
@@ -673,7 +699,7 @@ impl Workspace {
         self.gx.fit_next = true;
     }
 
-    /// Switches the Graph's view (Links, Tensions, Proposed, Table). The view is a
+    /// Switches the Graph's view (Links, Tensions, Table). The view is a
     /// position on the one Graph history entry, not a place of its own: the switch
     /// retargets that entry in place (`NavHistory::visit`), so Back leaves the Graph
     /// in one step from any view; the one left keeps its focus and camera.
@@ -760,7 +786,7 @@ impl Workspace {
             self.graph.update(cx, |g, cx| g.retry_pending_layout(cx));
             let g = self.graph.read(cx);
             // engine busy (a big library updating in the background): keep the last drawn state
-            let Some(data) = g.data() else {
+            let (Some(data), Some(cards)) = (g.data(), g.card_table()) else {
                 return self.gx.scene.clone();
             };
             // a layout is on its way for the graph that was built: the notes are not where it puts them yet
@@ -787,7 +813,7 @@ impl Workspace {
                 }
             };
             // a layout that moved the notes settles them from where they were (design/motion.md, "Graph")
-            let s = Scene::build(data, g.positions(), &areas, |k| g.area_of(k), &days)
+            let s = Scene::build(data, cards, g.positions(), &areas, |k| g.area_of(k), &days)
                 .settle_from(self.gx.scene.as_deref());
             // a camera Back restored follows a layout that came out at another scale or place
             if let Some((rel, cam)) = self.gx.restored
@@ -977,8 +1003,7 @@ impl Workspace {
             let ix = scene
                 .edges
                 .iter()
-                .position(|e| e.rels.iter().any(|(_, id, _)| id == edge))?
-                as u32;
+                .position(|e| e.rels.iter().any(|(_, id)| id == edge))? as u32;
             let line = scene.edges.get(ix as usize)?;
             if !scene.adj[line.a as usize].contains(&ix)
                 || !scene.adj[line.b as usize].contains(&ix)
@@ -995,21 +1020,18 @@ impl Workspace {
     }
 
     /// Test only: pin the top-bar counts the memo serves (the width sweeps'
-    /// Proposed/Tensions mixes), as `set_touch_for_test` pins the pointer.
+    /// Tensions figures), as `set_touch_for_test` pins the pointer.
     #[cfg(test)]
-    pub(crate) fn gx_force_counts(&self, counts: (usize, usize)) {
+    pub(crate) fn gx_force_counts(&self, counts: usize) {
         self.gx.memo.borrow_mut().counts = Some(counts);
     }
 
-    /// Proposals and tensions in the library (top bar counts), asked once per model change.
-    pub(crate) fn gx_counts(&self, cx: &gpui::App) -> (usize, usize) {
+    /// Tensions in the library (the top bar's count), asked once per model change.
+    pub(crate) fn gx_counts(&self, cx: &gpui::App) -> usize {
         if let Some(c) = self.gx.memo.borrow().counts {
             return c;
         }
-        let c = (
-            self.graph.read(cx).proposals(None).len(),
-            self.gx_tensions_of(None, cx).len(),
-        );
+        let c = self.gx_tensions_of(None, cx).len();
         self.gx.memo.borrow_mut().counts = Some(c);
         c
     }
@@ -1022,13 +1044,27 @@ impl Workspace {
         scope: Option<&str>,
         cx: &gpui::App,
     ) -> Rc<Vec<delu_graph::Tension>> {
-        if let Some((k, v)) = &self.gx.memo.borrow().tensions
-            && k.as_deref() == scope
-        {
-            return v.clone();
+        // The library's list and one note's are both kept: a page cut to one note asks for
+        // both on each draw.
+        let memo = self.gx.memo.borrow();
+        let kept = match scope {
+            None => memo.tensions.clone(),
+            Some(s) => memo
+                .note_tensions
+                .as_ref()
+                .filter(|(k, _)| k == s)
+                .map(|(_, v)| v.clone()),
+        };
+        drop(memo);
+        if let Some(v) = kept {
+            return v;
         }
         let v = Rc::new(self.graph.read(cx).tensions(scope));
-        self.gx.memo.borrow_mut().tensions = Some((scope.map(str::to_owned), v.clone()));
+        let mut memo = self.gx.memo.borrow_mut();
+        match scope {
+            None => memo.tensions = Some(v.clone()),
+            Some(s) => memo.note_tensions = Some((s.to_owned(), v.clone())),
+        }
         v
     }
 
@@ -1068,43 +1104,39 @@ impl Workspace {
             let Some(engine) = g.engine() else {
                 return Rc::new(Vec::new());
             };
+            // One row per pair, as its line leads: the edge that says the card's word.
             for e in &scene.edges {
                 if e.mask & self.gx.mask == 0 {
                     continue;
                 }
-                for (ty, id, proposed) in &e.rels {
-                    if scene::Filter::of(*ty).bit() & self.gx.mask == 0 {
-                        continue;
-                    }
-                    let Some(v) = engine.edge(id) else { continue };
-                    let name = |ep: &delu_graph::Endpoint| match ep {
-                        delu_graph::Endpoint::Note { title, .. } => title.clone(),
-                        _ => String::new(),
-                    };
-                    let source = match v.origin {
-                        delu_graph::Origin::Authored if v.key.is_some() => "your key",
-                        delu_graph::Origin::Authored => "you",
-                        delu_graph::Origin::Computed => "Delu",
-                        _ => "Delu",
-                    };
-                    rows.push(lists::TableRow {
-                        id: id.clone(),
-                        from: name(&v.from),
-                        to: name(&v.to),
-                        to_path: v
-                            .to
-                            .note()
-                            .map_or_else(String::new, |k| k.as_str().to_owned()),
-                        ty: *ty,
-                        proposed: *proposed,
-                        source,
-                        strength: matches!(
-                            ty,
-                            delu_graph::EdgeType::SimilarTo | delu_graph::EdgeType::SameQuestion
-                        )
-                        .then_some(v.weight),
-                    });
-                }
+                let Some((ty, id)) = e.rels.first() else {
+                    continue;
+                };
+                let Some(v) = engine.edge(id) else { continue };
+                let (a, b) = (&scene.nodes[e.a as usize], &scene.nodes[e.b as usize]);
+                // From the note the edge starts at.
+                let (from, to) = if v.from.note() == Some(&b.key) {
+                    (b, a)
+                } else {
+                    (a, b)
+                };
+                let source = match v.origin {
+                    delu_graph::Origin::Authored => "you",
+                    _ => "Delu",
+                };
+                rows.push(lists::TableRow {
+                    id: id.clone(),
+                    from: from.title.clone(),
+                    to: to.title.clone(),
+                    to_path: to.key.as_str().to_owned(),
+                    ty: *ty,
+                    source,
+                    strength: matches!(
+                        ty,
+                        delu_graph::EdgeType::SimilarTo | delu_graph::EdgeType::SameQuestion
+                    )
+                    .then_some(v.weight),
+                });
             }
         }
         let (col, desc) = self.gx.sort;
@@ -1142,34 +1174,6 @@ impl Workspace {
         }
         let v = Rc::new(self.graph.read(cx).connections(me));
         self.gx.memo.borrow_mut().connections = Some((me.to_owned(), v.clone()));
-        v
-    }
-
-    /// A note's direct neighbours, asked once per model change.
-    pub(crate) fn gx_neighbours1(&self, me: &str, cx: &gpui::App) -> Rc<Vec<delu_graph::Hop>> {
-        if let Some((k, v)) = &self.gx.memo.borrow().neighbours
-            && k == me
-        {
-            return v.clone();
-        }
-        let v = Rc::new(self.graph.read(cx).neighbours(me, 1));
-        self.gx.memo.borrow_mut().neighbours = Some((me.to_owned(), v.clone()));
-        v
-    }
-
-    /// A note's proposals, asked once per model change.
-    pub(crate) fn gx_proposals_of(
-        &self,
-        me: &str,
-        cx: &gpui::App,
-    ) -> Rc<Vec<super::core::ProposalCard>> {
-        if let Some((k, v)) = &self.gx.memo.borrow().proposals
-            && k == me
-        {
-            return v.clone();
-        }
-        let v = Rc::new(self.graph.read(cx).proposals(Some(me)));
-        self.gx.memo.borrow_mut().proposals = Some((me.to_owned(), v.clone()));
         v
     }
 
@@ -1214,49 +1218,6 @@ impl Workspace {
         v
     }
 
-    /// The notes that already have an entry in Related's relation groups for `me`:
-    /// a proposed or confirmed supports/expands_on/same_question hop, or a related
-    /// proposal. One entry per note in the group (owner, 15 Dec 2026): the
-    /// suggestion wins and carries its passage, so the similar lists never name
-    /// the same note again.
-    pub(crate) fn gx_related_entry_notes(
-        &self,
-        me: &str,
-        cx: &gpui::App,
-    ) -> Vec<delu_graph::NoteKey> {
-        let mut out: Vec<delu_graph::NoteKey> = Vec::new();
-        for p in self.gx_proposals_of(me, cx).iter() {
-            if panel_chip_of(p.ty) != PanelFilter::Related {
-                continue;
-            }
-            let other = if p.left.as_str() == me {
-                &p.right
-            } else {
-                &p.left
-            };
-            out.push(other.clone());
-        }
-        for (ty, hops) in self.gx_connections(me, cx).iter() {
-            // A shared citation never suppresses a near passage from the same
-            // note (review High): cites are not related entries.
-            if *ty == delu_graph::EdgeType::SimilarTo
-                || *ty == delu_graph::EdgeType::Cites
-                || panel_chip_of(*ty) != PanelFilter::Related
-            {
-                continue;
-            }
-            for h in hops {
-                if h.edge.status == delu_graph::Status::Proposed {
-                    continue;
-                }
-                if let Some(k) = h.other.note() {
-                    out.push(k.clone());
-                }
-            }
-        }
-        out
-    }
-
     /// The near-this-paragraph hits for `me`, one per note (the best hit the
     /// query returned for it): the similar list shows no note twice, and a note
     /// with a related suggestion or relation never appears here too — the
@@ -1265,7 +1226,13 @@ impl Workspace {
         if !self.gx.live_for.as_ref().is_some_and(|f| f.note_rel == me) {
             return Vec::new();
         }
-        let taken = self.gx_related_entry_notes(me, cx);
+        // A note that has a link, a mark or a find has its own card, which carries it.
+        let taken: Vec<delu_graph::NoteKey> = self
+            .gx_cards(me, cx)
+            .iter()
+            .filter(|c| !note_cards::only_similar(c))
+            .map(|c| c.other().clone())
+            .collect();
         let mut out: Vec<LiveHit> = Vec::new();
         for hit in &self.gx.live_hits {
             if taken.iter().any(|k| k == &hit.key) {
@@ -1278,98 +1245,62 @@ impl Workspace {
         out
     }
 
-    /// The similar passages elsewhere in the library: the confirmed Similar
-    /// hops of `me`, one per other note (its first, best-ranked hop), leaving
-    /// out every note the near-this-paragraph list already shows, so the one
-    /// similar list (near first, then elsewhere) never names a note twice.
-    pub(crate) fn gx_elsewhere(&self, me: &str, cx: &gpui::App) -> Vec<delu_graph::Hop> {
-        // Only the near list's notes are left out (the one similar list never
-        // repeats a note). A related suggestion for the same note as an
-        // elsewhere passage is two groups, not one entry twice — the owner's
-        // case (near passage + backs-up) is handled in `gx_near_hits`.
-        let near_keys: Vec<delu_graph::NoteKey> = self
-            .gx_near_hits(me, cx)
-            .iter()
-            .map(|h| h.key.clone())
-            .collect();
-        let mut out: Vec<delu_graph::Hop> = Vec::new();
-        for (ty, hops) in self.gx_connections(me, cx).iter() {
-            if *ty != delu_graph::EdgeType::SimilarTo {
-                continue;
-            }
-            for h in hops {
-                if h.edge.status == delu_graph::Status::Proposed {
-                    continue;
-                }
-                let Some(key) = h.other.note() else {
-                    continue;
-                };
-                if near_keys.iter().any(|k| k == key) {
-                    continue;
-                }
-                if out.iter().any(|o| o.other.note().is_some_and(|k| k == key)) {
-                    continue;
-                }
-                out.push(h.clone());
-            }
-        }
-        out
-    }
-
     /// How many panel items each chip holds for `me` (see [`PanelCounts`]): the one
     /// function the header, the chips, the top bar's Links button and the Graph's
-    /// side panel read, so every count on screen is the same count.
+    /// side panel read, so every count on screen is the same count. A linked note that
+    /// agrees stands under Similar and under Links; All counts it once.
     pub(crate) fn gx_panel_counts(&self, me: &str, cx: &gpui::App) -> PanelCounts {
-        // Every count mirrors the rows `gx_groups` renders (owner, 15 Dec 2026:
-        // a count must always equal the rows under it): confirmed hops only
-        // (proposals count once, as their cards), similar passages as the one
-        // near + elsewhere list, tags as their pills, links as the merged
-        // per-note entries. Types no group renders (cites, tagged-to-a-tag)
-        // count nowhere.
-        let mut c = PanelCounts::default();
-        let conns = self.gx_connections(me, cx);
-        let hop_count = |tys: &[delu_graph::EdgeType]| -> usize {
-            conns
+        let listed = self.gx_listed(me, cx);
+        let near = self.gx_near_hits(me, cx).len();
+        let tags = self.gx_shared_tags(me, cx).len();
+        let cites = self.gx_cites(me, cx).len();
+        let in_chip = |f: PanelFilter| {
+            let mask = f.mask();
+            let of = |kind: Filter, n: usize| if mask & kind.bit() != 0 { n } else { 0 };
+            listed
                 .iter()
-                .filter(|(t, _)| tys.contains(t))
-                .flat_map(|(_, hs)| hs.iter())
-                .filter(|h| h.edge.status != delu_graph::Status::Proposed)
+                .filter(|(_, card)| note_cards::in_filter(card, mask))
                 .count()
+                + of(Filter::Similar, near)
+                + of(Filter::Tags, tags)
+                + of(Filter::Cites, cites)
         };
-        use delu_graph::EdgeType as Ty;
-        c.tensions = hop_count(&[Ty::PullsAgainst]);
-        c.related = hop_count(&[Ty::SameQuestion, Ty::Supports, Ty::ExpandsOn])
-            + self.gx_near_hits(me, cx).len()
-            + self.gx_elsewhere(me, cx).len()
-            + self.gx_shared_tags(me, cx).len()
-            + self.gx_cites(me, cx).len();
-        c.links = self.gx_link_entries(me, cx).len();
-        let props = self.gx_proposals_of(me, cx);
-        c.proposed = props.len();
-        let add = |chip: PanelFilter, n: usize, c: &mut PanelCounts| match chip {
-            PanelFilter::Tensions => c.tensions += n,
-            PanelFilter::Related => c.related += n,
-            PanelFilter::Links => c.links += n,
-            _ => {}
-        };
-        for p in props.iter() {
-            add(panel_chip_of(p.ty), 1, &mut c);
+        PanelCounts {
+            all: in_chip(PanelFilter::All),
+            tensions: in_chip(PanelFilter::Tensions),
+            similar: in_chip(PanelFilter::Similar),
+            links: in_chip(PanelFilter::Links),
         }
-        c.all = c.tensions + c.related + c.links;
-        c
     }
 
-    /// Counts for the top bar's chip: panel items, tensions among them, proposals among them.
-    pub(crate) fn gx_chip(&self, cx: &gpui::App) -> Option<(usize, usize, usize)> {
+    /// Counts for the top bar's chip: panel items, and tensions among them.
+    pub(crate) fn gx_chip(&self, cx: &gpui::App) -> Option<(usize, usize)> {
         // the reader keeps the last note's path when the open note is deleted; the chip is the open note's
         self.current.as_ref()?;
         let path = self.reader.path.as_deref()?;
+        let live = (
+            self.gx.live_queries_run,
+            self.gx.live_hits.len(),
+            self.gx
+                .live_for
+                .as_ref()
+                .is_some_and(|f| f.note_rel == path),
+        );
+        // drawn on every key press: worked out once, then read
+        if let Some((note, state, count)) = &self.gx.memo.borrow().chip
+            && note == path
+            && *state == live
+        {
+            return Some(*count);
+        }
         let c = self.gx_panel_counts(path, cx);
-        Some((c.all, c.tensions, c.proposed))
+        let count = (c.all, c.tensions);
+        self.gx.memo.borrow_mut().chip = Some((path.to_owned(), live, count));
+        Some(count)
     }
 
-    /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T only tensions, P path, A and D on the
-    /// focused proposal, up and down move between cards, [ and ] the depth, Enter opens the note, Esc backs out.
+    /// A key in the Graph view (spec 6.13): 1 to 8 toggle the relation chips, T only tensions, P path,
+    /// up and down move between cards, [ and ] the depth, Enter opens the note, Esc backs out.
     /// True when the key was used.
     pub(crate) fn gx_key(
         &mut self,
@@ -1379,6 +1310,10 @@ impl Workspace {
     ) -> bool {
         // a text input has the caret: its keys are not commands (one rule for every page)
         if crate::design::focus::typing(window) {
+            return false;
+        }
+        // ↩ on a focused button is that button's, not the page's.
+        if key == "enter" && crate::design::focus::on_button(window) {
             return false;
         }
         if self.gx.loose_open
@@ -1439,7 +1374,7 @@ impl Workspace {
         let n = if self.gx.mode == Mode::Tensions {
             self.gx_tensions_of(None, cx).len()
         } else {
-            self.graph.read(cx).proposals(None).len()
+            0
         };
         match key {
             "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8"
@@ -1487,33 +1422,7 @@ impl Workspace {
             }
             "down" if n > 0 => self.gx.card = (self.gx.card + 1).min(n - 1),
             "up" => self.gx.card = self.gx.card.saturating_sub(1),
-            "a" | "d" => {
-                let scope = if self.gx.mode == Mode::Proposed {
-                    None
-                } else {
-                    self.gx
-                        .selected
-                        .clone()
-                        .or_else(|| self.reader.path.clone())
-                };
-                let list = self.graph.read(cx).proposals(scope.as_deref());
-                let Some(card) = list
-                    .get(if self.gx.mode == Mode::Proposed {
-                        self.gx.card
-                    } else {
-                        0
-                    })
-                    .cloned()
-                else {
-                    return true;
-                };
-                if key == "a" {
-                    self.gx_confirm(&card, scope.as_deref(), window, cx);
-                } else {
-                    self.gx_dismiss(&card.edge, window, cx);
-                }
-            }
-            "enter" if matches!(self.gx.mode, Mode::Tensions | Mode::Proposed) => {
+            "enter" if self.gx.mode == Mode::Tensions => {
                 if !self.gx_compare_focused(cx) {
                     return true;
                 }
@@ -1733,9 +1642,7 @@ mod find_tests {
 /// limit while expanding (the panel's view chains are the deepest in the crate).
 #[cfg(test)]
 mod live_panel_tests {
-    use crate::delu_graph::ui::panel::{LiveState, live_hit_dismissed, live_state, shown_quote};
-    use crate::delu_sync::EmbedPhase;
-    use crate::delu_sync::capability::MeaningSearch;
+    use crate::delu_graph::ui::panel::{live_hit_dismissed, shown_quote};
     use delu_graph::{EdgeType, NoteKey};
 
     #[test]
@@ -1749,206 +1656,6 @@ mod live_panel_tests {
             shown_quote("already marked\u{2026}", true),
             "already marked\u{2026}",
             "never two ellipses"
-        );
-    }
-
-    /// The group's state is a pure read of capability, preference, phase, index
-    /// readiness and hits — off by default, the browser build desktop-only.
-    #[test]
-    fn live_state_covers_every_group_state() {
-        let off = EmbedPhase::Off;
-        let state = |cap: MeaningSearch,
-                     pref: bool,
-                     consent: bool,
-                     phase: &EmbedPhase,
-                     pct: Option<u8>,
-                     verifying: bool,
-                     ready: bool,
-                     hits: usize| {
-            live_state(
-                cap, pref, consent, phase, pct, verifying, ready, hits, false,
-            )
-        };
-        let building = |cap: MeaningSearch, phase: &EmbedPhase, ready: bool, hits: usize| {
-            live_state(cap, true, false, phase, None, false, ready, hits, true)
-        };
-        assert_eq!(
-            state(
-                MeaningSearch::DesktopOnly,
-                true,
-                false,
-                &off,
-                None,
-                false,
-                true,
-                3
-            ),
-            LiveState::DesktopOnly
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                false,
-                false,
-                &off,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Off
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                false,
-                true,
-                &off,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Consent
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Downloading,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Downloading(None)
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Downloading,
-                Some(42),
-                false,
-                false,
-                0
-            ),
-            LiveState::Downloading(Some(42))
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Downloading,
-                Some(100),
-                true,
-                false,
-                0
-            ),
-            LiveState::Verifying,
-            "the check after the last byte is verifying, not downloading"
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Verifying,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Verifying
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::Ready,
-                true,
-                false,
-                &EmbedPhase::Loading,
-                None,
-                false,
-                true,
-                2
-            ),
-            LiveState::Loading,
-            "loading the model is its own state, never indexing"
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &EmbedPhase::Failed("offline".into()),
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Failed("offline".into())
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::Ready,
-                true,
-                false,
-                &EmbedPhase::Ready,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::Waiting,
-            "no index and no build running: waiting, never a working claim"
-        );
-        assert_eq!(
-            building(MeaningSearch::Ready, &EmbedPhase::Ready, false, 0),
-            LiveState::Indexing,
-            "a build actually running is indexing"
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::NeedsDownload,
-                true,
-                false,
-                &off,
-                None,
-                false,
-                false,
-                0
-            ),
-            LiveState::NeedsDownload,
-            "on, but the model was never downloaded and nothing is fetching it (the phone evidence: this read as Indexing for 30 minutes)"
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::Ready,
-                true,
-                false,
-                &EmbedPhase::Ready,
-                None,
-                false,
-                true,
-                0
-            ),
-            LiveState::Empty
-        );
-        assert_eq!(
-            state(
-                MeaningSearch::Ready,
-                true,
-                false,
-                &EmbedPhase::Ready,
-                None,
-                false,
-                true,
-                2
-            ),
-            LiveState::Hits
         );
     }
 

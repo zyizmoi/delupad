@@ -24,7 +24,7 @@ pub enum EdgeType {
     SimilarTo,
     /// Two notes ask the same question.
     SameQuestion,
-    /// Two passages cannot both be true ("pulls against").
+    /// Two passages cannot both be true ("disagrees").
     PullsAgainst,
     /// One note backs up another.
     Supports,
@@ -74,15 +74,15 @@ impl EdgeType {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::LinksTo => "links to",
+            Self::LinksTo => "linked",
             Self::Embeds => "embeds",
             Self::Tagged => "shares tag",
             Self::Cites => "cites",
             Self::RelatesTo => "related",
-            Self::SimilarTo => "similar",
-            Self::SameQuestion => "asks the same question",
-            Self::PullsAgainst => "pulls against",
-            Self::Supports => "backs up",
+            Self::SimilarTo => "similar topic",
+            Self::SameQuestion => "same question",
+            Self::PullsAgainst => "disagrees",
+            Self::Supports => "agrees",
             Self::ExpandsOn => "expands on",
         }
     }
@@ -233,6 +233,15 @@ pub struct Similarity {
     pub mutual: bool,
 }
 
+/// One note's statement of a relation: a line in its header.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Stated {
+    /// The note whose header holds the line.
+    pub note: NodeId,
+    /// The frontmatter key, exactly as written.
+    pub key: String,
+}
+
 /// An edge. It has no field for replacement or suggested text for a note: the only free text it
 /// can carry is the reader's own one-line [`Reason`], which is shown, never written.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -262,8 +271,11 @@ pub struct Edge {
     pub model: Option<String>,
     /// For similar edges, the scores.
     pub similarity: Option<Similarity>,
-    /// For relations you wrote, the frontmatter key.
-    pub key: Option<String>,
+    /// For a relation the notes' headers state: every note that states it, by node and
+    /// then key. An undirected edge sorts its ends and two notes' statements share its
+    /// id, so one edge (one line) holds them all.
+    #[serde(default)]
+    pub stated: Vec<Stated>,
     /// The reader's one-line reason or question, for display only.
     pub reason: Option<Reason>,
 }
@@ -290,7 +302,7 @@ impl Edge {
             at: 0,
             model: None,
             similarity: None,
-            key: None,
+            stated: Vec::new(),
             reason: None,
         }
     }

@@ -6,14 +6,23 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div,
-    prelude::FluentBuilder, px,
-};
+use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
 
 use super::{EmbedPhase, embed};
 use crate::app::Workspace;
 use crate::delu_theme::{Token, color};
+/// Whether every file is stored and marked as checked. Reads the markers only.
+pub(crate) async fn web_files_kept() -> bool {
+    for f in embed::MODEL_FILES {
+        let pin = format!("{} {}", f.sha256, f.bytes);
+        let marker = crate::web::storage::read_model_file(&format!("{}.verified", f.name)).await;
+        if !marker.ok().flatten().is_some_and(|m| m == pin.as_bytes()) {
+            return false;
+        }
+    }
+    true
+}
+
 /// The demo libraries of the quick builds carry a hashing stand-in instead of a
 /// model (Cargo feature dev-seed), as they did before slice E.
 fn demo_hashing() -> bool {
@@ -39,17 +48,17 @@ thread_local! {
 /// each file on opt-in only. This is the web spelling of `embed::ensure_in`'s loop
 /// (the shared core the native build runs): the browser's storage answers
 /// asynchronously, so the loop cannot be the synchronous one; the pins, the checks
-/// and the errors are the same. With `allow_fetch` false (the start-of-session
-/// probe, items 15/38) a missing or unverified file is an error, never a fetch:
-/// the probe loads what a previous visit downloaded and asks for nothing.
+/// and the errors are the same. With `fetch` false a missing or unverified file is an
+/// error, never a fetch: a load on first need reads what an earlier visit downloaded.
 async fn load_web_model(
     progress: &embed::DownloadProgress,
-    allow_fetch: bool,
+    fetch: bool,
 ) -> Result<Arc<delu_embed::StaticModel>, String> {
     let total_all: u64 = embed::MODEL_FILES.iter().map(|f| f.bytes).sum();
     let mut done: u64 = 0;
     let mut weights = None;
     let mut vocab = None;
+    let mut wrote: Vec<String> = Vec::new();
     for f in embed::MODEL_FILES {
         let kept = crate::web::storage::read_model_file(f.name)
             .await
@@ -84,15 +93,27 @@ async fn load_web_model(
                 progress.report(done, Some(total_all));
                 b
             }
-            _ if !allow_fetch => {
-                return Err("not downloaded".to_owned());
-            }
+            _ if !fetch => return Err("the files are not on this device".to_owned()),
             _ => {
                 let fetched = crate::web::storage::fetch_model_file(
                     f.url, f.bytes, progress, done, total_all,
                 )
                 .await
-                .map_err(|e| format!("Could not download the model: {e}"))?;
+                .map_err(|e| {
+                    let e = e.to_string();
+                    if e.contains("connection lost") {
+                        progress.set_broken();
+                    }
+                    e
+                });
+                if progress.cancelled() {
+                    // Stopped by the switch: only what this run wrote goes.
+                    for name in &wrote {
+                        let _ = crate::web::storage::remove_model_file(name).await;
+                    }
+                    return Err("stopped".to_owned());
+                }
+                let fetched = fetched?;
                 progress.set_verifying(true);
                 let ok = embed::verified(&f, &fetched);
                 progress.set_verifying(false);
@@ -107,6 +128,7 @@ async fn load_web_model(
                     .await
                     .map_err(|e| e.to_string())?;
                 let _ = crate::web::storage::write_model_file(&marker, pin.as_bytes()).await;
+                wrote.extend([f.name.to_owned(), marker]);
                 done = done.saturating_add(f.bytes);
                 progress.report(done, Some(total_all));
                 fetched
@@ -119,7 +141,7 @@ async fn load_web_model(
         }
     }
     let (Some(weights), Some(vocab)) = (weights, vocab) else {
-        return Err("the model files are incomplete".to_owned());
+        return Err("the files are incomplete".to_owned());
     };
     let vocab = String::from_utf8(vocab).map_err(|_| "vocab.txt is not UTF-8".to_owned())?;
     delu_embed::StaticModel::from_parts(&weights, &vocab)
@@ -135,6 +157,11 @@ impl Workspace {
     /// (and by the storage saver's change tick, via `web::vfs_changed`).
     pub(crate) fn sync_start(cx: &mut Context<Self>) {
         super::ui::ensure_ui(cx);
+        // A download owed from an earlier visit starts, or says what it waits for.
+        cx.spawn(async move |this, cx| {
+            let _ = this.update(cx, |w, cx| w.similar_drive(false, cx));
+        })
+        .detach();
         super::web::note_workspace(cx.weak_entity(), cx.to_async());
         crate::web::storage::note_workspace(cx.weak_entity(), cx.to_async());
         // Seed the "creation secret saved" mirror from the wrapped store, so
@@ -429,16 +456,19 @@ impl Workspace {
             WEB_MODEL_GEN.with(|g| g.set(g.get() + 1));
             self.sync.embed = EmbedPhase::Off;
             self.sync.web_embedder = None;
+            super::similar_model::release(cx);
             self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
             self.sync.embed_received = 0;
             self.sync.embed_total = None;
             self.sync.embed_verifying = false;
         }
         self.sync.embed_armed = on;
-        let _ = crate::delu_sync::prefs::update(|p| p.meaning_search = on);
+        self.similar_pressed(on, cx);
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }
+        // Links go or come back with the press, not when the model next moves.
+        crate::delu_graph::model::switches_changed(&self.graph, cx);
         if on {
             self.web_embed_kick(cx);
         }
@@ -446,33 +476,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Starts the OPFS model load when the saved preference is on and nothing is
-    /// loading or loaded (a library opening after a reload). Native ticks the same
-    /// states from `sync_poke`; the web has no such tick, so a library opening is
-    /// the moment (see `graph_open`).
-    /// The start-of-session probe (items 15/38): the saved switch is on but
-    /// nobody tapped Download this session, so load the model a previous
-    /// visit left in OPFS if it is still there — the web file does persist
-    /// (see `load_web_model`'s marker) — and fetch nothing. Absent: back
-    /// to Off, and the Download button arms the fetching kick.
-    pub(crate) fn web_embed_kick_cached(&mut self, cx: &mut Context<Self>) {
-        if demo_hashing()
-            || self.sync.embed_armed
-            || self.sync.embed_probed
-            || !crate::delu_sync::prefs::get().meaning_search
-            || self.sync.embed != EmbedPhase::Off
-        {
-            return;
-        }
-        self.sync.embed_probed = true;
-        self.web_embed_load(cx, false);
-    }
-
+    /// Starts the OPFS model load after a press (fetching what is missing). Native ticks the
+    /// same states from `sync_poke`; the web has no such tick, so a library opening is the
+    /// moment (see `graph_open`). Nothing loads here unless a person pressed.
     pub(crate) fn web_embed_kick(&mut self, cx: &mut Context<Self>) {
         if demo_hashing() {
-            // The demo stand-in counts as ready once armed: phase Ready
-            // keeps the status line honest (no "tap Download" over an
-            // armed switch with no button).
+            // The demo stand-in counts as ready once armed.
             if self.sync.embed_armed && self.sync.embed == EmbedPhase::Off {
                 self.sync.embed = EmbedPhase::Ready;
                 self.graph_push_embedder(cx);
@@ -486,25 +495,50 @@ impl Workspace {
         {
             return;
         }
-        self.web_embed_load(cx, true);
+        self.web_model_load(true, cx);
     }
 
-    /// One OPFS model load: fetching when `allow_fetch`, storage only when
-    /// not. The progress ticker and the landing are shared.
-    fn web_embed_load(&mut self, cx: &mut Context<Self>, allow_fetch: bool) {
+    /// Lets go of a copy that was switched off, and tells the Graph, which holds it too.
+    pub(crate) fn similar_drop_closed(&mut self, cx: &mut Context<Self>) {
+        let closed = self
+            .sync
+            .web_embedder
+            .as_ref()
+            .is_some_and(|e| !delu_embed::Embedder::available(e.as_ref()));
+        if closed {
+            self.sync.web_embedder = None;
+            self.sync.embed = EmbedPhase::Off;
+            crate::delu_graph::model::switches_changed(&self.graph, cx);
+        }
+    }
+
+    /// Takes the copy already loaded.
+    pub(crate) fn similar_take(&mut self, model: Arc<super::similar_model::Resident>) {
+        self.sync.web_embedder = Some(model);
+        self.sync.embed = EmbedPhase::Ready;
+        self.sync.similar_files = super::SimilarFiles::Kept;
+        self.similar_settled();
+    }
+
+    /// Loads files already found in this browser, without the network.
+    pub(crate) fn similar_load_kept(&mut self, cx: &mut Context<Self>) {
+        self.web_model_load(false, cx);
+    }
+
+    fn web_model_load(&mut self, fetch: bool, cx: &mut Context<Self>) {
         self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
         let generation = self.sync.embed_gen;
-        self.sync.embed = EmbedPhase::Downloading;
+        self.sync.embed = if fetch {
+            EmbedPhase::Downloading
+        } else {
+            EmbedPhase::Loading
+        };
         self.sync.embed_received = 0;
         self.sync.embed_total = None;
         self.sync.embed_verifying = false;
         let ticket = WEB_MODEL_GEN.with(|g| g.get());
         let progress = embed::DownloadProgress::new();
-        if !allow_fetch {
-            // The probe checks what is stored; it does not download.
-            progress.set_verifying(true);
-            self.sync.embed_verifying = true;
-        }
+        self.sync.download = fetch.then(|| progress.clone());
         // The ticker, as native: copy the newest report into the sync state
         // while this download runs, repainting only on a percent change.
         let tick_progress = progress.clone();
@@ -535,7 +569,7 @@ impl Workspace {
         })
         .detach();
         cx.spawn(async move |this, cx| {
-            let loaded = load_web_model(&progress, allow_fetch).await;
+            let loaded = load_web_model(&progress, fetch).await;
             let _ = this.update(cx, |w, cx| {
                 if WEB_MODEL_GEN.with(|g| g.get()) != ticket
                     || !crate::delu_sync::prefs::get().meaning_search
@@ -544,21 +578,20 @@ impl Workspace {
                 }
                 match loaded {
                     Ok(model) => {
-                        w.sync.web_embedder =
-                            Some(Arc::new(delu_embed::LazyEmbedder::new(move || {
-                                Ok(model.clone() as Arc<dyn delu_embed::Embedder>)
-                            })));
-                        w.sync.embed = EmbedPhase::Ready;
+                        let model = super::similar_model::Resident::new(model, None);
+                        super::similar_model::keep(cx, &model);
+                        w.similar_take(model);
                         w.graph_push_embedder(cx);
                     }
-                    Err(e) if e == "not downloaded" => {
-                        // The probe found nothing stored: not a failure,
-                        // just back to Off for the Download button.
-                        w.sync.embed_verifying = false;
+                    // A look that found the files gone says so on the page, and fetches nothing.
+                    Err(_) if !fetch => {
+                        w.sync.similar_files = super::SimilarFiles::Missing;
                         w.sync.embed = EmbedPhase::Off;
                     }
+                    Err(_) if progress.broken() => w.similar_broke(cx),
                     Err(e) => {
                         w.sync.embed_verifying = false;
+                        w.similar_settled();
                         let text = embed::failed_copy(&e);
                         w.sync.embed = EmbedPhase::Failed(e);
                         w.show_toast_kind(crate::ui::ToastKind::Error, &text, cx);
@@ -609,94 +642,5 @@ impl Workspace {
             crate::settings::group("group-sync", Some("Sync"), vec![row]).into_any_element(),
             self.dsync_group(cx),
         ]
-    }
-
-    /// The "Earlier-note search" row of Settings > Delu, in its web state: the same
-    /// switch and model states as desktop; only where the model lives differs (the
-    /// browser's private storage instead of the app cache).
-    pub(crate) fn sync_search_row(&self, cx: &mut Context<Self>) -> AnyElement {
-        let t = crate::delu_mobile::touch_targets();
-        let on = crate::delu_sync::prefs::get().meaning_search;
-        let armed = self.sync.embed_armed;
-        // The switch shows the truth, not just the saved wish: off until the
-        // person turns it on (the saved default is only a wish), on while the
-        // model loads or is ready.
-        let shown_on = on && (armed || !matches!(self.sync.embed, EmbedPhase::Off));
-        let status: Option<(String, bool)> = match &self.sync.embed {
-            EmbedPhase::Failed(e) => Some((embed::failed_copy(e), true)),
-            EmbedPhase::Verifying => Some((
-                "Checking the model on this device\u{2026}".to_owned(),
-                false,
-            )),
-            EmbedPhase::Loading => {
-                Some(("Loading the model on this device\u{2026}".to_owned(), false))
-            }
-            EmbedPhase::Downloading => Some((
-                match embed::percent_of(self.sync.embed_received, self.sync.embed_total) {
-                    Some(p) if self.sync.embed_verifying => {
-                        format!("Checking the model on this device\u{2026} {p}%")
-                    }
-                    Some(p) => format!("Downloading from huggingface.co\u{2026} {p}%"),
-                    None => "Downloading from huggingface.co\u{2026}".to_owned(),
-                },
-                false,
-            )),
-            EmbedPhase::Ready => None,
-            EmbedPhase::Off => Some(("One 30 MB download.".to_owned(), false)),
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(2.))
-            .when(t, |d| d.border_t_1().border_color(color(Token::Rule)))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .min_h(px(if t { 48. } else { 30. }))
-                    .text_size(px(if t { 15. } else { 13. }))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .when(t, |d| d.flex_col())
-                            .when(!t, |d| d.items_baseline())
-                            .child("Earlier-note search")
-                            .child(
-                                div()
-                                    .when(!t, |d| d.ml(px(8.)))
-                                    .whitespace_normal()
-                                    .text_size(px(if t { 12.5 } else { 12. }))
-                                    .text_color(color(Token::Ink3))
-                                    .child("Finds contradictions in your library."),
-                            ),
-                    )
-                    .child(div().ml_auto().flex_none().child(
-                        crate::settings::switch("search-meaning", shown_on).on_click(cx.listener(
-                            move |w, _, _, cx| {
-                                let arm_only = on
-                                    && matches!(w.sync.embed, EmbedPhase::Off)
-                                    && !w.sync.embed_armed;
-                                w.sync_set_meaning_search(!on || arm_only, cx)
-                            },
-                        )),
-                    )),
-            )
-            .children(status.clone().map(|(text, _)| {
-                div()
-                    .whitespace_normal()
-                    .text_size(px(12.))
-                    .text_color(color(Token::Ink3))
-                    .child(text)
-            }))
-            .when(matches!(self.sync.embed, EmbedPhase::Failed(_)), |d| {
-                d.child(
-                    crate::settings::button("search-retry", "Try again")
-                        .on_click(cx.listener(|w, _, _, cx| w.sync_set_meaning_search(true, cx))),
-                )
-            })
-            .into_any_element()
     }
 }

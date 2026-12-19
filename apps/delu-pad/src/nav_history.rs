@@ -48,7 +48,6 @@ pub enum Place {
     Graph,
     /// The Graph's other views: each is a place of its own, so Back steps through them in order.
     Tensions,
-    Proposed,
     Table,
     Trash,
     /// All of Settings is one place; the page is the window's, so Forward reopens the page left.
@@ -60,10 +59,7 @@ pub enum Place {
 impl Place {
     /// Whether this is one of the Graph's views.
     pub fn is_graph(&self) -> bool {
-        matches!(
-            self,
-            Self::Graph | Self::Tensions | Self::Proposed | Self::Table
-        )
+        matches!(self, Self::Graph | Self::Tensions | Self::Table)
     }
 }
 
@@ -521,7 +517,6 @@ fn step_place(target: Option<Place>, dir: Dir, n: usize) -> Option<Place> {
 fn graph_place_mode(place: &Place) -> u8 {
     match place {
         Place::Tensions => 1,
-        Place::Proposed => 2,
         Place::Table => 3,
         _ => 0,
     }
@@ -540,7 +535,6 @@ mod mirror {
             Place::Default => json!(["d"]),
             Place::Graph => json!(["g"]),
             Place::Tensions => json!(["gt"]),
-            Place::Proposed => json!(["gp"]),
             Place::Table => json!(["gb"]),
             Place::Trash => json!(["t"]),
             Place::Settings => json!(["s"]),
@@ -556,8 +550,8 @@ mod mirror {
             "f" => Place::Folder(id()?),
             "d" => Place::Default,
             "g" => Place::Graph,
-            "gt" => Place::Tensions,
-            "gp" => Place::Proposed,
+            // "gp" was the queue of proposals: an old entry opens Tensions.
+            "gt" | "gp" => Place::Tensions,
             "gb" => Place::Table,
             "t" => Place::Trash,
             "s" => Place::Settings,
@@ -749,7 +743,7 @@ pub fn route_from_hash(hash: &str, known: impl Fn(&str) -> bool) -> Route {
         }
         (Some("n" | "f"), _) => Route::Missing,
         (Some("graph"), Some("tensions")) => Route::Open(Place::Tensions),
-        (Some("graph"), Some("proposed")) => Route::Open(Place::Proposed),
+        (Some("graph"), Some("proposed")) => Route::Open(Place::Tensions),
         (Some("graph"), Some("table")) => Route::Open(Place::Table),
         (Some("graph"), _) => Route::Open(Place::Graph),
         (Some("trash"), None) => Route::Open(Place::Trash),
@@ -774,7 +768,6 @@ pub fn hash_for(place: &Place, settings_page: &str) -> String {
         Place::Default => "#/".to_string(),
         Place::Graph => "#/graph".to_string(),
         Place::Tensions => "#/graph/tensions".to_string(),
-        Place::Proposed => "#/graph/proposed".to_string(),
         Place::Table => "#/graph/table".to_string(),
         Place::Trash => "#/trash".to_string(),
         Place::Settings if settings_page.is_empty() => "#/settings".to_string(),
@@ -890,7 +883,6 @@ impl Workspace {
             View::Graph => Some(match self.gx.mode {
                 crate::delu_graph::ui::Mode::Graph => Place::Graph,
                 crate::delu_graph::ui::Mode::Tensions => Place::Tensions,
-                crate::delu_graph::ui::Mode::Proposed => Place::Proposed,
                 crate::delu_graph::ui::Mode::Table => Place::Table,
             }),
             View::Quick(kind) => Some(Place::Quick(kind)),
@@ -971,10 +963,10 @@ impl Workspace {
                 });
                 // The panel as it was left on this note, over whatever leaving the
                 // previous surface cleared (`show_view` drops `note_connections`):
-                // open, its filter, its scroll and its expanded preview row.
+                // open, its scroll and its expanded preview row. The shown line types are
+                // one set for both views and stay as they are.
                 if let Some(panel) = panel {
                     self.gx.note_connections = panel.open;
-                    self.gx.panel_filter = panel.filter;
                     self.gx.expanded = panel.expanded;
                     self.gx
                         .scroll
@@ -1063,7 +1055,6 @@ impl Workspace {
                     panel: Some(Box::new(crate::delu_graph::ui::PanelPos {
                         open: self.gx.note_connections,
                         expanded: self.gx.expanded.clone(),
-                        filter: self.gx.panel_filter,
                         scroll_y: f32::from(self.gx.scroll.offset().y),
                     })),
                 }));
@@ -1113,7 +1104,6 @@ impl Workspace {
             Place::Default => "Notes".into(),
             Place::Graph => "Graph".into(),
             Place::Tensions => "Tensions".into(),
-            Place::Proposed => "Proposed".into(),
             Place::Table => "Table".into(),
             Place::Trash => "Trash".into(),
             Place::Settings => "Settings".into(),
@@ -1289,7 +1279,6 @@ impl Workspace {
             // the Graph's own opening readies the model; a step then restores where it was left
             Place::Graph => self.gx_open(crate::delu_graph::ui::Mode::Graph, cx),
             Place::Tensions => self.gx_open(crate::delu_graph::ui::Mode::Tensions, cx),
-            Place::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
             Place::Table => self.gx_open(crate::delu_graph::ui::Mode::Table, cx),
             Place::Trash => self.show_view(crate::app::View::Trash, cx),
             Place::Quick(kind) => self.show_view(crate::app::View::Quick(kind), cx),
@@ -1330,6 +1319,7 @@ impl Workspace {
             || self.move_dlg.is_some()
             || self.shell.lib_open
             || self.gx.scope.open
+            || self.gx.more.open
             || self.nav_menu.is_some()
             || self.doc_menu
             || (on_note && self.doc_sheet.is_some())
@@ -1375,6 +1365,8 @@ impl Workspace {
             self.move_dlg = None;
         } else if self.close_shell_menus(cx) {
             // the library and Graph scope menus sit over the drawer and the page alike
+        } else if std::mem::take(&mut self.gx.more.open) {
+            // as does the Graph's own menu
         } else if self.nav_menu.is_some() {
             self.nav_menu = None;
         } else if self.search_open {
@@ -1439,7 +1431,6 @@ pub(crate) fn settings_slug(p: crate::settings::Page) -> &'static str {
         Page::General => "general",
         Page::Appearance => "appearance",
         Page::Reader => "delu",
-        Page::Graph => "graph",
         #[cfg(feature = "voice")]
         Page::Voice => "voice",
         Page::Shortcuts => "shortcuts",
@@ -1497,8 +1488,8 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
         // (ux-simplify slice 10): their old addresses land on General.
         Some("editor" | "library") => Page::General,
         Some("appearance") => Page::Appearance,
-        Some("delu") => Page::Reader,
-        Some("graph") => Page::Graph,
+        // The Connections and graph page is part of Delu AI now: its old address lands there.
+        Some("delu" | "graph") => Page::Reader,
         #[cfg(feature = "voice")]
         Some("voice") => Page::Voice,
         Some("shortcuts") => Page::Shortcuts,
@@ -2320,6 +2311,11 @@ mod tests {
         assert_eq!(route_from_hash("#/bogus", known), Route::Missing);
         assert_eq!(route_from_hash("", known), Route::None);
         assert_eq!(route_from_hash("#/graph", known), Route::Open(Place::Graph));
+        // the Proposed view is gone: its old address shows the tensions
+        assert_eq!(
+            route_from_hash("#/graph/proposed", known),
+            Route::Open(Place::Tensions)
+        );
         assert_eq!(hash_for(&n("abc"), "general"), "#/n/abc");
         assert_eq!(hash_for(&Place::Settings, "general"), "#/settings/general");
         assert_eq!(hash_for(&Place::Trash, "general"), "#/trash");
@@ -2483,6 +2479,11 @@ mod tests {
         );
         assert_eq!(
             super::settings_page_from_hash("#/settings/delu"),
+            Some(Some(Page::Reader))
+        );
+        // The old Connections and graph address opens the page that holds it now.
+        assert_eq!(
+            super::settings_page_from_hash("#/settings/graph"),
             Some(Some(Page::Reader))
         );
         assert_eq!(super::settings_page_from_hash("#/settings"), Some(None));

@@ -232,24 +232,46 @@ fn the_gate_counts_per_hour_and_shares_the_daily_dollar_cap() {
     assert_eq!(gate.cap(), 6);
     let mut budget = DailyBudget::new(MicroUsd(1_000));
     for i in 0..6 {
-        gate.try_start(i, 0, &budget, MicroUsd(10)).unwrap();
+        gate.try_start(i, 1, 0, &budget, MicroUsd(10)).unwrap();
     }
     assert_eq!(
-        gate.try_start(7, 0, &budget, MicroUsd(10)),
+        gate.try_start(7, 1, 0, &budget, MicroUsd(10)),
         Err(Denied::HourlyCap)
     );
     budget.record(0, MicroUsd(995));
     assert_eq!(
-        gate.try_start(4_000_000, 0, &budget, MicroUsd(10)),
+        gate.try_start(4_000_000, 1, 0, &budget, MicroUsd(10)),
         Err(Denied::DailyBudget),
         "reader spending counts"
     );
     assert!(
-        gate.try_start(4_000_000, 1, &budget, MicroUsd(10)).is_ok(),
+        gate.try_start(4_000_000, 1, 1, &budget, MicroUsd(10))
+            .is_ok(),
         "a new day starts empty"
     );
     assert_eq!(RelationGate::new(99).cap(), 12);
     assert_eq!(RelationGate::new(0).cap(), 1);
+}
+
+#[test]
+fn the_gate_counts_pairs_and_is_filled_again_after_a_restart() {
+    let budget = DailyBudget::new(MicroUsd(1_000_000));
+    let now = 10_000_000;
+    let mut gate = RelationGate::new(6);
+    gate.restore(now, now - 1_000, 5);
+    gate.restore(now, now - 1_000, 5); // the same call, read again
+    gate.restore(now, now - 3_600_000, 5); // over an hour old
+    gate.restore(now, now + 1_000, 5); // dated after now
+    assert_eq!(gate.used(now), 5);
+    assert_eq!(
+        gate.try_start(now, 2, 0, &budget, MicroUsd(10)),
+        Err(Denied::HourlyCap),
+        "two pairs do not fit in the one left"
+    );
+    gate.try_start(now, 1, 0, &budget, MicroUsd(10)).unwrap();
+    assert_eq!(gate.used(now), 6);
+    gate.release(now);
+    assert_eq!(gate.used(now), 5, "a call that never left is not counted");
 }
 
 fn idea_engine(

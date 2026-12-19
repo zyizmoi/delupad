@@ -12,13 +12,13 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui::{App, Context, Global};
 
-use super::EmbedPhase;
 use super::embed::{self, HttpFetch, MODEL_FILES};
 use super::engine::{self, Target};
 use super::focus::{CatchUp, Stamps};
 use super::model::{Item, ItemKind, Status, notices_from};
 use super::prefs;
 use super::watch::LibraryWatch;
+use super::{EmbedPhase, SimilarFiles};
 use crate::app::Workspace;
 use crate::delu_reader::bridge::drive;
 
@@ -366,6 +366,7 @@ impl Workspace {
         {
             self.dsync_run(cx);
         }
+        self.similar_drive(false, cx);
         self.sync_embed(cx);
     }
 
@@ -867,16 +868,20 @@ impl Workspace {
 
     /// Makes the model match the switch: fetched on first use, loaded lazily, dropped when off.
     fn sync_embed(&mut self, cx: &mut Context<Self>) {
-        let want = prefs::get().meaning_search;
+        self.similar_drop_closed(cx);
+        let graph = crate::settings::prefs().graph;
+        let want = prefs::get().meaning_search && (graph.similar || graph.same_question);
         match (want, self.sync.embed.clone()) {
             (false, EmbedPhase::Off) => {}
             (false, _) => {
+                self.similar_stop_download();
                 self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
                 self.sync.embed = EmbedPhase::Off;
                 self.sync.embed_received = 0;
                 self.sync.embed_total = None;
                 self.sync.embed_verifying = false;
                 self.sync.native.embedder = None;
+                super::similar_model::release(cx);
                 self.sync_embed_push();
                 self.graph_push_embedder(cx);
                 cx.notify();
@@ -920,40 +925,8 @@ impl Workspace {
                 .detach();
                 cx.notify();
             }
-            // On by default but never asked this session: load an already
-            // downloaded model if one is cached (items 15/38: after a
-            // restart the file is on disk but nothing loaded it, so the
-            // page said "not downloaded yet" over a present model). The
-            // probe reads and checks the cache once; when nothing is
-            // there it stays Off and the Download button arms the network
-            // path above. No network here, ever.
-            (true, EmbedPhase::Off) if !self.sync.embed_probed => {
-                self.sync.embed_probed = true;
-                let dir = embed::cache_dir();
-                self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
-                let generation = self.sync.embed_gen;
-                self.sync.embed = EmbedPhase::Verifying;
-                cx.spawn(async move |this, cx| {
-                    let present = cx
-                        .background_executor()
-                        .spawn(async move { embed::present(&dir, &MODEL_FILES) })
-                        .await;
-                    let _ = this.update(cx, |w, cx| {
-                        if !w.sync_embed_still(generation) {
-                            return;
-                        }
-                        if present {
-                            let dir = embed::cache_dir();
-                            w.sync_spawn_load(dir, generation, cx);
-                        } else {
-                            w.sync.embed = EmbedPhase::Off;
-                        }
-                        cx.notify();
-                    });
-                })
-                .detach();
-                cx.notify();
-            }
+            // On by default but never asked this session: nothing loads at start. The files
+            // load on first need (`similar_need`) or a press.
             (true, EmbedPhase::Off) => {}
             (true, EmbedPhase::Ready) => {
                 self.sync_embed_push();
@@ -961,6 +934,13 @@ impl Workspace {
             }
             (true, _) => {}
         }
+    }
+
+    /// Loads files already found on this device, without the network.
+    pub(crate) fn similar_load_kept(&mut self, cx: &mut Context<Self>) {
+        self.sync.embed_gen = self.sync.embed_gen.wrapping_add(1);
+        let generation = self.sync.embed_gen;
+        self.sync_spawn_load(embed::cache_dir(), generation, cx);
     }
 
     /// Whether the download generation `generation` is still the wanted one: the
@@ -978,28 +958,57 @@ impl Workspace {
         self.show_toast_kind(crate::ui::ToastKind::Error, &text, cx);
     }
 
-    /// Loads the verified model in `dir` on the background executor and
-    /// installs it under generation `generation`.
+    /// Lets go of a copy that was switched off, here or in another window, and tells the
+    /// reader and the Graph, which hold it too.
+    pub(crate) fn similar_drop_closed(&mut self, cx: &mut Context<Self>) {
+        let closed = self
+            .sync
+            .native
+            .embedder
+            .as_ref()
+            .is_some_and(|e| !e.available());
+        if closed {
+            self.sync.native.embedder = None;
+            self.sync.embed = EmbedPhase::Off;
+            self.sync_embed_push();
+            // The Graph drops its own closed handle, never a new one another window gave it.
+            crate::delu_graph::model::switches_changed(&self.graph, cx);
+        }
+    }
+
+    /// Takes the copy another window loaded.
+    pub(crate) fn similar_take(&mut self, model: std::sync::Arc<super::similar_model::Resident>) {
+        self.sync.native.embedder = Some(model);
+        self.sync.embed = EmbedPhase::Ready;
+        self.sync.similar_files = SimilarFiles::Kept;
+        self.similar_settled();
+        self.sync_embed_push();
+    }
+
+    /// Loads the verified model in `dir` on the background executor, or takes the copy
+    /// already loaded, and installs it under generation `generation`.
     fn sync_spawn_load(&mut self, dir: PathBuf, generation: u64, cx: &mut Context<Self>) {
         self.sync.embed = EmbedPhase::Loading;
+        // A test that handed no model in stops at the phase.
+        let Some(load) = super::similar_model::from_folder(dir) else {
+            return;
+        };
+        let loading = super::similar_model::load(cx, load);
         cx.spawn(async move |this, cx| {
-            let r = cx
-                .background_executor()
-                .spawn(async move { embed::load_model(&dir) })
-                .await;
+            let r = loading.await;
             let _ = this.update(cx, |w, cx| {
                 if w.sync.embed_gen != generation {
                     return;
                 }
                 match r {
                     Ok(model) if w.sync_embed_still(generation) => {
-                        w.sync.native.embedder = Some(model);
-                        w.sync.embed = EmbedPhase::Ready;
-                        w.sync_embed_push();
+                        super::similar_model::keep(cx, &model);
+                        w.similar_take(model);
                         w.graph_push_embedder(cx);
                     }
                     Ok(_) => w.sync.embed = EmbedPhase::Off,
                     Err(e) => {
+                        super::similar_model::load_failed(cx);
                         if w.sync_embed_still(generation) {
                             w.sync_embed_failed(e, cx);
                         } else {
@@ -1022,6 +1031,11 @@ impl Workspace {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        self.sync.download = Some(progress.clone());
+        // Tests never reach the network: the phase says what was asked for, and stops there.
+        if cfg!(test) {
+            return;
+        }
         // The ticker: while this download runs, copy its newest report into
         // the sync state and repaint only when the percent (or the verifying
         // flag) actually changed. It stops with the download: no timer at rest.
@@ -1054,10 +1068,11 @@ impl Workspace {
         .detach();
         let dir = embed::cache_dir();
         cx.spawn(async move |this, cx| {
+            let download = progress.clone();
             let r = cx
                 .background_executor()
                 .spawn(async move {
-                    embed::ensure_with_progress(&dir, &MODEL_FILES, &HttpFetch, &progress)
+                    embed::ensure_with_progress(&dir, &MODEL_FILES, &HttpFetch, &download)
                 })
                 .await;
             let _ = this.update(cx, |w, cx| {
@@ -1066,17 +1081,20 @@ impl Workspace {
                 }
                 match r {
                     Ok(()) if w.sync_embed_still(generation) => {
+                        w.similar_settled();
                         let dir = embed::cache_dir();
                         w.sync_spawn_load(dir, generation, cx);
                     }
                     Ok(()) => w.sync.embed = EmbedPhase::Off,
-                    Err(e) => {
-                        if w.sync_embed_still(generation) {
-                            w.sync_embed_failed(e, cx);
+                    Err(e) if w.sync_embed_still(generation) => {
+                        if progress.broken() {
+                            w.similar_broke(cx);
                         } else {
-                            w.sync.embed = EmbedPhase::Off;
+                            w.similar_settled();
+                            w.sync_embed_failed(e, cx);
                         }
                     }
+                    Err(_) => w.sync.embed = EmbedPhase::Off,
                 }
                 w.sync_poke();
                 cx.notify();
@@ -1120,10 +1138,16 @@ impl Workspace {
             self.gx_live_clear();
         }
         self.sync.embed_armed = on;
-        let _ = prefs::update(|p| p.meaning_search = on);
+        if !on {
+            super::similar_model::release(cx);
+        }
+        self.similar_pressed(on, cx);
         if on && matches!(self.sync.embed, EmbedPhase::Failed(_)) {
             self.sync.embed = EmbedPhase::Off;
         }
+        // Links go or come back with the press, not when the model next moves.
+        crate::delu_graph::model::switches_changed(&self.graph, cx);
+        self.similar_drop_closed(cx);
         self.sync_poke();
         cx.notify();
     }

@@ -633,34 +633,36 @@ pub enum Denied {
     DailyBudget,
 }
 
-/// Default relation checks per hour.
+/// Default pairs compared per hour.
 pub const DEFAULT_HOURLY_CAP: u32 = 6;
 
-/// The hourly cap for relation checks. It is separate from the reader's own hourly cap; the daily
-/// dollar cap is the one [`DailyBudget`] both share.
+/// The hourly cap on pairs compared. It counts pairs, not calls (one call carries several). It is
+/// separate from the reader's own hourly cap; the daily dollar cap is the one [`DailyBudget`]
+/// both share.
 ///
 /// ```
 /// use delu_ai::{DailyBudget, MicroUsd};
 /// use delu_graph::{Denied, RelationGate};
 ///
-/// let mut gate = RelationGate::new(2);
+/// let mut gate = RelationGate::new(6);
 /// let budget = DailyBudget::new(MicroUsd(1_000_000));
-/// assert!(gate.try_start(0, 0, &budget, MicroUsd(100)).is_ok());
-/// assert!(gate.try_start(1_000, 0, &budget, MicroUsd(100)).is_ok());
-/// assert_eq!(gate.try_start(2_000, 0, &budget, MicroUsd(100)), Err(Denied::HourlyCap));
-/// assert!(gate.try_start(3_600_001, 0, &budget, MicroUsd(100)).is_ok(), "the hour rolls");
-/// assert_eq!(gate.used(3_600_001), 2);
+/// assert!(gate.try_start(0, 5, 0, &budget, MicroUsd(100)).is_ok());
+/// assert_eq!(gate.try_start(1_000, 2, 0, &budget, MicroUsd(100)), Err(Denied::HourlyCap));
+/// assert!(gate.try_start(2_000, 1, 0, &budget, MicroUsd(100)).is_ok());
+/// assert!(gate.try_start(3_600_001, 5, 0, &budget, MicroUsd(100)).is_ok(), "the hour rolls");
+/// assert_eq!(gate.used(3_600_001), 6);
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelationGate {
     cap: u32,
-    starts: VecDeque<i64>,
+    /// When each call of the last hour was sent, and the pairs it carried.
+    starts: VecDeque<(i64, u32)>,
 }
 
 const HOUR_MS: i64 = 3_600_000;
 
 impl RelationGate {
-    /// A gate allowing `cap` checks an hour (clamped to 1..=12).
+    /// A gate allowing `cap` pairs an hour (clamped to 1..=12).
     #[must_use]
     pub fn new(cap: u32) -> Self {
         Self {
@@ -669,15 +671,13 @@ impl RelationGate {
         }
     }
 
-    /// Checks started in the hour before `now` (Unix ms).
+    /// Pairs sent in the hour before `now` (Unix ms).
     #[must_use]
     pub fn used(&self, now: i64) -> u32 {
-        let n = self
-            .starts
+        self.starts
             .iter()
-            .filter(|t| now.saturating_sub(**t) < HOUR_MS)
-            .count();
-        u32::try_from(n).unwrap_or(u32::MAX)
+            .filter(|(t, _)| now.saturating_sub(*t) < HOUR_MS)
+            .fold(0, |sum, (_, pairs)| sum.saturating_add(*pairs))
     }
 
     /// The cap.
@@ -686,39 +686,49 @@ impl RelationGate {
         self.cap
     }
 
-    /// Changes the hourly cap, keeping the starts already counted, so stepping the cap
-    /// up and down cannot reopen a spent hour. Counts live only in this session: a
-    /// restart starts a fresh hour (the shared daily dollar cap still applies).
+    /// Changes the hourly cap, keeping the pairs already counted, so stepping the cap up and
+    /// down cannot reopen a spent hour.
     pub fn set_cap(&mut self, cap: u32) {
         self.cap = cap.clamp(1, 12);
     }
 
-    /// Starts a check if both caps allow it, and counts it. `day` is the day number the
-    /// shared [`DailyBudget`] uses; `estimate` is the check's expected cost.
+    /// Counts a call a saved log says was sent at `at`, so a restart does not open a fresh
+    /// hour. A call already counted, one over an hour old or one dated after `now` (the clock
+    /// was moved back) is left out.
+    pub fn restore(&mut self, now: i64, at: i64, pairs: u32) {
+        let known = self.starts.iter().any(|(t, _)| *t == at);
+        if !known && at <= now && now.saturating_sub(at) < HOUR_MS {
+            self.starts.push_back((at, pairs));
+        }
+    }
+
+    /// Takes back a call started at `at` that was never sent.
+    pub fn release(&mut self, at: i64) {
+        self.starts.retain(|(t, _)| *t != at);
+    }
+
+    /// Starts a call carrying `pairs` pairs if both caps allow it, and counts them. `day` is the
+    /// day number the shared [`DailyBudget`] uses; `estimate` is the call's expected cost.
     ///
     /// # Errors
     /// [`Denied`] with the cap that stopped it.
     pub fn try_start(
         &mut self,
         now: i64,
+        pairs: u32,
         day: u64,
         budget: &DailyBudget,
         estimate: MicroUsd,
     ) -> Result<(), Denied> {
-        while self
-            .starts
-            .front()
-            .is_some_and(|t| now.saturating_sub(*t) >= HOUR_MS)
-        {
-            self.starts.pop_front();
-        }
-        if self.used(now) >= self.cap {
+        self.starts
+            .retain(|(t, _)| now.saturating_sub(*t) < HOUR_MS);
+        if self.used(now).saturating_add(pairs) > self.cap {
             return Err(Denied::HourlyCap);
         }
         if !budget.allows(day, estimate) {
             return Err(Denied::DailyBudget);
         }
-        self.starts.push_back(now);
+        self.starts.push_back((now, pairs));
         Ok(())
     }
 }

@@ -31,8 +31,7 @@ fn open_empty_folder(
     (ws, cx)
 }
 
-/// The top bar from 600 to 1600 wide with the longest status the bar can carry
-/// ("idle · paused until an AI is connected"): with the sidebar closed the search
+/// The top bar from 600 to 1600 wide with no AI: with the sidebar closed the search
 /// trigger (field or its icon), the New note pen and Check me are always there
 /// (owner, 2026-12-15 -- they never disappear); with the sidebar beside the
 /// page its search field and New note row are. No two right-hand controls
@@ -865,7 +864,7 @@ fn bar_form(cx: &mut gpui::VisualTestContext, names: &[&'static str]) -> Vec<(bo
 /// button and (with no sidebar beside the page) the pen are fully inside the
 /// window -- the wide form's switch point is the measured sum of the parts
 /// actually drawn (F8), so no width band pushes the close button out. Every
-/// mix of the variable parts: Proposed absent / 1 / 99, Tensions 0 / 99, and
+/// mix of the variable parts: Tensions 0 / 99, and
 /// the scope All notes / its longest label (Edited in the last 30 days).
 /// Drawn every 20 px and, where the bar changes form, at the last width of the
 /// old form and the first of the new one and a pixel beyond each ([`sweep_widths`]).
@@ -882,18 +881,12 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
         crate::delu_graph::ui::scope::Scope::All,
         crate::delu_graph::ui::scope::Scope::EditedWithin { days: 30 },
     ];
-    let controls = [
-        "graph-close",
-        "tb-new-note",
-        "gx-scope",
-        "gx-pill-tb-props",
-        "gx-pill-tb-tens",
-    ];
+    let controls = ["graph-close", "tb-new-note", "gx-scope", "gx-pill-tb-tens"];
     for scope in scopes {
-        for (props, tens) in [(0, 0), (0, 99), (1, 0), (1, 99), (99, 0), (99, 99)] {
+        for tens in [0, 1, 99] {
             ws.update(cx, |w, cx| {
                 w.gx.scope.scope = scope.clone();
-                w.gx_force_counts((props, tens));
+                w.gx_force_counts(tens);
                 cx.notify();
             });
             for open in [false, true] {
@@ -904,7 +897,7 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
                 sweep_widths(600, 1600, 20, |w| {
                     let w = w as f32;
                     draw(cx, &ws, (w, 800.));
-                    let ctx = format!("props {props}, tens {tens}, sidebar open: {open}");
+                    let ctx = format!("tens {tens}, sidebar open: {open}");
                     assert!(
                         cx.debug_bounds("graph-close").is_some(),
                         "the close button drawn at {w} ({ctx})"
@@ -913,12 +906,6 @@ fn graph_bar_fits_every_width_600_to_1600(cx: &mut TestAppContext) {
                         cx.debug_bounds("gx-scope").is_some(),
                         "the scope drawn at {w} ({ctx})"
                     );
-                    if props > 0 {
-                        assert!(
-                            cx.debug_bounds("gx-pill-tb-props").is_some(),
-                            "the Proposed chip drawn at {w} ({ctx})"
-                        );
-                    }
                     if open && w >= 1000. {
                         assert!(
                             cx.debug_bounds("tb-new-note").is_none(),

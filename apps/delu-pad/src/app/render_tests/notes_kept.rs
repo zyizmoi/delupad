@@ -568,29 +568,27 @@ fn apply(
             true
         }
         Kind::Confirm | Kind::NotRelated => {
-            ws.update(cx, |w, cx| {
-                w.gx.note_connections = true;
-                cx.notify();
-            });
             draw(cx, ws, SIZE);
             let me = ws.read_with(cx, |w, _| w.reader.path.clone().expect("the open note"));
-            let cards: Vec<_> = ws.read_with(cx, |w, cx| w.gx_proposals_of(&me, cx).to_vec());
+            let cards: Vec<_> = ws.read_with(cx, |w, cx| w.gx_cards(&me, cx).to_vec());
             if cards.is_empty() {
                 return false;
             }
             let card = cards[rng.random_range(0..cards.len())].clone();
             if matches!(kind, Kind::NotRelated) {
-                m.log.push(format!("Not related on a suggestion for {me}"));
-                ws.update_in(cx, |w, window, cx| w.gx_dismiss(&card.edge, window, cx));
+                m.log.push(format!("Not related on a card for {me}"));
+                ws.update_in(cx, |w, window, cx| {
+                    w.gx_pick(&card, delu_graph::Pick::NotRelated, window, cx);
+                });
                 cx.run_until_parked();
                 draw(cx, ws, SIZE);
                 save_now(ws, cx);
                 m.verify(ws, cx, None);
                 return true;
             }
-            m.log.push(format!("Confirm a suggestion for {me}"));
+            m.log.push(format!("Agrees on a card for {me}"));
             ws.update_in(cx, |w, window, cx| {
-                w.gx_confirm(&card, Some(&me), window, cx);
+                w.gx_pick(&card, delu_graph::Pick::Agrees, window, cx);
             });
             cx.run_until_parked();
             draw(cx, ws, SIZE);

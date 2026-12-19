@@ -20,6 +20,7 @@ use jni::{JValue, jni_sig, jni_str};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) mod bars;
+pub(crate) mod link;
 mod mirror;
 pub(crate) mod power;
 mod probe;

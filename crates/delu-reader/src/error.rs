@@ -32,6 +32,9 @@ pub enum ReaderError {
     /// Feedback actions apply to AI annotations only.
     #[error("not an AI annotation: {0}")]
     NotAiAnnotation(String),
+    /// The note is in a folder Delu skips: nothing of it is sent by itself.
+    #[error("the note is in a skipped folder")]
+    Skipped,
     /// Every kind a local model may raise is turned off: no check runs.
     #[error("all kinds are off")]
     NoKinds,
@@ -59,6 +62,9 @@ impl ReaderError {
             Self::Engine(delu_ai::EngineError::NotNow(why)) => format!("Not now: {why}."),
             Self::Engine(delu_ai::EngineError::NoKinds) | Self::NoKinds => {
                 format!("{NO_KINDS_LINE} Turn one back on in Settings \u{203a} Delu AI.")
+            }
+            Self::Skipped => {
+                "This note is in a folder Delu skips. Press Check me to read it.".into()
             }
             Self::Engine(_) => "Delu can't read right now. Try again in a moment.".into(),
             Self::Core(_) => "Delu could not use the note. Reopen it and try again.".into(),

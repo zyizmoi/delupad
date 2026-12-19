@@ -3540,7 +3540,11 @@ fn download_with(url: &str, dest: &Path, reach: Reach) -> Fetched {
         return Fetched::Failed;
     }
     let fetched = fetch_following(url, &tmp, proto, pins, reach);
-    let ok = fetched
+    if fetched == Fetched::Refused {
+        let _ = delu_doc::vfs::remove_file(&tmp);
+        return Fetched::Refused;
+    }
+    let ok = fetched == Fetched::Ok
         // A body over the size cap (curl stops at it; a server that sends no length is
         // checked here) is never kept, nor read whole later (A03-01).
         && delu_doc::vfs::metadata(&tmp).is_ok_and(|m| m.len() <= MAX_BYTES)
@@ -3602,16 +3606,22 @@ fn hop_policy(
 }
 
 /// Fetches `url` into `tmp`, following up to [`MAX_REDIRECTS`] redirects by hand so that
-/// every hop passes [`hop_policy`] before it is requested. Whether a final body arrived.
+/// every hop passes [`hop_policy`] before it is requested. `Ok` when a final body arrived;
+/// `Refused` only in tests, for a hop that would leave this computer.
 fn fetch_following(
     url: &str,
     tmp: &Path,
     mut proto: &'static str,
     mut pins: Vec<(String, u16, std::net::IpAddr)>,
     reach: Reach,
-) -> bool {
+) -> Fetched {
     let mut url = url.to_owned();
     for hop in 0..=MAX_REDIRECTS {
+        // curl is a transport of its own: it takes the same test rule as the others.
+        #[cfg(test)]
+        if !crate::delu_egress::test_may_reach(&url) {
+            return Fetched::Refused;
+        }
         let args = curl_args(&url, proto, &pins);
         // `-o` goes before the `--` that ends the options (the URL follows it).
         let (opts, url_part) = args.split_at(args.len().saturating_sub(2));
@@ -3630,10 +3640,10 @@ fn fetch_following(
             curl.creation_flags(0x0800_0000);
         }
         let Ok(out) = curl.output() else {
-            return false;
+            return Fetched::Failed;
         };
         if !out.status.success() {
-            return false;
+            return Fetched::Failed;
         }
         // `-w` prints the status code and, for a redirect, where it points.
         let w = String::from_utf8_lossy(&out.stdout);
@@ -3641,17 +3651,21 @@ fn fetch_following(
         let code: u16 = parts.next().and_then(|c| c.parse().ok()).unwrap_or(0);
         let next = parts.next().unwrap_or("").trim();
         if !(300..400).contains(&code) {
-            return (200..300).contains(&code);
+            return if (200..300).contains(&code) {
+                Fetched::Ok
+            } else {
+                Fetched::Failed
+            };
         }
         if next.is_empty() || hop == MAX_REDIRECTS {
-            return false;
+            return Fetched::Failed;
         }
         let Some((p, ps)) = hop_policy(next, reach, false) else {
-            return false;
+            return Fetched::Failed;
         };
         (proto, pins, url) = (p, ps, next.to_owned());
     }
-    false
+    Fetched::Failed
 }
 
 /// The curl arguments for one request. `proto`: what this hop may speak. curl follows no
@@ -4581,6 +4595,30 @@ mod tests {
         assert_eq!(
             super::download_any(&format!("http://127.0.0.1:{port}/x"), &dest),
             super::Fetched::Failed
+        );
+        assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// curl is a transport of its own: under test it leaves this computer for nothing,
+    /// neither on the first request nor on a redirect.
+    #[test]
+    #[cfg(unix)]
+    fn a_test_cannot_fetch_a_picture_from_a_real_host() {
+        let dir = std::env::temp_dir().join(format!("qmd-img-away-{}", uuid::Uuid::new_v4()));
+        let remote = dir.join("assets/remote");
+        std::fs::create_dir_all(&remote).unwrap();
+        let dest = remote.join("x");
+        assert_eq!(
+            super::download_any("http://probe.invalid/x", &dest),
+            super::Fetched::Refused
+        );
+        let port = serve(1, |_| {
+            "HTTP/1.1 302 Found\r\nLocation: https://probe.invalid/y\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_owned()
+        });
+        assert_eq!(
+            super::download_any(&format!("http://127.0.0.1:{port}/x"), &dest),
+            super::Fetched::Refused
         );
         assert_eq!(std::fs::read_dir(&remote).unwrap().count(), 0);
         let _ = std::fs::remove_dir_all(&dir);
