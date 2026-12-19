@@ -58,9 +58,10 @@ pub use fetch_http::FetchHttp;
 #[cfg(not(target_family = "wasm"))]
 pub use http_port::NativeHttp;
 pub use models::{
-    DiscoveredLocalServer, KeyCheckError, LMSTUDIO_ROOT, LocalModelInfo, LocalServerKind,
-    OLLAMA_ROOT, check_key, discover_local_server, list_local_models, list_models,
-    list_opencode_go_models, probe_local_server,
+    DiscoveredLocalServer, KeyCheckError, LLAMACPP_8080_ROOT, LLAMACPP_ROOT, LMSTUDIO_ROOT,
+    LOCAL_ROOTS, LocalModelInfo, LocalServerKind, OLLAMA_ROOT, check_key, discover_local_servers,
+    list_local_models, list_models, list_opencode_go_models, probe_local_server,
+    retain_chat_models,
 };
 
 /// Per-call timeout for a cloud provider's reply that is not streamed (the gate, a key check, a
@@ -83,7 +84,7 @@ const FIRST_WORD_TIMEOUT: Duration = Duration::from_secs(300);
 /// The largest context Ollama is asked for in one request (BRIEF §3.2). A prompt whose
 /// estimate exceeds it is shrunk or not sent by the reader (see delu-reader `prepare`);
 /// the settings page reads this as the local cap for Ollama.
-pub const OLLAMA_MAX_NUM_CTX: u32 = 16_384;
+pub use delu_ai::OLLAMA_MAX_NUM_CTX;
 
 /// Timeout for a reply that is not streamed from a server on this computer: loading a model
 /// there can take far longer than a cloud answer, so such a call gets five minutes to finish.
@@ -175,6 +176,16 @@ impl RigClient {
         }
     }
 
+    /// Replaces the two call limits, so a test can tell the cloud budget from the local
+    /// one without waiting minutes. Not for the app.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_timeouts(mut self, cloud: Duration, local: Duration) -> Self {
+        self.timeout = cloud;
+        self.local_timeout = local;
+        self
+    }
+
     /// Shares the schema-refusal memory (one `Configured` client = one
     /// session): an address that refused the schema once is not offered it
     /// again.
@@ -197,11 +208,14 @@ impl RigClient {
         self
     }
 
+    /// Refusal memory is per server and model: one model refusing the
+    /// schema must not strip it from a sibling model that accepts it.
     fn schema_key(&self, req: &CompletionRequest) -> String {
         format!(
-            "{:?}|{}",
+            "{:?}|{}|{}",
             req.model.provider,
-            self.auth.base_url.as_deref().unwrap_or("")
+            self.auth.base_url.as_deref().unwrap_or(""),
+            req.model.model
         )
     }
 
@@ -363,9 +377,61 @@ impl RigClient {
     /// One call on `req`, keeping whether the provider refused the model itself beside the
     /// mapped error, so the caller can retry once on the fallback model. The usage rides
     /// along on a truncated reply (billed, though dropped) for the retry's accounting.
+    ///
+    /// A server that keeps answering 503 "Loading model" is waited for
+    /// within this call's existing time limit (growing pauses from
+    /// 500 ms, capped at 8 s; dropping the call stops the wait at once,
+    /// as with any attempt). Past the limit the still-loading sentence
+    /// stands. Native only: the browser build has no timer to wait on.
     async fn send(
         &self,
         req: &CompletionRequest,
+    ) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
+        #[cfg(target_family = "wasm")]
+        {
+            self.send_once(req, Duration::ZERO).await
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let budget = self.call_timeout(req);
+            let deadline = tokio::time::Instant::now() + budget;
+            let mut backoff = Duration::from_millis(500);
+            let mut last = match self.send_once(req, budget).await {
+                Ok(reply) => return Ok(reply),
+                Err(e) => e,
+            };
+            while errors::is_still_loading(&last.0) {
+                let now = tokio::time::Instant::now();
+                if now >= deadline {
+                    break;
+                }
+                tokio::time::sleep(backoff.min(deadline - now)).await;
+                backoff = (backoff * 2).min(Duration::from_secs(8));
+                // The next attempt gets only what is left of the same limit.
+                let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                match self.send_once(req, left).await {
+                    Ok(reply) => return Ok(reply),
+                    Err((LlmError::Network(_), _, _))
+                        if tokio::time::Instant::now() >= deadline =>
+                    {
+                        break;
+                    }
+                    Err(e) => last = e,
+                }
+            }
+            Err(last)
+        }
+    }
+
+    /// One attempt of [`Self::send`], without the loading wait, cut off after `budget`
+    /// (not applied in the browser, which has no timer).
+    async fn send_once(
+        &self,
+        req: &CompletionRequest,
+        budget: Duration,
     ) -> Result<CompletionResponse, (LlmError, bool, Option<delu_ai::Usage>)> {
         let built = plan::build(req, &self.auth).map_err(|e| (e, false, None))?;
         // A call the plan streams (the ChatGPT plan endpoint only speaks SSE) is read by the same
@@ -384,7 +450,7 @@ impl RigClient {
         let usage = built.usage;
         let fut = async { model.call(built.request).await };
         #[cfg(not(target_family = "wasm"))]
-        let reply = match tokio::time::timeout(self.call_timeout(req), fut).await {
+        let reply = match tokio::time::timeout(budget, fut).await {
             Err(_) => {
                 return Err((LlmError::Network("request timed out".into()), false, None));
             }
@@ -426,9 +492,25 @@ impl RigClient {
     ) -> LlmFuture<'a, Result<CompletionResponse, LlmError>> {
         let req = req.clone();
         Box::pin(async move {
+            // The first attempt and any wait for a loading model share one limit.
+            #[cfg(not(target_family = "wasm"))]
+            let deadline = tokio::time::Instant::now() + self.call_timeout(&req);
             match self.attempt_stream(&req, sink).await {
                 Ok(reply) => Ok(reply),
                 Err((e, unavailable, emitted, text_emitted, truncated_usage)) => {
+                    // The server is still loading its model (503
+                    // "Loading model" before anything streamed): say so
+                    // and wait within the call's limit, as in `send`.
+                    #[cfg(not(target_family = "wasm"))]
+                    let (e, unavailable, emitted, text_emitted, truncated_usage) =
+                        if emitted == 0 && text_emitted == 0 && errors::is_still_loading(&e) {
+                            match self.stream_after_loading(&req, sink, deadline).await {
+                                Ok(reply) => return Ok(reply),
+                                Err(t) => t,
+                            }
+                        } else {
+                            (e, unavailable, emitted, text_emitted, truncated_usage)
+                        };
                     if emitted == 0 && text_emitted == 0 && reasoning_retry(&req, &e) {
                         self.remember_no_reasoning(&req);
                         let mut bare = req.clone();
@@ -497,6 +579,42 @@ impl RigClient {
                 }
             }
         })
+    }
+
+    /// Waits out a loading server on the streaming path: announces
+    /// [`StreamEvent::Loading`](delu_ai::StreamEvent::Loading), pauses
+    /// with growing sleeps inside the call's existing limit, and tries
+    /// again until the server answers or the limit stands. Dropping the
+    /// call drops the sleep with it.
+    #[cfg(not(target_family = "wasm"))]
+    async fn stream_after_loading(
+        &self,
+        req: &CompletionRequest,
+        sink: &mut delu_ai::StreamSink<'_>,
+        deadline: tokio::time::Instant,
+    ) -> Result<CompletionResponse, (LlmError, bool, usize, usize, Option<delu_ai::Usage>)> {
+        let mut backoff = Duration::from_millis(500);
+        loop {
+            sink(delu_ai::StreamEvent::Loading);
+            let now = tokio::time::Instant::now();
+            if now < deadline {
+                tokio::time::sleep(backoff.min(deadline - now)).await;
+                backoff = (backoff * 2).min(Duration::from_secs(8));
+            }
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return Err((LlmError::ModelLoading, false, 0, 0, None));
+            }
+            match self.attempt_stream(req, sink).await {
+                Ok(reply) => return Ok(reply),
+                Err(err) => {
+                    if err.2 == 0 && err.3 == 0 && errors::is_still_loading(&err.0) {
+                        continue;
+                    }
+                    return Err(err);
+                }
+            }
+        }
     }
 
     /// One streamed attempt, reporting how many events (and answer-text chars)

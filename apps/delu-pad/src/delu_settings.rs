@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::app::Workspace;
 use crate::delu_mobile::{self, Layout};
 use crate::delu_reader::kinds;
+use crate::delu_reader::state::say;
 use crate::delu_theme::{self as delu, Token};
 use crate::input::{TextField, TextFieldEvent};
 use crate::key_state::KeyState;
@@ -125,6 +126,165 @@ pub enum LocalKind {
     /// Another OpenAI-compatible server whose loopback address the person typed.
     #[default]
     Custom,
+}
+
+/// The app behind a saved address, when its own model list named it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalApp {
+    /// llama.cpp.
+    LlamaCpp,
+    /// vLLM.
+    Vllm,
+    /// `KoboldCpp`.
+    KoboldCpp,
+    /// `GPT4All`.
+    Gpt4All,
+}
+
+impl LocalApp {
+    fn of(kind: delu_llm::LocalServerKind) -> Option<Self> {
+        match kind {
+            delu_llm::LocalServerKind::LlamaCpp => Some(Self::LlamaCpp),
+            delu_llm::LocalServerKind::Vllm => Some(Self::Vllm),
+            delu_llm::LocalServerKind::KoboldCpp => Some(Self::KoboldCpp),
+            delu_llm::LocalServerKind::Gpt4All => Some(Self::Gpt4All),
+            _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::LlamaCpp => "llama.cpp",
+            Self::Vllm => "vLLM",
+            Self::KoboldCpp => "KoboldCpp",
+            Self::Gpt4All => "GPT4All",
+        }
+    }
+}
+
+/// The server a key belongs to, as the client calls it: `localhost` as the literal it
+/// resolves to, and no trailing `/v1`.
+fn key_address(address: &str) -> Option<String> {
+    let root = normalize_local_address(address)?;
+    let root = delu_llm::loopback_literal(&root).unwrap_or(root);
+    Some(root.strip_suffix("/v1").unwrap_or(&root).to_owned())
+}
+
+/// Whether the saved key on this computer is the one typed for `address`: the record alone
+/// (the hint and the address it was saved for), so it never opens the key store.
+fn local_key_saved_at(prefs: &ReaderPrefs, address: &str) -> bool {
+    prefs.key_saved(Provider::OnThisComputer)
+        && key_address(address).is_some_and(|at| at == prefs.local_key_address)
+}
+
+/// The saved key on this computer, read only when `address` is the server it was typed for. `Err`
+/// is a store that did not answer (see [`try_resolve_key`]).
+fn local_key_at<S: SecretStore>(
+    secrets: &S,
+    prefs: &ReaderPrefs,
+    address: &str,
+) -> Result<Option<SecretValue>, KeyUnreachable> {
+    if !local_key_saved_at(prefs, address) {
+        return Ok(None);
+    }
+    try_resolve_key(secrets, Provider::OnThisComputer)
+}
+
+/// The root the saved server is asked at, `None` when no server is saved or its address
+/// is refused.
+fn saved_root(prefs: &ReaderPrefs) -> Option<String> {
+    Provider::OnThisComputer.kind_in_checked(prefs)?;
+    normalize_local_address(&prefs.local_address).or_else(|| match prefs.local_kind {
+        LocalKind::Ollama => Some(delu_llm::OLLAMA_ROOT.to_owned()),
+        LocalKind::LmStudio => Some(delu_llm::LMSTUDIO_ROOT.to_owned()),
+        LocalKind::Custom => None,
+    })
+}
+
+/// How a found server is saved: its kind, and its address when that is not the one its
+/// kind is found at by itself (so a server keeps the address it answered at).
+fn saved_form(found: &delu_llm::DiscoveredLocalServer) -> (LocalKind, String) {
+    let root = found.root.trim_end_matches('/');
+    let at = |kind, default: &str| {
+        let bare = root.strip_suffix("/v1").unwrap_or(root);
+        let address = if bare == default { "" } else { bare };
+        (kind, address.to_owned())
+    };
+    match found.kind {
+        delu_llm::LocalServerKind::Ollama => at(LocalKind::Ollama, delu_llm::OLLAMA_ROOT),
+        delu_llm::LocalServerKind::LmStudio => at(LocalKind::LmStudio, delu_llm::LMSTUDIO_ROOT),
+        // Something else on Ollama's port is never given Ollama's own wire.
+        _ => match known_kind_for_root(root)
+            .filter(|k| *k != LocalKind::Ollama || found.kind != delu_llm::LocalServerKind::Custom)
+        {
+            Some(kind) => (kind, String::new()),
+            None => (
+                LocalKind::Custom,
+                normalize_local_address(root).unwrap_or_default(),
+            ),
+        },
+    }
+}
+
+/// Whether the person's own choice of server is the one in use.
+fn server_chosen(prefs: &ReaderPrefs) -> bool {
+    prefs.provider == Provider::OnThisComputer
+        && (prefs.local_kind != LocalKind::Custom || !prefs.local_address.trim().is_empty())
+}
+
+/// Whether Delupad may pick this server by itself: an app it recognised by the app's own
+/// answer (see [`delu_llm::discover_local_servers`]). Anything else on a port is listed and
+/// waits for the person's choice: it may be a proxy that sends the text on.
+fn recognised(server: &delu_llm::DiscoveredLocalServer) -> bool {
+    matches!(
+        server.kind,
+        delu_llm::LocalServerKind::Ollama
+            | delu_llm::LocalServerKind::LmStudio
+            | delu_llm::LocalServerKind::LlamaCpp
+    )
+}
+
+/// Which of the servers that answered is the one in use or on show: the saved one; else,
+/// while the person's own choice of server is the one in use, none (it is never swapped
+/// for another behind their back); else the first recognised app with a model to offer.
+fn choose_server(
+    servers: &[delu_llm::DiscoveredLocalServer],
+    prefs: &ReaderPrefs,
+) -> Option<usize> {
+    let saved = (prefs.local_kind, prefs.local_address.trim().to_owned());
+    if let Some(i) = servers.iter().position(|f| saved_form(f) == saved) {
+        return Some(i);
+    }
+    if server_chosen(prefs) {
+        return None;
+    }
+    servers
+        .iter()
+        .position(|f| recognised(f) && !f.models.is_empty())
+        .or_else(|| servers.iter().position(recognised))
+}
+
+/// Only models that can chat are offered or picked.
+fn chat_only(mut found: delu_llm::DiscoveredLocalServer) -> delu_llm::DiscoveredLocalServer {
+    delu_llm::retain_chat_models(&mut found.models);
+    found
+}
+
+/// The model ids with the ones the server says can chat first: the default pick.
+fn pick_order(models: &[delu_llm::LocalModelInfo]) -> Vec<String> {
+    let mut ordered: Vec<&delu_llm::LocalModelInfo> = models.iter().collect();
+    ordered.sort_by_key(|m| m.chat != Some(true));
+    ordered.into_iter().map(|m| m.id.clone()).collect()
+}
+
+/// An address as the page shows it, without its scheme.
+fn shown_address(address: &str) -> &str {
+    address
+        .split("://")
+        .nth(1)
+        .unwrap_or(address)
+        .trim_end_matches('/')
 }
 
 /// What the settings page needs to know about a provider. It is read off `delu-ai`'s own
@@ -332,8 +492,10 @@ impl Provider {
     pub fn kind_in(&self, prefs: &ReaderPrefs) -> Option<delu_ai::ProviderKind> {
         match self {
             Provider::OnThisComputer => match prefs.local_kind {
-                LocalKind::Ollama => Some(delu_ai::ProviderKind::Ollama),
-                LocalKind::LmStudio => Some(delu_ai::ProviderKind::LmStudio),
+                LocalKind::Ollama => loopback_or_default(&prefs.local_address)
+                    .then_some(delu_ai::ProviderKind::Ollama),
+                LocalKind::LmStudio => loopback_or_default(&prefs.local_address)
+                    .then_some(delu_ai::ProviderKind::LmStudio),
                 LocalKind::Custom => normalize_local_address(&prefs.local_address)
                     .filter(|a| delu_llm::check_loopback_endpoint(a).is_ok())
                     .map(|base_url| delu_ai::ProviderKind::OpenAiCompatible { base_url }),
@@ -349,20 +511,19 @@ impl Provider {
     /// the resolution is what a hand-edited or synced name meets.
     pub fn kind_in_checked(&self, prefs: &ReaderPrefs) -> Option<delu_ai::ProviderKind> {
         let kind = self.kind_in(prefs)?;
-        if let delu_ai::ProviderKind::OpenAiCompatible { base_url } = &kind
-            && delu_llm::loopback_resolution(base_url).is_err()
+        if *self == Provider::OnThisComputer
+            && let Some(address) = normalize_local_address(&prefs.local_address)
+            && delu_llm::loopback_resolution(&address).is_err()
         {
             return None;
         }
         Some(kind)
     }
 
-    /// Whether a typed custom address is saved and passes at use: while it
-    /// does, it stays in use (probed directly, never overwritten by
-    /// discovery) until the person clears it.
+    /// Whether an address is saved and passes at use: while it does, it stays in use
+    /// (probed directly, never overwritten by discovery) until the person clears it.
     pub(crate) fn custom_address_in_use(prefs: &ReaderPrefs) -> bool {
         prefs.provider == Provider::OnThisComputer
-            && prefs.local_kind == LocalKind::Custom
             && !prefs.local_address.trim().is_empty()
             && Provider::OnThisComputer.kind_in_checked(prefs).is_some()
     }
@@ -373,7 +534,6 @@ impl Provider {
         // An empty address is nothing saved at all (the fresh default), never a
         // refusal: discovery owns the first-open state until a person types one.
         *self == Provider::OnThisComputer
-            && prefs.local_kind == LocalKind::Custom
             && !prefs.local_address.trim().is_empty()
             && self.kind_in_checked(prefs).is_none()
     }
@@ -382,7 +542,13 @@ impl Provider {
     /// the well-known loopback root for a found server, the typed address for a custom one.
     #[must_use]
     pub fn local_address_in(&self, prefs: &ReaderPrefs) -> String {
+        let typed = prefs.local_address.trim();
         match self.kind_in(prefs) {
+            Some(delu_ai::ProviderKind::Ollama | delu_ai::ProviderKind::LmStudio)
+                if *self == Provider::OnThisComputer && !typed.is_empty() =>
+            {
+                shown_address(typed).to_owned()
+            }
             Some(delu_ai::ProviderKind::Ollama) => "127.0.0.1:11434".into(),
             Some(delu_ai::ProviderKind::LmStudio) => "127.0.0.1:1234".into(),
             Some(delu_ai::ProviderKind::OpenAiCompatible { .. }) => {
@@ -1094,6 +1260,14 @@ pub struct ReaderPrefs {
     /// empty while a found server (Ollama or LM Studio) serves.
     #[serde(default)]
     pub local_address: String,
+    /// The app at `local_address`, when its model list named it, so it is not called
+    /// "your own server". Absent from the file when there is nothing to say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_app: Option<LocalApp>,
+    /// The one server the saved key on this computer belongs to (see [`key_address`]):
+    /// the key is sent there and nowhere else. Empty until it has a server.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub local_key_address: String,
     /// The day (days since the epoch) the saved spending is for.
     pub spent_day: u64,
     /// Micro-dollars spent that day, saved so a restart does not reset the day's cap.
@@ -1153,6 +1327,8 @@ impl Default for ReaderPrefs {
             dev: false,
             local_kind: LocalKind::Custom,
             local_address: String::new(),
+            local_app: None,
+            local_key_address: String::new(),
             spent_day: 0,
             spent_micro: 0,
             spent_runs: 0,
@@ -1461,6 +1637,14 @@ impl ReaderPrefs {
         self.consent_version = 0;
     }
 
+    /// Saves `found` as the server on this computer, at the address it answered on.
+    pub(crate) fn adopt_local(&mut self, found: &delu_llm::DiscoveredLocalServer) {
+        (self.local_kind, self.local_address) = saved_form(found);
+        self.local_app = (self.local_kind == LocalKind::Custom)
+            .then(|| LocalApp::of(found.kind))
+            .flatten();
+    }
+
     /// Load-time migration: a library saved on the old Ollama or LM Studio row moves to
     /// the one "On this computer" row, keeping its model and remembering which server it
     /// was. Returns true when the file changed, so the caller saves it back.
@@ -1469,14 +1653,26 @@ impl ReaderPrefs {
             Provider::Ollama => {
                 self.provider = Provider::OnThisComputer;
                 self.local_kind = LocalKind::Ollama;
+                self.forget_old_row_address();
                 true
             }
             Provider::LmStudio => {
                 self.provider = Provider::OnThisComputer;
                 self.local_kind = LocalKind::LmStudio;
+                self.forget_old_row_address();
                 true
             }
             _ => false,
+        }
+    }
+
+    /// The old rows had one fixed address each, so a saved one there is a leftover from a
+    /// custom server and must not be where their model is now asked. While local AI is off
+    /// nothing reads it, and the file is left as main leaves it.
+    fn forget_old_row_address(&mut self) {
+        if local_ai_on() {
+            self.local_address.clear();
+            self.local_app = None;
         }
     }
 
@@ -1699,6 +1895,7 @@ pub(crate) fn seed_local_probe(cx: &mut App, found: Option<delu_llm::DiscoveredL
                 Provider::OnThisComputer,
                 f.models.iter().map(|m| m.id.clone()).collect(),
             );
+            ui.local_servers = vec![f.clone()];
             ui.local_found = Some(f.clone());
             ui.local_probe = LocalProbe::Found;
         }
@@ -1741,7 +1938,8 @@ pub(crate) fn begin_local_probe_if_due(cx: &mut App) -> Option<u64> {
     }
     let ui = cx.global_mut::<ReaderUi>();
     let due = ui.local_probe == LocalProbe::Idle
-        || ((ui.local_probe == LocalProbe::NotFound || ui.local_found.is_some())
+        || ((matches!(ui.local_probe, LocalProbe::NotFound | LocalProbe::Listed)
+            || ui.local_found.is_some())
             && !ui.local_rechecked);
     if !due {
         return None;
@@ -1762,6 +1960,23 @@ pub(crate) fn set_local_http_for_test(cx: &mut App, http: Option<crate::delu_egr
     if cx.has_global::<ReaderUi>() {
         cx.global_mut::<ReaderUi>().local_http_test = http;
     }
+}
+
+/// Types an address into "Use another address" and uses it, for render tests.
+#[cfg(test)]
+pub(crate) fn type_local_address(cx: &mut App, text: &str) {
+    let field = cx.global::<ReaderUi>().local_field.clone();
+    field.update(cx, |f, cx| f.set_text(text, cx));
+}
+
+/// The models "On this computer" offers, for render tests.
+#[cfg(test)]
+pub(crate) fn effective_local_models(cx: &App) -> Vec<String> {
+    cx.global::<ReaderUi>()
+        .live_models
+        .get(&Provider::OnThisComputer)
+        .cloned()
+        .unwrap_or_default()
 }
 
 /// Whether the model menu is open, for render tests.
@@ -2597,15 +2812,14 @@ pub(crate) fn sentence_provider_name(
                 match known_kind_for_root(base_url.as_str()) {
                     Some(LocalKind::Ollama) => "Ollama".to_owned(),
                     Some(LocalKind::LmStudio) => "LM Studio".to_owned(),
-                    _ => "your own server".to_owned(),
+                    _ => prefs
+                        .local_app
+                        .map_or("your own server", LocalApp::name)
+                        .to_owned(),
                 }
             }
             _ => match found {
-                Some(f) => match f.kind {
-                    delu_llm::LocalServerKind::Ollama => "Ollama".to_owned(),
-                    delu_llm::LocalServerKind::LmStudio => "LM Studio".to_owned(),
-                    delu_llm::LocalServerKind::Custom => "your own server".to_owned(),
-                },
+                Some(f) => f.kind.app_name().unwrap_or("your own server").to_owned(),
                 None => match prefs.local_kind {
                     LocalKind::Ollama => "Ollama".to_owned(),
                     LocalKind::LmStudio => "LM Studio".to_owned(),
@@ -2669,7 +2883,9 @@ pub(crate) fn status_state(cx: &App, prefs: &ReaderPrefs, in_use: Option<Provide
         if u.saved_custom_refused(prefs) {
             return StatusState::NotRunning;
         }
-        if ui.local_found.is_none() && ui.local_probe == LocalProbe::NotFound {
+        if ui.local_found.is_none()
+            && matches!(ui.local_probe, LocalProbe::NotFound | LocalProbe::Listed)
+        {
             return StatusState::NotRunning;
         }
         let saved = prefs.remembered_model(u).to_owned();
@@ -2725,12 +2941,10 @@ pub(crate) fn names_missing_model(why: &str) -> bool {
 /// answered list: kept as the pick, shown as not found, named here.
 pub(crate) fn missing_saved_model(saved: &str, live: Option<&[String]>) -> Option<String> {
     let live = live?;
-    if saved.is_empty() || live.is_empty() || live.iter().any(|m| m == saved) {
+    if saved.is_empty() || live.iter().any(|m| m == saved) {
         return None;
     }
-    Some(format!(
-        "{saved} isn't on this computer any more. {CHOOSE_A_MODEL}"
-    ))
+    Some(say::model_gone_here_choose(saved))
 }
 
 /// Whether `saved` (a provider's remembered pick) is missing from what the
@@ -2948,11 +3162,7 @@ pub(crate) fn local_infos_for(
 
 /// What a found server is called in the row and the detail.
 pub(crate) fn local_server_label(kind: delu_llm::LocalServerKind) -> &'static str {
-    match kind {
-        delu_llm::LocalServerKind::Ollama => "Ollama",
-        delu_llm::LocalServerKind::LmStudio => "LM Studio",
-        delu_llm::LocalServerKind::Custom => "Another app",
-    }
+    kind.app_name().unwrap_or("Another app")
 }
 
 /// The one line for a model on this computer that stopped answering, or took too
@@ -2963,6 +3173,12 @@ pub(crate) fn local_failure_line(prefs: &ReaderPrefs, timed_out: bool) -> Option
     if !prefs.provider.is_local() {
         return None;
     }
+    if !timed_out
+        && prefs.local_kind == LocalKind::Custom
+        && let Some(app) = prefs.local_app
+    {
+        return Some(say::not_running(app.name()));
+    }
     Some(local_failure_line_for(prefs.local_kind, timed_out))
 }
 
@@ -2971,14 +3187,41 @@ pub(crate) fn local_failure_line(prefs: &ReaderPrefs, timed_out: bool) -> Option
 /// smaller model.
 pub(crate) fn local_failure_line_for(kind: LocalKind, timed_out: bool) -> String {
     if timed_out {
-        return "This model took too long. Try a smaller one.".into();
+        return say::TOO_SLOW.into();
     }
     let app = match kind {
         LocalKind::Ollama => "Ollama",
         LocalKind::LmStudio => "LM Studio",
         LocalKind::Custom => "That app",
     };
-    format!("{app} isn't answering. Open it, then try again.")
+    say::not_running(app)
+}
+
+/// The line for a failed call to the model (the error itself in hand): for a model on this
+/// computer its own states (loading, gone, not running or too slow), else the failure's own
+/// plain line.
+pub(crate) fn llm_failure_line(prefs: &ReaderPrefs, e: &delu_ai::LlmError) -> String {
+    if prefs.provider.is_local() {
+        match e {
+            delu_ai::LlmError::ModelLoading => return say::STILL_LOADING.into(),
+            delu_ai::LlmError::ModelGone { model, .. } => {
+                return say::model_gone_here_choose(model);
+            }
+            _ => {}
+        }
+    }
+    if let delu_ai::LlmError::Network(msg) = e {
+        let m = msg.to_ascii_lowercase();
+        // A reply that started and then stopped came from a server that does answer.
+        let timed_out = m.contains("timed out")
+            || m.contains("timeout")
+            || m.contains("deadline")
+            || m.contains("stopped arriving");
+        if let Some(line) = local_failure_line(prefs, timed_out) {
+            return line;
+        }
+    }
+    delu_reader::friendly_llm(e)
 }
 
 impl ReaderUi {
@@ -3036,21 +3279,33 @@ pub(crate) fn local_status_line(
         (Some(f), _) => {
             let label = local_server_label(f.kind);
             let line = if f.kind == delu_llm::LocalServerKind::Custom {
-                "That app has no models yet. Add one there.".into()
+                "That app has no model that can chat yet. Add one there.".into()
             } else {
-                format!("{label} has no models yet. Add one in {label}.")
+                format!("{label} has no model that can chat yet. Add one in {label}.")
             };
             (line, false)
         }
         (None, LocalProbe::Probing) => ("Looking for Ollama or LM Studio\u{2026}".into(), false),
+        (None, LocalProbe::Listed) => ("Choose which app to use.".into(), false),
         (None, _) => {
-            let line = match prefs.local_kind {
-                LocalKind::LmStudio => "Open LM Studio and turn on its local server.",
-                _ => "Open Ollama or LM Studio.",
+            let typed = !prefs.local_address.trim().is_empty();
+            let line = match (prefs.local_kind, prefs.local_app) {
+                (LocalKind::LmStudio, _) => say::OPEN_LM_STUDIO.into(),
+                (LocalKind::Ollama, _) => say::open_app("Ollama"),
+                (LocalKind::Custom, Some(app)) => say::open_app(app.name()),
+                (LocalKind::Custom, None) if typed => say::not_running("That app"),
+                (LocalKind::Custom, None) => say::OPEN_ANY_APP.into(),
             };
-            (line.into(), false)
+            (line, false)
         }
     }
+}
+
+/// Whether an Ollama or LM Studio address may be used: none saved (the default), or one
+/// that names this computer.
+fn loopback_or_default(address: &str) -> bool {
+    let address = address.trim();
+    address.is_empty() || delu_llm::check_loopback_endpoint(address).is_ok()
 }
 
 /// The well-known app a saved root names, by its literal form (a trailing
@@ -3076,9 +3331,33 @@ pub(crate) fn unreadable_line(local: bool) -> &'static str {
     if local {
         "Delu couldn't read this model's answer. Try a larger model."
     } else {
-        crate::delu_reader::state::say::UNREADABLE
+        say::UNREADABLE
     }
 }
+
+/// What is said when a note did not fit the local model's window whole: how far it is read
+/// now, and what is left. An automatic read goes on by itself, so it asks for nothing.
+pub(crate) fn read_part_line(part: delu_reader::PartRead, manual: bool) -> Option<String> {
+    let delu_reader::PartRead { read, of, too_long } = part;
+    let said = format!("Read {read} of {of} paragraphs.");
+    if read + too_long < of {
+        Some(if manual {
+            format!("{said} Check again for the rest.")
+        } else {
+            said
+        })
+    } else {
+        match too_long {
+            0 => None,
+            1 => Some(format!("{said} One is too long for this model.")),
+            n => Some(format!("{said} {n} are too long for this model.")),
+        }
+    }
+}
+
+/// What is said when a paragraph of a longer note does not fit the local model at all.
+pub(crate) const PARAGRAPH_TOO_LONG: &str =
+    "One paragraph is too long for this model. Try a larger model, or shorten it.";
 
 /// The line for a failed reader call (typed error in hand): a local model that
 /// stopped answering (or took too long) gets the shared local line; every other
@@ -3097,14 +3376,8 @@ pub(crate) fn bridge_failure_line(
     ) {
         return unreadable_line(false).into();
     }
-    if let BridgeError::Reader(delu_reader::ReaderError::Llm(llm)) = e
-        && let delu_ai::LlmError::Network(msg) = llm
-    {
-        let m = msg.to_ascii_lowercase();
-        let timed_out = m.contains("timed out") || m.contains("timeout") || m.contains("deadline");
-        if let Some(line) = local_failure_line(prefs, timed_out) {
-            return line;
-        }
+    if let BridgeError::Reader(delu_reader::ReaderError::Llm(llm)) = e {
+        return llm_failure_line(prefs, llm);
     }
     e.friendly()
 }
@@ -3118,6 +3391,14 @@ pub(crate) fn local_panel_line(prefs: &ReaderPrefs, failure: &delu_reader::Plain
         && let Some(line) = local_failure_line(prefs, timed_out)
     {
         return line;
+    }
+    if prefs.provider.is_local() {
+        if failure.line == "your local model was still loading" {
+            return say::STILL_LOADING.into();
+        }
+        if let Some((model, _)) = failure.line.split_once(" is no longer offered by ") {
+            return say::model_gone_here_choose(model);
+        }
     }
     // An unreadable answer says so plainly here too, local or cloud.
     if failure.line == "the model's answer didn't come through" {
@@ -3150,6 +3431,19 @@ pub(crate) fn local_kinds_note(provider: Provider) -> Option<AnyElement> {
     })
 }
 
+/// Where Ollama or LM Studio listens when not at its own default address.
+fn local_base(prefs: &ReaderPrefs, p: Provider) -> Option<String> {
+    let address = prefs.local_address.trim().trim_end_matches('/');
+    if p != Provider::OnThisComputer || address.is_empty() {
+        return None;
+    }
+    match p.kind_in_checked(prefs)? {
+        delu_ai::ProviderKind::Ollama => Some(address.to_owned()),
+        delu_ai::ProviderKind::LmStudio => Some(format!("{address}/v1")),
+        _ => None,
+    }
+}
+
 /// The known context cap (tokens) for a local run: Ollama's per-request ceiling (the
 /// host sets it every call), else what the server itself reported for the model.
 /// `None` means unknown, and unknown runs go ahead.
@@ -3158,7 +3452,14 @@ pub(crate) fn local_context_cap(cx: &App, prefs: &ReaderPrefs, model: &str) -> O
         return None;
     }
     match prefs.provider.kind_in(prefs) {
-        Some(delu_ai::ProviderKind::Ollama) => Some(delu_llm::OLLAMA_MAX_NUM_CTX),
+        // A model trained on less than Ollama's ceiling holds only what it was trained on.
+        Some(delu_ai::ProviderKind::Ollama) => Some(
+            local_infos_for(cx, Provider::OnThisComputer)
+                .and_then(|infos| infos.iter().find(|i| i.id == model)?.context_length)
+                .map_or(delu_llm::OLLAMA_MAX_NUM_CTX, |c| {
+                    c.min(delu_llm::OLLAMA_MAX_NUM_CTX)
+                }),
+        ),
         Some(_) => local_infos_for(cx, Provider::OnThisComputer)
             .and_then(|infos| {
                 infos
@@ -3221,14 +3522,21 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
     let p = effective_provider(&prefs);
     prefs.pick_provider(p);
     let builtin_key = uses_builtin_key(&prefs, p);
-    // A custom server on this computer takes an optional key; every other local row none.
-    let custom_local = p == Provider::OnThisComputer
-        && matches!(
-            p.kind_in_checked(&prefs),
-            Some(delu_ai::ProviderKind::OpenAiCompatible { .. })
-        );
-    let keyed = (p.caps().auth == Auth::ApiKey || custom_local)
-        && (prefs.key_saved(p) || builtin::present(p));
+    // A custom server on this computer takes an optional key, its own only; every other
+    // local row none. The record says whether it is the key of this address: nothing here
+    // opens the key store.
+    let custom_local = match p.kind_in_checked(&prefs) {
+        Some(delu_ai::ProviderKind::OpenAiCompatible { base_url })
+            if p == Provider::OnThisComputer =>
+        {
+            Some(base_url)
+        }
+        _ => None,
+    };
+    let keyed = match &custom_local {
+        Some(base_url) => local_key_saved_at(&prefs, base_url),
+        None => p.caps().auth == Auth::ApiKey && (prefs.key_saved(p) || builtin::present(p)),
+    };
     let signed_in = p.caps().auth == Auth::SignIn && prefs.chatgpt_account().is_some();
     // A Free identity-only sign-in has no plan usage: no plan request is ever attempted.
     let chatgpt_free = signed_in && prefs.chatgpt_is_free();
@@ -3245,6 +3553,7 @@ pub(crate) fn reader_choice(cx: &mut App) -> crate::delu_reader::provider::Choic
         chatgpt,
         chatgpt_free,
         builtin_key,
+        local_base: local_base(&prefs, p),
         local_kind: if p == Provider::OnThisComputer {
             p.kind_in_checked(&prefs)
         } else {
@@ -3384,6 +3693,8 @@ pub(crate) enum LocalProbe {
     Probing,
     /// A server answered; `local_found` and `live_local_infos` hold what it said.
     Found,
+    /// Something answered that Delupad does not pick by itself: it waits for a choice.
+    Listed,
     /// Neither well-known port answered.
     NotFound,
 }
@@ -3509,6 +3820,8 @@ pub(crate) struct ReaderUi {
     /// What the last probe found, for the row and the detail (session-only; the saved
     /// kind and address live in the preferences once picked or typed).
     local_found: Option<delu_llm::DiscoveredLocalServer>,
+    /// Every server the last look found, `local_found` among them.
+    local_servers: Vec<delu_llm::DiscoveredLocalServer>,
     /// The last probe's models with sizes and contexts, per provider (session-only).
     live_local_infos: std::collections::HashMap<Provider, Vec<delu_llm::LocalModelInfo>>,
     /// The "another app" address field and whether it has the caret.
@@ -3850,6 +4163,7 @@ fn ensure_ui(cx: &mut Context<Workspace>) {
         local_probe: LocalProbe::Idle,
         local_probe_gen: 0,
         local_found: None,
+        local_servers: Vec::new(),
         live_local_infos: std::collections::HashMap::new(),
         local_field,
         local_editing: false,
@@ -4066,6 +4380,20 @@ pub(crate) fn kbd(text: impl Into<SharedString>) -> Div {
     )
     .child(text.into())
 }
+
+/// The ids of the server list's Choose buttons, in list order.
+const SERVER_BUTTONS: [&str; 10] = [
+    "reader-local-server-0",
+    "reader-local-server-1",
+    "reader-local-server-2",
+    "reader-local-server-3",
+    "reader-local-server-4",
+    "reader-local-server-5",
+    "reader-local-server-6",
+    "reader-local-server-7",
+    "reader-local-server-8",
+    "reader-local-server-9",
+];
 
 fn button(id: &'static str, label: impl Into<SharedString>, h: f32) -> Stateful<Div> {
     let t = td();
@@ -4385,19 +4713,11 @@ fn provider_tile_copy(
         Provider::LmStudio => "LM Studio".into(),
         Provider::OnThisComputer => match found {
             Some(f) if f.models.is_empty() => {
-                let label = match f.kind {
-                    delu_llm::LocalServerKind::Ollama => "Ollama",
-                    delu_llm::LocalServerKind::LmStudio => "LM Studio",
-                    delu_llm::LocalServerKind::Custom => "your own server",
-                };
+                let label = f.kind.app_name().unwrap_or("your own server");
                 format!("{label} \u{b7} no models")
             }
             Some(f) => {
-                let label = match f.kind {
-                    delu_llm::LocalServerKind::Ollama => "Ollama",
-                    delu_llm::LocalServerKind::LmStudio => "LM Studio",
-                    delu_llm::LocalServerKind::Custom => "your own server",
-                };
+                let label = f.kind.app_name().unwrap_or("your own server");
                 if in_use || !nothing_in_use {
                     if missing {
                         format!("{label} \u{b7} {shown_label} \u{b7} not found")
@@ -4411,6 +4731,7 @@ fn provider_tile_copy(
             None if probe == LocalProbe::Probing => {
                 "Looking for Ollama or LM Studio\u{2026}".into()
             }
+            None if probe == LocalProbe::Listed => "Choose which app to use".into(),
             None => {
                 let _ = prefs;
                 "Ollama or LM Studio".into()
@@ -4940,7 +5261,7 @@ impl Workspace {
 
     /// The line under the sentence: only what the page does not already
     /// show. Cloud fine is only the "What leaves this device" link;
-    /// local fine, "Stays on this computer"; a missing model gets no
+    /// local fine, which server the paragraphs go to; a missing model gets no
     /// line at all (the model menu says it), only Look again.
     fn reader_status_line(
         &self,
@@ -5040,7 +5361,7 @@ impl Workspace {
                 .flex_wrap()
                 .gap(px(10.))
                 .child(
-                    row_text(format!("{sname} isn't running. Open it."))
+                    row_text(say::closed(&sname))
                         .font_weight(FontWeight(650.))
                         .text_color(ink(Token::Ink)),
                 )
@@ -5053,9 +5374,7 @@ impl Workspace {
                     .items_center()
                     .flex_wrap()
                     .gap(px(10.))
-                    .child(row_text(format!(
-                        "{saved} is no longer in {sname}. Choose another model."
-                    )))
+                    .child(row_text(say::not_listed(&saved, &sname)))
                     .child(look_again)
                     .into_any_element()
             }
@@ -5067,7 +5386,7 @@ impl Workspace {
                 .items_center()
                 .flex_wrap()
                 .gap(px(10.))
-                .child(row_text(crate::delu_reader::state::say::PERMISSION))
+                .child(row_text(say::PERMISSION))
                 .child(
                     crate::design::Button::outline("reader-status-review")
                         .label("Review")
@@ -5091,7 +5410,9 @@ impl Workspace {
                     .child(if custom_remote {
                         row_text(format!("It sends the paragraphs it checks to {sname}."))
                     } else {
-                        row_text("Your writing stays on this computer.")
+                        row_text(format!(
+                            "It sends the paragraphs it checks to {sname}, on this computer."
+                        ))
                     })
                     .child(leaves)
                     .into_any_element()
@@ -5364,19 +5685,20 @@ impl Workspace {
                     lines.push("Nothing is sent. That address was refused.".to_owned());
                 } else {
                     match u.kind_in(prefs) {
-                        Some(delu_ai::ProviderKind::Ollama) => {
-                            lines.push("Nothing. Ollama is on this computer.".to_owned())
-                        }
-                        Some(delu_ai::ProviderKind::LmStudio) => {
-                            lines.push("Nothing. LM Studio is on this computer.".to_owned())
-                        }
+                        Some(delu_ai::ProviderKind::Ollama) => lines.push(
+                            "The paragraphs Delu checks go to Ollama, on this computer.".to_owned(),
+                        ),
+                        Some(delu_ai::ProviderKind::LmStudio) => lines.push(
+                            "The paragraphs Delu checks go to LM Studio, on this computer."
+                                .to_owned(),
+                        ),
                         Some(delu_ai::ProviderKind::OpenAiCompatible { .. }) => {
                             lines.push(format!(
                                 "The paragraphs Delu checks go to your own server at {}.",
                                 u.local_address_in(prefs)
                             ))
                         }
-                        _ => lines.push("Nothing leaves this device.".to_owned()),
+                        _ => lines.push("Nothing is sent.".to_owned()),
                     }
                 }
             }
@@ -7082,6 +7404,15 @@ impl Workspace {
             return;
         }
         let prev = prefs_now.provider;
+        // The server on show is the one the run goes to: saved with its address.
+        if p == Provider::OnThisComputer
+            && !Provider::custom_address_in_use(&prefs_now)
+            && !p.saved_custom_refused(&prefs_now)
+            && let Some(shown) = local_found_for(cx, p)
+        {
+            self.set_pref(|prefs| prefs.reader.adopt_local(&shown), cx);
+        }
+        let prefs_now = crate::settings::prefs().reader;
         let found = local_found_for(cx, p);
         let name = sentence_provider_name(p, &prefs_now, found.as_ref());
         let (shown_id, _) = shown_model(cx, &prefs_now, p);
@@ -7494,52 +7825,93 @@ impl Workspace {
         probe_gen
     }
 
-    /// The discovery probe: one short look at the two well-known loopback ports, through
-    /// the no-proxy transport. Nothing is polled; the answer lands once.
+    /// The discovery probe: one short look, under one deadline, at every default port
+    /// and at the saved address, through the no-proxy transport. Nothing is polled; the
+    /// answer lands once.
     pub(crate) fn spawn_local_probe(&mut self, generation: u64, cx: &mut Context<Self>) {
+        self.spawn_local_look(generation, false, cx);
+    }
+
+    /// [`Self::spawn_local_probe`], or with `saved_only` a look at the saved server alone:
+    /// the other ports are asked only while the person is looking at the setting.
+    fn spawn_local_look(&mut self, generation: u64, saved_only: bool, cx: &mut Context<Self>) {
         if !local_ai_on() {
             return;
         }
-        // A typed address in use stays in use: probe it, never the well-known
-        // ports, so discovery cannot overwrite the saved choice behind the
-        // person's back. Clearing the address (empty save) returns here.
-        let custom = {
+        // A saved address is asked too, with its own key, so it is found where it is.
+        let saved = {
             let prefs = crate::settings::prefs().reader;
-            Provider::custom_address_in_use(&prefs)
-                .then(|| normalize_local_address(&prefs.local_address))
-                .flatten()
+            let root = if saved_only {
+                saved_root(&prefs)
+            } else {
+                Provider::custom_address_in_use(&prefs)
+                    .then(|| normalize_local_address(&prefs.local_address))
+                    .flatten()
+            };
+            root.map(|root| {
+                let kind = match prefs.local_kind {
+                    LocalKind::Ollama => delu_llm::LocalServerKind::Ollama,
+                    LocalKind::LmStudio => delu_llm::LocalServerKind::LmStudio,
+                    LocalKind::Custom => delu_llm::LocalServerKind::Custom,
+                };
+                // Nobody pressed anything for this look, so it never opens the key store: a saved
+                // server that wants its key is asked without one here, and with it when the person
+                // opens the picker or uses the address (see `reader_fetch_models`).
+                (root, kind, None::<String>)
+            })
         };
         cx.spawn(async move |this, cx| {
             let http = cx
                 .try_read_global::<ReaderUi, _>(|ui, _| ui.local_http_test.clone())
                 .flatten()
                 .unwrap_or_else(crate::delu_egress::local_http);
-            let found = match &custom {
-                Some(root) => delu_llm::probe_local_server(
-                    &*http,
-                    root,
-                    delu_llm::LocalServerKind::Custom,
-                    None,
-                    1_500,
-                )
-                .await
-                .ok(),
-                None => delu_llm::discover_local_server(&*http, 1_500).await,
+            let roots: Vec<(String, delu_llm::LocalServerKind)> = delu_llm::LOCAL_ROOTS
+                .iter()
+                .filter(|_| !saved_only)
+                .map(|(root, kind)| ((*root).to_owned(), *kind))
+                .collect();
+            let typed = async {
+                let (root, kind, key) = saved.as_ref()?;
+                delu_llm::probe_local_server(&*http, root, *kind, key.as_deref(), 1_500)
+                    .await
+                    .ok()
             };
-            let _ = this.update(cx, |w, cx| w.finish_local_probe(generation, found, cx));
+            let (typed, found) = futures::future::join(
+                typed,
+                delu_llm::discover_local_servers(&*http, &roots, 1_500),
+            )
+            .await;
+            let mut servers: Vec<delu_llm::DiscoveredLocalServer> = Vec::new();
+            for server in typed.into_iter().chain(found) {
+                if !servers.iter().any(|s| saved_form(s) == saved_form(&server)) {
+                    servers.push(server);
+                }
+            }
+            let _ = this.update(cx, |w, cx| {
+                if saved_only {
+                    // What an earlier look listed stays listed.
+                    let prefs = crate::settings::prefs().reader;
+                    let saved = (prefs.local_kind, prefs.local_address.trim().to_owned());
+                    let others = cx.global::<ReaderUi>().local_servers.iter();
+                    servers.extend(others.filter(|s| saved_form(s) != saved).cloned());
+                }
+                w.finish_local_probe(generation, servers, cx);
+            });
         })
         .detach();
     }
 
-    /// Begins a fresh look even while one is out (an expired waiting press
-    /// starts anew): the older look's answer lands stale and changes
-    /// nothing.
-    pub(crate) fn reader_probe_local_again(&mut self, cx: &mut Context<Self>) {
-        if !local_ai_on() || !cx.has_global::<ReaderUi>() {
+    /// A Check me's one look at the saved server, when the saved model was not on its
+    /// list. `again` starts anew even while a look is out.
+    pub(crate) fn reader_probe_saved_server(&mut self, again: bool, cx: &mut Context<Self>) {
+        if !local_ai_on()
+            || !cx.has_global::<ReaderUi>()
+            || (!again && cx.global::<ReaderUi>().local_probe == LocalProbe::Probing)
+        {
             return;
         }
         let generation = self.begin_local_probe(cx);
-        self.spawn_local_probe(generation, cx);
+        self.spawn_local_look(generation, true, cx);
         cx.notify();
     }
 
@@ -7563,7 +7935,7 @@ impl Workspace {
     fn finish_local_probe(
         &mut self,
         generation: u64,
-        found: Option<delu_llm::DiscoveredLocalServer>,
+        servers: Vec<delu_llm::DiscoveredLocalServer>,
         cx: &mut Context<Self>,
     ) {
         if !local_ai_on() {
@@ -7592,11 +7964,20 @@ impl Workspace {
         }
         let prefs_now = crate::settings::prefs().reader;
         let nothing_connected = nothing_connected_in_use(cx, &prefs_now);
-        let save: (Option<LocalKind>, Option<String>, bool) = {
+        let servers: Vec<delu_llm::DiscoveredLocalServer> =
+            servers.into_iter().map(chat_only).collect();
+        let found = choose_server(&servers, &prefs_now).and_then(|i| servers.get(i).cloned());
+        let unpicked = !server_chosen(&prefs_now) && !servers.is_empty();
+        let save: (
+            Option<delu_llm::DiscoveredLocalServer>,
+            Option<String>,
+            bool,
+        ) = {
             let ui = cx.global_mut::<ReaderUi>();
             if ui.local_probe_gen != generation {
                 return;
             }
+            ui.local_servers = servers;
             match &found {
                 Some(found) => {
                     let ids: Vec<String> = found.models.iter().map(|m| m.id.clone()).collect();
@@ -7606,7 +7987,7 @@ impl Workspace {
                     ui.local_found = Some(found.clone());
                     ui.local_probe = LocalProbe::Found;
                     ui.local_error = None;
-                    // A valid typed address is never overwritten by discovery.
+                    // A saved address is never overwritten by discovery.
                     // Found with a model while its row is the one being
                     // looked at: connected, so it becomes active with the
                     // shown model (whichever surface is showing it) — but
@@ -7620,11 +8001,7 @@ impl Workspace {
                     let kind = ((prefs_now.provider == Provider::OnThisComputer || activate)
                         && !Provider::OnThisComputer.saved_custom_refused(&prefs_now)
                         && !Provider::custom_address_in_use(&prefs_now))
-                    .then_some(match found.kind {
-                        delu_llm::LocalServerKind::Ollama => LocalKind::Ollama,
-                        delu_llm::LocalServerKind::LmStudio => LocalKind::LmStudio,
-                        delu_llm::LocalServerKind::Custom => LocalKind::Custom,
-                    });
+                    .then(|| found.clone());
                     // The shown default model is saved only into an empty
                     // pick, under the same guard as the kind save (the
                     // active row, or this activation): a saved pick is
@@ -7634,11 +8011,19 @@ impl Workspace {
                     let saved_local = prefs_now
                         .remembered_model(Provider::OnThisComputer)
                         .to_owned();
-                    let model = probe_model_save(&saved_local, &ids, kind.is_some() || activate);
+                    let model = probe_model_save(
+                        &saved_local,
+                        &pick_order(&found.models),
+                        kind.is_some() || activate,
+                    );
                     (kind, model, activate)
                 }
                 None => {
-                    ui.local_probe = LocalProbe::NotFound;
+                    ui.local_probe = if unpicked {
+                        LocalProbe::Listed
+                    } else {
+                        LocalProbe::NotFound
+                    };
                     ui.local_found = None;
                     (None, None, false)
                 }
@@ -7648,9 +8033,8 @@ impl Workspace {
             let (kind, model, activate) = save;
             self.set_pref(
                 |p| {
-                    if let Some(k) = kind {
-                        p.reader.local_kind = k;
-                        p.reader.local_address.clear();
+                    if let Some(found) = &kind {
+                        p.reader.adopt_local(found);
                     }
                     if let Some(m) = model {
                         p.reader.set_model_for(Provider::OnThisComputer, &m);
@@ -7696,7 +8080,13 @@ impl Workspace {
                 ui.local_probe_gen += 1;
                 ui.local_rechecked = false;
             }
-            self.set_pref(|p| p.reader.local_address.clear(), cx);
+            self.set_pref(
+                |p| {
+                    p.reader.local_address.clear();
+                    p.reader.local_app = None;
+                },
+                cx,
+            );
             cx.notify();
             return;
         }
@@ -7708,15 +8098,20 @@ impl Workspace {
             refuse(self, cx, e.to_string());
             return;
         }
-        // The record first: a server with no saved key never opens the key store. A person
-        // pressed this, so a store that does not answer is told ("couldn't open your saved
-        // key") and nothing is sent.
-        let key = if crate::settings::prefs()
-            .reader
-            .key_saved(Provider::OnThisComputer)
+        // A key pasted before any address was named belongs to the first one used.
+        let prefs = crate::settings::prefs().reader;
+        if prefs.local_key_address.is_empty()
+            && prefs.key_saved(Provider::OnThisComputer)
+            && let Some(at) = key_address(&addr)
         {
+            self.set_pref(|p| p.reader.local_key_address = at, cx);
+        }
+        // The record first: a server with no saved key (or one saved for another address) never
+        // opens the key store. A person pressed this, so a store that does not answer is told
+        // ("couldn't open your saved key") and nothing is sent.
+        let key = {
             let secrets = cx.global::<ReaderUi>().secrets.clone();
-            match try_resolve_key(&secrets, Provider::OnThisComputer) {
+            match local_key_at(&secrets, &crate::settings::prefs().reader, &addr) {
                 Ok(key) => {
                     self.reader_settle_saved_keys(cx);
                     key.map(|k| k.expose().to_owned()).filter(|k| !k.is_empty())
@@ -7726,12 +8121,11 @@ impl Workspace {
                     return;
                 }
             }
-        } else {
-            None
         };
         let generation = self.begin_local_probe(cx);
+        let test_http = cx.global::<ReaderUi>().local_http_test.clone();
         cx.spawn(async move |this, cx| {
-            let http = crate::delu_egress::local_http();
+            let http = test_http.unwrap_or_else(crate::delu_egress::local_http);
             let result: Result<delu_llm::DiscoveredLocalServer, String> =
                 match delu_llm::loopback_resolution(&addr) {
                     Err(e) => Err(e.to_string()),
@@ -7743,6 +8137,7 @@ impl Workspace {
                         2_000,
                     )
                     .await
+                    .map(chat_only)
                     .map_err(|_| local_failure_line_for(LocalKind::Custom, false)),
                 };
             let _ = this.update(cx, |w, cx| {
@@ -7759,6 +8154,9 @@ impl Workspace {
                             ui.live_local_infos
                                 .insert(Provider::OnThisComputer, found.models.clone());
                             ui.live_models.insert(Provider::OnThisComputer, ids.clone());
+                            ui.local_servers
+                                .retain(|s| saved_form(s) != saved_form(found));
+                            ui.local_servers.insert(0, found.clone());
                             ui.local_found = Some(found.clone());
                             ui.local_probe = LocalProbe::Found;
                             ui.local_error = None;
@@ -7781,22 +8179,19 @@ impl Workspace {
                         .remembered_model(Provider::OnThisComputer)
                         .to_owned();
                     let model = (!ids.is_empty() && !ids.iter().any(|id| id == &saved_local))
-                        .then(|| ids.first().cloned())
+                        .then(|| pick_order(&found.models).into_iter().next())
                         .flatten();
                     // Stored as the literal it resolved to, never the typed
                     // name: nothing downstream re-resolves a literal. A typed
-                    // well-known address simply becomes that app (its own
-                    // kind, its own rules), with no stale custom address left;
-                    // classification reads the literal, so a `localhost`
-                    // spelling of a well-known address lands there too.
-                    let addr = delu_llm::loopback_literal(&found.root)
+                    // default address simply becomes that app, with no stale
+                    // address left; any other address is kept, whatever answers
+                    // there.
+                    let mut at = found.clone();
+                    at.root = delu_llm::loopback_literal(&found.root)
                         .unwrap_or_else(|_| found.root.clone());
-                    let known = known_kind_for_root(&addr);
                     w.set_pref(
                         |p| {
-                            p.reader.local_kind = known.unwrap_or(LocalKind::Custom);
-                            p.reader.local_address =
-                                if known.is_some() { String::new() } else { addr };
+                            p.reader.adopt_local(&at);
                             if let Some(m) = model {
                                 p.reader.set_model_for(Provider::OnThisComputer, &m);
                             }
@@ -7808,6 +8203,113 @@ impl Workspace {
             });
         })
         .detach();
+        cx.notify();
+    }
+
+    /// The servers that answered, when there is a choice to make between them: one line
+    /// each with its address, the chosen one ticked.
+    fn local_server_list(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (servers, chosen) = {
+            let ui = cx.global::<ReaderUi>();
+            (
+                ui.local_servers.clone(),
+                ui.local_found.as_ref().map(saved_form),
+            )
+        };
+        if servers.len() < 2 && (chosen.is_some() || servers.is_empty()) {
+            return None;
+        }
+        let t = td();
+        let rows = servers.iter().enumerate().map(|(i, server)| {
+            let n = server.models.len();
+            let line = format!(
+                "{} \u{b7} {} \u{b7} {n} model{}",
+                local_server_label(server.kind),
+                shown_address(&server.root),
+                if n == 1 { "" } else { "s" }
+            );
+            let picked = chosen.as_ref() == Some(&saved_form(server));
+            let row = div()
+                .flex()
+                .items_center()
+                .gap(px(8.))
+                .min_h(px(if t { 44. } else { 30. }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(if t { 13. } else { 12.5 }))
+                        .text_color(ink(Token::Ink))
+                        .child(line),
+                );
+            if picked {
+                row.child(
+                    div()
+                        .id("reader-local-server-chosen")
+                        .debug_selector(|| "reader-local-server-chosen".into())
+                        .flex_none()
+                        .child(glyph("check", 14., ink(Token::Ink))),
+                )
+            } else {
+                // Nine default ports and one saved address is all a look can find.
+                let id = SERVER_BUTTONS
+                    .get(i)
+                    .copied()
+                    .unwrap_or("reader-local-server");
+                row.child(
+                    button(id, "Choose", 34.)
+                        .on_click(cx.listener(move |w, _, _, cx| w.reader_choose_local(i, cx))),
+                )
+            }
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .children(rows.collect::<Vec<_>>())
+                .into_any_element(),
+        )
+    }
+
+    /// The person picked one of the listed servers: it is saved with its address, with
+    /// its default model when the saved one is not there.
+    pub(crate) fn reader_choose_local(&mut self, index: usize, cx: &mut Context<Self>) {
+        if !local_ai_on() {
+            return;
+        }
+        let Some(found) = cx.global::<ReaderUi>().local_servers.get(index).cloned() else {
+            return;
+        };
+        {
+            let ui = cx.global_mut::<ReaderUi>();
+            ui.live_local_infos
+                .insert(Provider::OnThisComputer, found.models.clone());
+            ui.live_models.insert(
+                Provider::OnThisComputer,
+                found.models.iter().map(|m| m.id.clone()).collect(),
+            );
+            ui.local_found = Some(found.clone());
+            ui.local_probe = LocalProbe::Found;
+            ui.local_error = None;
+        }
+        let saved = crate::settings::prefs()
+            .reader
+            .remembered_model(Provider::OnThisComputer)
+            .to_owned();
+        let model = (!found.models.iter().any(|m| m.id == saved))
+            .then(|| pick_order(&found.models).into_iter().next())
+            .flatten();
+        self.set_pref(
+            |p| {
+                p.reader.adopt_local(&found);
+                if let Some(m) = model {
+                    p.reader.set_model_for(Provider::OnThisComputer, &m);
+                }
+            },
+            cx,
+        );
+        self.reader_apply_prefs(cx);
         cx.notify();
     }
 
@@ -7845,10 +8347,22 @@ impl Workspace {
             // model answered, the try-again guidance when nothing usable
             // did, and nothing at all while looking or when the one found
             // model needs no choice. No heading repeats the tile's name.
+            // With several servers running, which one is the first choice to make.
+            let list = self.local_server_list(cx);
+            let with_list = |rest: AnyElement| match list {
+                Some(list) => div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(list)
+                    .child(rest)
+                    .into_any_element(),
+                None => rest,
+            };
             let models = found.as_ref().map_or(0, |f| f.models.len());
             if found.is_some() && models > 1 {
                 let open = cx.global::<ReaderUi>().model_open;
-                return self.model_field_for(
+                let field = self.model_field_for(
                     viewed_provider(cx, prefs),
                     prefs,
                     open,
@@ -7856,12 +8370,13 @@ impl Workspace {
                     cx,
                     false,
                 );
+                return with_list(field);
             }
             if found.is_some() && models == 1 {
-                return div().into_any_element();
+                return with_list(div().into_any_element());
             }
             if found.is_none() && probe == LocalProbe::Probing {
-                return div().into_any_element();
+                return with_list(div().into_any_element());
             }
             let (line, _) = local_status_line(found.as_ref(), probe, prefs, refused_custom);
             let mut col = div().flex().flex_col().gap(px(8.)).child(
@@ -7876,7 +8391,7 @@ impl Workspace {
             if probe != LocalProbe::Probing && !refused_custom {
                 col = col.child(div().flex().gap(px(8.)).child(try_again_button(cx)));
             }
-            return col.into_any_element();
+            return with_list(col.into_any_element());
         }
         let mut col = div()
             .flex()
@@ -7907,12 +8422,13 @@ impl Workspace {
                 })
                 .child(div().flex_1().min_w_0().child(line)),
         );
+        col = col.children(self.local_server_list(cx));
         col = col.child(
             div()
                 .text_size(small)
                 .line_height(px(if t { 19. } else { 18. }))
                 .text_color(ink(Token::Ink2))
-                .child("Stays on this computer"),
+                .child("Runs on this computer"),
         );
         // Try again belongs to the states with nothing to show: still looking is
         // excluded above, and a server with models needs no nudge (opening the model
@@ -7924,8 +8440,7 @@ impl Workspace {
         // Another app on this computer; most people never need it: behind a small
         // control, closed by default, open while a custom address is in use (or
         // while the person left it open). The key field lives only inside it.
-        let custom_in_use =
-            prefs.local_kind == LocalKind::Custom && !prefs.local_address.trim().is_empty();
+        let custom_in_use = !prefs.local_address.trim().is_empty();
         let custom_shown = custom_open.unwrap_or(custom_in_use);
         // Same disclosure shape as "More": chevron shows the state at a glance.
         col = col.child(
@@ -8028,6 +8543,16 @@ impl Workspace {
                             if put_key(&secrets, Provider::OnThisComputer, &text).is_ok() {
                                 w.end_switch_offer(cx);
                                 w.reader_settle_saved_keys(cx);
+                                // The key belongs to the address in the field, else
+                                // the saved one.
+                                let field = cx.global::<ReaderUi>().local_field.clone();
+                                let typed = field.read(cx).text.trim().to_owned();
+                                let saved = crate::settings::prefs().reader.local_address;
+                                let at = [typed, saved]
+                                    .iter()
+                                    .find_map(|a| key_address(a))
+                                    .unwrap_or_default();
+                                w.set_pref(|p| p.reader.local_key_address = at, cx);
                                 w.reader_apply_prefs(cx);
                             }
                         }
@@ -8040,15 +8565,13 @@ impl Workspace {
             );
             if let Some(h) = &hint {
                 key_row = key_row
-                    .child(
-                        div()
-                            .text_size(small)
-                            .text_color(ink(Token::Ink3))
-                            .child(format!(
-                                "Saved key \u{b7} {}",
-                                shown_key_text(true, Some(h)).unwrap_or_default()
-                            )),
-                    )
+                    .child(div().text_size(small).text_color(ink(Token::Ink3)).child({
+                        let key = shown_key_text(true, Some(h)).unwrap_or_default();
+                        match shown_address(&prefs.local_key_address) {
+                            "" => format!("Saved key \u{b7} {key}"),
+                            at => format!("Saved key \u{b7} {key} \u{b7} for {at}"),
+                        }
+                    }))
                     .child(
                         button("reader-local-key-remove", "Remove key", 34.).on_click(cx.listener(
                             |w, _, _, cx| {
@@ -8058,6 +8581,7 @@ impl Workspace {
                                 if put_key(&secrets, Provider::OnThisComputer, "").is_ok() {
                                     w.end_switch_offer(cx);
                                     w.reader_settle_saved_keys(cx);
+                                    w.set_pref(|p| p.reader.local_key_address.clear(), cx);
                                 } else {
                                     cx.global_mut::<ReaderUi>().local_error =
                                         Some("This key was not removed.".into());
@@ -8108,22 +8632,25 @@ impl Workspace {
             if provider.saved_custom_refused(&prefs) {
                 return;
             }
+            let own = (provider == Provider::OnThisComputer)
+                .then(|| prefs.local_address.trim().to_owned())
+                .filter(|a| !a.is_empty());
             let (root, kind, key) = match provider.kind_in_checked(&prefs) {
                 Some(delu_ai::ProviderKind::Ollama) => (
-                    delu_llm::OLLAMA_ROOT.to_owned(),
+                    own.unwrap_or_else(|| delu_llm::OLLAMA_ROOT.to_owned()),
                     delu_llm::LocalServerKind::Ollama,
                     None,
                 ),
                 Some(delu_ai::ProviderKind::LmStudio) => (
-                    delu_llm::LMSTUDIO_ROOT.to_owned(),
+                    own.unwrap_or_else(|| delu_llm::LMSTUDIO_ROOT.to_owned()),
                     delu_llm::LocalServerKind::LmStudio,
                     None,
                 ),
                 Some(delu_ai::ProviderKind::OpenAiCompatible { base_url }) => {
                     let mut key = None;
-                    if asked && prefs.key_saved(provider) {
+                    if asked {
                         let secrets = cx.global::<ReaderUi>().secrets.clone();
-                        match try_resolve_key(&secrets, provider) {
+                        match local_key_at(&secrets, &prefs, &base_url) {
                             Ok(read) => {
                                 self.reader_settle_saved_keys(cx);
                                 key = read
@@ -8152,10 +8679,13 @@ impl Workspace {
                     return;
                 }
             }
+            let test_http = cx.global::<ReaderUi>().local_http_test.clone();
             cx.spawn(async move |this, cx| {
-                let http = crate::delu_egress::local_http();
+                let http = test_http.unwrap_or_else(crate::delu_egress::local_http);
                 let result =
-                    delu_llm::probe_local_server(&*http, &root, kind, key.as_deref(), 3_000).await;
+                    delu_llm::probe_local_server(&*http, &root, kind, key.as_deref(), 3_000)
+                        .await
+                        .map(chat_only);
                 let _ = this.update(cx, |w, cx| {
                     let ui = cx.global_mut::<ReaderUi>();
                     ui.live_pending.remove(&provider);
@@ -8166,6 +8696,14 @@ impl Workspace {
                         );
                         ui.live_local_infos.insert(provider, found.models.clone());
                         if provider == Provider::OnThisComputer {
+                            match ui
+                                .local_servers
+                                .iter_mut()
+                                .find(|s| saved_form(s) == saved_form(&found))
+                            {
+                                Some(listed) => listed.clone_from(&found),
+                                None => ui.local_servers.push(found.clone()),
+                            }
                             ui.local_found = Some(found);
                             ui.local_probe = LocalProbe::Found;
                         }
@@ -9772,6 +10310,7 @@ mod tests {
             chatgpt_free: false,
             builtin_key: false,
             local_kind: None,
+            local_base: None,
         };
         assert!(
             !consent_held(&p, Some(&choice(Provider::Anthropic, false))),
@@ -10580,7 +11119,8 @@ mod tests {
         assert_eq!(missing_saved_model("qwen3:4b", Some(&live)), None);
         assert_eq!(missing_saved_model("", Some(&live)), None);
         assert_eq!(missing_saved_model("gemma3:4b", None), None);
-        assert_eq!(missing_saved_model("gemma3:4b", Some(&[])), None);
+        // A server that answered with nothing to offer no longer has the pick either.
+        assert!(missing_saved_model("gemma3:4b", Some(&[])).is_some());
         // The choice function itself falls back to the list's first when the
         // pick is not in it; the sync layer refuses by name instead (above),
         // so the saved pick is what the person is told about.
@@ -11061,6 +11601,7 @@ mod tests {
             chatgpt_free: false,
             builtin_key: false,
             local_kind: None,
+            local_base: None,
         };
         let mut p = ReaderPrefs {
             provider: Provider::Anthropic,
@@ -11292,6 +11833,7 @@ mod tests {
             chatgpt_free: false,
             builtin_key: false,
             local_kind: None,
+            local_base: None,
         };
         assert_eq!(choice.model, "", "connecting a key writes no pick");
         let built = build(&choice, None, &Secrets::open(), HoldFlag::new());
@@ -11340,6 +11882,7 @@ mod tests {
             chatgpt_free: false,
             builtin_key: false,
             local_kind: Some(delu_ai::ProviderKind::Ollama),
+            local_base: None,
         };
         let refused = build(&local, None, &Secrets::open(), HoldFlag::new());
         assert!(
@@ -11613,6 +12156,17 @@ mod tests {
 
         let mut p = ReaderPrefs::default();
         assert!(!p.migrate_local_server(), "nothing to move");
+
+        // A leftover address: with local AI off the file is left as main leaves it, and with
+        // it on the old row's model is not asked for at that address.
+        let old = r#"{"provider":"ollama","local_address":"http://127.0.0.1:8080/v1"}"#;
+        for (on, want) in [(false, "http://127.0.0.1:8080/v1"), (true, "")] {
+            set_local_ai_on_for_test(on);
+            let mut p: ReaderPrefs = serde_json::from_str(old).unwrap();
+            assert!(p.migrate_local_server());
+            assert_eq!(p.local_address, want, "local AI on: {on}");
+        }
+        clear_local_ai_override_for_test();
     }
 
     #[test]
@@ -11853,6 +12407,106 @@ mod tests {
         }
     }
 
+    /// A local server's own states (loading, not running, model gone) are worded in one
+    /// place, `delu_reader::state::say`, on every surface that says them.
+    #[test]
+    fn a_local_servers_states_speak_from_the_one_place() {
+        use crate::delu_reader::state::{Progress, Stopped};
+        let local = ReaderPrefs {
+            provider: Provider::OnThisComputer,
+            local_kind: LocalKind::Ollama,
+            ..ReaderPrefs::default()
+        };
+        let cloud = ReaderPrefs::default();
+        let gone = delu_ai::LlmError::ModelGone {
+            model: "qwen3:4b".into(),
+            provider: "Ollama".into(),
+        };
+        let loading = delu_ai::LlmError::ModelLoading;
+        let down = delu_ai::LlmError::Network("connection refused".into());
+
+        // Loading the model: the line while it loads, and when the read gave up on it.
+        let mut p = Progress::new(0);
+        p.loading = true;
+        p.refresh(0);
+        assert_eq!(p.shown, say::LOADING);
+        assert_eq!(llm_failure_line(&local, &loading), say::STILL_LOADING);
+        assert_eq!(
+            delu_reader::friendly_llm(&loading),
+            say::STILL_LOADING,
+            "the reader crate's line is the same words"
+        );
+        let panel = |e: &delu_ai::LlmError| delu_reader::plain_llm_failure(e, 0, 0);
+        assert_eq!(
+            local_panel_line(&local, &panel(&loading)),
+            say::STILL_LOADING
+        );
+
+        // Not running.
+        let not_running = say::not_running("Ollama");
+        assert_eq!(llm_failure_line(&local, &down), not_running);
+        assert_eq!(local_panel_line(&local, &panel(&down)), not_running);
+        assert_eq!(
+            local_status_line(None, LocalProbe::NotFound, &local, false).0,
+            say::open_app("Ollama")
+        );
+
+        // The Settings status line's two states, as main words them.
+        assert_eq!(say::closed("Ollama"), "Ollama isn't running. Open it.");
+        assert_eq!(
+            say::not_listed("qwen3:4b", "Ollama"),
+            "qwen3:4b is no longer in Ollama. Choose another model."
+        );
+
+        // Model gone: the pick, the failed call, the panel and the stop it leaves.
+        let chosen = say::model_gone_here_choose("qwen3:4b");
+        assert_eq!(
+            missing_saved_model("qwen3:4b", Some(&[])),
+            Some(chosen.clone())
+        );
+        assert_eq!(llm_failure_line(&local, &gone), chosen);
+        assert_eq!(local_panel_line(&local, &panel(&gone)), chosen);
+        let stop = |provider| {
+            let stop = delu_ai::Stop::new(
+                provider,
+                "qwen3:4b".into(),
+                String::new(),
+                delu_ai::StopReason::ModelGone,
+                delu_reader::MODEL_GONE_MS,
+                0,
+            );
+            Stopped::from_stop(&stop, 1, 0).expect("a known reason")
+        };
+        let here = stop(delu_ai::ProviderKind::Ollama);
+        assert_eq!(here.line, say::model_gone_here("qwen3:4b"));
+        assert!(here.gone && here.until_ms > 1, "it ends by itself");
+        let custom = stop(delu_ai::ProviderKind::OpenAiCompatible {
+            base_url: "http://127.0.0.1:9931/v1".into(),
+        });
+        assert_eq!(
+            custom.provider, "",
+            "an unnamed app is not \"the provider\""
+        );
+
+        // A cloud provider keeps its own lines.
+        assert_eq!(
+            llm_failure_line(&cloud, &gone),
+            delu_reader::friendly_llm(&gone)
+        );
+        assert_eq!(
+            llm_failure_line(&cloud, &down),
+            delu_reader::friendly_llm(&down)
+        );
+        assert_eq!(
+            local_panel_line(&cloud, &panel(&gone)),
+            panel(&gone).display_line()
+        );
+        assert_eq!(
+            stop(delu_ai::ProviderKind::Anthropic).line,
+            "qwen3:4b is no longer offered by Anthropic."
+        );
+    }
+
     /// Every local detail state, pinned word for word.
     #[test]
     fn each_local_state_says_it_once() {
@@ -11860,6 +12514,7 @@ mod tests {
             id: id.into(),
             size_bytes: None,
             context_length: None,
+            chat: None,
         };
         let found = |kind, models: Vec<&str>| delu_llm::DiscoveredLocalServer {
             kind,
@@ -11877,21 +12532,34 @@ mod tests {
         let none = found(delu_llm::LocalServerKind::Ollama, vec![]);
         assert_eq!(
             local_status_line(Some(&none), LocalProbe::Idle, &prefs, false),
-            ("Ollama has no models yet. Add one in Ollama.".into(), false)
+            (
+                "Ollama has no model that can chat yet. Add one in Ollama.".into(),
+                false
+            )
         );
         assert_eq!(
             local_status_line(None, LocalProbe::Probing, &prefs, false),
             ("Looking for Ollama or LM Studio\u{2026}".into(), false)
         );
         // Idle is not looking: nothing searched yet reads as not found (with
-        // Try again), never as a search that never ends.
+        // Try again), never as a search that never ends. The chosen app is named.
         assert_eq!(
             local_status_line(None, LocalProbe::Idle, &prefs, false),
-            ("Open Ollama or LM Studio.".into(), false)
+            ("Open Ollama.".into(), false)
         );
+        let mut fresh = ReaderPrefs::default();
         assert_eq!(
-            local_status_line(None, LocalProbe::NotFound, &prefs, false),
-            ("Open Ollama or LM Studio.".into(), false)
+            local_status_line(None, LocalProbe::NotFound, &fresh, false),
+            (
+                "Open your local model app, such as Ollama or LM Studio.".into(),
+                false
+            )
+        );
+        fresh.local_address = "http://127.0.0.1:9931/v1".into();
+        fresh.local_app = Some(LocalApp::LlamaCpp);
+        assert_eq!(
+            local_status_line(None, LocalProbe::NotFound, &fresh, false),
+            ("Open llama.cpp.".into(), false)
         );
         prefs.local_kind = LocalKind::LmStudio;
         assert_eq!(

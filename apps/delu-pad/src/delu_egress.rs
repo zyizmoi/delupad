@@ -327,7 +327,11 @@ pub(crate) fn build(
             let keys = KeySource::for_choice(secrets, c);
             match new_client(&t, &model.model, bearer, keys) {
                 Ok(client) => Built {
-                    client: SharedLlm::new(Egress::new(hold.clone(), client, lazy_http())),
+                    client: SharedLlm::new(Egress::new(
+                        hold.clone(),
+                        reachable(&model, client),
+                        lazy_http(),
+                    )),
                     model,
                     test_double: false,
                     refusal: None,
@@ -337,6 +341,18 @@ pub(crate) fn build(
             }
         }
     }
+}
+
+/// The client a built egress calls. In tests a server on this computer is never reached: the
+/// port could be a real app's, so without a mock of its own the test gets [`NoProvider`].
+fn reachable(model: &ModelRef, client: Shared) -> Shared {
+    #[cfg(test)]
+    if model.provider.is_local() {
+        return SharedLlm::new(NoProvider);
+    }
+    #[cfg(not(test))]
+    let _ = model;
+    client
 }
 
 /// THE constructor of a real provider client: one call into `delu-llm`, which reads the key from a
@@ -533,6 +549,7 @@ mod tests {
                 chatgpt_free: false,
                 builtin_key: false,
                 local_kind: None,
+                local_base: None,
             },
             None,
             &Secrets::open(),

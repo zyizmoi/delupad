@@ -54,6 +54,20 @@ fn secs_to_ms(s: f64) -> u64 {
     (s.max(0.0) * 1000.0).round() as u64
 }
 
+/// A transport failure's message from a server on this computer, with one case rewritten: a TLS
+/// certificate that cannot be checked (a self-signed local server, an
+/// untrusted chain) gets its own plain sentence instead of the raw
+/// client wording, so the app can say exactly that and nothing vaguer.
+/// Every other message passes through untouched.
+pub(crate) fn network_message(msg: String) -> String {
+    if msg.to_ascii_lowercase().contains("certificate") {
+        log::debug!("a local server's certificate failed: {msg}");
+        "the certificate could not be checked".to_owned()
+    } else {
+        msg
+    }
+}
+
 pub(crate) fn map(e: &ProviderError) -> LlmError {
     match e {
         ProviderError::InvalidAuthentication(_) => LlmError::Auth,
@@ -176,6 +190,104 @@ pub(crate) fn model_refused(e: &ProviderError, provider: &ProviderKind, model: &
     matches!(provider, ProviderKind::OpenCode) && model_unavailable(e, model)
 }
 
+/// Whether an error says the server was still loading its model. Native only:
+/// the loading wait that reads it runs where timers exist.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn is_still_loading(e: &LlmError) -> bool {
+    matches!(e, LlmError::ModelLoading)
+}
+
+/// Whether a provider error is the quoted loading refusal: HTTP 503
+/// whose body says "Loading model" (llama.cpp `/health` and its router
+/// answer exactly this while a model loads).
+fn is_loading_503(e: &ProviderError) -> bool {
+    matches!(e, ProviderError::ProviderResponse(r)
+        if r.status.map_or(0, |s| s.as_u16()) == 503 && r.body.contains("Loading model"))
+}
+
+/// Whether a refusal body is a server saying the prompt does not fit its
+/// context window. The wordings are quoted from the servers themselves
+/// (docs/research/local-model-servers.md): llama.cpp `server-context.cpp`
+/// "exceeds the available context size"; Ollama `llm/llama_server.go`
+/// "the prompt is longer than the context length currently available" and
+/// `server/routes.go` "input after truncation exceeds maximum context
+/// length"; vLLM `renderers/params.py` "This model's maximum context length
+/// is". The conjunction after them is only a fallback classification, never
+/// quoted as a server's words.
+fn too_long(body_lower: &str) -> bool {
+    body_lower.contains("exceeds the available context size")
+        || body_lower.contains("longer than the context length")
+        || body_lower.contains("input after truncation exceeds maximum context length")
+        || body_lower.contains("this model's maximum context length is")
+        || (body_lower.contains("context")
+            && (body_lower.contains("exceed") || body_lower.contains("too long")))
+}
+
+/// [`map`] for one provider: a local server's too-long refusal becomes the
+/// shared [`delu_ai::PROMPT_TOO_LONG`] invalid response, so the reader can
+/// settle the run as too long with its plain line instead of failing it;
+/// a local schema or reasoning refusal (400/422, field-naming bodies)
+/// becomes the typed refusal the client retries without that field.
+/// Every other reply maps exactly as [`map`] does (cloud kinds included,
+/// byte for byte: nothing here fires off a loopback row).
+pub(crate) fn map_for(e: &ProviderError, provider: &ProviderKind) -> LlmError {
+    if !provider.is_local() {
+        return map(e);
+    }
+    if is_loading_503(e) {
+        return LlmError::ModelLoading;
+    }
+    if let ProviderError::ProviderResponse(r) = e {
+        let status = r.status.map_or(0, |s| s.as_u16());
+        if status == 400 || status == 422 {
+            let body = r.body.to_lowercase();
+            // Too long first: a context refusal must never read as a
+            // schema refusal (the retry would resend the same prompt).
+            if too_long(&body) {
+                return LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into());
+            }
+            if schema_refused_body(&body) {
+                return LlmError::SchemaRefused;
+            }
+            if reasoning_refused_body(&body) {
+                return LlmError::ReasoningRefused;
+            }
+        }
+    }
+    match map(e) {
+        LlmError::Network(message) => LlmError::Network(network_message(message)),
+        other => other,
+    }
+}
+
+/// Whether a refusal body names the structured-output machinery itself.
+/// Field names are server vocabulary, not invented sentences: the
+/// OpenAI `response_format`/`json_schema` pair, vLLM's
+/// `structured_outputs` extras, and a bare `format`/`grammar` only when
+/// the body also says it is not supported.
+fn schema_refused_body(body_lower: &str) -> bool {
+    body_lower.contains("response_format")
+        || body_lower.contains("json_schema")
+        || body_lower.contains("structured_outputs")
+        || body_lower.contains("guided_json")
+        || body_lower.contains("guided_grammar")
+        || ((body_lower.contains("format") || body_lower.contains("grammar"))
+            && (body_lower.contains("not supported")
+                || body_lower.contains("unsupported")
+                || body_lower.contains("not be supported")
+                || body_lower.contains("invalid")))
+}
+
+/// Whether a refusal body names the local reasoning-off field itself.
+fn reasoning_refused_body(body_lower: &str) -> bool {
+    body_lower.contains("reasoning_effort")
+        || (body_lower.contains("reasoning")
+            && (body_lower.contains("not supported")
+                || body_lower.contains("unsupported")
+                || body_lower.contains("unknown")
+                || body_lower.contains("rejected")))
+}
+
 /// True when the provider answered that the model itself is gone (retired or
 /// withdrawn), from the status and body alone. What each provider really
 /// sends, from its documentation (quoted in the tests below):
@@ -239,7 +351,7 @@ pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str)
                         || body.contains("unsupported")
                         || body.contains("unknown"))))
         {
-            return map(e);
+            return map_for(e, provider);
         }
     }
     if model_refused(e, provider, model) {
@@ -252,7 +364,7 @@ pub(crate) fn map_model(e: &ProviderError, provider: &ProviderKind, model: &str)
             provider: provider.display_name().to_owned(),
         }
     } else {
-        map(e)
+        map_for(e, provider)
     }
 }
 
@@ -682,5 +794,73 @@ mod tests {
             map(&ProviderError::Response("junk".into())),
             LlmError::InvalidResponse(_)
         ));
+    }
+
+    #[test]
+    fn a_certificate_failure_gets_its_own_sentence() {
+        assert_eq!(
+            network_message(
+                "error sending request: invalid peer certificate: UnknownIssuer".into()
+            ),
+            "the certificate could not be checked"
+        );
+        assert_eq!(
+            network_message("client error (Connect): tcp connect error".into()),
+            "client error (Connect): tcp connect error"
+        );
+    }
+
+    #[test]
+    fn local_refusal_wordings_map_typed_and_cloud_stays_put() {
+        let local = ProviderKind::OpenAiCompatible {
+            base_url: "http://127.0.0.1:8080/v1".into(),
+        };
+        let cloud = ProviderKind::Anthropic;
+        // Schema refused in other words (422, bare "format"): typed local,
+        // untampered cloud.
+        let body = r#"{"error":{"message":"format is not supported by this server"}}"#;
+        assert_eq!(
+            map_for(&resp(422, body, None), &local),
+            LlmError::SchemaRefused
+        );
+        assert_eq!(
+            map_for(&resp(422, body, None), &cloud),
+            LlmError::ProviderRefused { status: 422 }
+        );
+        // field-naming bodies type the same at 400.
+        assert_eq!(
+            map_for(
+                &resp(
+                    400,
+                    r#"{"error":{"message":"structured_outputsgrammar unsupported"}}"#,
+                    None
+                ),
+                &local
+            ),
+            LlmError::SchemaRefused
+        );
+        // Too long is never a schema refusal, even beside schema words.
+        let long = r#"{"error":{"message":"request (9999 tokens) exceeds the available context size (8192 tokens)"}}"#;
+        assert_eq!(
+            map_for(&resp(400, long, None), &local),
+            LlmError::InvalidResponse(delu_ai::PROMPT_TOO_LONG.into())
+        );
+        // Reasoning refusal in llama.cpp's rejected wording.
+        assert_eq!(
+            map_for(
+                &resp(
+                    400,
+                    r#"{"error":{"message":"reasoning_effort rejected by this template"}}"#,
+                    None
+                ),
+                &local
+            ),
+            LlmError::ReasoningRefused
+        );
+        // A generic local 400 stays a plain refusal (no retry bait).
+        assert_eq!(
+            map_for(&resp(400, "bad request", None), &local),
+            LlmError::ProviderRefused { status: 400 }
+        );
     }
 }

@@ -1589,9 +1589,10 @@ impl Workspace {
         // local provider at launch has had no settings change to apply yet, and its
         // runs must record no dollars from the first read on.
         self.reader.spend.borrow_mut().sync_to_prefs(&prefs);
-        // A local choice with no model yet (saved pick empty, no probe answer
-        // this session): look once, so the shown default is the one used.
-        if choice.model.is_empty() && choice.provider.is_local() {
+        // A saved server with no model yet (saved pick empty, no probe answer
+        // this session): ask it, so the shown default is the one used. With no
+        // server saved, the ports are looked at only from the setting.
+        if choice.model.is_empty() && choice.provider.is_local() && choice.local_kind.is_some() {
             self.reader_fetch_local_models(cx);
         }
         if self.reader.choice.as_ref() == Some(&choice) {
@@ -2594,11 +2595,7 @@ impl Workspace {
         // Ask first (beginning the look when none is out; a fresh one when
         // the waiting press expired), then remember the generation that
         // will answer this press.
-        if expired {
-            self.reader_probe_local_again(cx);
-        } else {
-            self.reader_probe_local_now(cx);
-        }
+        self.reader_probe_saved_server(expired, cx);
         let active = crate::delu_settings::effective_provider(&prefs);
         let probe_gen = cx
             .global::<crate::delu_settings::ReaderUi>()
@@ -3061,6 +3058,9 @@ impl Workspace {
                 // (`StreamEvent::Model`) relabels what follows with the model running.
                 let mut card_run = run.clone();
                 let handle = async {
+                    // A local model may think inside its reply, and nothing says so until a
+                    // closing tag does: none of its cards are read before the whole reply.
+                    let local = card_run.request().model.provider.is_local();
                     let mut cards = CardStream::new();
                     let (mut thought, mut wrote) = (false, false);
                     let mut spent = Duration::ZERO;
@@ -3077,6 +3077,9 @@ impl Workspace {
                             StreamEvent::Model(m) => {
                                 card_run.set_request_model(m);
                             }
+                            StreamEvent::Loading => {
+                                let _ = this.update(cx, |w, cx| w.reader_loading(&phase_key, cx));
+                            }
                             StreamEvent::Reasoning { .. } if !thought => {
                                 thought = true;
                                 let _ = this.update(cx, |w, cx| {
@@ -3090,7 +3093,7 @@ impl Workspace {
                                         w.reader_phase(&phase_key, false, true, cx)
                                     });
                                 }
-                                for card in cards.push(&t) {
+                                for card in cards.push(if local { "" } else { &t }) {
                                     let _ = this.update(cx, |w, cx| {
                                         w.reader_card(&card_key, &card_run, &card, cx)
                                     });
@@ -3244,7 +3247,8 @@ impl Workspace {
         // panel opening (or the trigger here) looks again once.
         let prefs = crate::settings::prefs().reader;
         if prefs.provider.is_local()
-            && why == crate::delu_settings::local_failure_line_for(prefs.local_kind, false)
+            && crate::delu_settings::local_failure_line(&prefs, false)
+                .is_some_and(|line| line == why)
             && cx.try_global::<crate::delu_settings::ReaderUi>().is_some()
         {
             cx.global_mut::<crate::delu_settings::ReaderUi>()
@@ -3295,10 +3299,24 @@ impl Workspace {
         {
             p.thinking |= thinking;
             p.writing |= writing;
+            p.loading = false;
         }
         if thinking && self.note_is_open(key) {
             crate::delu_face::play(crate::delu_face::Moment::Ponder, cx);
         }
+    }
+
+    /// The local server is still loading the model: the line says so until it answers.
+    fn reader_loading(&mut self, key: &str, cx: &mut Context<Self>) {
+        if let Some(p) = self
+            .reader
+            .runs
+            .get_mut(key)
+            .and_then(|r| r.progress.as_mut())
+        {
+            p.loading = true;
+        }
+        self.reader_tick_progress(key, cx);
     }
 
     /// One card of the streaming reply, shown if it passes the checks.
@@ -3427,6 +3445,13 @@ impl Workspace {
             .map_or(0, |p| p.cards);
         let run_top = run_ui.as_ref().and_then(|r| r.top.clone());
         let first_card_ms = run_ui.as_ref().and_then(|r| r.first_card_ms);
+        // A local reply's cards are read only from the whole reply, so its first one lands
+        // as the call ends.
+        let first_card_ms = first_card_ms.or_else(|| {
+            let reply = result.as_ref().ok().filter(|_| was_local && streamed)?;
+            let answer = delu_ai::strip_think_spans(&reply.text);
+            (!delu_ai::CardStream::new().push(&answer).is_empty()).then_some(ms)
+        });
         forget_interrupted(&CheckKey {
             top: run_top.clone(),
             note: key.to_owned(),
@@ -3480,9 +3505,20 @@ impl Workspace {
         let mut calm_retry: Option<String> = None;
         let mut empty_validated: Option<usize> = None;
         let finish_did = run.plan().note_id.clone();
+        // How far the note is read when the model's window took only part of it, and
+        // whether what was left out is a paragraph too big to send.
+        let part = run.part();
+        let one_too_long = run.too_long_for_model() && part.is_some_and(|p| p.too_long == 1);
+        let mut was_read = false;
         if let Some(b) = self.reader.bridge_for(run_top.as_deref()) {
             if live {
-                match b.finish(run, result) {
+                let finished = b.finish(run, result);
+                was_read = matches!(
+                    finished,
+                    Ok(delu_reader::RunOutcome::Empty { .. }
+                        | delu_reader::RunOutcome::Created { .. })
+                );
+                match finished {
                     Ok(delu_reader::RunOutcome::Empty {
                         validated,
                         unlocated,
@@ -3539,10 +3575,12 @@ impl Workspace {
                     // answered unusably stays silent, like any empty read.
                     Ok(delu_reader::RunOutcome::TooLong) => {
                         settled_calm = true;
-                        hint = Some(
+                        hint = Some(if one_too_long {
+                            crate::delu_settings::PARAGRAPH_TOO_LONG.into()
+                        } else {
                             "This note is too long for this model. Try a larger model, or a shorter note."
-                                .into(),
-                        );
+                                .into()
+                        });
                     }
                     Ok(delu_reader::RunOutcome::NothingUsable { unlocated, drops }) => {
                         if unlocated > 0 || !drops.is_empty() {
@@ -3630,6 +3668,15 @@ impl Workspace {
             }
         } else if live {
             trouble = Some("Delu could not use the note. Reopen it and try again.".to_owned());
+        }
+        // A read that took only part of the note says which part, instead of looking whole.
+        if let Some(part) = part
+            && was_read
+            && trouble.is_none()
+            && failed_call.is_none()
+            && hint.is_none()
+        {
+            hint = crate::delu_settings::read_part_line(part, manual);
         }
         self.reader_refresh_settled(finish_did.as_str(), &run_top);
         if trouble.is_none()
@@ -4280,7 +4327,11 @@ impl Workspace {
                 Some(Ok(o)) => match o.ai_error {
                     Some(e) => {
                         self.reader_note_model_refused(&e, cx);
-                        self.reader_trouble_at(key, delu_reader::friendly_llm(&e), cx);
+                        let why = crate::delu_settings::llm_failure_line(
+                            &crate::settings::prefs().reader,
+                            &e,
+                        );
+                        self.reader_trouble_at(key, why, cx);
                     }
                     None => {
                         self.reader.set_line_at(key, None);
@@ -7135,6 +7186,7 @@ fn llm_error_label(e: &super::bridge::BridgeError) -> &'static str {
             delu_reader::ReaderError::Llm(LlmError::Truncated) => "truncated",
             delu_reader::ReaderError::Llm(LlmError::Auth) => "auth",
             delu_reader::ReaderError::Llm(LlmError::Network(_)) => "network",
+            delu_reader::ReaderError::Llm(LlmError::ModelLoading) => "loading",
             delu_reader::ReaderError::Llm(LlmError::QuotaExceeded(_)) => "quota",
             delu_reader::ReaderError::Llm(LlmError::RateLimited { .. }) => "rate_limited",
             delu_reader::ReaderError::Llm(LlmError::ProviderRefused { .. }) => "provider_refused",

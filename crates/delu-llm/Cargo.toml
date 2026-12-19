@@ -40,6 +40,9 @@ webpki-roots = "1"
 delu-native = { path = "../delu-native", features = ["dev-keys"] }
 
 [dev-dependencies]
+delu-core = { path = "../delu-core" }
+delu-ports = { path = "../delu-ports", features = ["testing"] }
+delu-reader = { path = "../delu-reader" }
 futures = { workspace = true, features = ["executor"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "net", "io-util"] }
 

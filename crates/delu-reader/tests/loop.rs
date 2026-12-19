@@ -1403,6 +1403,38 @@ fn an_ai_reply_that_offers_wording_is_replaced() {
     });
 }
 
+/// H5: a local model's thinking is never the answer in the margin; a cloud reply reads as
+/// it always did.
+#[test]
+fn a_local_argue_back_keeps_the_thinking_out_of_the_margin() {
+    block_on(async {
+        for provider in [ProviderKind::Ollama, ProviderKind::Anthropic] {
+            let mut ws = open(&[("essay.md", DRAFT)]);
+            let path = p("essay.md");
+            let id = first_block_id(&ws, &path, 1);
+            let run_reply = critique(&id, &[json!({"quote": "Everyone always agrees"})]);
+            let llm = Arc::new(MockLlm::with_responses([
+                run_reply,
+                "<think>The author is annoyed.</think>Which people agree?".to_owned(),
+            ]));
+            let local = provider.is_local();
+            let model = ModelRef {
+                provider,
+                model: "mock".into(),
+            };
+            let mut r = Session::new(Arc::clone(&llm), model, ReaderSettings::default());
+            r.open_note(&ws, &path).unwrap();
+            write_block(&mut ws, &mut r, &path, 1, P1, 1_000).await;
+            let out = first_run(&mut ws, &mut r, 2_000).await;
+            let ann = out.created()[0].id.clone();
+            r.reply(&ws, &path, &ann, "Why?", 3_000).await.unwrap();
+            let stored = ws.annotations(&path).await.unwrap();
+            let body = &stored[0].replies[1].body;
+            assert_eq!(body.contains("annoyed"), !local, "{body}");
+        }
+    });
+}
+
 #[test]
 fn a_failed_reply_call_keeps_the_authors_reply() {
     block_on(async {

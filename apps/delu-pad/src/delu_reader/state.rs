@@ -98,6 +98,8 @@ pub(crate) struct Progress {
     pub(crate) thinking: bool,
     /// The visible reply has begun.
     pub(crate) writing: bool,
+    /// The local server said its model is still loading, and nothing has come from it since.
+    pub(crate) loading: bool,
     /// Cards shown in the margin so far.
     pub(crate) cards: usize,
     /// What the status line shows.
@@ -127,6 +129,9 @@ impl Progress {
         if self.thinking {
             let s = now_ms.saturating_sub(self.started_ms) / 1_000;
             return format!("Turning it over \u{b7} {s} s");
+        }
+        if self.loading {
+            return say::LOADING.into();
         }
         "Reading the whole note\u{2026}".into()
     }
@@ -159,6 +164,8 @@ pub(crate) struct Stopped {
     /// captured): the message names them, on a phone too.
     pub(crate) provider: String,
     pub(crate) model: String,
+    /// The model itself is gone: no other try can answer.
+    pub(crate) gone: bool,
 }
 
 impl Stopped {
@@ -187,11 +194,15 @@ impl Stopped {
                 None,
             ),
             R::ModelGone => (
-                format!(
-                    "{} is no longer offered by {}.",
-                    stop.model,
-                    stop.provider.display_name()
-                ),
+                if stop.provider.is_local() {
+                    say::model_gone_here(&stop.model)
+                } else {
+                    format!(
+                        "{} is no longer offered by {}.",
+                        stop.model,
+                        stop.provider.display_name()
+                    )
+                },
                 delu_reader::FailureAction::ChangeModel,
                 None,
             ),
@@ -203,8 +214,18 @@ impl Stopped {
             action,
             until_ms: end,
             reset_ms,
-            provider: stop.provider.display_name().to_owned(),
+            // An app known only by its address is left out, not called "the provider".
+            provider: if matches!(
+                stop.provider,
+                delu_ai::ProviderKind::OpenAiCompatible { .. }
+            ) && stop.provider.is_local()
+            {
+                String::new()
+            } else {
+                stop.provider.display_name().to_owned()
+            },
             model: stop.model.clone(),
+            gone: stop.reason == R::ModelGone,
         })
     }
 }
@@ -222,6 +243,7 @@ impl Stopped {
             reset_ms: None,
             provider: provider.to_owned(),
             model: model.to_owned(),
+            gone: false,
         }
     }
 }
@@ -420,6 +442,51 @@ pub(crate) mod say {
     pub(crate) const NOTHING: &str = "Delu read this and has nothing to ask.";
     /// The model's answer could not be read.
     pub(crate) const UNREADABLE: &str = "Delu couldn't read the answer.";
+
+    /// A model on this computer is loading before it can read.
+    pub(crate) const LOADING: &str = "Loading your local model\u{2026}";
+    /// It was still loading when the read gave up.
+    pub(crate) const STILL_LOADING: &str =
+        "Your local model was still loading. Try again in a moment.";
+    /// The model on this computer answers, too slowly.
+    pub(crate) const TOO_SLOW: &str = "This model took too long. Try a smaller one.";
+    /// LM Studio's server is a switch inside it.
+    pub(crate) const OPEN_LM_STUDIO: &str = "Open LM Studio and turn on its local server.";
+    /// No app was ever chosen or found.
+    pub(crate) const OPEN_ANY_APP: &str = "Open your local model app, such as Ollama or LM Studio.";
+
+    /// The app that runs the model on this computer does not answer.
+    pub(crate) fn not_running(app: &str) -> String {
+        format!("{app} isn't answering. Open it, then try again.")
+    }
+
+    /// The app is not there yet: what to open.
+    pub(crate) fn open_app(app: &str) -> String {
+        format!("Open {app}.")
+    }
+
+    /// The Settings status line when the app in use did not answer the look.
+    pub(crate) fn closed(app: &str) -> String {
+        format!("{app} isn't running. Open it.")
+    }
+
+    /// The Settings status line when the chosen model is not in the provider's list.
+    pub(crate) fn not_listed(model: &str, provider: &str) -> String {
+        format!("{model} is no longer in {provider}. Choose another model.")
+    }
+
+    /// The chosen model is no longer on this computer.
+    pub(crate) fn model_gone_here(model: &str) -> String {
+        format!("{model} isn't on this computer any more.")
+    }
+
+    /// The same, where the sentence has to say what to do.
+    pub(crate) fn model_gone_here_choose(model: &str) -> String {
+        format!(
+            "{} Choose a model in Settings \u{203a} Delu AI.",
+            model_gone_here(model)
+        )
+    }
 
     /// The waiting state: what it waits for, and when.
     pub(crate) fn will_read(now: u64, wake: Option<u64>) -> String {
@@ -1597,9 +1664,9 @@ impl DeluReader {
         match kind {
             CoreKind::ReadOnly => return delu_annot::UPDATE_NOTICE.into(),
             CoreKind::Consent => return say::PERMISSION.into(),
-            CoreKind::Stopped(line) => {
+            CoreKind::Stopped(_) => {
                 let s = self.stopped.as_ref().expect("stopped is active");
-                if line.contains("is no longer offered by") {
+                if s.gone {
                     // A gone model: no try-again promise, ever.
                     return stopped_line(s, 0);
                 }
@@ -1809,11 +1876,10 @@ impl DeluReader {
                 tip: say::PERMISSION.into(),
                 worried,
             },
-            CoreKind::Stopped(line) => {
+            CoreKind::Stopped(_) => {
                 let s = stopped.expect("stopped is active");
-                let gone = line.contains("is no longer offered by");
                 BarStatus {
-                    word: if gone {
+                    word: if s.gone {
                         "model gone".into()
                     } else {
                         "stopped".into()
@@ -2022,6 +2088,7 @@ impl DeluReader {
                     reset_ms: None,
                     provider: String::new(),
                     model: String::new(),
+                    gone: false,
                 });
             }
             CoreKind::Reading(_) => {
@@ -2057,6 +2124,7 @@ mod tests {
             reset_ms: Some(1_797_897_600_000),
             provider: "Anthropic".into(),
             model: "Claude Sonnet 5.5".into(),
+            gone: false,
         };
         assert_eq!(
             stopped_line(&s, 0),
@@ -2074,6 +2142,7 @@ mod tests {
             reset_ms: None,
             provider: String::new(),
             model: String::new(),
+            gone: false,
         };
         assert_eq!(stopped_line(&bare, 0), "Plan limit reached");
         assert_eq!(held_phrase(Hold::Battery), Some("paused on battery"));
@@ -2103,6 +2172,7 @@ mod tests {
             reset_ms: None,
             provider: String::new(),
             model: String::new(),
+            gone: false,
         };
         let kinds = [
             CoreKind::ReadOnly,
@@ -2350,6 +2420,16 @@ mod tests {
     fn progress_reads_in_real_phases_and_never_guesses() {
         let mut p = Progress::new(1_000);
         assert_eq!(p.shown, "Reading the whole note\u{2026}");
+        let mut loading = Progress::new(0);
+        loading.loading = true;
+        loading.refresh(0);
+        assert_eq!(loading.shown, "Loading your local model\u{2026}");
+        loading.thinking = true;
+        loading.refresh(1_000);
+        assert_eq!(
+            loading.shown, "Turning it over \u{b7} 1 s",
+            "it has started"
+        );
         p.thinking = true;
         assert!(p.refresh(24_400));
         assert_eq!(p.shown, "Turning it over \u{b7} 23 s");
