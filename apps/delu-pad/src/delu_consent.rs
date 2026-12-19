@@ -290,10 +290,12 @@ fn open_app(
     }
 }
 
-/// The key was saved or the sign-in finished: the sheet opens (no request yet). While
-/// Getting started is up it never opens (spec §5.4: the flow makes no AI call, opens
-/// no consent sheet and writes no consent answer; the first send is still gated just
-/// in time, whenever it happens).
+/// The key was saved or the sign-in finished: the sheet opens (no request yet), in
+/// Getting started too (owner, 19 Dec: adding a key there asks right away, not at
+/// the first Check me). The flow's card waits under it ([`Workspace::gs_shown`]) and
+/// resumes on the same screen when it closes. Agreeing is the one once-ever answer, so
+/// the first Check me does not ask again; closing it turns nothing on and Check me asks
+/// as it does anywhere else. The flow itself still makes no AI call.
 /// A key was just saved for `provider` (the one its field was opened for,
 /// which may only be looked at): the consent hold follows that provider.
 pub(crate) fn key_saved(
@@ -301,9 +303,6 @@ pub(crate) fn key_saved(
     cx: &mut Context<Workspace>,
     provider: crate::delu_settings::Provider,
 ) {
-    if workspace.getting_started.open {
-        return;
-    }
     let prefs = crate::settings::prefs().reader;
     // After “Not now” a later key save or provider change does not ask again
     // (privacy-ux §0, footnote “Asked once”): only an explicit send or Review reopens

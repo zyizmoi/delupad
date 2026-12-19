@@ -3720,7 +3720,7 @@ fn held_return_on_getting_started_never_reaches_the_note(cx: &mut TestAppContext
     draw(cx, &ws, SURFACE_SIZE);
     ws.update(cx, |w, cx| {
         w.set_pref(|p| p.getting_started_seen = false, cx);
-        w.gs_open_at(4, false, cx);
+        w.gs_open_at(5, false, cx);
     });
     draw(cx, &ws, SURFACE_SIZE);
     let snap0 = note_snapshot(&ws, cx);

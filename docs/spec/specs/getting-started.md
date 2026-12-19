@@ -48,13 +48,14 @@ Delu's questions about your writing need your AI (owner, 15 Dec 2026).
 | 4 | How it looks | Look, page, text size, fog — picked by eye | One sample page re-draws as each control moves |
 | 5 | Meet Delu | Delu asks questions about your writing and never writes for you; this part needs your AI | The sample page with Check me and its question card, then the connect rows in place |
 
-Controls on every screen: a close affordance, **Skip** (ghost; it
-advances to the next screen from any screen except the last —
-screen 5 has no Skip, because Start writing does the same thing),
-**Back** (outline; its slot is reserved on every screen — invisible
-and inert on screen 1, §12)
-and one primary control — Begin, then Continue on
-screens 2–4, then **Start writing** on screen 5. Screen 5's primary
+Page 0 is the intro (§13): no number, no Skip, no Back, one button,
+**Begin**. Controls on every numbered screen (owner, 19 Dec 2026, §13): a
+close affordance and one footer row, always the same four things 8 px
+apart — the dots, **Skip** (ghost; it moves to the next screen, and on
+screen 5, which has no next one, ends the tour like the close
+affordance), **Back** (outline; on screen 1 it returns to the intro)
+and one primary control — Continue on screens 1–4, then **Start
+writing** on screen 5. No slot is ever reserved or hidden. Screen 5's primary
 label is the exit the whole flow promises: a caret in the open
 note. Leaving early is the close affordance's job, with Esc
 alongside it: those two leave the whole flow from any screen and
@@ -502,7 +503,8 @@ needs no key, and neither does a model running on this computer.
   choice that can run here. On desktop the rows sit in two columns,
   as on the Delu AI page, so the whole card fits an 800 px high
   window (§5.3); an opened row takes the full width below them.
-  Tapping a row views it and opens its
+  (19 Dec 2026, §13: once the key is in use, its row opens onto the
+  Settings sentence and model picker.) Tapping a row views it and opens its
   connection control in place — "Continue with ChatGPT", or the
   key field with Paste — reusing the Settings controls, not
   copies. Viewing never changes the active provider: only a
@@ -515,15 +517,16 @@ needs no key, and neither does a model running on this computer.
   found row is the deliberate switch. The thick frame and filled
   tile mark the viewed row on both pages (DESIGN.md
   "Selected"); the active provider is known by its state word
-  (Connected, Found). No model picker, cadence or caps here, and
-  no Test key
+  (Connected, Found). No cadence or caps here (the model picker
+  appears once a provider is connected, §13), and no Test key
   button: saving a key runs the shared automatic check in place
   (Settings › Delu AI, same path), so there is nothing left for a
   button to do. Row state text follows the Settings rule: a state
   shows only when there is one (Checking, Works, Connected); the
   empty states stay silent, the subtitle already says as much.
-  With a provider already connected, the rows give way to one line
-  naming it ("Connected: OpenAI"): no rows, no detail.
+  With a provider already connected when the screen arrives, the rows
+  give way to one line naming it ("Connected: OpenAI"): no rows, no
+  detail. Connecting on this screen keeps the rows (§13).
 - **No note text is sent.** Picking saves the credential through the
   same paths Settings uses (key to the keychain, sign-in tokens
   likewise) and the SIWC first-use confirmation may appear
@@ -531,12 +534,13 @@ needs no key, and neither does a model running on this computer.
   that check — the provider's model list with the saved key, no
   note text and no tokens — and a sign-in's browser trip is
   authentication, not a reader call. The flow opens no consent
-  sheet and writes no consent answer: the first send of writing is
-  still gated just in time, whenever it happens, and the user's
-  own press starts every one of these.
-- **No Skip.** This screen has no Skip: Start writing does the same
-  thing, so Skip would only offer to give up a choice that is
-  already optional (§1). Connecting is never required to finish.
+  sheet of its own accord and writes no consent answer except the
+  person's: since 19 Dec 2026 a key added here shows the consent
+  sheet right away (§13), and the first send of writing is still
+  gated just in time, whenever it happens, and the user's own press
+  starts every one of these.
+- **Skip.** Skip here ends the tour like the close affordance (there is
+  no next screen). Connecting is never required to finish.
   If a key was typed into the open field but not saved when Start
   writing is pressed, the flow stays and says so ("A key you typed
   is not saved yet. Save it, or clear the field, to finish.")
@@ -608,7 +612,7 @@ needs no key, and neither does a model running on this computer.
   40 ms later, `--shift-m` of travel along the direction of travel;
   Gentle: opacity only on `--dur-short`), the card or sheet height
   morphs between the two screens' measured heights, and the footer
-  (dots crossfading, Back's slot reserved, primary) does not move.
+  (dots crossfading, Skip, Back, primary: all four present) does not move.
   Reduced motion (OS override, Motion Off, Paper mode
   stillness) draws every state instantly and requests no frame.
   Nothing loops, pulses or blinks; the samples hold still at rest.
@@ -1141,6 +1145,10 @@ rapid presses still land on the correct screen. The whole-flow arrival
 
 ### 12.4 Sources
 
+(The rest of §12 predates §13: where it says Back's slot is reserved or
+invisible on screen 1, §13 replaces it. The intro is screen 0, the
+numbered screens 1 to 5.)
+
 - Material 3, [Transitions](https://m3.material.io/styles/motion/transitions)
   and [Easing and duration](https://m3.material.io/styles/motion/easing-and-duration/tokens-specs)
   (checked 13 Dec 2026): a shared container morphs while content
@@ -1158,3 +1166,46 @@ rapid presses still land on the correct screen. The whole-flow arrival
   authored onboarding screens morph the sheet's height, where user-note
   tabs still change height at once, because these five heights are a
   designed sequence, not user content.
+
+
+## 13. Intro, one footer rule, model picker, consent on add (owner, 19 Dec 2026)
+
+Approved on `design/mockup-getting-started.html` (intro B and the
+default-model picker); the mock-up wins over this text on visual
+detail.
+
+1. **Intro, page 0.** Left: the lockup (Delu's pad and "Delupad"), the
+   one-liner and **Begin**. Right: a page in the writer's serif. Once, on
+   arrival at Playful, the last words type in, a dashed line draws under one
+   phrase and Delu's question slides into the margin, signed with the pad;
+   then it rests (Gentle fades the line and the note in; Off, and the OS
+   asking for less motion, show the finished picture, and no frame is asked
+   once it is). It has no number, no Skip, no Back, no dots: the close
+   affordance, Esc and the scrim end the tour as on every screen. A reopen
+   opens on the intro too, then goes on to the first screen it shows.
+   Stored place and passed screens count the numbered screens only (the
+   intro has no bit), so what older builds saved still reads the same.
+2. **One footer rule.** Every numbered screen has dots, Skip, Back and the
+   primary, 8 px apart, all always present and live. The mechanism that kept
+   a hidden, inert slot for a missing Skip (screen 5) or Back (screen 1) is
+   gone; nothing is faded out or kept as an empty gap. Skip moves to the
+   next screen (on the last, which has none, it ends the tour); ×, Esc and
+   the scrim end the tour from anywhere. The card's height morph measures its
+   own header and footer, so the intro (no chrome) and the numbered screens
+   morph into each other exactly.
+3. **Model picker on Meet Delu.** Once a provider is connected on this
+   screen, its row stays open under its key and says what Delu uses with
+   the same sentence and the same picker as Settings › Delu AI
+   (`delu_uses_line`, one component): the provider's default is already
+   chosen (`ProviderKind::default_model`; OpenCode Go: Subq Savant 1.4
+   Free, first in the list, "Default. Free"). Picking is optional: moving on
+   keeps the default and writes no pick (`remembered_model` stays empty).
+   Arriving with a provider already connected still shows the one
+   "Connected: <provider>" line and no rows.
+4. **Consent on add.** Adding a key (or finishing a sign-in) in Getting
+   started shows the consent sheet right away, the one Check me shows (not
+   at the first Check me). The card waits under it and resumes on the same
+   screen. Agreeing is the once-ever answer, so the first Check me does not
+   ask again; closing it turns nothing on and Check me asks as it does
+   anywhere. One owner: `delu_consent::key_saved` and the existing consent
+   state; the flow keeps no consent flag of its own.
