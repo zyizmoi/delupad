@@ -456,7 +456,7 @@ pub fn init_pictures(cx: &mut App) {
 /// Called once per frame from the window root.
 pub fn frame_drawn(window: &mut Window, cx: &mut App) {
     let id = window.window_handle().window_id();
-    FRAMES.with(|f| f.borrow_mut().insert(id, Instant::now()));
+    FRAMES.with(|f| f.borrow_mut().insert(id, crate::clock::now()));
     {
         let mut f = FRAME_MS.lock().unwrap();
         let t = ms();
@@ -807,7 +807,7 @@ impl DocImages {
     /// Protects pictures used by any live window; ages out the rest in LRU
     /// order. A decode at another size of a picture on screen goes at once.
     fn sweep(&mut self, cx: &mut App) {
-        let now = Instant::now();
+        let now = crate::clock::now();
         let live = cx.windows();
         let mut hollowed = 0;
         let gone: Vec<Arc<RenderImage>> = FRAMES.with(|f| {
@@ -960,7 +960,7 @@ impl ImageCache for DocImages {
     }
     fn load(&mut self, r: &Resource, window: &mut Window, cx: &mut App) -> Option<Decoded> {
         let id = window.window_handle().window_id();
-        let now = Instant::now();
+        let now = crate::clock::now();
         let untracked = FRAMES.with(|f| !f.borrow().contains_key(&id));
         if let Some(s) = self.0.borrow_mut().get_mut(r) {
             s.used = now;
@@ -1027,7 +1027,7 @@ impl ImageCache for DocImages {
                     match d {
                         Some(d) => {
                             s.image = Some(d);
-                            s.ready = Some(Instant::now());
+                            s.ready = Some(crate::clock::now());
                             cx.update(|cx| {
                                 for view in s.waiters.drain(..) {
                                     cx.notify(view);
@@ -1823,11 +1823,13 @@ impl Editor {
             .img
             .retried
             .get(src)
-            .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+            .is_some_and(|t| crate::clock::since(t) < Duration::from_secs(5))
         {
             return;
         }
-        self.img.retried.insert(src.to_string(), Instant::now());
+        self.img
+            .retried
+            .insert(src.to_string(), crate::clock::now());
         self.img.remote.borrow_mut().remove(src);
         let p = if src.starts_with("http://") || src.starts_with("https://") {
             Some(self.img.remote_path(src))
@@ -2410,7 +2412,7 @@ impl Editor {
             }
         });
         let ix = ids.iter().position(|i| *i == id).unwrap_or(0);
-        let now = Instant::now();
+        let now = crate::clock::now();
         let vp = window.viewport_size();
         self.img.lightbox = Some(Lightbox {
             ids,
@@ -2441,7 +2443,7 @@ impl Editor {
             return;
         };
         if lb.closing.is_none() {
-            lb.closing = Some(Instant::now());
+            lb.closing = Some(crate::clock::now());
             window.focus(&self.focus, cx);
             cx.notify();
         }
@@ -2571,10 +2573,10 @@ impl Editor {
         let Some(lb) = &mut self.img.lightbox else {
             return;
         };
-        lb.last_move = Instant::now();
+        lb.last_move = crate::clock::now();
         if !lb.chrome {
             lb.chrome = true;
-            lb.chrome_t = Instant::now();
+            lb.chrome_t = crate::clock::now();
             cx.notify();
         }
         self.img.chrome_task = Some(cx.spawn(async |this, cx| {
@@ -2582,10 +2584,10 @@ impl Editor {
             let _ = this.update(cx, |e, cx| {
                 if let Some(lb) = &mut e.img.lightbox
                     && lb.chrome
-                    && lb.last_move.elapsed() >= Duration::from_millis(4990)
+                    && crate::clock::since(lb.last_move) >= Duration::from_millis(4990)
                 {
                     lb.chrome = false;
-                    lb.chrome_t = Instant::now();
+                    lb.chrome_t = crate::clock::now();
                     cx.notify();
                 }
             });
@@ -2716,7 +2718,7 @@ impl Editor {
         };
         if lb
             .closing
-            .is_some_and(|t| t.elapsed().as_secs_f32() >= FADE)
+            .is_some_and(|t| crate::clock::since(t).as_secs_f32() >= FADE)
         {
             if let Some((_, _, Some(im))) = lb.rotated.take() {
                 let _ = window.drop_image(im);
@@ -2731,16 +2733,16 @@ impl Editor {
             lb.vp = vp;
             lb.need_fit = true;
         }
-        let animating = lb.opened.elapsed().as_secs_f32() < FADE
+        let animating = crate::clock::since(lb.opened).as_secs_f32() < FADE
             || lb.closing.is_some()
-            || lb.chrome_t.elapsed().as_secs_f32() < FADE;
+            || crate::clock::since(lb.chrome_t).as_secs_f32() < FADE;
         let cur = lb.ids.get(lb.ix).copied();
         if cur.is_none_or(|id| self.lb_source(id).is_none()) {
             // The image went away (undo, another edit).
             if let Some(lb) = &mut self.img.lightbox
                 && lb.closing.is_none()
             {
-                lb.closing = Some(Instant::now());
+                lb.closing = Some(crate::clock::now());
                 window.focus(&self.focus, cx);
             }
             window.request_animation_frame();
@@ -2766,10 +2768,10 @@ impl Editor {
         let (w, h) = self.lb_size()?;
         let (vw, vh) = lb.vp;
         let fade = match lb.closing {
-            Some(t) => 1. - (t.elapsed().as_secs_f32() / FADE).min(1.),
-            None => ease_out((lb.opened.elapsed().as_secs_f32() / FADE).min(1.)),
+            Some(t) => 1. - (crate::clock::since(t).as_secs_f32() / FADE).min(1.),
+            None => ease_out((crate::clock::since(lb.opened).as_secs_f32() / FADE).min(1.)),
         };
-        let k = ease_out((lb.chrome_t.elapsed().as_secs_f32() / FADE).min(1.));
+        let k = ease_out((crate::clock::since(lb.chrome_t).as_secs_f32() / FADE).min(1.));
         let chrome = if lb.chrome { k } else { 1. - k };
         // Idle with the controls faded out: no pointer until the mouse moves.
         if !lb.chrome && k >= 1. {

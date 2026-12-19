@@ -153,7 +153,7 @@ impl RenderOnce for Switch {
                     .use_keyed_state((key, "switch"), cx, |_, _| (on, None::<web_time::Instant>));
                 let (was, at) = *st.read(cx);
                 let at = if was != on {
-                    let now = web_time::Instant::now();
+                    let now = crate::clock::now();
                     st.update(cx, |s, _| *s = (on, Some(now)));
                     Some(now)
                 } else {

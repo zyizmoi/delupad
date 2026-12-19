@@ -80,7 +80,7 @@ impl Default for Focus {
             pending: false,
             reveal: false,
             from: 0.,
-            since: Instant::now(),
+            since: crate::clock::now(),
             lights: std::cell::Cell::new(1.),
         }
     }
@@ -102,7 +102,7 @@ impl Focus {
     /// The strip's controls, 0 (gone) to 1. 动画 › 丰富 fades them; 克制 shows and hides at once.
     pub fn opacity(&self) -> f32 {
         let target = if self.reveal { 1. } else { 0. };
-        let now = Instant::now();
+        let now = crate::clock::now();
         if now < self.since {
             return self.from;
         }
@@ -120,7 +120,7 @@ impl Focus {
         } else {
             0.
         };
-        Instant::now() < self.since + Duration::from_secs_f32(fade)
+        crate::clock::now() < self.since + Duration::from_secs_f32(fade)
     }
     pub fn set_reveal(&mut self, on: bool) {
         if on == self.reveal {
@@ -129,9 +129,9 @@ impl Focus {
         self.from = self.opacity();
         self.reveal = on;
         self.since = if on {
-            Instant::now()
+            crate::clock::now()
         } else {
-            Instant::now() + LINGER
+            crate::clock::now() + LINGER
         };
     }
 }

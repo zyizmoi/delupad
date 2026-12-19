@@ -943,7 +943,7 @@ impl Workspace {
                     let settle_target = settle_target.clone();
                     ed.update(cx, |e, cx| {
                         if let Some(sm) = e.scrub_morph.as_mut() {
-                            sm.settle = Some((t, to_t, web_time::Instant::now(), settle_target));
+                            sm.settle = Some((t, to_t, crate::clock::now(), settle_target));
                         }
                         cx.notify();
                     });
@@ -1198,7 +1198,7 @@ impl Workspace {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let now = web_time::Instant::now();
+        let now = crate::clock::now();
         let double = matches!(
             self.history.as_ref().and_then(|h| h.pick.as_ref()).and_then(|p| p.last_click),
             Some((b, s, t)) if b == block && s == sentence

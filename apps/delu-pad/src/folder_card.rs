@@ -607,7 +607,7 @@ impl Workspace {
             .fx
             .entry(id.clone())
             .or_insert_with(FolderFx::new);
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = fx.last.replace(now).map_or(1. / 120., |t| {
             now.duration_since(t).as_secs_f32().min(0.032)
         });
@@ -1014,7 +1014,7 @@ impl Workspace {
     /// A card or list row in its layout place, moved aside by its spring while a drag reorders.
     pub(crate) fn card_motion(&self, id: &str, child: AnyElement) -> AnyElement {
         let target = self.drag_offset(id);
-        let now = Instant::now();
+        let now = crate::clock::now();
         let mut motions = self.folder_page.folders.motion.borrow_mut();
         let (spring, last) = motions
             .entry(id.to_string())
@@ -1264,11 +1264,10 @@ impl Workspace {
                 .map(|b| [x - f32::from(b.left()), y - f32::from(b.top())]);
             self.settle_card_motion(&order.iter().map(String::as_str).collect::<Vec<_>>());
             if let Some(p) = landing {
-                self.folder_page
-                    .folders
-                    .motion
-                    .borrow_mut()
-                    .insert(id.clone(), (Spring::from_to(p, [0., 0.]), Instant::now()));
+                self.folder_page.folders.motion.borrow_mut().insert(
+                    id.clone(),
+                    (Spring::from_to(p, [0., 0.]), crate::clock::now()),
+                );
             }
             self.folder_page.folders.drag = None;
             self.reorder_page_item(&id, before, cx);
@@ -1334,7 +1333,7 @@ impl Workspace {
             .drag
             .as_mut()
             .filter(|d| d.started)?;
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = d.last.replace(now).map_or(1. / 120., |t| {
             now.duration_since(t).as_secs_f32().min(0.032)
         });
@@ -1546,7 +1545,7 @@ impl FileDrop {
             tilt: Spring::new([0., 0.]),
             landed: None,
             leaving: false,
-            born: Instant::now(),
+            born: crate::clock::now(),
             last: None,
         }
     }
@@ -1832,7 +1831,7 @@ impl Workspace {
         if !dragging && d.landed.is_none() {
             d.leaving = true;
         }
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = d.last.replace(now).map_or(1. / 120., |t| {
             now.duration_since(t).as_secs_f32().min(0.032)
         });
@@ -1902,7 +1901,7 @@ impl Workspace {
         // opens only a little with it, so it keeps its shape.
         let (show, lit, land, dip) = (d.show.unit(), d.arm.p, d.land.p, d.dip.p);
         let arm = 0.3 * lit;
-        let t = d.born.elapsed().as_secs_f32();
+        let t = crate::clock::since(d.born).as_secs_f32();
         let breath = 0.5 + 0.5 * (t * std::f32::consts::TAU / 1.8).sin();
         let shake = d.shake.p * (t * 46.).sin() * 0.35;
         let n = d.importable().clamp(1, PAPERS);

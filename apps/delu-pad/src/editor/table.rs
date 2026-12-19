@@ -484,7 +484,7 @@ impl Editor {
             self.tables.scrolled = None;
             return;
         }
-        let now = Instant::now();
+        let now = crate::clock::now();
         let dt = self
             .tables
             .scrolled

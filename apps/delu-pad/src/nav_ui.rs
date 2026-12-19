@@ -235,14 +235,14 @@ impl Workspace {
                         return;
                     }
                     w.dismiss_soft_keyboard(window, cx);
-                    let down = web_time::Instant::now();
+                    let down = crate::clock::now();
                     w.nav_press = Some(cx.spawn(async move |this, cx| {
                         cx.background_executor().timer(HOLD).await;
                         let _ = this.update(cx, |w, cx| {
                             w.nav_press = None;
                             // The app was busy (a paint, a layout) and this ran late: the button's release
                             // may be queued behind it, so a press this slow to be seen is a click, not a hold.
-                            if !held_for(down.elapsed()) {
+                            if !held_for(crate::clock::since(down)) {
                                 return;
                             }
                             w.nav_swallow = true;

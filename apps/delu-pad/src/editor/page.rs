@@ -920,7 +920,11 @@ impl Element for NotePageElement {
         window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
             if phase == DispatchPhase::Bubble && hitbox_id.should_handle_scroll(window) {
                 if crate::design::paper::paged() {
-                    if state.0.borrow_mut().paged_scroll(event, Instant::now()) {
+                    if state
+                        .0
+                        .borrow_mut()
+                        .paged_scroll(event, crate::clock::now())
+                    {
                         cx.notify(current_view);
                     }
                 } else {
@@ -1213,7 +1217,7 @@ mod tests {
         use gpui::{ScrollSource, TouchPhase};
         use std::time::Duration;
         let state = paged_page();
-        let t0 = web_time::Instant::now();
+        let t0 = crate::clock::now();
         let wheel = |dy: f32, at: web_time::Instant| {
             state.0.borrow_mut().paged_scroll(
                 &scroll_event(dy, ScrollSource::Pointer, TouchPhase::Moved),
@@ -1244,7 +1248,7 @@ mod tests {
     fn a_touch_swipe_turns_one_page_on_release_and_never_flings() {
         use gpui::{ScrollSource, TouchPhase};
         let state = paged_page();
-        let t0 = web_time::Instant::now();
+        let t0 = crate::clock::now();
         let touch = |dy: f32, phase: TouchPhase| {
             state
                 .0

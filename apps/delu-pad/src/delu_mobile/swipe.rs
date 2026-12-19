@@ -112,8 +112,8 @@ impl SwipeTracker {
         } else {
             None
         };
-        let back = (self.claimed && a.is_none() && self.dx != 0.)
-            .then(|| (self.dx, web_time::Instant::now()));
+        let back =
+            (self.claimed && a.is_none() && self.dx != 0.).then(|| (self.dx, crate::clock::now()));
         *self = Self::default();
         self.released = back;
         a
@@ -124,7 +124,7 @@ impl SwipeTracker {
     pub(crate) fn shown_dx(&self) -> f32 {
         match self.released {
             Some((from, at)) => {
-                crate::design::motion::release(from, at.elapsed()).unwrap_or(self.dx)
+                crate::design::motion::release(from, crate::clock::since(at)).unwrap_or(self.dx)
             }
             None => self.dx,
         }
@@ -132,8 +132,9 @@ impl SwipeTracker {
 
     /// The card is still springing back, so another frame is due.
     pub(crate) fn settling(&self) -> bool {
-        self.released
-            .is_some_and(|(from, at)| crate::design::motion::release(from, at.elapsed()).is_some())
+        self.released.is_some_and(|(from, at)| {
+            crate::design::motion::release(from, crate::clock::since(at)).is_some()
+        })
     }
 
     /// Whether the card has claimed the gesture.

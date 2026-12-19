@@ -365,7 +365,7 @@ impl UndoList {
             serial: self.next,
             was,
             deleted,
-            until: web_time::Instant::now() + std::time::Duration::from_secs(UNDO_SECS),
+            until: crate::clock::now() + std::time::Duration::from_secs(UNDO_SECS),
         });
         self.next
     }
@@ -379,7 +379,7 @@ impl UndoList {
 
     /// Every comment with its offer, while that offer's time still runs.
     pub(crate) fn running(&self) -> impl Iterator<Item = (&str, State, &Gone)> {
-        let now = web_time::Instant::now();
+        let now = crate::clock::now();
         self.entries
             .iter()
             .filter(move |g| g.until > now)

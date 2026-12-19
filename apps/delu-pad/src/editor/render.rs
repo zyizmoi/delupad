@@ -358,7 +358,7 @@ impl Editor {
             _ => (-20., 2.),
         };
         let k = match self.fold_anim {
-            Some((id, t0)) if id == b.id => (t0.elapsed().as_secs_f32() / 0.2).min(1.),
+            Some((id, t0)) if id == b.id => (crate::clock::since(t0).as_secs_f32() / 0.2).min(1.),
             _ => 1.,
         };
         let eased = 1. - (1. - k).powi(3);
@@ -395,7 +395,7 @@ impl Editor {
                     e.core.toggle_fold(id);
                     e.core.fix_selection();
                     e.keep_read_only_fold();
-                    e.fold_anim = Some((id, web_time::Instant::now()));
+                    e.fold_anim = Some((id, crate::clock::now()));
                     if selection == (e.core.sel, e.core.block_sel) {
                         e.changed_preserving_viewport(window, cx);
                     } else {
@@ -2966,7 +2966,7 @@ impl Editor {
     }
 
     pub fn show_zoom_badge(&mut self, pct: u32, cx: &mut Context<Self>) {
-        self.zoom_badge = Some((pct, web_time::Instant::now()));
+        self.zoom_badge = Some((pct, crate::clock::now()));
         cx.notify();
     }
 
@@ -3386,7 +3386,7 @@ impl Editor {
         self.text_autoscroll(window, cx);
         self.tick_drop_flash(window);
         if let Some((_, t0)) = self.fold_anim {
-            if t0.elapsed().as_secs_f32() >= 0.2 {
+            if crate::clock::since(t0).as_secs_f32() >= 0.2 {
                 self.fold_anim = None;
             }
             window.request_animation_frame();
@@ -3433,7 +3433,7 @@ impl Editor {
         // glyphs from the items just ahead of the scroll. One bounded pass per moved range, on
         // the frame after the scroll: nothing is scheduled while the page is still.
         let top = self.page.logical_scroll_top().item_ix;
-        let now = web_time::Instant::now();
+        let now = crate::clock::now();
         let due = (top.saturating_add(6) >= self.warm.to || top < self.warm.from.saturating_add(6))
             && self
                 .warm
@@ -3966,7 +3966,7 @@ impl Editor {
             };
             let mut landed = None;
             if let Some((from, to, start, target)) = sm.settle.clone() {
-                let k = (start.elapsed().as_secs_f32() / 0.16).min(1.);
+                let k = (crate::clock::since(start).as_secs_f32() / 0.16).min(1.);
                 let eased = 1. - (1. - k) * (1. - k);
                 sm.t = from + (to - from) * eased;
                 if k >= 1. {
@@ -4031,7 +4031,7 @@ impl Editor {
     /// second, then it fades.
     fn zoom_badge_el(&self, window: &mut Window) -> Option<AnyElement> {
         let (pct, t0) = self.zoom_badge.as_ref()?;
-        let e = t0.elapsed().as_secs_f32();
+        let e = crate::clock::since(t0).as_secs_f32();
         if e >= ZOOM_BADGE + 0.2 {
             return None;
         }

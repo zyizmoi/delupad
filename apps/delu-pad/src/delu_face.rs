@@ -514,8 +514,8 @@ struct Face {
 
 impl Face {
     fn now_ms(&mut self) -> u64 {
-        let zero = *self.zero.get_or_insert_with(Instant::now);
-        u64::try_from(zero.elapsed().as_millis()).unwrap_or(u64::MAX)
+        let zero = *self.zero.get_or_insert_with(crate::clock::now);
+        u64::try_from(crate::clock::since(zero).as_millis()).unwrap_or(u64::MAX)
     }
 }
 
@@ -558,7 +558,7 @@ pub(crate) fn aim(position: Point<Pixels>) {
         let (cx, cy) = a.centre;
         a.across = ((x - cx) / motion::LEAN_REACH).clamp(-1., 1.);
         a.down = ((y - cy) / motion::LEAN_DROP).clamp(-1., 1.);
-        a.at = Some(Instant::now());
+        a.at = Some(crate::clock::now());
     });
 }
 
@@ -642,7 +642,7 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
                 f.thinking = true;
                 // one breath of the field as it enters the pose; the pose then holds still (D1)
                 if playful {
-                    f.breath = Some(Instant::now());
+                    f.breath = Some(crate::clock::now());
                 }
             }
             // a read that failed is over too: the worry ends the thinking
@@ -668,12 +668,12 @@ pub(crate) fn play(m: Moment, cx: &mut App) {
         // a frozen dev clock replays any moment on demand, past the limiter
         if !motion::frozen() && !f.limiter.allow(m, now) {
             if ended_thinking {
-                f.playing = Some((Moment::Settle, Instant::now()));
+                f.playing = Some((Moment::Settle, crate::clock::now()));
             }
             return state || ended_thinking;
         }
         f.worry_from_thinking = ended_thinking;
-        f.playing = Some((m, Instant::now()));
+        f.playing = Some((m, crate::clock::now()));
         true
     });
     if started {
@@ -882,7 +882,7 @@ pub(crate) fn held(
         && motion::playful()
         && let Some(at) = entered
     {
-        let k = at.elapsed().as_secs_f32() / entry.as_secs_f32();
+        let k = crate::clock::since(at).as_secs_f32() / entry.as_secs_f32();
         if k < 1. {
             t = k;
             window.request_animation_frame();
@@ -894,7 +894,7 @@ pub(crate) fn held(
 /// Delu glad in the filed toast at `s` px: the shut eyes turned over and, once, 120 ms after the toast
 /// started, the Hop ("Got it", design/motion.md). At the Reduced level the pose swaps and nothing moves.
 pub(crate) fn glad_hop(s: f32, born: Instant, coat: Coat) -> Div {
-    let k = (born.elapsed().as_secs_f32() - 0.12) / BEAT.as_secs_f32();
+    let k = (crate::clock::since(born).as_secs_f32() - 0.12) / BEAT.as_secs_f32();
     let mut p = Held::Glad.pose(1.);
     if motion::playful() && (0.0..1.0).contains(&k) {
         p = Pose {
@@ -914,7 +914,8 @@ pub(crate) const WORRY_WAIT: Duration = Duration::from_millis(120);
 /// once, [`WORRY_WAIT`] after the toast started, over `--dur-medium`. The toaster asks for the
 /// frames. At the Reduced level the wave is there from the first frame and nothing moves.
 pub(crate) fn worried_at(s: f32, born: Instant, coat: Coat) -> Div {
-    let k = (born.elapsed().as_secs_f32() - WORRY_WAIT.as_secs_f32()) / MEDIUM.as_secs_f32();
+    let k =
+        (crate::clock::since(born).as_secs_f32() - WORRY_WAIT.as_secs_f32()) / MEDIUM.as_secs_f32();
     let t = if motion::playful() {
         k.clamp(0., 1.)
     } else {

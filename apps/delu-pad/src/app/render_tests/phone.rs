@@ -209,7 +209,7 @@ fn the_phone_drawer_takes_the_keyboard_and_leaves_it_down(cx: &mut TestAppContex
     );
     // closing does not bring the keyboard back
     cx.simulate_click(gpui::point(px(350.), px(400.)), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(
         !ws.read_with(cx, |w, _| w.mobile.drawer),
@@ -886,7 +886,7 @@ fn the_phone_drawer_folder_row_folds_and_opens(cx: &mut TestAppContext) {
         .debug_bounds("sidebar-toggle")
         .expect("the sidebar control");
     cx.simulate_click(b.center(), gpui::Modifiers::none());
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(ws.read_with(cx, |w, _| w.mobile.drawer));
     let was_open = ws.read_with(cx, |w, _| w.expanded.contains(&folder));
@@ -988,7 +988,7 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
     });
     let name: &'static str = Box::leak(format!("tr-doc-{other}").into_boxed_str());
     // let the drawer finish sliding in (the motion clock is real time)
-    std::thread::sleep(std::time::Duration::from_millis(500));
+    crate::clock::advance(std::time::Duration::from_millis(500));
     draw(cx, &ws, (390., 844.));
     let at = center(cx, name);
     cx.simulate_click(at, Modifiers::none());
@@ -1081,7 +1081,7 @@ fn picking_a_note_in_the_drawer_opens_it_after_the_closing_frame(cx: &mut TestAp
             .expect("another note")
     });
     ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
-    std::thread::sleep(std::time::Duration::from_millis(450));
+    crate::clock::advance(std::time::Duration::from_millis(450));
     draw(cx, &ws, (390., 844.));
     assert!(
         ws.read_with(cx, |w, _| w.mobile.drawer),
@@ -1451,7 +1451,7 @@ fn the_phone_library_reveals_the_notes_its_folders_hide(cx: &mut TestAppContext)
         w.mobile.drawer = true;
         cx.notify();
     });
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     let row = cx.debug_bounds(name).expect("the drawer's Show all row");
     cx.simulate_click(row.center(), gpui::Modifiers::none());
@@ -1478,7 +1478,7 @@ fn the_phone_drawer_scrolls_back_up_from_its_end(cx: &mut TestAppContext) {
         w.mobile.drawer = true;
         cx.notify();
     });
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     // The drawer's list is virtualised: its scroll position is the list state's, read the
@@ -1549,7 +1549,7 @@ fn the_phone_drawer_builds_only_the_rows_in_view(cx: &mut TestAppContext) {
         w.mobile.drawer = true;
         cx.notify();
     });
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let (far, ix) = ws.read_with(cx, |w, _| {
@@ -1593,7 +1593,7 @@ fn the_phone_drawer_prewarms_once_at_idle(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# Parking\n\nCities copy the same parking quota.\n");
     draw(cx, &ws, (390., 844.));
     // the opening fade settles (it runs on the real clock: `motion::since`)
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let (built, open, hides) = ws.read_with(cx, |w, _| {
@@ -1675,12 +1675,12 @@ fn phone_rows_answer_where_they_paint_after_a_scroll_or_a_change(cx: &mut TestAp
         "the tap opened the row drawn under it"
     );
     // a list change: the open note's row is drawn in the drawer, which scrolls to it
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     ws.update(cx, |w, cx| {
         w.mobile.drawer = true;
         cx.notify();
     });
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     let cur = ws.read_with(cx, |w, _| w.current.clone().expect("a note is open"));
@@ -1962,7 +1962,7 @@ fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppCon
         .expect("the phone's sidebar control");
     cx.simulate_click(toggle.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(
         ws.read_with(cx, |w, _| w.mobile.drawer),
@@ -1980,7 +1980,7 @@ fn the_drawer_owns_every_touch_and_its_pencil_opens_the_note(cx: &mut TestAppCon
     let pencil = cx.debug_bounds("lib-new").expect("the drawer's New note");
     phone_touch(cx, 91, gpui::TouchPhase::Started, pencil.center());
     phone_touch(cx, 91, gpui::TouchPhase::Ended, pencil.center());
-    std::thread::sleep(std::time::Duration::from_millis(300));
+    crate::clock::advance(std::time::Duration::from_millis(300));
     draw(cx, &ws, (390., 844.));
     let (after, opened, drawer) = ws.update(cx, |w, _| {
         (w.store.list().len(), w.current.clone(), w.mobile.drawer)
@@ -2619,7 +2619,7 @@ fn phone_own_note_editor_saves_edits_and_deletes(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     draw(cx, &ws, (390., 844.));
     // the full-height sheet rises on arrival: let it land (suite load makes this slower)
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     let close = cx.debug_bounds("sheet-close").expect("the sheet's ×");
     cx.simulate_click(close.center(), gpui::Modifiers::none());
@@ -2673,7 +2673,7 @@ fn phone_new_comment_stays_a_draft_until_done(cx: &mut TestAppContext) {
         "and counts none"
     );
     // the sheet's × closes it without Done
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     let close = cx.debug_bounds("sheet-close").expect("the sheet's ×");
     cx.simulate_click(close.center(), gpui::Modifiers::none());
@@ -2683,7 +2683,7 @@ fn phone_new_comment_stays_a_draft_until_done(cx: &mut TestAppContext) {
     assert_eq!(in_store(&ws, cx), stored, "closing makes no comment");
     assert_eq!(ws.read_with(cx, |w, _| w.reader.comment_count()), counted);
     // the sheet's exit has run its course
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (390., 844.));
     assert!(cx.debug_bounds("own-edit").is_none(), "a draft has no Edit");
     assert!(cx.debug_bounds("own-delete").is_none(), "and no Delete");
@@ -3097,7 +3097,7 @@ fn phone_surfaces_stay_inside_360(cx: &mut TestAppContext) {
     draw(cx, &ws, (360., 740.));
     draw(cx, &ws, (360., 740.));
     // the sheet rises by its own height (240 ms): let it land before measuring
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (360., 740.));
     inside(cx, "margin sheet", "touch-sheet");
     inside(cx, "margin sheet", "sheet-close");
@@ -3148,7 +3148,7 @@ fn phone_surfaces_stay_inside_360(cx: &mut TestAppContext) {
     });
     draw(cx, &ws, (360., 740.));
     draw(cx, &ws, (360., 740.));
-    std::thread::sleep(std::time::Duration::from_millis(400));
+    crate::clock::advance(std::time::Duration::from_millis(400));
     draw(cx, &ws, (360., 740.));
     inside(cx, "consent sheet", "consent-sheet");
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
@@ -3604,7 +3604,7 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
         if ws.read_with(cx, |w, _| w.preview.is_none()) {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
+        crate::clock::advance(std::time::Duration::from_millis(25));
     }
     draw(cx, &ws, (390., 844.));
     assert!(
@@ -3687,7 +3687,7 @@ fn a_touch_drag_on_the_track_moves_the_thumb(cx: &mut TestAppContext) {
         if ws.read_with(cx, |w, _| w.preview.is_none()) {
             break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(25));
+        crate::clock::advance(std::time::Duration::from_millis(25));
     }
     draw(cx, &ws, (390., 844.));
     assert!(
@@ -3718,7 +3718,7 @@ fn a_phone_row_open_carries_the_title(cx: &mut TestAppContext) {
             .expect("another note")
     });
     ws.update_in(cx, |w, window, cx| w.toggle_drawer(window, cx));
-    std::thread::sleep(std::time::Duration::from_millis(450));
+    crate::clock::advance(std::time::Duration::from_millis(450));
     draw(cx, &ws, (390., 844.));
     playful(cx);
     let other_title = ws.read_with(cx, |w, _| {
