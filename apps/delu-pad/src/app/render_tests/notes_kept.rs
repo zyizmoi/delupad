@@ -569,8 +569,30 @@ fn apply(
         }
         Kind::Confirm | Kind::NotRelated => {
             draw(cx, ws, SIZE);
-            let me = ws.read_with(cx, |w, _| w.reader.path.clone().expect("the open note"));
-            let cards: Vec<_> = ws.read_with(cx, |w, cx| w.gx_cards(&me, cx).to_vec());
+            let cards_of = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+                let me = ws.read_with(cx, |w, _| w.reader.path.clone().expect("the open note"));
+                let cards: Vec<_> = ws.read_with(cx, |w, cx| w.gx_cards(&me, cx).to_vec());
+                (me, cards)
+            };
+            let (mut me, mut cards) = cards_of(ws, cx);
+            if cards.is_empty() {
+                // The person goes to a note that has cards, as the Open step does: a step that only
+                // ever met a note with none would act on nothing and prove nothing.
+                let ids = note_ids(ws, cx);
+                let from = rng.random_range(0..ids.len());
+                for k in 0..ids.len() {
+                    let id = ids[(from + k) % ids.len()].clone();
+                    m.log.push(format!("open {id} to find a card"));
+                    ws.update_in(cx, |w, window, cx| w.open(&id, window, cx));
+                    cx.run_until_parked();
+                    draw(cx, ws, SIZE);
+                    m.verify(ws, cx, None);
+                    (me, cards) = cards_of(ws, cx);
+                    if !cards.is_empty() {
+                        break;
+                    }
+                }
+            }
             if cards.is_empty() {
                 return false;
             }
@@ -644,6 +666,20 @@ fn notes_never_change_unless_the_person_changes_them(cx: &mut TestAppContext, mu
         if step(kind, &mut rng, &ws, cx, &mut m) {
             applied += 1;
             seen.insert(format!("{kind:?}"));
+        }
+    }
+    // Confirm and Not related are what writes a note's front matter and its decision log: a series
+    // that never reached them has not tested Article 7 where it is most at risk, so each one that
+    // chance left out is run once, and it must find a card to act on.
+    for must in [Kind::Confirm, Kind::NotRelated] {
+        if !seen.contains(&format!("{must:?}")) {
+            assert!(
+                step(must, &mut rng, &ws, cx, &mut m),
+                "{must:?} found no card in any note of the fixture library, so it tests nothing\n{}",
+                m.trail()
+            );
+            applied += 1;
+            seen.insert(format!("{must:?}"));
         }
     }
     // a series that skipped most of its steps proves nothing

@@ -141,6 +141,16 @@ codegen-units = 16
 [profile.dev.package.delu-pad]
 opt-level = 0
 
+# The app's test binary (cargo test, cargo nextest run) at opt-level 1, not 0: the render tests draw whole
+# Workspaces, and measured on the same machine the heavy ones took 1.5 to 2 times less CPU (opt-level 2
+# gained nothing more, and an incremental rebuild after an edit took the same 14 to 19 s at 0 and at 1).
+# Only the test profile: `cargo build` of the app stays at 0, above. The dependencies are the same
+# artifacts as in the dev profile, so this costs no second build of them. A test that waits for the
+# wall clock by counting frames can fail on this build because its frames come faster: it takes its
+# time from a clock it steps itself (phone_selection.rs `held_clock`).
+[profile.test.package.delu-pad]
+opt-level = 1
+
 [profile.dev.package."*"]
 opt-level = 3
 debug = false

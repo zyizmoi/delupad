@@ -4,6 +4,15 @@
 #
 #   cargo nextest run -p delu-pad                 the default profile (flags tests over 20 s)
 #   cargo nextest run -p delu-pad -P ci           the CI profile (also kills a test stuck over 5 min)
+#   cargo xtask test-affected                     only the tests a change can affect (docs/development/testing.md)
+#
+# There is no test group here any more. The key grids (app::render_tests::card_keys) used to be held to four
+# at a time, for fear that many at once draw slower than the animation guard in keys_rule.rs; that cap
+# was most of a full run's wall time (the grids are two thirds of its CPU), and a full run with the grids
+# as free as every other test passed (docs/development/testing.md, "Where the time went"). If a grid ever
+# fails only when the machine is loaded, bring the group back before anything else:
+#   [test-groups]  key-grids = { max-threads = 4 }
+#   [[profile.default.overrides]]  filter = 'test(/::card_keys::table::/)'  test-group = 'key-grids'
 #
 # The repo's build queue takes `cargo nextest run` like `cargo test` (scripts/cargo-cache.sh puts the
 # queue shim first on PATH; docs/development/build-queue.md). Doctests are not run by nextest: run
@@ -28,12 +37,3 @@ slow-timeout = { period = "20s", terminate-after = 15, grace-period = "10s" }
 # Run every test and report all failures, as `cargo test --no-fail-fast` does.
 fail-fast = false
 retries = 0
-
-# The key grids drive a whole Workspace each; many at once on a loaded Mac make a draw slower than the
-# animation guard in keys_rule.rs. At most four at a time, whatever the thread count.
-[test-groups]
-key-grids = { max-threads = 4 }
-
-[[profile.default.overrides]]
-filter = 'test(/::card_keys::table::rule::/) | test(/::card_keys::table::frames::/)'
-test-group = 'key-grids'
