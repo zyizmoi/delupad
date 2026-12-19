@@ -127,12 +127,23 @@ export async function writeModelFile(name, bytes) {
   await w.write(bytes);
   await w.close();
 }
+export async function removeModelFile(name) {
+  try {
+    const dir = await opfsDir(MODEL_STORE, false);
+    await dir.removeEntry(name);
+  } catch (e) {
+    if (!notFound(e)) throw e;
+  }
+}
+// onProgress answers false to stop the download. A connection that gives way throws with
+// "connection lost" in front, so it is told apart from a server's refusal.
 export async function fetchModelFile(url, maxBytes, onProgress) {
-  const r = await fetch(url);
+  const lost = (e) => { throw new Error("connection lost: " + (e && e.message || e)); };
+  const r = await fetch(url).catch(lost);
   if (!r.ok) throw new Error("the server answered " + r.status);
   const total = Number(r.headers.get("content-length")) || -1;
   if (!r.body || !r.body.getReader) {
-    const b = new Uint8Array(await r.arrayBuffer());
+    const b = new Uint8Array(await r.arrayBuffer().catch(lost));
     if (b.length > maxBytes) throw new Error("the file is larger than expected (" + b.length + " bytes)");
     if (onProgress) onProgress(b.length, b.length);
     return b;
@@ -141,12 +152,15 @@ export async function fetchModelFile(url, maxBytes, onProgress) {
   const chunks = [];
   let received = 0;
   for (;;) {
-    const { done, value } = await reader.read();
+    const { done, value } = await reader.read().catch(lost);
     if (done) break;
     chunks.push(value);
     received += value.length;
     if (received > maxBytes) throw new Error("the file is larger than expected (" + received + " bytes)");
-    if (onProgress) onProgress(received, total);
+    if (onProgress && onProgress(received, total) === false) {
+      await reader.cancel();
+      throw new Error("stopped");
+    }
   }
   const b = new Uint8Array(received);
   let at = 0;

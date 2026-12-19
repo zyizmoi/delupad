@@ -33,12 +33,14 @@ use gpui::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Task, 
 use super::build::Step;
 use super::build::{BuildJob, Built, UpdateOutcome};
 use super::checks::{self, Checked};
-use super::core::{ActionError, Confirmation, GraphCore, ProposalCard};
+use super::core::{ActionError, GraphCore, PickUndo, Picked};
 use super::prefs::GraphPrefs;
+use super::rules::LinkRules;
 use super::usage::{UsageLedger, UsageRecord};
 use crate::delu_egress::Egress;
 use crate::delu_reader::clock::{UlidIds, now_ms};
 use crate::delu_reader::runtime::{Sensed, SharedSpend};
+use crate::delu_settings::Cadence;
 #[cfg(target_family = "wasm")]
 use delu_graph::LayoutProgress;
 
@@ -49,6 +51,8 @@ use delu_graph::LayoutProgress;
 const INLINE_UPDATE_NOTES: usize = 2_500;
 /// A save settles this long before the build starts, so a burst of saves is one build.
 const DEBOUNCE: Duration = Duration::from_secs(3);
+/// Every 5 minutes (When), for comparing: the reader's own sweep length.
+const SWEEP: Duration = Duration::from_secs(5 * 60);
 /// A decision (Confirm, Not related, Undo) refreshes the graph sooner.
 const DECISION_DEBOUNCE: Duration = Duration::from_millis(600);
 /// The vectors are written to the cache this long after the last build.
@@ -80,6 +84,10 @@ pub(crate) enum GraphEvent {
     /// A check met a key store that did not answer. The hold is the key state's, already raised
     /// by the read; the window shows it and looks at what else waits on the key.
     KeyUnreachable,
+    /// A changed note is due a comparison and the similar-notes files are not loaded.
+    NeedSimilar,
+    /// The look a person asked for found something among these pairs (paths in the library).
+    Looked(Vec<(String, String)>),
 }
 
 /// Where the model is.
@@ -120,8 +128,8 @@ pub(crate) struct GraphStatus {
     pub(crate) stale: bool,
     /// Why automatic relation checks are held ("" when none is).
     pub(crate) held: &'static str,
-    pub(crate) checks_used: u32,
-    pub(crate) checks_cap: u32,
+    pub(crate) pairs_used: u32,
+    pub(crate) pairs_cap: u32,
     /// Spent today, shared with Delu, and its cap, micro-dollars.
     pub(crate) spent_micro: u64,
     pub(crate) cap_micro: u64,
@@ -140,6 +148,16 @@ pub(crate) struct GraphStatus {
     /// claim "Up to date" (review Medium).
     pub(crate) pending_recheck: bool,
 }
+
+/// Every 5 minutes (When): what changed waits to be compared until its sweep is due.
+enum Sweep {
+    Idle,
+    Waiting { _task: Task<()> },
+    Due,
+}
+
+/// A kept library estimate and what it was counted for: the build, the billed checks, the model.
+type EstimateKept = ((u64, usize, String), (usize, delu_ai::MicroUsd));
 
 /// The graph of one window's library.
 pub(crate) struct GraphModel {
@@ -186,6 +204,10 @@ pub(crate) struct GraphModel {
     checking: bool,
     check_scope: HashSet<NoteKey>,
     library_pass: bool,
+    /// The note the person just asked Delu to look at, until its one call leaves.
+    asked: Option<NoteKey>,
+    sweep: Sweep,
+    estimate: std::cell::RefCell<Option<EstimateKept>>,
     held: &'static str,
     saved: HashMap<NoteKey, Point>,
     positions: Vec<(NoteKey, Point)>,
@@ -254,6 +276,23 @@ pub(crate) fn shared_for(
     model
 }
 
+/// A switch that decides links was pressed: `own` and every other open library's graph
+/// take the settings now.
+pub(crate) fn switches_changed(own: &Entity<GraphModel>, cx: &mut App) {
+    let prefs = crate::settings::prefs().graph;
+    let mut graphs: Vec<Entity<GraphModel>> = cx
+        .try_global::<SharedGraphs>()
+        .map(|g| g.0.values().filter_map(WeakEntity::upgrade).collect())
+        .unwrap_or_default();
+    if !graphs.contains(own) {
+        graphs.push(own.clone());
+    }
+    for graph in graphs {
+        let prefs = prefs.clone();
+        graph.update(cx, |g, cx| g.set_prefs(prefs, cx));
+    }
+}
+
 /// What a layout was made for: the notes, their lines and their areas. The same shape needs no new layout.
 fn layout_shape(n: usize, edges: &[(u32, u32, f32)], area_of: &[Option<u32>]) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -264,6 +303,41 @@ fn layout_shape(n: usize, edges: &[(u32, u32, f32)], area_of: &[Option<u32>]) ->
     }
     area_of.hash(&mut h);
     h.finish()
+}
+
+/// The first paragraph of a note: past its header and headings, up to the next blank line.
+/// The sentence of `text` that holds `needle`, such as a link as it is written.
+fn sentence_around<'a>(text: &'a str, needle: &str) -> Option<&'a str> {
+    let at = text.find(needle)?;
+    let from = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
+    let line = text.get(from..)?.lines().next()?;
+    let at = at - from;
+    const ENDS: [&str; 3] = [". ", "? ", "! "];
+    let start = ENDS
+        .iter()
+        .filter_map(|m| line.get(..at)?.rfind(m).map(|i| i + m.len()))
+        .max()
+        .unwrap_or(0);
+    let after = at + needle.len();
+    let end = ENDS
+        .iter()
+        .filter_map(|m| line.get(after..)?.find(m).map(|i| after + i + 1))
+        .min()
+        .unwrap_or(line.len());
+    line.get(start..end).map(str::trim)
+}
+
+fn first_paragraph(text: &str) -> String {
+    let body = match text.strip_prefix("---\n") {
+        Some(rest) => rest.split_once("\n---").map_or("", |(_, after)| after),
+        None => text,
+    };
+    body.lines()
+        .map(str::trim)
+        .skip_while(|l| l.is_empty() || l.starts_with('#'))
+        .take_while(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn now_i64() -> i64 {
@@ -311,6 +385,9 @@ impl GraphModel {
             checking: false,
             check_scope: HashSet::new(),
             library_pass: false,
+            asked: None,
+            sweep: Sweep::Idle,
+            estimate: std::cell::RefCell::default(),
             held: "",
             saved: HashMap::new(),
             positions: Vec::new(),
@@ -365,7 +442,8 @@ impl GraphModel {
         self.close_library(cx);
         let id = format!("{:016x}", delu_graph::content_hash(&root.to_string_lossy()));
         let cache_root = crate::store::Store::settings_dir();
-        let core = GraphCore::new(root, cache_root, &id, Box::new(UlidIds));
+        let mut core = GraphCore::new(root, cache_root, &id, Box::new(UlidIds));
+        core.set_rules(LinkRules::of(&self.prefs));
         self.saved = core.load().positions;
         // the shape the saved places were made for: the same shape on the next load keeps them as they are
         self.layout_shape = core.read_state("layout-shape.txt").trim().parse().ok();
@@ -373,6 +451,11 @@ impl GraphModel {
         self.checked = Checked::parse(&core.read_state("checked.txt"));
         self.last_ms = core.read_state("lastcheck.txt").trim().parse().unwrap_or(0);
         self.usage = UsageLedger::parse(&core.read_state("usage.jsonl"));
+        // A restart does not open a fresh hour.
+        let now = now_i64();
+        for r in self.usage.records().filter(|r| !r.pressed) {
+            self.gate.restore(now, r.at, u32::from(r.pairs));
+        }
         self.core = Some(core);
         self.phase = Phase::Loading;
         self.schedule_build(false, cx);
@@ -406,7 +489,10 @@ impl GraphModel {
         let key = prefs.build_key();
         let rebuild = self.build_key.as_ref().is_some_and(|k| *k != key);
         self.prefs = prefs;
-        if rebuild {
+        // Find similar notes and the left-out folders take their links away now; the build
+        // that follows brings back whatever is allowed again.
+        let cut = self.cut_links(cx);
+        if rebuild || cut {
             self.full_next = true;
             self.schedule_build(true, cx);
         }
@@ -414,15 +500,35 @@ impl GraphModel {
         cx.notify();
     }
 
+    /// Cuts the installed graph to the switches as they stand, and lets go of a model handle
+    /// that was switched off. Says whether anything changed; a build is then due.
+    fn cut_links(&mut self, cx: &mut Context<Self>) -> bool {
+        // A closed handle never embeds again: kept, the next one would look like the same model.
+        let closed = self.embedder.as_ref().is_some_and(|(e, _)| !e.available());
+        if closed {
+            self.embedder = None;
+        }
+        let rules = LinkRules::of(&self.prefs);
+        let cut = self.core.as_mut().is_some_and(|c| c.set_rules(rules));
+        if cut {
+            self.estimate = std::cell::RefCell::default();
+            cx.emit(GraphEvent::Changed);
+            cx.notify();
+        }
+        closed || cut
+    }
+
     /// The local embedding model, once meaning search is on; `None` turns similar notes off and frees the vectors.
     pub(crate) fn set_embedder(
         &mut self,
         e: Option<(Arc<dyn Embedder>, String)>,
+        force: bool,
         cx: &mut Context<Self>,
     ) {
         let same = match (&self.embedder, &e) {
             // Peer windows each hold their own handle to the one model; the id says it is the same one.
-            (Some((a, ia)), Some((b, ib))) => Arc::ptr_eq(a, b) || ia == ib,
+            // A closed handle is not that model any more: the new one takes its place.
+            (Some((a, ia)), Some((b, ib))) => Arc::ptr_eq(a, b) || (ia == ib && a.available()),
             (None, None) => true,
             _ => false,
         };
@@ -432,7 +538,7 @@ impl GraphModel {
         self.embedder = e;
         if self.core.is_some() {
             self.full_next = true;
-            self.schedule_build(true, cx);
+            self.schedule_build(force, cx);
         }
     }
 
@@ -444,6 +550,11 @@ impl GraphModel {
         battery_on_ask: bool,
         cx: &mut Context<Self>,
     ) {
+        // A check of the whole library was pressed with one provider and model, at the price
+        // named for them: another one needs its own press.
+        if self.llm.as_ref().map(|l| &l.model) != llm.as_ref().map(|l| &l.model) {
+            self.library_pass = false;
+        }
         self.llm = llm;
         self.spend = Some(spend);
         self.battery_on_ask = battery_on_ask;
@@ -1094,8 +1205,10 @@ impl GraphModel {
         let held = checks::held_reason(
             self.sensed,
             self.battery_on_ask,
-            self.prefs
-                .ai_relations_may_run(self.relations_traces_checked),
+            crate::settings::prefs().reader.tensions_row
+                && self
+                    .prefs
+                    .ai_relations_may_run(self.relations_traces_checked),
             self.llm.as_ref().is_some_and(|l| l.disclosure_held)
                 || self.relations_consent_stale(cx),
             self.llm.as_ref().and_then(|l| l.refusal.as_deref()),
@@ -1108,10 +1221,26 @@ impl GraphModel {
             cx.emit(GraphEvent::Changed);
             cx.notify();
         }
+        // With Find similar notes off nothing is compared. What already waits is kept and
+        // planned again when it is on: the switch is not an answer about those notes. A check
+        // of the whole library ends: the press must not come back with the switch.
+        let similar = LinkRules::of(&self.prefs).similar();
+        if !similar || held == "off" {
+            self.library_pass = false;
+        }
+        if !similar {
+            return;
+        }
+        // A note asked about goes first, also when comparing waits for a press.
+        let asked = self.asked.clone().filter(|_| !self.library_pass);
+        if self.check_scope.is_empty() && !self.library_pass && asked.is_none() {
+            self.sweep = Sweep::Idle;
+            return;
+        }
         if self.checking
             || self.building
             || !held.is_empty()
-            || (self.check_scope.is_empty() && !self.library_pass)
+            || (asked.is_none() && !self.when_allows(cx))
         {
             return;
         }
@@ -1121,25 +1250,61 @@ impl GraphModel {
         if !core.ready() {
             return;
         }
+        // Pairs come from similar notes alone. With none loaded, ask for them and keep
+        // what changed for when they are; on battery their vectors wait for the Graph.
+        if self.embedder.is_none() && (self.prefs.similar || self.prefs.same_question) {
+            if !self.power_saving() {
+                cx.emit(GraphEvent::NeedSimilar);
+            }
+            return;
+        }
         let session = SessionKey::derive(&["delu-graph", core.vault_id()]);
-        let scope = (!self.library_pass).then(|| self.check_scope.clone());
-        let Some(plan) = checks::plan(
+        let scope = match &asked {
+            Some(note) => Some(HashSet::from([note.clone()])),
+            None => (!self.library_pass).then(|| self.check_scope.clone()),
+        };
+        // what the person pressed is held by the day's limit alone
+        let pressed = self.library_pass || asked.is_some();
+        // One call carries as many pairs as the hour's limit lets it, and is not split to
+        // fill what is left of an hour: the rules it sends cost the same for one pair as for five.
+        // A pressed check is not held by the hour, so its calls are full.
+        let most = if pressed {
+            checks::MAX_PAIRS
+        } else {
+            checks::MAX_PAIRS.min(self.gate.cap() as usize)
+        };
+        let Some(mut plan) = checks::plan(
             core,
             &self.prefs,
             scope.as_ref(),
             &self.checked,
             &llm.model,
             Some(session),
+            most,
         ) else {
+            // nothing of the asked note is left to compare: what else waits goes on
+            if asked.is_some() {
+                self.asked = None;
+                return self.evaluate_checks(cx);
+            }
             self.check_scope.clear();
             self.library_pass = false;
             return;
         };
+        plan.pressed = pressed;
+        plan.asked = asked.is_some();
         let now = now_ms();
         let allowed = match &self.spend {
-            Some(s) => s.borrow().start_relation_check(&mut self.gate, now),
+            Some(s) if plan.pressed => s.borrow().start_pressed_check(now),
+            Some(s) => s.borrow().start_relation_check(
+                &mut self.gate,
+                now,
+                u32::try_from(plan.pairs.len()).unwrap_or(u32::MAX),
+            ),
             None => Ok(()),
         };
+        // one call: asked or not, it is not tried again by itself
+        self.asked = None;
         if let Err(d) = allowed {
             self.held = checks::denied_reason(d);
             cx.emit(GraphEvent::Changed);
@@ -1168,7 +1333,21 @@ impl GraphModel {
                 .max_output_tokens
                 .map(|n| n + delu_ai::thinking_headroom(t.thinking));
         }
+        let at = i64::try_from(now).unwrap_or(i64::MAX);
         cx.spawn(async move |this, cx| {
+            // The switches may have moved since this was planned.
+            if !this
+                .update(cx, |m, cx| {
+                    let send = m.may_still_send(&plan, at, cx);
+                    if send {
+                        m.note_sent(at, &plan, &model, test_double);
+                    }
+                    send
+                })
+                .unwrap_or(false)
+            {
+                return;
+            }
             let t0 = web_time::Instant::now();
             #[cfg(not(target_family = "wasm"))]
             let result = {
@@ -1181,15 +1360,90 @@ impl GraphModel {
             let result = client.complete(req).await;
             let ms = u64::try_from(t0.elapsed().as_millis()).unwrap_or(u64::MAX);
             let _ = this.update(cx, |m, cx| {
-                m.finish_check(&plan, &model, test_double, result, ms, cx)
+                m.finish_check(&plan, at, &model, test_double, result, ms, cx)
             });
         })
         .detach();
     }
 
+    /// One look at this note's pairs that were not compared yet, because the person just asked
+    /// (ai-connections.md §5.2): one call of at most 5 pairs, inside the day's limit, also
+    /// when comparing otherwise waits for a press. It waits for similar notes where they are
+    /// still on their way.
+    pub(crate) fn look_at(&mut self, path: &str, cx: &mut Context<Self>) {
+        let Ok(key) = NoteKey::new(path) else {
+            return;
+        };
+        self.asked = Some(key);
+        self.evaluate_checks(cx);
+    }
+
+    /// Comparing Delu starts by itself runs inside When (ai-connections.md §4.1): after each
+    /// paragraph, at once; every 5 minutes, when the sweep comes due; only when I ask, never.
+    /// A check of the whole library is the person asking, so When does not hold it.
+    fn when_allows(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.library_pass {
+            return true;
+        }
+        match crate::settings::prefs().reader.cadence {
+            Cadence::Paragraph => true,
+            Cadence::OnAsk => false,
+            Cadence::FiveMinutes => match self.sweep {
+                Sweep::Due => true,
+                Sweep::Waiting { .. } => false,
+                Sweep::Idle => {
+                    let task = cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(SWEEP).await;
+                        let _ = this.update(cx, |m, cx| {
+                            m.sweep = Sweep::Due;
+                            m.evaluate_checks(cx);
+                        });
+                    });
+                    self.sweep = Sweep::Waiting { _task: task };
+                    false
+                }
+            },
+        }
+    }
+
+    /// Whether every pair of a planned check may still be compared. If not, nothing of it
+    /// is sent and what is still allowed is planned again.
+    fn may_still_send(&mut self, plan: &checks::Plan, at: i64, cx: &mut Context<Self>) -> bool {
+        let rules = LinkRules::of(&self.prefs);
+        if plan.pairs.iter().all(|p| rules.may_compare(&p.a, &p.b)) {
+            return true;
+        }
+        self.gate.release(at);
+        self.checking = false;
+        cx.emit(GraphEvent::Changed);
+        cx.notify();
+        self.evaluate_checks(cx);
+        false
+    }
+
+    /// Writes a call into the ledger as it leaves: the hourly limit is filled from it after
+    /// a restart, whatever the call comes to.
+    fn note_sent(&mut self, at: i64, plan: &checks::Plan, model: &ModelRef, test_double: bool) {
+        let record = UsageRecord::new(
+            at,
+            &model.to_string(),
+            &delu_ai::Usage::default(),
+            0,
+            0,
+            plan.pairs.len(),
+            0,
+            test_double,
+        );
+        self.usage.push(record.pressed(plan.pressed));
+        if let Some(c) = &self.core {
+            c.write_state("usage.jsonl", &self.usage.to_text());
+        }
+    }
+
     fn finish_check(
         &mut self,
         plan: &checks::Plan,
+        at: i64,
         model: &ModelRef,
         test_double: bool,
         result: Result<CompletionResponse, LlmError>,
@@ -1240,8 +1494,12 @@ impl GraphModel {
                     }
                     _ => 0,
                 };
+                let answer = checks::answer_of(&resp.text, model.provider.is_local());
+                let rules = LinkRules::of(&self.prefs);
                 let applied = self.core.as_mut().map(|c| {
-                    checks::apply_reply(c, plan, &resp.text, &name, i64::try_from(now).unwrap_or(0))
+                    // A reply that lands after a switch moved is read under the new one.
+                    c.set_rules(rules);
+                    checks::apply_reply(c, plan, &answer, &name, i64::try_from(now).unwrap_or(0))
                 });
                 let proposed = match applied {
                     Some(Ok(o)) => {
@@ -1279,8 +1537,8 @@ impl GraphModel {
                     }
                     None => 0,
                 };
-                self.usage.push(UsageRecord::new(
-                    i64::try_from(now).unwrap_or(0),
+                let record = UsageRecord::new(
+                    at,
                     &name,
                     &resp.usage,
                     ms,
@@ -1288,11 +1546,22 @@ impl GraphModel {
                     plan.pairs.len(),
                     proposed,
                     test_double,
-                ));
+                );
+                self.usage.settle(record.pressed(plan.pressed));
                 if let Some(c) = &self.core {
                     c.write_state("usage.jsonl", &self.usage.to_text());
                     c.write_state("checked.txt", &self.checked.to_text());
                 }
+                if plan.asked && proposed > 0 {
+                    cx.emit(GraphEvent::Looked(
+                        plan.pairs
+                            .iter()
+                            .map(|p| (p.a.as_str().to_owned(), p.b.as_str().to_owned()))
+                            .collect(),
+                    ));
+                }
+                // What is left to compare changed; the ledger's length did not.
+                self.estimate.borrow_mut().take();
                 self.last_ms = i64::try_from(now).unwrap_or(0);
                 // The last check time is kept on this device (review Medium):
                 // after a restart the footer still says when checks last landed.
@@ -1323,8 +1592,35 @@ impl GraphModel {
         }
     }
 
-    /// "Check the whole library once": how many calls and about what it costs, before anything is sent.
+    /// A fresh hourly allowance, for tests that send more than an hour allows.
+    #[cfg(test)]
+    pub(crate) fn reset_gate_for_test(&mut self) {
+        self.gate = RelationGate::new(self.prefs.hourly_cap());
+    }
+
+    /// "Check the whole library once": how many pairs and about what it costs, before anything is sent.
+    /// Counting the pairs walks the whole library, so the answer is kept until the graph is
+    /// rebuilt, a check is billed or the model changes: the Tensions view asks on every frame.
     pub(crate) fn library_estimate(&self) -> (usize, delu_ai::MicroUsd) {
+        let key = (
+            self.build_gen,
+            self.usage.records().count(),
+            self.llm
+                .as_ref()
+                .map(|l| l.model.to_string())
+                .unwrap_or_default(),
+        );
+        if let Some((k, v)) = self.estimate.borrow().as_ref()
+            && *k == key
+        {
+            return *v;
+        }
+        let v = self.count_library();
+        *self.estimate.borrow_mut() = Some((key, v));
+        v
+    }
+
+    fn count_library(&self) -> (usize, delu_ai::MicroUsd) {
         let Some(core) = &self.core else {
             return (0, delu_ai::MicroUsd(0));
         };
@@ -1346,19 +1642,37 @@ impl GraphModel {
         } else {
             self.usage
                 .records()
-                .filter(|r| !r.test_double)
+                // A failed call cost nothing and says nothing about the next one.
+                .filter(|r| !r.test_double && r.cost_micro > 0)
                 .map(|r| r.cost_micro)
                 .max()
                 .unwrap_or(1_000)
         };
-        (calls, delu_ai::MicroUsd(per * calls as u64))
+        // The person is told how many pairs; the money follows the calls, several pairs each.
+        (pairs, delu_ai::MicroUsd(per * calls as u64))
     }
 
-    /// Starts the first pass over the whole library, inside the same two caps.
+    /// Whether a check of the whole library is under way or waiting.
+    pub(crate) fn library_pass_running(&self) -> bool {
+        self.library_pass
+    }
+
+    /// Stop: no further call leaves. One already sent is paid for, so its answer is kept.
+    pub(crate) fn stop_library_pass(&mut self, cx: &mut Context<Self>) {
+        self.library_pass = false;
+        cx.emit(GraphEvent::Changed);
+        cx.notify();
+    }
+
+    /// Starts a check of the whole library, inside today's dollar cap.
     pub(crate) fn start_library_pass(&mut self, asked_by: EntityId, cx: &mut Context<Self>) {
         if self.llm.as_ref().is_some_and(|l| l.disclosure_held) || self.relations_consent_stale(cx)
         {
             cx.emit(GraphEvent::Consent(asked_by));
+            return;
+        }
+        // Off, a press asks for nothing: it must not wait and leave when the switch comes back.
+        if !LinkRules::of(&self.prefs).similar() {
             return;
         }
         self.library_pass = true;
@@ -1368,32 +1682,89 @@ impl GraphModel {
     // ---- decisions: the person's actions
 
     fn after_decision(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+        self.settle_decision(path, DECISION_DEBOUNCE, cx);
+    }
+
+    fn settle_decision(&mut self, path: Option<String>, wait: Duration, cx: &mut Context<Self>) {
         if let Some(p) = path {
             self.dirty.insert(p.clone());
             self.pending.insert(p);
         }
-        self.arm(DECISION_DEBOUNCE, true, cx);
+        self.arm(wait, true, cx);
         cx.emit(GraphEvent::Changed);
         cx.notify();
     }
 
-    /// Confirm: writes the key to a note's frontmatter and logs it. The editor is told to reload that
-    /// note (`NoteWritten`). If the write cannot be made nothing changes and the error is one line.
-    pub(crate) fn confirm(
+    #[cfg(test)]
+    pub(crate) fn found_edges(&self, path: Option<&str>) -> Vec<delu_graph::EdgeView> {
+        self.core
+            .as_ref()
+            .map_or_else(Vec::new, |c| c.found_edges(path))
+    }
+
+    /// The first paragraph of the note at `rel`, as a card's passage.
+    pub(crate) fn opening(&self, rel: &str) -> String {
+        let Some(core) = &self.core else {
+            return String::new();
+        };
+        super::library::read_note_head(core.root(), rel, 4096)
+            .map_or_else(String::new, |text| first_paragraph(&text))
+    }
+
+    /// The whole sentence of the note at `rel` around `quote`; `None` when it is not there.
+    pub(crate) fn sentence_with(&self, rel: &str, quote: &str) -> Option<String> {
+        let core = self.core.as_ref()?;
+        let text = super::library::read_note_head(core.root(), rel, 64 * 1024)?;
+        sentence_around(&text, quote).map(str::to_owned)
+    }
+
+    /// The cards of the note at `path`; `writable` is false for a note that cannot be changed.
+    pub(crate) fn cards(&self, path: &str, writable: bool) -> Vec<delu_graph::Card> {
+        self.core
+            .as_ref()
+            .map_or_else(Vec::new, |c| c.cards(path, writable))
+    }
+
+    /// One choice of a card's menu.
+    pub(crate) fn pick(
         &mut self,
-        edge: &EdgeId,
-        from_note: Option<&str>,
+        card: &delu_graph::Card,
+        pick: delu_graph::Pick,
         cx: &mut Context<Self>,
-    ) -> Result<Confirmation, ActionError> {
+    ) -> Result<Picked, ActionError> {
         let core = self
             .core
             .as_mut()
             .ok_or_else(|| ActionError("No library is open.".into()))?;
-        let done = core.confirm(edge, from_note, now_i64())?;
-        let path = done.note.as_str().to_owned();
-        cx.emit(GraphEvent::NoteWritten(path.clone()));
-        self.after_decision(Some(path), cx);
+        let done = core.pick(card, pick, now_i64())?;
+        self.after_pick(done.written.as_ref(), cx);
         Ok(done)
+    }
+
+    /// Puts one choice back.
+    pub(crate) fn undo_pick(
+        &mut self,
+        undo: &PickUndo,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ActionError> {
+        let core = self
+            .core
+            .as_mut()
+            .ok_or_else(|| ActionError("No library is open.".into()))?;
+        let written = core.undo_pick(undo, now_i64())?;
+        self.after_pick(written.as_ref(), cx);
+        Ok(())
+    }
+
+    fn after_pick(&mut self, written: Option<&NoteKey>, cx: &mut Context<Self>) {
+        let path = written.map(|n| n.as_str().to_owned());
+        if let Some(p) = &path {
+            cx.emit(GraphEvent::NoteWritten(p.clone()));
+        }
+        // A patch of one note drops the lines the margin notes drew from it: build whole.
+        self.full_next |= path.is_some();
+        // The person just pressed: the card and the counts follow at once.
+        self.settle_decision(path, Duration::ZERO, cx);
     }
 
     /// "Not related": nothing is written to any note.
@@ -1426,24 +1797,6 @@ impl GraphModel {
             .ok_or_else(|| ActionError("No library is open.".into()))?;
         core.dismiss_passage(a, b, basis, now_i64())?;
         self.after_decision(None, cx);
-        Ok(())
-    }
-
-    /// Undo from the toast or Cmd+Z (`undo`: proposed again) or "Remove relation" (`undo` false).
-    pub(crate) fn take_back(
-        &mut self,
-        edge: &EdgeId,
-        undo: bool,
-        cx: &mut Context<Self>,
-    ) -> Result<(), ActionError> {
-        let core = self
-            .core
-            .as_mut()
-            .ok_or_else(|| ActionError("No library is open.".into()))?;
-        let note = core.take_back(edge, undo, now_i64())?;
-        let path = note.as_str().to_owned();
-        cx.emit(GraphEvent::NoteWritten(path.clone()));
-        self.after_decision(Some(path), cx);
         Ok(())
     }
 
@@ -1514,14 +1867,6 @@ impl GraphModel {
             .unwrap_or_default()
     }
 
-    /// Neighbours up to `depth` steps out.
-    pub(crate) fn neighbours(&self, path: &str, depth: u8) -> Vec<Hop> {
-        self.core
-            .as_ref()
-            .map(|c| c.neighbours(path, depth))
-            .unwrap_or_default()
-    }
-
     /// Tensions of a note, or of the library.
     pub(crate) fn tensions(&self, path: Option<&str>) -> Vec<Tension> {
         self.core
@@ -1541,6 +1886,11 @@ impl GraphModel {
             .as_ref()
             .and_then(GraphCore::petgraph)
             .map(delu_graph::PetGraphEngine::data)
+    }
+
+    /// One card per pair of the graph [`Self::data`] gives.
+    pub(crate) fn card_table(&self) -> Option<&delu_graph::Cards> {
+        self.core.as_ref().map(GraphCore::card_table)
     }
 
     /// The area a note is in.
@@ -1575,14 +1925,6 @@ impl GraphModel {
         &self.positions
     }
 
-    /// Proposed relations as cards, for one note or the library.
-    pub(crate) fn proposals(&self, path: Option<&str>) -> Vec<ProposalCard> {
-        self.core
-            .as_ref()
-            .map(|c| c.proposals(path))
-            .unwrap_or_default()
-    }
-
     /// Lazy explanations of computed relations, asked for by the Table and the panel.
     pub(crate) fn why(&self, id: &delu_graph::EdgeId) -> Vec<delu_graph::QuoteView> {
         self.core.as_ref().map_or_else(Vec::new, |c| c.why(id))
@@ -1603,8 +1945,8 @@ impl GraphModel {
             proposed: stats.as_ref().map_or(0, |s| s.proposed),
             stale: self.stale || !self.dirty.is_empty(),
             held: self.held,
-            checks_used: self.gate.used(i64::try_from(now).unwrap_or(0)),
-            checks_cap: self.gate.cap(),
+            pairs_used: self.gate.used(i64::try_from(now).unwrap_or(0)),
+            pairs_cap: self.gate.cap(),
             spent_micro: spent,
             cap_micro: cap,
             layout_hot: self.layout_hot,
@@ -1612,7 +1954,9 @@ impl GraphModel {
             checking: self.checking,
             provider: self.llm.is_some(),
             last_ms: self.last_ms,
-            pending_recheck: !self.checked.has_current_version(),
+            // Only when I ask, no edit brings a check, so none is promised.
+            pending_recheck: !self.checked.has_current_version()
+                && crate::settings::prefs().reader.cadence != Cadence::OnAsk,
         }
     }
 
@@ -1636,5 +1980,25 @@ impl GraphModel {
         self.evaluate_checks(cx);
         cx.emit(GraphEvent::Changed);
         cx.notify();
+    }
+}
+
+#[cfg(test)]
+mod sentence_tests {
+    use super::sentence_around;
+
+    #[test]
+    fn the_sentence_around_a_link_is_whole() {
+        let text =
+            "---\ntags: []\n---\nFirst. Start with [[Shops]] today. Then more.\nAnother line.\n";
+        assert_eq!(
+            sentence_around(text, "[[Shops]]"),
+            Some("Start with [[Shops]] today.")
+        );
+        assert_eq!(
+            sentence_around("See [[Shops]]", "[[Shops]]"),
+            Some("See [[Shops]]")
+        );
+        assert_eq!(sentence_around("nothing here", "[[Shops]]"), None);
     }
 }

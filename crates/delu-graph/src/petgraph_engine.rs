@@ -6,9 +6,9 @@ use crate::engine::{
     Tension, TensionQuery,
 };
 use crate::{
-    Areas, Decisions, Edge, EdgeId, EdgeType, Evidence, GraphData, GraphError, NodeData, NodeId,
-    NoteKey, NoteTexts, Origin, RelationEvent, SimilarPassage, SimilarityIndex, Status, Weight,
-    passage_evidence, shared_keywords,
+    Areas, Card, Decisions, Edge, EdgeId, EdgeType, Evidence, Find, GraphData, GraphError,
+    NodeData, NodeId, NoteKey, NoteTexts, Origin, RelationEvent, SimilarPassage, SimilarityIndex,
+    Status, Weight, passage_evidence, shared_keywords,
 };
 use delu_embed::Embedder;
 use petgraph::algo::astar;
@@ -45,7 +45,7 @@ pub struct EngineParts {
 /// let engine = PetGraphEngine::new(g);
 /// let hops = engine.neighbours(&NeighbourQuery::new(NoteKey::new("b.md")?))?;
 /// assert_eq!(hops.len(), 1);
-/// assert_eq!(hops[0].edge.label, "links to");
+/// assert_eq!(hops[0].edge.label, "linked");
 /// # Ok::<(), delu_graph::GraphError>(())
 /// ```
 #[derive(Debug, Clone)]
@@ -165,6 +165,45 @@ impl PetGraphEngine {
         self.similarity.as_ref()
     }
 
+    /// Takes out the edges `keep` refuses. The decision log stays whole, so nothing is forgotten:
+    /// a graph built from it again has them back, and so does
+    /// [`apply_event`](Self::apply_event), which applies the whole log.
+    ///
+    /// ```
+    /// use delu_graph::{Decisions, GraphData, PetGraphEngine};
+    ///
+    /// let mut engine = PetGraphEngine::new(GraphData::default()).with_decisions(Decisions::default());
+    /// engine.retain_edges(|edge| edge.weight.get() > 0.5);
+    /// assert_eq!(engine.data().edge_count(), 0);
+    /// ```
+    pub fn retain_edges(&mut self, keep: impl Fn(&Edge) -> bool) {
+        if self.data.retain_edges(keep) > 0 {
+            self.reindex();
+        }
+    }
+
+    /// Gives each edge named the status with it: an edge out of `Live`, `Confirmed` and
+    /// `Proposed` is neither drawn nor listed. Unknown ids are left alone.
+    pub fn set_statuses(&mut self, statuses: &[(EdgeId, Status)]) {
+        let mut changed = false;
+        for (id, status) in statuses {
+            if let Some(e) = self.data.edge_mut(id)
+                && e.status != *status
+            {
+                e.status = *status;
+                changed = true;
+            }
+        }
+        if changed {
+            self.reindex();
+        }
+    }
+
+    /// Drops the similarity index, and with it every answer about alike passages.
+    pub fn drop_similarity(&mut self) {
+        self.similarity = None;
+    }
+
     /// Takes one more decision into account: folds it into the log and updates the edges.
     pub fn apply_event(&mut self, event: RelationEvent) {
         self.decisions.apply_event(event);
@@ -261,6 +300,65 @@ impl PetGraphEngine {
         }
     }
 
+    /// The tensions of `cards` ([`crate::tension_cards`]), newest first: one entry a card,
+    /// with the two passages of its find when it has one, and none otherwise. A person's
+    /// own "Disagrees" quotes nothing.
+    #[must_use]
+    pub fn tensions_of_cards(&self, cards: &[Card]) -> Vec<Tension> {
+        let mut out: Vec<Tension> = cards
+            .iter()
+            .filter_map(|card| self.tension_of(card))
+            .collect();
+        out.sort_by(|a, b| {
+            b.edge
+                .at
+                .cmp(&a.edge.at)
+                .then_with(|| a.edge.id.cmp(&b.edge.id))
+        });
+        out
+    }
+
+    fn tension_of(&self, card: &Card) -> Option<Tension> {
+        let find = card.find();
+        let (a, b) = find.map_or_else(|| (card.open(), card.other()), Find::notes);
+        let (na, nb) = (self.data.note_id(a)?, self.data.note_id(b)?);
+        let quotes: Vec<QuoteView> = find
+            .map(Find::passages)
+            .filter(|p| p.len() == 2 && p.iter().all(|ev| !ev.quote().is_empty()))
+            .map_or_else(Vec::new, |p| p.iter().map(Self::quote).collect());
+        let keywords = match quotes.as_slice() {
+            [x, y] => shared_keywords(&x.exact, &y.exact, 4),
+            _ => Vec::new(),
+        };
+        let area = |n: NodeId| self.areas.of_note.get(&n).copied();
+        Some(Tension {
+            areas: area(na).zip(area(nb)),
+            keywords,
+            edge: EdgeView {
+                id: find.map_or_else(
+                    || EdgeId::derive(EdgeType::PullsAgainst, a.as_str(), b.as_str(), ""),
+                    |f| f.edge().clone(),
+                ),
+                ty: EdgeType::PullsAgainst,
+                label: EdgeType::PullsAgainst.label().to_owned(),
+                from: self.endpoint(na),
+                to: self.endpoint(nb),
+                origin: if find.is_some() {
+                    Origin::Reader
+                } else {
+                    Origin::Authored
+                },
+                status: Status::Live,
+                weight: find.map_or(1.0, |f| f.confidence().weight().get()),
+                quotes,
+                reason: card.question().map(|r| r.as_str().to_owned()),
+                model: find.and_then(Find::model).map(str::to_owned),
+                at: find.map_or(0, Find::at),
+                key: None,
+            },
+        })
+    }
+
     fn view(&self, e: &Edge) -> EdgeView {
         EdgeView {
             id: e.id.clone(),
@@ -275,7 +373,7 @@ impl PetGraphEngine {
             reason: e.reason.as_ref().map(|r| r.as_str().to_owned()),
             model: e.model.clone(),
             at: e.at,
-            key: e.key.clone(),
+            key: e.stated.first().map(|s| s.key.clone()),
         }
     }
 

@@ -241,6 +241,14 @@ pub(crate) fn set_touch_for_test(cx: &mut App, touch: bool) {
     cx.set_global(env);
 }
 
+/// Test-only: this thread is a pointer device again (what `set_touch_for_test(cx, false)` does to
+/// the thread's state, without an `App`, so a guard can do it while a test unwinds).
+#[cfg(test)]
+pub(crate) fn clear_touch_for_test() {
+    TOUCH.with(|t| t.set(false));
+    HINTS.with(|h| h.set(InputState::new(false).shortcut_hints()));
+}
+
 /// True when the chrome uses touch targets and touch type: a coarse pointer, or the phone shell,
 /// which is the design's phone at 15 to 15.5 whatever the pointer (design-notes 11.2).
 pub(crate) fn touch_targets() -> bool {

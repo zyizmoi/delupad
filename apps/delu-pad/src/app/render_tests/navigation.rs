@@ -2938,7 +2938,7 @@ fn the_doc_menu_is_seven_rows_with_move_at_both_widths(cx: &mut TestAppContext) 
     }
 }
 
-/// UX slice 12 (E2): references merge into the Connections panel's Linked here.
+/// UX slice 12 (E2): references merge into the Connections panel's Links.
 /// A note with backlinks draws no references foot at either width, the ⋯ menu
 /// has no references row, and the panel still lists the linking note.
 #[gpui::test]
@@ -2988,7 +2988,7 @@ fn a_linked_note_draws_no_references_foot_at_either_width(cx: &mut TestAppContex
             "{w}: no references row"
         );
     }
-    // The panel's Linked here still carries the linking note (slice 11's home).
+    // The panel's Links group carries the linking note (slice 11's home).
     draw(cx, &ws, (1440., 900.));
     ws.update(cx, |w, cx| {
         w.gx.note_connections = true;
@@ -2996,8 +2996,8 @@ fn a_linked_note_draws_no_references_foot_at_either_width(cx: &mut TestAppContex
     });
     draw(cx, &ws, (1440., 900.));
     assert!(
-        cx.debug_bounds("gx-linked-here").is_some(),
-        "Linked here heads the panel List"
+        cx.debug_bounds("gx-link-entry-0").is_some(),
+        "the linking note has its card"
     );
 }
 

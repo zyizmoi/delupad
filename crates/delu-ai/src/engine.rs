@@ -518,6 +518,44 @@ impl ReaderEngine {
         self.blocks.get(block).and_then(|s| s.baseline.as_deref())
     }
 
+    /// Whether `block` was read and its words are the same since.
+    pub fn is_read(&self, block: &BlockId) -> bool {
+        self.blocks.get(block).is_some_and(|s| {
+            s.baseline
+                .as_deref()
+                .is_some_and(|read| !words_changed(read, &s.text))
+        })
+    }
+
+    /// When `block`'s text last changed, in ms; 0 for one never edited.
+    pub fn last_edit_ms(&self, block: &BlockId) -> u64 {
+        self.blocks.get(block).map_or(0, |s| s.last_edit_ms)
+    }
+
+    /// Drops what was read of `blocks`, so a manual read can go over them again in parts.
+    /// Nothing is read on its own because of this: only an edit makes a block pending.
+    pub fn forget_read(&mut self, blocks: &[BlockId]) {
+        for id in blocks {
+            if let Some(s) = self.blocks.get_mut(id) {
+                s.baseline = None;
+                s.pending = false;
+            }
+        }
+    }
+
+    /// Takes blocks too big to send out of the run in flight. They stay unread, and no
+    /// automatic run plans them again until their text changes.
+    pub fn set_aside(&mut self, run_id: u64, blocks: &[BlockId]) {
+        if let Some(plan) = self.in_flight.as_mut().filter(|p| p.run_id == run_id) {
+            plan.blocks.retain(|b| !blocks.contains(&b.block_id));
+        }
+        for id in blocks {
+            if let Some(s) = self.blocks.get_mut(id) {
+                s.pending = false;
+            }
+        }
+    }
+
     /// Current settings.
     pub fn settings(&self) -> &ReaderSettings {
         &self.settings
@@ -583,12 +621,14 @@ impl ReaderEngine {
     /// baseline and pending flag (its text was already synced). For a manual
     /// request, whose run sets the baseline on completion: registering must
     /// not leave an untouched block dirty if that run fails.
-    pub fn track_block(&mut self, block: &BlockId, text: &str, now_ms: u64) {
+    pub fn track_block(&mut self, block: &BlockId, text: &str) {
         match self.blocks.entry(block.clone()) {
             std::collections::btree_map::Entry::Vacant(e) => {
+                // Never edited, so older than any edit: a Check me that cannot send
+                // everything takes the newest edit first.
                 e.insert(BlockState {
                     text: text.to_owned(),
-                    last_edit_ms: now_ms,
+                    last_edit_ms: 0,
                     cursor_left: false,
                     baseline: None,
                     pending: false,
@@ -655,6 +695,16 @@ impl ReaderEngine {
                     None => break,
                 }
             }
+        }
+    }
+
+    /// Takes blocks out of the run in flight because they were never sent (a local
+    /// model's window took fewer than were planned): they stay unread and are planned
+    /// again, so `run_completed` never marks a paragraph read that no model saw.
+    pub fn leave_unread(&mut self, run_id: u64, unsent: &[BlockText]) {
+        if let Some(plan) = self.in_flight.as_mut().filter(|p| p.run_id == run_id) {
+            plan.blocks
+                .retain(|b| !unsent.iter().any(|u| u.block_id == b.block_id));
         }
     }
 
@@ -1569,15 +1619,15 @@ mod tests {
         // Check me follows the same rule: no word minimum, but a letter or
         // number must be there to read.
         let mut e = engine();
-        e.track_block(&b("a"), "Parking minimums are a land tax.", 0);
+        e.track_block(&b("a"), "Parking minimums are a land tax.");
         assert!(e.manual_request(&[b("a")], 0).is_ok());
         e.run_failed(e.in_flight().expect("in flight").run_id);
-        e.track_block(&b("p"), "!!! ???", 0);
+        e.track_block(&b("p"), "!!! ???");
         assert_eq!(
             e.manual_request(&[b("p")], 0),
             Err(EngineError::NothingToReview)
         );
-        e.track_block(&b("n"), "42", 0);
+        e.track_block(&b("n"), "42");
         assert!(e.manual_request(&[b("n")], 0).is_ok(), "a number counts");
     }
 
@@ -1898,7 +1948,7 @@ mod tests {
         // Read + unread (tracked, never read): partial baseline, pending false.
         let (mut e, calls) = counting_engine();
         read_manual(&mut e, "a", &pa);
-        e.track_block(&b("b"), &pb, 0);
+        e.track_block(&b("b"), &pb);
         e.apply_sync(&merge_update(false), &[b("b")], 200_000);
         assert_eq!(e.reviewed_text(&b("a")), Some(pa.as_str()));
         assert!(e.tick(300_000, ENV).is_none());

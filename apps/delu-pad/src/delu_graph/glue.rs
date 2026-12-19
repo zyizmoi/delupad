@@ -3,13 +3,22 @@
 
 use gpui::Context;
 
-use super::core::{ActionError, Confirmation};
+use super::core::{ActionError, PickUndo};
 use super::model::{GraphEvent, LlmHandle};
 use crate::app::Workspace;
 use delu_graph::EdgeId;
 
 /// Names the local embedding model in the cache; a different model's vectors are never reused.
 pub(crate) const EMBED_ID: &str = "static-model-v1";
+
+/// One pick as the window made it, kept for its Undo.
+#[derive(Debug)]
+pub(crate) struct PickedHere {
+    /// The line the message says.
+    pub(crate) message: &'static str,
+    undo: PickUndo,
+    margin: Vec<(String, delu_annot::AnnotationId, delu_annot::State)>,
+}
 
 impl Workspace {
     /// A document was opened: make sure the graph is built for its library. Cheap when it is.
@@ -40,15 +49,22 @@ impl Workspace {
         #[cfg(target_family = "wasm")]
         self.web_embed_kick(cx);
         #[cfg(target_family = "wasm")]
-        self.web_embed_kick_cached(cx);
-        #[cfg(target_family = "wasm")]
         self.web_dsync_kick(cx);
+        // Nothing loads for opening a library. A copy another window loaded is taken, so
+        // this window's handle never takes similar notes out of a graph they share.
+        self.similar_drop_closed(cx);
+        if matches!(self.sync.embed, crate::delu_sync::EmbedPhase::Off)
+            && self.similar_facts().wanted
+            && let Some(model) = crate::delu_sync::similar_model::ready(cx)
+        {
+            self.similar_take(model);
+        }
         let embedder = self.graph_embedder();
         let spend = self.reader.spend.clone();
         let (traces, unchosen_off) = self.graph.update(cx, |g, cx| {
             g.set_prefs(prefs, cx);
             g.set_env(sensed, cx);
-            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), cx);
+            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), false, cx);
             g.set_battery_on_ask(reader.battery_on_ask, cx);
             g.set_spend(spend, cx);
             g.open_library(root, cx);
@@ -101,6 +117,8 @@ impl Workspace {
             // The hold is the key state's, raised by the check's own read; the reader's bar and
             // gate catch up with it.
             GraphEvent::KeyUnreachable => self.reader_key_hold_changed(cx),
+            GraphEvent::NeedSimilar => self.similar_need(false, cx),
+            GraphEvent::Looked(pairs) => self.gx_found(pairs, cx),
             GraphEvent::Consent(asked_by) => {
                 if *asked_by == cx.entity_id() {
                     let _ = crate::delu_consent::request_relations(cx);
@@ -133,11 +151,14 @@ impl Workspace {
         self.graph.update(cx, |g, cx| g.set_env(sensed, cx));
     }
 
-    /// The embedding model appeared or went away.
+    /// The embedding model appeared or went away. Its vectors are built at once only when
+    /// a person asked (a press, or opening Connections or the Graph); on battery they
+    /// otherwise wait for the Graph. Going away is always built at once.
     pub(crate) fn graph_push_embedder(&mut self, cx: &mut Context<Self>) {
         let embedder = self.graph_embedder();
+        let force = embedder.is_none() || self.sync.embed_armed || self.sync.similar_opened;
         self.graph.update(cx, |g, cx| {
-            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), cx)
+            g.set_embedder(embedder.map(|e| (e, EMBED_ID.to_owned())), force, cx)
         });
     }
 
@@ -219,22 +240,55 @@ impl Workspace {
         }
     }
 
-    /// Confirm a proposed relation: the key goes into the frontmatter, the open editor reloads with the caret
-    /// kept. `from_note` is the note being viewed (it gets the key for relations without a direction).
-    pub(crate) fn graph_confirm(
+    /// One choice of a card's menu (§5.1). The open note is saved first; a margin note about
+    /// what the choice takes away goes with it. The answer holds what the one Undo restores.
+    pub(crate) fn graph_pick(
         &mut self,
-        edge: &EdgeId,
-        from_note: Option<&str>,
+        card: &delu_graph::Card,
+        pick: delu_graph::Pick,
         window: &gpui::Window,
         cx: &mut Context<Self>,
-    ) -> Result<Confirmation, ActionError> {
+    ) -> Result<PickedHere, ActionError> {
         self.graph_settle(cx)?;
-        let done = self
-            .graph
-            .update(cx, |g, cx| g.confirm(edge, from_note, cx))?;
+        let done = self.graph.update(cx, |g, cx| g.pick(card, pick, cx))?;
         // this window is on the stack: refresh_external must not read it as a peer
         self.refresh_external(Some(window.window_handle().window_id()), cx);
-        Ok(done)
+        let margin = match self.reader.bridge.as_mut() {
+            Some(b) if done.ends_find => {
+                b.dismiss_between(card.open().as_str(), card.other().as_str())
+            }
+            _ => Vec::new(),
+        };
+        if !margin.is_empty() {
+            self.reader_refresh(cx);
+            self.graph_push_annotations(cx);
+        }
+        Ok(PickedHere {
+            message: done.message,
+            undo: done.undo,
+            margin,
+        })
+    }
+
+    /// Puts one choice back: the note's lines, what was logged and the margin note.
+    pub(crate) fn graph_undo_pick(
+        &mut self,
+        picked: &PickedHere,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), ActionError> {
+        self.graph_settle(cx)?;
+        self.graph
+            .update(cx, |g, cx| g.undo_pick(&picked.undo, cx))?;
+        self.refresh_external(Some(window.window_handle().window_id()), cx);
+        if !picked.margin.is_empty()
+            && let Some(b) = self.reader.bridge.as_mut()
+        {
+            b.restore_states(&picked.margin);
+            self.reader_refresh(cx);
+            self.graph_push_annotations(cx);
+        }
+        Ok(())
     }
 
     /// "Not related": nothing is written to any note.
@@ -257,20 +311,6 @@ impl Workspace {
     ) -> Result<(), ActionError> {
         self.graph
             .update(cx, |g, cx| g.dismiss_passage(a, b, basis, cx))
-    }
-
-    /// Undo a confirmation (`undo`: proposed again) or remove the relation for good (`undo` false).
-    pub(crate) fn graph_take_back(
-        &mut self,
-        edge: &EdgeId,
-        undo: bool,
-        window: &gpui::Window,
-        cx: &mut Context<Self>,
-    ) -> Result<(), ActionError> {
-        self.graph_settle(cx)?;
-        self.graph.update(cx, |g, cx| g.take_back(edge, undo, cx))?;
-        self.refresh_external(Some(window.window_handle().window_id()), cx);
-        Ok(())
     }
 
     /// Quitting: the cache and the small state files are written.

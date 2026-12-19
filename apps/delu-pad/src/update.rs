@@ -549,7 +549,8 @@ mod sparkle {
     /// Idempotent; calling again only re-starts an already-started updater, which Sparkle
     /// ignores. Must be called on the main thread, as Sparkle requires.
     pub(crate) fn start() {
-        if retained_controller().is_some() {
+        // Sparkle dials by itself, past every transport of ours: a test never starts it.
+        if cfg!(test) || retained_controller().is_some() {
             return;
         }
         load_framework();

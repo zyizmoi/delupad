@@ -331,9 +331,7 @@ impl Workspace {
                 Place::Note(id) => ("doc", self.folder_of(id)),
                 Place::Folder(_) => ("folder", String::new()),
                 Place::Default => ("file-text", String::new()),
-                Place::Graph | Place::Tensions | Place::Proposed | Place::Table => {
-                    ("dl-graph", String::new())
-                }
+                Place::Graph | Place::Tensions | Place::Table => ("dl-graph", String::new()),
                 Place::Trash => ("bin", String::new()),
                 Place::Settings => ("settings-gear", String::new()),
                 Place::Quick(kind) => (kind.icon(), String::new()),
