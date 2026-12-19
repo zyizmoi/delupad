@@ -170,6 +170,49 @@ fn scan_links(text: &str, out: &mut Vec<String>) {
     }
 }
 
+/// Where the inside of every `[[…]]` of the front matter of `src` is, as byte ranges of `src` (the
+/// target, heading, block id and alias, without the brackets), in source order. Comments are skipped,
+/// as in [`frontmatter_links`]; a note without front matter has none. It is how a rename finds the
+/// links to rewrite there, and nothing else of the block is touched.
+///
+/// ```
+/// let src = "---\nrelated: \"[[Plan#Goals|goals]]\" # [[Old]]\n---\nSee [[Plan]].\n";
+/// let spans = delu_md::frontmatter_link_spans(src);
+/// assert_eq!(spans.len(), 1);
+/// assert_eq!(&src[spans[0].clone()], "Plan#Goals|goals");
+/// ```
+#[must_use]
+pub fn frontmatter_link_spans(src: &str) -> Vec<Range<usize>> {
+    let layout = locate(src);
+    let Some(front) = layout.front_matter.as_ref() else {
+        return Vec::new();
+    };
+    let (start, end) = (front.range.0.start.0, front.range.0.end.0);
+    let Some(block) = src.get(start..end) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut at = start;
+    for line in block.split_inclusive('\n') {
+        let mut rest = strip_comment(line);
+        let mut base = at;
+        while let Some(open) = rest.find("[[") {
+            let after = rest.get(open + 2..).unwrap_or("");
+            let Some(close) = after.find("]]") else { break };
+            let inner = after.get(..close).unwrap_or("");
+            if !inner.contains('[') && !inner.trim().is_empty() {
+                let from = base + open + 2;
+                out.push(from..from + close);
+            }
+            let used = open + 2 + close + 2;
+            base += used;
+            rest = rest.get(used..).unwrap_or("");
+        }
+        at += line.len();
+    }
+    out
+}
+
 /// The whole inside of every `[[…]]` in `text` (target, heading, block id and alias), comments
 /// skipped, so a rewrite can keep each link exactly as it was written.
 fn scan_link_inners(text: &str, out: &mut Vec<String>) {
@@ -675,6 +718,23 @@ mod tests {
         frontmatter_link_add(src, key, target)
             .unwrap()
             .map_or_else(|| src.to_owned(), |e| e.apply(src).unwrap())
+    }
+
+    fn spans<'a>(src: &'a str) -> Vec<&'a str> {
+        frontmatter_link_spans(src)
+            .into_iter()
+            .map(|r| &src[r])
+            .collect()
+    }
+
+    #[test]
+    fn link_spans_are_the_insides_of_the_front_matter_links_only() {
+        let src = "---\r\nrelated: \"[[A#h|x]]\" [[B]] # [[Gone]]\r\nlist:\r\n  - '![[C]]'\r\nnested: [[a[[b]]]]\r\nempty: [[ ]]\r\n---\r\nBody [[Body]]\r\n";
+        assert_eq!(spans(src), ["A#h|x", "B", "C"]);
+        let bom = format!("\u{feff}{src}");
+        assert_eq!(spans(&bom), ["A#h|x", "B", "C"]);
+        assert!(spans("Body [[A]]\n").is_empty());
+        assert!(spans("---\nnever closed: [[A]]\n").is_empty());
     }
 
     #[test]
