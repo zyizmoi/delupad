@@ -83,12 +83,15 @@ silicon, `macos-x86_64` for Intel Macs.
    not **Move to Trash**.
 2. Open **System Settings → Privacy & Security** and scroll down to the line
    about the `.dmg`. Choose **Open Anyway**, then **Open Anyway** again,
-   enter your password and choose **OK**. The disk image opens.
-3. Drag **Delupad** into **Applications**.
+   enter your Mac's administrator name and password and choose **OK**. The
+   disk image opens.
+3. Drag **Delupad** into **Applications**. If an older Delupad is already
+   there, macOS asks whether to replace it: choose **Replace**.
 4. Double-click Delupad in Applications. macOS says it was not opened. Choose
    **Done** again.
 5. Back in **Privacy & Security**, choose **Open Anyway** for Delupad, then
-   **Open Anyway**, your password and **OK**. Delupad starts.
+   **Open Anyway**, the administrator name and password, and **OK**. Delupad
+   starts.
 6. From then on, Delupad opens normally.
 
 (On macOS 15 and later, right-click → Open no longer gets past this. Apple's
