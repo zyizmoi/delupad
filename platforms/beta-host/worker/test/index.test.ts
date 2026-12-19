@@ -5,12 +5,14 @@ import {
 	countryCode,
 	dataPointFor,
 	parseSingleRange,
+	resolvePath,
 	routeForPath,
 	serveBetaDownload,
 	smallFilePaths,
 	versionFromFileName,
 } from "../src/index.ts";
 import config from "../cloudflare.config.ts";
+import { DOWNLOADS_PREFIX, LEGACY_ROUTE_PATHS } from "../src/host.ts";
 
 // Fixture objects seeded into the simulated bucket. The disk image is 1000
 // bytes of a repeating pattern, so a range slice is easy to check.
@@ -55,8 +57,15 @@ beforeAll(async () => {
 	await env.BETA_BUCKET.put("secret.txt", "not public\n");
 });
 
+/** A path below the downloads prefix: where every file is served. */
+const DL = (path: string): string => `${DOWNLOADS_PREFIX}${path}`;
+
 function get(path: string, init?: RequestInit): Promise<Response> {
 	return exports.default.fetch(new Request(`https://beta.example.com${path}`, init));
+}
+
+function getDl(path: string, init?: RequestInit): Promise<Response> {
+	return get(DL(path), init);
 }
 
 describe("routeForPath", () => {
@@ -258,47 +267,101 @@ describe("cloudflare.config.ts routes", () => {
 				? `${HOST}${path}`.startsWith(pattern.slice(0, -1))
 				: `${HOST}${path}` === pattern,
 		);
+	// Every inner path routeForPath serves.
+	const served = [
+		...smallFilePaths(),
+		DMG_PATH,
+		ZIP_PATH,
+		`${ZIP_PATH}.delta`,
+		`/releases/${VERSION}/delu-pad-${VERSION}.delta`,
+		`/beta/${VERSION}/${DMG_FILE}`,
+		`/beta/${DMG_FILE}`,
+		`/beta/${ZIP_FILE}`,
+		`/notes/${VERSION}.html`,
+	];
 
-	it("has a route for every path routeForPath serves", () => {
-		const paths = [
-			...smallFilePaths(),
-			DMG_PATH,
-			ZIP_PATH,
-			`${ZIP_PATH}.delta`,
-			`/releases/${VERSION}/delu-pad-${VERSION}.delta`,
-			`/beta/${VERSION}/${DMG_FILE}`,
-			`/beta/${DMG_FILE}`,
-			`/beta/${ZIP_FILE}`,
-			`/notes/${VERSION}.html`,
-		];
-		for (const path of paths) {
+	it("routes every served path, under the prefix and at the old address", () => {
+		for (const path of served) {
 			expect(routeForPath(path), path).not.toBeNull();
+			// One route per address: the prefix route for the new one...
+			expect(routed(DL(path)), DL(path)).toEqual([`${HOST}${DOWNLOADS_PREFIX}/*`]);
+			// ...and one legacy route for the old one (it answers 301).
 			expect(routed(path), path).toHaveLength(1);
+			expect(LEGACY_ROUTE_PATHS.map((legacy) => `${HOST}${legacy}`)).toContain(
+				routed(path)[0],
+			);
 		}
 	});
 
 	it("leaves the website's own pages to the website", () => {
-		for (const path of ["/", "/index.html", "/favicon.ico", "/notes", "/releases"]) {
+		for (const path of [
+			"/",
+			"/index.html",
+			"/favicon.ico",
+			"/notes",
+			"/releases",
+			"/downloads",
+		]) {
 			expect(routed(path), path).toEqual([]);
 		}
 	});
 
 	it("routes nothing the Worker would only answer with 404 by design", () => {
-		// Each pattern serves at least one allowlisted path.
+		// Each pattern serves (or redirects) at least one allowlisted path.
 		for (const pattern of patterns) {
 			const stem = pattern.slice(HOST.length).replace(/\*$/, "");
-			const served = [
-				...smallFilePaths(),
-				DMG_PATH,
-				`/beta/${DMG_FILE}`,
-				`/notes/${VERSION}.html`,
-			];
 			expect(
-				served.some((path) => path.startsWith(stem)),
+				served.some((path) => DL(path).startsWith(stem) || path.startsWith(stem)),
 				pattern,
 			).toBe(true);
 		}
-		expect(patterns).toHaveLength(6);
+		expect(patterns).toHaveLength(1 + LEGACY_ROUTE_PATHS.length);
+		expect(patterns).toHaveLength(7);
+	});
+});
+
+describe("resolvePath", () => {
+	it("serves a path below the prefix with the same route as routeForPath", () => {
+		for (const path of [
+			"/install.sh",
+			"/SHA256SUMS",
+			DMG_PATH,
+			`/beta/${DMG_FILE}`,
+			`/notes/${VERSION}.html`,
+		]) {
+			expect(resolvePath(DL(path)), path).toEqual({
+				route: routeForPath(path),
+				legacy: false,
+			});
+		}
+	});
+
+	it("marks the old unprefixed addresses as legacy", () => {
+		for (const path of [
+			"/install.sh",
+			"/SHA256SUMS",
+			"/tester-guide.md",
+			DMG_PATH,
+			"/beta/appcast.xml",
+		]) {
+			expect(resolvePath(path), path).toEqual({ route: routeForPath(path), legacy: true });
+		}
+	});
+
+	it("refuses what is neither", () => {
+		for (const path of [
+			"/",
+			"/downloads",
+			"/downloads/",
+			"/downloads/secret.txt",
+			"/downloads//install.sh",
+			"/downloads/downloads/install.sh",
+			"/downloadsinstall.sh",
+			"/downloads/releases/../install.sh",
+			"/secret.txt",
+		]) {
+			expect(resolvePath(path), path).toBeNull();
+		}
 	});
 });
 
@@ -328,7 +391,7 @@ describe("dataPointFor", () => {
 
 describe("fetch (simulated bucket)", () => {
 	it("serves install.sh with its headers and a quoted ETag", async () => {
-		const res = await get("/install.sh", {
+		const res = await getDl("/install.sh", {
 			headers: { "user-agent": "curl/8.7.1" },
 		});
 		expect(res.status).toBe(200);
@@ -342,13 +405,13 @@ describe("fetch (simulated bucket)", () => {
 	});
 
 	it("answers 404 for a path that is not allowlisted, object or not", async () => {
-		expect((await get("/secret.txt")).status).toBe(404);
-		expect((await get("/")).status).toBe(404);
-		expect((await get(`/releases/${VERSION}/missing.dmg`)).status).toBe(404);
+		expect((await getDl("/secret.txt")).status).toBe(404);
+		expect((await getDl("/")).status).toBe(404);
+		expect((await getDl(`/releases/${VERSION}/missing.dmg`)).status).toBe(404);
 	});
 
 	it("serves the disk image immutable, with range support", async () => {
-		const res = await get(DMG_PATH);
+		const res = await getDl(DMG_PATH);
 		expect(res.status).toBe(200);
 		expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 		expect(res.headers.get("content-type")).toBe("application/octet-stream");
@@ -358,7 +421,7 @@ describe("fetch (simulated bucket)", () => {
 	});
 
 	it("answers a single byte range with 206 and Content-Range", async () => {
-		const res = await get(DMG_PATH, {
+		const res = await getDl(DMG_PATH, {
 			headers: { range: "bytes=10-19" },
 		});
 		expect(res.status).toBe(206);
@@ -369,7 +432,7 @@ describe("fetch (simulated bucket)", () => {
 	});
 
 	it("answers an unsatisfiable range with 416", async () => {
-		const res = await get(DMG_PATH, {
+		const res = await getDl(DMG_PATH, {
 			headers: { range: "bytes=99999-" },
 		});
 		expect(res.status).toBe(416);
@@ -377,49 +440,49 @@ describe("fetch (simulated bucket)", () => {
 	});
 
 	it("serves the /beta/ alias for the same disk image", async () => {
-		const res = await get(`/beta/${DMG_FILE}`);
+		const res = await getDl(`/beta/${DMG_FILE}`);
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-length")).toBe("1000");
 	});
 
 	it("serves the feed pointers and notes page with a one-minute cache", async () => {
-		const appcast = await get("/beta/appcast.xml");
+		const appcast = await getDl("/beta/appcast.xml");
 		expect(appcast.status).toBe(200);
 		expect(appcast.headers.get("content-type")).toBe("application/xml; charset=utf-8");
 		expect(appcast.headers.get("cache-control")).toBe("public, max-age=60");
 		expect(await appcast.text()).toBe(APPCAST);
-		const manifest = await get("/beta/beta.json");
+		const manifest = await getDl("/beta/beta.json");
 		expect(manifest.status).toBe(200);
 		expect(manifest.headers.get("content-type")).toBe("application/json; charset=utf-8");
 		expect(await manifest.text()).toBe(BETA_JSON);
-		const notes = await get(`/notes/${VERSION}.html`);
+		const notes = await getDl(`/notes/${VERSION}.html`);
 		expect(notes.status).toBe(200);
 		expect(notes.headers.get("content-type")).toBe("text/html; charset=utf-8");
 		expect(await notes.text()).toBe(NOTES_HTML);
 	});
 
 	it("serves an update zip immutable, with range support", async () => {
-		const res = await get(ZIP_PATH);
+		const res = await getDl(ZIP_PATH);
 		expect(res.status).toBe(200);
 		expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
 		expect(res.headers.get("accept-ranges")).toBe("bytes");
-		const ranged = await get(ZIP_PATH, { headers: { range: "bytes=0-9" } });
+		const ranged = await getDl(ZIP_PATH, { headers: { range: "bytes=0-9" } });
 		expect(ranged.status).toBe(206);
 		expect(new Uint8Array(await ranged.arrayBuffer())).toEqual(DMG_BYTES.slice(0, 10));
 	});
 
 	it("answers HEAD with headers and no body", async () => {
-		const res = await get(DMG_PATH, { method: "HEAD" });
+		const res = await getDl(DMG_PATH, { method: "HEAD" });
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-length")).toBe("1000");
 		expect(await res.text()).toBe("");
 	});
 
 	it("answers a matching conditional GET with 304", async () => {
-		const first = await get("/install.sh");
+		const first = await getDl("/install.sh");
 		const etag = first.headers.get("etag");
 		if (!etag) throw new Error("first response must carry an ETag");
-		const res = await get("/install.sh", {
+		const res = await getDl("/install.sh", {
 			headers: { "if-none-match": etag },
 		});
 		expect(res.status).toBe(304);
@@ -427,7 +490,7 @@ describe("fetch (simulated bucket)", () => {
 	});
 
 	it("answers a failed If-Match with 412, not 304", async () => {
-		const res = await get("/install.sh", {
+		const res = await getDl("/install.sh", {
 			headers: { "if-match": '"no-such-etag"' },
 		});
 		expect(res.status).toBe(412);
@@ -435,24 +498,24 @@ describe("fetch (simulated bucket)", () => {
 	});
 
 	it("serves a matching If-Match normally", async () => {
-		const first = await get("/install.sh");
+		const first = await getDl("/install.sh");
 		const etag = first.headers.get("etag");
 		if (!etag) throw new Error("first response must carry an ETag");
-		const res = await get("/install.sh", {
+		const res = await getDl("/install.sh", {
 			headers: { "if-match": etag },
 		});
 		expect(res.status).toBe(200);
 	});
 
 	it("answers a failed If-Unmodified-Since with 412", async () => {
-		const res = await get("/install.sh", {
+		const res = await getDl("/install.sh", {
 			headers: { "if-unmodified-since": "Wed, 01 Jan 2020 00:00:00 GMT" },
 		});
 		expect(res.status).toBe(412);
 	});
 
 	it("answers a failed If-Match on HEAD with 412", async () => {
-		const res = await get("/install.sh", {
+		const res = await getDl("/install.sh", {
 			method: "HEAD",
 			headers: { "if-match": '"no-such-etag"' },
 		});
@@ -461,10 +524,67 @@ describe("fetch (simulated bucket)", () => {
 	});
 
 	it("refuses other methods with 405", async () => {
-		const res = await get("/install.sh", { method: "POST" });
+		const res = await getDl("/install.sh", { method: "POST" });
 		expect(res.status).toBe(405);
 		expect(res.headers.get("allow")).toContain("GET");
 		expect(res.headers.get("allow")).toContain("HEAD");
+	});
+});
+
+describe("legacy addresses (301 to the prefix)", () => {
+	const ORIGIN = "https://beta.example.com";
+
+	it("redirects every old address to the same path under /downloads", async () => {
+		for (const path of [
+			"/install.sh",
+			"/SHA256SUMS",
+			"/tester-guide.md",
+			DMG_PATH,
+			ZIP_PATH,
+			`/beta/${DMG_FILE}`,
+			`/beta/${VERSION}/${DMG_FILE}`,
+			"/beta/appcast.xml",
+			"/beta/beta.json",
+			`/notes/${VERSION}.html`,
+		]) {
+			const res = await get(path, { redirect: "manual" });
+			expect(res.status, path).toBe(301);
+			expect(res.headers.get("location"), path).toBe(`${ORIGIN}${DL(path)}`);
+			expect(res.headers.get("cache-control"), path).toBe("public, max-age=3600");
+			expect(await res.text(), path).toBe("Moved Permanently\n");
+		}
+	});
+
+	it("keeps the query string and answers HEAD the same way", async () => {
+		const res = await get("/install.sh?x=1", { method: "HEAD", redirect: "manual" });
+		expect(res.status).toBe(301);
+		expect(res.headers.get("location")).toBe(`${ORIGIN}/downloads/install.sh?x=1`);
+	});
+
+	it("follows through to the file, range requests included", async () => {
+		const res = await get(DMG_PATH, { headers: { range: "bytes=0-9" }, redirect: "follow" });
+		expect(res.status).toBe(206);
+		expect(new Uint8Array(await res.arrayBuffer())).toEqual(DMG_BYTES.slice(0, 10));
+	});
+
+	it("does not redirect what the Worker would not serve, and refuses other methods", async () => {
+		expect((await get("/secret.txt")).status).toBe(404);
+		expect(
+			(await get(`/releases/${VERSION}/not-a-dmg.txt`, { redirect: "manual" })).status,
+		).toBe(404);
+		expect((await get("/downloads/downloads/install.sh", { redirect: "manual" })).status).toBe(
+			404,
+		);
+		const post = await get("/install.sh", { method: "POST", redirect: "manual" });
+		expect(post.status).toBe(405);
+		expect(post.headers.get("location")).toBeNull();
+	});
+
+	it("serves a missing object under the prefix as 404, not a redirect loop", async () => {
+		const res = await getDl(
+			`/releases/${VERSION}/delu-pad-${VERSION}+20990101T0000Z-macos-arm64-unsigned.dmg`,
+		);
+		expect(res.status).toBe(404);
 	});
 });
 
@@ -481,10 +601,13 @@ describe("counting (spy dataset)", () => {
 
 	it("counts a full GET once with all its bytes", async () => {
 		const { points, dataset } = spy();
-		const res = await serveBetaDownload(new Request(`https://beta.example.com${DMG_PATH}`), {
-			BETA_BUCKET: env.BETA_BUCKET,
-			DOWNLOADS: dataset,
-		});
+		const res = await serveBetaDownload(
+			new Request(`https://beta.example.com${DL(DMG_PATH)}`),
+			{
+				BETA_BUCKET: env.BETA_BUCKET,
+				DOWNLOADS: dataset,
+			},
+		);
 		expect(res.status).toBe(200);
 		expect(points).toHaveLength(1);
 		expect(points[0]?.doubles).toEqual([1, 1000]);
@@ -493,7 +616,7 @@ describe("counting (spy dataset)", () => {
 	it("counts a range starting at byte 0 as the download", async () => {
 		const { points, dataset } = spy();
 		const res = await serveBetaDownload(
-			new Request(`https://beta.example.com${DMG_PATH}`, {
+			new Request(`https://beta.example.com${DL(DMG_PATH)}`, {
 				headers: { range: "bytes=0-99" },
 			}),
 			{ BETA_BUCKET: env.BETA_BUCKET, DOWNLOADS: dataset },
@@ -506,7 +629,7 @@ describe("counting (spy dataset)", () => {
 	it("records a resumed chunk's bytes without counting a download", async () => {
 		const { points, dataset } = spy();
 		const res = await serveBetaDownload(
-			new Request(`https://beta.example.com${DMG_PATH}`, {
+			new Request(`https://beta.example.com${DL(DMG_PATH)}`, {
 				headers: { range: "bytes=100-199" },
 			}),
 			{ BETA_BUCKET: env.BETA_BUCKET, DOWNLOADS: dataset },
@@ -519,10 +642,13 @@ describe("counting (spy dataset)", () => {
 	it("counts every alias under the canonical bucket key", async () => {
 		const { points, dataset } = spy();
 		for (const path of [DMG_PATH, `/beta/${VERSION}/${DMG_FILE}`, `/beta/${DMG_FILE}`]) {
-			const res = await serveBetaDownload(new Request(`https://beta.example.com${path}`), {
-				BETA_BUCKET: env.BETA_BUCKET,
-				DOWNLOADS: dataset,
-			});
+			const res = await serveBetaDownload(
+				new Request(`https://beta.example.com${DL(path)}`),
+				{
+					BETA_BUCKET: env.BETA_BUCKET,
+					DOWNLOADS: dataset,
+				},
+			);
 			expect(res.status, path).toBe(200);
 		}
 		expect(points).toHaveLength(3);
@@ -532,37 +658,54 @@ describe("counting (spy dataset)", () => {
 		}
 	});
 
-	it("writes no point for HEAD, 304, 404, 405, 412 or 416", async () => {
+	it("writes no point for HEAD, 301, 304, 404, 405, 412 or 416", async () => {
 		const seeded = await env.BETA_BUCKET.head("install.sh");
 		if (!seeded) throw new Error("fixture install.sh must exist");
 		const cases: Array<[string, Request, number]> = [
-			["HEAD", new Request(`https://beta.example.com${DMG_PATH}`, { method: "HEAD" }), 200],
+			[
+				"HEAD",
+				new Request(`https://beta.example.com${DL(DMG_PATH)}`, { method: "HEAD" }),
+				200,
+			],
 			[
 				"304",
-				new Request("https://beta.example.com/install.sh", {
+				new Request(`https://beta.example.com${DL("/install.sh")}`, {
 					headers: { "if-none-match": seeded.httpEtag },
 				}),
 				304,
 			],
-			["404 unknown path", new Request("https://beta.example.com/secret.txt"), 404],
+			[
+				"404 unknown path",
+				new Request(`https://beta.example.com${DL("/secret.txt")}`),
+				404,
+			],
 			[
 				"404 missing object",
 				new Request(
-					`https://beta.example.com/releases/${VERSION}/delu-pad-${VERSION}+20990101T0000Z-macos-arm64-unsigned.dmg`,
+					`https://beta.example.com${DL("/releases/")}${VERSION}/delu-pad-${VERSION}+20990101T0000Z-macos-arm64-unsigned.dmg`,
 				),
 				404,
 			],
-			["405", new Request("https://beta.example.com/install.sh", { method: "POST" }), 405],
+			[
+				"301 old address",
+				new Request(`https://beta.example.com${DMG_PATH}`, { redirect: "manual" }),
+				301,
+			],
+			[
+				"405",
+				new Request(`https://beta.example.com${DL("/install.sh")}`, { method: "POST" }),
+				405,
+			],
 			[
 				"412",
-				new Request("https://beta.example.com/install.sh", {
+				new Request(`https://beta.example.com${DL("/install.sh")}`, {
 					headers: { "if-match": '"no-such-etag"' },
 				}),
 				412,
 			],
 			[
 				"416",
-				new Request(`https://beta.example.com${DMG_PATH}`, {
+				new Request(`https://beta.example.com${DL(DMG_PATH)}`, {
 					headers: { range: "bytes=99999-" },
 				}),
 				416,

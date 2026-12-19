@@ -100,7 +100,7 @@ time. Please include it in every bug report.*
 Quit Delupad if it is open, then run this in Terminal:
 
 ```sh
-curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh
+curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/downloads/install.sh | sh
 ```
 
 It downloads the current beta for your Mac's chip, checks the download against
