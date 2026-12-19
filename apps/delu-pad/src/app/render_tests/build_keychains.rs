@@ -69,7 +69,7 @@ fn an_update_over_each_build_reads_no_key_until_a_request(cx: &mut TestAppContex
         // the whole Getting started tour, then Settings › Delu AI with its rows
         ws.update(cx, |w, cx| {
             w.set_pref(|p| p.getting_started_seen = false, cx);
-            w.gs_open_at(0, true, cx);
+            w.gs_open_at(1, true, cx);
         });
         draw(cx, &ws, (1360., 900.));
         for _ in 0..4 {

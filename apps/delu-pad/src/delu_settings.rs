@@ -5187,23 +5187,9 @@ impl Workspace {
         );
         let (sentence_inner, sentence_text): (AnyElement, String) = match in_use_p {
             Some(u) => {
-                let found = local_found_for(cx, u);
-                let name = sentence_provider_name(u, &prefs, found.as_ref());
                 let text = in_use_sentence(cx, &prefs).unwrap_or_default();
                 (
-                    div()
-                        .flex()
-                        .items_center()
-                        .flex_wrap()
-                        .gap(px(8.))
-                        .text_size(px(19.))
-                        .line_height(px(25.))
-                        .child(mark)
-                        .child("Delu uses")
-                        .child(div().font_weight(FontWeight(750.)).child(name))
-                        .child(div().text_color(ink(Token::Ink2)).child("with"))
-                        .child(self.model_field_for(u, &prefs, model_open, window, cx, true))
-                        .into_any_element(),
+                    self.delu_uses_line(u, &prefs, mark, (19., 25.), model_open, window, cx),
                     text,
                 )
             }
@@ -6198,9 +6184,10 @@ impl Workspace {
     }
 
     /// Getting started's connection control for the viewed provider: the Settings
-    /// `key_field` with no model field and no Test key (`bare`). Saving goes through
-    /// the same paths and stores; the consent sheet never opens over the flow
-    /// (`delu_consent::key_saved` stands down while it is up).
+    /// `key_field` with no Test key (`bare`), then, once the key is in use, the Settings
+    /// sentence with its model picker. Saving goes through the same paths and stores, and
+    /// the consent sheet opens right after a key is saved
+    /// (`delu_consent::key_saved`); the card waits under it.
     pub(crate) fn gs_connect_detail(
         &self,
         window: &mut Window,
@@ -6234,7 +6221,13 @@ impl Workspace {
                 ui.field.clone(),
             )
         };
-        Some(self.key_field(
+        // Once the key is in use and has not been refused, the row says what Delu uses and
+        // lets the person pick the model: the Settings sentence and picker, the provider's
+        // default already chosen (spec §5.5). Picking is optional; leaving it writes no pick.
+        let says_model = p.is_remote()
+            && in_use_provider(&prefs) == Some(p)
+            && !matches!(check, Some(KeyCheck::Checking | KeyCheck::Refused));
+        let key = self.key_field(
             p,
             &prefs,
             &secrets,
@@ -6248,7 +6241,24 @@ impl Workspace {
             cx,
             true,
             true,
-        ))
+        );
+        let sentence = says_model.then(|| {
+            let model_open = cx.global::<ReaderUi>().model_open;
+            let mark = glyph("delu-mark", 18., ink(Token::Ink));
+            div()
+                .debug_selector(|| "gs-delu-uses".into())
+                .child(self.delu_uses_line(p, &prefs, mark, (15., 20.), model_open, window, cx))
+                .into_any_element()
+        });
+        Some(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(12.))
+                .child(key)
+                .children(sentence)
+                .into_any_element(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -8328,6 +8338,38 @@ impl Workspace {
             .collect()
     }
 
+    /// "Delu uses <provider> with <model>": the one sentence Settings › Delu AI and the
+    /// Getting started AI step both show, with the one model picker in it
+    /// (`model_field_for`, inline). `mark` is the Delu mark to lead with, `(text, line)`
+    /// the type size and line height in px.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn delu_uses_line(
+        &self,
+        u: Provider,
+        prefs: &ReaderPrefs,
+        mark: impl IntoElement,
+        (text, line): (f32, f32),
+        model_open: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let found = local_found_for(cx, u);
+        let name = sentence_provider_name(u, prefs, found.as_ref());
+        div()
+            .flex()
+            .items_center()
+            .flex_wrap()
+            .gap(px(8.))
+            .text_size(px(text))
+            .line_height(px(line))
+            .child(mark)
+            .child("Delu uses")
+            .child(div().font_weight(FontWeight(750.)).child(name))
+            .child(div().text_color(ink(Token::Ink2)).child("with"))
+            .child(self.model_field_for(u, prefs, model_open, window, cx, true))
+            .into_any_element()
+    }
+
     fn model_field_for(
         &self,
         provider: Provider,
@@ -8887,6 +8929,12 @@ impl Workspace {
             let width = (widest + row_extras).min(avail);
             menu = menu.w(px(width));
             let (pos, corner) = crate::design::hang(at, crate::design::Align::Start, None);
+            // Inside the Getting started card the menu sits above that layer.
+            let layer = if self.getting_started.open {
+                crate::getting_started::FLOW_LAYER + 1
+            } else {
+                2
+            };
             deferred(
                 anchored()
                     .anchor(corner)
@@ -8894,7 +8942,7 @@ impl Workspace {
                     .snap_to_window_with_margin(px(crate::design::menu::EDGE))
                     .child(menu.fit(crate::design::room(pos, corner))),
             )
-            .with_priority(2)
+            .with_priority(layer)
         });
         if inline {
             return div()
