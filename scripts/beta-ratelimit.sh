@@ -2,9 +2,8 @@
 # Create or update the WAF rate-limiting rule that caps abuse (and cost) on
 # the beta download host (docs/beta/hosting.md): at most 20 requests per
 # 10 seconds per IP (per Cloudflare location) on the download paths of
-# beta.example.com (/downloads/*, and the old /releases/* and /beta/*
-# while the Worker still redirects them), blocked for 10 seconds once
-# tripped. The rule is shaped for the Free
+# beta.example.com (/releases/* and /beta/*, and /downloads/* while the
+# Worker still redirects it), blocked for 10 seconds once tripped. The rule is shaped for the Free
 # plan this zone is on: Path fields only in expressions (no http.host,
 # which is Pro+), the wildcard operator (the matches regex operator is
 # Business+), IP as the only counting characteristic, and 10-second
@@ -29,17 +28,15 @@
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
-. scripts/lib/beta-host.sh
-beta_host_load
 
 ZONE=${DELU_BETA_ZONE:-example.com}
 DESCRIPTION="Delupad beta downloads rate limit"
 PERIOD=10
 REQUESTS=20
 MITIGATION=10
-# The download prefix comes from the installer (scripts/lib/beta-host.sh); /releases/* and
-# /beta/* are the old addresses, covered while the Worker redirects them.
-EXPRESSION=$(printf '(http.request.uri.path wildcard "%s/*" or http.request.uri.path wildcard "/releases/*" or http.request.uri.path wildcard "/beta/*")' "$BETA_PATH_PREFIX")
+# The big files live under /releases/* and /beta/*; /downloads/* is the address that was live
+# for a few hours on 19 Dec 2026, covered while the Worker redirects it (delete it with the redirect).
+EXPRESSION='(http.request.uri.path wildcard "/releases/*" or http.request.uri.path wildcard "/beta/*" or http.request.uri.path wildcard "/downloads/*")'
 GO=0
 
 die() { echo "beta-ratelimit.sh: $*" >&2; exit 1; }
@@ -73,7 +70,7 @@ fi
 print_plan() {
   printf 'Delupad beta rate-limit plan\n'
   printf '  zone:       %s\n' "$ZONE"
-  printf '  scope:      paths %s/, /releases/ and /beta/ in zone %s (Free has no Host field, so the rule is path-only)\n' "$BETA_PATH_PREFIX" "$ZONE"
+  printf '  scope:      paths /releases/, /beta/ and /downloads/ in zone %s (Free has no Host field, so the rule is path-only)\n' "$ZONE"
   printf '  limit:      %s requests per %s seconds per IP, block %s seconds\n' "$REQUESTS" "$PERIOD" "$MITIGATION"
   printf '  expression: %s\n' "$EXPRESSION"
   printf '  rule JSON:  %s\n' "$RULE_JSON"

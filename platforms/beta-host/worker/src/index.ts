@@ -1,17 +1,16 @@
 import { env } from "cloudflare:workers";
 
-import { DOWNLOADS_PREFIX } from "./host.ts";
+import { DOWNLOADS_BASE_PATH, MOVED_PREFIX } from "./host.ts";
 
 // Delupad beta downloads (docs/beta/hosting.md).
 //
 // Serves the public beta files from the R2 bucket bound as BETA_BUCKET and
 // counts each served download in Workers Analytics Engine (DOWNLOADS).
-// Every file is served under DOWNLOADS_PREFIX (/downloads/...); the Worker
-// strips the prefix to find the allowlisted path in routeForPath, and the
-// bucket keys carry no prefix. The paths the host used before the prefix
-// (/install.sh, /releases/..., /beta/..., /notes/...) answer 301 to the
-// same path under the prefix. Anything else is a 404 before the bucket is
-// touched, and a missing object is a 404 too.
+// Only the allowlisted paths in routeForPath are served, at the root of the
+// host (DOWNLOADS_BASE_PATH); anything else is a 404 before the bucket is
+// touched, and a missing object is a 404 too. The same paths under
+// /downloads (MOVED_PREFIX, live for a few hours on 19 Dec 2026) answer 301
+// to the root path.
 //
 // One data point per GET that serves a body (200 or 206):
 //   blobs[0]   bucket key (canonical, see below)
@@ -27,7 +26,7 @@ import { DOWNLOADS_PREFIX } from "./host.ts";
 // byte 0; a resumed chunk (206 with offset > 0) still records its bytes
 // with doubles[0] 0, so one install is one download however it was fetched.
 // blobs[0] and indexes[0] hold the bucket key, not the request path, so
-// the /downloads prefix and the /beta/ aliases count under the same releases/<version>/<file> key
+// the /beta/ aliases count under the same releases/<version>/<file> key
 // (one row per file) and the index stays within the 96-byte limit.
 //
 // Binding names must match cloudflare.config.ts.
@@ -111,6 +110,10 @@ const DMG_FILE = /^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)-
 // generate_appcast's delta files. Same immutable versioned keys as the disk images.
 const ZIP_FILE =
 	/^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)(?:-unsigned)?\.zip$/;
+// The Linux packages scripts/beta-upload.sh accepts beside the disk images:
+// delu-pad-<version>+<stamp>-<arch>.tar.gz and .AppImage (the tarball is what install.sh installs).
+const LINUX_FILE =
+	/^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-(?:x86_64|aarch64)\.(?:tar\.gz|AppImage)$/;
 const BETA_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]*-beta\.[0-9]+$/;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** The version in `delu-pad-<version>+<stamp>-...`, or "" when absent. */
@@ -123,14 +126,14 @@ export function versionFromFileName(file: string): string {
 	return macos > 0 ? rest.slice(0, macos) : "";
 }
 
-/** The exact paths (below the prefix) of the small moving files. */
+/** The exact paths of the small moving files; cloudflare.config.ts needs a route for each. */
 export function smallFilePaths(): string[] {
 	return Object.keys(SMALL_FILES);
 }
 
 /**
- * The bucket route for a path below the downloads prefix, or null when the
- * path is not one of the public beta files. Disk images live under releases/<version>/ in the
+ * The bucket route for a request path, or null when the path is not one of
+ * the public beta files. Disk images live under releases/<version>/ in the
  * bucket (see scripts/beta-upload.sh); /beta/<file> and
  * /beta/<version>/<file> are accepted as aliases for the same object.
  */
@@ -190,7 +193,7 @@ export function routeForPath(pathname: string): BetaRoute | null {
 			contentType: DMG,
 		};
 	}
-	if (ZIP_FILE.test(file) || isDelta) {
+	if (ZIP_FILE.test(file) || LINUX_FILE.test(file) || isDelta) {
 		return {
 			key: `releases/${dirVersion}/${file}`,
 			kind: "archive",
@@ -200,27 +203,6 @@ export function routeForPath(pathname: string): BetaRoute | null {
 		};
 	}
 	return null;
-}
-
-/** What a request path asks for: its route, and whether it used the pre-prefix address. */
-export interface ResolvedPath {
-	route: BetaRoute;
-	/** True for an old address without the prefix: answered with a 301 to the prefixed one. */
-	legacy: boolean;
-}
-
-/**
- * The route for a request path, or null for anything that is not a public
- * beta file. `/downloads/<path>` serves `<path>` (routeForPath); a path
- * routeForPath serves without the prefix is a legacy address.
- */
-export function resolvePath(pathname: string): ResolvedPath | null {
-	if (pathname.startsWith(`${DOWNLOADS_PREFIX}/`)) {
-		const route = routeForPath(pathname.slice(DOWNLOADS_PREFIX.length));
-		return route === null ? null : { route, legacy: false };
-	}
-	const route = routeForPath(pathname);
-	return route === null ? null : { route, legacy: true };
 }
 
 /**
@@ -310,10 +292,10 @@ function notFound(): Response {
 	return plainResponse("Not Found\n", 404, {});
 }
 
-// The old addresses are in testers' hands, so the 301 may be cached for an
-// hour but no longer: the redirect is removed once they are not used.
-function movedToDownloads(url: URL): Response {
-	const location = new URL(`${DOWNLOADS_PREFIX}${url.pathname}${url.search}`, url).href;
+// The /downloads address is in a few hands, so the 301 may be cached for an
+// hour but no longer: the redirect is removed once it is not used.
+function movedToRoot(url: URL, path: string): Response {
+	const location = new URL(`${DOWNLOADS_BASE_PATH}${path}${url.search}`, url).href;
 	return plainResponse("Moved Permanently\n", 301, {
 		location,
 		"cache-control": "public, max-age=3600",
@@ -384,13 +366,14 @@ export async function serveBetaDownload(
 	bindings: BetaDownloadsEnv,
 ): Promise<Response> {
 	const url = new URL(request.url);
-	const resolved = resolvePath(url.pathname);
-	if (resolved === null) return notFound();
-	const { route } = resolved;
+	const moved = url.pathname.startsWith(`${MOVED_PREFIX}/`);
+	const path = moved ? url.pathname.slice(MOVED_PREFIX.length) : url.pathname;
+	const route = routeForPath(path);
+	if (route === null) return notFound();
 	if (request.method !== "GET" && request.method !== "HEAD") {
 		return plainResponse("Method Not Allowed\n", 405, { allow: "GET, HEAD" });
 	}
-	if (resolved.legacy) return movedToDownloads(url);
+	if (moved) return movedToRoot(url, path);
 
 	if (request.method === "HEAD") {
 		const head = await bindings.BETA_BUCKET.head(route.key);

@@ -1,6 +1,6 @@
 import { bindings, defineConfig, triggers } from "cf/config";
 
-import { DOWNLOAD_ROUTE_PATHS, LEGACY_ROUTE_PATHS } from "./src/host.ts";
+import { DOWNLOAD_ROUTE_PATHS, MOVED_ROUTE_PATHS } from "./src/host.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 export default defineConfig({
@@ -21,13 +21,12 @@ export default defineConfig({
 			logs: { enabled: true, invocationLogs: false },
 			traces: { enabled: false },
 		},
-		// Only the download paths (resolvePath in src/index.ts): the website is
+		// Only the download paths (routeForPath in src/index.ts): the website is
 		// served on the same host by its Custom Domain, and a route wins over a
-		// Custom Domain, so "/*" would take the whole site. The downloads sit
-		// under /downloads/*; the old unprefixed paths are routed only for their
-		// 301 (src/host.ts). A pattern without "*" matches that one address
-		// (no query string).
-		triggers: [...DOWNLOAD_ROUTE_PATHS, ...LEGACY_ROUTE_PATHS].map((path) =>
+		// Custom Domain, so "/*" would take the whole site. /downloads/* is routed
+		// only for its 301 to the root path (src/host.ts). A pattern without "*"
+		// matches that one address (no query string).
+		triggers: [...DOWNLOAD_ROUTE_PATHS, ...MOVED_ROUTE_PATHS].map((path) =>
 			triggers.fetch({ pattern: `beta.example.com${path}`, zone: "example.com" }),
 		),
 		env: {

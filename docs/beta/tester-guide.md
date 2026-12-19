@@ -18,8 +18,8 @@ build time; some builds add a short code after the time). You will find it in
   (`~/Library/Containers/app.delu.pad/Data/Documents/Delupad/notes`), not the
   Documents folder you see in Finder. The first screen lets you **Choose
   another place…** or **Use a folder I already have…**.
-- Install the Mac build with the one-line installer below. For Linux and
-  Android, use the file sent to you by the person running the beta.
+- Install on a Mac or on Linux with the one-line installer below. For Android,
+  use the file sent to you by the person running the beta.
 
 ## Getting a newer build
 
@@ -28,20 +28,21 @@ over the old one. Quit Delupad first, then:
 
 - **Mac:** run the one-line installer again (next section), or drag the app from
   the new disk image into Applications.
-- **Linux:** replace the AppImage file with the new one and make it executable
-  again.
+- **Linux:** run the one-line installer again (next section). If you installed
+  an AppImage by hand, replace the file with the new one and make it
+  executable again.
 - **Android:** open the new `.apk` and install it over the old app. If Android
   refuses, ask the person who sent it **before** you uninstall anything.
   Uninstalling deletes the notes kept inside the app.
 
 Then check the stamp in **Settings → About**.
 
-## Install on macOS (one line, recommended)
+## Install on macOS or Linux (one line, recommended)
 
 Quit Delupad if it is open, then run this in Terminal:
 
 ```sh
-curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/downloads/install.sh | sh
+curl -fsSL https://beta.example.com/install.sh | sh
 ```
 
 It downloads the current beta for your Mac's chip, checks the download
@@ -51,6 +52,25 @@ installs nothing if any check fails. Because curl downloads carry no
 quarantine flag, macOS does not block the first launch with the
 "cannot verify" message below; the build is still ad-hoc signed and
 not notarized by Apple, which is expected for a tester build.
+
+## What the one line does on Linux
+
+It works on x86_64 and aarch64 computers, for you only, with no sudo. It
+downloads the current beta tarball, checks it against the published SHA256SUMS
+file, and puts these in your home folder:
+
+- the app in `~/.local/delupad.app`
+- the commands `delu-pad` and `delu` in `~/.local/bin` (add that folder to your
+  PATH if the installer says it is not there)
+- a **Delupad** entry for your applications menu in
+  `~/.local/share/applications`, with its icons in `~/.local/share/icons`
+
+It stops and installs nothing if a check fails, if Delupad is running, or if
+your system lacks a library Delupad needs (it names the missing ones). Run it
+again to update. Delupad also needs a Vulkan graphics driver, which most
+desktop Linux systems already have (on Debian or Ubuntu: `mesa-vulkan-drivers`
+and `libvulkan1`). The Linux build targets glibc 2.35 and newer (Ubuntu 22.04
+and later).
 
 ## Install on macOS by hand (manual .dmg fallback)
 
@@ -74,7 +94,9 @@ silicon, `macos-x86_64` for Intel Macs.
 (On macOS 15 and later, right-click → Open no longer gets past this. Apple's
 guide: [open an app that can't be installed or verified](https://support.apple.com/guide/mac-help/open-apps-that-cant-be-installed-or-verified-mh40246/mac).)
 
-## Install on Linux (AppImage)
+## Install on Linux by hand (AppImage)
+
+If the one line does not suit you, use the AppImage file instead.
 
 1. Make the AppImage executable and run it:
 
@@ -215,8 +237,11 @@ On Android, uninstall Delupad in the device's settings: that removes the app
 and everything it kept inside itself, **your notes there included**. Files in a
 folder you added stay. On Mac and Linux:
 
-1. Delete the app: **Delupad** from Applications (Mac), or the AppImage file
-   (Linux).
+1. Delete the app: **Delupad** from Applications (Mac); on Linux, if you used the
+   one-line installer, the folder `~/.local/delupad.app`, the links `delu-pad` and
+   `delu` in `~/.local/bin`, `~/.local/share/applications/app.delu.pad.desktop` and
+   the `app.delu.pad.png` files under `~/.local/share/icons/hicolor`, or the
+   AppImage file if you used that.
 2. Delete the data folder:
    - Mac: `~/Library/Containers/app.delu.pad/Data/Library/Application Support/delu-pad`
      (the current sandboxed build); older builds used
