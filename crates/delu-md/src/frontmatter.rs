@@ -11,7 +11,7 @@ mod relations;
 pub use list::frontmatter_get_list;
 pub use relations::{
     FrontmatterEdit, RelationKey, Splice, add_relation, frontmatter_link_add,
-    frontmatter_link_remove, frontmatter_links, remove_relation,
+    frontmatter_link_remove, frontmatter_link_spans, frontmatter_links, remove_relation,
 };
 
 /// The leading `---` block of a note.

@@ -511,7 +511,7 @@ pub struct Store {
     /// What `list` parsed from each file, kept while its mtime and size stay
     /// the same: re-reading every document on each window activation stalled
     /// the main thread for seconds on big or iCloud-evicted libraries.
-    parsed: HashMap<String, (web_time::SystemTime, u64, Parsed)>,
+    parsed: ParsedMap,
     /// Files the last list (or an open) refused as non-UTF-8, by `rel`, with the stamp they
     /// were read at: an unchanged refused file is not read again. Bounded by the files in
     /// the library; cleared as they go or become UTF-8.
@@ -706,6 +706,105 @@ struct Parsed {
     /// Plain links to files, as written (`layout::file_link`), and the pictures and attachments
     /// a move can break, as paths from the file (`Store::file_refs`): what a move may have to rewrite.
     files: Vec<String>,
+    /// The pages the `[[…]]` links in a Markdown file's front matter name, as written (a document has no
+    /// place for front matter, so `files` has none of them): a move rewrites those too.
+    front: Vec<String>,
+}
+
+/// A file's modified time and size: what an entry of `ParsedMap` is kept by.
+type Stamp = (web_time::SystemTime, u64);
+
+/// What `list` parsed from each file (`Store::parsed`), and the one way to read it: an entry is given
+/// only for the stamp the file has now (`get`), so a note rewritten by a copy of the library, by a sync
+/// or by another program is never read as it was. The rest of the API only puts entries in, takes them
+/// out, moves them between copies, or lists them for the cache file (read back through `get` too).
+#[derive(Clone, Default)]
+struct ParsedMap(HashMap<String, (web_time::SystemTime, u64, Parsed)>);
+
+impl ParsedMap {
+    /// `id`'s entry, when it was parsed from a file stamped `now`.
+    fn get(&self, id: &str, now: Option<Stamp>) -> Option<&Parsed> {
+        let (modified, len, parsed) = self.0.get(id)?;
+        (now == Some((*modified, *len))).then_some(parsed)
+    }
+
+    fn insert(&mut self, id: String, (modified, len): Stamp, parsed: Parsed) {
+        self.0.insert(id, (modified, len, parsed));
+    }
+
+    fn remove(&mut self, id: &str) {
+        self.0.remove(id);
+    }
+
+    fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    #[cfg(test)]
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The ids that have an entry (what was read, not what it says).
+    fn ids(&self) -> impl Iterator<Item = &String> {
+        self.0.keys()
+    }
+
+    fn keep(&mut self, mut keep: impl FnMut(&str) -> bool) {
+        self.0.retain(|id, _| keep(id));
+    }
+
+    /// The ids whose entry says `stale`: for dropping them, never for deciding anything else.
+    fn matching(&self, stale: impl Fn(&str, &Parsed) -> bool) -> Vec<String> {
+        self.0
+            .iter()
+            .filter(|(id, (_, _, p))| stale(id, p))
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// All of it, or `only`'s entry (looked up, not scanned: the map is as long as the library).
+    fn copy(&self, only: Option<&str>) -> Self {
+        match only {
+            None => self.clone(),
+            Some(id) => Self(
+                self.0
+                    .get(id)
+                    .map(|v| (id.to_string(), v.clone()))
+                    .into_iter()
+                    .collect(),
+            ),
+        }
+    }
+
+    /// Takes the entries of `from` this has none for; those it has one for are given back.
+    fn adopt(&mut self, from: &mut Self) -> Vec<(web_time::SystemTime, u64, Parsed)> {
+        let mut spare = vec![];
+        for (id, c) in from.0.drain() {
+            match self.0.entry(id) {
+                std::collections::hash_map::Entry::Vacant(v) => {
+                    v.insert(c);
+                }
+                _ => spare.push(c),
+            }
+        }
+        spare
+    }
+
+    /// Every entry with its stamp, to be written to the cache file (which `get` checks when it is read back).
+    fn stored(&self) -> impl Iterator<Item = (&String, &web_time::SystemTime, &u64, &Parsed)> {
+        self.0.iter().map(|(id, (m, l, p))| (id, m, l, p))
+    }
+
+    #[cfg(test)]
+    fn entry_mut(&mut self, id: &str) -> Option<&mut Parsed> {
+        self.0.get_mut(id).map(|c| &mut c.2)
+    }
 }
 
 /// `Store::parsed` kept between launches (#170): reading every document again
@@ -714,7 +813,7 @@ struct Parsed {
 /// are this machine's mtimes, so it lives in the cache folder, not in the
 /// (possibly synced) library. Bump `PARSED_CACHE` when what `list` takes from
 /// a file changes; a release discards it anyway.
-const PARSED_CACHE: u32 = 10;
+const PARSED_CACHE: u32 = 11;
 
 #[derive(Serialize, Deserialize)]
 struct ParsedCache {
@@ -734,6 +833,8 @@ struct CachedDoc {
     #[serde(default)]
     files: Vec<String>,
     #[serde(default)]
+    front: Vec<String>,
+    #[serde(default)]
     delu_id: Option<String>,
     #[serde(default)]
     fingerprint: String,
@@ -751,7 +852,7 @@ struct DocsRef<'a>(&'a Store);
 
 impl Serialize for DocsRef<'_> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
-        s.collect_map(self.0.parsed.iter().map(|(id, (modified, len, p))| {
+        s.collect_map(self.0.parsed.stored().map(|(id, modified, len, p)| {
             (
                 self.0.path(id),
                 CachedDocRef {
@@ -771,6 +872,7 @@ impl Serialize for DocsRef<'_> {
                         .map(|l| (l.target.as_str(), l.block, l.line.as_slice()))
                         .collect(),
                     files: &p.files,
+                    front: &p.front,
                     delu_id: p.delu_id.as_deref(),
                     fingerprint: &p.fingerprint,
                 },
@@ -790,6 +892,7 @@ struct CachedDocRef<'a> {
     reminders: Vec<(i64, i64, bool, bool)>,
     links: Vec<(&'a str, usize, &'a [(String, Option<String>)])>,
     files: &'a [String],
+    front: &'a [String],
     delu_id: Option<&'a str>,
     fingerprint: &'a str,
 }
@@ -2870,7 +2973,7 @@ impl Store {
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),
-            parsed: HashMap::new(),
+            parsed: ParsedMap::default(),
             not_utf8: HashMap::new(),
             not_utf8_list: vec![],
             reserved_ids: HashMap::new(),
@@ -3903,6 +4006,22 @@ impl Store {
         out
     }
 
+    /// What `list` would take of `id`'s file as its links (`Parsed::files`, `Parsed::front`), read now.
+    fn read_wiki_links(&self, id: &str) -> Option<(Vec<String>, Vec<String>)> {
+        let text = crate::vfs::read_to_string(self.path(id)).ok()?;
+        let doc = self.parse_doc(id, &text).ok()?;
+        Some((self.file_refs(id, &doc), self.front_links(id, &text)))
+    }
+
+    /// The pages the `[[…]]` links in the front matter of `text` (the file of `id`) name, each once.
+    fn front_links(&self, id: &str, text: &str) -> Vec<String> {
+        if self.is_markdown(id) {
+            relink::front_names(text)
+        } else {
+            vec![]
+        }
+    }
+
     /// `text` (a file's contents) as a document.
     fn parse_doc(&self, id: &str, text: &str) -> Result<Document> {
         if !self.is_markdown(id) {
@@ -4002,15 +4121,25 @@ impl Store {
     /// (` `[[stem]]` `) is not a link, so neither is here. Pages not listed yet (still loading) and
     /// edits no listing has seen are not counted, as for [`Entry::links`](crate::store::Entry).
     pub fn wiki_backlinks(&self, stem: &str) -> Vec<&str> {
+        let names = |files: &[String], front: &[String]| {
+            files.iter().any(|link| {
+                link.strip_prefix("delu-wiki:")
+                    .is_some_and(|raw| crate::markdown::wiki_names_page(raw, stem))
+            }) || front
+                .iter()
+                .any(|name| crate::markdown::wiki_names_page(name, stem))
+        };
         self.parsed
-            .iter()
-            .filter(|(_, (_, _, p))| {
-                p.files.iter().any(|link| {
-                    link.strip_prefix("delu-wiki:")
-                        .is_some_and(|raw| crate::markdown::wiki_names_page(raw, stem))
-                })
+            .ids()
+            .filter(|id| match self.parsed_as_on_disk(id) {
+                Some(p) => names(&p.files, &p.front),
+                // The file is not the one the listing parsed (written by a copy of the library, a sync
+                // or another program since): it says what it says now.
+                None => self
+                    .read_wiki_links(id)
+                    .is_some_and(|(files, front)| names(&files, &front)),
             })
-            .map(|(id, _)| id.as_str())
+            .map(String::as_str)
             .collect()
     }
 
@@ -4637,8 +4766,8 @@ impl Store {
             let stamp = md
                 .as_ref()
                 .and_then(|m| Some((m.modified().ok()?, m.len())));
-            let parsed = match self.parsed.get(&id).filter(|c| stamp == Some((c.0, c.1))) {
-                Some(c) => c.2.clone(),
+            let parsed = match self.parsed.get(&id, stamp) {
+                Some(c) => c.clone(),
                 // Still only in iCloud (#406): listed by its name, read once someone opens it.
                 None if crate::vfs::is_dataless(&p) => Parsed {
                     title: self
@@ -4687,9 +4816,10 @@ impl Store {
                         reminders: doc.reminders(),
                         links: doc.doc_links(),
                         files: self.file_refs(&id, &doc),
+                        front: self.front_links(&id, &text),
                     };
                     if let Some((t, len)) = stamp {
-                        self.parsed.insert(id.clone(), (t, len, parsed.clone()));
+                        self.parsed.insert(id.clone(), (t, len), parsed.clone());
                     }
                     parsed
                 }
@@ -4754,7 +4884,7 @@ impl Store {
             });
         }
         let seen: HashSet<&str> = out.iter().map(|e| e.id.as_str()).collect();
-        self.parsed.retain(|id, _| seen.contains(id.as_str()));
+        self.parsed.keep(|id| seen.contains(id));
         // A refusal never outlives the file at its path.
         let left = self.not_utf8.len();
         self.not_utf8.retain(|_, (_, f)| f.path.fs_exists());
@@ -4766,6 +4896,15 @@ impl Store {
             let _ = self.save_index();
         }
         out
+    }
+
+    /// What `list` parsed of `id`'s file, while the file is still the one it parsed (the same modified
+    /// time and size `list` keeps it by), else None: the file is read. A copy of the library that
+    /// rewrote the file (a rename's links, `relink_files`) drops its own entry only, and a file changed
+    /// from outside is not seen by any, so what a move decides from the cache must ask the file, as `list` does.
+    fn parsed_as_on_disk(&self, id: &str) -> Option<&Parsed> {
+        let md = crate::vfs::metadata(self.path(id)).ok()?;
+        self.parsed.get(id, Some((md.modified().ok()?, md.len())))
     }
 
     /// Rename or move entries (`id`, new relative path): the files on disk
@@ -4900,10 +5039,8 @@ impl Store {
             let (here, dir, parsed) = (
                 affected.contains(k.as_str()),
                 parent_rel(&m.rel),
-                self.parsed
-                    .get(k)
-                    .filter(|_| !unread.contains(k.as_str()))
-                    .map(|p| &p.2),
+                self.parsed_as_on_disk(k)
+                    .filter(|_| !unread.contains(k.as_str())),
             );
             let to = new_rel.get(k).map_or(dir, |r| parent_rel(r));
             let after = |id: &str| {
@@ -4938,6 +5075,7 @@ impl Store {
                         .iter()
                         .filter_map(|h| h.strip_prefix("delu-wiki:"))
                         .any(|raw| job.hit(&target_of(raw), here))
+                        || p.front.iter().any(|name| job.hit(name, here))
                 })
                 && updates(k);
             if !mentions && !files && !wikis {
@@ -5454,7 +5592,7 @@ impl Store {
             }
             let read = read.get_or_insert_with(|| {
                 parsed
-                    .keys()
+                    .ids()
                     .filter_map(|id| index.get(id))
                     .map(|m| m.rel.as_str())
                     .collect()
@@ -5670,26 +5808,20 @@ impl Store {
                 .chain(gone.iter().map(|(id, _)| id.as_str()))
                 .chain(added_ids.iter().map(String::as_str))
                 .collect();
-            let stale: Vec<String> = self
-                .parsed
-                .iter()
-                .filter(|(id, (_, _, p))| {
-                    changed_ids.contains(id.as_str())
-                        || p.links.iter().any(|l| {
-                            changed_ids.contains(l.target.as_str())
-                                || changed_paths.contains(&l.target)
-                        })
-                        || p.files.iter().any(|h| {
-                            let dir = self
-                                .index
-                                .get(*id)
-                                .map(|m| parent_rel(&m.rel))
-                                .unwrap_or_default();
-                            layout::link_path(dir, h).is_some_and(|t| changed_paths.contains(&t))
-                        })
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
+            let stale: Vec<String> = self.parsed.matching(|id, p| {
+                changed_ids.contains(id)
+                    || p.links.iter().any(|l| {
+                        changed_ids.contains(l.target.as_str()) || changed_paths.contains(&l.target)
+                    })
+                    || p.files.iter().any(|h| {
+                        let dir = self
+                            .index
+                            .get(id)
+                            .map(|m| parent_rel(&m.rel))
+                            .unwrap_or_default();
+                        layout::link_path(dir, h).is_some_and(|t| changed_paths.contains(&t))
+                    })
+            });
             for id in stale {
                 self.parsed.remove(&id);
             }
@@ -5775,8 +5907,8 @@ impl Store {
             if meta.created == 0 {
                 meta.created = crate::vfs::file_times(&p).map_or(meta.modified, |(made, _)| made);
             }
-            let parsed = match self.parsed.get(&id).filter(|c| stamp == Some((c.0, c.1))) {
-                Some(c) => c.2.clone(),
+            let parsed = match self.parsed.get(&id, stamp) {
+                Some(c) => c.clone(),
                 // Still only in iCloud (#406): listed by its name, read once
                 // someone opens it; reading it here would download the library.
                 None if crate::vfs::is_dataless(&p) || (!parse && !meta.local()) => Parsed {
@@ -5826,9 +5958,10 @@ impl Store {
                         reminders: doc.reminders(),
                         links: doc.doc_links(),
                         files: self.file_refs(&id, &doc),
+                        front: self.front_links(&id, &text),
                     };
                     if let Some((t, len)) = stamp {
-                        self.parsed.insert(id.clone(), (t, len, parsed.clone()));
+                        self.parsed.insert(id.clone(), (t, len), parsed.clone());
                         reparsed = true;
                     }
                     parsed
@@ -5892,7 +6025,7 @@ impl Store {
         self.save_inodes();
         subdocs::mark_notes(&self.folder_notes(), &mut out);
         let seen: HashSet<&str> = out.iter().map(|e| e.id.as_str()).collect();
-        self.parsed.retain(|id, _| seen.contains(id.as_str()));
+        self.parsed.keep(|id| seen.contains(id));
         // A refusal never outlives the file at its path (a 本机文件 is not under `keys`).
         let left = self.not_utf8.len();
         self.not_utf8
@@ -5951,15 +6084,7 @@ impl Store {
             replace(&mut self.foreign, take(&mut from.foreign)),
             replace(&mut self.trash, take(&mut from.trash)),
         );
-        let mut spare = vec![];
-        for (id, c) in from.parsed.drain() {
-            match self.parsed.entry(id) {
-                std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert(c);
-                }
-                _ => spare.push(c),
-            }
-        }
+        let spare = self.parsed.adopt(&mut from.parsed);
         self.checked.extend(from.checked.drain());
         // The writer walked the whole library: its refusals are the library's.
         self.not_utf8 = std::mem::take(&mut from.not_utf8);
@@ -6166,20 +6291,18 @@ impl Store {
                 .collect();
             self.parsed.insert(
                 id,
-                (
-                    d.modified,
-                    d.len,
-                    Parsed {
-                        title: d.title,
-                        delu_id: d.delu_id,
-                        fingerprint: d.fingerprint,
-                        icon: d.icon,
-                        body: d.body.into(),
-                        reminders,
-                        links,
-                        files: d.files,
-                    },
-                ),
+                (d.modified, d.len),
+                Parsed {
+                    title: d.title,
+                    delu_id: d.delu_id,
+                    fingerprint: d.fingerprint,
+                    icon: d.icon,
+                    body: d.body.into(),
+                    reminders,
+                    links,
+                    files: d.files,
+                    front: d.front,
+                },
             );
         }
     }
@@ -6750,6 +6873,11 @@ impl Store {
         disk: Option<String>,
         overwrite: bool,
     ) -> Result<Meta> {
+        // A document's title is in its file: it is a rename when it differs from the one `list` read, asked
+        // before this write changes the file the listing is kept by.
+        let retitled = self
+            .parsed_as_on_disk(id)
+            .is_some_and(|p| p.title != doc.title.text.trim());
         let (xml, copies, refusal) = self.serialize_with_copies(id, doc, disk.as_deref());
         // Audit F2: never write a form that rewrites untouched blocks. The
         // editor keeps the words; the file stays as it was.
@@ -6904,8 +7032,7 @@ impl Store {
         } else {
             true
         };
-        // A document's title is in its file: changed when it differs from the one `list` read.
-        let renamed = named || self.parsed.get(id).is_some_and(|p| p.2.title != title);
+        let renamed = named || retitled;
         if changed && !(named && title.is_empty()) {
             // The window's save leaves the move to `follow_name`, off its thread.
             if self.name_later.get().is_some() && self.title_moves(id, &title, renamed) {
@@ -7197,7 +7324,7 @@ impl Store {
     /// the note was not parsed yet (its identity is unknown without a
     /// read), otherwise its id as the index holds it.
     pub fn cached_note_id(&self, id: &str) -> Option<Option<String>> {
-        self.parsed.get(id).map(|c| c.2.delu_id.clone())
+        self.parsed_as_on_disk(id).map(|p| p.delu_id.clone())
     }
 
     /// Where a 本机文件 is.
@@ -11953,7 +12080,7 @@ mod tests {
         // A new launch starts with what the last one parsed (#170) …
         let mut s = lib.open();
         assert_eq!(s.parsed.len(), 2);
-        s.parsed.get_mut(&a).unwrap().2.title = "缓存".into();
+        s.parsed.entry_mut(&a).unwrap().title = "缓存".into();
         assert!(s.list().iter().any(|e| e.title == "缓存"));
         drop(s);
         // … and drops a cache written by another version.
@@ -11976,7 +12103,7 @@ mod tests {
         crate::vfs::write(s.path(&b), docxml::serialize(&doc("二改"))).unwrap();
         let ap = s.path(&a);
         let stamp = crate::vfs::metadata(&ap).unwrap().modified().unwrap();
-        s.parsed.get_mut(&a).unwrap().2.title = "缓存".into();
+        s.parsed.entry_mut(&a).unwrap().title = "缓存".into();
         assert_eq!(
             crate::vfs::metadata(&ap).unwrap().modified().unwrap(),
             stamp
@@ -15442,7 +15569,7 @@ mod tests {
             written: Default::default(),
             titled: Default::default(),
             copied: Default::default(),
-            parsed: HashMap::new(),
+            parsed: ParsedMap::default(),
             not_utf8: HashMap::new(),
             not_utf8_list: vec![],
             reserved_ids: HashMap::new(),

@@ -3044,6 +3044,8 @@ impl Workspace {
         if self.history.is_some() {
             self.close_history(cx);
         }
+        // the list's last line may come with this opening (the same note again too)
+        self.gx_note_opened();
         // 阅读位置: remember where the document being left was, before the
         // editor is swapped out.
         self.remember_scroll(cx);
@@ -3075,8 +3077,13 @@ impl Workspace {
             return false;
         }
         if self.view != View::Doc {
+            // Back from Settings reopens the note here (the list's Set up, §5.3).
+            let back = self.view == View::Settings && self.current.as_deref() == Some(id);
             self.nav_capture(cx);
             self.view = View::Doc;
+            if back {
+                self.gx_back_from_settings(cx);
+            }
             cx.notify();
         }
         if self.current.as_deref() == Some(id) {
@@ -3368,6 +3375,7 @@ impl Workspace {
         self.doc_sheet = None;
         self.shell.lib_open = false;
         self.gx.scope.open = false;
+        self.gx.more.open = false;
         cx.notify();
         true
     }
@@ -3940,7 +3948,11 @@ impl Workspace {
             self.quick_scroll
                 .scroll_to_item(0, gpui::ScrollStrategy::Top);
         }
+        let from_settings = self.view == View::Settings && view == View::Doc;
         self.view = view;
+        if from_settings {
+            self.gx_back_from_settings(cx);
+        }
         // A list page has no editor to take the keys, so the workspace root takes them:
         // otherwise a key pressed on the page reaches no handler. Deferred: the frame that draws
         // the page is still on this window's stack. Trash is a list page too, and the Graph's
@@ -3968,6 +3980,7 @@ impl Workspace {
         self.folder_page.view_menu = false;
         self.shell.lib_open = false;
         self.gx.scope.open = false;
+        self.gx.more.open = false;
         self.nav_here(cx);
         cx.notify();
     }
@@ -4781,7 +4794,7 @@ impl Workspace {
 
     /// M3 (web): this tab lost the library Web Lock, so its editors are
     /// read-only and saving is off (the web saver refuses to write).
-    fn tab_follower_read_only(&self) -> bool {
+    pub(crate) fn tab_follower_read_only(&self) -> bool {
         #[cfg(target_family = "wasm")]
         {
             crate::web::storage::tab_read_only()
@@ -6097,6 +6110,7 @@ impl Workspace {
         let mut page_menus = self.render_page_menus(cx);
         page_menus.extend(self.shell_menus(window, cx));
         page_menus.extend(self.gx_scope_menu(cx));
+        page_menus.extend(self.gx_more_menu(cx));
         page_menus.extend(self.voice_layer(window, cx));
         page_menus.extend(self.consent_layer(window, cx));
         page_menus.extend(self.getting_started_layer(window, cx));
@@ -6285,6 +6299,7 @@ impl Workspace {
                 })
                 .children(self.render_history_banner(window, cx))
                 .children(self.consent_banner(cx))
+                .children(self.skip_notice(cx))
                 .child({
                     // The editor's content group (handle, text column, gap, margin) glides with the
                     // sidebar's room while the pane keeps the width it had; layout stays put until the
@@ -6360,6 +6375,8 @@ impl Workspace {
                                     ),
                             )
                             .children(self.gx_panel(pane_w, window, cx))
+                            // the card menu's message and Undo, as on the Graph
+                            .children(self.gx_toast(cx))
                             .children(self.render_shortcuts(cx)),
                     )
                 })
@@ -6510,6 +6527,14 @@ impl Workspace {
         crate::design::focus::root(div().id("workspace").key_context(key_ctx))
             .capture_action(
                 cx.listener(|w, _: &crate::editor::keymap::Undo, window, cx| {
+                    // ⌘Z takes back the pick its message names, unless a text has the caret.
+                    if w.gx.toast.as_ref().is_some_and(|t| t.pick.is_some())
+                        && !crate::design::focus::typing(window)
+                    {
+                        w.gx_undo(window, cx);
+                        cx.stop_propagation();
+                        return;
+                    }
                     w.capture_file_history(false, window, cx)
                 }),
             )

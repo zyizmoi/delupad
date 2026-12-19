@@ -35,7 +35,10 @@ fn with_edge(
     let mut edge = Edge::new(EdgeType::PullsAgainst, a, b, Origin::Authored, id.clone());
     edge.status = status;
     edge.evidence = evidence;
-    edge.key = key.map(str::to_owned);
+    edge.stated.extend(key.map(|k| delu_graph::Stated {
+        note: a,
+        key: k.to_owned(),
+    }));
     data.add_edge(edge);
     (PetGraphEngine::new(data), id)
 }
@@ -94,4 +97,52 @@ fn a_proposal_is_not_a_tension_until_confirmed() {
         confirmed.tensions(&TensionQuery::default()).unwrap().len(),
         1
     );
+}
+
+/// A margin note Delu was not sure of is no line: it can stay a margin note only. One the
+/// person dismissed is kept, so the two are not compared again.
+#[test]
+fn a_low_margin_note_is_no_line() {
+    use delu_annot::{Annotation, Author, Confidence, Kind, SourceQuote, State};
+    use delu_graph::{NoteSource, TextIndex, add_tensions};
+
+    let a = NoteKey::new("a.md").unwrap();
+    let b = NoteKey::new("b.md").unwrap();
+    let texts = vec![
+        NoteSource::new(a.clone(), "I would happily rent a flat without one."),
+        NoteSource::new(b.clone(), "No off-street parking is a dealbreaker."),
+    ];
+    let key_of = |id: &delu_annot::NoteId| match id.as_str() {
+        "n-a" => Some(a.clone()),
+        "n-b" => Some(b.clone()),
+        _ => None,
+    };
+    for (confidence, state, edges) in [
+        (Confidence::Low, State::Open, 0),
+        (Confidence::Medium, State::Open, 1),
+        (Confidence::Low, State::Dismissed, 1),
+    ] {
+        let mut data = GraphData::default();
+        data.add_note(a.clone(), "A", 8, 1, false);
+        data.add_note(b.clone(), "B", 6, 2, false);
+        let mut ann = Annotation::new(
+            "an1",
+            "n-a",
+            Kind::Contradiction,
+            Author::Ai {
+                model: "mock".into(),
+            },
+            Anchor::from_range(&texts[0].text, 0, 40),
+            1,
+        );
+        ann.confidence = Some(confidence);
+        ann.state = state;
+        ann.sources.push(SourceQuote {
+            note_id: "n-b".into(),
+            block_id: "b0".into(),
+            quote: "No off-street parking is a dealbreaker.".into(),
+        });
+        add_tensions(&mut data, &[ann], &key_of, &TextIndex::new(&texts));
+        assert_eq!(data.edge_count(), edges, "{confidence:?} {state:?}");
+    }
 }

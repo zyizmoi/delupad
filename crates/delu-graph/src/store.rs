@@ -232,6 +232,16 @@ impl RelationEvent {
         )
     }
 
+    /// True for "Not related" said about one passage: a dismissal whose basis is two
+    /// passage hashes (`p:`) and that names no ideas. It hides that passage where passages
+    /// are listed, which reads the log itself, and answers nothing about the two notes.
+    fn is_about_one_passage(&self) -> bool {
+        matches!(
+            self,
+            Self::Dismissed { basis, a_idea: None, b_idea: None, .. } if basis.starts_with("p:")
+        )
+    }
+
     /// The status this event leaves the edge in, given whether it has a proposal.
     fn status(&self, has_proposal: bool) -> Status {
         match self {
@@ -392,7 +402,7 @@ impl Decisions {
         let mut by_edge: BTreeMap<EdgeId, Decision> = BTreeMap::new();
         let mut by_key: BTreeMap<(EdgeId, Option<IdeaId>, Option<IdeaId>), Decision> =
             BTreeMap::new();
-        for e in &ordered {
+        for e in ordered.iter().filter(|e| !e.is_about_one_passage()) {
             let (ty, a, b) = e.ends();
             let key = e.key();
             let d = by_key.entry(key).or_insert_with(|| Decision {
@@ -509,7 +519,11 @@ impl Decisions {
             BTreeMap::new();
         let mut last_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
         let mut last_confirmed_key: Option<(EdgeId, Option<IdeaId>, Option<IdeaId>)> = None;
-        for e in self.events.iter().filter(|e| e.edge() == &edge) {
+        for e in self
+            .events
+            .iter()
+            .filter(|e| e.edge() == &edge && !e.is_about_one_passage())
+        {
             let (ty, a, b) = e.ends();
             let k = e.key();
             let d = records.entry(k.clone()).or_insert_with(|| Decision {
@@ -528,7 +542,11 @@ impl Decisions {
             Self::apply_to(d, e);
             last_key = Some(k);
         }
-        for e in self.events.iter().filter(|e| e.edge() == &edge) {
+        for e in self
+            .events
+            .iter()
+            .filter(|e| e.edge() == &edge && !e.is_about_one_passage())
+        {
             let k = e.key();
             if records
                 .get(&k)
@@ -653,6 +671,13 @@ impl Decisions {
         self.by_edge.values()
     }
 
+    /// Every folded record, one per edge and idea pair (the note-level record of an edge
+    /// included). Unlike [`Decisions::iter`], nothing is projected away: this is what
+    /// reading the log back as finds needs.
+    pub fn records(&self) -> impl Iterator<Item = &Decision> {
+        self.by_key.values()
+    }
+
     /// The events about an edge, oldest first, up to and including Unix ms `as_of` (or all).
     pub fn history<'a>(
         &'a self,
@@ -671,13 +696,18 @@ impl Decisions {
     }
 
     /// Writes the decisions into the graph: sets the status of known edges and adds the edges the
-    /// log knows about that the notes do not show (a reader proposal, a confirmation whose
-    /// frontmatter key was removed by hand). Edges whose notes are gone are skipped.
+    /// log knows about that the notes do not show (a reader proposal, a dismissal). A
+    /// confirmation adds none: what it wrote is in a note, and the note is read. Edges whose
+    /// notes are gone are skipped.
     pub fn apply(&self, data: &mut GraphData) {
         for d in self.by_edge.values() {
             if let Some(e) = data.edge_mut(&d.edge) {
-                if d.status != Status::Live
-                    || matches!(e.status, Status::Dismissed | Status::Confirmed)
+                // A line in a note's header is the person's own: nothing the log once said
+                // of that relation hides it while the note says it.
+                let written = e.origin == Origin::Authored && !e.stated.is_empty();
+                if (d.status != Status::Live
+                    || matches!(e.status, Status::Dismissed | Status::Confirmed))
+                    && (d.status.is_visible() || !written)
                 {
                     e.status = d.status;
                 }
@@ -698,6 +728,11 @@ impl Decisions {
                         }
                     }
                 }
+                continue;
+            }
+            // A confirmation is an older build's record of a line it wrote in a note. The
+            // note is read for it: a line that is gone is not brought back from the log.
+            if d.status == Status::Confirmed {
                 continue;
             }
             let (Some(from), Some(to)) = (data.note_id(&d.a), data.note_id(&d.b)) else {
@@ -724,7 +759,6 @@ impl Decisions {
                 e.basis.clone_from(&p.basis);
                 e.at = p.at;
             }
-            e.key = d.written.as_ref().map(|w| w.key.clone());
             data.add_edge(e);
         }
     }

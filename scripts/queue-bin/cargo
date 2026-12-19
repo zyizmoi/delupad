@@ -36,6 +36,13 @@ fi
 
 case ${1:-} in
   build | check | clippy | test) ;;
+  nextest)
+    # `cargo nextest run` is a test run; list, archive and the rest run directly.
+    case ${2:-} in
+      run | r) ;;
+      *) exec "$real" "$@" ;;
+    esac
+    ;;
   xtask)
     [ "${2:-}" = core-wasm ] || exec "$real" "$@"
     ;;

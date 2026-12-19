@@ -108,24 +108,69 @@ fn run_row(cx: &mut TestAppContext, row: &Row, at_once: bool, what: &str) {
     run.end();
 }
 
-#[gpui::test]
-fn the_table_holds_with_only_the_frames_the_app_asks_for(cx: &mut TestAppContext) {
+/// Rows of the table in one test. The table is spread over tests, as the key grids are (`Part` in
+/// keys_rule.rs), so the runner runs the slices side by side: one test through 56 rows, up to four
+/// runs each, was the longest test of the frames file.
+const ROWS_PER_TEST: usize = 8;
+
+/// The rows of one slice of the table, with the system's reduced-motion request `reduced`.
+fn table_rows(cx: &mut TestAppContext, slice: usize, reduced: bool) {
     // a press never lands on something still sliding in
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
-    for reduced in [false, true] {
-        crate::design::motion::set_os_reduced(reduced);
-        for row in TABLE {
-            for at_once in [false, true] {
-                if at_once && !Run::takes_a_card_away(row) {
-                    continue;
-                }
-                let what = format!("{} (reduced {reduced}, at once {at_once})", row.what);
-                run_row(cx, row, at_once, &what);
+    let _held = Held::new()
+        .frozen(std::time::Duration::from_millis(500))
+        .reduced(reduced);
+    for row in TABLE.iter().skip(slice * ROWS_PER_TEST).take(ROWS_PER_TEST) {
+        for at_once in [false, true] {
+            if at_once && !Run::takes_a_card_away(row) {
+                continue;
             }
+            let what = format!("{} (reduced {reduced}, at once {at_once})", row.what);
+            run_row(cx, row, at_once, &what);
         }
     }
-    crate::design::motion::set_os_reduced(false);
-    crate::design::motion::freeze(None);
+}
+
+macro_rules! table_slices {
+    ($($name:ident: $slice:literal,)*) => {$(
+        mod $name {
+            use super::*;
+
+            #[gpui::test]
+            fn with_motion(cx: &mut TestAppContext) {
+                table_rows(cx, $slice, false);
+            }
+
+            #[gpui::test]
+            fn with_reduced_motion(cx: &mut TestAppContext) {
+                table_rows(cx, $slice, true);
+            }
+        }
+    )*};
+}
+
+/// The table holds with only the frames the app asks for: every row, in every slice.
+mod the_table_holds_with_only_the_frames_the_app_asks_for {
+    use super::*;
+
+    table_slices! {
+        rows_1_to_8: 0,
+        rows_9_to_16: 1,
+        rows_17_to_24: 2,
+        rows_25_to_32: 3,
+        rows_33_to_40: 4,
+        rows_41_to_48: 5,
+        rows_49_to_56: 6,
+    }
+
+    /// The slices above are the whole table: a row added past the last slice fails here.
+    #[test]
+    fn the_slices_hold_every_row() {
+        assert_eq!(
+            TABLE.len().div_ceil(ROWS_PER_TEST),
+            7,
+            "slices of {ROWS_PER_TEST} rows"
+        );
+    }
 }
 
 /// The comment leaves the store while its field is open here: the text has the keys.
@@ -184,7 +229,7 @@ fn vim_leaves_visual_when_the_keys_come_back_as_a_caret(cx: &mut TestAppContext)
 fn the_phones_drawer_over_a_card_leaves_the_selection_as_it_was(cx: &mut TestAppContext) {
     // the sheet slides in on the real clock, which a fast test barely advances: freeze
     // every animation at a settled age, as the forced-frames table does.
-    crate::design::motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let _held = Held::new().frozen(std::time::Duration::from_millis(500));
     let mut run = Run::start_as(cx, Has::Lost, PHONE, false);
     let selection = |run: &mut Run| {
         run.w.ws.read_with(&run.w.cx, |ws, cx| {
@@ -200,10 +245,6 @@ fn the_phones_drawer_over_a_card_leaves_the_selection_as_it_was(cx: &mut TestApp
     run.step(Do::Drawer);
     run.step(Do::Drawer);
     assert_eq!(selection(&mut run), before);
-    run.w
-        .cx
-        .update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
-    crate::design::motion::freeze(None);
     run.end();
 }
 
@@ -272,11 +313,6 @@ fn way_out(cx: &mut TestAppContext, steps: &[Do], edit: bool) {
         // only Done makes a new comment: before it the words are its draft
         assert!(!stored, "no comment is made without Done");
         assert!(drafted, "the words are kept as the comment's draft");
-    }
-    if run.size == PHONE {
-        run.w
-            .cx
-            .update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
     }
     run.end();
 }

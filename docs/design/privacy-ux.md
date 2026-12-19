@@ -306,15 +306,16 @@ Desktop (36 high, `--paper-2`, bottom 1 px `--rule`):
 
 ```
 ┌──────────────────────────────────────────────────────────────────┐
-│ Automatic reads are held. No draft leaves this device until you   │
-│ choose where it goes.                         [ Review ]    [×]  │
+│ Delu needs your permission before it sends anything.              │
+│                                               [ Review ]    [×]  │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
 - Text 12.5/1.4 `--ink-2`, max 92 characters on one line; it wraps to two lines only under 720 px.
+- The words are `delu_reader::state::say::PERMISSION`, the one permission sentence on every surface.
 - `Review` is a 24-high outlined button; the close is a 24 × 24 `--ink-3` × with a 44 × 44 hit area on touch.
 - The close hides the banner for this session. It returns on the next launch while the hold remains. It is not a permanent dismissal.
-- Phone: 56 high, 13.5 text, copy `Automatic reads are held. No draft is sent yet. [Review] [×]`; the full sentence lives in the sheet and Settings.
+- Phone: 56 high, 13.5 text, copy `Delu needs your permission before it sends anything. [Review] [×]`, the same sentence as on desktop.
 
 The banner is not shown on the library, Graph, Settings or a read-only note, and not when the provider has no key, is Mock or is local.
 
@@ -335,8 +336,7 @@ Use `held`, not "paused", "blocked", "disabled" or "off". `Held` says the app is
 In Settings › Delu AI, "When it reads" shows `Only when I ask` selected while held, with a lock glyph in the segment, even if the stored cadence is `After each paragraph`. The hint under the control is:
 
 ```
-Automatic reads are held. Nothing is sent until you confirm where
-your draft goes.                                      [ Review ]
+Delu needs your permission before it sends anything.  [ Review ]
 ```
 
 Choosing another segment while held opens the sheet instead of changing the cadence. The stored cadence is not lost; the sheet's choice becomes the new stored cadence on confirm. If the user chooses `Not now`, the control returns to `Only when I ask`.
@@ -403,7 +403,7 @@ The segmented control keeps its labels: `After each paragraph`, `Every 5 minutes
 | After each paragraph | `Reads when a paragraph settles. Sends the paragraph, and earlier passages when it looks for contradictions, to <host>.` |
 | Every 5 minutes | `Reads while you write, at most every 5 minutes. Sends the paragraphs since the last read to <host>.` |
 | Only when I ask | `Sends only when you press Check me.` |
-| Held | `Automatic reads are held. Nothing is sent until you confirm where your draft goes. [Review]` |
+| Held | `Delu needs your permission before it sends anything. [Review]` |
 | No key | `No key yet. Nothing is sent.` |
 | Mock | `Canned notes. No network.` |
 | Local | `Runs on this machine. Nothing leaves this device.` |

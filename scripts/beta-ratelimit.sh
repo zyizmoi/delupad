@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# Create the WAF rate-limiting rule that caps abuse (and cost) on the
-# beta download host (docs/beta/hosting.md): at most 20 requests per
-# 10 seconds per IP on the disk-image paths of beta.example.com,
-# blocked for 10 seconds once tripped. The rule is shaped for the Free
+# Create or update the WAF rate-limiting rule that caps abuse (and cost) on
+# the beta download host (docs/beta/hosting.md): at most 20 requests per
+# 10 seconds per IP (per Cloudflare location) on the download paths of
+# beta.example.com (/releases/* and /beta/*, and /downloads/* while the
+# Worker still redirects it), blocked for 10 seconds once tripped. The rule is shaped for the Free
 # plan this zone is on: Path fields only in expressions (no http.host,
 # which is Pro+), the wildcard operator (the matches regex operator is
 # Business+), IP as the only counting characteristic, and 10-second
@@ -11,13 +12,14 @@
 # rule is included on the Free plan, and this is it.
 #
 #   scripts/beta-ratelimit.sh            print the plan, create nothing
-#   scripts/beta-ratelimit.sh --go       create the rule through the signed-in cf CLI
+#   scripts/beta-ratelimit.sh --go       create or update the rule through the signed-in cf CLI
 #
 # Nothing changes without --go. With --go the script reads the zone's
 # http_ratelimit phase entry point ruleset (cf rulesets entrypoint get),
 # appends the rule when the ruleset exists, creates the ruleset with
-# the rule when it does not, and does nothing when a rule with the same
-# description is already there. No token is handled, stored or printed
+# the rule when it does not, and replaces the rule in place when one with
+# the same description is already there (so a changed path list or limit
+# lands without a second rule). No token is handled, stored or printed
 # by this script: cf uses its own signed-in session for the maintainer-cloudflare-account
 # account (set DELU_BETA_CF_PROFILE only if a different cf profile is
 # wanted, DELU_BETA_ZONE only for a different zone). The --go path
@@ -32,7 +34,9 @@ DESCRIPTION="Delupad beta downloads rate limit"
 PERIOD=10
 REQUESTS=20
 MITIGATION=10
-EXPRESSION='(http.request.uri.path wildcard "/releases/*" or http.request.uri.path wildcard "/beta/*")'
+# The big files live under /releases/* and /beta/*; /downloads/* is the address that was live
+# for a few hours on 19 Dec 2026, covered while the Worker redirects it (delete it with the redirect).
+EXPRESSION='(http.request.uri.path wildcard "/releases/*" or http.request.uri.path wildcard "/beta/*" or http.request.uri.path wildcard "/downloads/*")'
 GO=0
 
 die() { echo "beta-ratelimit.sh: $*" >&2; exit 1; }
@@ -55,8 +59,8 @@ case $ZONE in
     ;;
 esac
 
-RULE_JSON=$(printf '{"description":"%s","expression":"(http.request.uri.path wildcard \\"/releases/*\\" or http.request.uri.path wildcard \\"/beta/*\\")","action":"block","ratelimit":{"characteristics":["ip.src"],"period":%s,"requests_per_period":%s,"mitigation_timeout":%s}}' "$DESCRIPTION" "$PERIOD" "$REQUESTS" "$MITIGATION")
-RULESET_JSON=$(printf '{"name":"default","kind":"root","phase":"http_ratelimit","description":"Rate limiting rules for %s","rules":[%s]}' "$ZONE" "$RULE_JSON")
+RULE_JSON=$(printf '{"description":"%s","expression":"%s","action":"block","ratelimit":{"characteristics":["cf.colo.id","ip.src"],"period":%s,"requests_per_period":%s,"mitigation_timeout":%s}}' "$DESCRIPTION" "${EXPRESSION//\"/\\\"}" "$PERIOD" "$REQUESTS" "$MITIGATION")
+RULESET_JSON=$(printf '{"name":"default","kind":"zone","phase":"http_ratelimit","description":"Rate limiting rules for %s","rules":[%s]}' "$ZONE" "$RULE_JSON")
 
 CFARGS=()
 if [ -n "${DELU_BETA_CF_PROFILE:-}" ]; then
@@ -66,7 +70,7 @@ fi
 print_plan() {
   printf 'Delupad beta rate-limit plan\n'
   printf '  zone:       %s\n' "$ZONE"
-  printf '  scope:      paths /releases/ and /beta/ in zone %s (Free has no Host field, so the rule is path-only)\n' "$ZONE"
+  printf '  scope:      paths /releases/, /beta/ and /downloads/ in zone %s (Free has no Host field, so the rule is path-only)\n' "$ZONE"
   printf '  limit:      %s requests per %s seconds per IP, block %s seconds\n' "$REQUESTS" "$PERIOD" "$MITIGATION"
   printf '  expression: %s\n' "$EXPRESSION"
   printf '  rule JSON:  %s\n' "$RULE_JSON"
@@ -77,6 +81,7 @@ print_plan() {
   done
   printf ' --zone %s rulesets entrypoint get http_ratelimit\n' "$ZONE"
   printf '    then cf ... rulesets rules create <ruleset id> --body <rule JSON>          (append)\n'
+  printf '    or   cf ... rulesets rules update <rule id> --ruleset-id <ruleset id> --body <rule JSON>   (the rule is there: replace it)\n'
   printf '    or   cf ... rulesets create --body <ruleset JSON with the rule inside>    (no entry point yet)\n'
 }
 
@@ -94,8 +99,9 @@ ENTRYPOINT=$(mktemp "${TMPDIR:-/tmp}/delu-beta-ratelimit.XXXXXX")
 trap 'rm -f "$ENTRYPOINT"' EXIT
 
 if cf ${CFARGS[@]+"${CFARGS[@]}"} --zone "$ZONE" rulesets entrypoint get http_ratelimit >"$ENTRYPOINT" 2>/dev/null; then
-  # Prints EXISTING when our rule is already in the ruleset, else its id.
-  RULESET_ID=$(python3 -c '
+  # Prints "<ruleset id>|<rule id>": the rule id is empty when our rule (matched by its
+  # description) is not in the ruleset yet.
+  FOUND=$(python3 -c '
 import json
 import sys
 
@@ -104,19 +110,23 @@ with open(sys.argv[1], encoding="utf-8") as handle:
 ruleset = data.get("result") if isinstance(data, dict) else None
 if not isinstance(ruleset, dict):
     ruleset = data if isinstance(data, dict) else {}
+rule_id = ""
 for rule in ruleset.get("rules") or []:
     if isinstance(rule, dict) and rule.get("description") == sys.argv[2]:
-        print("EXISTING")
-        sys.exit(0)
-print(ruleset.get("id") or "")
+        rule_id = rule.get("id") or ""
+        break
+print((ruleset.get("id") or "") + "|" + rule_id)
 ' "$ENTRYPOINT" "$DESCRIPTION")
-  if [ "$RULESET_ID" = "EXISTING" ]; then
-    echo "rate-limit rule '$DESCRIPTION' already exists in zone $ZONE; nothing created."
-    exit 0
-  fi
+  RULESET_ID=${FOUND%%|*}
+  RULE_ID=${FOUND#*|}
   [ -n "$RULESET_ID" ] || die "could not read the http_ratelimit ruleset id from the cf output; create the rule in the dashboard instead (hosting.md)"
-  cf ${CFARGS[@]+"${CFARGS[@]}"} --zone "$ZONE" rulesets rules create "$RULESET_ID" --body "$RULE_JSON"
-  echo "Created rate-limit rule '$DESCRIPTION' in zone $ZONE (appended to ruleset $RULESET_ID)."
+  if [ -n "$RULE_ID" ]; then
+    cf ${CFARGS[@]+"${CFARGS[@]}"} --zone "$ZONE" rulesets rules update "$RULE_ID" --ruleset-id "$RULESET_ID" --body "$RULE_JSON"
+    echo "Updated rate-limit rule '$DESCRIPTION' in zone $ZONE (rule $RULE_ID of ruleset $RULESET_ID)."
+  else
+    cf ${CFARGS[@]+"${CFARGS[@]}"} --zone "$ZONE" rulesets rules create "$RULESET_ID" --body "$RULE_JSON"
+    echo "Created rate-limit rule '$DESCRIPTION' in zone $ZONE (appended to ruleset $RULESET_ID)."
+  fi
 else
   cf ${CFARGS[@]+"${CFARGS[@]}"} --zone "$ZONE" rulesets create --body "$RULESET_JSON"
   echo "Created the http_ratelimit entry point ruleset for zone $ZONE with rule '$DESCRIPTION'."

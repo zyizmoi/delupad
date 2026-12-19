@@ -180,8 +180,6 @@ pub(crate) struct Flow {
     /// 0 the intro, 1 where your notes live, 2 start typing, 3 the Graph, 4 how it
     /// looks, 5 Meet Delu.
     pub step: usize,
-    /// The similar-notes model was found on this device (None: not checked yet).
-    pub meaning_present: Option<bool>,
     /// The card's keyboard scope, kept across screens.
     pub scope: Option<crate::design::focus::Scope>,
     /// Screen 2's sample: the heading and the block menu are showing.
@@ -722,7 +720,7 @@ impl Workspace {
         self.getting_started.since = Some(crate::design::motion::now());
         self.gs_stamp_graph();
         if SCREENS[self.getting_started.step].id == ScreenId::Graph {
-            self.gs_check_meaning(cx);
+            self.similar_check(cx);
         }
         if step == 0 && crate::design::motion::playful() {
             crate::delu_face::play(crate::delu_face::Moment::Peek, cx);
@@ -864,7 +862,7 @@ impl Workspace {
             }
         }
         if SCREENS[self.getting_started.step].id == ScreenId::Graph {
-            self.gs_check_meaning(cx);
+            self.similar_check(cx);
         }
         // Item 89: the place saved is the screen now showing; a forward
         // step also marks the screen just left passed or skipped.
@@ -982,55 +980,10 @@ impl Workspace {
         }
     }
 
-    /// The similar-notes switch on the merged Graph screen: the same preference and
-    /// download path as Settings › Connections and graph (`sync_set_meaning_search`).
+    /// The similar-notes switch on the merged Graph screen: a press writes what the row in
+    /// Settings › Delu AI writes.
     pub(crate) fn gs_toggle_similar(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.sync_set_meaning_search(on, cx);
-    }
-
-    /// Once per window, finds whether the search model is already on this device (a
-    /// reinstall keeps the cache): if it is and the preference is on, arms the same
-    /// download path, which loads it and lands on "On this device". The check is a
-    /// background read of the model files; nothing is fetched here.
-    fn gs_check_meaning(&mut self, cx: &mut Context<Self>) {
-        use crate::delu_sync::EmbedPhase;
-        if self.getting_started.meaning_present.is_some() {
-            return;
-        }
-        if !crate::delu_sync::prefs::get().meaning_search {
-            self.getting_started.meaning_present = Some(false);
-            return;
-        }
-        if !matches!(self.sync.embed, EmbedPhase::Off) || self.sync.embed_armed {
-            self.getting_started.meaning_present = Some(true);
-            return;
-        }
-        self.getting_started.meaning_present = Some(false);
-        #[cfg(not(target_family = "wasm"))]
-        cx.spawn(async move |this, cx| {
-            let present = cx
-                .background_executor()
-                .spawn(async {
-                    crate::delu_sync::embed::present(
-                        &crate::delu_sync::embed::cache_dir(),
-                        &crate::delu_sync::embed::MODEL_FILES,
-                    )
-                })
-                .await;
-            let _ = this.update(cx, |w, cx| {
-                if !present {
-                    return;
-                }
-                w.getting_started.meaning_present = Some(true);
-                if crate::delu_sync::prefs::get().meaning_search {
-                    w.sync_set_meaning_search(true, cx);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        #[cfg(target_family = "wasm")]
-        let _ = cx;
+        self.set_similar_row(on, cx);
     }
 
     /// Loads the four bundled page themes for screen 4 (How it looks), once per window: the Settings
@@ -1860,14 +1813,13 @@ fn paint_gs_graph(
             a,
             b,
             style,
-            proposed: false,
             arrow: false,
             tile: None,
             count: 1,
             src: None,
             vis: true,
         };
-        let st = paint::stroke_of(style, false, 1).faded(alpha);
+        let st = paint::stroke_of(style, 1).faded(alpha);
         if let Some(p) = paint::line_path(&[&edge], o, &st, 0.) {
             window.paint_path(p, st.color());
         }
@@ -2231,7 +2183,7 @@ impl Workspace {
         }
     }
 
-    /// The deferred layer (priority `FLOW_LAYER`: under the consent sheet at 12). The scrim takes the
+    /// The deferred layer (priority `FLOW_LAYER`: under the consent sheet at 21). The scrim takes the
     /// click; the card is centred on desktop and medium widths and a bottom sheet on a
     /// phone. Leaving keeps the last screen drawn, inert, for its exit fade.
     pub(crate) fn getting_started_layer(
@@ -4067,17 +4019,11 @@ impl Workspace {
             window.request_animation_frame();
         }
         let link_t = gs_link_t(self.getting_started.graph_linked, link_age_ms, playful);
-        // The switch's state and what the picture shows, from the one download path
-        // Settings uses: off, landing (progress), or on this device.
+        // The switch stands where the row in Settings stands; the picture shows the files
+        // off, landing (progress), or on this device.
         let phase = self.sync.embed.clone();
-        let pref_on = crate::delu_sync::prefs::get().meaning_search;
-        let present = self.getting_started.meaning_present == Some(true);
-        let busy = matches!(
-            phase,
-            EmbedPhase::Verifying | EmbedPhase::Downloading | EmbedPhase::Loading
-        );
-        let ready = phase == EmbedPhase::Ready;
-        let on = ready || busy || (present && pref_on);
+        let present = self.sync.similar_files == crate::delu_sync::SimilarFiles::Kept;
+        let on = self.similar_facts().row().on();
         let pct =
             crate::delu_sync::embed::percent_of(self.sync.embed_received, self.sync.embed_total);
         // The switch's hand on the picture: the same-thing lines fade in as the model
@@ -4274,18 +4220,18 @@ impl Workspace {
         let fact: String = match &phase {
             EmbedPhase::Downloading => match pct {
                 Some(p) if self.sync.embed_verifying => {
-                    format!("Checking the model on this device\u{2026} {p}%")
+                    format!("Checking the files on this device\u{2026} {p}%")
                 }
                 Some(p) => format!("Downloading \u{b7} {p}%"),
                 None => "Downloading\u{2026}".to_owned(),
             },
-            EmbedPhase::Verifying => "Checking the model on this device\u{2026}".to_owned(),
-            EmbedPhase::Loading => "Loading the model on this device\u{2026}".to_owned(),
+            EmbedPhase::Verifying => "Checking the files on this device\u{2026}".to_owned(),
+            EmbedPhase::Loading => "Loading similar notes on this device\u{2026}".to_owned(),
             EmbedPhase::Failed(e) => crate::delu_sync::embed::failed_copy(e),
             EmbedPhase::Ready => {
                 tr("已在此设备上。无需密钥。", "On this device. No key needed.").to_owned()
             }
-            EmbedPhase::Off if present && pref_on => {
+            EmbedPhase::Off if present && on => {
                 tr("已在此设备上。无需密钥。", "On this device. No key needed.").to_owned()
             }
             EmbedPhase::Off => tr(
@@ -4322,7 +4268,7 @@ impl Workspace {
                         crate::settings::switch_labeled(
                             "gs-similar",
                             on,
-                            tr("查找主题相同的笔记", "Find notes about the same thing"),
+                            tr("查找相似的笔记", crate::delu_ai_page::SIMILAR_TITLE),
                         )
                         .report_bounds()
                         .on_click(cx.listener(move |w, _, _, cx| w.gs_toggle_similar(!on, cx))),
@@ -4332,7 +4278,7 @@ impl Workspace {
                             .text_size(px(13.5))
                             .font_weight(FontWeight(650.))
                             .text_color(c(Token::Ink))
-                            .child(tr("查找主题相同的笔记", "Find notes about the same thing")),
+                            .child(tr("查找相似的笔记", crate::delu_ai_page::SIMILAR_TITLE)),
                     )
                     .children(retry),
             )

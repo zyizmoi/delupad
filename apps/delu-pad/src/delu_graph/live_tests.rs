@@ -109,17 +109,19 @@ fn run(
 
 fn totals_of(
     data: &delu_graph::GraphData,
+    cards: &delu_graph::Cards,
     areas: &[delu_graph::AreaView],
     area_of: &dyn Fn(&delu_graph::NoteKey) -> Option<u32>,
     tensions: usize,
     proposed: usize,
     mine: Vec<(String, usize)>,
 ) -> Totals {
-    let scene = Scene::build(data, &[], areas, area_of, &std::collections::HashMap::new());
+    let empty = std::collections::HashMap::new();
+    let scene = Scene::build(data, cards, &[], areas, area_of, &empty);
     Totals {
         notes: data.note_nodes().count(),
         areas: areas.len(),
-        connections: scene.connections,
+        connections: scene.edges.len(),
         tensions,
         proposed,
         mine,
@@ -143,10 +145,11 @@ fn live(cx: &mut VisualTestContext, ws: &Entity<Workspace>, watch: &str) -> Opti
         let areas = g.areas();
         Some(totals_of(
             data,
+            g.card_table()?,
             &areas,
             &|k| g.area_of(k),
             g.tensions(None).len(),
-            g.proposals(None).len(),
+            g.found_edges(None).len(),
             group_counts(g.connections(watch)),
         ))
     })
@@ -167,10 +170,11 @@ fn fresh(lib: &Path, watch: &str) -> Totals {
     let data = core.petgraph().unwrap().data();
     let t = totals_of(
         data,
+        core.card_table(),
         &core.areas(),
         &|k| core.area_of(k),
         core.tensions(None).len(),
-        core.proposals(None).len(),
+        core.found_edges(None).len(),
         group_counts(core.connections(watch)),
     );
     let _ = std::fs::remove_dir_all(cache);
@@ -234,6 +238,7 @@ fn graph_open<'a>(
         w.graph.update(cx, |g, cx| {
             g.set_embedder(
                 Some((embedder(), crate::delu_graph::glue::EMBED_ID.to_owned())),
+                true,
                 cx,
             );
             g.set_env(
@@ -443,6 +448,7 @@ fn laid_out(
     let areas = core.areas();
     let scene = Scene::build(
         data,
+        core.card_table(),
         &pos,
         &areas,
         |k: &delu_graph::NoteKey| core.area_of(k),
@@ -578,7 +584,7 @@ fn first_layout_lands_with_no_embedder_at_default_prefs(cx: &mut TestAppContext)
     let (ws, cx) = open(cx, &lib);
     ws.update(cx, |w, cx| {
         // The startup wiring with meaning search off: no embedder, ever.
-        w.graph.update(cx, |g, cx| g.set_embedder(None, cx));
+        w.graph.update(cx, |g, cx| g.set_embedder(None, true, cx));
         w.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
     });
     run(cx, &ws, 20_000, |_| {});
@@ -674,9 +680,10 @@ fn a_graph_loaded_again_from_its_saved_state_is_the_graph_the_first_load_made(
     let _ = std::fs::remove_dir_all(lib);
 }
 
-/// Every tension the page can show has the two passages its wells promise.
+/// A tension shows the two passages a find rests on, each as its note has it, or none: the
+/// person's own "Disagrees" is listed too, and nothing is quoted for it.
 #[gpui::test]
-fn the_tensions_page_lists_only_evidence(cx: &mut TestAppContext) {
+fn the_tensions_page_quotes_only_what_the_notes_say(cx: &mut TestAppContext) {
     let lib = demo_copy();
     let (ws, vcx) = graph_open(cx, &lib);
     let list = ws.read_with(vcx, |w, cx| {
@@ -686,9 +693,17 @@ fn the_tensions_page_lists_only_evidence(cx: &mut TestAppContext) {
             .collect::<Vec<_>>()
     });
 
+    assert!(!list.is_empty(), "the demo library has tensions");
     for t in list {
-        assert_eq!(t.edge.quotes.len(), 2);
-        assert!(t.edge.quotes.iter().all(|q| !q.exact.is_empty()));
+        assert!(matches!(t.edge.quotes.len(), 0 | 2), "{:?}", t.edge.quotes);
+        for q in &t.edge.quotes {
+            let text = std::fs::read_to_string(lib.join(q.note.as_str())).expect("the note");
+            assert!(
+                !q.exact.is_empty() && text.contains(&q.exact),
+                "{}",
+                q.exact
+            );
+        }
     }
     let _ = std::fs::remove_dir_all(lib);
 }

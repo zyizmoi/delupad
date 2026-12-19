@@ -18,6 +18,9 @@ mod build_libraries;
 #[path = "render_tests/card_keys.rs"]
 mod card_keys;
 
+mod ai_page;
+mod cards;
+
 mod check_nav;
 #[cfg(not(target_family = "wasm"))]
 #[path = "render_tests/comment_undo.rs"]
@@ -44,6 +47,8 @@ mod formatting;
 mod getting_started;
 mod graph;
 
+mod last_line;
+
 mod held_keys;
 mod held_outside;
 #[path = "render_tests/held_platforms.rs"]
@@ -64,6 +69,11 @@ mod menu_keys;
 mod navigation;
 
 mod new_note;
+
+#[cfg(not(target_family = "wasm"))]
+mod notes_kept;
+
+mod one_yes;
 
 mod overlap_marks;
 
@@ -89,6 +99,8 @@ mod region_counts;
 mod settings;
 
 mod sidebar;
+mod similar_load;
+mod similar_off;
 
 mod surfaces;
 
@@ -246,6 +258,318 @@ impl PermGuard {
 impl Drop for PermGuard {
     fn drop(&mut self) {
         self.thaw();
+    }
+}
+
+/// What a render test changes on its own thread (the motion level, the system's reduced-motion
+/// request, a frozen animation clock, a touch device), put back to the defaults when the guard goes,
+/// at the end of the test or when it unwinds. These settings are thread-locals, and libtest reuses
+/// its threads: a test that set one and panicked before its last line used to leave it set for the
+/// next test on the thread, which then failed for no reason of its own. Only what this guard set is
+/// put back, so a guard for the touch device inside a test with a frozen clock leaves the clock alone.
+/// It is the RAII guard that `PermGuard` is for permissions. Make it first in the test.
+#[must_use = "the settings are put back when this is dropped"]
+#[derive(Default)]
+pub(crate) struct Held {
+    level: bool,
+    reduced: bool,
+    frozen: bool,
+    reflow: bool,
+    touch: bool,
+}
+
+impl Held {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pin the Motion setting for this thread.
+    pub(crate) fn level(mut self, level: crate::design::motion::Level) -> Self {
+        crate::design::motion::set_test_level(Some(level));
+        self.level = true;
+        self
+    }
+
+    /// The system asks for reduced motion (or not).
+    pub(crate) fn reduced(mut self, on: bool) -> Self {
+        crate::design::motion::set_os_reduced(on);
+        self.reduced = true;
+        self
+    }
+
+    /// Every animation that begins from now on is pinned at `age` since its start.
+    pub(crate) fn frozen(mut self, age: std::time::Duration) -> Self {
+        crate::design::motion::freeze(Some(age));
+        self.frozen = true;
+        self
+    }
+
+    /// The app is a touch device (the phone shell), set before its window opens.
+    pub(crate) fn touch_app(mut self, cx: &mut TestAppContext) -> Self {
+        cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        self.touch = true;
+        self
+    }
+
+    /// The test sets the touch device itself, more than once; it is put back when the guard goes.
+    pub(crate) fn touches(mut self) -> Self {
+        self.touch = true;
+        self
+    }
+
+    /// The words glide when the width changes (the animated re-wrap), which tests keep off by default.
+    pub(crate) fn reflow(mut self) -> Self {
+        crate::design::motion::set_reflow_for_test(true);
+        self.reflow = true;
+        self
+    }
+
+    /// The same, for a guard that is already held (a scene whose "phone" step comes later).
+    pub(crate) fn set_touch(&mut self, cx: &mut VisualTestContext) {
+        cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+        self.touch = true;
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        if self.level {
+            crate::design::motion::set_test_level(None);
+        }
+        if self.reduced {
+            crate::design::motion::set_os_reduced(false);
+        }
+        if self.frozen {
+            crate::design::motion::freeze(None);
+        }
+        if self.reflow {
+            crate::design::motion::set_reflow_for_test(false);
+        }
+        if self.touch {
+            crate::delu_mobile::clear_touch_for_test();
+        }
+    }
+}
+
+/// What a [`Harness`] opens with.
+#[derive(Clone, Copy)]
+pub(crate) struct Setup<'t> {
+    /// A touch device: the phone shell.
+    pub touch: bool,
+    /// The Motion level, or the setting's own.
+    pub level: Option<crate::design::motion::Level>,
+    /// The system asks for reduced motion.
+    pub reduced: bool,
+    /// Animations pinned at this age since they began.
+    pub frozen: Option<std::time::Duration>,
+    /// The window's size, drawn once when it opens.
+    pub size: (f32, f32),
+    /// The note's Markdown (named Parking), or the usual one-paragraph note.
+    pub note: Option<&'t str>,
+}
+
+impl Default for Setup<'_> {
+    fn default() -> Self {
+        Self {
+            touch: false,
+            level: None,
+            reduced: false,
+            frozen: None,
+            size: (1440., 900.),
+            note: None,
+        }
+    }
+}
+
+/// A window over a temporary library, with the thread's settings held by a [`Held`]: the one way
+/// a render test opens, sets what it needs and cannot forget to put it back.
+///
+/// ```ignore
+/// let h = Harness::open(cx, Setup { touch: true, size: (390., 844.), ..Setup::default() });
+/// let (ws, cx) = (h.ws.clone(), &mut *h.cx);
+/// ```
+pub(crate) struct Harness<'a> {
+    pub ws: Entity<Workspace>,
+    pub cx: &'a mut VisualTestContext,
+    _held: Held,
+}
+
+impl<'a> Harness<'a> {
+    /// Sets `setup` on this thread, opens the window and draws it once at `setup.size`.
+    pub(crate) fn open(cx: &'a mut TestAppContext, setup: Setup<'_>) -> Self {
+        let mut held = Held::new().reduced(setup.reduced);
+        if let Some(level) = setup.level {
+            held = held.level(level);
+        }
+        if let Some(age) = setup.frozen {
+            held = held.frozen(age);
+        }
+        if setup.touch {
+            held = held.touch_app(cx);
+        }
+        let (ws, cx) = match setup.note {
+            Some(text) => open_with_text(cx, text),
+            None => open_with_note(cx),
+        };
+        draw(cx, &ws, setup.size);
+        Self {
+            ws,
+            cx,
+            _held: held,
+        }
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+    use crate::design::motion::{self, Level};
+
+    /// A test that sets motion state and panics leaves nothing set for the next one on its thread.
+    #[test]
+    fn held_state_is_put_back_when_the_test_panics() {
+        let crashed = std::panic::catch_unwind(|| {
+            let _held = Held::new()
+                .level(Level::Off)
+                .reduced(true)
+                .frozen(std::time::Duration::from_millis(500));
+            assert_eq!(motion::level(), Level::Off);
+            panic!("a test that fails before its last line");
+        });
+        assert!(crashed.is_err());
+        assert_ne!(
+            motion::level(),
+            Level::Off,
+            "the setting's own level is back"
+        );
+    }
+
+    /// A guard puts back only what it set: an inner one for the touch device leaves an outer
+    /// guard's level alone.
+    #[test]
+    fn a_guard_puts_back_only_what_it_set() {
+        let _outer = Held::new().level(Level::Gentle);
+        drop(Held::new());
+        assert_eq!(motion::level(), Level::Gentle);
+    }
+}
+
+/// Widths to draw a layout at: every `step` px, and every px where the layout changes form.
+///
+/// A bar or a page is laid out in pieces: between two widths where it changes form (a label folds, a
+/// control is dropped or comes back, a sidebar docks), every position moves by at most the change of
+/// width. So a rule that holds at the ends of a piece and at a step of `step` px between holds in the
+/// piece, and the risk sits at the walls between pieces (a switch point a few pixels off leaves a band
+/// where a control is pushed out). `at(w)` draws the window `w` px wide, asserts what the test asserts
+/// there, and returns what it drew: for each control, whether it is drawn and how wide.
+///
+/// Two walks, both from the narrowest width up, as a window is dragged wider: the first at every `step`
+/// finds the steps between which the form changes; the second draws the steps again and every width
+/// inside those. The order matters: the window keeps state between widths (the sidebar the window
+/// closed for lack of room stays closed until the room is back), so a width drawn out of order, by
+/// halving, is not the width a person reaches. Returns how many draws that took. A sweep of every pixel
+/// drew 1,001 widths for each of the 24 mixes of the Graph's bar (24,024 draws, over a minute in one
+/// test); this draws the same breakpoints, and every pixel at each, in about a tenth of that.
+pub(crate) fn sweep_widths(
+    lo: u32,
+    hi: u32,
+    step: u32,
+    mut at: impl FnMut(u32) -> Vec<(bool, f32)>,
+) -> usize {
+    // A control drawn in one form and not in the other, or one whose width changed by more than the
+    // window's own change (a flexible control grows with the window, a folded label jumps).
+    fn differ(a: &[(bool, f32)], b: &[(bool, f32)], by: u32) -> bool {
+        let by = f32::from(u16::try_from(by).unwrap_or(u16::MAX));
+        a.len() != b.len()
+            || a.iter()
+                .zip(b)
+                .any(|((da, wa), (db, wb))| da != db || (*da && *db && (wa - wb).abs() > by + 1.5))
+    }
+    let mut samples: Vec<u32> = (lo..=hi).step_by(step.max(1) as usize).collect();
+    if samples.last() != Some(&hi) {
+        samples.push(hi);
+    }
+    let mut draws = 0;
+    let mut forms = Vec::with_capacity(samples.len());
+    for &w in &samples {
+        forms.push(at(w));
+        draws += 1;
+    }
+    let mut widths = Vec::new();
+    for (i, pair) in samples.windows(2).enumerate() {
+        widths.push(pair[0]);
+        if differ(&forms[i], &forms[i + 1], pair[1] - pair[0]) {
+            widths.extend(pair[0] + 1..pair[1]);
+        }
+    }
+    widths.push(hi);
+    for w in widths {
+        at(w);
+        draws += 1;
+    }
+    draws
+}
+
+#[cfg(test)]
+mod sweep_tests {
+    use super::sweep_widths;
+
+    /// A bar that drops its pen below 837 and folds a label below 1000 (a 40 px jump), with a
+    /// flexible control that grows with the window.
+    fn bar(w: u32) -> Vec<(bool, f32)> {
+        vec![
+            (w >= 837, 28.),
+            (true, if w >= 1000 { 120. } else { 80. }),
+            (true, w as f32 / 3.),
+        ]
+    }
+
+    #[test]
+    fn the_sweep_draws_every_width_at_each_change_of_form() {
+        let mut seen = Vec::new();
+        let count = sweep_widths(600, 1600, 20, |w| {
+            seen.push(w);
+            bar(w)
+        });
+        for w in (821..=837).chain(981..=1000) {
+            assert!(seen.contains(&w), "{w} drawn: {seen:?}");
+        }
+        assert!(seen.contains(&600) && seen.contains(&1600), "both ends");
+        assert_eq!(count, seen.len());
+        assert!(count < 200, "a tenth of 1,001 draws, not all: {count}");
+    }
+
+    /// The window keeps state between widths, so a walk must go up, in each of its two passes.
+    #[test]
+    fn each_walk_goes_up_as_a_dragged_window_does() {
+        let mut seen = Vec::new();
+        sweep_widths(600, 1600, 20, |w| {
+            seen.push(w);
+            bar(w)
+        });
+        let (first, second) = seen.split_at(51);
+        assert!(
+            first.windows(2).all(|p| p[0] < p[1]),
+            "the first walk: {first:?}"
+        );
+        assert!(second.windows(2).all(|p| p[0] < p[1]), "the second walk");
+    }
+
+    #[test]
+    fn a_bar_that_never_changes_form_is_drawn_at_the_steps_only() {
+        let count = sweep_widths(600, 1600, 20, |w| vec![(true, w as f32 / 2.)]);
+        assert_eq!(count, 102);
+    }
+
+    #[test]
+    fn the_last_step_is_the_top_even_when_it_is_not_a_multiple() {
+        let mut seen = Vec::new();
+        sweep_widths(600, 1010, 20, |w| {
+            seen.push(w);
+            vec![(true, 1.)]
+        });
+        assert_eq!(seen.last(), Some(&1010));
+        assert_eq!(seen.iter().filter(|w| **w == 1010).count(), 2);
     }
 }
 
@@ -1628,14 +1952,12 @@ fn v4_accept_move(
     check_slot: bool,
     change: impl FnOnce(&Entity<Workspace>, &mut VisualTestContext, f32) -> (f32, V4SlotRule),
 ) {
-    use crate::design::motion;
-    motion::set_test_level(Some(level));
+    let held = Held::new().level(level);
     let (ws, cx) = open_files(cx, &[(title.to_owned(), note.to_owned())]);
     // The held frame glides: run the app's real motion (the test switch)
     // frozen past the longest glide, so the frame the test measures is the
     // settled preview. The glide's own tests step it frame by frame.
-    motion::set_reflow_for_test(true);
-    motion::freeze(Some(std::time::Duration::from_millis(500)));
+    let _held = held.reflow().frozen(std::time::Duration::from_millis(500));
     draw(cx, &ws, (width, 900.));
     let block = block_with_text(&ws, cx, run);
     let text = body_text(&ws, cx, block);
@@ -1879,9 +2201,6 @@ fn v4_accept_move(
         original,
         "the undo restores the note"
     );
-    motion::freeze(None);
-    motion::set_reflow_for_test(false);
-    motion::set_test_level(None);
 }
 
 /// Lift `run` in `source_prefix` and hold it over `slot_word` in `target_prefix`.
@@ -3867,10 +4186,10 @@ fn drag_polish_selected(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> S
 }
 
 #[cfg(not(target_family = "wasm"))]
-struct GraphNoticeAndRow(gpui::Entity<Workspace>);
+struct GraphNotice(gpui::Entity<Workspace>);
 
 #[cfg(not(target_family = "wasm"))]
-impl gpui::Render for GraphNoticeAndRow {
+impl gpui::Render for GraphNotice {
     fn render(
         &mut self,
         _: &mut gpui::Window,
@@ -3879,12 +4198,7 @@ impl gpui::Render for GraphNoticeAndRow {
         use gpui::{ParentElement, Styled};
         self.0.update(cx, |w, cx| {
             let notice = w.gx_notice(cx);
-            let row = w.sync_search_row(cx);
-            gpui::div()
-                .relative()
-                .size_full()
-                .children(notice)
-                .child(row)
+            gpui::div().relative().size_full().children(notice)
         })
     }
 }

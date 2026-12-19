@@ -12,7 +12,8 @@ pub(crate) const KEEP: usize = 200;
 /// One relation check.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct UsageRecord {
-    /// When it started, Unix ms.
+    /// When it was sent, Unix ms. Written then, so a call that fails or is cut off by a quit
+    /// still counts toward the hour.
     pub(crate) at: i64,
     /// Provider and model, `anthropic/claude-haiku-5-5`.
     pub(crate) model: String,
@@ -40,6 +41,10 @@ pub(crate) struct UsageRecord {
     /// `mock`; the alias still reads those lines.
     #[serde(alias = "mock")]
     pub(crate) test_double: bool,
+    /// Part of "Check the whole library", which the person pressed: not counted in the hour,
+    /// which paces only what Delu starts by itself.
+    #[serde(default)]
+    pub(crate) pressed: bool,
 }
 
 impl UsageRecord {
@@ -68,7 +73,14 @@ impl UsageRecord {
             pairs: u8::try_from(pairs).unwrap_or(u8::MAX),
             proposed: u8::try_from(proposed).unwrap_or(u8::MAX),
             test_double,
+            pressed: false,
         }
+    }
+
+    /// The same record, marked as part of a check the person pressed (see [`Self::pressed`]).
+    pub(crate) fn pressed(mut self, pressed: bool) -> Self {
+        self.pressed = pressed;
+        self
     }
 }
 
@@ -105,6 +117,14 @@ impl UsageLedger {
         self.records.push_back(r);
         while self.records.len() > KEEP {
             self.records.pop_front();
+        }
+    }
+
+    /// Fills in the record of the call sent at `r.at`; adds it when there is none.
+    pub(crate) fn settle(&mut self, r: UsageRecord) {
+        match self.records.iter_mut().rev().find(|x| x.at == r.at) {
+            Some(x) => *x = r,
+            None => self.push(r),
         }
     }
 

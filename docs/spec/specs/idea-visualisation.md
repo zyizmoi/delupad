@@ -119,7 +119,7 @@ Sizes are logical px and follow design-notes §4 and §11. Every colour is an ex
 | `EXPANDS_ON` | 1.5 px dashed `--ink-3` (4 on, 3 off), arrowhead | | |
 | `PULLS_AGAINST` | Double 1.5 px line in plum line colour (`#a53d9f` / `#dc82d4`), not-equal glyph tile at midpoint (20 px, plum tint) | | The only coloured edge. Reuses the contradiction kind from design-notes §3 |
 | Proposed (not yet confirmed) | The relation's own line in `--ink-4`; its glyph tile gets a dashed outline. A relation with no tile (Backs up, Expands on) gets a dashed "+" tile while proposed | | Never colour alone. Proposed cards and rows use the same dashed outline |
-| Several relations between two notes | One line, in the strongest style (tension first, then backs up, expands on, same question, cites, links, similar, tags), with a count pill (mono 10 on `--paper-3`) at 30 % of its length | | The peek card lists them all. The status strip counts lines and connections apart |
+| Several relations between two notes | One line, in the strongest style (tension first, then backs up, expands on, same question, cites, links, similar, tags). The line is the pair's card: a similar topic beside a link or a mark adds nothing to it | | The peek card lists them all. The status strip and the chips count a pair once, as the Table and the side panel do |
 | Path | 2 px `--ink`, an arrowhead per step | | |
 | Between collapsed areas | One line per pair, 1 to 3 px by count, `--rule-2`; tensions keep the double plum line with a count on the tile | | |
 | Area label | Bricolage 650, 13 px, `--ink-2`; below it up to 3 keywords in Geist Mono 11 `--ink-3`, "·" separated | | Placed under the disc when the area is collapsed, under its hub note when it is open; collision-culled |
@@ -201,7 +201,7 @@ A note with no connection is listed, never drawn. The status strip counts both s
 
 ### 6.6 A 10-note library
 
-Everything fits. No areas (areas need at least 12 notes and 2 clusters of 3). Every node is labelled. Every edge type in the filter is drawn. Layout is the force layout, fit to the pane with 72 px margins. Loose notes line up along the bottom edge in the row of §6.5a, so they read as a list, not as scattered dots. Once a library has areas, they move into the "Loose notes n" pill (§6.4). The status strip separates connections from lines: "10 notes · 14 connections · 12 lines drawn: a pair with several relations shares one line and a count".
+Everything fits. No areas (areas need at least 12 notes and 2 clusters of 3). Every node is labelled. Every edge type in the filter is drawn. Layout is the force layout, fit to the pane with 72 px margins. Loose notes line up along the bottom edge in the row of §6.5a, so they read as a list, not as scattered dots. Once a library has areas, they move into the "Loose notes n" pill (§6.4). The status strip counts pairs, one a line: "10 notes · 12 connections".
 
 ### 6.7 A 2,000-note library and the hairball-avoidance state
 
@@ -875,7 +875,7 @@ The mockup designer listed places where the first draft of this spec could not b
 | 15 | Backs up and Expands on rows did not say which note backs up which | The same ← and → arrows as Links rows | §6.2 |
 | 16 | The layout switch was "Links · Meaning" in one section and gained "Table" in another | One switch: "Links · Table"; Meaning is not drawn until it works (v1.1) | §6.4 |
 | 17 | Chips had no state for "not available yet" | An unavailable state for indexing and the empty library; key caps only when a keyboard is attached | §6.5, §6.8 |
-| 18 | The status strip counted connections while the canvas drew fewer lines | The strip names both, and every "hidden" message offers the way back | §6.6, §6.8 |
+| 18 | The status strip counted connections while the canvas drew fewer lines | A connection is a pair and draws one line, so there is one count; every "hidden" message offers the way back | §6.6, §6.8 |
 | 19 | Tensions had no place for its own controls | A view row replaces the chip row in Tensions and in the Proposed queue | §6.12, §6.19 |
 | 20 | Table cells with nothing to show (strength of a link, evidence of a shared tag) | A dash for strength; the tag itself in the evidence column; a fixed Source vocabulary | §6.18 |
 

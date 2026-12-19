@@ -145,6 +145,16 @@ expect_lane "cargo test -p delu-pad --bin delu-pad <filter> -- --nocapture" plai
   cargo test -p delu-pad --bin delu-pad some_filter -- --nocapture
 expect_lane "cargo test -p delu-pad --release <filter>" plain "$qg_heavy" \
   cargo test -p delu-pad --release some_filter
+expect_lane "cargo nextest run -p delu-pad (full)" plain "$qg_heavy" cargo nextest run -p delu-pad
+expect_lane "cargo nextest run -p delu-pad <filter>" plain "$qg_light" cargo nextest run -p delu-pad some_filter
+expect_lane "cargo nextest run -p delu-pad -E <filterset>" plain "$qg_light" \
+  cargo nextest run -p delu-pad -E 'test(some_filter)'
+expect_lane "cargo nextest run -p delu-pad -P ci (the value is no filter)" plain "$qg_heavy" \
+  cargo nextest run -p delu-pad -P ci
+expect_lane "cargo nextest run -p delu-pad --cargo-profile release" plain "$qg_heavy" \
+  cargo nextest run -p delu-pad --cargo-profile release some_filter
+expect_lane "cargo nextest run -p delu-md (small crate, full)" plain "$qg_light" cargo nextest run -p delu-md
+expect_lane "cargo nextest list is not a test run (unknown: heavy)" plain "$qg_heavy" cargo nextest list -p delu-md
 expect_lane "cargo test -p delu-md (small crate, full)" plain "$qg_light" cargo test -p delu-md
 expect_lane "cargo test --workspace" plain "$qg_heavy" cargo test --workspace
 expect_lane "cargo test --workspace --exclude foo (the value is no filter)" plain "$qg_heavy" \

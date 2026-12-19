@@ -1,5 +1,6 @@
 import { bindings, defineConfig, triggers } from "cf/config";
 
+import { DOWNLOAD_ROUTE_PATHS, MOVED_ROUTE_PATHS } from "./src/host.ts";
 import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
 
 export default defineConfig({
@@ -20,19 +21,13 @@ export default defineConfig({
 			logs: { enabled: true, invocationLogs: false },
 			traces: { enabled: false },
 		},
-		// Only the download paths (routeForPath in src/index.ts): the website
-		// is served on the same host by its Custom Domain, and a route wins
-		// over a Custom Domain, so "/*" would take the whole site. A pattern
-		// without "*" matches that one address (no query string).
-		triggers: [
-			"install.sh",
-			"SHA256SUMS",
-			"tester-guide.md",
-			"releases/*",
-			"beta/*",
-			"notes/*",
-		].map((path) =>
-			triggers.fetch({ pattern: `beta.example.com/${path}`, zone: "example.com" }),
+		// Only the download paths (routeForPath in src/index.ts): the website is
+		// served on the same host by its Custom Domain, and a route wins over a
+		// Custom Domain, so "/*" would take the whole site. /downloads/* is routed
+		// only for its 301 to the root path (src/host.ts). A pattern without "*"
+		// matches that one address (no query string).
+		triggers: [...DOWNLOAD_ROUTE_PATHS, ...MOVED_ROUTE_PATHS].map((path) =>
+			triggers.fetch({ pattern: `beta.example.com${path}`, zone: "example.com" }),
 		),
 		env: {
 			BETA_BUCKET: bindings.r2({ name: "delupad-beta" }),

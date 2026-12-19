@@ -31,6 +31,13 @@ pub(crate) fn sync_once(
     creds: &Credentials,
     now_secs: i64,
 ) -> Result<SyncReport, Error> {
+    // libgit2 is a transport of its own: it takes the same test rule as the others.
+    #[cfg(test)]
+    if !crate::delu_egress::test_may_reach_remote(&t.remote) {
+        return Err(Error::BadRemote(
+            "no network in tests: loopback only".into(),
+        ));
+    }
     let vault = GitVault::open_or_init(&t.root, GitConfig::new(t.device.clone()))?;
     vault.set_remote(&t.remote)?;
     let date = civil_date(now_secs);
@@ -117,6 +124,22 @@ mod tests {
         let d = std::env::temp_dir().join(format!("delu-sync-{name}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_test_cannot_sync_with_a_real_host() {
+        let root = temp("away");
+        let t = Target {
+            root: root.clone(),
+            device: "laptop".into(),
+            remote: "https://git.probe.invalid/notes.git".into(),
+        };
+        let err = sync_once(&t, &Credentials::none(), 1_796_342_400).unwrap_err();
+        assert!(
+            matches!(&err, Error::BadRemote(m) if m.contains("loopback only")),
+            "{err:?}"
+        );
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

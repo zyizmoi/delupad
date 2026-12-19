@@ -1,11 +1,16 @@
 import { env } from "cloudflare:workers";
 
+import { DOWNLOADS_BASE_PATH, MOVED_PREFIX } from "./host.ts";
+
 // Delupad beta downloads (docs/beta/hosting.md).
 //
 // Serves the public beta files from the R2 bucket bound as BETA_BUCKET and
 // counts each served download in Workers Analytics Engine (DOWNLOADS).
-// Only the allowlisted paths in routeForPath are served; anything else is
-// a 404 before the bucket is touched, and a missing object is a 404 too.
+// Only the allowlisted paths in routeForPath are served, at the root of the
+// host (DOWNLOADS_BASE_PATH); anything else is a 404 before the bucket is
+// touched, and a missing object is a 404 too. The same paths under
+// /downloads (MOVED_PREFIX, live for a few hours on 19 Dec 2026) answer 301
+// to the root path.
 //
 // One data point per GET that serves a body (200 or 206):
 //   blobs[0]   bucket key (canonical, see below)
@@ -16,7 +21,7 @@ import { env } from "cloudflare:workers";
 //   doubles[1] bytes served (the range length for a 206)
 //   indexes[0] bucket key
 // Nothing else is stored: no IP address, no full User-Agent, no identifier.
-// HEAD, 304, 404, 405 and 416 responses write no point. A download counts
+// HEAD, 301, 304, 404, 405 and 416 responses write no point. A download counts
 // once: doubles[0] is 1 only for a full GET (200) or a range starting at
 // byte 0; a resumed chunk (206 with offset > 0) still records its bytes
 // with doubles[0] 0, so one install is one download however it was fetched.
@@ -105,6 +110,10 @@ const DMG_FILE = /^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)-
 // generate_appcast's delta files. Same immutable versioned keys as the disk images.
 const ZIP_FILE =
 	/^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-macos-(?:arm64|x86_64)(?:-unsigned)?\.zip$/;
+// The Linux packages scripts/beta-upload.sh accepts beside the disk images:
+// delu-pad-<version>+<stamp>-<arch>.tar.gz and .AppImage (the tarball is what install.sh installs).
+const LINUX_FILE =
+	/^delu-pad-[A-Za-z0-9][A-Za-z0-9._+~-]*-(?:x86_64|aarch64)\.(?:tar\.gz|AppImage)$/;
 const BETA_VERSION = /^[A-Za-z0-9][A-Za-z0-9._-]*-beta\.[0-9]+$/;
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** The version in `delu-pad-<version>+<stamp>-...`, or "" when absent. */
@@ -184,7 +193,7 @@ export function routeForPath(pathname: string): BetaRoute | null {
 			contentType: DMG,
 		};
 	}
-	if (ZIP_FILE.test(file) || isDelta) {
+	if (ZIP_FILE.test(file) || LINUX_FILE.test(file) || isDelta) {
 		return {
 			key: `releases/${dirVersion}/${file}`,
 			kind: "archive",
@@ -283,6 +292,16 @@ function notFound(): Response {
 	return plainResponse("Not Found\n", 404, {});
 }
 
+// The /downloads address is in a few hands, so the 301 may be cached for an
+// hour but no longer: the redirect is removed once it is not used.
+function movedToRoot(url: URL, path: string): Response {
+	const location = new URL(`${DOWNLOADS_BASE_PATH}${path}${url.search}`, url).href;
+	return plainResponse("Moved Permanently\n", 301, {
+		location,
+		"cache-control": "public, max-age=3600",
+	});
+}
+
 function headersFor(object: R2Object | R2ObjectBody, route: BetaRoute): Headers {
 	const headers = new Headers();
 	object.writeHttpMetadata(headers);
@@ -347,11 +366,14 @@ export async function serveBetaDownload(
 	bindings: BetaDownloadsEnv,
 ): Promise<Response> {
 	const url = new URL(request.url);
-	const route = routeForPath(url.pathname);
+	const moved = url.pathname.startsWith(`${MOVED_PREFIX}/`);
+	const path = moved ? url.pathname.slice(MOVED_PREFIX.length) : url.pathname;
+	const route = routeForPath(path);
 	if (route === null) return notFound();
 	if (request.method !== "GET" && request.method !== "HEAD") {
 		return plainResponse("Method Not Allowed\n", 405, { allow: "GET, HEAD" });
 	}
+	if (moved) return movedToRoot(url, path);
 
 	if (request.method === "HEAD") {
 		const head = await bindings.BETA_BUCKET.head(route.key);

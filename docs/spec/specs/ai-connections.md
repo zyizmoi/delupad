@@ -138,7 +138,7 @@ need; "1 disagrees" and "1 pulls against" fail there.)
 | Supporting passages | Agrees, everywhere (card, menu, Graph line, legend, table) | This note agrees with it, It agrees with this note, Agrees with this note, Backs up (the arrow keeps the `supports:` direction) |
 | Developing a note | Expands on | (kept; no plainer word exists) |
 | A relation Delu found | "Found by Delu", at the foot of the open menu, nowhere else | Proposed, Suggested, Confirm, "not yet confirmed", "counts only if you confirm it" |
-| Same subject, found on the device | Similar topic (card line, group heading, Graph legend and table); Find similar notes (Settings row, last line); similar notes (every other sentence) | Find notes on a similar topic, Similar, Similar passages, Similar while you write, Find notes about the same thing, earlier-note search, search model, by meaning; Near this paragraph as a feature name (group heading may stay) |
+| Same subject, found on the device | Similar (filter chip, group heading, Graph filter); Similar topic (card line, table); Find similar notes (Settings row, last line); similar notes (every other sentence) | Find notes on a similar topic, Similar, Similar passages, Similar while you write, Find notes about the same thing, earlier-note search, search model, by meaning; Near this paragraph as a feature name (group heading may stay) |
 | Asked twice | Same question, only as the "?" line's legend word | (kept) |
 | A link the person made | Linked (card, Graph line, legend, table); Just linked in the menu; Links where it is counted (filter, group) | You link to it, It links here, Linked here, Just a link; Similar topic on a linked note |
 | Where a card comes from | One line at the foot of its open menu: Linked in this note / Linked in <title> / Found on this device, no AI / Found by Delu / Marked in <title> (§5.5) | From your link, a sign on the card, "found by meaning 0.62" |
@@ -235,6 +235,11 @@ changing it. A keeps every combination a person has set (§7).
      while reading and pair checks (§3). Off means neither. On
      by default, like every row (§6). The two halves are single
      features in More: the compare switch and the Tension kind.
+     With the compare switch off in More the row stays on, because
+     disagreements are still found while reading, and its sentence says
+     so: "Delu checks the paragraph you write. Comparing notes is
+     switched off in More." Switching the row off and on again turns
+     both halves on.
      Until the download is there only margin tensions by keywords run (§3).
      This switch is the only way to turn it off again. Then what Delu
      found leaves the list, the counts and the Graph; what the person
@@ -295,9 +300,9 @@ so readers in Journal notes currently get automatic questions and
 their passages can be sent for tensions. Migration consequence: on
 first run after the update, a person with Journal notes (or any
 skipped folder with notes) and questions on sees one line in the app,
-once: "Delu now skips Journal completely, as you set. It will not read
-those notes on its own. [Keep the skip] [Let Delu read Journal]".
-Let Delu read Journal removes the Journal chip (the way back); Keep
+once: "Delu no longer reads your Journal by itself. [OK] [Let Delu read
+it]" (two folders are named, three or more are counted: "3 of your
+folders"). Let Delu read it removes the chip (the way back); OK
 dismisses. Remembered in a new pref (`skip_notice_seen`); never shown
 twice, never blocks writing. Nobody's provider, consent or cadence
 changes with it.
@@ -315,12 +320,20 @@ full bar, When held), `s-off` (all rows off). Dark labelled dark.
 
 Anatomy is the landing branch's (gallery `connections.html`), kept:
 panel header "Connections" + count + graph/close buttons; one filter
-row All / Tensions / Related / Links with counts, selected on paper-3;
+row All / Tensions / Similar / Links with counts, selected on paper-3;
 groups with right counts; one kind of card for every relation (§5.1);
 Near this paragraph
 cards; Links rows; footer dot + status, action button when stopped.
-The Graph view uses the same filter row (same pref object, counts in
-both) and the same words; its side panel is this panel. Changes from
+The Graph keeps its own row, one chip per line type, which is also its
+legend. Both views share one set of hidden line types (kept while the app
+runs, not on disk): the list's four chips are ready-made sets over it
+(All: nothing hidden; Tensions: only Tensions; Links: only Links;
+Similar: everything but Links and Tensions), a choice in one view shows in
+the other, and a set made in the Graph that is none of the four leaves no
+list chip chosen. While something is hidden, each view says which in its
+status line ("Links and Tensions hidden", "Only Tensions shown"), and
+"Show all" there brings everything back. Same words in both: Links,
+Similar, Tensions. The Graph's side panel is this panel. Changes from
 landing, words only:
 
 - The raised tension card with its buttons goes; a tension is a card like
@@ -380,6 +393,11 @@ is the other note: `confirm.rs::confirm_relation`. That changes.)
   You can only change it in that note." and a last row, **Open that
   note**, goes there. Without this a pick would seem to do nothing: the
   other note's mark would still stand.
+- **From the Graph** (its line cards and the Tensions page) the card is seen
+  from the open note when it is one of the two. When neither is open, no
+  note is written: the choices that would write are disabled, the foot names
+  where the relation was picked, or says "Open &lt;title&gt; to change it.",
+  and **Open that note** goes there.
 - **Marks in both notes.** The same word: the menu works for the mark in
   this note, and the foot says "Also marked in <title>." Taken back, the
   card keeps the word, now as the other note's mark, and the message says
@@ -390,8 +408,10 @@ is the other note: `confirm.rs::confirm_relation`. That changes.)
 - A failed write changes nothing and says "Could not save. Nothing
   changed." with Try again. A note that cannot be changed shows the words
   without the arrow, and no menu.
-- A marked card keeps its place until the list is next opened; then
-  disagreeing notes stand under Tensions. Filter counts change at once.
+- A marked card keeps its place until the Undo message goes, so it never
+  moves from under the pointer; then disagreeing notes stand under
+  Tensions, and headings, counts and chips agree. Filter counts change at
+  once.
 - Motion: the menu opens in 160 ms; the new Graph line is drawn in
   240 ms, the old one fades in 120 ms, the "≠" tile lands with
   `--spring-pop`. Off and reduced motion: at once.
@@ -414,7 +434,7 @@ to be written into a note to show a relation.
 
 - **The card is like every other**: the relation line in full colour with
   the same menu, the title that opens the note, the passage. It is counted
-  under Tensions or Related, and the Graph draws the full line, at once.
+  under Tensions or Similar, and the Graph draws the full line, at once.
 - **Delu's question stays** under the passage, as plain text: "Could the
   new homes keep a few spaces for people who cannot walk far?". Sans and
   ink, no button. It stays while the relation it asks about stands, also
@@ -473,6 +493,9 @@ than one.
 - In a build before 0.3.0, and on a device that cannot run a local model
   (phones), the Set up line says "Needs your own API key." The rest of the
   table is the same on phones.
+- **The Graph's strip** says the same words with the same button and ×,
+  and ×'s one stored choice covers both. A press there looks at no note.
+  A build that cannot find similar notes keeps its own sentence there.
 - **An empty list** ("Nothing here yet.") has the same line under it, in each
   of the six cases.
 
@@ -601,7 +624,7 @@ Every place with Confirm, Suggested or Proposed today, read in code 16 Dec
 | Place | Today | After |
 |---|---|---|
 | List, proposal card (`delu_graph/ui/panel.rs::gx_proposal_card` :1093) | dashed card, "proposed · 2 min ago", Confirm (A), Not related (D), Open, "Confirm writes supports: in …" | gone; the card of §5.1 |
-| List, group "Proposed · by Delu" and rows "… · proposed" (`panel.rs` :1400, :1437) | own group, outside the counts (`core.rs` :627) | gone; finds stand in Tensions and Related, counted |
+| List, group "Proposed · by Delu" and rows "… · proposed" (`panel.rs` :1400, :1437) | own group, outside the counts (`core.rs` :627) | gone; finds stand in Tensions and Similar, counted |
 | Compare in the list (`panel.rs` :908) | "Keep both · link as Pulls against" | gone; the menu |
 | Graph, Tensions view (`ui/lists.rs` :477 to :498) | Open both, Confirm, Dismiss tension | the two passages, Delu's line and Open both stay; Confirm and Dismiss become the menu |
 | Graph, Proposed view (`ui/lists.rs::gx_proposed` :530, `Mode::Proposed` in `ui/mod.rs` :43) | queue with Confirm, Not related, Open both | gone |
@@ -669,8 +692,12 @@ ink-2 at weight 600 so that it reads as a name; a long title wraps.
   deleted the card becomes "Similar topic" at the next refresh.
 - A mark or a find on a linked note takes its place on the card, as on
   every card. Taken back, the card is "Linked" again.
-- Filters: Links counts every linked note, also a marked one. Related is
-  as before, similar notes and agreements.
+- The Graph and its table follow the card: two notes with a link or a relation
+  (Agrees, Disagrees, Expands on, Same question) have no similar line, no
+  Similar topic row and no count under Similar.
+- Filters: Links counts every linked note, also a marked one. Similar
+  (called Related until 16 Dec) holds similar notes, agreements, shared
+  sources and tags, under one heading of the same word.
 - The sentence is read from the open notes and the link index, when the
   menu opens. Nothing is stored and nothing is sent.
 - "No AI" is meant literally: the 30 MB file is a fixed table of word
@@ -816,7 +843,9 @@ changed default can never override a choice.
 switches keep their positions.
 
 **The daily limit bounds the cost**: reads and pair checks share it, and
-pair checks keep their own 6 an hour (§8).
+pair checks Delu starts by itself keep their own 6 pairs an hour (§8).
+Check the whole library is the person's own press: the hour neither holds it nor counts it,
+only the daily limit does; its cost is named before the press and Stop ends it.
 
 ### 6.1 The 30 MB download
 
@@ -870,7 +899,8 @@ table is §10.2; the rules that decide it:
   Check me answers that Delu is off), chosen only by the person.
 - Agree row: new `tensions_row`, migration = Tension kind on today, so
   margin tensions continue exactly as today. Row off mutes margin tensions
-  and pair checks; row on restores both, each with its own switch in More.
+  and pair checks; a press that switches the row on turns both on, each
+  with its own switch in More.
 - Compare switch: today's `ai_relations` defaults to off and is always
   saved, so an old file cannot tell "switched off" from "never touched".
   It becomes `compare`: unset (follows the default, on) / on / off.
@@ -921,7 +951,9 @@ paragraph: at most 6 reads by the 90 s spacing, realistically 2 to 4,
 about $0.0006 to $0.004; pair checks, on by default since 16 Dec, about 1 pair per 10 min
 under the internal throttle, about $0.0001; Similar, 0 tokens. The triggers and the throttle stay
 the same; what is new is that a new person pays for pair checks too: at
-most 6 calls an hour, so under $0.005 an hour, inside the daily limit.
+most 6 pairs an hour (the old stepper's words; the limit counts pairs, is filled from the usage
+log after a restart and counts failed calls), so at most 6 calls and under $0.005 an hour, inside
+the daily limit.
 The look after Turn on (§5.2) is one call. Per 150-note
 library pass: candidate pairs (a handful to a few dozen) × about
 $0.0005/5 pairs, exact estimate shown before running, inside the one
@@ -996,7 +1028,9 @@ pictures checked against §4/§5 frames.
    and pair check; §5.1 finds as ordinary cards and lines with Delu's
    question; everything in the table of §5.4 goes, with the texts named
    there; pair checks inside When; internal 6/hour throttle replaces the
-   setting. Merges together with the menu of slice 6: without it there is
+   setting. When stays usable while either of the two AI rows (ask
+   questions, agree or disagree) is on: with pair checks inside it, it is
+   no longer about questions alone. Merges together with the menu of slice 6: without it there is
    no way to say a find is wrong. Tests (delu-graph checks, delu-reader
    session, render):
    - **a low-confidence answer is not shown as a relation**: from a pair
@@ -1118,14 +1152,14 @@ pictures checked against §4/§5 frames.
 | Find notes about the same thing master + Download (Graph page) | **Find similar notes** row; download by the one yes (§6.1) or its row | unchanged (§7 rule) |
 | Similar switch (Graph page) | More single feature | unchanged (`similar`) |
 | Same question switch (Graph page) | More single feature | unchanged (`same_question`) |
-| How many similar per note (Graph page) | removed, fixed 5 | dropped |
+| How many similar per note (Graph page) | removed; 5 in a new library | a chosen number keeps working (`per_note`, up to 10) |
 | Folders left out chips (Graph page) | **Folders Delu skips** | unchanged value (`ignore_folders`); wider semantics §4.2 |
 | Legend preview (Graph page) | deleted (row pictures + Graph legend say it) | n/a |
 | Suggest how notes relate (Graph page) | More compare switch, on by default | `ai_relations` → `compare` unset/on/off (§7) |
-| Pairs compared per hour (Graph page) | removed; internal throttle 6/hour | dropped |
+| Pairs compared per hour (Graph page) | removed; internal throttle, 6/hour in a new library | a chosen number keeps working (`checks_per_hour`, up to 12) |
 | Check the whole library (Graph page) | Graph, beside the Tensions count | action unchanged |
 | Confirm fact paragraph (Graph page) | deleted; nothing to confirm (§5.1) | n/a |
-| Proposed view, count and palette entry (Graph) | deleted; finds count under Tensions and Related (§5.4) | unchanged events in `.delu/` |
+| Proposed view, count and palette entry (Graph) | deleted; finds count under Tensions and Similar (§5.4) | unchanged events in `.delu/` |
 | Show connections count (Graph page) | Graph menu | unchanged (`show_count`) |
 | First lines when zoomed in (Graph page) | Graph menu | unchanged (`excerpts`) |
 | Ideas in the Graph (Graph page) | Graph menu | unchanged (`idea_nodes`) |
@@ -1248,7 +1282,7 @@ Approved by the owner, 16 Dec 2026:
   neutral option that is not 'similar', since all we know is that the user
   linked those notes, but not how they are linked right?" "Linked"
   wins over what the device finds; "Similar" becomes "Similar topic"; the
-  open menu says where a card comes from. The filter Related stays.
+  open menu says where a card comes from. The filter Related stays (called Similar since 16 Dec).
 - **What Delu finds simply counts** (§5.1): "why is it still asking the
   user if AI is already connected and switched on?" No Suggested, no
   dashed card, no Confirm. Nothing is written into a note by a find; the

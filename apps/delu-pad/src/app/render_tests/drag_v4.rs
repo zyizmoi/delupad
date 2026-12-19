@@ -3,10 +3,10 @@
 //! Tests moved verbatim from `app::render_tests`; library data is temporary.
 
 use super::{
-    V4_P1, V4_P2, V4SlotRule, block_with_text, body_text, caret_point, draw, frame, glyph_map,
-    keep_last_by, open_files, open_with_text, painted_glyphs_at, plain_frame, select_across,
-    select_text, text_block, text_blocks, text_drag_active, v4_accept_move, v4_assert_rest_ink,
-    v4_carried_ink, v4_cross_accept_move, v4_expected_with_run, v4_glide_aim,
+    Held, V4_P1, V4_P2, V4SlotRule, block_with_text, body_text, caret_point, draw, frame,
+    glyph_map, keep_last_by, open_files, open_with_text, painted_glyphs_at, plain_frame,
+    select_across, select_text, text_block, text_blocks, text_drag_active, v4_accept_move,
+    v4_assert_rest_ink, v4_carried_ink, v4_cross_accept_move, v4_expected_with_run, v4_glide_aim,
     v4_glide_common_start, v4_glyphs_frame, v4_held_frame_is_the_dropped_paragraph, v4_hold_cross,
     v4_hold_run_at, v4_hold_run_at_named, v4_row_aims, v4_same_slot, v4_slot_ok,
     v4_sorted_positions,
@@ -886,20 +886,24 @@ fn text_drag_v4_a_slot_change_shapes_once(cx: &mut TestAppContext) {
 /// 1440, 1000 and 390, Off. One window per width; each drop is undone.
 /// The window is 1200 tall: at 900 the lowest press points sit under the
 /// drop's toast card (which takes taps by design, above the phone dock).
-#[gpui::test]
-fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
-    use crate::design::motion::{self, Level};
-    motion::set_test_level(Some(Level::Off));
+/// The three widths of the slot sweep: a desktop, a narrow window and a phone.
+const SWEEP_WIDTHS: [f32; 3] = [1440., 1000., 390.];
+
+/// The six run shapes of the slot sweep.
+const SWEEP_RUNS: [&str; 6] = [
+    "matters",
+    "measuring one thing",
+    "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap",
+    "Nobody is born",
+    "best argument I know.",
+    "Edwards built a whole course on this",
+];
+
+fn slot_sweep(cx: &mut TestAppContext, only_width: usize, only_run: usize) {
+    use crate::design::motion::Level;
+    let _held = Held::new().level(Level::Off);
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
-    let two_line = "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap";
-    let runs = [
-        "matters",
-        "measuring one thing",
-        two_line,
-        "Nobody is born",
-        "best argument I know.",
-        "Edwards built a whole course on this",
-    ];
+    let runs = SWEEP_RUNS;
     let edges = |text: &str| {
         let mut out = vec![0, text.len()];
         for (i, c) in text.char_indices() {
@@ -922,11 +926,15 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
         });
         out
     };
-    for (wi, width) in [1440., 1000., 390.].into_iter().enumerate() {
+    for (wi, width) in SWEEP_WIDTHS
+        .into_iter()
+        .enumerate()
+        .filter(|(i, _)| *i == only_width)
+    {
         let (ws, cx) = open_files(cx, &[(format!("sweep-{wi}"), note.clone())]);
         draw(cx, &ws, (width, 1200.));
         let block = block_with_text(&ws, cx, "Nobody is born");
-        for (ri, run) in runs.iter().enumerate() {
+        for (ri, run) in runs.iter().enumerate().filter(|(i, _)| *i == only_run) {
             let text = body_text(&ws, cx, block);
             let at = text.find(run).unwrap_or_else(|| panic!("run {ri} {run:?}"));
             // One lift gives the stable paragraph and its slot positions.
@@ -1181,13 +1189,52 @@ fn text_drag_v4_slot_sweep(cx: &mut TestAppContext) {
             );
         }
     }
-    motion::set_test_level(None);
 }
 
-/// The five QA placements A-E, every size and motion level: the held frame is
-/// the drop for each, with the slot read in the paragraph without the run.
-#[gpui::test]
-fn text_drag_v4_qa_a_e_every_size_and_level(cx: &mut TestAppContext) {
+macro_rules! slot_sweeps {
+    ($($width:ident: $w:literal => [$($run:ident: $r:literal,)*],)*) => {$(
+        mod $width {
+            use super::*;
+            $(
+                #[gpui::test]
+                fn $run(cx: &mut TestAppContext) {
+                    slot_sweep(cx, $w, $r);
+                }
+            )*
+        }
+    )*};
+}
+
+/// The slot sweep, one test for each width and run shape: the same cells, in tests the runner can
+/// spread over its threads (the sweep was one test of 62 s).
+mod text_drag_v4_slot_sweep {
+    use super::*;
+
+    slot_sweeps! {
+        at_1440: 0 => [
+            matters: 0, measuring_one_thing: 1, the_two_line_run: 2,
+            nobody_is_born: 3, best_argument: 4, edwards: 5,
+        ],
+        at_1000: 1 => [
+            matters: 0, measuring_one_thing: 1, the_two_line_run: 2,
+            nobody_is_born: 3, best_argument: 4, edwards: 5,
+        ],
+        at_390: 2 => [
+            matters: 0, measuring_one_thing: 1, the_two_line_run: 2,
+            nobody_is_born: 3, best_argument: 4, edwards: 5,
+        ],
+    }
+
+    /// The tests above are every width and run of the sweep.
+    #[test]
+    fn the_tests_hold_every_width_and_run() {
+        assert_eq!((SWEEP_WIDTHS.len(), SWEEP_RUNS.len()), (3, 6));
+    }
+}
+
+/// One of the five QA placements A-E at one width, at every motion level: the held frame is the
+/// drop, with the slot read in the paragraph without the run.
+fn qa_placement(cx: &mut TestAppContext, which: usize, width: f32) {
     use crate::design::motion::Level;
     let note = format!("# Talent is a rumour\n\n{V4_P1}\n\n{V4_P2}\n");
     let two_line = "matters for drawing, is a set of habits: measuring one thing against another, looking at the gap";
@@ -1198,23 +1245,57 @@ fn text_drag_v4_qa_a_e_every_size_and_level(cx: &mut TestAppContext) {
         ("D", "portraits in her book", "Habits"),
         ("E", two_line, "Nobody"),
     ];
-    for (name, run, slot) in cases {
-        for width in [1440., 1000., 390.] {
-            for level in [Level::Off, Level::Gentle, Level::Playful] {
-                eprintln!("QA {name} {width} {level:?}");
-                v4_accept_move(
-                    cx,
-                    &format!("QA-{name}-{width}-{level:?}"),
-                    &note,
-                    run,
-                    slot,
-                    width,
-                    level,
-                    true,
-                    |_, _, w| (w, V4SlotRule::Aim),
-                );
+    let (name, run, slot) = cases[which];
+    for level in [Level::Off, Level::Gentle, Level::Playful] {
+        eprintln!("QA {name} {width} {level:?}");
+        v4_accept_move(
+            cx,
+            &format!("QA-{name}-{width}-{level:?}"),
+            &note,
+            run,
+            slot,
+            width,
+            level,
+            true,
+            |_, _, w| (w, V4SlotRule::Aim),
+        );
+    }
+}
+
+macro_rules! qa_placements {
+    ($($name:ident: $which:literal,)*) => {$(
+        mod $name {
+            use super::*;
+
+            #[gpui::test]
+            fn at_1440(cx: &mut TestAppContext) {
+                qa_placement(cx, $which, 1440.);
+            }
+
+            #[gpui::test]
+            fn at_1000(cx: &mut TestAppContext) {
+                qa_placement(cx, $which, 1000.);
+            }
+
+            #[gpui::test]
+            fn at_390(cx: &mut TestAppContext) {
+                qa_placement(cx, $which, 390.);
             }
         }
+    )*};
+}
+
+/// The five QA placements A-E, every size and motion level, one test for each placement and size
+/// (it was one test of 21 s).
+mod text_drag_v4_qa_a_e_every_size_and_level {
+    use super::*;
+
+    qa_placements! {
+        a: 0,
+        b: 1,
+        c: 2,
+        d: 3,
+        e: 4,
     }
 }
 

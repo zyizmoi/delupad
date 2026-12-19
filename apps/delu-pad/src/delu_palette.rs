@@ -84,8 +84,6 @@ pub(crate) enum Act {
     Tensions,
     /// The list of loose notes in the Graph's side panel.
     Loose,
-    /// The Graph's Proposed relations view.
-    Proposed,
     #[cfg_attr(
         not(feature = "voice"),
         allow(dead_code, reason = "the Speak command exists only in voice builds")
@@ -330,14 +328,6 @@ pub(crate) const COMMANDS: &[Cmd] = &[
         icon: "dl-graph",
         keys: &[],
         act: Act::Tensions,
-        action: None,
-    },
-    Cmd {
-        title: "Proposed relations",
-        sub: None,
-        icon: "dl-graph",
-        keys: &[],
-        act: Act::Proposed,
         action: None,
     },
     Cmd {
@@ -1175,9 +1165,12 @@ impl Workspace {
 
     /// Picks when Delu reads from a palette command: the same saved choice Settings › Delu AI
     /// carries. While the consent sheet holds Delu, the choice is the sheet's question
-    /// (Review), never a silent write; the bridge follows the save through `set_pref`.
+    /// (Review), never a silent write; the bridge follows the save through `set_pref`. With
+    /// questions off there is no schedule to pick: it says so, with the way to turn them on.
     fn pick_cadence(&mut self, cadence: Cadence, cx: &mut Context<Self>) {
-        if self.reader.consent_held {
+        if !crate::settings::prefs().reader.questions_enabled {
+            crate::delu_ai_rows::say_questions_off(cx);
+        } else if self.reader.consent_held {
             crate::delu_consent::review(cx);
         } else {
             self.set_pref(|p| p.reader.cadence = cadence, cx);
@@ -1318,7 +1311,6 @@ impl Workspace {
                         self.gx_open(crate::delu_graph::ui::Mode::Graph, cx);
                         self.gx_open_loose(cx);
                     }
-                    Act::Proposed => self.gx_open(crate::delu_graph::ui::Mode::Proposed, cx),
                     Act::Connections => self.gx_show_connections(window, cx),
                     Act::Speak => window.dispatch_action(Box::new(crate::voice::Speak), cx),
                     Act::TextBigger => self.zoom_text(Some(true), cx),
@@ -1755,18 +1747,20 @@ impl Workspace {
                         ))
                 });
                 // the schedule commands tick the current choice, as a checked menu row does
-                // (design/menu.rs): a held reader reads only on ask, whatever is saved.
+                // (design/menu.rs): a held reader reads only on ask, whatever is saved. With
+                // questions off none of them is current.
                 let cadence_now = if self.reader.consent_held {
                     Cadence::OnAsk
                 } else {
                     crate::settings::prefs().reader.cadence
                 };
-                let is_now = matches!(
-                    (cmd.act, cadence_now),
-                    (Act::CadenceParagraph, Cadence::Paragraph)
-                        | (Act::CadenceFive, Cadence::FiveMinutes)
-                        | (Act::CadenceOnAsk, Cadence::OnAsk)
-                );
+                let is_now = crate::settings::prefs().reader.questions_enabled
+                    && matches!(
+                        (cmd.act, cadence_now),
+                        (Act::CadenceParagraph, Cadence::Paragraph)
+                            | (Act::CadenceFive, Cadence::FiveMinutes)
+                            | (Act::CadenceOnAsk, Cadence::OnAsk)
+                    );
                 base.child(icon_cell(cmd.icon))
                     .child(
                         div()
@@ -2304,7 +2298,7 @@ mod tests {
         );
         assert_eq!(found("connections"), ["Connections of this note"]);
         assert_eq!(found("tension"), ["Tensions in Graph"]);
-        assert_eq!(found("proposed"), ["Proposed relations"]);
+        assert!(found("proposed").is_empty());
     }
 
     #[test]

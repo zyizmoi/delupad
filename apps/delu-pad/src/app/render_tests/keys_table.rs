@@ -2,7 +2,7 @@
 //! Real keys and presses; the note's file is compared byte for byte.
 
 use super::super::ai::pump_sync;
-use super::super::{draw, open_files, select_words};
+use super::super::{Held, draw, open_files, select_words};
 use super::*;
 
 const NARROW: (f32, f32) = (900., 900.);
@@ -172,6 +172,8 @@ const TABLE: &[Row] = rows![
 ];
 
 struct Run {
+    /// Puts the touch device back when the run ends, or when the test unwinds before it does.
+    held: Held,
     w: Win,
     other: Option<Win>,
     size: (f32, f32),
@@ -219,10 +221,12 @@ impl Run {
             let keystroke = gpui::Keystroke::parse(key).expect("a key");
             w.cx.simulate_event(gpui::KeyUpEvent { keystroke });
         }
+        let mut held = Held::new();
         if size == PHONE {
-            w.cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, true));
+            held.set_touch(&mut w.cx);
         }
         let mut run = Self {
+            held,
             w,
             other: None,
             size,
@@ -432,11 +436,6 @@ impl Run {
     }
 
     fn end(mut self) {
-        if self.size == PHONE {
-            self.w
-                .cx
-                .update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
-        }
         if let Some(mut other) = self.other.take() {
             other.cx.update(|window, _| window.remove_window());
         }
