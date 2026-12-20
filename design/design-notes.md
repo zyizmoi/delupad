@@ -158,13 +158,13 @@ Superseded by §11, "Responsive and touch". The earlier plan was a phone compani
 - `mockup.html`: all frames, light and dark, one file, no scripts needed to read it (a small script flips themes). Web fonts load from Google Fonts; without network it falls back to system faces.
 - `desktop-main.png`, `desktop-palette.png`, `desktop-blocks.png` (slash menu and block drag), `settings.png`, `dark.png`, `focus.png`: rendered at 2x with headless Chromium. To re-render one frame: `chrome-headless-shell --headless --force-device-scale-factor=2 --window-size=1488,1148 --screenshot=desktop-main.png "mockup.html?shot=desktop-main"` (window size is the frame plus 48).
 - `settings-general.png`, `settings-editor.png`, `settings-appearance.png`: the settings page pane on its own, 964 × 776 (the 1180 × 820 window less the 216 section column and the 44 top bar), so they show rows and not chrome. Same command with `--window-size=1012,824` and `?shot=settings-general`. Rules in DESIGN.md §7, Settings rows.
-- `mockup-mobile.html` and `mobile/*.png`: the same app on a phone and a tablet in both orientations, with the same essay and library. See §11.14.
+- `mockup-mobile.html`: the same app on a phone and a tablet in both orientations, with the same essay and library. Its PNG frames are not kept in git; render the ones you need (§11.14). See §11.14.
 - Sample content is illustrative. Model ids, note counts and dates are placeholders. The essay is a draft with deliberate flaws for the reader to catch.
 - Hallmark was used for the rules (OKLCH tokens, tinted neutrals, three faces, roman headings, restrained motion, no fabricated marketing claims). Two deliberate departures: window and phone frames are drawn because the brief asks for realistic frames, kept neutral (grey window controls, no notch); and the five annotation hues exceed "one accent" because they encode data, each confined to an underline, a glyph and a label. No `.hallmark/log.json` or root `tokens.css` was written, because the brief limits output to this folder; the token tables above stand in for it.
 
 ## 11. Responsive and touch
 
-Frames: `mockup-mobile.html`, PNGs in `mobile/`. The "mobile companion" is gone. Phones and tablets, in a mobile browser and native on Android, get the whole app: library, folders, search and palette, backlinks, the block editor, your highlights and margin notes, the detached list, every reader kind and action, triggers, Check me, focus mode, dark theme and the Bring-your-own-key settings. Nothing in this section removes a feature; it only moves it.
+Frames: `mockup-mobile.html` (PNGs are rendered on demand into `design/mobile/`, which git ignores). The "mobile companion" is gone. Phones and tablets, in a mobile browser and native on Android, get the whole app: library, folders, search and palette, backlinks, the block editor, your highlights and margin notes, the detached list, every reader kind and action, triggers, Check me, focus mode, dark theme and the Bring-your-own-key settings. Nothing in this section removes a feature; it only moves it.
 
 Two things decide the layout, and they are independent:
 
@@ -378,11 +378,11 @@ Still cheap to draw
 
 `chrome-headless-shell --headless --hide-scrollbars --force-device-scale-factor=2 --window-size=458,912 --virtual-time-budget=6000 --screenshot=mobile/phone-writing.png "mockup-mobile.html?shot=phone-writing"`
 
-Window size is the frame plus its bezel plus 48: 458 × 912 for the phone, 896 × 1256 and 1256 × 896 for the tablets. Phones are rendered at 2x and tablets at 1.5x, then reduced to a 256-colour palette to keep the folder under 4 MB. The old `mobile.png` was removed; `mobile/phone-writing.png` and `mobile/phone-card.png` replace it.
+Window size is the frame plus its bezel plus 48: 458 × 912 for the phone, 896 × 1256 and 1256 × 896 for the tablets. Phones are rendered at 2x and tablets at 1.5x, then reduced to a 256-colour palette.
 
 ## 12. Idea visualisation
 
-Mockup: `mockup-ideas.html`, 36 frames, rendered to `ideas/<frame id>.png`: the 32 listed in `docs/specs/idea-visualisation.md` §16 (one is a crop) and the four `desktop-graph-loose*` frames of §12.5, added on 4 Dec 2026. The graphs are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run. Names are settled: the whole-library view is the **Graph** (sidebar row "Graph ⇧⌘G"); Connections, Area, Tensions and "Pulls against" stay.
+Mockup: `mockup-ideas.html`, 36 frames, rendered on demand to `ideas/<frame id>.png` (git ignores the folder): the 32 listed in `docs/specs/idea-visualisation.md` §16 (one is a crop) and the four `desktop-graph-loose*` frames of §12.5, added on 4 Dec 2026. The graphs are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run. Names are settled: the whole-library view is the **Graph** (sidebar row "Graph ⇧⌘G"); Connections, Area, Tensions and "Pulls against" stay.
 
 ### 12.1 Colour: no new values
 
@@ -470,7 +470,7 @@ Rows are 48 px, chips 36 px, the zoom control three 48 px buttons (32 px on desk
 
 ### 12.7 What Delu finds, and the card's menu
 
-With comparing on, a relation Delu finds counts at once and is written into no note ([ai-connections §5](../docs/spec/specs/ai-connections.md)). It draws like any other line: there is no Confirm, no queue and no dashed mark. The frames in `ideas/` that show a proposal are superseded; the approved mock-up is [`mockup-agree-yourself.html`](mockup-agree-yourself.html).
+With comparing on, a relation Delu finds counts at once and is written into no note ([ai-connections §5](../docs/spec/specs/ai-connections.md)). It draws like any other line: there is no Confirm, no queue and no dashed mark. The `mockup-ideas.html` frames that show a proposal are superseded; the approved mock-up is [`mockup-agree-yourself.html`](mockup-agree-yourself.html).
 
 **The card's line.** Above the title, the Graph's line sample and one or two words (Linked, Similar topic, Agrees, Disagrees, Expands on, Same question) with a small arrow: Bricolage 12/600 `--ink-2`, 28 high (48 on touch), `--paper-3` on hover and while open. The menu under it is the app's menu; its foot says where the card comes from, in mono.
 
@@ -483,7 +483,7 @@ Finds arrive as counts. No sound, no badge, no message on arrival.
 
 ### 12.8 Rendering the frames
 
-`node design/mockup-ideas.build.mjs --shots` rebuilds the HTML and renders every frame to `ideas/<frame id>.png`; `--shots=id,id` renders some. It needs `chrome-headless-shell` (set `CHROME_HEADLESS_SHELL` to its path if it is not on `PATH`; a Puppeteer cache is found by itself) and ImageMagick for the palette step.
+`node design/mockup-ideas.build.mjs --shots` rebuilds the HTML and renders every frame to `design/ideas/<frame id>.png` (a folder git ignores); `--shots=id,id` renders some. It needs `chrome-headless-shell` (set `CHROME_HEADLESS_SHELL` to its path if it is not on `PATH`; a Puppeteer cache is found by itself) and ImageMagick for the palette step.
 
 `mockup-ideas.html?shot=<frame id>` shows one frame; `&theme=dark` or `&theme=light` forces a theme. Window sizes: 1488 × 1148 for desktop (1440 × 1100 plus 48), 458 × 912 for the phone, 896 × 1256 and 1256 × 896 for the tablets, 1240 × 378 for `desktop-graph-indexing-notice`. Desktop and phone are rendered at 2x, tablets at 1.5x, then reduced to a 256-colour palette.
 

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Compares a web screenshot with a frame of design/mobile/ (design-notes 11.14).
+"""Compares a web screenshot with a frame of design/mobile/ or design/ideas/ (design-notes 11.14).
+
+The frames are not kept in git: render the ones you need first (design/design-notes.md; `node design/mockup-ideas.build.mjs --shots=<id>` for design/ideas/), into those two git-ignored folders.
 
 usage: design-diff.py <frame> <screenshot.png> [--out pair.png] [--mask x0,y0,x1,y1]... [--keep-lights]
 

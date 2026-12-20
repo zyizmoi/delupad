@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # sourced: the scripts that source this file read the variables it sets
-# The two addresses of a beta, for the scripts that name them (beta-upload.sh, beta-ratelimit.sh,
+# The two addresses of a beta, for the scripts that name them (beta-upload.sh,
 # test-beta-host.sh). Each has one written home, and this reads it from there instead of repeating it:
 #   - the install host, which serves install.sh and the update feed and nothing else, in
 #     platforms/beta-host/INSTALL_HOST (delupad.app);

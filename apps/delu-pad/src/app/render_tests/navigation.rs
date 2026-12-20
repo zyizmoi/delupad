@@ -3001,7 +3001,7 @@ fn a_linked_note_draws_no_references_foot_at_either_width(cx: &mut TestAppContex
     );
 }
 
-/// Coordinator follow-up on slice 7: on a phone the ⋯ submenus drill into the same
+/// Follow-up on slice 7: on a phone the ⋯ submenus drill into the same
 /// panel (‹ back row on top) instead of opening beside it and overlapping the parent
 /// menu — View, then Page width inside it, and Download as alike. Esc steps back one
 /// level at a time, and a touch-only phone shows no shortcut keycaps in the menu.
