@@ -4885,6 +4885,58 @@ pub fn hit_test(
 }
 
 #[cfg(test)]
+mod caret_cover_tests {
+    use super::{CaretRect, CaretSink};
+    use gpui::{Bounds, point, px, size};
+
+    fn rect(x: f32, y: f32, w: f32, h: f32) -> Bounds<gpui::Pixels> {
+        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+    }
+
+    fn sink(carets: &[Bounds<gpui::Pixels>], covers: &[Bounds<gpui::Pixels>]) -> CaretSink {
+        CaretSink {
+            visible: true,
+            rects: carets
+                .iter()
+                .map(|&bounds| CaretRect {
+                    bounds,
+                    block: false,
+                })
+                .collect(),
+            covers: covers.to_vec(),
+        }
+    }
+
+    #[test]
+    fn a_caret_under_a_cover_is_gone_and_one_beside_it_stays() {
+        let mut s = sink(
+            &[rect(20., 20., 2., 20.), rect(200., 20., 2., 20.)],
+            &[rect(0., 0., 100., 100.)],
+        );
+        s.clear_covered();
+        assert_eq!(s.rects.len(), 1);
+        assert_eq!(s.rects[0].bounds, rect(200., 20., 2., 20.));
+        assert!(s.covers.is_empty(), "the covers are spent");
+    }
+
+    #[test]
+    fn a_caret_across_a_cover_keeps_the_parts_outside_it() {
+        let mut s = sink(&[rect(20., 0., 2., 100.)], &[rect(0., 30., 100., 40.)]);
+        s.clear_covered();
+        let mut parts: Vec<_> = s.rects.iter().map(|r| r.bounds).collect();
+        parts.sort_by(|a, b| a.top().partial_cmp(&b.top()).unwrap());
+        assert_eq!(parts, vec![rect(20., 0., 2., 30.), rect(20., 70., 2., 30.)]);
+    }
+
+    #[test]
+    fn no_covers_leave_the_carets_as_they_are() {
+        let mut s = sink(&[rect(20., 20., 2., 20.)], &[]);
+        s.clear_covered();
+        assert_eq!(s.rects.len(), 1);
+    }
+}
+
+#[cfg(test)]
 mod wrap_tests {
     use super::can_break;
 
