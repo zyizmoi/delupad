@@ -382,7 +382,7 @@ Window size is the frame plus its bezel plus 48: 458 × 912 for the phone, 896 �
 
 ## 12. Idea visualisation
 
-Mockup: `mockup-ideas.html`, 36 frames, rendered to `ideas/<frame id>.png`: the 32 listed in `docs/specs/idea-visualisation.md` §16 (one is a crop) and the four `desktop-graph-loose*` frames of §12.5, added on 4 Dec 2026. The graphs are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run. Names are settled: the whole-library view is the **Graph** (sidebar row "Graph ⇧⌘G"); Connections, Area, Tensions and "Pulls against" stay.
+Mockup: `mockup-ideas.html`, 36 frames, rendered to `ideas/<frame id>.png`: the 32 idea frames (one is a crop) and the four `desktop-graph-loose*` frames of §12.5, added on 4 Dec 2026. The graphs are computed, so the HTML is generated: `node design/mockup-ideas.build.mjs` rewrites it, copying the CSS and icons of `mockup-mobile.html` so the tokens cannot drift. The layout is seeded and gives the same picture every run. Names are settled: the whole-library view is the **Graph** (sidebar row "Graph ⇧⌘G"); Connections, Area, Tensions and "Pulls against" stay.
 
 ### 12.1 Colour: no new values
 

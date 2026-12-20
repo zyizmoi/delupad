@@ -169,7 +169,7 @@ Each run keeps its output in a separate `dist-release.*` directory. Intel packag
 
 ### Windows
 
-Uses Inno Setup 7. In a Visual Studio x64 Developer PowerShell:
+No Windows build ships or is tested yet; this script is the manual path. It uses Inno Setup 7. In a Visual Studio x64 Developer PowerShell:
 
 ```powershell
 # An unsigned installer for local testing; nothing is uploaded or published

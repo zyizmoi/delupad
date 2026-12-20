@@ -64,7 +64,7 @@ The install address may count installer requests (country, curl or browser), and
 - Web
 - Android app (the same GPUI code, run natively)
 
-The beta package is macOS and Linux only. `platforms/windows` holds a manual packaging script, but no Windows build ships or is tested yet. A native iOS app is planned after Android; until then the web build runs in a browser there.
+The beta on GitHub Releases is macOS and Linux; Android beta builds go to testers directly. `platforms/windows` holds a manual packaging script, but no Windows build ships or is tested yet. A native iOS app is planned after Android; until then the web build runs in a browser there.
 
 ## Repo layout
 

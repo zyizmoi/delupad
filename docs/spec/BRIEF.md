@@ -10,7 +10,7 @@ Delupad is a writing app for people who think by writing. As you draft, an AI ca
 
 | | |
 |---|---|
-| **Platforms** | macOS, Windows and Linux desktops, the same app in a web browser, and Android. Phones and tablets get the full app, not a companion. The beta package is macOS and Linux only. A native iOS app is planned much later; until then the web build runs there |
+| **Platforms** | macOS and Linux desktops, the same app in a web browser, and Android. Phones and tablets get the full app, not a companion. The beta on GitHub Releases is macOS and Linux only. A Windows installer script exists, but no Windows build ships or is tested yet. A native iOS app is planned much later; until then the web build runs there |
 | **Who it's for** | People who write to think: essayists, researchers, students, engineers with a notes habit |
 | **Promise 1** | Fast, light on memory, no CPU when idle. The budgets are in [CONSTITUTION.md](../../CONSTITUTION.md) and `cicd/budgets.json` |
 | **Promise 2** | Your notes are `.md` files in a folder you own. Quit the app and nothing is lost. The app never changes a note's content, damages its file or deletes it unless you do it |

@@ -40,13 +40,13 @@
   "android.idle_cpu_pct": {
     "max": 0.5,
     "status": "measured",
-    "source": "Pixel idle check in scripts/pixel-perf.sh (demo library, 30 s, android_main thread ticks from /proc/<pid>/task/<tid>/stat, the PERFORMANCE.md method): measured 0.033 % (1 tick in 30 s) on the Pixel 7, 10 Dec 2026; guardrail well under the 1.1 % of the pre-fix 16 ms heartbeat (PERFORMANCE.md, Android at rest)",
+    "source": "Pixel idle check in scripts/pixel-perf.sh (demo library, 30 s, android_main thread ticks from /proc/<pid>/task/<tid>/stat, the same method as the other Pixel checks): measured 0.033 % (1 tick in 30 s) on the Pixel 7, 10 Dec 2026; guardrail well under the 1.1 % of the pre-fix 16 ms heartbeat",
     "measured": 0.033
   },
   "android.idle_ctxt_switches_per_s": {
     "max": 5,
     "status": "measured",
-    "source": "Pixel idle wake-ups in scripts/pixel-perf.sh: voluntary context switches/s of android_main over the same 30 s demo-library sample (PERFORMANCE.md method). Measured 0.07/s (2 in 30 s) on the Pixel 7, 10 Dec 2026; guardrail under the 14.6/s of the pre-mailbox-fix timers and far under the 52.5/s heartbeat",
+    "source": "Pixel idle wake-ups in scripts/pixel-perf.sh: voluntary context switches/s of android_main over the same 30 s demo-library sample. Measured 0.07/s (2 in 30 s) on the Pixel 7, 10 Dec 2026; guardrail under the 14.6/s of the pre-mailbox-fix timers and far under the 52.5/s heartbeat",
     "measured": 0.07
   },
   "android.energy_typing_mw": {
@@ -95,7 +95,7 @@
   "idle.cpu_pct.2k": {
     "max": 0.3,
     "status": "measured",
-    "source": "fork-history.md: 0.1 to 0.3 % (stated target is 0 %); measured 0.025 in main CI's perf-results/latest.json (11 Dec 2026, 20:30)",
+    "source": "the fork's measured 0.1 to 0.3 % (stated target is 0 %); measured 0.025 in main CI's perf-results/latest.json (11 Dec 2026, 20:30)",
     "measured": 0.025
   },
   "idle.cpu_pct.15k": {
@@ -246,10 +246,10 @@
   "shell.hover_frame_p95_ms": {
     "max": 8.3,
     "status": "proposed",
-    "source": "regression guard at the 4 Dec 2026 baseline (17.79 ms); the target is 8.3 ms, the 120 Hz line, which batch 3 of perf-shell-plan.md must reach and then lower this max to. p95 of the 20 sidebar hover frames in perf-shell.txt",
+    "source": "regression guard at the 4 Dec 2026 baseline (17.79 ms); the target is 8.3 ms, the 120 Hz line, which the shell work must reach and then lower this max to. p95 of the 20 sidebar hover frames in perf-shell.txt",
     "target": 8.3,
     "measured": 7.6,
-    "measured_note": "batch 3 (desktop sidebar at 1440 pt): 7.6 in a calm run, 9.2 to 10.3 on a busy machine; see PERFORMANCE.md, Sidebar (batch 3)"
+    "measured_note": "batch 3 (desktop sidebar at 1440 pt): 7.6 in a calm run, 9.2 to 10.3 on a busy machine"
   },
   "latency.open_note_ms": {
     "max": 100,
