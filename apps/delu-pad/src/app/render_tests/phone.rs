@@ -487,15 +487,15 @@ fn phone_settings_menus_stay_inside_the_window(cx: &mut TestAppContext) {
         w.settings_scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
     });
-    // General's "Open links" picker (224 wide)
+    // General's Quick new picker, the one every platform draws (Open links lists browsers only on macOS)
     ws.update(cx, |w, cx| w.open_settings(Page::General, cx));
     draw(cx, &ws, phone);
     let at = ws
         .read_with(cx, |w, _| {
             *w.pref_anchors
                 .borrow()
-                .get("browser")
-                .expect("the Open links picker is drawn")
+                .get("quick-new")
+                .expect("the Quick new picker is drawn")
         })
         .center();
     cx.simulate_click(at, gpui::Modifiers::none());

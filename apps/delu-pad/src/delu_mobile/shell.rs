@@ -2083,13 +2083,14 @@ impl Workspace {
             // a press on it is the drawer's own: it never reaches the note beneath
             .occlude()
             .shadow(crate::design::shadow::popover())
-            // A fresh press proves the last touch is over, even if its release was lost.
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|w, _, _, _| {
+            // A fresh press proves the last touch is over, even if its release was lost. Heard in
+            // Capture: a button inside the drawer takes its own press (`no_drag` stops it), and the
+            // press still has to count.
+            .capture_any_mouse_down(cx.listener(|w, ev: &gpui::MouseDownEvent, _, _| {
+                if ev.button == MouseButton::Left {
                     w.mobile.drawer_flow.let_go();
-                }),
-            );
+                }
+            }));
         if let Some(focus) = self.mobile.drawer_focus.clone() {
             drawer = drawer.holds(&focus);
         }

@@ -18,6 +18,25 @@ pub(crate) fn key_hint_font() -> Font {
     }
 }
 
+/// The width of `text` in the key hint face at the hint's size: what a key cap's text takes, for a
+/// layout that must reserve room for it before it is drawn (the top bar's Check me).
+pub(crate) fn key_hint_w(window: &Window, text: &str) -> f32 {
+    let run = TextRun {
+        len: text.len(),
+        font: key_hint_font(),
+        color: Hsla::default(),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    f32::from(
+        window
+            .text_system()
+            .shape_line(SharedString::from(text.to_owned()), px(10.), &[run], None)
+            .width,
+    )
+}
+
 /// The one text style for every key hint and key cap: the mockup's inline 10 px, a 12 px line
 /// box that keeps the row's height, and `--ink-3` from the caller.
 pub(crate) fn key_hint_style(d: Div) -> Div {

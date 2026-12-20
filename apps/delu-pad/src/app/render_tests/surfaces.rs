@@ -717,6 +717,9 @@ fn graph_hint_probe(
 /// rects and every frame of a text drag must be the same as the design's `⇧⌘G` at 10 px.
 #[gpui::test]
 fn graph_sidebar_shortcut_is_shaped_in_the_key_faces(cx: &mut TestAppContext) {
+    use crate::shortcuts::{KeyHints, set_key_hints_for_test};
+    // The design's hint is the Mac notation, `⇧⌘G`; off a Mac the row writes `Ctrl+Shift+G`.
+    set_key_hints_for_test(Some(KeyHints::Mac));
     let text = "\u{21e7}\u{2318}G";
     let (ws, cx) = open_with_text(cx, "# Parking\n\none two three four five six\n");
     let cap = cx
@@ -860,14 +863,18 @@ fn graph_sidebar_shortcut_is_shaped_in_the_key_faces(cx: &mut TestAppContext) {
         "the hint is unchanged after the drop"
     );
 
+    // The device decides next: a phone with no keyboard shows no hints, with one the Mac notation.
+    set_key_hints_for_test(None);
     touch_device(cx, false);
     ws.update(cx, |w, _| w.mobile.drawer = true);
     assert!(
         graph_hint_probe(cx, &ws, (390., 844.)).is_empty(),
         "a phone without a hardware keyboard shows no key hints"
     );
+    set_key_hints_for_test(Some(KeyHints::Mac));
     touch_device(cx, true);
     let phone = graph_hint_probe(cx, &ws, (390., 844.));
+    set_key_hints_for_test(None);
     assert!(
         phone.is_empty() || identities(&phone) == rest,
         "the drawer never paints a third hint shape: {phone:?}"
