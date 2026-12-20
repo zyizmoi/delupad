@@ -474,7 +474,7 @@ pub(crate) struct GraphUi {
     /// Cached source text of the note whose idea is selected (slice 7/S7-3): entry
     /// bodies are plain text, so idea byte ranges need the file source.
     pub(crate) idea_text: Option<(String, String)>,
-    /// The phone's filter sheet is open (design/ideas/phone-graph-filters.png).
+    /// The phone's filter sheet is open (design/mockup-ideas.html, frame phone-graph-filters).
     pub(crate) filters: bool,
     /// The sheet's Scope section: None (the lists folded in), Some(false) folders, Some(true) tags.
     pub(crate) sheet_scope: Option<bool>,

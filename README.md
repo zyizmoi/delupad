@@ -6,7 +6,41 @@
 
 # Delupad
 
-Delupad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
+[![CI](https://github.com/zyizmoi/delupad/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyizmoi/delupad/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/zyizmoi/delupad?include_prereleases)](https://github.com/zyizmoi/delupad/releases)
+[![MIT licence](https://img.shields.io/github/license/zyizmoi/delupad)](LICENSE)
+
+Delupad is a writing app with an AI reader that asks questions in the margin.<br>
+It never writes a word for you.<br>
+Your notes stay plain Markdown files in a folder you own.
+
+<p><picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/hero-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/readme/hero-light.png">
+  <img src="docs/screenshots/readme/hero-light.png" alt="Delupad's writing page: a paragraph of an essay with a margin note beside it, a counterpoint that asks a question" width="900">
+</picture></p>
+
+## Install
+
+```sh
+curl -fsSL https://delupad.app/install.sh | sh
+```
+
+| Platform | Get it | State |
+|---|---|---|
+| macOS (Apple silicon, Intel) | The installer above, or a `.dmg` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
+| Linux (x86_64, aarch64) | The installer above, or an AppImage or `.tar.gz` from [Releases](https://github.com/zyizmoi/delupad/releases) | Beta |
+| Web | A small demo at [delupad.app](https://delupad.app/#try); the full web build runs from source with `just web` | No hosted app |
+| Android | Build it from source with `just apk` | No public download yet |
+
+macOS builds are unsigned for now, so macOS asks you to confirm the first launch. The [tester guide](docs/beta/tester-guide.md) walks through it.
+
+Bugs and questions: [open an issue](https://github.com/zyizmoi/delupad/issues). Security: report it privately, see [SECURITY.md](SECURITY.md).
+
+## Status
+
+> [!NOTE]
+> **Beta.** The beta has no sync and no AI key inside it. Delu stays idle until you connect a provider in Settings › Delu AI, and with none connected it makes no reads. What each platform has: [Platforms](#platforms). What changed: [CHANGELOG](CHANGELOG.md). Release channels: [versioning](docs/development/versioning.md).
 
 ## Features
 
@@ -40,8 +74,6 @@ Write in blocks, and let Delu ask questions about what you wrote. Delu never wri
 - Type with your system keyboard's dictation where your device offers it; the words land in the editor like any other text.
 - Choose light or dark, a page theme and a text size, and hide the chrome with Focus mode when you only want to write.
 - Sync to your own git remote from desktop and Android (the beta has no sync yet), or use any sync tool on the notes folder.
-
-**Status: in development, in beta for testers.** The desktop app (GPUI), the web build and the Android build run from this repo. Delu does nothing until you connect a provider in Settings › Delu AI (a ChatGPT sign-in, an API key, or a server on your computer); with none connected it makes no reads. The beta for macOS and Linux is on [GitHub Releases](https://github.com/zyizmoi/delupad/releases) with no key in the build, and the one-line installer is in [docs/beta/tester-guide.md](docs/beta/tester-guide.md). Beta builds are unsigned and not notarized yet. Release channels are in [docs/development/versioning.md](docs/development/versioning.md). A first run opens Getting started, and a new desktop install suggests `Documents/Delupad/notes`.
 
 ## Privacy and network
 

@@ -459,7 +459,7 @@ impl Workspace {
                         )),
                 )
                 // the tablet keeps the scope in the top bar too (B8, QA 49 B10); the phone's is
-                // in its filter sheet (design/ideas/phone-graph-filters.png)
+                // in its filter sheet (design/mockup-ideas.html, frame phone-graph-filters)
                 .when(!phone, |d| d.child(make_scope(cx)))
                 .when(phone, |d| {
                     // the relation chips live in a sheet on the phone (spec 6.13)
@@ -803,7 +803,7 @@ impl Workspace {
     }
 
     /// The sheet's Scope section: everything, one folder, one tag, the last 30 days,
-    /// each with its count (design/ideas/phone-graph-filters.png).
+    /// each with its count (design/mockup-ideas.html, frame phone-graph-filters).
     fn gx_scope_sheet(&self, cx: &mut Context<Self>) -> AnyElement {
         use super::scope::Scope;
         let scene = self.gx.scene.clone();
@@ -2189,7 +2189,7 @@ impl Workspace {
             .flex_none()
             .min_h_0()
             .bg(c(Token::Paper))
-            // a phone gets the selected note as a sheet over the foot of the canvas (design/ideas/phone-graph.png)
+            // a phone gets the selected note as a sheet over the foot of the canvas (design/mockup-ideas.html, frame phone-graph)
             .when(!phone_sheet, |d| {
                 d.w(px(side_w))
                     .h_full()
@@ -2683,7 +2683,7 @@ impl Workspace {
                         .filter(|_| self.gx.picked)
                         .map(|p| self.gx_side(&p, window, cx))
                 };
-                // the drawer's flat scrim (design/ideas/tablet-portrait-graph.png): one tap closes it
+                // the drawer's flat scrim (design/mockup-ideas.html, frame tablet-portrait-graph): one tap closes it
                 let scrim = (side.is_some() && self.gx_drawer()).then(|| {
                     div()
                         .id("gx-scrim")

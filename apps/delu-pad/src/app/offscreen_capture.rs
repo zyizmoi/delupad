@@ -7,6 +7,7 @@
 //! Markdown file name), `NPE_SIZE` (`WxH`, default 1440x900) and `NPE_LOOK` (`light`/`dark`).
 //! The page is drawn, then these optional stages run in order and one still frame is captured:
 //!
+//! - `NPE_ICONS` paints the SVG icons (the real asset source).
 //! - `NPE_MOTION` (`off`/`gentle`/`playful`) and `NPE_FOG` (paragraph focus, settled) freeze the
 //!   motion clock at a still state.
 //! - `NPE_FOLD` folds the first heading.
@@ -16,8 +17,10 @@
 //!   the first long text block) or `1` (its first 140 bytes); `NPE_CARET` the same forms plus
 //!   `window-top`, `window-bottom`, `off-top`, `off-bottom` (the rows just outside the mask).
 //! - `NPE_FIND` a query (`window` is the top visible row's first words), `NPE_FIND_INDEX`.
-//! - `NPE_MARGIN` (`comment`/`highlight`) puts a reader card and its underline on the first long
-//!   text block.
+//! - `NPE_MARGIN` (`comment`, `highlight`, or the reader's own kinds `counterpoint`, `question`,
+//!   `assumption`) puts a reader card and its underline on the first long text block.
+//!   `NPE_CARD_TITLE`, `NPE_CARD_BODY` and `NPE_CARD_CHARS` (how many leading characters the underline
+//!   covers) replace the placeholder text and the 30-character span.
 //! - `NPE_DETACHED` (`pick`) seeds two detached entries in the margin foot box and picks the
 //!   second (its border, fill and R/D key hints on; the first stays plain).
 //! - `NPE_GLIDE` a caret jump frozen half way (W2's overlay); `NPE_DRAG` a held text drag with
@@ -97,7 +100,14 @@ fn note_page_offscreen() {
     crate::settings::load();
 
     let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
-    let mut cx = HeadlessAppContext::with_platform(text, std::sync::Arc::new(()), || {
+    // `NPE_ICONS`: the real asset source, so the SVG icons paint (a README picture); the default is
+    // the empty one, which leaves their boxes blank.
+    let assets: std::sync::Arc<dyn gpui::AssetSource> = if std::env::var_os("NPE_ICONS").is_some() {
+        std::sync::Arc::new(crate::assets::Assets)
+    } else {
+        std::sync::Arc::new(())
+    };
+    let mut cx = HeadlessAppContext::with_platform(text, assets, || {
         gpui_platform::current_headless_renderer()
     });
     cx.update(|cx| {
@@ -420,12 +430,18 @@ fn note_page_offscreen() {
                     if let Some(kind) = &margin
                         && let Some(id) = long_id
                     {
-                        let kind = if kind == "highlight" {
-                            delu_annot::Kind::Highlight
-                        } else {
-                            delu_annot::Kind::Comment
+                        let kind = match kind.as_str() {
+                            "highlight" => delu_annot::Kind::Highlight,
+                            "counterpoint" => delu_annot::Kind::Counterpoint,
+                            "question" => delu_annot::Kind::Question,
+                            "assumption" => delu_annot::Kind::Assumption,
+                            _ => delu_annot::Kind::Comment,
                         };
-                        let quote: String = long_text.chars().take(30).collect();
+                        let span: usize = std::env::var("NPE_CARD_CHARS")
+                            .ok()
+                            .and_then(|v| v.parse().ok())
+                            .unwrap_or(30);
+                        let quote: String = long_text.chars().take(span).collect();
                         e.margin.by_block.insert(
                             id.0,
                             vec![crate::delu_reader::marks::Mark {
@@ -443,16 +459,25 @@ fn note_page_offscreen() {
                     cx.notify();
                 });
                 if let Some((block, kind, quote)) = card {
+                    if let Some(m) = workspace.reader.margin.clone() {
+                        m.update(cx, |_, cx| cx.notify());
+                    }
                     workspace
                         .reader
                         .cards
                         .push(crate::delu_reader::state::Card {
                             id: "npe-margin".into(),
                             kind,
-                            label: "Note",
+                            label: if kind.is_user() {
+                                "Note"
+                            } else {
+                                crate::delu_reader::kinds::style(kind).label
+                            },
                             fallacy: None,
-                            title: "A margin card".into(),
-                            body: "One line beside the text.".into(),
+                            title: std::env::var("NPE_CARD_TITLE")
+                                .unwrap_or_else(|_| "A margin card".into()),
+                            body: std::env::var("NPE_CARD_BODY")
+                                .unwrap_or_else(|_| "One line beside the text.".into()),
                             hint: None,
                             question: None,
                             sources: vec![],

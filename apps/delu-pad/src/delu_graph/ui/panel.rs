@@ -2120,7 +2120,7 @@ impl Workspace {
         self.gx_need_similar(cx);
         let counts = self.gx_panel_counts(&me, cx);
         let count = counts.all;
-        // on a phone the column is a sheet over the foot of the note (design/ideas/phone-connections.png),
+        // on a phone the column is a sheet over the foot of the note (design/mockup-ideas.html, frame phone-connections),
         // and so it is wherever a column would eat into the measure (B2-12): the panel shrinks
         // toward its minimum first, and only where even that leaves the note too little room
         // does it become the sheet.

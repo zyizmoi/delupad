@@ -1448,7 +1448,7 @@ impl Workspace {
             )
             .into_any_element()
     }
-    /// The phone's library screen (design/mobile/phone-library.png): the home screen of the app.
+    /// The phone's library screen (design/mockup-mobile.html, frame phone-library): the home screen of the app.
     pub(crate) fn mobile_library(
         &mut self,
         window: &mut Window,
@@ -2292,7 +2292,7 @@ impl Workspace {
         });
     }
 
-    /// The phone's top bar (design/mobile/phone-writing.png): the library drawer button, the
+    /// The phone's top bar (design/mockup-mobile.html, frame phone-writing): the library drawer button, the
     /// Back chevron when history holds a place to step back to (owner, 12 Dec 2026), the
     /// folder title, the stable Links slot, the reader count and More.
     pub(crate) fn phone_top_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {

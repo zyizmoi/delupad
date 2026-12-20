@@ -2861,7 +2861,7 @@ fn meet_del_connected_shows_line_without_rows(cx: &mut TestAppContext) {
     assert_eq!(ws.read_with(cx, |w, _| w.getting_started.step), 5);
 }
 
-/// Coordinator test (the real-app find): Meet Delu rows only look.
+/// Regression test (found in the real app): Meet Delu rows only look.
 /// OpenAI's saved key was refused (and Anthropic's merely saved):
 /// opening, clicking and arrowing through every row, then finishing,
 /// never puts any of them in use.

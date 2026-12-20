@@ -8,7 +8,7 @@ Sources, in the order to trust them for detail:
 
 1. Code: `apps/delu-pad/src/delu_theme.rs`, `apps/delu-pad/src/design/`, `apps/delu-pad/src/theme.rs`, `apps/delu-pad/src/delu_shell.rs`, `apps/delu-pad/src/delu_reader/`, `apps/delu-pad/src/delu_mobile/`. Per [apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), the code wins when sources disagree.
 2. [design/design-notes.md](design/design-notes.md): rationale and token tables. §11 is responsive and touch, §12 is the graph.
-3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), [design/mockup-voice.html](design/mockup-voice.html) (voice capture, §11b), [design/mockup-navigation.html](design/mockup-navigation.html) (back and forward, leaving full-page views, §10b), with PNGs in [design/](design/), [design/mobile/](design/mobile/), [design/ideas/](design/ideas/), [design/voice/](design/voice/) and [design/navigation/](design/navigation/).
+3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), [design/mockup-voice.html](design/mockup-voice.html) (voice capture, §11b), [design/mockup-navigation.html](design/mockup-navigation.html) (back and forward, leaving full-page views, §10b), with PNGs in [design/](design/), [design/voice/](design/voice/) and [design/navigation/](design/navigation/). The phone, tablet and Graph frames are not stored as PNGs: open `mockup-mobile.html?shot=<frame id>` or `mockup-ideas.html?shot=<frame id>` (frame ids in [design-notes](design/design-notes.md)).
 4. [docs/spec/BRIEF.md](docs/spec/BRIEF.md): product principles.
 5. The component library in `apps/delu-pad/src/design/`, inherited from the Quiet fork and shown in the gallery panel. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
 6. [design/logo/README.md](design/logo/README.md): the logo, its files and its usage rules.
@@ -386,8 +386,6 @@ States:
 - Do: keep the reader's words in sans and quotes in serif. Keep one note per paragraph and three per read.
 - Don't: box closed notes. Don't add an "Apply" or "Rewrite" action. Don't add counts, badges or severity colours. Don't open more than one card.
 
-<a href="design/mobile/tablet-portrait-contra.png"><img src="design/mobile/tablet-portrait-contra.png" width="300" alt="Contradiction card in the flow on a tablet"></a>
-
 ### Highlights and own notes
 
 - **Highlight**: `--hl-mark` fill behind the text, radius 3, about 1.18 × the font size tall. No blend mode. Text keeps its colour.
@@ -470,8 +468,6 @@ Anatomy: `--raised`, top border `--rule-2`, top radius 22, pop shadow, padding 8
 States: content height (at most 60 % of the viewport), full height (when replying; the anchored sentence is pinned as the first line). The close button, Back or Esc shuts it.
 
 Do: keep the sentence visible above the sheet. Don't: use a sheet on tablets; it hides the paragraph it is about.
-
-<a href="design/mobile/phone-card.png"><img src="design/mobile/phone-card.png" width="220" alt="Phone: a note open in a sheet"></a>
 
 ### Banners
 
@@ -629,9 +625,6 @@ the width-driven jump between them is gone.
 
 The full mapping of every desktop element is in [design-notes §11.3](design/design-notes.md). Nothing is removed on small screens. Features only move.
 
-<a href="design/mobile/phone-writing.png"><img src="design/mobile/phone-writing.png" width="190" alt="Phone, writing"></a>
-<a href="design/mobile/tablet-portrait-card.png"><img src="design/mobile/tablet-portrait-card.png" width="290" alt="Tablet portrait, note in the flow"></a>
-
 **Touch metrics**
 
 - Hit area at least 48 × 48, with 8 between neighbours. Drawn size is usually 44.
@@ -774,7 +767,7 @@ All frames are in [design/navigation/](design/navigation/): desktop 1440 × 1100
 
 ## 11. Graph and idea visualisation
 
-Source: [design-notes §12](design/design-notes.md), frames in [design/ideas/](design/ideas/). This is designed and mocked up; it is not built yet. The whole-library view is the **Graph**. The small one around a note is the local graph, or compass.
+Source: [design-notes §12](design/design-notes.md), frames in [design/mockup-ideas.html](design/mockup-ideas.html) (`?shot=<frame id>`). This is designed and mocked up; it is not built yet. The whole-library view is the **Graph**. The small one around a note is the local graph, or compass.
 
 **No new colour.** The `--g-*` names are aliases of existing tokens. Notes are `--ink-3` dots on `--paper`. Pear marks the note you are in. Plum marks tensions. Everything else is ink on paper. The Graph must read in greyscale.
 
@@ -815,10 +808,7 @@ When loose notes outnumber connected ones the status strip counts both sides: "4
 - Do: let a loose note stay loose. The list has one line of help and asks for nothing.
 - Don't: draw loose notes as dots, a spiral or a cloud. Don't badge the count, suggest links for them, or repeat the earlier-note search notice in the list.
 
-<a href="design/ideas/desktop-graph-loose.png"><img src="design/ideas/desktop-graph-loose.png" width="460" alt="Graph of a library where most notes are loose: seven connected notes, the rest in a row"></a>
-<a href="design/ideas/desktop-graph-loose-list.png"><img src="design/ideas/desktop-graph-loose-list.png" width="460" alt="The loose notes as a list in the side panel"></a>
-
-Frames: [desktop-graph-loose](design/ideas/desktop-graph-loose.png), [desktop-graph-loose-dark](design/ideas/desktop-graph-loose-dark.png), [desktop-graph-loose-first](design/ideas/desktop-graph-loose-first.png), [desktop-graph-loose-list](design/ideas/desktop-graph-loose-list.png).
+Frames (`mockup-ideas.html?shot=<id>`): `desktop-graph-loose`, `desktop-graph-loose-dark`, `desktop-graph-loose-first`, `desktop-graph-loose-list`.
 
 **The compass.** The small graph around one note is placed, not simulated. It never moves on its own.
 
@@ -831,13 +821,9 @@ Frames: [desktop-graph-loose](design/ideas/desktop-graph-loose.png), [desktop-gr
 
 Ring 1 is 72 px from the centre (108 on the phone). South folds into a "+n" disc after five notes, the other sectors after seven. Tension east is settled. Sector names are mono 10 in `--ink-4` and show only where there is room. "For" and "against" face each other across the note.
 
-<a href="design/ideas/desktop-connections-graph.png"><img src="design/ideas/desktop-connections-graph.png" width="460" alt="Connections panel with the compass"></a>
-
 **Areas.** Notes are grouped into areas. A collapsed area is a `--paper-3` disc with a `--rule-2` ring, radius 3.3 × √notes (minimum 15), with the count inside in mono 11. An opened area is a 1 px `--rule` circle around its notes. An area is named after the folder most of its notes sit in, else its most connected note (sans 13/650) with up to three keywords from its notes (mono 11). Neither is generated text.
 
 **Tension marks.** Always the double plum line with the "≠" tile (20 high, radius 6, plum tint). Between areas the double line stays and gains a count. Tension cards reuse the margin card's wells: two passages in serif, the plum "≠" between them, Delu's question in sans beneath. "Only tensions" dims everything else in place and the strip says what is hidden in the chips' words ("Only Tensions shown · Show all"). The Connections list shares the same set and says the same words above its footer.
-
-<a href="design/ideas/desktop-tensions.png"><img src="design/ideas/desktop-tensions.png" width="420" alt="Tensions view"></a>
 
 **Level of detail**
 
@@ -1097,7 +1083,7 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 | 35 | Navigation: Back and Forward, the history list, the settings exit row | Fully mocked up (§10b, `mockup-navigation.html`, `design/navigation/`). `settings.png` and the settings frames of the mobile and ideas mockups show the exit row | The top bar has no arrows; Settings shows "esc back to writing" at the top right (`delu_settings.rs`, `settings-esc`); ⌘[ and ⌘] exist | Mockup and spec are the reference until code exists. |
 | 36 | Top bars drawn before navigation | Every frame outside `design/navigation/` and the settings frames was drawn before §10b and shows the top bar without the pair | | §10b: the pair is in every top bar except in focus mode. The older frames are right about everything else. |
 | 31 | Pinch | §11.6: not on text or lists. §12.6: allowed on the Graph and the local graph only (decided 4 Dec 2026) | Not built | Documented exception, not a conflict. |
-| 37 | Loose notes in the Graph | §11 "Loose notes": never on the canvas; a row or a pill, and one list in the side panel (`design/ideas/desktop-graph-loose*.png`) | The web build draws about 400 loose notes as dots and fits the camera to them (audit 14, 4 Dec 2026) | Design. Code to follow. |
+| 37 | Loose notes in the Graph | §11 "Loose notes": never on the canvas; a row or a pill, and one list in the side panel (`mockup-ideas.html?shot=desktop-graph-loose`, `-dark`, `-first`, `-list`) | The web build draws about 400 loose notes as dots and fits the camera to them (audit 14, 4 Dec 2026) | Design. Code to follow. |
 | 38 | Settings pages | §7 "Settings rows": flat rows on every page, one 620 column for a plain page (`design/settings-general.png`, `settings-editor.png`, `settings-appearance.png`) | General, Editor and Appearance draw each group as a rounded card in a centred column (audit 30, 4 Dec 2026) | Design. Code to follow. |
 | 39 | Appearance's Theme CSS row is shown with Built in, Duplicate and Edit CSS (§7, `design/settings-appearance.png`) | `THEME_CSS` is false in `apps/delu-pad/src/settings.rs`; the row and its buttons are hidden until the hand-editing flow settles. The two-column layout and the sample caption ship without it. | Code (release gate) |
 
