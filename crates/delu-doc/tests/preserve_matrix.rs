@@ -143,6 +143,90 @@ fn open(tag: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf) {
     (s, id, file, dir)
 }
 
+/// One library holding every note of a test (`<tag>.md`, one per case).
+///
+/// Opening a library per case cost five durable disk writes (F_FULLFSYNC on Apple systems: 3 to
+/// 10 ms each, tens of ms on a busy Mac) and a real save six more, for about 750 cases a test
+/// and eight tests: each test took minutes. The cases do not depend on each other (own file, own
+/// bytes), so a test opens one library, indexes all its notes in one pass and then loads, edits
+/// and saves; see `REAL_SAVE_EVERY` for which saves reach the disk.
+struct Matrix {
+    store: Store,
+    dir: PathBuf,
+    ids: std::collections::HashMap<String, String>,
+}
+
+impl Matrix {
+    fn open(name: &str, all: &[Case]) -> Self {
+        let dir = std::env::temp_dir().join(format!("fdl-matrix-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        for case in all {
+            std::fs::write(dir.join(format!("{}.md", case.tag)), &case.bytes)
+                .expect("write sample");
+        }
+        let mut store = Store::open_at(dir.clone()).expect("open");
+        let ids = store
+            .list()
+            .into_iter()
+            .filter_map(|e| {
+                let path = store.file_path(&e.id)?;
+                let stem = path.file_stem()?.to_str()?.to_string();
+                Some((stem, e.id))
+            })
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(ids.len(), all.len(), "every case is listed as a note");
+        Self { store, dir, ids }
+    }
+
+    /// The case's note id and file.
+    fn note(&self, case: &Case) -> (String, PathBuf) {
+        let id = self.ids.get(&case.tag).expect("case listed").clone();
+        let file = self.store.file_path(&id).expect("file path");
+        (id, file)
+    }
+
+    fn cleanup(self) {
+        cleanup(self.store, &self.dir);
+    }
+}
+
+/// A save that changes a note writes the note, a history copy and its pin, and the index, each
+/// flushed to the drive (six full flushes: about 30 ms on an idle Mac, over 100 ms on a loaded one).
+/// The matrix is about the bytes a save leaves in the file, so a case reads them with
+/// `Store::text_after_save`, which runs the same serializer and the same "leave the file alone"
+/// check without writing; every `REAL_SAVE_EVERY`th case saves for real as well, and must find
+/// exactly that text on disk.
+const REAL_SAVE_EVERY: usize = 32;
+
+/// The file's bytes after `save_editor` of `doc`: read with `text_after_save`, and for a real
+/// case (`real`) saved too, with the disk held to that text.
+fn saved_bytes(
+    s: &mut Store,
+    id: &str,
+    file: &Path,
+    doc: &Document,
+    real: bool,
+) -> Result<Vec<u8>, String> {
+    let text = s
+        .text_after_save(id, doc)
+        .map_err(|e| format!("save: {e}"))?
+        .into_bytes();
+    if !real {
+        return Ok(text);
+    }
+    s.save_editor(id, doc).map_err(|e| format!("save: {e}"))?;
+    let on_disk = read(file);
+    if on_disk != text {
+        return Err(format!(
+            "the saved file is not the text after save:\n  text    {:?}\n  on disk {:?}",
+            String::from_utf8_lossy(&text),
+            String::from_utf8_lossy(&on_disk)
+        ));
+    }
+    Ok(on_disk)
+}
+
 fn read(file: &Path) -> Vec<u8> {
     std::fs::read(file).expect("read back")
 }
@@ -187,25 +271,27 @@ where
     V: Fn(&Case, &[u8]) -> Result<(), String>,
 {
     let all = cases();
+    let mut lib = Matrix::open(op_name, &all);
     let mut fails: Vec<String> = Vec::new();
     let mut ran = 0usize;
-    for case in &all {
-        let tag = format!("{op_name}-{}", case.tag);
-        let (mut s, id, file, dir) = open(&tag, &case.bytes);
-        let (mut core, ids) = load_core(&s, &id);
+    for (n, case) in all.iter().enumerate() {
+        let (id, file) = lib.note(case);
+        let s = &mut lib.store;
+        let real = n % REAL_SAVE_EVERY == 0;
+        let (mut core, ids) = load_core(s, &id);
         if !op(case, &mut core, &ids) {
-            cleanup(s, &dir);
             continue;
         }
         ran += 1;
         // Undo before any save: the file must come back byte for byte.
         undo_all(&mut core);
-        if let Err(e) = s.save_editor(&id, &core.doc) {
-            fails.push(format!("{}: undo save: {e}", case.tag));
-            cleanup(s, &dir);
-            continue;
-        }
-        let restored = read(&file);
+        let restored = match saved_bytes(s, &id, &file, &core.doc, real) {
+            Ok(b) => b,
+            Err(e) => {
+                fails.push(format!("{}: undo {e}", case.tag));
+                continue;
+            }
+        };
         if restored != case.bytes {
             fails.push(format!(
                 "{}: undo+save did not restore:\n  was      {:?}\n  restored {:?}",
@@ -213,7 +299,6 @@ where
                 String::from_utf8_lossy(&case.bytes),
                 String::from_utf8_lossy(&restored)
             ));
-            cleanup(s, &dir);
             continue;
         }
         // Redo the edit, then save: only the edited place may change.
@@ -222,13 +307,13 @@ where
                 break;
             }
         }
-        if let Err(e) = s.save_editor(&id, &core.doc) {
-            fails.push(format!("{}: save: {e}", case.tag));
-            cleanup(s, &dir);
-            continue;
-        }
-        let saved = read(&file);
-        cleanup(s, &dir);
+        let saved = match saved_bytes(s, &id, &file, &core.doc, real) {
+            Ok(b) => b,
+            Err(e) => {
+                fails.push(format!("{}: {e}", case.tag));
+                continue;
+            }
+        };
         if let Err(e) = verify(case, &saved) {
             eprintln!("FAIL {}: {e}", case.tag);
             fails.push(format!(
@@ -239,6 +324,7 @@ where
             ));
         }
     }
+    lib.cleanup();
     eprintln!(
         "{op_name}: {ran} applicable cases, {} failures",
         fails.len()
@@ -261,14 +347,16 @@ fn matrix_case_count() {
 #[test]
 fn no_edit_save_is_byte_identical() {
     let all = cases();
+    let mut lib = Matrix::open("noedit", &all);
     let mut fails = Vec::new();
-    for case in &all {
-        let (mut s, id, file, dir) = open(&format!("noedit-{}", case.tag), &case.bytes);
+    for (n, case) in all.iter().enumerate() {
+        let (id, file) = lib.note(case);
+        let s = &mut lib.store;
+        let real = n % REAL_SAVE_EVERY == 0;
         let was = mtime(&file);
         let doc = s.load_for_edit(&id, false).expect("load");
-        match s.save(&id, &doc) {
-            Ok(_) => {
-                let after = read(&file);
+        match saved_bytes(s, &id, &file, &doc, real) {
+            Ok(after) => {
                 if after != case.bytes || mtime(&file) != was {
                     fails.push(format!(
                         "{}: was {:?} now {:?} (mtime kept: {})",
@@ -279,10 +367,10 @@ fn no_edit_save_is_byte_identical() {
                     ));
                 }
             }
-            Err(e) => fails.push(format!("{}: save: {e}", case.tag)),
+            Err(e) => fails.push(format!("{}: {e}", case.tag)),
         }
-        cleanup(s, &dir);
     }
+    lib.cleanup();
     eprintln!("no_edit: {} cases, {} failures", all.len(), fails.len());
     assert!(
         fails.is_empty(),
