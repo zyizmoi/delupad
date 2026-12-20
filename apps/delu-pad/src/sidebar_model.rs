@@ -4,7 +4,7 @@
 //! from a `uniform_list` (`zed:crates/project_panel/src/project_panel.rs:7784`, `:4628`). The
 //! sidebar does the same: [`SidebarModel`] holds the counts, the Today / Inbox / Pinned lists and
 //! the Notes tree's rows (depth, folded or not, count), each under its own key, so a hover, a scroll
-//! or a frame at rest builds no list over the library. See docs/architecture/perf-shell-plan.md.
+//! or a frame at rest builds no list over the library.
 
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};

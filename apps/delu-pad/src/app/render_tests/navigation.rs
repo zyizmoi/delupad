@@ -871,7 +871,7 @@ fn shortcuts_drawer_closes_on_esc_and_back(cx: &mut TestAppContext) {
 }
 
 /// The sidebar builds the rows in view, whatever the library's size, and its model is rebuilt
-/// when the library or the unfolded folders change, not by a frame (perf-shell-plan.md, batch 3).
+/// when the library or the unfolded folders change, not by a frame.
 #[gpui::test]
 fn the_sidebar_builds_the_rows_in_view_and_rebuilds_on_change(cx: &mut TestAppContext) {
     let files: Vec<(String, String)> = (0..400)

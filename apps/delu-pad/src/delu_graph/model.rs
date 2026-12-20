@@ -1366,8 +1366,7 @@ impl GraphModel {
         .detach();
     }
 
-    /// One look at this note's pairs that were not compared yet, because the person just asked
-    /// (ai-connections.md §5.2): one call of at most 5 pairs, inside the day's limit, also
+    /// One look at this note's pairs that were not compared yet, because the person just asked: one call of at most 5 pairs, inside the day's limit, also
     /// when comparing otherwise waits for a press. It waits for similar notes where they are
     /// still on their way.
     pub(crate) fn look_at(&mut self, path: &str, cx: &mut Context<Self>) {
@@ -1378,7 +1377,7 @@ impl GraphModel {
         self.evaluate_checks(cx);
     }
 
-    /// Comparing Delu starts by itself runs inside When (ai-connections.md §4.1): after each
+    /// Comparing Delu starts by itself runs inside When: after each
     /// paragraph, at once; every 5 minutes, when the sweep comes due; only when I ask, never.
     /// A check of the whole library is the person asking, so When does not hold it.
     fn when_allows(&mut self, cx: &mut Context<Self>) -> bool {

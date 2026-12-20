@@ -1,4 +1,4 @@
-//! The Graph page as cached views (perf-shell-plan.md, batch 4).
+//! The Graph page as cached views.
 //!
 //! A pan or zoom notifies the canvas only. GPUI dirties the notified view and its ancestors, so the Workspace root
 //! renders on every drag step, and nothing else on the page may: the top bar, the chips, the overlays, the side

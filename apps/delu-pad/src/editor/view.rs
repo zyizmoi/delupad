@@ -159,7 +159,7 @@ pub enum EditorEvent {
     },
 }
 
-/// 版本历史 scrub state (docs/plans/history-scrub.md slice 2): the pair of
+/// 版本历史 scrub state: the pair of
 /// versions the track blends between and how each union block blends.
 pub struct ScrubMorph {
     /// The blend: 0 is the older version, 1 the newer.
@@ -6531,7 +6531,7 @@ fn log_title_ledger(core: &Core, kind: &str, text: &str) {
 }
 
 /// The commands that act on every caret; every other action is a
-/// single-caret command and ends the secondary ones (docs/plans §4).
+/// single-caret command and ends the secondary ones.
 fn keeps_carets(name: &str) -> bool {
     matches!(
         name.rsplit("::").next().unwrap_or(name),

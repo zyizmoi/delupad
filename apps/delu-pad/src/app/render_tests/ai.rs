@@ -6656,7 +6656,7 @@ fn a_margin_glyph_opens_its_card_at_tablet_and_phone_widths(cx: &mut TestAppCont
     }
 }
 
-// ---- The writing surface's small effects (docs/plans/gpu-ui-ideas.html W2, W3, W5, A3)
+// ---- The writing surface's small effects
 
 /// QA 50 P2-3: on a phone the open margin sheet and the consent sheet were both drawn, the
 /// margin's over Turn on Delu and Not now. Only the consent sheet is drawn, and its buttons work.

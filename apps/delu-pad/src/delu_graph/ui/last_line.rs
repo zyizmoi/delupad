@@ -1,4 +1,4 @@
-//! The last line of the Connections list (ai-connections.md §5.2, §5.3, §6.1). It follows two
+//! The last line of the Connections list. It follows two
 //! plain facts, AI and similar notes, and holds at most one offer. A download that waits for
 //! Wi-Fi by itself has a line of its own. The Graph's strip says the same words and keeps the
 //! same × state.

@@ -20,8 +20,7 @@ pub(crate) fn version() -> String {
 }
 
 /// The web page's own stamp (`<meta name="delu-version">`, written by the build), read once at
-/// startup: a local web build has no `DELU_STAMP`, and About still says which build served the page
-/// (VERSIONING.md section 3).
+/// startup: a local web build has no `DELU_STAMP`, and About still says which build served the page.
 #[cfg(target_family = "wasm")]
 static PAGE_VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 

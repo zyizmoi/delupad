@@ -80,8 +80,7 @@ def pack(root, out, inline_pictures=False):
                 try:
                     text = data.decode()
                 except UnicodeDecodeError:
-                    # Not UTF-8: packed byte for byte, and the app reports it in its own words
-                    # (docs/design/non-utf8-warning.md); decoding it here would rewrite the file.
+                    # Not UTF-8: packed byte for byte, and the app reports it in its own words; decoding it here would rewrite the file.
                     pass
                 else:
                     for p in prefixes: text = text.replace(p, '')

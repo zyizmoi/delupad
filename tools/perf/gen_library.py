@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sample library for the performance test (docs/architecture/PERFORMANCE.md): a handful
+"""Sample library for the performance test: a handful
 of everyday team documents plus a 1,000,000-character knowledge-base
 compilation that the benchmark opens, types into and scrolls.
 
@@ -199,7 +199,7 @@ def grid():
 #                      (perf-note-scroll.txt: fast wheel and trackpad scrolling)
 #   "Perf Tall Blocks" one 30k-character paragraph, a 150-line code block, a 60-row table, a tall
 #                      image and a 100-item list: blocks taller than a screen
-#                      (docs/plans/note-page-element.md, phase 2)
+#
 TOPICS = ["编辑器", "表格", "搜索", "导出", "协作", "模板", "移动端", "性能", "数据", "设计系统", "增长", "客服"]
 
 def md_para():

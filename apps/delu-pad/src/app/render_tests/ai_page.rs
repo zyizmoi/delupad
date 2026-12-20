@@ -1,5 +1,5 @@
 //! Settings › Delu AI: the three rows and what hangs on them, one test per state of
-//! docs/spec/specs/ai-connections.md §4.3. Library data is temporary; nothing is sent.
+//! the page. Library data is temporary; nothing is sent.
 
 use super::{draw, open_library, open_with_note};
 #[cfg(not(target_family = "wasm"))]

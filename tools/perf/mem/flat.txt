@@ -1,4 +1,4 @@
-# docs/architecture/MEMORY.md "Large libraries": 15,000 notes in one folder `Notes/` (and a small `Other/`). Start, the folder in
+# Large libraries: 15,000 notes in one folder `Notes/` (and a small `Other/`). Start, the folder in
 # the grid and the list view, a note opened in a second window, both idle 60 s, then folder to folder three times.
 # The note is the first row of `Notes` in the library the section names; another library needs its own.
 resize 1280 800

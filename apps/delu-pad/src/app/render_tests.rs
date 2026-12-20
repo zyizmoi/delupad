@@ -1536,8 +1536,7 @@ fn shape_of(w: &Workspace) -> (usize, usize, usize) {
     )
 }
 
-/// UTF-16LE with its BOM: `FF FE` is invalid UTF-8, so the library refuses the file
-/// (`docs/design/non-utf8-warning.md` §1).
+/// UTF-16LE with its BOM: `FF FE` is invalid UTF-8, so the library refuses the file.
 fn utf16(text: &str) -> Vec<u8> {
     let mut out = vec![0xff, 0xfe];
     for u in text.encode_utf16() {

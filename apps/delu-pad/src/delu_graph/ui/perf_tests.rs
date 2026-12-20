@@ -886,7 +886,7 @@ impl Render for Page {
     }
 }
 
-/// A drag renders the canvas on every step and a cached sibling not at all (perf-shell-plan.md, batch 4).
+/// A drag renders the canvas on every step and a cached sibling not at all.
 #[gpui::test]
 fn a_pan_renders_no_cached_sibling(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -1384,10 +1384,10 @@ fn measure_settle(
     );
 }
 
-/// G1 (docs/plans/gpu-ui-ideas.html): what the Graph's layout settle costs the canvas at 2,000 notes, at the fit
+/// G1: what the Graph's layout settle costs the canvas at 2,000 notes, at the fit
 /// view the Graph opens on (where this grid is above the hairball guard) and at zoom 1.0 where the lines and the
 /// note labels are on. The scene moves as a layout landing does, so every frame rebuilds the frame and restrokes
-/// every line. Wall clock, dev profile (an upper bound); the numbers go in PERFORMANCE.md, "G1 GPU graph settle".
+/// every line. Wall clock, dev profile (an upper bound); the numbers are in the test output.
 #[gpui::test]
 #[ignore = "wall-clock bench: run with --ignored --nocapture"]
 fn settle_cost_for_2000_notes(cx: &mut TestAppContext) {

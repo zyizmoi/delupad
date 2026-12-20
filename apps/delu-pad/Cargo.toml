@@ -65,7 +65,7 @@ devtools = ["gpui/render-counts"]
 perf-hud = ["gpui/render-counts", "trace-slices"]
 # Voice capture (`src/voice/`, `crates/delu-voice`): built but OFF in every shipped and dev
 # build (owner decision, 15 Dec 2026: "voice disabled everywhere"; the design stays in
-# docs/spec/specs/voice-capture.md and DESIGN.md section 11b). With the feature off there is
+# DESIGN.md section 11b). With the feature off there is
 # no Voice settings page, no "Speak a note" command or shortcut, no mic in the top bar, the
 # phone dock (the old `dock-mic` flag, folded in here) or the drawer, no Unfiled row, and no
 # `delu-voice` code in the binary. Saved voice preferences stay readable and round-trip
@@ -77,8 +77,7 @@ voice = ["dep:delu-voice"]
 # its phases, `gpui_renderer_wgpu` around acquire, scene, upload, encode, submit and present, and
 # `gpui_platform_android` installs ATrace as the sink, so Android's System Tracing records them as slices
 # next to the Vulkan and BufferQueue ones. Cost when the device is not tracing: one
-# `ATrace_isEnabled` per frame plus a thread-local read per section. Dev and personal builds only
-# (docs/development/phone-trace.md); a release graph has none of the calls.
+# `ATrace_isEnabled` per frame plus a thread-local read per section. Dev and personal builds only; a release graph has none of the calls.
 trace-slices = ["gpui/trace-slices", "gpui_platform_android/trace-slices"]
 # The owner's personal builds (scripts/linux-personal.sh, scripts/android-build.sh --personal): the
 # provider key the compiler bakes in at build time (build.rs, DELU_PERSONAL_KEY_FILE). Never a
@@ -86,8 +85,7 @@ trace-slices = ["gpui/trace-slices", "gpui_platform_android/trace-slices"]
 # feature list names it with the other dev-only features. The key is a fallback after the app's own
 # store; it is not shown, editable or removable in Settings.
 personal = []
-# `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`
-# (just hot, scripts/mac-hot.sh, docs/research/research-hot-reload.md). GPUI's own
+# `hotpatch`: Rust hot-patching with Dioxus's subsecond, driven by `dx serve --hotpatch`. GPUI's own
 # `hot-reload` feature wraps every view render in subsecond and joins the dx dev server.
 # Dev only: GPUI compiles it out without debug assertions and src/main.rs refuses
 # a release build; cargo xtask guard no-hotpatch keeps it out of CI and release scripts.
@@ -100,8 +98,7 @@ hotpatch = ["gpui/hot-reload", "dep:subsecond", "dep:dioxus-devtools-types", "de
 # pass it (the web gates Delu Sync on wasm32 itself).
 beta = []
 # The opt-in updater (Sparkle 2 on macOS, the signed beta feed elsewhere): built, but OFF in
-# every shipped build until Delupad is signed with an Apple Developer ID and notarised
-# (owner decision, 14 Dec 2026; docs/spec/specs/release-feed.md). With the feature off there
+# every shipped build until Delupad is signed with an Apple Developer ID and notarised. With the feature off there
 # is no Settings row, no update check and no Sparkle code or framework in the binary at all.
 # Dev recipes (scripts/mac-dev.sh, the FAST web build) and tests may turn it on;
 # `cargo xtask guard no-updater` proves beta, release and release-web graphs keep it off.

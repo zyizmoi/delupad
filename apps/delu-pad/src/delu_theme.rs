@@ -153,7 +153,7 @@ impl Token {
         }
     }
 }
-/// The token in the Paper mode ink set (docs/plans/paper-mode.md section 4): black on white,
+/// The token in the Paper mode ink set: black on white,
 /// surfaces parted by rules not tints, secondary text black too (e-ink greys dither), one grey
 /// for meta. Measured colours, cited to the spec's contrast table; the tests compute the
 /// ratios from these values.

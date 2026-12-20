@@ -143,7 +143,7 @@ impl fmt::Display for EdgeId {
 
 /// The durable name of one idea inside a note. Derived deterministically from the note key,
 /// the idea's normalised-text hash and its occurrence among same-hash ideas, so every device
-/// extracting the same note text mints the same id (`docs/plans/graph-idea-nodes.md` 3.1).
+/// extracting the same note text mints the same id.
 ///
 /// ```
 /// use delu_graph::{IdeaId, NoteKey};

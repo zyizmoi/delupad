@@ -1,5 +1,4 @@
-//! What the connection is like, for the one download that starts by itself
-//! (docs/spec/specs/ai-connections.md §6.1), and a wake when it changes. Event-driven:
+//! What the connection is like, for the one download that starts by itself, and a wake when it changes. Event-driven:
 //! nothing polls.
 //!
 //! macOS asks Network.framework's path monitor, Android its ConnectivityManager, Windows the

@@ -1,4 +1,4 @@
-//! Obsidian compatibility (docs/architecture/compat/obsidian.md): a synthetic vault
+//! Obsidian compatibility: a synthetic vault
 //! (`fixtures/compat/obsidian/vault`) opened in place through `Store`, in a
 //! temporary copy. Opening and saving what did not change leaves every byte
 //! as it was; an edit to every block leaves the file as `expected/` says

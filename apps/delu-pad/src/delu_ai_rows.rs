@@ -1,5 +1,5 @@
 //! The three rows of Settings › Delu AI: what each one says is on, and what a press on it
-//! saves (docs/spec/specs/ai-connections.md §4.1, §4.3 and §7). Pure state first, so the
+//! saves. Pure state first, so the
 //! page, the gates and the tests read one rule.
 
 use futures::StreamExt as _;

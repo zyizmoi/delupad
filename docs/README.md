@@ -1,14 +1,25 @@
 # Docs index
 
-Start with [CONSTITUTION.md](../CONSTITUTION.md) (the four core values) and [spec/BRIEF.md](spec/BRIEF.md) (the spec). Visual tokens are in [../design/design-notes.md](../design/design-notes.md) and [../DESIGN.md](../DESIGN.md).
+Start with [CONSTITUTION.md](../CONSTITUTION.md) (the core values) and [spec/BRIEF.md](spec/BRIEF.md) (the spec). Visual tokens are in [design/design-notes.md](../design/design-notes.md) and [DESIGN.md](../DESIGN.md).
 
-| Folder | What is in it |
+| Doc | What it covers |
 |---|---|
-| [spec/](spec/) | The product brief ([BRIEF.md](spec/BRIEF.md)), the feature table per platform ([parity.md](spec/parity.md)), the design-parity and spec checklists, [VERSIONING.md](spec/VERSIONING.md), the sync protocol and feature specs in [spec/specs/](spec/specs/) |
-| [architecture/](architecture/) | How the code is built: [ARCHITECTURE.md](architecture/ARCHITECTURE.md), [FORMAT.md](architecture/FORMAT.md), [THEMES.md](architecture/THEMES.md), [ICONS.md](architecture/ICONS.md), [embeddings.md](architecture/embeddings.md), [ai-tiers.md](architecture/ai-tiers.md), [network.md](architecture/network.md), [MEMORY.md](architecture/MEMORY.md), [PERFORMANCE.md](architecture/PERFORMANCE.md), [perf-shell-plan.md](architecture/perf-shell-plan.md) (cached views and notify boundaries, planned), import compatibility notes in [compat/](architecture/compat/), [APP.md](architecture/APP.md) (app notes: theme, margin, sync, AI providers) and [fork-history.md](architecture/fork-history.md) |
-| [ui/](ui/) | The GPUI design system: [DESIGN_SYSTEM.md](ui/DESIGN_SYSTEM.md) and [COMPONENTS.md](ui/COMPONENTS.md) |
-| [releases/](releases/) | Release notes per version and their budgets |
-| [development/](development/) | Working on the code: [build queue](development/build-queue.md), [testing](development/testing.md), [Perf HUD](development/perf-hud.md), [ports](development/ports.md), [demo seed](development/demo-seed.md), [versioning](development/versioning.md) |
-| [beta/](beta/) | The beta [tester guide](beta/tester-guide.md): installing the unsigned Mac build with the one-line installer and the Linux build by hand, what the beta does not do yet (no sync in beta builds), and how to report a bug |
-
-Plans, research notes, audits and QA evidence screenshots are kept by the maintainers outside this repository. A document here may name one of them; it is background, not something you need.
+| [spec/BRIEF.md](spec/BRIEF.md) | The product, how it fits together, the files and formats, Delu, the design and the decisions that stand |
+| [spec/sync-protocol.md](spec/sync-protocol.md) | The on-disk sync contract, the merge rules and Delu Sync |
+| [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | Crates, the app, the editing flow, undo and rendering |
+| [architecture/FORMAT.md](architecture/FORMAT.md) | The library layout, per-device metadata, Markdown and DocxXML files, version history |
+| [architecture/network.md](architecture/network.md) | Every path that can reach a network, and the platform hardening |
+| [architecture/SANDBOX.md](architecture/SANDBOX.md) | The macOS App Sandbox |
+| [architecture/THEMES.md](architecture/THEMES.md) | Document themes as CSS |
+| [architecture/ICONS.md](architecture/ICONS.md) | How icons are drawn and where they come from |
+| [development/versioning.md](development/versioning.md) | Version numbers, channels and the build stamp |
+| [development/build-queue.md](development/build-queue.md) | The shared build queue |
+| [development/testing.md](development/testing.md) | Running the affected tests, the app clock in tests |
+| [development/profiling.md](development/profiling.md) | Which tool answers which performance question |
+| [development/perf-hud.md](development/perf-hud.md) | The Perf HUD in dev builds |
+| [development/ports.md](development/ports.md) | Dev-server ports |
+| [development/vm-testing.md](development/vm-testing.md) | Headless VM testing with Tart |
+| [development/demo-seed.md](development/demo-seed.md) | The demo library seed |
+| [releases/README.md](releases/README.md) | Release notes, commit footers and budgets |
+| [releases/TEMPLATE.md](releases/TEMPLATE.md) | The release notes template |
+| [beta/tester-guide.md](beta/tester-guide.md) | Installing the beta, what it does not do, and reporting a bug |

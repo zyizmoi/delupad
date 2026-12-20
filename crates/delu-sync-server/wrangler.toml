@@ -1,4 +1,4 @@
-# Delu Sync Worker (deploy doc §8–§9): workers-rs build into a
+# Delu Sync Worker: workers-rs build into a
 # per-vault Durable Object (SQLite) + R2 blob bucket + Rate Limiting
 # bindings. Slice 5 ships this config for dry runs only — nothing is
 # deployed or provisioned until the owner approves the first deploy,
@@ -11,7 +11,7 @@ compatibility_date = "2025-09-03"
 [build]
 command = "worker-build --release --features worker"
 
-# Logging off (deploy doc §9): invocation logs would record method +
+# Logging off: invocation logs would record method +
 # full URL, which carries the vault/blob ids the protocol promises
 # never to log. Console logs stay off too until a first-deploy check
 # proves a stored line carries no URL (slice-5 review M7).

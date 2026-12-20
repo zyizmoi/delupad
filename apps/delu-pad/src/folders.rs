@@ -242,7 +242,7 @@ impl Workspace {
         self.outline_sheet = false;
         // The sidebar's folders stay as they are (#556); a click on the folder's own row unfolds it (`sidebar_click`).
         window.focus(&self.focus, cx);
-        // An empty folder lands with its New note button focused (specs/empty-states.md §4):
+        // An empty folder lands with its New note button focused:
         // creating is the page's one action, so the keys start there. Scheduled a frame on,
         // once the button is drawn; a rename already in flight (new_folder) keeps the keys.
         if self.level_entries(Some(id)).is_empty() {
@@ -684,8 +684,7 @@ impl Workspace {
         step(self.focus.clone(), 8, window);
     }
 
-    /// An empty folder's centred block (docs/spec/specs/empty-states.md §4, Option A,
-    /// DESIGN §7 anatomy): 44 px tile, heading, one line, one filled primary that creates
+    /// An empty folder's centred block (DESIGN §7 anatomy): 44 px tile, heading, one line, one filled primary that creates
     /// a note here directly, ghost "New folder" and "Import…" under it. The header "+" and
     /// its menu stay as they are for non-empty folders. An empty library (`folder` empty)
     /// gets the library heading and top-level creates.
@@ -864,8 +863,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The files the library cannot read that live directly in `folder` (owner decision on
-    /// `docs/design/non-utf8-warning.md` §10.3): a folder's page says so, as the library tree
+    /// The files the library cannot read that live directly in `folder` (owner decision): a folder's page says so, as the library tree
     /// does, even when the folder holds nothing else.
     fn folder_refusals(&self, folder: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.refused.is_empty() {

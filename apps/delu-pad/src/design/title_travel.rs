@@ -1,4 +1,4 @@
-//! Title travels (docs/plans/title-travels.md): opening a note from a row glides a
+//! Title travels: opening a note from a row glides a
 //! copy of its title from the row to the page title over [`super::motion::MEDIUM`],
 //! on the one `ease_move` curve, while the page itself is drawn at once and typable.
 //! This is the motion.md section 3/4 exception for title glyphs only (Playful only,

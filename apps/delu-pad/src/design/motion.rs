@@ -602,7 +602,7 @@ pub enum Travel {
     OwnHeight,
 }
 
-/// Which curve the travel follows (the spec's table in `docs/plans/motion-v2.md` §3.2). The fade is
+/// Which curve the travel follows. The fade is
 /// always `ease_out`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Curve {

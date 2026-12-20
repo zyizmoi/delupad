@@ -76,7 +76,7 @@ def scenario_script():
         "pace 8 150 wheel 120 400 -30",
         "sleep 500",
         "frames sidebar-wheel",
-        # the sidebar toggle's 300 ms slide (the owner's fps 73.9 anecdote in PERFORMANCE.md)
+        # the sidebar toggle's 300 ms slide
         "framesreset",
         "key cmd-alt-b",
         "sleep 1500",

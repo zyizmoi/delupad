@@ -1,4 +1,4 @@
-//! Pick changes in History (docs/plans/history-scrub.md slice 5): keeping
+//! Pick changes in History: keeping
 //! single changes from a version, as bytes copied whole from the two texts
 //! (`delu_sync::pick`). The state and the save wiring live here and in
 //! `history.rs`; the rendering follows the owner-approved mockup in

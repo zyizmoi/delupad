@@ -956,8 +956,7 @@ pub struct UnitShift {
     pub opacity: f32,
 }
 
-/// One shaped glyph cluster painted on its own stream path (variant G, docs/plans/glyph-flow.md
-/// §1.1): its byte range, its word unit, and where that cluster starts and ends in paragraph
+/// One shaped glyph cluster painted on its own stream path (variant G): its byte range, its word unit, and where that cluster starts and ends in paragraph
 /// coordinates. `by`/`opacity` are rewritten each frame from the word leg's progress; the rest
 /// is registration data. Empty table means the word units paint, exactly as before G.
 #[derive(Clone, Debug)]
@@ -1076,7 +1075,7 @@ impl CaretSink {
 
 /// An element that fills whatever floats over the editor's text (a panel, a box, a layer) and
 /// tells the caret overlay where it is. The overlay is a view of its own, painted after the whole
-/// editor so that a blink never renders the note (docs/plans/caret-blink-cost.md); this is how the
+/// editor so that a blink never renders the note; this is how the
 /// things the editor lays over its text still cover the caret.
 pub(super) fn covers_caret(sink: &Rc<RefCell<CaretSink>>) -> impl IntoElement {
     let sink = sink.clone();
@@ -1102,8 +1101,7 @@ pub struct TitleTravelPaint {
     pub line: Rc<RefCell<Option<gpui::ShapedLine>>>,
 }
 
-/// Which side of a History scrub blend this element's block is on
-/// (docs/plans/history-scrub.md slice 2).
+/// Which side of a History scrub blend this element's block is on.
 #[derive(Clone, Debug)]
 pub enum MorphSide {
     /// In both versions with different text: the element shows the new
@@ -1225,7 +1223,7 @@ pub struct RichTextElement {
 }
 
 /// One hard line's visual rows in a block's height map: enough to find a row by position
-/// without building every `Row` (phase 2b of `docs/plans/note-page-element.md`).
+/// without building every `Row`.
 #[derive(Clone, Copy, Debug)]
 struct LineRows {
     /// First visual row of the block in this line.

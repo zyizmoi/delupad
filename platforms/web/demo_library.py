@@ -5,7 +5,7 @@ With --no-delu (the shipped seed) the sidecars and the relations log are left ou
 notes, pins and times ship, but no made-up Delu reads do.
 
 - margin notes and contradictions as annotation sidecars (.delu/annotations/<note id>.jsonl)
-- proposed relations in the decision log (.delu/graph/relations.jsonl, docs/spec/specs/idea-visualisation.md 8.3)
+- proposed relations in the decision log
 - four pinned notes (.delu/library/meta/demoseed.json, a device file like any other device's)
 - last-changed times from each note's "created" date, so Today is not the whole library
 

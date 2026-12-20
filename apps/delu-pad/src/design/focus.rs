@@ -343,7 +343,7 @@ pub fn autofocus(handle: &FocusHandle) {
 }
 
 /// The first rendered autofocus-marked control, if any. A page that lands with its one
-/// action already in hand (an empty folder's "New note", specs/empty-states.md §4) is no
+/// action already in hand (an empty folder's "New note") is no
 /// `Scope` layer, so `enter` never runs for it: the landing code asks here instead, a
 /// frame on, and focuses what the render marked.
 fn marked(window: &Window) -> Option<FocusHandle> {

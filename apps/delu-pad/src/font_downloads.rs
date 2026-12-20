@@ -1,4 +1,4 @@
-//! Fonts that are not in the binary (docs/architecture/FONTS.md). Delupad fetches nothing: the catalog
+//! Fonts that are not in the binary. Delupad fetches nothing: the catalog
 //! `packaging/fonts.json` is empty, so no document font is offered for download. The fork's
 //! download site (delu) and its curl fetch were removed (docs/architecture/network.md).
 //!

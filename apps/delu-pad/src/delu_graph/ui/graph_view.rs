@@ -2740,7 +2740,7 @@ impl Workspace {
             .into_any_element()
     }
 
-    /// The Graph's strip: the list's last line (ai-connections.md §5.2) in the same words, with
+    /// The Graph's strip: the list's last line in the same words, with
     /// the same button and the same × state. A build that cannot find similar notes says so.
     pub(crate) fn gx_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !self.gx_notice_shows() {

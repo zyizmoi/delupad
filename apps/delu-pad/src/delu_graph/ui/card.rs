@@ -1,5 +1,5 @@
-//! The Graph zoom card's text (graph-zoom slice 3, `docs/plans/graph-zoom-into-note.md`
-//! sections 1.2 and 5): the target note's first screen, shaped once at the four raster
+//! The Graph zoom card's text (graph-zoom slice 3): the
+//! target note's first screen, shaped once at the four raster
 //! steps and painted transformed through the zoom, inert (no caret, no selection).
 //! Tables, code, math and images are `--well` boxes of their size until landing
 //! (slice 4); they scale with the card. The cache holds note text read on this device

@@ -217,7 +217,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-alt-up", MoveSelectionUp, c),
         KeyBinding::new("ctrl-alt-down", MoveSelectionDown, c),
     ]);
-    // 代码编辑器快捷键 (docs/plans/code-editor-keys.md §3.1): the editor's root
+    // 代码编辑器快捷键: the editor's root
     // context is "Editor EditorCode" while the setting is on, so the standard
     // table still matches through "Editor" and these, bound after it at the same
     // depth, take the shared strokes. Zed's keys are the source of truth.

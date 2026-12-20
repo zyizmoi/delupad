@@ -2,8 +2,7 @@
 //! scenario from REVIEW-slice4 (probe) and its re-review (reprobe) turned
 //! into assertions about the invariant the fix round must hold. Tests that
 //! fail on the engine at 6785d5fa carry `#[ignore = "slice4-rc: <RC>"]` so
-//! the branch stays green; the root-cause id names the grouping in
-//! `docs/plans/delu-sync-slice4-rootcause.md`.
+//! the branch stays green.
 //! Heap budgets are measured with dhat in testing mode (the
 //! delu-annot/delu-graph pattern: no unsafe needed, the crate keeps its
 //! forbid). All tests serialise on one lock: a dhat profiler counts

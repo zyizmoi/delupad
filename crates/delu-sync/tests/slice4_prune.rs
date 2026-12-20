@@ -1,8 +1,7 @@
 //! Prune root-cause tests (Delu Sync slice 4, third failed round):
 //! every reachable graph shape that breaks manifest pruning behind a
 //! snapshot — FC1–FC3 from REVIEW-slice4-final plus the future-arrival
-//! shapes they imply — asserted as the post-fix behaviour specified in
-//! `docs/plans/delu-sync-prune-rootcause.md`. Every test carries
+//! shapes they imply — asserted as the post-fix behaviour. Every test carries
 //! `#[ignore = "prune root cause"]` until that fix lands; run with
 //! `--ignored` to see the current failure (each failure message names
 //! the round and the shape).

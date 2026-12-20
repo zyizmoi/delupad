@@ -114,7 +114,7 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     });
     set("state", state.as_ref().clone());
     state.forget();
-    // version(): this build's version, with its commit when it knows one (docs/spec/VERSIONING.md, section 3).
+    // version(): this build's version, with its commit when it knows one.
     let version = Closure::<dyn Fn() -> String>::new(crate::buildinfo::display);
     set("version", version.as_ref().clone());
     version.forget();

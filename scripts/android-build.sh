@@ -21,7 +21,7 @@
 #                                                       named ...-debug-symbols.apk; debug only
 #        scripts/android-build.sh --trace            -> the same debug APK with the `trace-slices` feature:
 #                                                       a frame's phases as ATrace slices for a Perfetto
-#                                                       recording (docs/development/phone-trace.md). The
+#                                                       recording. The
 #                                                       sections cost nothing unless the device traces.
 #        scripts/android-build.sh --personal         -> target/android/delu-pad-<stamp>-personal-arm64-debug.apk:
 #                                                       Perf HUD and the opencode-go key baked in from

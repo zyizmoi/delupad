@@ -1,5 +1,4 @@
-//! THROWAWAY spike for the graph-zoom gate (slice 2, `docs/plans/graph-zoom-into-note.md`
-//! section 4): one note's first screen painted in the Graph at a zoom-tied scale, through
+//! THROWAWAY spike for the graph-zoom gate (slice 2): one note's first screen painted in the Graph at a zoom-tied scale, through
 //! the four raster steps, using patch 0153's transformed glyph paint (plus 0156's
 //! wrapped-line form). Behind `dev-seed`
 //! (and in tests); deleted or kept out of release once the gate is decided. No landing,

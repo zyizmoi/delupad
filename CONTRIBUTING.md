@@ -57,7 +57,7 @@ platforms/web/build.sh target/web-out        # web profile + wasm-opt -Oz
 
 `cargo check -p delu-pad --target wasm32-unknown-unknown` and the matching `cargo clippy` pass with zero warnings. `delu_cli` compiles to an empty binary there (its body is in `apps/delu-cli/src/lib.rs` behind `cfg(not(target_family = "wasm"))`).
 
-Time: about 4 m 30 s when the web profile changes; wasm size is tracked in [APP.md](docs/architecture/APP.md#download-size-web-release) and CONSTITUTION Article 1. The page loads `libraries/<name>.qmdb`; with no `?lib=` it opens the show-off demo (`platforms/web/delu-demo`, packed as `libraries/delu-demo.qmdb`), and `?lib=delu` opens the 412-note mockup library (`platforms/web/delu-library/` plus filler). Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
+Time: about 4 m 30 s when the web profile changes; wasm size is gated by CONSTITUTION Article 1. The page loads `libraries/<name>.qmdb`; with no `?lib=` it opens the show-off demo (`platforms/web/delu-demo`, packed as `libraries/delu-demo.qmdb`), and `?lib=delu` opens the 412-note mockup library (`platforms/web/delu-library/` plus filler). Serve the folder with any static server, for example `python3 -m http.server 8791 --bind 127.0.0.1` (port 8787 may be taken by wrangler on a dev machine).
 
 ### Android build
 
@@ -77,7 +77,7 @@ Choices: targetSdk 34 and `WindowCompat.setDecorFitsSystemWindows(true)` keep th
 
 Folders, git, power: "Open folder…" opens the Storage Access Framework tree picker (`MainActivity.java`, `Saf.java`, `src/android/saf.rs`). A picked folder is mirrored into `files/shared/<name>` and rescanned when the app opens, returns to the foreground and leaves it (a SAF tree cannot be watched); the three-way plan (shared folder, mirror, last-sync manifest; a conflict keeps both files) is `delu_sync::shared`. Git sync is the same `delu-git` over libgit2 with OpenSSL built for the NDK; its CA certificates are loaded from the system store from memory (that OpenSSL has no file I/O), and the token is kept by the Keystore secret store. Battery and Battery Saver feed the reader's power gates over JNI (`src/android/power.rs`). A developer can check git on a device by creating `files/probe-git` (first line may be an https URL to clone); the result is logged.
 
-Gaps: a very short `adb input tap` does not click buttons (a 120 ms press does; real fingers not tested); no `x86_64` or `armv7` build was tried. Phone and tablet layouts come from `src/delu_mobile/` size classes. More in docs/research/research-android-port.md.
+Gaps: a very short `adb input tap` does not click buttons (a 120 ms press does; real fingers not tested); no `x86_64` or `armv7` build was tried. Phone and tablet layouts come from `src/delu_mobile/` size classes.
 
 ### Scripts (repo root)
 
@@ -134,7 +134,7 @@ These apply to every crate under `crates/`.
 
 ## Parity
 
-When you add a user-facing feature, update [docs/spec/parity.md](docs/spec/parity.md). A feature isn't done until each platform has it or has an issue filed for it.
+A user-facing feature isn't done until each platform has it or has an issue filed for it (BRIEF §8).
 
 ## Building release packages
 
@@ -190,7 +190,7 @@ On every platform, never commit credentials, private keys or certificate files.
 
 ### Uploads and in-app updates
 
-The app has no updater (docs/architecture/network.md). Beta builds are hosted on the maintainers' beta host and uploaded with `scripts/beta-upload.sh`. TODO: when the release feed exists (docs/spec/specs/release-feed.md), add an opt-in updater back.
+The app has no updater (docs/architecture/network.md). Beta builds are hosted on the maintainers' beta host and uploaded with `scripts/beta-upload.sh`. An opt-in updater comes back with the release feed.
 
 ### Linux (experimental)
 

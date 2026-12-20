@@ -11,7 +11,7 @@
     clippy::cast_sign_loss
 )]
 //! Voice capture: the user speaks, the app writes down what they said, and Delu helps choose where
-//! it goes. Specified in `docs/spec/specs/voice-capture.md`.
+//! it goes.
 //!
 //! The rules the crate holds in its types (§13.4):
 //!

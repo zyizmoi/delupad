@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The downloadable fonts' files (apps/delu-pad/packaging/fonts.json, docs/architecture/FONTS.md), built
+"""The downloadable fonts' files, built
 from their upstream releases.
 
 usage: python3 tools/fonts/stage.py [--out DIR] [--cache DIR] [--fill] [--only ID,…] [--official] [--serve PORT]

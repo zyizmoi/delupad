@@ -1,4 +1,4 @@
-//! Getting started (docs/spec/specs/getting-started.md): the pop-up flow on a real
+//! Getting started: the pop-up flow on a real
 //! window — bounds at desktop and phone widths, skip/finish writing `seen`, appearance
 //! picks writing the Settings keys, consent layering, keyboard completion, and the
 //! motion contract (no frames at Off, none idle after arrival).

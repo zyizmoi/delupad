@@ -1,4 +1,4 @@
-//! Empty folder block and palette entry (docs/spec/specs/empty-states.md):
+//! Empty folder block and palette entry:
 //! the centred block with its focused primary, the non-empty folder unchanged,
 //! the header trigger only with the sidebar closed, and the phone dock pill.
 

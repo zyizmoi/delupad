@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Drafts docs/releases/X.Y.Z.md from the commit footers and the budgets (docs/spec/VERSIONING.md, sections 8 and 11).
+# Drafts docs/releases/X.Y.Z.md from the commit footers and the budgets.
 #   scripts/draft-release-notes.sh X.Y.Z [--force] [-- release-budgets.sh options]
 # Release-Note: footers become "What's new" (or "Fixed" on a fix commit), Data-Format: footers become the
 # data format line, over-budget rows become Known issues. The draft carries a DRAFT marker: a person reads

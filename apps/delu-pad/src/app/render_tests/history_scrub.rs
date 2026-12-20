@@ -1,4 +1,4 @@
-//! History scrub (docs/plans/history-scrub.md slice 2): dragging the drawer
+//! History scrub: dragging the drawer
 //! track blends the two neighbouring versions in the preview page. These
 //! tests drive `Workspace::scrub_to`/`scrub_release` directly (the phone
 //! test drives the track widget itself) and read the blend back through the

@@ -899,8 +899,7 @@ impl Workspace {
 
     /// The format-version raise prompt (mockup-epoch-raise, approved): once
     /// per launch per synced vault, only behind the real gate — this stable
-    /// build writes a higher data format epoch than the vault holds
-    /// (VERSIONING.md 6.3.4). "Not now" (or Escape, or the scrim) puts it off
+    /// build writes a higher data format epoch than the vault holds. "Not now" (or Escape, or the scrim) puts it off
     /// until the next launch; nothing is remembered past that.
     pub(crate) fn epoch_prompt_layer(
         &mut self,

@@ -10,7 +10,7 @@
 #   scripts/mutants.sh family <name|auto>  a family of the app on its long timeout (auto: by month)
 #   scripts/mutants.sh list              the modules and families
 #
-# key-grid (docs/development/key-grid-mutation.md): the code the key grids guard (design/focus.rs, menu.rs, the press
+# key-grid: the code the key grids guard (design/focus.rs, menu.rs, the press
 # and hold handling, the sidebar keys), tested by the rule grid only (render_tests/keys_rule.rs, about 20 minutes of
 # CPU a mutant, 3 to 4 minutes on 8 threads). Its mutants are too many for one run: MUTANTS_RE keeps the ones whose
 # name matches. It runs in place (a copy of the tree builds cold, and the 218 MB test binary only relinks):

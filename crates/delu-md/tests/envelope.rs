@@ -1,7 +1,6 @@
 //! Envelope matrix for `delu-md`: one parser, absolute offsets, BOM and per-line EOLs.
 //!
-//! Every case is generated from a hand-rolled deterministic seed (§6.1 of
-//! `docs/architecture/note-envelope.md`), and the loop asserts that its inputs are
+//! Every case is generated from a hand-rolled deterministic seed, and the loop asserts that its inputs are
 //! distinct and that the code under test was really reached.
 
 #![allow(clippy::many_single_char_names)]

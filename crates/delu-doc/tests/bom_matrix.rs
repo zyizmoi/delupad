@@ -3,8 +3,7 @@
 //! title-key path.
 //!
 //! Every generated case asserts that it reaches the code under test (the relink target exists,
-//! the save changes bytes, the doc parses), so a green run cannot be vacuous (§6 of
-//! `docs/architecture/note-envelope.md`).
+//! the save changes bytes, the doc parses), so a green run cannot be vacuous.
 
 use delu_doc::editor::core::{Core, Pos, Selection};
 use delu_doc::markdown::{

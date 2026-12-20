@@ -44,7 +44,6 @@ The SVG files are the masters. The name is set in Bricolage Grotesque Bold (SIL 
 </picture>
 ```
 
-Frames of both themes: [docs/screenshots/readme-logo/](../../docs/screenshots/readme-logo/).
 
 ## 3. Clear space and size
 

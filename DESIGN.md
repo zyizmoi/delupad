@@ -9,8 +9,8 @@ Sources, in the order to trust them for detail:
 1. Code: `apps/delu-pad/src/delu_theme.rs`, `apps/delu-pad/src/design/`, `apps/delu-pad/src/theme.rs`, `apps/delu-pad/src/delu_shell.rs`, `apps/delu-pad/src/delu_reader/`, `apps/delu-pad/src/delu_mobile/`. Per [apps/delu-pad/CLAUDE.md](apps/delu-pad/CLAUDE.md), the code wins when sources disagree.
 2. [design/design-notes.md](design/design-notes.md): rationale and token tables. §11 is responsive and touch, §12 is the graph.
 3. Mockups: [design/mockup.html](design/mockup.html), [design/mockup-mobile.html](design/mockup-mobile.html), [design/mockup-ideas.html](design/mockup-ideas.html), [design/mockup-motion.html](design/mockup-motion.html) (interactive motion prototype, with [design/motion.md](design/motion.md)), [design/mockup-voice.html](design/mockup-voice.html) (voice capture, §11b), [design/mockup-navigation.html](design/mockup-navigation.html) (back and forward, leaving full-page views, §10b), with PNGs in [design/](design/), [design/mobile/](design/mobile/), [design/ideas/](design/ideas/), [design/voice/](design/voice/) and [design/navigation/](design/navigation/).
-4. [docs/spec/BRIEF.md](docs/spec/BRIEF.md): product principles. [docs/spec/design-parity.md](docs/spec/design-parity.md): what the web build matches today.
-5. [docs/ui/DESIGN_SYSTEM.md](docs/ui/DESIGN_SYSTEM.md) and [COMPONENTS.md](docs/ui/COMPONENTS.md): the component library inherited from the Quiet fork. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
+4. [docs/spec/BRIEF.md](docs/spec/BRIEF.md): product principles.
+5. The component library in `apps/delu-pad/src/design/`, inherited from the Quiet fork and shown in the gallery panel. Its geometry is live. Its colour table is out of date (see [Known discrepancies](#14-known-discrepancies)).
 6. [design/logo/README.md](design/logo/README.md): the logo, its files and its usage rules.
 
 <a href="design/desktop-main.png"><img src="design/desktop-main.png" width="560" alt="Desktop writing view: sidebar, page, margin notes"></a>
@@ -109,7 +109,7 @@ Don't: say "AI" where "Delu" fits, write "Oops" or "Great job", use "issues" or 
 
 ## 3. Colour
 
-Tokens are authored in OKLCH with anchor hue 85 (warm). There is no pure black or white. Two exceptions: the paper set of Paper mode (black on white) and the black dark style (section 9 of `docs/plans/paper-mode.md`). Hue stays fixed between themes. Only lightness and chroma move.
+Tokens are authored in OKLCH with anchor hue 85 (warm). There is no pure black or white. Two exceptions: the paper set of Paper mode (black on white) and the black dark style. Hue stays fixed between themes. Only lightness and chroma move.
 
 ### 3.1 Core tokens
 
@@ -299,7 +299,7 @@ Only transient layers cast the pop shadow. The scrim is a flat tint. The inherit
 
 ## 7. Components
 
-Build with `crate::design` components (`Button`, `Popover`, `MenuItem`, `Field`, `Switch`, `Dialog`, `Toast`, `Kbd` …). Express state with `selected`, `disabled`, `destructive`. Do not restyle hover by hand. The API is in [COMPONENTS.md](docs/ui/COMPONENTS.md). The values below are the Delu look from the mockups; where the library differs, see the discrepancies.
+Build with `crate::design` components (`Button`, `Popover`, `MenuItem`, `Field`, `Switch`, `Dialog`, `Toast`, `Kbd` …). Express state with `selected`, `disabled`, `destructive`. Do not restyle hover by hand. The components are in `apps/delu-pad/src/design/`. The values below are the Delu look from the mockups; where the library differs, see the discrepancies.
 
 General states, for every control:
 
@@ -426,7 +426,7 @@ Anatomy: 312 wide, `--raised`, 1 px `--rule-2`, radius 10, pop shadow, padding 6
 - Stepper: bordered `--rule-3`, mono 12.5, 28 × 26 keys.
 - Kind rows show a sample: the label, then "underlined like this" in serif with that kind's underline.
 - A privacy line with a lock icon sits under the provider list and names where the key lives.
-- Do: put cost-related settings beside the key. The Delu AI page is two tiers (maintainer, ux-simplify slice 10; three connect choices — ChatGPT, OpenAI, OpenCode — and the "More" disclosure renamed 13 Dec 2026, see `docs/spec/specs/delu-ai-settings.md`): connect choices, key or sign-in, model where a choice exists, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one More disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
+- Do: put cost-related settings beside the key. The Delu AI page is two tiers (maintainer, ux-simplify slice 10; three connect choices — ChatGPT, OpenAI, OpenCode — and the "More" disclosure renamed 13 Dec 2026): connect choices, key or sign-in, model where a choice exists, when it reads, today's spend and the one privacy line first; kinds, caps and battery, the daily-cap stepper and the full privacy block behind one More disclosure, closed by default. Don't: add a second disclosure, or hide anything else behind it.
 
 <a href="design/settings.png"><img src="design/settings.png" width="420" alt="Delu AI settings"></a>
 
@@ -499,15 +499,15 @@ Small empties are a single line in 12 `--ink-3`: "Nothing here yet".
 - Do: say what is true and what to do next.
 - Don't: show sample content. None of it would be the user's. No illustrations, no mascots.
 
-Task empties (an empty folder or library, docs/spec/specs/empty-states.md) follow this anatomy with one primary button; the Trash keeps its illustration empty state (recorded there, not unified).
+Task empties (an empty folder or library) follow this anatomy with one primary button; the Trash keeps its illustration empty state (recorded there, not unified).
 
 ### Getting started
 
-Anatomy: a `--raised` card (1 px `--rule-2` border, pop shadow, radius 14) at most 720 wide on desktop (640 at medium widths), a bottom sheet with top radius 22 on a phone; centred over a flat scrim, clear of the top bar and status strip. Inside: a mono 11 `--ink-3` "n of 4" eyebrow, the title at 30/750, one line of 16 in `--ink-2`, the screen's live sample preview, then progress dots, Skip (ghost, advances; finishes on the last screen), Back (outline, absent on screen 1) and Begin / Continue / Start writing (primary, autofocus). Controls are 36 with a pointer, 44 on touch, 48 on a phone. Screen 4 reuses Settings' segmented controls, switch, and bundled theme thumbs; every pick writes its Settings preference at once. Motion: the Getting started row of design/motion.md (arrival over `--dur-long` on first run, `--dur-exit` leaving; reduced motion draws it at rest). Layer priority 11, under the consent sheet's 21 (over the toasts' 20); hidden under consent, never dismissed. No new primitive and no gallery page: a composition of the design buttons and controls. Code: `getting_started.rs`. Spec: [docs/spec/specs/getting-started.md](docs/spec/specs/getting-started.md); mockup: [design/mockup-getting-started.html](design/mockup-getting-started.html).
+Anatomy: a `--raised` card (1 px `--rule-2` border, pop shadow, radius 14) at most 720 wide on desktop (640 at medium widths), a bottom sheet with top radius 22 on a phone; centred over a flat scrim, clear of the top bar and status strip. Inside: a mono 11 `--ink-3` "n of 4" eyebrow, the title at 30/750, one line of 16 in `--ink-2`, the screen's live sample preview, then progress dots, Skip (ghost, advances; finishes on the last screen), Back (outline, absent on screen 1) and Begin / Continue / Start writing (primary, autofocus). Controls are 36 with a pointer, 44 on touch, 48 on a phone. Screen 4 reuses Settings' segmented controls, switch, and bundled theme thumbs; every pick writes its Settings preference at once. Motion: the Getting started row of design/motion.md (arrival over `--dur-long` on first run, `--dur-exit` leaving; reduced motion draws it at rest). Layer priority 11, under the consent sheet's 21 (over the toasts' 20); hidden under consent, never dismissed. No new primitive and no gallery page: a composition of the design buttons and controls. Code: `getting_started.rs`. Mockup: [design/mockup-getting-started.html](design/mockup-getting-started.html).
 
 ### Other inherited components
 
-Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crate::design` and are documented in [COMPONENTS.md](docs/ui/COMPONENTS.md). They already draw in Delu colours. Add any new component to the gallery panel (`apps/delu-pad/src/gallery/`, `scripts/components.sh`).
+Dialogs, fields, checkboxes, radios, sliders, tooltips and menus come from `crate::design` and are defined in `apps/delu-pad/src/design/`. They already draw in Delu colours. Add any new component to the gallery panel (`apps/delu-pad/src/gallery/`, `scripts/components.sh`).
 
 ---
 
@@ -611,8 +611,7 @@ classes: the phone, a window where the sidebar overlays the page, and a window w
 table below. Type and target sizes come from the input mode, not the width, as §11.12 of the
 notes already asked: a mouse has one type at 820, 1100 and 1440, and a finger has one type at
 820 and 1180. The table's tablet and desktop sizes are therefore unchanged per device; only
-the width-driven jump between them is gone. See
-docs/plans/chrome-and-breakpoints.md.
+the width-driven jump between them is gone.
 
 **What changes at each size**
 
@@ -667,7 +666,7 @@ The full mapping of every desktop element is in [design-notes §11.3](design/des
 
 ## 10b. Navigation
 
-Source: [docs/spec/specs/navigation.md](docs/spec/specs/navigation.md) (§11 lists the screens N1 to N15; §14 holds the maintainer's decisions), the mockup [design/mockup-navigation.html](design/mockup-navigation.html) with its "Try it" window, frames in [design/navigation/](design/navigation/), motion in [design/motion.md](design/motion.md) (§4 "Navigation"). This is built (native, web and Android back; a Graph entry carries its focus, camera, view and relation chips, so Back returns to the Graph as you left it). The mockup and its frames are made by [design/mockup-navigation.build.mjs](design/mockup-navigation.build.mjs): `node design/mockup-navigation.build.mjs --shots`.
+Source: the mockup [design/mockup-navigation.html](design/mockup-navigation.html) with its "Try it" window, frames in [design/navigation/](design/navigation/), motion in [design/motion.md](design/motion.md) (§4 "Navigation"). This is built (native, web and Android back; a Graph entry carries its focus, camera, view and relation chips, so Back returns to the Graph as you left it). The mockup and its frames are made by [design/mockup-navigation.build.mjs](design/mockup-navigation.build.mjs): `node design/mockup-navigation.build.mjs --shots`.
 
 Every window remembers where you have been. Two arrows step back and forward through it, and every way out of a page says where it goes.
 
@@ -775,7 +774,7 @@ All frames are in [design/navigation/](design/navigation/): desktop 1440 × 1100
 
 ## 11. Graph and idea visualisation
 
-Source: [design-notes §12](design/design-notes.md), [docs/spec/specs/idea-visualisation.md](docs/spec/specs/idea-visualisation.md), frames in [design/ideas/](design/ideas/). This is designed and mocked up; it is not built yet. The whole-library view is the **Graph**. The small one around a note is the local graph, or compass.
+Source: [design-notes §12](design/design-notes.md), frames in [design/ideas/](design/ideas/). This is designed and mocked up; it is not built yet. The whole-library view is the **Graph**. The small one around a note is the local graph, or compass.
 
 **No new colour.** The `--g-*` names are aliases of existing tokens. Notes are `--ink-3` dots on `--paper`. Pear marks the note you are in. Plum marks tensions. Everything else is ink on paper. The Graph must read in greyscale.
 
@@ -858,7 +857,7 @@ Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with
 
 **What Delu finds.** With comparing on, a relation Delu finds counts at once: it is drawn like any other line, stands in the list and in the counts, and is written into no note. There is no Confirm, no queue and no dashed mark. Who says it stands at the foot of the card's menu: "Found by Delu" and the two passages.
 
-**The card's line.** One card per note. Above its title one or two words say how the two notes are related, with the Graph's line as sample: **Linked**, **Similar topic**, **Agrees**, **Disagrees**, **Expands on**, **Same question**. It is a button with a small arrow, 28 high (48 on touch), and the Graph's line card and Tensions cards carry the same one. Its menu ([ai-connections §5.1](docs/spec/specs/ai-connections.md)) offers Agrees, Disagrees, Just a similar topic or Just linked, and Not related for what Delu found, with a ticked row for Expands on or Same question at the top. A mark written in the other note ticks its row, disables the three choices and ends with "Open that note". Mockup: [`design/mockup-agree-yourself.html`](design/mockup-agree-yourself.html).
+**The card's line.** One card per note. Above its title one or two words say how the two notes are related, with the Graph's line as sample: **Linked**, **Similar topic**, **Agrees**, **Disagrees**, **Expands on**, **Same question**. It is a button with a small arrow, 28 high (48 on touch), and the Graph's line card and Tensions cards carry the same one. Its menu offers Agrees, Disagrees, Just a similar topic or Just linked, and Not related for what Delu found, with a ticked row for Expands on or Same question at the top. A mark written in the other note ticks its row, disables the three choices and ends with "Open that note". Mockup: [`design/mockup-agree-yourself.html`](design/mockup-agree-yourself.html).
 
 - Do: keep the reader's line in sans and in the app. It has no insert or copy-to-note action.
 - Don't: announce finds. They arrive as counts.
@@ -872,7 +871,7 @@ Excerpt lines are sans 12/400 in `--ink-3`, line height 16, under the label with
 
 ## 11b. Voice capture
 
-Source: [docs/spec/specs/voice-capture.md](docs/spec/specs/voice-capture.md) (§16 lists the screens V1 to V14 and the moments M1 to M9), the mockup [design/mockup-voice.html](design/mockup-voice.html) with its "Try it" figure, frames in [design/voice/](design/voice/), motion in [design/motion.md](design/motion.md) (§4 "Voice capture", §5 "Delu while you speak"). Status (15 December 2026): planned. The capture is built in code behind the `voice` cargo feature and off in every shipped and dev build: no mic, shortcut, palette command or Voice settings page (`cargo xtask guard no-voice`). This section stays its design. The mockup and its frames are made by [design/mockup-voice.build.mjs](design/mockup-voice.build.mjs): `node design/mockup-voice.build.mjs --shots`.
+Source: the mockup [design/mockup-voice.html](design/mockup-voice.html) with its "Try it" figure, frames in [design/voice/](design/voice/), motion in [design/motion.md](design/motion.md) (§4 "Voice capture", §5 "Delu while you speak"). Status (15 December 2026): planned. The capture is built in code behind the `voice` cargo feature and off in every shipped and dev build: no mic, shortcut, palette command or Voice settings page (`cargo xtask guard no-voice`). This section stays its design. The mockup and its frames are made by [design/mockup-voice.build.mjs](design/mockup-voice.build.mjs): `node design/mockup-voice.build.mjs --shots`.
 
 You press Speak, say a thought, and Delu asks where it should go. Nothing is filed without your tap, and what lands in the note is what you said.
 
@@ -1072,7 +1071,7 @@ Behaviour
 
 Proof
 
-- [ ] Compared against the nearest mockup frame in the web build through the Orca browser, light and dark. Differences recorded in [docs/spec/design-parity.md](docs/spec/design-parity.md).
+- [ ] Compared against the nearest mockup frame in the web build through the Orca browser, light and dark.
 - [ ] If you had to break a rule here, add it to §14 instead of leaving it silent.
 
 ---
@@ -1104,9 +1103,9 @@ Where mockups, design notes and code disagree. "Wins" is what is true in the pro
 
 ### Resolved
 
-Fixed in code and docs in the design discrepancy pass (commit 7ad6aeb4). Measured diffs are in [docs/spec/design-parity.md](docs/spec/design-parity.md).
+Fixed in code and docs in the design discrepancy pass (commit 7ad6aeb4).
 
-- 1: DESIGN_SYSTEM.md documents the Delu tokens.
+- 1: `apps/delu-pad/src/design/` documents the Delu tokens.
 - 2: library radii are the 4 / 6 / 10 / 14 / 22 scale (`design::radius`).
 - 3: buttons 28, inputs 34.
 - 4: switch 30 × 18 with a 14 px thumb, 160 ms.

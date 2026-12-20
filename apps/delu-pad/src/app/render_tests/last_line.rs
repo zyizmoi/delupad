@@ -1,4 +1,4 @@
-//! The last line of the Connections list: one test for each case of ai-connections.md §5.2,
+//! The last line of the Connections list: one test for each case of it,
 //! §5.3 and the mobile-data line of §6.1. AI is only ever MockLlm, and no file is read.
 
 use std::sync::atomic::{AtomicBool, Ordering};

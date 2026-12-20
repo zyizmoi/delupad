@@ -3,7 +3,7 @@
 //! One option in Settings, one `oc_sk_…` key. Delupad reads the key's model list
 //! (`https://opencode.ai/inference/v1/models`, plus the Go list); until a fetch lands, the
 //! bundled rows here are the picker. The facts are OpenCode's published ones, checked
-//! 13 Dec 2026 (`docs/research/provider-terms.md` §4–§5, §8; spec §4.3): most Console
+//! 13 Dec 2026: most Console
 //! models are zero-retention and not trained on, with published exceptions the table
 //! names. Listing is never entitlement (§5): a free model beside a paid key can still
 //! answer that this key cannot use it, and the picker carries the Not available state

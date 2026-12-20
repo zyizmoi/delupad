@@ -1,5 +1,4 @@
-//! What the relation checks cost, kept locally for the token report (docs/research/research-tokens-evals.md
-//! A3.12). Never sent anywhere. Bounded: the last [`KEEP`] checks, rewritten whole.
+//! What the relation checks cost, kept locally for the token report. Never sent anywhere. Bounded: the last [`KEEP`] checks, rewritten whole.
 
 use std::collections::VecDeque;
 

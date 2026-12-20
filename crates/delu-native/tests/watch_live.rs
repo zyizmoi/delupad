@@ -1,7 +1,7 @@
 //! Real OS file events, once per watcher layer: is the stream live, and what did it deliver?
 //!
 //! These are smoke tests, not gates. On a saturated macOS `fseventsd` a fresh stream can stay
-//! silent forever (`docs/plans/watch-tests-rootcause.md`), and no deadline can make the OS
+//! silent forever, and no deadline can make the OS
 //! deliver. So: prove the stream with a canary write, restart it once on silence, re-issue the
 //! write, and assert the pipeline on whatever arrived. If the OS is still silent, log a
 //! diagnostic and pass: the pipeline tests (`tests/watch.rs`, the app's watcher tests) are the
@@ -138,7 +138,7 @@ fn stats(mut lat: Vec<Duration>) -> String {
 
 /// The last few `fseventsd` log lines for the window, when the OS stayed silent: evidence for the
 /// report, never note text. `scan_old: bailing out` is the degraded daemon the root-cause note
-/// traces (`docs/plans/watch-tests-rootcause.md`, finding 2).
+/// traces.
 fn fseventsd_tail() -> String {
     if !cfg!(target_os = "macos") {
         return "not macOS: no fseventsd log".to_owned();

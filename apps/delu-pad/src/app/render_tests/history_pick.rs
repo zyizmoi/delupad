@@ -1,4 +1,4 @@
-//! Pick changes in History (docs/plans/history-scrub.md slice 5): clicking
+//! Pick changes in History: clicking
 //! changes in the pick view, the three grains, Preview, and Save as new
 //! version through the byte-faithful `replace_text`.
 //!

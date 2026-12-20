@@ -1,6 +1,5 @@
 //! A rename of a note that other notes link to, on a big library: what it costs to find the linking notes
-//! (the link index, never every file's text) and rewrite them, and what undoing it costs
-//! (docs/architecture/PERFORMANCE.md, "Large libraries"). Give it a copy: it writes there.
+//! (the link index, never every file's text) and rewrite them, and what undoing it costs. Give it a copy: it writes there.
 //!
 //!     python3 tools/perf/gen_library.py --vault 15000 "$TMPDIR/vault"
 //!     DELU_HOME=<lib> cargo bench -p delu-doc --bench relink_bench -- <lib>

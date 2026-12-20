@@ -190,7 +190,7 @@ pub struct Support {
 }
 
 impl Support {
-    /// This build's support. Raise it only in a release that finalises a format (VERSIONING.md, 6.3).
+    /// This build's support. Raise it only in a release that finalises a format.
     pub const CURRENT: Self = Self {
         reads_up_to: Epoch::FIRST,
         writes: Epoch::FIRST,
@@ -276,8 +276,7 @@ impl Support {
     }
 
     /// The epoch a raise would move a vault at `vault_epoch` to, or `None`
-    /// when no raise is due: a pre-release never advances an epoch
-    /// (VERSIONING.md 6.3.5), nor does a vault already at (or past) what
+    /// when no raise is due: a pre-release never advances an epoch, nor does a vault already at (or past) what
     /// this build writes, nor one this build may only read.
     pub fn raise_to(&self, vault_epoch: Epoch, channel: Channel) -> Option<Epoch> {
         if channel == Channel::Prerelease {
@@ -434,7 +433,7 @@ mod tests {
 
     #[test]
     fn the_beta_and_its_stable_raise_differently() {
-        // VERSIONING.md 6.3.5 and section 7: 0.2.0-beta.1 is a pre-release
+        // 0.2.0-beta.1 is a pre-release
         // channel build and never advances an epoch; the 0.2.0 stable does.
         let s = Support::new(e(2), e(2), e(1)).expect("table");
         assert_eq!(s.raise_to(e(1), Channel::of_version("0.2.0-beta.1")), None);

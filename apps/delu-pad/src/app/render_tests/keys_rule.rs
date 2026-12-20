@@ -1,7 +1,7 @@
 //! The rule of the keys: the next letter goes where the caret is drawn, and replaces only a
 //! selection the person sees as active in the place that has the keys. Every place that can hold
-//! the keys is entered and probed; the few presses and menus the mutation run of
-//! docs/development/key-grid-mutation.md showed to be needed come on top (see [`kept`]).
+//! the keys is entered and probed; the few presses and menus a mutation run
+//! showed to be needed come on top (see [`kept`]).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -60,7 +60,7 @@ struct Kept {
     menus: &'static [Menus],
 }
 
-/// The cells that stay, from the mutation run of docs/development/key-grid-mutation.md. The grid
+/// The cells that stay, from a mutation run. The grid
 /// pressed 63 points, 33 keys, 9 world events and 11 menus in 17 places, and a cell stays only where
 /// a mutant needs it: the smallest set that fails every mutant the whole grid failed (24 of 52).
 ///

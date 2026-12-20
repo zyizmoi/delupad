@@ -1,7 +1,6 @@
 //! `guard no-hotpatch`: the dev-only `hotpatch` feature (subsecond, `dx serve --hot-patch`)
 //! cannot reach a release or CI build, and no dev-only feature of the app is a default one.
 //! It is allowed in scripts/mac-hot.sh, the justfile's hot recipe and docs only.
-//! See docs/research/research-hot-reload.md.
 //!
 //! The `personal` feature (a baked provider key for the owner's personal builds,
 //! scripts/linux-personal.sh and scripts/android-build.sh --personal) is in the same list: it must

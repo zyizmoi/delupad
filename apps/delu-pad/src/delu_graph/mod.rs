@@ -1,6 +1,6 @@
 //! The idea graph at run time: one model that owns the graph engine, keeps it current, schedules its
 //! heavy work, persists it and answers the UI. No UI here; the Graph and Connections views are built
-//! against the API of [`model::GraphModel`] (docs/spec/specs/idea-visualisation.md 8, 11, 12).
+//! against the API of [`model::GraphModel`].
 //!
 //! * `prefs`, `library`, `vault`, `build`, `core`, `checks`, `usage`: GPUI-free and unit-tested.
 //! * `model`: the GPUI entity, with the scheduling (CONSTITUTION articles 1, 2 and 4).

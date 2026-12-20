@@ -221,7 +221,7 @@
   "shell.idle_draws": {
     "max": 0,
     "status": "proposed",
-    "source": "CONSTITUTION Article 2: no work at rest. Window draws counted by `idle 5000` once the caret blink has ended (docs/architecture/perf-shell-plan.md section 7), shell scene",
+    "source": "CONSTITUTION Article 2: no work at rest. Window draws counted by `idle 5000` once the caret blink has ended, shell scene",
     "measured": 0
   },
   "shell.idle_after_typing_draws": {
@@ -296,13 +296,13 @@
   "web.startup_cold_ms": {
     "max": 3000,
     "status": "proposed",
-    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a fresh origin (empty storage, nothing cached). Manual in the Orca browser; docs/architecture/PERFORMANCE.md, Web startup",
+    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a fresh origin (empty storage, nothing cached). Manual in the Orca browser",
     "measured": 210
   },
   "web.startup_warm_ms": {
     "max": 1500,
     "status": "proposed",
-    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a warm origin (saved library, cached wasm). Manual in the Orca browser; docs/architecture/PERFORMANCE.md, Web startup",
+    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a warm origin (saved library, cached wasm). Manual in the Orca browser",
     "measured": 92
   },
   "ai.truncated_rate": {

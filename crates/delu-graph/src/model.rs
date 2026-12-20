@@ -356,8 +356,7 @@ pub struct NoteNode {
     pub is_source: bool,
 }
 
-/// One idea inside a note: a range of the note's prose that makes one point
-/// (`docs/plans/graph-idea-nodes.md` 1.2, 5.1). The label is not stored: it is derived from
+/// One idea inside a note: a range of the note's prose that makes one point. The label is not stored: it is derived from
 /// the note text and this range when shown, so it can never drift from the user's words.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]

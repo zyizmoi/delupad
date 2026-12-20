@@ -1,5 +1,4 @@
-//! `Store::open_top_folder`, `Store::list` and `Store::save_editor` timed on a library, for
-//! docs/architecture/PERFORMANCE.md ("Large libraries"), and the bytes of device
+//! `Store::open_top_folder`, `Store::list` and `Store::save_editor` timed on a library, and the bytes of device
 //! metadata (`.delu/library/meta/`) each save writes. Give it a copy: it writes there.
 //!
 //!     DELU_HOME=<lib> cargo bench -p delu-doc --bench store_bench -- <lib> [n]

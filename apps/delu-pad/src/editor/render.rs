@@ -3535,7 +3535,7 @@ impl Editor {
         let takes_text = !read_only && self.vim_accepts_text();
         let ime_off = focused && self.vim_wants_ime_off();
         let vim_keys = !read_only && !takes_text;
-        // 代码编辑器快捷键 (docs/plans/code-editor-keys.md): the standard keys keep
+        // 代码编辑器快捷键: the standard keys keep
         // matching through "Editor"; the code bindings in "EditorCode" win the
         // strokes they share, being bound later at the same depth.
         let code_mode = !read_only && crate::settings::code_keys();

@@ -1,4 +1,4 @@
-//! 组件库查看面板: every component of the design system (`crate::design`, docs/ui/COMPONENTS.md),
+//! 组件库查看面板: every component of the design system,
 //! live, one page each, like Storybook: the pages down the left, the open page's pieces on the right —
 //! first the ones to use (they click, toggle, type, open and close), then still states (hovered, open,
 //! disabled) to compare against. The bar on top switches 浅色 / 深色; 浅深对照 lays the page out

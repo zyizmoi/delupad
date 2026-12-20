@@ -8,8 +8,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,300..600;1,6..72,300..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
-/* Delu Sync in the app (docs/spec/sync-protocol.md section 7, esp. 7.2,
- * 7.6, 7.7; docs/spec/specs/delu-sync-deploy.md). Same tokens and window
+/* Delu Sync in the app (docs/spec/sync-protocol.md section 7). Same tokens and window
  * language as design/mockup-sync-clash.html and
  * design/mockup-history-pick.html. No new colours: destructive is the one
  * delete token. Status is ink and words, never green (design-notes s3).
@@ -1368,7 +1367,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
     <p class="note"><b>Decided:</b> <b>Advanced</b> holds the creation secret, for a server that asks for one (&sect;1 shows it open in dark) — it is entered once and kept in the keychain per host. There is no secret prompt: creating on a server that asks for one without a saved secret shows one line in the row, in the words of the app. When git sync is also on, the warning above offers to pause Delu Sync for this library. The status vocabulary is git sync&rsquo;s (<code>off · waiting · syncing&hellip; · synced {ago} · {n} to look at</code>); Delu Sync adds only its failure sentences, including &ldquo;this device was removed from the vault&rdquo; in the status strip.</p>
   </figure>
 
-  <p class="note" style="margin-top:40px"><b>Board notes.</b> Light and dark use the same tokens as mockup-sync-clash.html and mockup-history-pick.html; status is ink and words, never a colour. Phones are 390&nbsp;px with 48&nbsp;px targets (&sect;&sect;3–8). sync.example.com is the placeholder for the server a person runs; Delupad has none of its own. No vault key material appears anywhere; the recovery key in &sect;3 is invented example text. Nothing here changes app code. Spec: docs/spec/sync-protocol.md &sect;7.2, &sect;7.6, &sect;7.7 and docs/spec/specs/delu-sync-deploy.md (&sect;&sect;6, 11 Q3–Q4).</p>
+  <p class="note" style="margin-top:40px"><b>Board notes.</b> Light and dark use the same tokens as mockup-sync-clash.html and mockup-history-pick.html; status is ink and words, never a colour. Phones are 390&nbsp;px with 48&nbsp;px targets (&sect;&sect;3–8). sync.example.com is the placeholder for the server a person runs; Delupad has none of its own. No vault key material appears anywhere; the recovery key in &sect;3 is invented example text. Nothing here changes app code. Spec: docs/spec/sync-protocol.md.</p>
 </div>
 </body>
 </html>

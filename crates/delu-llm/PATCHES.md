@@ -2,7 +2,7 @@
 
 delu-llm pins rig-core exactly (`=0.47.2`). **We carry no patch to rig and vendor nothing**:
 rig's transport is a trait (`HttpClientExt`), so the three caching gaps from
-`docs/research/research-harness-spike.md` are closed in our own transport wrapper
+found in the harness spike are closed in our own transport wrapper
 (`src/transport.rs`, `src/wire.rs`) by rewriting the finished JSON body before it leaves.
 If that ever stops being enough, the fallback is to vendor rig-core under `vendor/rig-core`
 and wire it with `[patch.crates-io]`; the proposed change below is what that patch would be.

@@ -1,6 +1,5 @@
 //! The version scrubber: a rail with one tick per snapshot, evenly spaced,
-//! oldest on the left and Now on the right (docs/plans/history-scrub.md
-//! slices 2-3, design/mockup-history-scrub.html).
+//! oldest on the left and Now on the right (design/mockup-history-scrub.html).
 //!
 //! The caller owns the position: it passes `value` (0..=1) and turns the
 //! drag/release callbacks into selection changes. The component only

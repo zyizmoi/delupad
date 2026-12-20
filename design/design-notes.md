@@ -30,7 +30,7 @@ Scale (desktop px): 11 micro, 13 UI, 13.5 margin note, 20 prose at 1.55 line hei
 
 ## 3. Colour tokens
 
-Anchor hue 85 (warm). No pure black or white. Two exceptions: the paper set of Paper mode (black on white) and the black dark style (section 9 of `docs/plans/paper-mode.md`). Hue stays fixed between themes; only lightness and chroma move. Dark elevation is a lighter surface, never a glow. Hex values are sRGB conversions for native code.
+Anchor hue 85 (warm). No pure black or white. Two exceptions: the paper set of Paper mode (black on white) and the black dark style. Hue stays fixed between themes; only lightness and chroma move. Dark elevation is a lighter surface, never a glow. Hex values are sRGB conversions for native code.
 
 | Token | Role | Light | Dark | Paper | Black |
 | --- | --- | --- | --- | --- | --- |
@@ -362,7 +362,7 @@ Still cheap to draw
 
 ### 11.13 Where this departs from the Delta research
 
-`docs/research/research-delta-mobile.md` was read after the first pass. Adopted: breakpoints at 600 and 1000, touch metrics by pointer type, 500 ms long press and 8 px slop, visible-bounds keyboard avoidance, self-drawn handles and selection bar, a toolbar on the keyboard, a touch path for every context action. Different on purpose:
+A review of other mobile editors came after the first pass. Adopted: breakpoints at 600 and 1000, touch metrics by pointer type, 500 ms long press and 8 px slop, visible-bounds keyboard avoidance, self-drawn handles and selection bar, a toolbar on the keyboard, a touch path for every context action. Different on purpose:
 
 | Research suggests | This design | Why |
 | --- | --- | --- |
@@ -470,7 +470,7 @@ Rows are 48 px, chips 36 px, the zoom control three 48 px buttons (32 px on desk
 
 ### 12.7 What Delu finds, and the card's menu
 
-With comparing on, a relation Delu finds counts at once and is written into no note ([ai-connections §5](../docs/spec/specs/ai-connections.md)). It draws like any other line: there is no Confirm, no queue and no dashed mark. The frames in `ideas/` that show a proposal are superseded; the approved mock-up is [`mockup-agree-yourself.html`](mockup-agree-yourself.html).
+With comparing on, a relation Delu finds counts at once and is written into no note. It draws like any other line: there is no Confirm, no queue and no dashed mark. The frames in `ideas/` that show a proposal are superseded; the approved mock-up is [`mockup-agree-yourself.html`](mockup-agree-yourself.html).
 
 **The card's line.** Above the title, the Graph's line sample and one or two words (Linked, Similar topic, Agrees, Disagrees, Expands on, Same question) with a small arrow: Bricolage 12/600 `--ink-2`, 28 high (48 on touch), `--paper-3` on hover and while open. The menu under it is the app's menu; its foot says where the card comes from, in mono.
 

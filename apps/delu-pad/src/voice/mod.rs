@@ -1,4 +1,4 @@
-//! Voice capture in the app (docs/spec/specs/voice-capture.md): the mic, the listening popover, the
+//! Voice capture in the app: the mic, the listening popover, the
 //! routing card, filing with undo, the Unfiled list and Settings › Voice.
 //!
 //! The rules live in the `delu-voice` crate (session, routing, placement, the verbatim splice).

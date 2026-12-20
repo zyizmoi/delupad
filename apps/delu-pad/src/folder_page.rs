@@ -1907,7 +1907,7 @@ impl Workspace {
         header = header.child(div().w(px(60.)).flex_none());
         let entries = entries.clone();
         // Nothing here: the shared empty-folder block in the rows' place
-        // (docs/spec/specs/empty-states.md §4; `render_folder` intercepts the empty
+        // (`render_folder` intercepts the empty
         // folder first, so this covers any other empty listing of the page).
         let rows = if entries.is_empty() {
             div()

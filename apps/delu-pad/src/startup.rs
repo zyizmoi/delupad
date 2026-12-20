@@ -1,4 +1,4 @@
-//! Startup marks for the web build (docs/architecture/PERFORMANCE.md): `performance.mark`s from
+//! Startup marks for the web build: `performance.mark`s from
 //! navigation to the first frame, a one-line summary in the console, and `__delu.startup()` for a
 //! probe (src/delu_reader/debug.rs).
 //!

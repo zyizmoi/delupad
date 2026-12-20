@@ -5,7 +5,7 @@
 // The Android build is the cdylib built from this file (build.rs strips these attributes into
 // the lib's copy, src/android_lib.rs): its entry point is `android::android_main`.
 
-// Hot-patching is a dev-only feature (docs/research/research-hot-reload.md): GPUI compiles
+// Hot-patching is a dev-only feature: GPUI compiles
 // it out without debug assertions, and a build that asked for it must not look shipped.
 #[cfg(all(feature = "hotpatch", not(debug_assertions)))]
 compile_error!("the `hotpatch` feature is for debug builds only (dx serve --hotpatch)");

@@ -1,5 +1,5 @@
 # Hold the page thumb and drag it from the top to the end and back, 4 pt a
-# step (docs/architecture/PERFORMANCE.md, "Dragging the scrollbar").
+# step.
 resize 1280 800
 wait 900
 key cmd-j

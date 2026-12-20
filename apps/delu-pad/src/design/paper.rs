@@ -1,4 +1,4 @@
-//! Paper mode (docs/plans/paper-mode.md): one setting (Off, Auto or On) and the device's power
+//! Paper mode: one setting (Off, Auto or On) and the device's power
 //! signals come to one answer, [`Paper`]. Off: nothing changes. Still (Auto while the device
 //! saves power or runs hot): motion is Off and the caret holds still, nothing a writer can feel
 //! in their hands changes. Full (On): still, plus paged scrolling and the paper/black ink.

@@ -1,5 +1,4 @@
-//! Excerpts for the notes on screen at close zoom (graph-zoom slice 1,
-//! `docs/plans/graph-zoom-into-note.md` 1.1 and 3). Lives on the Graph canvas; empty
+//! Excerpts for the notes on screen at close zoom (graph-zoom slice 1). Lives on the Graph canvas; empty
 //! when the Graph is closed. Keys are library-relative note paths, so the cache survives
 //! a scene rebuild (scene node indexes do not). Bounded: at most [`MAX_CACHED`] entries,
 //! oldest first out, in-flight asks never evicted. Memory only: nothing is written to

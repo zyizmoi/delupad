@@ -9,7 +9,7 @@
 //! construct a raw client (see the source scan in the tests).
 //!
 //! Nothing here is new network surface: the hosts and switches are the ones in
-//! `docs/architecture/network.md`. `docs/plans/consent-egress.md` is the design.
+//! `docs/architecture/network.md`.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

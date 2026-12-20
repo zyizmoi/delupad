@@ -89,7 +89,7 @@ pub(crate) struct SyncPrefs {
     /// Without it a switch that is on but has no files shows off: it was never fetched.
     pub(crate) similar_started: bool,
     /// Who is still owed the similar-notes files, so a restart does not forget a download
-    /// that waits for Wi-Fi or a connection (ai-connections.md §6.1).
+    /// that waits for Wi-Fi or a connection.
     pub(crate) similar_owed: Owed,
     /// Delu Sync (encrypted sync) of one library folder; see `dsync` in this module.
     pub(crate) delu_enabled: bool,

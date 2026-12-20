@@ -1,6 +1,6 @@
 //! `guard version`: every copy of the version equals `[workspace.package].version` of the root
 //! Cargo.toml, and every artefact name and bundle manifest takes the build stamp from
-//! scripts/version.sh (docs/spec/VERSIONING.md section 3, docs/development/versioning.md). The
+//! scripts/version.sh. The
 //! scripts/version.sh `check` command calls this.
 
 use crate::util::{self, Report};

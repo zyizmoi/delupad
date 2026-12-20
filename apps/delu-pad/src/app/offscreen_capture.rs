@@ -1,5 +1,4 @@
-//! Offscreen captures of the note page for pixel comparisons between two builds, from cargo tests
-//! (`docs/plans/note-page-element.md`: every phase is compared before merge). macOS only: the
+//! Offscreen captures of the note page for pixel comparisons between two builds, from cargo tests. macOS only: the
 //! test platform gets the Metal headless renderer, so the window draws into a texture and the
 //! pixels are read back, with no window on screen and nothing in the user's library.
 //!

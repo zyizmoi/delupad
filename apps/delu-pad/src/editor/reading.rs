@@ -25,7 +25,7 @@ impl Editor {
 
     /// A change asked for while the page is read-only: 阅读模式 offers 编辑 (as the "E" key does); a
     /// 版本历史 snapshot has no editing to switch to, only 返回当前; a file the library cannot
-    /// read has no editing to offer at all (`docs/design/non-utf8-warning.md` §4.3).
+    /// read has no editing to offer at all.
     pub(super) fn read_only_toast(&mut self, cx: &mut Context<Self>) {
         let t = if self.preview {
             crate::design::Toast::new(

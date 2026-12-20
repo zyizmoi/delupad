@@ -1,4 +1,4 @@
-//! Cloudflare Worker adapter (deploy doc §8–§9): a thin fetch entry
+//! Cloudflare Worker adapter: a thin fetch entry
 //! routes each request to the per-vault Durable Object (SQLite-backed,
 //! [`crate::sql_store::SqlStore`]) before any blob bytes are written or
 //! read beyond routing; the object runs the core [`crate::handle`] in

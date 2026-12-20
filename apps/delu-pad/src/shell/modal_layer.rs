@@ -1,13 +1,7 @@
 //! One entity that owns the open modal, its focus and its dismissal (Zed's `ModalLayer`,
 //! `zed:crates/workspace/src/modal_layer.rs:95-143`, `:224`). Nothing in the app shows its
-//! dialogs through it yet: the palette moves in with batch 5 of perf-shell-plan.md.
-#![cfg_attr(
-    not(test),
-    allow(
-        dead_code,
-        reason = "first user is the palette, batch 5 of perf-shell-plan.md"
-    )
-)]
+//! dialogs through it yet: the palette moves in later.
+#![cfg_attr(not(test), allow(dead_code, reason = "first user is the palette"))]
 
 use crate::design::focus::HoldsFocus as _;
 use gpui::{
