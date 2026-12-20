@@ -1012,9 +1012,6 @@ fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut Te
     draw(cx, &ws, (1440., 900.));
     let press = caret_point(&ws, cx, source, at + 1) + point(px(1.), px(6.));
     cx.simulate_mouse_down(press, gpui::MouseButton::Left, gpui::Modifiers::none());
-    // The 300 ms hold before a press inside a selection may lift it.
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(300));
     cx.simulate_mouse_move(
         press + point(px(20.), px(0.)),
         Some(gpui::MouseButton::Left),

@@ -5138,9 +5138,8 @@ impl Editor {
             self.link_press(pos);
         }
         // A press inside the selection arms a move: the selection stays, and
-        // holding it 300 ms before moving lifts it (see `ARM_DELAY`); moving
-        // at once selects anew from the press. A click without a move
-        // collapses on release.
+        // moving past the drag threshold lifts it at once (no hold; touch has its
+        // own long press). A click without a move collapses on release.
         if ev.click_count == 1 && !ev.modifiers.shift && self.can_arm_text_drag(pos) {
             self.arm_text_drag(pos, ev.position, window, cx);
             return cx.notify();
@@ -5167,7 +5166,7 @@ impl Editor {
             self.changed_preserving_viewport(window, cx);
         }
         // The drag goes on by what this press selected (read after the line above moved it),
-        // never lifting it: the hold rule needs a fresh press inside an existing selection.
+        // never lifting it: only a single press inside an existing selection lifts.
         self.selecting = Some(match ev.click_count {
             2 if !ev.modifiers.shift => SelectMode::Word(self.core.sel),
             3.. if !ev.modifiers.shift => SelectMode::Paragraph(self.core.sel),
