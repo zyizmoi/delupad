@@ -3,7 +3,7 @@
 //! Evidence screenshots stay out of git unless a doc embeds or names them (see `guard size`).
 //! A file counts as named when its file name appears in any tracked text file outside
 //! docs/screenshots and vendor/. A whole series that a doc describes with a pattern is listed in
-//! `screenshots.allow_globs` of cicd/budgets.json (one `*` per pattern), so each series is
+//! `screenshots.allow_globs` of .config/budgets.json (one `*` per pattern), so each series is
 //! reviewed by name. A doc that names a whole sub-folder ("docs/screenshots/motion/") names every file in it.
 
 use crate::util::{self, Report};
@@ -18,10 +18,10 @@ const MAX_TEXT: u64 = 2_000_000;
 
 /// Entry point.
 pub fn run() -> Result<()> {
-    let budgets: serde_json::Value = serde_json::from_str(&util::read("cicd/budgets.json")?)?;
+    let budgets: serde_json::Value = serde_json::from_str(&util::read(".config/budgets.json")?)?;
     let globs: Vec<&str> = budgets["screenshots"]["allow_globs"]
         .as_array()
-        .context("cicd/budgets.json: screenshots.allow_globs is missing")?
+        .context(".config/budgets.json: screenshots.allow_globs is missing")?
         .iter()
         .filter_map(|v| v.as_str())
         .collect();
@@ -51,7 +51,7 @@ pub fn run() -> Result<()> {
             .is_some_and(|(dir, _)| corpus.contains(&format!("{DIR}{dir}/")));
         if !corpus.contains(name) && !folder_named && !globs.iter().any(|g| glob_matches(g, name)) {
             report.bad(format!(
-                "{f} is named by no tracked doc: embed or name it in a doc, delete it, or list its series in screenshots.allow_globs of cicd/budgets.json"
+                "{f} is named by no tracked doc: embed or name it in a doc, delete it, or list its series in screenshots.allow_globs of .config/budgets.json"
             ));
         }
     }

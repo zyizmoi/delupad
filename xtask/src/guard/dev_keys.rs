@@ -19,7 +19,7 @@
 //! 5. `--no-build` skips steps 1 and 2 and only scans the files given (the release DAGs run it on the
 //!    packaged artifacts: dist/delu-web, the APK, the .app binary, the Linux tarball's binaries). With
 //!    no file given (and no `--web`) it fails: a scan of nothing proves nothing. `--debug-api` also
-//!    fails on the web page's `window.__delu` debug API (cicd/release-web.yaml passes it on dist/delu-web).
+//!    fails on the web page's `window.__delu` debug API (the release web build passes it on dist/delu-web).
 //! 6. In every mode, the app's manifest: delu-pad's `dev-keys` feature must not enable
 //!    delu-native's reader, so no app build (a debug one included) can read the dev keychain.
 //!    The reader stays for the dev proxy and the live test crates, on their own side.
@@ -53,7 +53,7 @@ const DEBUG_API_NEEDLES: &[&str] = &["__delu", "delu-reader "];
 const READER_DBG_NEEDLE: &str = "delu-reader ";
 /// The web build's "via dev proxy" providers: their label, launcher and Jev route. A port is no longer a marker:
 /// `web-ai.sh` builds one page per `PROXY_PORT`, and a release build must carry none of this surface.
-const PROXY_NEEDLES: &[&str] = &["dev proxy", "scripts/dev-proxy", "/opencode-go/systemone"];
+const PROXY_NEEDLES: &[&str] = &["dev proxy", "/opencode-go/systemone"];
 
 /// True when delu-pad's `dev-keys` feature enables delu-native (the dev-key reader). An
 /// unparseable manifest counts as linked, so the guard fails loud instead of passing blind.
@@ -257,7 +257,6 @@ mod tests {
     #[test]
     fn proxy_needles_cover_the_dev_surface_not_a_particular_port() {
         assert!(PROXY_NEEDLES.contains(&"dev proxy"));
-        assert!(PROXY_NEEDLES.contains(&"scripts/dev-proxy"));
         assert!(PROXY_NEEDLES.contains(&"/opencode-go/systemone"));
         assert!(!PROXY_NEEDLES.iter().any(|n| n.contains(':')));
     }

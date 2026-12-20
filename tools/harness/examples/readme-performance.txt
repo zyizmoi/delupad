@@ -1,4 +1,4 @@
-# Type, backspace and wheel-scroll in the 1,000,000-character note (cicd/perf.yaml, tools/perf/perf_run.py bench).
+# Type, backspace and wheel-scroll in the 1,000,000-character note (the local perf run, tools/perf/perf_run.py bench).
 # Library: tools/perf/gen_library.py --md, which writes the "Perf Million" note. It is opened by name from the
 # palette (an earlier version found it by a Chinese title in the old XML library, so the scene stopped
 # opening it; the first bench line shows the open note's title in the screenshot "typed").

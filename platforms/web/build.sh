@@ -7,7 +7,6 @@
 # Cargo.lock's wasm-bindgen (WASM_BINDGEN=<path> to override), wasm-opt (binaryen).
 set -e
 here=${0:A:h}; repo=${here:h:h}
-# The whole web build (cargo, wasm-bindgen, wasm-opt) is one queued task (docs/development/build-queue.md).
 # One dev-only proxy port for the page, the CSP and the compiled provider URL. Release builds name no localhost.
 proxy_port=${DELU_PROXY_PORT:-8830}
 case "$proxy_port" in
@@ -17,10 +16,8 @@ if [ "${1:-}" = "--print-dev-connect" ]; then
   if [ -n "${FAST:-}" ]; then print -r -- "http://127.0.0.1:$proxy_port http://localhost:$proxy_port"; fi
   exit 0
 fi
-# A watcher (just web WATCH=1) stays a plain process; each rebuild it starts queues here.
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  exec "$repo/scripts/queue.sh" zsh "$here/build.sh" "$@"
-fi
+. "$repo/scripts/local-env.sh"
+delu_run_queued zsh "$here/build.sh" "$@"
 out=${1:?usage: platforms/web/build.sh <out dir>}
 mkdir -p "$out"; out=${out:A}
 # Drop generated output from earlier builds (renamed bundles would otherwise pile up and inflate the folder).
@@ -29,7 +26,6 @@ ver=$(grep -A1 '^name = "wasm-bindgen"$' "$repo/Cargo.lock" | sed -n 's/version 
 wb=${WASM_BINDGEN:-$HOME/.local/wasm-bindgen-$ver/bin/wasm-bindgen}
 [ -x "$wb" ] || { echo "need wasm-bindgen $ver: cargo install wasm-bindgen-cli --version $ver --root ~/.local/wasm-bindgen-$ver" >&2; exit 1; }
 cd "$repo"
-. "$repo/scripts/cargo-cache.sh"
 # FAST=1: the everyday release profile and no wasm-opt, for quick rebuilds.
 profile=${FAST:+release}; profile=${profile:-web}
 # FAST builds also get the "via dev proxy" providers (feature dev-proxy); the release build never does.

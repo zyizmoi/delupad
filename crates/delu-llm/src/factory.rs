@@ -62,7 +62,7 @@ pub fn credential_id(provider: &ProviderKind) -> String {
     }
 }
 
-/// The provider ids that dev keys, live tests and live evals use (the names of `scripts/keys.sh`).
+/// The provider ids that dev keys, live tests and live evals use (the names of `keys.sh`).
 /// Each is [`credential_id`] of a [`ProviderKind`], except `deepseek`, which is the OpenAI-compatible
 /// endpoint at `https://api.deepseek.com/v1`.
 pub const DEV_PROVIDER_IDS: [&str; 8] = [
@@ -153,7 +153,7 @@ pub fn client_for(
 }
 
 /// Like [`client_for`], for the web build's "via dev proxy" entries (development only, behind the
-/// app's `dev-proxy` feature): the page talks to `scripts/dev-proxy` on loopback, which holds the
+/// app's `dev-proxy` feature): the page talks to `dev-proxy` on loopback, which holds the
 /// key, so a provider that is not offered on the web (OpenCode Go) may be reached for testing.
 /// Everything else is checked as in [`client_for`].
 ///

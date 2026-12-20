@@ -1,5 +1,5 @@
 # The Graph canvas on a 500-note vault (bench fails when GraphCanvas is missing from the counts): open it, then zoom by wheel and pinch and pan by drag, each step with the
-# frame after it (cicd/perf.yaml, tools/perf/perf_run.py bench). The canvas is its own view
+# frame after it (the local perf run, tools/perf/perf_run.py bench). The canvas is its own view
 # (apps/delu-pad/src/delu_graph/ui/canvas.rs), so a step is a canvas paint plus the window's own redraw.
 resize 1280 800
 wait 4000

@@ -1057,7 +1057,7 @@ Behaviour
 
 Proof
 
-- [ ] Compared against the nearest mockup frame in the web build through the Orca browser, light and dark.
+- [ ] Compared against the nearest mockup frame in the web build in a browser, light and dark.
 - [ ] If you had to break a rule here, add it to §14 instead of leaving it silent.
 
 ---

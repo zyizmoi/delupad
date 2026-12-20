@@ -504,7 +504,7 @@ fn bad_requests_get_clear_errors_the_page_can_read() {
     let nokey = fetch(r.port, "POST", "/openrouter/v1/chat/completions", &o, "{}");
     assert_eq!(nokey.status, 401);
     assert!(
-        nokey.body.contains("scripts/keys.sh set openrouter"),
+        nokey.body.contains("keys.sh set openrouter"),
         "{}",
         nokey.body
     );

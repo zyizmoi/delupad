@@ -17,7 +17,7 @@
 //! still hold its open (a missing open means the guard proves nothing). Remove-data's
 //! keychain delete must sit behind the forced-memory switch. One rule for launches:
 //! only `tools/app_launch.py` may start the app; any other file under `tools/`,
-//! `scripts/` or `cicd/` that names the app binary or bundle on a launch line fails,
+//! `scripts/` that names the app binary or bundle on a launch line fails,
 //! unless it is on the short allow list in `run` (packaging steps that never run a
 //! scripted launch on a copied library, each with its reason).
 
@@ -148,16 +148,15 @@ pub fn run() -> Result<()> {
         "the idle probe does not launch through the shared launcher",
     );
     // The one launch rule: only tools/app_launch.py starts the app. A file
-    // under tools/, scripts/ or cicd/ that names the app binary or bundle on
+    // under tools/ or scripts/ that names the app binary or bundle on
     // a launch line fails, unless it is allow-listed here for a reason that
     // is not a scripted launch on a copied library:
     // - tools/perf/perf_run.py: builds/copies the release binary, launches
     //   only idle_probe.py/run.py (python), never the binary itself.
     // - tools/harness/npe_matrix.py: runs cargo test binaries only
     //   (cfg(test) secret stores in every profile).
-    // - scripts/mac-app.sh: packaging; the scratch-library launch carries
-    //   DELU_IN_MEMORY_SECRETS=1 inline, and the real-library open is the
-    //   owner's explicit launch of their own build.
+    // - scripts/mac-app.sh: packaging; its launch is on a scratch library and
+    //   carries DELU_IN_MEMORY_SECRETS=1 inline.
     // - scripts/components.sh: owner-interactive component gallery; its
     //   launch carries DELU_IN_MEMORY_SECRETS=1 inline.
     // - scripts/perf-startup.sh: hyperfine wrapper; launches only
@@ -168,8 +167,6 @@ pub fn run() -> Result<()> {
     // - scripts/mac-dev.sh: owner-interactive dev launcher on its forced
     //   scratch library (dev-library.sh refuses any other path); both
     //   launch lines carry DELU_IN_MEMORY_SECRETS=1 (checked below).
-    // - scripts/vm-test.sh: VM test harness; locally it launches only the
-    //   dev-proxy binary, the app runs inside the guest.
     // - scripts/xtask.sh: launches the xtask binary itself, never the app.
     const LAUNCH_ALLOW: &[&str] = &[
         "tools/perf/perf_run.py",
@@ -179,10 +176,9 @@ pub fn run() -> Result<()> {
         "scripts/perf-startup.sh",
         "tools/perf/launch/mkbundle.sh",
         "scripts/mac-dev.sh",
-        "scripts/vm-test.sh",
         "scripts/xtask.sh",
     ];
-    for file in git_files(false, &["tools", "scripts", "cicd"])? {
+    for file in git_files(false, &["tools", "scripts"])? {
         if file == "tools/app_launch.py"
             || LAUNCH_ALLOW.contains(&file.as_str())
             || !["py", "sh", "yaml", "yml"]
@@ -205,8 +201,8 @@ pub fn run() -> Result<()> {
     // An allow-listed shell launcher may start the app only with the switch
     // on the launch line: a release build on a scratch library without it
     // opens the real keychain (the mac-dev.sh RELEASE=1 hole). Scoped to
-    // files whose binary variable names the app (vm-test.sh's `$bin` is the
-    // dev proxy, xtask.sh's is xtask itself: neither starts the app).
+    // files whose binary variable names the app (xtask.sh's `$bin` is
+    // xtask itself: it does not start the app).
     for file in LAUNCH_ALLOW {
         if !file.ends_with(".sh") {
             continue;
@@ -299,7 +295,7 @@ fn shell_starts_app(line: &str) -> bool {
 }
 
 /// Whether a shell file's binary variable names the app (so its shell
-/// launches are app launches, unlike vm-test.sh's proxy or xtask.sh's xtask).
+/// launches are app launches, unlike xtask.sh's xtask).
 fn starts_app_binary(source: &str) -> bool {
     source.lines().any(|l| {
         let t = l

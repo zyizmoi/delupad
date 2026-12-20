@@ -16,7 +16,8 @@ root=${0:A:h:h}
 out="$root/target/web-dev"
 lib=${LIB:-delu-demo}
 case "$lib" in (*[!A-Za-z0-9_-]*|'') echo "web-demo: '$lib' is not a library name" >&2; exit 2;; esac
-port=$("$root/scripts/port-check.sh" "${PORT:-8792}" web-demo) || exit 1
+. "$root/scripts/lib/port.sh"
+port=$(require_free_port "${PORT:-8792}" web-demo) || exit 1
 
 if [ -n "${SKIP_BUILD:-}" ]; then
   :

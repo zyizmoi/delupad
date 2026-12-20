@@ -5,7 +5,7 @@
 //! * Real providers: `delu-llm` (rig-core), the same code natively and in the browser (over fetch).
 //! * ChatGPT: rig's plain OpenAI provider with the signed-in account's bearer token, kept fresh by
 //!   `chatgpt::Bearer` (native only).
-//! * Dev proxy entries (dev builds only): the same real client, pointed at `scripts/dev-proxy`,
+//! * Dev proxy entries (dev builds only): the same real client, pointed at `dev-proxy`,
 //!   which adds the developer's keychain key.
 //!
 //! The client is always held behind the `delu_ai::LlmClient` trait.
@@ -18,7 +18,7 @@ use delu_ports::{PortError, PortFuture, SecretStore, SecretValue};
 
 use crate::delu_settings::{Provider, Secrets};
 
-/// The port `scripts/dev-proxy` listens on. `scripts/web-ai.sh` passes it at build time; the release build has no proxy.
+/// The port `dev-proxy` listens on. `web-ai.sh` passes it at build time; the release build has no proxy.
 #[cfg(feature = "dev-proxy")]
 pub(crate) const PROXY_PORT: &str = match option_env!("DELU_PROXY_PORT") {
     Some(p) => p,

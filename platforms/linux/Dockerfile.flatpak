@@ -5,9 +5,8 @@
 # bubblewrap user namespaces, so the script runs this image --privileged.
 # The runtime and SDK download from Flathub at build time and are cached in
 # the delu-pad-flatpak-cache volume. The base image is pinned by digest (the
-# multi-arch index of debian:12-slim, read 12 Dec 2026), like
-# Dockerfile.personal: this image packs the personal bundle with its baked key,
-# so a moved tag must not change what runs here. Refresh with
+# multi-arch index of debian:12-slim, read 12 Dec 2026): this image can pack a
+# personal bundle with its baked key, so a moved tag must not change what runs here. Refresh with
 #   docker buildx imagetools inspect debian:12-slim
 FROM debian:12-slim@sha256:e67eeead736ff7bbe258ef088bff683635c561b1fcfefad0806c1df4ab49ce0e
 

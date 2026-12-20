@@ -17,12 +17,9 @@ fn names_cfg(line: &str) -> bool {
 pub fn run() -> Result<()> {
     let mut report = Report::new("guard no-trial-ledger");
     let root = util::root();
-    let mut files = util::git_files(true, &["scripts", "cicd", ".cargo", "platforms"])?;
+    let mut files = util::git_files(true, &["scripts", ".cargo", "platforms"])?;
     files.push("justfile".into());
     for f in &files {
-        if f.starts_with("cicd/.dagu/") {
-            continue;
-        }
         let scripted = f == "justfile"
             || ["sh", "ps1", "py", "yaml", "yml", "toml"]
                 .contains(&f.rsplit('.').next().unwrap_or_default());

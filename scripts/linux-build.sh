@@ -16,7 +16,7 @@
 #   scripts/linux-build.sh --host-target       keep the target dir on this Mac (default when the Docker
 #                                              disk has under 15 GB free)
 #
-# The whole run is one pueue task in the `rust` group (docs/development/build-queue.md). The build
+# The build
 # runs at CARGO_BUILD_JOBS=3 inside the image. The registry cache lives in the named volume
 # delu-pad-linux-release-cargo and is shared by both architectures (the .crate files are the same);
 # the target dir lives in delu-pad-linux-release-<arch>-target while the Docker VM disk has 15 GB
@@ -33,12 +33,10 @@ set +x
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  exec "$root/scripts/queue.sh" "$here/linux-build.sh" "$@"
-fi
+# shellcheck source=local-env.sh
+. "$here/local-env.sh"
+delu_run_queued "$here/linux-build.sh" "$@"
 export PATH="$HOME/.cargo/bin:$PATH"
-# shellcheck source=cargo-cache.sh
-. "$root/scripts/cargo-cache.sh"
 # shellcheck source=lib/channel.sh
 . "$root/scripts/lib/channel.sh"
 # shellcheck source=lib/no-key-scan.sh

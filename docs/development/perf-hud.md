@@ -27,13 +27,12 @@ The macOS and web dev scripts print the key in their startup banner.
 | `just web`, `just web-demo`, `just web-ai` | `scripts/web-dev.sh` | quick web build: `PERF_HUD=1` adds the feature to `platforms/web/build.sh`'s `FAST` build |
 | `just android`, `just apk` | `scripts/android-build.sh` | debug variant only |
 | `just apk-personal` | `scripts/android-build.sh --personal` | debug variant, with the baked key |
-| `just linux-personal` | `scripts/linux-personal.sh` | `DELU_APP_FEATURES=personal,perf-hud` |
 | `PERF_HUD=1 just android-check` | `scripts/android-check.sh` | compile check of the debug APK's features; CI runs it without |
 
 Not in `just web-release`, `just app`, `scripts/release.sh`, `platforms/linux` packaging or any CI
 step. `cargo xtask guard no-perf-hud` (`just check-no-perf-hud`) is the gate: the feature is not a
 default, only the dev scripts above may pass it, the Android line keeps its `debug` gate, the check
-keeps its `PERF_HUD` gate, and no CI file names it. CI runs the guard in `cicd/ci.yaml`.
+keeps its `PERF_HUD` gate, and no CI file names it. CI runs the guard.
 
 ## What it shows
 

@@ -5,7 +5,7 @@ How the tests run and how to run only the ones a change can affect.
 ## Run what a change touches
 
 ```sh
-cargo xtask test-affected                # the tests your change can affect, through the build queue
+cargo xtask test-affected                # the tests your change can affect
 cargo xtask test-affected --dry-run      # say what it would run and why, run nothing
 cargo xtask test-affected --base main    # the base of the diff (default: the merge-base with main)
 cargo xtask test-affected -- --no-fail-fast   # anything after -- goes to cargo nextest run
@@ -23,7 +23,7 @@ It reads the diff of the working tree against the base (committed, staged, unsta
 
 ## The runners
 
-- `cargo nextest run -p <crate> [filter]` is the day-to-day runner. It reports a time per test (`target/nextest/default/junit.xml`), flags a test over 20 s and retries nothing. The `ci` profile (`-P ci`) also kills a test stuck over 5 minutes. The profiles and notes are in `.config/nextest.toml`, and the queue and its lanes are in [build-queue.md](build-queue.md).
+- `cargo nextest run -p <crate> [filter]` is the day-to-day runner. It reports a time per test (`target/nextest/default/junit.xml`), flags a test over 20 s and retries nothing. The `ci` profile (`-P ci`) also kills a test stuck over 5 minutes. The profiles and notes are in `.config/nextest.toml`.
 - `cargo test` runs doctests, which nextest does not. The gate runs nextest for tests and `cargo test --doc` for doctests.
 - The app's test binary is built at `opt-level = 1` (`[profile.test.package.delu-pad]` in the root `Cargo.toml`): the render tests are the app's own view code, and level 1 halves their CPU against level 0.
 - **Two runs for the whole workspace.** delu-pad's dev-dependencies switch on features in other crates (delu-doc's `test-state-root`, GPUI's serde_json `preserve_order`), and a few tests in delu-doc, delu-cli, delu-evals and delu-llm fail in a single combined build. So run `cargo nextest run --workspace --exclude delu-pad` and `cargo nextest run -p delu-pad` apart, as CI does. `cargo xtask test-affected` makes two runs when delu-pad and other crates are both affected.

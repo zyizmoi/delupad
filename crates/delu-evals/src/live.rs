@@ -34,7 +34,7 @@ pub(crate) fn client(config: &ProviderConfig, id: &str) -> Result<Client, String
     let key = delu_native::DevKeys::new()
         .get(name)
         .map_err(|e| format!("could not read the dev key for {name}: {e}"))?
-        .ok_or_else(|| format!("no dev key for {name}; add it with: scripts/keys.sh set {name}"))?;
+        .ok_or_else(|| format!("no dev key for {name}; add it with: keys.sh set {name}"))?;
     let secrets = Arc::new(MemorySecretStore::new());
     let slot = format!("provider/{}", delu_llm::credential_id(&config.provider));
     futures::executor::block_on(secrets.set(&slot, SecretValue::new(key.expose())))
@@ -94,7 +94,7 @@ pub(crate) fn jev_http() -> Result<
     let key = delu_native::DevKeys::new()
         .get(name)
         .map_err(|e| format!("could not read the dev key for {name}: {e}"))?
-        .ok_or_else(|| format!("no dev key for {name}; add it with: scripts/keys.sh set {name}"))?;
+        .ok_or_else(|| format!("no dev key for {name}; add it with: keys.sh set {name}"))?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(1)
         .enable_all()

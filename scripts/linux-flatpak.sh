@@ -2,18 +2,15 @@
 # Flatpak bundle (Linux x86_64 or aarch64), packed from the tarball a Linux build produced: same
 # binary, same stamp. With no flag it is the release bundle, with no key in it, like the other
 # packaging scripts; a numbered beta carries the `beta` feature (scripts/linux-build.sh).
-# A personal bundle (the owner's opencode-go key baked in) is built only with --personal, for the
-# owner's Surface Go: the key never touches this script, a file or a log. linux-personal.sh pipes
-# it from the delu-pad-personal keychain service into its build container's stdin, and only the
-# finished tarball (which carries the key by design, like every personal artefact) reaches the
-# packaging container on this host. Never run a personal bundle in a VM guest: the guest would
-# hold the key. VM behaviour tests use --test-arm64 (a non-personal aarch64 test bundle, no
-# provider connected) instead.
+# A personal bundle (a provider key baked in) is packed only with --personal, from a personal x86_64
+# tarball that something else built (the key never touches this script, a file or a log). Never run a
+# personal bundle in a VM guest: the guest would hold the key. VM behaviour tests use --test-arm64
+# (a non-personal aarch64 test bundle, no provider connected) instead.
 #
 #   scripts/linux-flatpak.sh [--release] [--arch x86_64|aarch64]
 #                                            release bundle to target/dist/linux (a fresh dist
 #                                            build, never a -test or personal tarball)
-#   scripts/linux-flatpak.sh --personal      personal x86_64 bundle, with the owner's key
+#   scripts/linux-flatpak.sh --personal      personal x86_64 bundle, packed from the newest personal tarball
 #   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for the Tart VM
 #   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest tarball of this
 #                                            checkout's build (same version and commit, and for a
@@ -24,11 +21,9 @@
 # OrbStack/Docker on this Mac: x86_64 under Rosetta, aarch64 native. The
 # manifest is platforms/linux/flatpak/app.delu.pad.yml (committed; it is the
 # Flathub base). Runtime and SDK come from Flathub on first run and stay in
-# the delu-pad-flatpak-cache volume. The whole run is one pueue task in the
-# rust group (docs/development/build-queue.md) through scripts/queue.sh,
-# except --reuse-binary packaging, which still queues.
+# the delu-pad-flatpak-cache volume.
 #
-# Install on the Surface Go (one-time runtime, then the bundle):
+# Install the bundle (one-time runtime, then the bundle):
 #   flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
 #   flatpak install --user -y flathub org.freedesktop.Platform/x86_64/25.08 org.freedesktop.Sdk/x86_64/25.08
 #   flatpak install --user -y ./delu-pad-<version>+<stamp>-personal-x86_64.flatpak
@@ -38,11 +33,10 @@ set +x
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  exec "$root/scripts/queue.sh" "$here/linux-flatpak.sh" "$@"
-fi
+# shellcheck source=local-env.sh
+. "$here/local-env.sh"
+delu_run_queued "$here/linux-flatpak.sh" "$@"
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$root/scripts/cargo-cache.sh"
 # shellcheck source=lib/channel.sh
 . "$root/scripts/lib/channel.sh"
 
@@ -74,7 +68,7 @@ while (( $# )); do
   shift
 done
 [ "$mode" != personal ] || [ "$arch" = x86_64 ] \
-  || { echo "linux-flatpak: personal bundles are x86_64 only (scripts/linux-personal.sh builds no other arch)" >&2; exit 2; }
+  || { echo "linux-flatpak: personal bundles are x86_64 only" >&2; exit 2; }
 
 die() { echo "linux-flatpak: $*" >&2; exit 1; }
 command -v docker >/dev/null 2>&1 || die "docker is not installed"
@@ -122,8 +116,10 @@ if (( reuse )); then
 else
   case "$mode" in
     personal)
-      "$root/scripts/linux-personal.sh"
+      # Not built here: a personal tarball of this checkout must already be in target/dist/linux.
       want=$("$root/scripts/version.sh" artifact linux --format tar --personal --arch "$arch")
+      tarball=$(ls -t "$out"/*personal*"$arch".tar.gz 2>/dev/null | head -1 || true)
+      [ -n "$tarball" ] && [ -f "$tarball" ] || die "no personal $arch tarball under $out, like $want (build it first)"
       ;;
     release)
       "$root/scripts/linux-build.sh" --arch "$arch"
@@ -213,7 +209,7 @@ ls -la "$out/$bundle_name" "$out/$bundle_name.sha256"
 case "$mode" in
   personal)
     cat <<EOF
-linux-flatpak: install on the Surface Go:
+linux-flatpak: install the bundle:
   flatpak remote-add --if-not-exists --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
   flatpak install --user -y flathub org.freedesktop.Platform/x86_64/$runtime_version org.freedesktop.Sdk/x86_64/$runtime_version
   flatpak install --user -y ./$bundle_name
@@ -221,7 +217,7 @@ linux-flatpak: install on the Surface Go:
 EOF
     ;;
   test)
-    echo "linux-flatpak: test bundle for the Tart VM (scripts/vm-flatpak-test.sh); never handed over"
+    echo "linux-flatpak: test bundle for a VM test; never handed over"
     ;;
   release)
     echo "linux-flatpak: release bundle $bundle_name (non-personal; install with flatpak install --user ./$bundle_name)"

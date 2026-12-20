@@ -2,8 +2,8 @@
 //! cannot reach a release or CI build, and no dev-only feature of the app is a default one.
 //! It is allowed in scripts/mac-hot.sh, the justfile's hot recipe and docs only.
 //!
-//! The `personal` feature (a baked provider key for the owner's personal builds,
-//! scripts/linux-personal.sh and scripts/android-build.sh --personal) is in the same list: it must
+//! The `personal` feature (a provider key baked into a personal build,
+//! scripts/android-build.sh --personal) is in the same list: it must
 //! never be a default feature, so a release or CI graph can never carry the key. No CI, release
 //! script or justfile release recipe may pass it either; only the personal build scripts may.
 
@@ -27,14 +27,9 @@ const DEV_FEATURES: &[&str] = &[
     "updater",
 ];
 
-/// The only files allowed to pass the `personal` feature to cargo: the personal Linux build (host
-/// and container) and the Android script's `--personal` path. Everything else would bake a live key
+/// The only file allowed to pass the `personal` feature to cargo: the Android script's `--personal` path. Everything else would bake a live key
 /// into an artifact that CI or a release can publish.
-const PERSONAL_FEATURE_OK: &[&str] = &[
-    "scripts/android-build.sh",
-    "scripts/linux-personal.sh",
-    "scripts/linux-personal-container.sh",
-];
+const PERSONAL_FEATURE_OK: &[&str] = &["scripts/android-build.sh"];
 
 /// True when a line passes `personal` to cargo: through `--features` or its short form `-F`, in any
 /// of the forms used in scripts (`--features personal`, `--features=personal`, `-F personal`,
@@ -142,9 +137,9 @@ pub fn run() -> Result<()> {
     // 2. No CI, release, packaging or build script names it (mac-hot.sh may; CI lines naming this guard are not uses).
     let root = util::root();
     let scripted = ["yml", "yaml", "sh", "ps1", "py"];
-    for f in util::git_files(true, &["cicd", "scripts", "platforms"])? {
+    for f in util::git_files(true, &["scripts", "platforms"])? {
         let ext = f.rsplit('.').next().unwrap_or_default();
-        if !scripted.contains(&ext) || f == "scripts/mac-hot.sh" || f.starts_with("cicd/.dagu/") {
+        if !scripted.contains(&ext) || f == "scripts/mac-hot.sh" {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(root.join(&f)) else {
@@ -163,12 +158,9 @@ pub fn run() -> Result<()> {
 
     // 2b. Only the personal build scripts may pass `--features personal`; CI, release scripts and
     // the justfile must never bake a key into an artifact. The personal files are allowlisted above.
-    for f in util::git_files(true, &["cicd", "scripts", "platforms"])? {
+    for f in util::git_files(true, &["scripts", "platforms"])? {
         let ext = f.rsplit('.').next().unwrap_or_default();
-        if !scripted.contains(&ext)
-            || f.starts_with("cicd/.dagu/")
-            || PERSONAL_FEATURE_OK.contains(&f.as_str())
-        {
+        if !scripted.contains(&ext) || PERSONAL_FEATURE_OK.contains(&f.as_str()) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(root.join(&f)) else {

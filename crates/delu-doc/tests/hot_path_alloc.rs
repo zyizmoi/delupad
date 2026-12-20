@@ -2,7 +2,7 @@
 //! dhat in testing mode (the delu-graph `live_query_alloc` / delu-annot `merge_cost`
 //! pattern). These are integers -- identical on any machine for a given toolchain and
 //! input, zero flake, unlike wall-clock frame benches. CI runs this file: `cargo test
-//! --workspace --exclude delu-pad` in cicd/ci.yaml includes delu-doc's tests, and this
+//! --workspace --exclude delu-pad` in the local CI includes delu-doc's tests, and this
 //! test is not ignored. dhat is a dev-dependency of the test binary only; nothing here
 //! reaches a normal build (CONSTITUTION: instrumentation zero-cost unless dev-only).
 //!

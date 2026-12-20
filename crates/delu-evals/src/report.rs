@@ -495,7 +495,7 @@ impl Report {
 }
 
 /// Constitution Article 3 and 4 budgets the app-mode report is checked against
-/// (`cicd/budgets.json`, `ai.*` and `latency.light_read_p95_ms`).
+/// (`.config/budgets.json`, `ai.*` and `latency.light_read_p95_ms`).
 mod budget {
     /// Automatic cards: precision, at least.
     pub(super) const PRECISION_MIN: f64 = 0.85;

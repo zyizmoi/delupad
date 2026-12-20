@@ -1,7 +1,7 @@
 # git-cliff config for CHANGELOG.md (the developer changelog). docs/development/versioning.md.
-#   git cliff --config cicd/cliff.toml --unreleased --tag v0.1.1 -o CHANGELOG.md   the release DAG runs this
-#   git cliff --config cicd/cliff.toml --bumped-version                                the next version (features bump the patch in 0.x)
-# User-facing notes are a different document: see cicd/cliff-notes.toml and docs/releases/README.md.
+#   git cliff --config .config/cliff.toml --unreleased --tag v0.1.1 -o CHANGELOG.md   the release DAG runs this
+#   git cliff --config .config/cliff.toml --bumped-version                                the next version (features bump the patch in 0.x)
+# User-facing notes are a different document: see .config/cliff-notes.toml and docs/releases/README.md.
 # Not run yet: git-cliff was not installed when this was written, so validate on first use.
 
 [changelog]

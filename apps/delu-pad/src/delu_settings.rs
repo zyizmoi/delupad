@@ -71,20 +71,20 @@ pub enum Provider {
     Ollama,
     /// A local LM Studio server.
     LmStudio,
-    /// Development only, web build: Anthropic through `scripts/dev-proxy`, which adds the key from
+    /// Development only, web build: Anthropic through `dev-proxy`, which adds the key from
     /// the developer's keychain so the page never holds it. Listed only with `?debug`.
     #[cfg(feature = "dev-proxy")]
     ProxyAnthropic,
-    /// Development only, web build: OpenAI through `scripts/dev-proxy`.
+    /// Development only, web build: OpenAI through `dev-proxy`.
     #[cfg(feature = "dev-proxy")]
     ProxyOpenAi,
-    /// Development only, web build: OpenRouter through `scripts/dev-proxy`.
+    /// Development only, web build: OpenRouter through `dev-proxy`.
     #[cfg(feature = "dev-proxy")]
     ProxyOpenRouter,
-    /// Development only, web build: the Vercel AI Gateway through `scripts/dev-proxy`.
+    /// Development only, web build: the Vercel AI Gateway through `dev-proxy`.
     #[cfg(feature = "dev-proxy")]
     ProxyVercelGateway,
-    /// Development only, web build: OpenCode Go through `scripts/dev-proxy` (tiers: Jev, DeepSeek, Hy4).
+    /// Development only, web build: OpenCode Go through `dev-proxy` (tiers: Jev, DeepSeek, Hy4).
     #[cfg(feature = "dev-proxy")]
     ProxyOpenCodeGo,
 }
@@ -592,7 +592,7 @@ impl Provider {
     /// existing libraries keep reading. The "via dev proxy" entries are listed under the
     /// dev options on every platform: the web build has no keychain of its own, and a
     /// native VM guest reaches the proxy with no key ever entering the guest
-    /// (docs/development/vm-testing.md). A build without the `dev-proxy` feature has no
+    /// (a VM test). A build without the `dev-proxy` feature has no
     /// such variants and `dev_options` is false there, so a saved dev-proxy choice read
     /// by a release build runs with no provider (X05-03).
     pub fn listed(dev: bool) -> impl Iterator<Item = Provider> {
@@ -2734,7 +2734,7 @@ pub(crate) fn resolve_key<S: SecretStore>(secrets: &S, p: Provider) -> Option<Se
 #[cfg(feature = "dev-proxy")]
 fn proxy_note() -> String {
     format!(
-        "Development only. Run scripts/dev-proxy on port {} after adding the key with scripts/keys.sh. The proxy adds the key; this page never holds it.",
+        "Development only. Run the dev proxy on port {} after adding the key to the dev keychain. The proxy adds the key; this page never holds it.",
         crate::delu_reader::provider::PROXY_PORT
     )
 }
@@ -4792,7 +4792,7 @@ fn provider_tile_copy(
     let sub: String = match q {
         Provider::NotConnected => "No provider connected".into(),
         #[cfg(feature = "dev-proxy")]
-        p if p.is_dev_proxy() => "Real API through scripts/dev-proxy".into(),
+        p if p.is_dev_proxy() => "Real API through the dev proxy".into(),
         Provider::Ollama => "Ollama".into(),
         Provider::LmStudio => "LM Studio".into(),
         Provider::OnThisComputer => match found {

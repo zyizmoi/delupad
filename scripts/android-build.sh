@@ -7,7 +7,7 @@
 #                                                       (with the Perf HUD; the release variant never has it)
 #                                                       (plus the stable link target/android/delu-pad-latest.apk)
 #        VARIANT=release scripts/android-build.sh    -> target/android/delu-pad-<stamp>-arm64-release.apk,
-#                                                       signed with the release key from the macOS keychain
+#                                                       signed with your release key (DELU_SIGNING_PROPS)
 #        VARIANT=release FORMAT=aab scripts/android-build.sh  -> target/android/delu-pad-<stamp>-arm64-release.aab
 #        VARIANT=release ALLOW_UNSIGNED=1 scripts/android-build.sh -> target/android/delu-pad-<stamp>-arm64-release-unsigned.apk
 #                                                       (CI size checks only: no key, never installable, never published)
@@ -24,20 +24,20 @@
 #                                                       recording. The
 #                                                       sections cost nothing unless the device traces.
 #        scripts/android-build.sh --personal         -> target/android/delu-pad-<stamp>-personal-arm64-debug.apk:
-#                                                       Perf HUD and the opencode-go key baked in from
-#                                                       the personal keychain service, debug-signed (a
+#                                                       Perf HUD and the provider key baked in from the
+#                                                       file DELU_PERSONAL_KEY_FILE, debug-signed (a
 #                                                       dev build; never a release file). Add --preflight
 #                                                       to compile-check without building the APK.
 #        scripts/android-build.sh --clean            remove the personal key artifacts: the package's
 #                                                       OUT_DIR for android, the jniLibs .so, the personal
 #                                                       APKs and the Gradle build outputs. No key needed.
-# The personal key comes from the keychain service `delu-pad-personal` (scripts/keys.sh --service
-# delu-pad-personal); the dev service `delu-pad-dev` is never a fallback.
+# The personal key is read by apps/delu-pad/build.rs from the file named by DELU_PERSONAL_KEY_FILE; keep that
+# file private and delete it after the build.
 # The release variant is the size build: profile android-release (opt-level s, fat LTO, one codegen
 # unit, symbols stripped, panic=abort) and the library deflated inside the APK (COMPRESS_LIBS=0 keeps it
-# stored). The release key is kept in the keychain (scripts/android-keystore.sh setup); the build
-# writes it to a private temp dir for Gradle and deletes it on exit. A release build is never signed with
-# the debug key: with no release key it stops, and a finished APK or AAB whose certificate is a debug
+# stored). The release key is passed to Gradle as a signing.properties file named by
+# DELU_SIGNING_PROPS (keystore path and passwords; keep it outside the repo). A release build is never signed
+# with the debug key: with no signing file it stops, and a finished APK or AAB whose certificate is a debug
 # certificate is refused (privacy audit F10). Check the size against the budget with
 # `scripts/size-gate.py apk target/android/delu-pad-release-latest.apk`.
 # Needs: cargo-ndk, the Android SDK with an NDK and a platform, a JDK 17+, and (first run) network
@@ -45,12 +45,9 @@
 # the aarch64-linux-android target; ABI=x86_64 also needs `rustup target add x86_64-linux-android`.
 set -e
 here=${0:A:h}; root=${here:h}
-# The whole APK (cargo-ndk and Gradle) is one queued task (docs/development/build-queue.md).
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  exec "$root/scripts/queue.sh" "$here/android-build.sh" "$@"
-fi
+. "$here/local-env.sh"
+delu_run_queued "$here/android-build.sh" "$@"  # the whole APK (cargo-ndk and Gradle) is one task where a local setup queues builds
 export PATH="$HOME/.cargo/bin:$PATH"
-. "${0:A:h}/cargo-cache.sh"
 . "$here/lib/channel.sh"
 export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}
@@ -162,7 +159,7 @@ fi
 if (( personal )); then
   feature_list+=(personal)
   # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
-  # Unconditional: scripts/cargo-cache.sh fills an unset CARGO_BUILD_JOBS with the single-build default.
+  # Unconditional: a local setup may fill an unset CARGO_BUILD_JOBS with its own single-build default.
   export CARGO_BUILD_JOBS=3
 fi
 # `--trace` for a build that can record a phone trace; the personal build has it through perf-hud.
@@ -182,41 +179,27 @@ if (( ${#feature_list} )); then
   features=(--features "${(j:,:)feature_list}")
 fi
 
-# A release build needs the release key from the keychain (or ALLOW_UNSIGNED=1, an unsigned file for size
-# checks). It never falls back to the debug key. Check before the long cargo build.
-secrets=
-cleanup() { [ -z "$secrets" ] || rm -rf "$secrets"; }
-trap cleanup EXIT
-# A Ctrl-C or a `pueue kill` must not leave the key file behind. zsh runs an EXIT trap only on a
-# normal exit, so each signal cleans up and exits with the shell's conventional status.
-trap 'cleanup; exit 130' INT
-trap 'cleanup; exit 143' TERM
-trap 'cleanup; exit 129' HUP
+# A release build needs the signing file (or ALLOW_UNSIGNED=1, an unsigned file for size checks). It never
+# falls back to the debug key. Check before the long cargo build.
 sign_args=()
 if [ "$variant" = release ]; then
   if [ "$allow_unsigned" = 1 ]; then
     echo "ALLOW_UNSIGNED=1: building an unsigned release file for size checks. Do not install or publish it." >&2
     sign_args=(-PdeluAllowUnsigned=true)
   else
-    "$here/android-keystore.sh" check || { echo "android-build.sh: no usable release key; a release build is never signed with the debug key. Run scripts/android-keystore.sh setup" >&2; exit 1; }
-    secrets=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/delu-android-sign.XXXXXX")
-    "$here/android-keystore.sh" materialize "$secrets"
-    sign_args=(-PdeluSigningProps="$secrets/signing.properties")
+    [ -n "${DELU_SIGNING_PROPS:-}" ] && [ -f "$DELU_SIGNING_PROPS" ] \
+      || { echo "android-build.sh: a release build needs DELU_SIGNING_PROPS, a Gradle signing.properties file for your release key (ALLOW_UNSIGNED=1 builds an unsigned file); it is never signed with the debug key" >&2; exit 1; }
+    sign_args=(-PdeluSigningProps="$DELU_SIGNING_PROPS")
   fi
 fi
 
-# The personal build's key comes from the separate `delu-pad-personal` keychain service (never the
-# dev service), into a private temp dir that the traps remove. build.rs reads the file; the key is
-# not an argument or an environment value.
-personal_service=delu-pad-personal
+# The personal build bakes a provider key into the dev APK. build.rs reads it from the file named by
+# DELU_PERSONAL_KEY_FILE (DELU_PERSONAL_PROVIDER names the provider, default opencode-go): the key is not an
+# argument or an environment value. Put it in a private temp file and remove it afterwards.
 if (( personal )); then
-  "$here/keys.sh" --service "$personal_service" has opencode-go \
-    || { echo "no personal opencode-go key; add it with: scripts/keys.sh --service delu-pad-personal set opencode-go" >&2; exit 1; }
-  secrets=$(umask 077; mktemp -d "${TMPDIR:-/tmp}/delu-android-personal.XXXXXX")
-  ( umask 077; "$here/keys.sh" --service "$personal_service" get opencode-go > "$secrets/personal.key" )
-  chmod 600 "$secrets/personal.key"
-  export DELU_PERSONAL_KEY_FILE="$secrets/personal.key"
-  export DELU_PERSONAL_PROVIDER=opencode-go
+  [ -n "${DELU_PERSONAL_KEY_FILE:-}" ] && [ -f "$DELU_PERSONAL_KEY_FILE" ] \
+    || { echo "android-build.sh: --personal needs DELU_PERSONAL_KEY_FILE, a file holding your provider key (apps/delu-pad/build.rs)" >&2; exit 1; }
+  export DELU_PERSONAL_PROVIDER=${DELU_PERSONAL_PROVIDER:-opencode-go}
 fi
 
 cd "$root"

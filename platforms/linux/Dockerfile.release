@@ -3,7 +3,7 @@
 # Ubuntu 22.04 is the release baseline: glibc 2.35, which platforms/linux/package-appimage.sh refuses
 # to go over (DELU_GLIBC_MAX defaults to 2.35). The official Rust images are Debian-based (bookworm
 # is glibc 2.36), so this image copies the pinned 1.100.1 rustup toolchain out of the official image
-# instead of downloading a toolchain: no host added to cicd/network-allowlist.txt, and the same pinned
+# instead of downloading a toolchain: no host added to .config/network-allowlist.txt, and the same pinned
 # toolchain on both architectures. RUST_IMAGE is passed by scripts/linux-build.sh, which pins the
 # manifest digest for the architecture it builds (amd64 or arm64).
 #
@@ -11,7 +11,7 @@
 # packages platforms/linux/package-appimage.sh copies notices from, the AppImage packager's own tools,
 # and Xvfb plus Mesa's software Vulkan (lavapipe) for the headless smoke run (`--smoke`).
 # Apt comes from snapshot.ubuntu.com at APT_SNAPSHOT (a fixed timestamp), not the moving archive.
-# That is a build-time host only (cicd/network-allowlist.txt); no product code sees it. The installed
+# That is a build-time host only (.config/network-allowlist.txt); no product code sees it. The installed
 # versions are recorded in /etc/delu-build-packages.txt and copied beside the release artefacts.
 # The pinned toolchain, from the official image (see the header). RUST_IMAGE is the manifest digest
 # for the architecture being built, passed by scripts/linux-build.sh; the default is linux/amd64.

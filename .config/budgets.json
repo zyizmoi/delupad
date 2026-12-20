@@ -35,7 +35,7 @@
     "status": "proposed",
     "source": "CONSTITUTION Article 1 Android APK < 60 MB",
     "measured": null,
-    "measured_note": "personal debug APK (just apk-personal) measured 68,167,078 bytes on 10 Dec 2026: over this proposed budget, warning only in the pixel step; the release APK (23.5 MB measured, CONSTITUTION Article 1) is gated in cicd/release-native.yaml"
+    "measured_note": "personal debug APK (just apk-personal) measured 68,167,078 bytes on 10 Dec 2026: over this proposed budget, warning only in the pixel step; the release APK (23.5 MB measured, CONSTITUTION Article 1) is gated in the native release build"
   },
   "android.idle_cpu_pct": {
     "max": 0.5,
@@ -89,7 +89,7 @@
   "macos.binary": {
     "max": 75000000,
     "status": "measured",
-    "source": "guardrail: about 15 % over the 10 Dec 2026 release binary (65,806,832 bytes, cargo build --release -p delu-pad --bin delu-pad, unstripped apart from the profile); gated every main CI run (perf-sizes in cicd/ci.yaml). The .app folder budget macos.app above is still unset",
+    "source": "guardrail: about 15 % over the 10 Dec 2026 release binary (65,806,832 bytes, cargo build --release -p delu-pad --bin delu-pad, unstripped apart from the profile); gated every main CI run (perf-sizes in the local CI). The .app folder budget macos.app above is still unset",
     "measured": 65806832
   },
   "idle.cpu_pct.2k": {
@@ -260,7 +260,7 @@
   "external_change.added_seconds": {
     "max": 2.5,
     "status": "measured",
-    "source": "CONSTITUTION Article 4: time from an externally added note to its path in .delu/library/local/<device>/files.json, 15,000-note stress scene (tools/perf/idle_probe.py via perf_run.py idle; gate: perf-report in cicd/ci.yaml and report in cicd/perf.yaml). Ceiling raised 2.0 -> 2.5 on 11 Dec 2026 on A/B evidence, no code regression: interleaved idle_probe stress runs of dfc86220 (last green CI), 5ba9aa6f and b244e19e, 5 each at host load average 11-39, gave added means 1.270 / 1.230 / 1.313 s (pooled A/B mean 1.271, sd 0.165, max 1.622); neither failing range touches Store::list, the watcher or graph ingest. The two main-CI failures (2.314 s at 5ba9aa6f under load 27-36, 2.206 s at b244e19e) are load-tail samples: pooled with the four CI runs of the day (n=19) mean 1.414, sd 0.352, mean+3sd 2.47, so the worst CI value sits inside the observed spread and the new max is that bound rounded up. 0.8 s of every run is the watcher debounce. Pre-fix (whole-library re-read) it was 2.7-3.0 s locally and 9.05 / 12.83 s in main CI: the 2.5 s ceiling still catches that class by ~4x",
+    "source": "CONSTITUTION Article 4: time from an externally added note to its path in .delu/library/local/<device>/files.json, 15,000-note stress scene (tools/perf/idle_probe.py via perf_run.py idle; gate: perf-report in the local CI and report in the local perf run). Ceiling raised 2.0 -> 2.5 on 11 Dec 2026 on A/B evidence, no code regression: interleaved idle_probe stress runs of dfc86220 (last green CI), 5ba9aa6f and b244e19e, 5 each at host load average 11-39, gave added means 1.270 / 1.230 / 1.313 s (pooled A/B mean 1.271, sd 0.165, max 1.622); neither failing range touches Store::list, the watcher or graph ingest. The two main-CI failures (2.314 s at 5ba9aa6f under load 27-36, 2.206 s at b244e19e) are load-tail samples: pooled with the four CI runs of the day (n=19) mean 1.414, sd 0.352, mean+3sd 2.47, so the worst CI value sits inside the observed spread and the new max is that bound rounded up. 0.8 s of every run is the watcher debounce. Pre-fix (whole-library re-read) it was 2.7-3.0 s locally and 9.05 / 12.83 s in main CI: the 2.5 s ceiling still catches that class by ~4x",
     "measured": 1.414
   },
   "external_change.renamed_seconds": {

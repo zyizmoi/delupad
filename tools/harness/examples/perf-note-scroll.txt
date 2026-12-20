@@ -1,4 +1,4 @@
-# Realistic note scrolling (cicd/perf.yaml, tools/perf/perf_run.py bench, scene note_scroll).
+# Realistic note scrolling (the local perf run, tools/perf/perf_run.py bench, scene note_scroll).
 # Library: tools/perf/gen_library.py --md, "Perf Scroll Note": about 1,000 lines of headings, paragraphs, lists,
 # task lists, code blocks, tables, quotes, callouts and photos. Each `bench` step is one wheel event and a
 # synchronously drawn frame: a mouse wheel notch (60), a fast flick (300), a trackpad swipe (small steps with a

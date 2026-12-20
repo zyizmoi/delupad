@@ -84,7 +84,7 @@ class MissingMetrics(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        budgets_path = os.path.join(HERE, "..", "..", "cicd", "budgets.json")
+        budgets_path = os.path.join(HERE, "..", "..", ".config", "budgets.json")
         with open(budgets_path) as fh:
             cls.budgets = json.load(fh)
 
@@ -106,7 +106,7 @@ class MissingMetrics(unittest.TestCase):
                         <= {"idle.json", "bench.json", "graph.json", "web.json"})
 
     def test_ci_idle_only_run_is_not_missing_bench_metrics(self):
-        # cicd/ci.yaml perf-report: idle only, --required names only idle metrics,
+        # the local CI perf-report: idle only, --required names only idle metrics,
         # and there is no bench.json in the run.
         required = ["idle.cpu_pct.2k", "idle.cpu_pct.15k",
                     "idle.settle_seconds.2k", "idle.settle_seconds.15k"]
@@ -114,7 +114,7 @@ class MissingMetrics(unittest.TestCase):
         self.assertEqual(missing, [])
 
     def test_full_perf_run_without_bench_json_still_fails(self):
-        # cicd/perf.yaml report: no --required, so DEFAULT_REQUIRED asks for bench
+        # the local perf run report: no --required, so DEFAULT_REQUIRED asks for bench
         # latency. A lost bench.json must not pass, and neither must the other
         # binding bench budgets it carried (note_scroll is not in DEFAULT_REQUIRED).
         missing = perf_run.missing_metrics(self.idle_metrics(), self.budgets,

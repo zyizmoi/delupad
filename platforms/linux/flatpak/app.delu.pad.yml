@@ -1,7 +1,7 @@
 # Delupad Flatpak manifest (app id app.delu.pad).
 #
 # Personal bundle now, Flathub base later. The binary is the one the existing
-# reproducible Linux builds produce (scripts/linux-personal.sh for the owner's
+# reproducible Linux builds produce (linux-personal.sh for the owner's
 # x86_64 bundle, scripts/linux-build.sh --profile test for VM test bundles):
 # platforms/linux/package-linux.sh packs it as a tarball (bin/, share/), and
 # scripts/linux-flatpak.sh packs that tarball into a .flatpak bundle in a

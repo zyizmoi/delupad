@@ -204,9 +204,9 @@ pub fn run() -> Result<()> {
 
     // 4. No build script, CI file or justfile recipe turns the feature on.
     let scripted = ["yml", "yaml", "sh", "ps1", "py"];
-    for f in util::git_files(true, &["cicd", "scripts", "platforms"])? {
+    for f in util::git_files(true, &["scripts", "platforms"])? {
         let ext = f.rsplit('.').next().unwrap_or_default();
-        if !scripted.contains(&ext) || f.starts_with("cicd/.dagu/") {
+        if !scripted.contains(&ext) {
             continue;
         }
         let Ok(text) = std::fs::read_to_string(root.join(&f)) else {

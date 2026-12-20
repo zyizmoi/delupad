@@ -51,7 +51,7 @@ Reconstructed from the code that wrote it at the tag, not copied from a person's
 ## TODO (owner)
 
 1. Replace the reconstructed files with ones saved by the real builds. On the Tart macOS VM
-   (docs/development/vm-testing.md): install the build, run the Getting started AI step with a made-up key, quit, and copy
+   (a VM test): install the build, run the Getting started AI step with a made-up key, quit, and copy
    `preferences.json`, the library and the item list (`security dump-keychain` shows service, account and attributes: never
    keep the value). Do this per build, per platform that stores differently (Android Keystore items have no attributes;
    Windows and Linux stores differ). `beta-4` is reconstructed from the code on main, and so is its number.

@@ -46,9 +46,7 @@ __pycache__/
 /design/ideas/
 /design/mobile/
 
-# Dagu state for the cicd/ DAGs (run history, logs, base config); see cicd/README.md
-/cicd/.dagu/
-# Perf DAG results (cicd/perf.yaml) and size-gate JSON
+# Perf run results and size-gate JSON
 /perf-results/
 /evals-token-runs.jsonl
 /evals-token-report.json

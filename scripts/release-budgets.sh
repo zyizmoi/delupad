@@ -7,7 +7,7 @@
 #
 # What a script can measure it does: the web folder, wasm (raw and brotli), the APK and the installer, from
 # the files you point at (--dist defaults to dist/delu-web, the release-web DAG's output; the same numbers
-# scripts/size-gate.py checks against cicd/budgets.json). The rest are manual
+# scripts/size-gate.py checks against .config/budgets.json). The rest are manual
 # measurements: record them with --set key=value, e.g.
 #   --set idle_mem_mb=148.9 --set typing_p50_ms=5.06
 # Values already in X.Y.Z.json are kept on a re-run. A metric with no number is "not measured".
@@ -55,9 +55,9 @@ defs='[
  {"id":"reader_cost_sonnet_usd","label":"Reader cost per run, Sonnet (USD)","budget":"0.01","limit":0.01,"better":"lower","status":"proposed"},
  {"id":"cache_read_share_pct","label":"Prompt cache read share (%)","budget":"at least 80","limit":80,"better":"higher","status":"proposed"}
 ]'
-# The size limits the gates enforce live in cicd/budgets.json (scripts/size-gate.py reads them): take them from
+# The size limits the gates enforce live in .config/budgets.json (scripts/size-gate.py reads them): take them from
 # there, in MB, so this table cannot drift from the gate.
-budgets_json=cicd/budgets.json
+budgets_json=.config/budgets.json
 [[ -f $budgets_json ]] || die "no $budgets_json"
 defs=$(jq -c --slurpfile b "$budgets_json" '
   ($b[0]) as $b

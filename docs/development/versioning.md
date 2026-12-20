@@ -23,11 +23,11 @@ The data format has its own number, the epoch in `.delu/format.json` (`crates/de
 | Channel | Version | Key inside | Distribution |
 | --- | --- | --- | --- |
 | stable | `0.2.0` | none | the tag `v0.2.0`; a GitHub release is made by hand |
-| alpha | `0.2.0-alpha.1` | the maintainer's | local only: built here, never uploaded, hosted or put in a feed |
+| alpha | `0.2.0-alpha.1` | a personal provider key | local only: never uploaded, hosted or put in a feed |
 | beta | `0.2.0-beta.1` | none, ever | the only hosted channel: macOS and Linux builds as one GitHub Release, installed with the [tester guide](../beta/tester-guide.md)'s one-line installer |
-| nightly | `0.2.0-nightly.20261204` | none | `cicd/nightly.yaml` builds the web app and the macOS bundle; it publishes nothing |
+| nightly | `0.2.0-nightly.20261204` | none | a scheduled build of the web app and the macOS bundle; it publishes nothing |
 
-Alpha and beta are numbered pre-releases of the next minor with separate counters, so `alpha.9` < `beta.1` < `0.2.0`. A build with the embedded key is alpha and stays off every host. Test builds that agents install on the Pixel are no channel: they keep the plain build stamp and no tag.
+Alpha and beta are numbered pre-releases of the next minor with separate counters, so `alpha.9` < `beta.1` < `0.2.0`. A build with the embedded key is alpha and stays off every host. Test builds installed on a device are no channel: they keep the plain build stamp and no tag.
 
 ## The build stamp
 
@@ -58,26 +58,9 @@ The time is taken once per build, in this order: the time in `DELU_STAMP`, `DELU
 
 Android only compares the integer, so the code must grow with every build. The base is above every code an earlier scheme shipped (100099), and the commit count on top only grows whatever the version does. A tree with no git history cannot count and fails the build unless `DELU_BUILD_NUMBER` names it. A nightly is a separate app (`app.delu.pad.nightly`) with its own code space (`(YYYYMMDD - 20000000) * 100 + quarter-hour of the UTC day`), taken from `scripts/version.sh nightly-env`.
 
-## Owner releases
+## Releases
 
-```sh
-just owner-release --dry-run          # print the plan, change nothing
-just owner-release                    # alpha
-just owner-release --beta             # beta
-```
-
-`scripts/release-internal.sh` refuses a checkout that is not on `main`, has tracked changes, has no commits since the last tag, or already has the tag. It then computes the next version on the channel from the `v*` tags, prepends the version's section to `CHANGELOG.md`, rewrites every copy of the version, commits those files as `chore(release): <version>` and makes the annotated local tag. It never pushes, publishes, uploads or deploys. Build from the tag afterwards (`scripts/release.sh`, `scripts/beta-mac.sh`, `VARIANT=release scripts/android-build.sh`): at the tag the stamp is `<version>+<build time>`.
-
-A beta is published by `scripts/beta-upload.sh --go`, which the maintainer runs by hand (see `platforms/beta-host/README.md`). Hosting details are not repeated here.
-
-## Stable releases
-
-Two Dagu DAGs keep publishing a separate, deliberate act (`cicd/README.md`):
-
-1. `cicd/release-prepare.yaml` computes the version (git-cliff's bumped version, or `VERSION=`), runs the gates (`ci.yaml`) and the release web build, collects the budgets, writes `CHANGELOG.md` and a draft of `docs/releases/<version>.md`, stops at `scripts/check-release-notes.sh` until a person has edited the draft, then makes the release commit. It publishes nothing.
-2. `cicd/release-publish.yaml` checks the release commit, tags `vX.Y.Z` (annotated) and pushes `main` and the tag. The maintainer runs it after reading the commit. A stable tag is never moved; a mistake is fixed by the next patch.
-
-GitHub Actions only checks (`.github/workflows/ci.yml`); nothing is built or signed there. A GitHub release, if one is made, is a manual `gh release create --draft --notes-file docs/releases/X.Y.Z.md` with artefacts built and checked locally. How release notes, commit footers and budgets work is in [releases/README.md](../releases/README.md).
+Release channels beyond the version scheme above (cutting a release, publishing a beta, the release builds' signing and hosting) are the maintainer's work and are not documented here. A pull request never changes a version: `just version check` and `cargo xtask guard version` prove the copies agree.
 
 ## The checks
 
@@ -89,4 +72,4 @@ GitHub Actions only checks (`.github/workflows/ci.yml`); nothing is built or sig
 - the build number is at or below 100099 or at or over Google Play's 2,100,000,000 cap;
 - an artefact name differs from the documented pattern, or the bundle scripts stop writing the version keys.
 
-`scripts/android-build.sh` reads `versionCode` and `versionName` back from the finished APK with `aapt2 dump badging`, and the Linux scripts check the version in the packaged desktop entry. `scripts/test-version.sh` proves the stamp rules, the owner-release flow and both changelog generators in a throwaway repository; `scripts/check-shell.sh` runs shellcheck over the same scripts.
+`scripts/android-build.sh` reads `versionCode` and `versionName` back from the finished APK with `aapt2 dump badging`, and the Linux scripts check the version in the packaged desktop entry. `scripts/test-version.sh` proves the stamp rules in a throwaway repository (`just test-version`); `scripts/check-shell.sh` runs shellcheck over the same scripts.

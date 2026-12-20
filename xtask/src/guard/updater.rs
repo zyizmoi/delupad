@@ -164,9 +164,9 @@ pub fn run() -> Result<()> {
     //    and release.sh's ad-hoc refusal must still be there.
     let root = util::root();
     let scripted = ["yml", "yaml", "sh", "ps1", "py"];
-    for f in util::git_files(true, &["cicd", "scripts", "platforms"])? {
+    for f in util::git_files(true, &["scripts", "platforms"])? {
         let ext = f.rsplit('.').next().unwrap_or_default();
-        if !scripted.contains(&ext) || f.starts_with("cicd/.dagu/") {
+        if !scripted.contains(&ext) {
             continue;
         }
         if UPDATER_FEATURE_OK.contains(&f.as_str()) {

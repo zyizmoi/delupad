@@ -2,7 +2,7 @@
 
 Delupad makes no network call except the ones the user turns on: AI provider calls, git sync remotes, Delu Sync, the pinned embedding-model download, and ChatGPT sign-in. The app has no telemetry, no crash reporting and no analytics. Shipped builds make no update check and no font download. This file lists every path that can reach a network.
 
-`cargo xtask guard network` (step `check-network` in `cicd/ci.yaml`) fails when a shipped source names a host that is not in `cicd/network-allowlist.txt`. A new host needs a row here, an allowlist line and the maintainer's sign-off. A test in `apps/delu-pad/src/delu_egress.rs` also reads this file and requires it to name the model download's hosts.
+`cargo xtask guard network` (step `check-network` in the local CI) fails when a shipped source names a host that is not in `.config/network-allowlist.txt`. A new host needs a row here, an allowlist line and the maintainer's sign-off. A test in `apps/delu-pad/src/delu_egress.rs` also reads this file and requires it to name the model download's hosts.
 
 Every remote send goes through one egress, `apps/delu-pad/src/delu_egress.rs`. It owns the raw LLM and HTTP clients in private fields and checks its gate (provider connected, consent given) before either can write to a socket.
 
@@ -33,17 +33,17 @@ Opening a link or file with the system (`cx.open_url`, `open`, `xdg-open`) hands
 The web release is hosted on a static host, on a dedicated origin (OPFS and IndexedDB are kept per origin, so no other site shares it).
 
 - `platforms/web/_headers` is authoritative. It carries `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and the `Permissions-Policy`, which a meta tag cannot carry. The release build copies it into `dist/delu-web` (`platforms/web/build.sh`).
-- The `Content-Security-Policy` meta tag in `platforms/web/index.html` stays as a fallback for a host that ignores `_headers` and for a page opened from disk. It lists the same hosts as `cicd/network-allowlist.txt`. A new host changes the allowlist, the meta tag and this file together.
-- `cicd/release-web.yaml` builds the files, and the maintainer publishes them by hand. No account token is stored in the repository or in CI.
+- The `Content-Security-Policy` meta tag in `platforms/web/index.html` stays as a fallback for a host that ignores `_headers` and for a page opened from disk. It lists the same hosts as `.config/network-allowlist.txt`. A new host changes the allowlist, the meta tag and this file together.
+- the release web build builds the files, and the maintainer publishes them by hand. No account token is stored in the repository or in CI.
 
 ## Platform hardening
 
 - **macOS.** App Sandbox is on. `scripts/release.sh` signs with the hardened runtime and the entitlements in `platforms/macos/delu-pad.entitlements`, then notarises. Every library folder the user picks keeps a security-scoped bookmark (`crates/delu-doc/src/folder_access.rs`). Details: [SANDBOX.md](SANDBOX.md).
-- **Android.** The manifest sets `usesCleartextTraffic="false"` and `allowBackup="false"`, with `dataExtractionRules` excluding every domain from cloud backup and device transfer. The only exported component is the launcher activity. The Gradle wrapper is pinned by `distributionSha256Sum`. Release builds are signed with a key kept in the macOS keychain (`scripts/android-keystore.sh`), never a repo file or an environment variable, and `scripts/android-build.sh` refuses to ship a release signed with the debug key.
+- **Android.** The manifest sets `usesCleartextTraffic="false"` and `allowBackup="false"`, with `dataExtractionRules` excluding every domain from cloud backup and device transfer. The only exported component is the launcher activity. The Gradle wrapper is pinned by `distributionSha256Sum`. Release builds are signed with a key that is never a repo file, and `scripts/android-build.sh` refuses to ship a release signed with the debug key.
 
 ## Not a network call
 
 - Crash reporting: none. The app writes logs to a local folder only.
 - The "what's new" card (`apps/delu-pad/src/changelog.rs`) is compiled-in text.
 - Build time: cargo, the Android Gradle wrapper and scripts download dependencies on the developer's machine, not in the shipped app. The Linux release image resolves apt packages from `snapshot.ubuntu.com` at a fixed timestamp, and `just linux --distro-matrix` pulls pinned images through `registry-1.docker.io` and `auth.docker.io`. All three are build-time hosts in the allowlist and are never reachable from the product.
-- Dev scripts (`scripts/keys.sh`, `scripts/web-dev.sh`, the dev proxy) call hosts but are not shipped.
+- Dev scripts (`scripts/web-dev.sh`, the dev proxy) call hosts but are not shipped.

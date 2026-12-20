@@ -2,8 +2,7 @@
 # Proves platforms/beta-host/install.sh on Linux for real, in debian:stable-slim containers
 # (aarch64 natively, x86_64 under emulation), against a local copy of the bucket layout.
 # Docker only: it changes no Docker context or OrbStack setting, starts nothing on the host, and
-# the web server lives inside each container on 127.0.0.1:8852 (an agent-range port,
-# docs/development/ports.md; install.sh downloads over plain http only from a loopback address).
+# the web server lives inside each container on 127.0.0.1:8852 (a high port; install.sh downloads over plain http only from a loopback address).
 #
 #   scripts/test-beta-linux.sh <beta-dir> [linux/arm64] [linux/amd64]
 #

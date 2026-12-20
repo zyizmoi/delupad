@@ -10,7 +10,7 @@
 #
 # Wall-clock, so a trend tool, never a gate (REPORT section 5): do not fail CI on these.
 # macOS only. Tools install repo-local: hyperfine under target/tools (one-time
-# `cargo install --root target/tools hyperfine --locked`, through the build queue).
+# `cargo install --root target/tools hyperfine --locked`).
 # Env: RUNS (hyperfine runs per mode, default 10), BIN (release binary path override).
 set -u
 root=${0:A:h:h}
@@ -22,15 +22,15 @@ export DELU_ALLOW_RELEASE_BINARY=1
 bin=${BIN:-$root/target/release/delu-pad}
 hf="$root/target/tools/bin/hyperfine"
 
-source "$root/scripts/cargo-cache.sh"  # cargo below goes through the build queue, direct or via just
+source "$root/scripts/local-env.sh"
 if [[ ! -x "$hf" ]]; then
   echo "perf-startup: installing hyperfine repo-local under target/tools (one-time)"
-  scripts/queue.sh cargo install --root "$root/target/tools" hyperfine --locked
+  cargo install --root "$root/target/tools" hyperfine --locked
 fi
 [[ -x "$hf" ]] || { echo "perf-startup: hyperfine not found at $hf" >&2; exit 1; }
 
 if [[ ! -x "$bin" ]]; then
-  echo "perf-startup: building the release binary (queued)"
+  echo "perf-startup: building the release binary "
   cargo build --release -p delu-pad --bin delu-pad
 fi
 [[ -x "$bin" ]] || { echo "perf-startup: release binary not found: $bin" >&2; exit 1; }

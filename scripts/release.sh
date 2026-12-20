@@ -4,9 +4,8 @@
 # MACOS_TARGET=x86_64-apple-darwin cross-compiles Intel on Apple Silicon.
 # SIGNING_IDENTITY=- creates an ad-hoc signed, unnotarized CI package only.
 # WITH_ANDROID=1 also builds the signed Android release APK and AAB (scripts/android-build.sh). They are
-# signed with the release key from the macOS keychain (scripts/android-keystore.sh setup), the same
-# pattern as scripts/keys.sh, never a file or an environment variable. The script stops before the long
-# build when the key is missing, and never signs a release with the debug key (privacy audit F10).
+# signed with the Gradle signing file named by DELU_SIGNING_PROPS (see scripts/android-build.sh). The script
+# stops before the long build when it is missing, and never signs a release with the debug key (privacy audit F10).
 # Not allowed with SIGNING_IDENTITY=-, which is the unpublished CI package.
 # WITH_UPDATER=1 (dev only, ad-hoc only): also compile the `updater` feature, embed the
 # vendored Sparkle framework, and inject SUFeedURL/SUPublicEDKey plus the feed URL and
@@ -16,34 +15,13 @@
 # decision, 14 Dec 2026; `cargo xtask guard no-updater` proves beta/release keep it out).
 set -euo pipefail
 # Packaging preview switches must never ride into a release: unset them here, before any
-# queue re-exec, so make-dmg.sh always lays out and check-dmg.sh always gates.
+# re-exec of a local setup, so make-dmg.sh always lays out and check-dmg.sh always gates.
 unset DMG_PLAIN DMG_BG_TIFF DMG_EXPECT_BG_TIFF
 root=$(cd "$(dirname "$0")/.." && pwd)
-# The whole build (dist cargo, signing, packaging, notarization and the optional Android builds) is
-# one queued heavy task (docs/development/build-queue.md), like the web and Android builds: queuing
-# each cargo call alone would run this build beside the other heavy tasks, invisible as one unit.
-# Inside the task DELU_QUEUED=1 makes the cargo shim and the nested android-build.sh runs direct, so
-# nothing queues twice; DELU_NO_QUEUE=1 runs everything here and now. beta-mac.sh passes its own
-# DELU_QUEUE_LABEL; priority stays queue.sh's (DELU_QUEUE_PRIORITY, then the per-worktree file).
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  if [ -z "${DELU_QUEUE_LABEL:-}" ]; then
-    release_label_version=$("$root/scripts/version.sh" print 2>/dev/null || printf 'unknown')
-    if [ "${DELU_APP_FEATURES:-}" = beta ]; then
-      DELU_QUEUE_LABEL="beta-mac $release_label_version"
-    else
-      DELU_QUEUE_LABEL="release $release_label_version"
-    fi
-    if [ "${WITH_ANDROID:-0}" = 1 ]; then
-      DELU_QUEUE_LABEL="$DELU_QUEUE_LABEL +android"
-    fi
-    export DELU_QUEUE_LABEL
-  fi
-  exec "$root/scripts/queue.sh" "$root/scripts/release.sh" "$@"
-fi
+. "$root/scripts/local-env.sh"
+delu_run_queued "$root/scripts/release.sh" "$@"
 cd "$root"
 export PATH="$HOME/.cargo/bin:$PATH"
-# shellcheck source=cargo-cache.sh
-. "$root/scripts/cargo-cache.sh"
 # shellcheck source=lib/channel.sh
 . "$root/scripts/lib/channel.sh"
 # shellcheck source=lib/mac-links.sh
@@ -67,7 +45,7 @@ if [ "$SIGNING_IDENTITY" != - ]; then
 fi
 if [ "$with_android" = 1 ]; then
   [ "$SIGNING_IDENTITY" != - ] || { echo "WITH_ANDROID=1 needs a real SIGNING_IDENTITY: the ad-hoc CI package is never published" >&2; exit 1; }
-  scripts/android-keystore.sh check
+  [ -n "${DELU_SIGNING_PROPS:-}" ] || { echo "WITH_ANDROID=1 needs DELU_SIGNING_PROPS, the Gradle signing file for the release key (scripts/android-build.sh)" >&2; exit 1; }
 fi
 with_updater=${WITH_UPDATER:-0}
 # The dev updater build: ad-hoc only until Developer ID signing can carry it (see the
@@ -158,7 +136,7 @@ cli="$(dirname "$binary")/delu"
 lipo "$binary" -verify_arch "$arch"
 lipo "$cli" -verify_arch "$arch"
 # What ships carries no dev-key reader, personal-build marker or dev-proxy entry: checked on the built
-# binaries before anything is signed (cicd/release-native.yaml checks the CI package the same way).
+# binaries before anything is signed (the native release build checks the CI package the same way).
 [ -x "${CARGO_TARGET_DIR:-target}/debug/xtask" ] || cargo build -p xtask --locked
 scripts/xtask.sh guard no-dev-keys --no-build "$binary" "$cli"
 # What ships links only macOS's own libraries: a dylib from Homebrew or a toolchain would crash at
@@ -349,7 +327,7 @@ hdiutil detach "$mount"; rmdir "$mount"
 [ $check = 0 ] || { echo "$dmg: the app inside does not verify" >&2; exit 1; }
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
 if [ "$with_android" = 1 ]; then
-  # android-build.sh reads the key from the keychain, builds, and verifies the signature of what it wrote.
+  # android-build.sh builds with DELU_SIGNING_PROPS and verifies the signature of what it wrote.
   VARIANT=release zsh scripts/android-build.sh
   VARIANT=release FORMAT=aab zsh scripts/android-build.sh
   apk_name=$(scripts/version.sh artifact apk --abi arm64 --variant release)

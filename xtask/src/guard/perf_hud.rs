@@ -3,8 +3,7 @@
 //!
 //! The panel is on in every dev recipe: scripts/mac-dev.sh (`just dev`, `mac`, `dev-release`,
 //! `dev-demo`), scripts/mac-hot.sh (`just hot`), scripts/web-dev.sh (`just web`, `web-demo`,
-//! `web-ai`, through `PERF_HUD=1`), scripts/android-build.sh (the debug APKs of `just android` and
-//! `just apk`) and scripts/linux-personal.sh. The feature is not a default, no CI file names it,
+//! through `PERF_HUD=1`), scripts/android-build.sh (the debug APKs). The feature is not a default, no CI file names it,
 //! and only those scripts may pass it.
 
 use crate::util::{self, Report, cargo};
@@ -20,7 +19,6 @@ const DEV_PASSING: &[(&str, &[&str])] = &[
     ("platforms/web/build.sh", &["PERF_HUD"]),
     ("scripts/android-build.sh", &["debug", "personal"]),
     ("scripts/android-check.sh", &["PERF_HUD"]),
-    ("scripts/linux-personal.sh", &[]),
     // The owner-run test of the feature-gated render tests (repo review A16-01); it builds no artefact.
     ("scripts/test-dev-features.sh", &[]),
 ];
@@ -34,20 +32,11 @@ const DEV_PATHS: &[(&str, &str, &str)] = &[
         "just dev, mac, dev-release, dev-demo",
     ),
     ("scripts/mac-hot.sh", "perf-hud", "just hot"),
-    (
-        "scripts/web-dev.sh",
-        "PERF_HUD=1",
-        "just web, web-demo, web-ai",
-    ),
+    ("scripts/web-dev.sh", "PERF_HUD=1", "just web, web-demo"),
     (
         "scripts/android-build.sh",
         "perf-hud",
         "just android, apk (debug)",
-    ),
-    (
-        "scripts/linux-personal.sh",
-        "perf-hud",
-        "just linux-personal",
     ),
 ];
 
@@ -129,18 +118,18 @@ pub fn run() -> Result<()> {
     // 2. Only the dev scripts may name the feature, and the Android paths keep their gate. CI
     // files must never name it: a CI graph is not a dev build.
     let root = util::root();
-    let mut files = util::git_files(true, &["cicd", "scripts", "platforms"])?;
+    let mut files = util::git_files(true, &["scripts", "platforms"])?;
     files.push("justfile".into());
     for f in files {
         let ext = f.rsplit('.').next().unwrap_or_default();
         let scripted = ["yml", "yaml", "sh", "ps1", "py", "justfile"].contains(&ext);
-        if !scripted || f.starts_with("cicd/.dagu/") {
+        if !scripted {
             continue;
         }
         let Ok(body) = std::fs::read_to_string(root.join(&f)) else {
             continue;
         };
-        let ci = f.starts_with("cicd/") || f == "justfile";
+        let ci = f == "justfile";
         for (n, line) in body.lines().enumerate() {
             let code = !line.trim_start().starts_with('#');
             // The guard's own CI step, recipe and name say "no-perf-hud"; those lines are not uses.

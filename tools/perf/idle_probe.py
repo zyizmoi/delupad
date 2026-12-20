@@ -13,7 +13,7 @@ and never shorter than the window's minimum (`--warmup` visible, 3 s hidden). Th
 capped at `--settle-timeout-seconds`; hitting the cap fails the run instead of measuring
 through unfinished startup work. The wait's duration is reported per row as
 `settle_seconds` (visible: from the first window; hidden: from the window going hidden)
-and gated in cicd/budgets.json as `idle.settle_seconds.2k`/`.15k` (the max of the two
+and gated in .config/budgets.json as `idle.settle_seconds.2k`/`.15k` (the max of the two
 windows per scene). CPU, footprint and wake-ups are therefore measured only on a settled
 app: comparable with the settled tail of earlier runs, where a fixed warm-up could leak
 the tail of the initial library build into the first samples of a window.

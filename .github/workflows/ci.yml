@@ -1,6 +1,6 @@
 # GitHub checks for Delupad: format, lints, the wasm build, the repo guards, dependency policy, links and tests.
-# Checks only: nothing here signs, builds a release, publishes, or reads a secret. The maintainer's own CI is still
-# cicd/ci.yaml on Dagu (scripts/ci-local.sh); this runs the same commands on a clean Linux machine for pull requests.
+# Checks only: nothing here signs, builds a release, publishes, or reads a secret. 'just check' runs the same
+# commands on your machine.
 # Why it is written this way (sources in the commit that added it):
 #   - actions are pinned to a full commit SHA, with the version in a comment, and Dependabot moves the pins
 #     (docs.github.com: Secure use reference, "Using third-party actions"; .github/dependabot.yml);
@@ -25,7 +25,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: "0" # every run is a new commit: incremental data only fills the cache (as cicd/ci.yaml)
+  CARGO_INCREMENTAL: "0" # every run is a new commit: incremental data only fills the cache
   CARGO_NET_RETRY: "10"
   RUSTUP_MAX_RETRIES: "10"
 
@@ -192,7 +192,7 @@ jobs:
       - name: Doctests
         if: ${{ !cancelled() }}
         run: cargo test --doc --workspace --exclude delu-pad --locked
-      # The axum adapter's tests are behind a feature the workspace run does not turn on (cicd/ci.yaml, sync-server-adapters).
+      # The axum adapter's tests are behind a feature the workspace run does not turn on.
       - name: Sync server (axum feature)
         if: ${{ !cancelled() }}
         run: cargo test -p delu-sync-server --features axum --locked

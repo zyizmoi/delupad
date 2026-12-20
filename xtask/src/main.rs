@@ -13,7 +13,7 @@
 //! | `shot <name>` | one picture tool (an ignored test that writes PNGs when its variable is set) |
 //! | `test-affected [--base <ref>] [--dry-run]` | run only the tests a change can affect (nextest; docs/development/testing.md) |
 //!
-//! Dagu (cicd/*.yaml) calls these directly; the justfile is only a menu over them.
+//! CI calls these directly; the justfile is only a menu over them.
 
 mod core_wasm;
 mod fmt;

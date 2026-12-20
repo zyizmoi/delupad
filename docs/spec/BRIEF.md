@@ -12,7 +12,7 @@ Delupad is a writing app for people who think by writing. As you draft, an AI ca
 |---|---|
 | **Platforms** | macOS and Linux desktops, the same app in a web browser, and Android. Phones and tablets get the full app, not a companion. The beta on GitHub Releases is macOS and Linux only. A Windows installer script exists, but no Windows build ships or is tested yet. A native iOS app is planned much later; until then the web build runs there |
 | **Who it's for** | People who write to think: essayists, researchers, students, engineers with a notes habit |
-| **Promise 1** | Fast, light on memory, no CPU when idle. The budgets are in [CONSTITUTION.md](../../CONSTITUTION.md) and `cicd/budgets.json` |
+| **Promise 1** | Fast, light on memory, no CPU when idle. The budgets are in [CONSTITUTION.md](../../CONSTITUTION.md) and `.config/budgets.json` |
 | **Promise 2** | Your notes are `.md` files in a folder you own. Quit the app and nothing is lost. The app never changes a note's content, damages its file or deletes it unless you do it |
 | **Promise 3** | The AI reads and comments. It never writes your text: no API returns replacement text for a note. A relation Delu finds changes no note; a note changes only when **you** pick a word in a card's menu, which writes one frontmatter key and a link (§4.5) |
 | **Promise 4** | Bring your own provider. With none connected Delu makes no reads |
@@ -180,7 +180,7 @@ Surfaces are cheap to draw: opaque, no blur, no gradients, no looping animation.
 
 ## 6. Performance
 
-Fast start, typing under 8 ms a frame, 0 % CPU and no AI calls when idle, and small memory and download sizes are budgets in [CONSTITUTION.md](../../CONSTITUTION.md), gated by `cicd/budgets.json`. Index lazily, re-parse only files whose hash changed, load embeddings only when earlier-note search is on, run no web view, and skip automatic AI runs on battery unless the person allows them.
+Fast start, typing under 8 ms a frame, 0 % CPU and no AI calls when idle, and small memory and download sizes are budgets in [CONSTITUTION.md](../../CONSTITUTION.md), gated by `.config/budgets.json`. Index lazily, re-parse only files whose hash changed, load embeddings only when earlier-note search is on, run no web view, and skip automatic AI runs on battery unless the person allows them.
 
 ## 7. Decisions that stand
 

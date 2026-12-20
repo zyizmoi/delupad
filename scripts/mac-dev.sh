@@ -21,7 +21,7 @@
 set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$root/scripts/cargo-cache.sh"
+. "$root/scripts/local-env.sh"
 app=$root/apps/delu-pad
 # About shows this dev build's stamp (scripts/version.sh stamp): the version, the time this launch was
 # built and the commit (-dirty on a changed tree). One stamp for the build; the app embeds it.

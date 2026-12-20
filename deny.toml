@@ -1,7 +1,7 @@
-# cargo-deny policy (cicd/ci.yaml step "deny": cargo deny check bans licenses sources).
+# cargo-deny policy (the local CI step "deny": cargo deny check bans licenses sources).
 # Advisories need the network and a database, so they run in the nightly DAG and in both release DAGs
-# (cicd/nightly.yaml, release-web.yaml, release-native.yaml): cargo deny check advisories.
-# cicd/ci.yaml (every push) runs bans licenses sources only, so a push does not need the network.
+# (the nightly build, release-web.yaml, release-native.yaml): cargo deny check advisories.
+# the local CI (every push) runs bans licenses sources only, so a push does not need the network.
 # Install once: cargo install cargo-deny --locked
 
 [graph]

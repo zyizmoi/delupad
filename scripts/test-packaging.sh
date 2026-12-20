@@ -22,9 +22,8 @@ cp "$root/scripts/version.sh" "$root/scripts/linux-build.sh" "$root/scripts/linu
 cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/no-key-scan.sh" "$repo/scripts/lib/"
 cp "$root/platforms/linux/Dockerfile.release" "$root/platforms/linux/Dockerfile.flatpak" "$repo/platforms/linux/"
 cp "$root/platforms/linux/flatpak/app.delu.pad.yml" "$repo/platforms/linux/flatpak/"
-: > "$repo/scripts/cargo-cache.sh"
-printf '#!/bin/sh\necho personal-build >> "$CALLS"\nexit 1\n' > "$repo/scripts/linux-personal.sh"
-printf '#!/bin/sh\necho "label=$DELU_QUEUE_LABEL prerelease=${DELU_PRERELEASE:-none}" >> "$CALLS"\n' > "$repo/scripts/release.sh"
+printf 'delu_run_queued() { return 0; }\n' > "$repo/scripts/local-env.sh"
+printf '#!/bin/sh\necho "prerelease=${DELU_PRERELEASE:-none}" >> "$CALLS"\n' > "$repo/scripts/release.sh"
 # The scripts run these by path.
 chmod +x "$repo"/scripts/*.sh
 version() { printf '[workspace.package]\nversion = "%s"\n' "$1" > "$repo/Cargo.toml"; }
@@ -68,12 +67,8 @@ for args in "" "--release"; do
   built -- scripts/linux-flatpak.sh $args
   has "$(stamp 0.2.0-beta.3)" "linux-flatpak.sh $args"
   has DELU_APP_FEATURES=beta "linux-flatpak.sh $args on a numbered beta"
-  hasnt personal-build "linux-flatpak.sh $args"
 done
 pass "linux-flatpak.sh with no flag or --release builds the release bundle, with the beta feature"
-built -- scripts/linux-flatpak.sh --personal
-has personal-build "linux-flatpak.sh --personal"
-pass "linux-flatpak.sh builds a personal bundle only with --personal"
 built -- scripts/linux-build.sh
 has DELU_APP_FEATURES=beta "linux-build.sh on a numbered beta"
 built DELU_APP_FEATURES=dev-proxy -- scripts/linux-build.sh
@@ -145,7 +140,7 @@ mac=$work/mac
 mkdir -p "$mac/scripts/lib" "$work/machome/.cargo/bin"
 cp "$root/scripts/release.sh" "$root/scripts/version.sh" "$mac/scripts/"
 cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/mac-links.sh" "$mac/scripts/lib/"
-: >"$mac/scripts/cargo-cache.sh"
+printf 'delu_run_queued() { return 0; }\n' >"$mac/scripts/local-env.sh"
 chmod +x "$mac"/scripts/*.sh
 printf '#!/bin/sh\necho "$*" >>"$CALLS"\nexit 1\n' >"$work/machome/.cargo/bin/cargo"
 chmod +x "$work/machome/.cargo/bin/cargo"
@@ -191,7 +186,7 @@ for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
   has "$(stamp "$named")" "beta-linux.sh at $source"
   has DELU_APP_FEATURES=beta "beta-linux.sh at $source"
   built -- scripts/beta-mac.sh
-  has "label=beta-mac $named prerelease=$prerelease" "beta-mac.sh at $source"
+  has "prerelease=$prerelease" "beta-mac.sh at $source"
 done
 pass "beta-linux.sh and beta-mac.sh keep a numbered beta's number and mark a plain version"
 
@@ -236,8 +231,7 @@ pass "mac_links_ok takes macOS's libraries and refuses anything else"
 cp "$root/scripts/android-build.sh" "$repo/scripts/"
 # Stand-ins: cargo records the feature list; a release build never gets near a key (ALLOW_UNSIGNED).
 printf '#!/bin/sh\necho "$*" >> "$CALLS"\n' > "$work/home/.cargo/bin/cargo"
-printf '#!/bin/sh\necho keychain >> "$CALLS"\nexit 1\n' > "$repo/scripts/android-keystore.sh"
-chmod +x "$work/home/.cargo/bin/cargo" "$repo/scripts/android-keystore.sh"
+chmod +x "$work/home/.cargo/bin/cargo"
 # apk VARIANT [VAR=value…]: the cargo line a preflight of that variant runs.
 apk() {
   : > "$CALLS"
@@ -253,7 +247,6 @@ runs() { grep -q -- "$1\$" "$CALLS" || fail "$2: no '$1' in: $(cat "$CALLS") / $
 version 0.2.0-beta.3
 apk release
 runs "--features beta" "a numbered beta's release APK"
-hasnt keychain "the preflight"
 apk debug
 hasnt beta "a numbered beta's debug APK"
 apk debug DELU_APP_FEATURES=beta
@@ -329,50 +322,5 @@ if packed; then fail "the AppImage that failed the check was left behind"; fi
 if appimage find-generic-password DELU_APP_FEATURES=beta; then fail "a beta AppImage with the dev-key reader passed"; fi
 appimage delu-personal-build-marker DELU_PERSONAL=1 && packed || fail "a personal AppImage was refused: $(tail -5 "$work/out.log")"
 pass "package-appimage.sh runs the no-key check on what is inside the AppImage"
-
-# --- cicd/release-native.yaml (the DAG's own step text, never the DAG) ------------------------------
-dag=$root/cicd/release-native.yaml
-# step NAME: the run block of one step.
-step() {
-  awk -v name="  - name: $1" '
-    $0 == name { found = 1; next }
-    found && /^  - name:/ { exit }
-    found && /^    run: \|/ { body = 1; next }
-    body && (/^      / || /^$/) { print substr($0, 7); next }
-    body { exit }
-  ' "$dag"
-}
-grep -qx 'shell: /bin/bash -eo pipefail' "$dag" || fail "the DAG's shell changed: run its step with that"
-ci=$work/dag
-mkdir -p "$ci/scripts" "$ci/dist-release.old" "$ci/dist-release.beta" "$ci/dist-release.halfbeta"
-: >"$ci/dist-release.old/delu-pad-0.2.0+20260101T0000Z-macos-arm64.dmg"
-: >"$ci/dist-release.beta/delu-pad-0.2.0-beta.3+20260101T0000Z-macos-arm64.dmg"
-: >"$ci/dist-release.halfbeta/delu-pad-0.2.0-beta.3+20260101T0000Z-macos-arm64.dSYM.zip"
-printf '#!/bin/sh\nmkdir dist-release.AAAnew\n' >"$ci/scripts/release.sh"
-chmod +x "$ci/scripts/release.sh"
-touch -t 202601010000 "$ci"/dist-release.*
-script=$(step macos-app)
-[ -n "$script" ] || fail "no macos-app step in the DAG"
-(cd "$ci" && /bin/bash -eo pipefail -c "$script") || fail "the macos-app step failed"
-[ ! -e "$ci/dist-release.old" ] || fail "the earlier package was not cleared"
-[ -f "$ci/dist-release.beta/delu-pad-0.2.0-beta.3+20260101T0000Z-macos-arm64.dmg" ] \
-  || fail "a finished numbered beta was deleted"
-[ -d "$ci/dist-release.halfbeta" ] || fail "a numbered beta being packaged was deleted"
-# The later steps look at the package just made, whatever its random name sorts as.
-pick=$(step sizes-macos | grep -m1 'out=' || true)
-pick=${pick:-$(grep -m1 'out=\$(ls -td' "$dag")}
-# shellcheck disable=SC2154 # the DAG's own line sets out
-(cd "$ci" && eval "${pick#"${pick%%[! ]*}"}" && [ "${out%/}" = dist-release.AAAnew ]) \
-  || fail "the later steps do not take the newest package: $pick"
-[ "$(grep -c 'out=\$(ls ' "$dag")" = "$(grep -c 'out=\$(ls -td' "$dag")" ] \
-  || fail "a step still picks a package by name"
-# The entitlements the DAG asks for are the ones the app is sealed with; voice is off, so no microphone.
-keys=$(step sandbox-entitlements-macos | sed -n 's/^for key in \(.*\); do$/\1/p')
-[ -n "$keys" ] || fail "no entitlement list in the DAG"
-for key in $keys; do
-  grep -q "<key>com.apple.security.$key</key>" "$root/platforms/macos/delu-pad.entitlements" \
-    || fail "the DAG asks for com.apple.security.$key, which the app does not have"
-done
-pass "release-native.yaml keeps numbered betas and asks only for entitlements the app has"
 
 echo "test-packaging: all ok"

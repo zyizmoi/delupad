@@ -100,7 +100,7 @@ pub fn by_family(family: &str) -> Option<&'static Entry> {
 }
 
 /// Whether the trial fonts are listed: `TRIAL_FONTS`, `DELU_TRIAL_FONTS=1`,
-/// or a preview build (platforms/macos/preview.sh's `Delupad Preview….app`).
+/// or a preview build (`Delupad Preview….app`).
 pub fn trials_shown() -> bool {
     static T: OnceLock<bool> = OnceLock::new();
     *T.get_or_init(|| {

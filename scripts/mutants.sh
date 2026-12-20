@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Mutation testing with cargo-mutants (cicd/mutants.yaml). Local only: nothing here runs on a pull
+# Mutation testing with cargo-mutants (the mutants run). Local only: nothing here runs on a pull
 # request host. cargo-mutants changes the code in small ways (a + for a -, a return value for a
 # default) in a scratch copy of the tree and asks whether a test fails; a mutant that no test
 # notices (a survivor) is a missing test or a test that checks nothing. The tree itself is never
@@ -35,7 +35,7 @@ set -e
 root=${0:A:h:h}
 cd "$root"
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$root/scripts/cargo-cache.sh"
+. "$root/scripts/local-env.sh"
 export TMPDIR=${TMPDIR:-$root/target/tmp}
 mkdir -p "$TMPDIR"
 
@@ -114,7 +114,7 @@ case $cmd in
     [ -n "${MUTANTS_RE:-}" ] && args+=(--re "$MUTANTS_RE")
     # (--jobs 1 is the default, and cargo-mutants refuses it with --in-place)
     if [ "${MUTANTS_IN_PLACE:-0}" = 1 ]; then args+=(--in-place --baseline skip); else args+=(--jobs 1); fi
-    # test threads of the libtest run (the queue caps a heavy task at six unless the caller sets it)
+    # test threads of the libtest run (a local setup may cap it)
     [ -n "${MUTANTS_THREADS:-}" ] && export RUST_TEST_THREADS=$MUTANTS_THREADS
     for t in ${=MUTANTS_TEST_PACKAGES:-${testpkgs[$name]:-}}; do args+=(--test-package "$t"); done
     if [ "$cmd" = diff ]; then
