@@ -1383,7 +1383,7 @@ impl Workspace {
             .or_else(|| Some(scene.fit(self.gx.size.get(), 72.)));
         // The note entry behind takes the top as its restored scroll/caret:
         // the restore applies whenever the editor's load lands, which can be
-        // after land_reset_editor ran (the Pixel landing still showed the
+        // after land_reset_editor ran (the Android landing still showed the
         // saved mid-note position). gx_open_note resolves the same id.
         if let Some(id) = self
             .entries
@@ -1437,7 +1437,7 @@ impl Workspace {
             // here races the focus it means to drop and the IME still rises.
             // The scroll reset rides the same defer: the cached editor paint
             // can reuse the pre-landing layout for the landing frame itself
-            // (Pixel landing still showed the saved mid-note scroll), so
+            // (Android landing still showed the saved mid-note scroll), so
             // restore_top must be set again after that frame.
             cx.defer_in(window, |w, window, cx| {
                 w.land_scroll_top(cx);
@@ -1464,7 +1464,7 @@ impl Workspace {
                 e.restore_top = Some((0, 0.));
                 // Direct, not only restore_top: on the already-current-note
                 // path the editor element is cached and its layout may not
-                // re-run to consume restore_top (Pixel landing kept the
+                // re-run to consume restore_top (Android landing kept the
                 // saved mid-note scroll). The scroll handle's offset is
                 // paint-time state, so this moves the view either way.
                 e.page.scroll_to(gpui::ListOffset {

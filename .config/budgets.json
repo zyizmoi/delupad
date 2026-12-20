@@ -40,19 +40,19 @@
   "android.idle_cpu_pct": {
     "max": 0.5,
     "status": "measured",
-    "source": "Pixel idle check (demo library, 30 s, android_main thread ticks read from /proc/<pid>/task/<tid>/stat over adb, the same method as the other Pixel checks): measured 0.033 % (1 tick in 30 s) on the Pixel 7, 10 Dec 2026; guardrail well under the 1.1 % of the pre-fix 16 ms heartbeat",
+    "source": "Android idle check (demo library, 30 s, android_main thread ticks read from /proc/<pid>/task/<tid>/stat over adb, the same method as the other Android checks): measured 0.033 % (1 tick in 30 s) on an Android test phone, 10 Dec 2026; guardrail well under the 1.1 % of the pre-fix 16 ms heartbeat",
     "measured": 0.033
   },
   "android.idle_ctxt_switches_per_s": {
     "max": 5,
     "status": "measured",
-    "source": "Pixel idle wake-ups: voluntary context switches/s of android_main over the same 30 s demo-library sample. Measured 0.07/s (2 in 30 s) on the Pixel 7, 10 Dec 2026; guardrail under the 14.6/s of the pre-mailbox-fix timers and far under the 52.5/s heartbeat",
+    "source": "Android idle wake-ups: voluntary context switches/s of android_main over the same 30 s demo-library sample. Measured 0.07/s (2 in 30 s) on an Android test phone, 10 Dec 2026; guardrail under the 14.6/s of the pre-mailbox-fix timers and far under the 52.5/s heartbeat",
     "measured": 0.07
   },
   "android.energy_typing_mw": {
     "max": 2200,
     "status": "proposed",
-    "source": "Slice 1a ODPM rails (the on-device power meter rails read over adb during a typing window, sum of the listed rails, Pixel 7): spike measured ~1450 mW (REPORT section 4, Dec 2026: cpu.big 437 + cpu.little 226 + cpu.mid 145 + display 141 + memory/ddr ~170 + wifi.bt 108 + gpu ~36 mW and smaller rails). Proposed guardrail ~1.5x the spike; the Android energy check WARNS only until the maintainer accepts a number (CONSTITUTION Article 2: proposed becomes binding on acceptance + a measurement)",
+    "source": "Slice 1a ODPM rails (the on-device power meter rails read over adb during a typing window, sum of the listed rails, Android test phone): spike measured ~1450 mW (REPORT section 4, Dec 2026: cpu.big 437 + cpu.little 226 + cpu.mid 145 + display 141 + memory/ddr ~170 + wifi.bt 108 + gpu ~36 mW and smaller rails). Proposed guardrail ~1.5x the spike; the Android energy check WARNS only until the maintainer accepts a number (CONSTITUTION Article 2: proposed becomes binding on acceptance + a measurement)",
     "measured": 1450
   },
   "android.energy_idle_mw": {
@@ -64,14 +64,14 @@
   "paper.typing_idle_tail_mw": {
     "max": 1100,
     "status": "proposed",
-    "source": "Paper mode spec section 5: with Paper On the 10 s after the last key (the caret-blink tail) drops to the idle level; to be measured on a Pixel 7 with the typing window of the Android energy check, Paper Off against On interleaved. Proposed at the idle guardrail until recorded",
+    "source": "Paper mode spec section 5: with Paper On the 10 s after the last key (the caret-blink tail) drops to the idle level; to be measured on an Android test phone with the typing window of the Android energy check, Paper Off against On interleaved. Proposed at the idle guardrail until recorded",
     "measured": null,
-    "measured_note": "not yet recorded on the Pixel 7 with the real setting; the spike idle figure is android.energy_idle_mw (730 mW)"
+    "measured_note": "not yet recorded on an Android test phone with the real setting; the spike idle figure is android.energy_idle_mw (730 mW)"
   },
   "display.static_note_black_mw": {
     "max": 160,
     "status": "proposed",
-    "source": "Paper mode spec section 9.2/9.7: display rail while a still note shows, 500-nit rounds, Pixel 7. The spike measured black at 141.6 +/- 2.3 mW (5 runs) against warm dark paper at 155.9; a re-run with the real Black setting is pending, so this stays proposed",
+    "source": "Paper mode spec section 9.2/9.7: display rail while a still note shows, 500-nit rounds, Android test phone. The spike measured black at 141.6 +/- 2.3 mW (5 runs) against warm dark paper at 155.9; a re-run with the real Black setting is pending, so this stays proposed",
     "measured": 141.6
   },
   "macos.dmg": {
@@ -191,13 +191,13 @@
   "latency.history_scrub_frame_ms": {
     "max": 6,
     "status": "proposed",
-    "source": "History scrub spec section 5: scrub frame p95 at most 6 ms native (16 ms web, 33.3 ms Android), 3,000-word note with 10 changed paragraphs; measured by the scrub render test and the Pixel frames probe when slices 2-3 land",
+    "source": "History scrub spec section 5: scrub frame p95 at most 6 ms native (16 ms web, 33.3 ms Android), 3,000-word note with 10 changed paragraphs; measured by the scrub render test and the Android frames probe when slices 2-3 land",
     "measured": null
   },
   "title_travel_frame_ms": {
     "max": 6,
     "status": "proposed",
-    "source": "Title travels spec section 5: travel frame p95 at most 6 ms native (16 ms web, 33.3 ms Android); measured by frame_cost_of_a_title_travel and the Pixel frames probe (slice 2)",
+    "source": "Title travels spec section 5: travel frame p95 at most 6 ms native (16 ms web, 33.3 ms Android); measured by frame_cost_of_a_title_travel and the Android frames probe (slice 2)",
     "measured": null
   },
   "latency.pick_save_ms": {
@@ -209,7 +209,7 @@
   "android.navigation_frame_ms": {
     "max": 33.3,
     "status": "stated",
-    "source": "Set 10 Dec 2026 (the Android Pixel spec, F6): worst gpui.frame of one navigation tap at 90 Hz, three runs, cold and warm recorded separately; the HUD's reset clears its window first. QA's 58.6 and 80.8 ms failed it.",
+    "source": "Set 10 Dec 2026 (the Android spec, F6): worst gpui.frame of one navigation tap at 90 Hz, three runs, cold and warm recorded separately; the HUD's reset clears its window first. QA's 58.6 and 80.8 ms failed it.",
     "measured": null
   },
   "android.navigation_input_to_paint_p95_ms": {

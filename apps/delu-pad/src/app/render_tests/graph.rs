@@ -450,7 +450,7 @@ fn the_phone_table_has_one_status_line(cx: &mut TestAppContext) {
 /// A tap on a Graph area (a folded disc, not a note) centres the area. Regression: the canvas
 /// reported the tap from inside its own update and the Workspace answered by moving the camera
 /// on the canvas entity, which GPUI refuses while that entity is already being updated, so
-/// tapping an area panicked (found on the Pixel and on the web).
+/// tapping an area panicked (found on Android and on the web).
 #[gpui::test]
 fn a_tap_on_a_graph_area_centres_it(cx: &mut TestAppContext) {
     let mut files = Vec::new();

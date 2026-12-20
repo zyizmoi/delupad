@@ -2646,7 +2646,7 @@ fn settings_gs_open_button_fires(cx: &mut TestAppContext) {
 
 /// Page 1's close button keeps its 48dp ring on touch: the card's scroll surface is
 /// painted after the button and takes no clicks, so it must not suppress the button's
-/// expanded hit area above its painted box (Pixel 7, precise centre always worked).
+/// expanded hit area above its painted box (Android phone, precise centre always worked).
 #[gpui::test]
 fn getting_started_page_one_close_takes_a_touch_tap_in_its_ring(cx: &mut TestAppContext) {
     crate::design::motion::set_test_level(Some(crate::design::motion::Level::Off));

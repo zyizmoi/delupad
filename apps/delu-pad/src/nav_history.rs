@@ -1418,7 +1418,7 @@ impl Workspace {
 
 /// The note's Connections sheet is a layer only over a phone note: it belongs to that surface and
 /// `show_view` clears it when the note is left, so no full-page view can inherit a phantom sheet
-/// (N1, Pixel QA 4). On a wide window it is the column beside the note, not a layer at all.
+/// (N1, Android QA 4). On a wide window it is the column beside the note, not a layer at all.
 pub(crate) fn connections_sheet_is_layer(sheet_open: bool, compact: bool) -> bool {
     sheet_open && compact
 }

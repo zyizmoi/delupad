@@ -11,7 +11,7 @@
 #                                            release bundle to target/dist/linux (a fresh dist
 #                                            build, never a -test or personal tarball)
 #   scripts/linux-flatpak.sh --personal      personal x86_64 bundle, packed from the newest personal tarball
-#   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for the Tart VM
+#   scripts/linux-flatpak.sh --test-arm64    non-personal aarch64 test bundle for an arm64 VM
 #   scripts/linux-flatpak.sh --reuse-binary  skip the binary build, pack the newest tarball of this
 #                                            checkout's build (same version and commit, and for a
 #                                            numbered beta the beta feature)

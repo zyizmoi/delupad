@@ -17,7 +17,7 @@
 # Runtime: org.freedesktop.Platform, not GNOME. GPUI draws with Wayland/X11,
 # Vulkan and fontconfig directly and needs no GTK; the freedesktop runtime
 # already carries Mesa, the Vulkan loader, Wayland, X11, fontconfig and
-# OpenSSL, and is a smaller download on the Surface Go. 25.08 is a supported
+# OpenSSL, and is a smaller download. 25.08 is a supported
 # branch with a long runway (24.08 went end-of-life in 2026); bump it here
 # and in scripts/linux-flatpak.sh together.
 #

@@ -204,7 +204,7 @@ build_number() {
     [ -n "$n" ] || die "no git history to count: pass DELU_BUILD_NUMBER (the number must keep growing)"
     n=$(( VERSION_CODE_BASE + n ))
   fi
-  # Opt-in floor for local probe builds: the shared Pixel may carry a higher
+  # Opt-in floor for local probe builds: a shared test phone may carry a higher
   # code from a checkout ahead of this one, and `install -r` refuses a
   # downgrade (a device probe sets this from the installed code).
   if [ -n "${DELU_VERSION_CODE_MIN:-}" ] && [ "$DELU_VERSION_CODE_MIN" -gt "$n" ]; then
