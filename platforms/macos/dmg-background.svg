@@ -1,7 +1,5 @@
-<!-- Project artwork: the DMG window background (owner-picked concept B, ruled
-     paper, with concept A's three rising z's in place of the sleeping face;
-     source copy in dmg-concepts/concept-b-ruled-margin.svg; keep in sync).
-     640x400 pt; icons centred at (170, 190) and (470, 190), 128 pt (dmg-layout.env).
+<!-- Project artwork: the DMG window background (ruled paper, with three rising z's
+     between the app icon and the arrow). 640x400 pt; icons centred at (170, 190) and (470, 190), 128 pt (dmg-layout.env).
      Finder draws the icon captions below the icons (about y 262-282): those zones
      stay plain paper. Rendered (1x + 2x) by platforms/macos/render-dmg-background.sh. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
