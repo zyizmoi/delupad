@@ -14,9 +14,9 @@ import { SHARE, SHARE_ALT } from "../og/share";
 interface Props { title?: string; description?: string; path?: string; home?: boolean }
 const { title = site.title, description = site.description, path = "/", home = false } = Astro.props;
 const touch = await getImage({ src: icon, width: 180, format: "png" });
-const canonical = site.url ? site.url + path : undefined;
+const canonical = site.url + path;
 // The link preview picture: dist/og.png, drawn at build time by src/og/share.ts. Previews need an absolute URL.
-const shareImage = site.url ? site.url + "/og.png" : undefined;
+const shareImage = site.url + "/og.png";
 const top = home ? "#top" : "/";
 const faces = [
   `@font-face{font-family:"Bricolage Grotesque Variable";font-style:normal;font-display:swap;font-weight:200 800;src:url(${displayFont}) format("woff2-variations")}`,

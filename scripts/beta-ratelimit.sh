@@ -29,7 +29,9 @@ set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
-ZONE=${DELU_BETA_ZONE:-example.com}
+. scripts/lib/beta-host.sh
+beta_host_load
+ZONE=${DELU_BETA_ZONE:-$BETA_HOST}
 DESCRIPTION="Delupad beta downloads rate limit"
 PERIOD=10
 REQUESTS=20

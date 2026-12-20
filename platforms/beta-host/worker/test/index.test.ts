@@ -66,7 +66,7 @@ beforeAll(async () => {
 });
 
 function get(path: string, init?: RequestInit): Promise<Response> {
-	return exports.default.fetch(new Request(`https://beta.example.com${path}`, init));
+	return exports.default.fetch(new Request(`https://delupad.app${path}`, init));
 }
 
 describe("routeForPath", () => {
@@ -284,7 +284,7 @@ describe("cloudflare.config.ts observability (privacy)", () => {
 });
 
 describe("cloudflare.config.ts routes", () => {
-	const HOST = "beta.example.com";
+	const HOST = "delupad.app";
 	const patterns = (config.worker?.triggers ?? []).map((trigger) =>
 		trigger.type === "fetch" ? trigger.pattern : "",
 	);
@@ -525,7 +525,7 @@ describe("fetch (simulated bucket)", () => {
 });
 
 describe("/downloads (301 to the root path)", () => {
-	const ORIGIN = "https://beta.example.com";
+	const ORIGIN = "https://delupad.app";
 
 	it("redirects every served path under /downloads to the same path at the root", async () => {
 		for (const path of [
@@ -624,7 +624,7 @@ describe("Linux packages (simulated bucket)", () => {
 			writeDataPoint: (point: AnalyticsEngineDataPoint) => void points.push(point),
 		};
 		const res = await serveBetaDownload(
-			new Request(`https://beta.example.com${LINUX_TAR_PATH}`, {
+			new Request(`https://delupad.app${LINUX_TAR_PATH}`, {
 				headers: { "user-agent": "curl/8.7.1" },
 			}),
 			{ BETA_BUCKET: env.BETA_BUCKET, DOWNLOADS: dataset },
@@ -653,7 +653,7 @@ describe("counting (spy dataset)", () => {
 
 	it("counts a full GET once with all its bytes", async () => {
 		const { points, dataset } = spy();
-		const res = await serveBetaDownload(new Request(`https://beta.example.com${DMG_PATH}`), {
+		const res = await serveBetaDownload(new Request(`https://delupad.app${DMG_PATH}`), {
 			BETA_BUCKET: env.BETA_BUCKET,
 			DOWNLOADS: dataset,
 		});
@@ -665,7 +665,7 @@ describe("counting (spy dataset)", () => {
 	it("counts a range starting at byte 0 as the download", async () => {
 		const { points, dataset } = spy();
 		const res = await serveBetaDownload(
-			new Request(`https://beta.example.com${DMG_PATH}`, {
+			new Request(`https://delupad.app${DMG_PATH}`, {
 				headers: { range: "bytes=0-99" },
 			}),
 			{ BETA_BUCKET: env.BETA_BUCKET, DOWNLOADS: dataset },
@@ -678,7 +678,7 @@ describe("counting (spy dataset)", () => {
 	it("records a resumed chunk's bytes without counting a download", async () => {
 		const { points, dataset } = spy();
 		const res = await serveBetaDownload(
-			new Request(`https://beta.example.com${DMG_PATH}`, {
+			new Request(`https://delupad.app${DMG_PATH}`, {
 				headers: { range: "bytes=100-199" },
 			}),
 			{ BETA_BUCKET: env.BETA_BUCKET, DOWNLOADS: dataset },
@@ -691,7 +691,7 @@ describe("counting (spy dataset)", () => {
 	it("counts every alias under the canonical bucket key", async () => {
 		const { points, dataset } = spy();
 		for (const path of [DMG_PATH, `/beta/${VERSION}/${DMG_FILE}`, `/beta/${DMG_FILE}`]) {
-			const res = await serveBetaDownload(new Request(`https://beta.example.com${path}`), {
+			const res = await serveBetaDownload(new Request(`https://delupad.app${path}`), {
 				BETA_BUCKET: env.BETA_BUCKET,
 				DOWNLOADS: dataset,
 			});
@@ -708,33 +708,33 @@ describe("counting (spy dataset)", () => {
 		const seeded = await env.BETA_BUCKET.head("install.sh");
 		if (!seeded) throw new Error("fixture install.sh must exist");
 		const cases: Array<[string, Request, number]> = [
-			["HEAD", new Request(`https://beta.example.com${DMG_PATH}`, { method: "HEAD" }), 200],
+			["HEAD", new Request(`https://delupad.app${DMG_PATH}`, { method: "HEAD" }), 200],
 			[
 				"304",
-				new Request("https://beta.example.com/install.sh", {
+				new Request("https://delupad.app/install.sh", {
 					headers: { "if-none-match": seeded.httpEtag },
 				}),
 				304,
 			],
-			["404 unknown path", new Request("https://beta.example.com/secret.txt"), 404],
+			["404 unknown path", new Request("https://delupad.app/secret.txt"), 404],
 			[
 				"404 missing object",
 				new Request(
-					`https://beta.example.com/releases/${VERSION}/delu-pad-${VERSION}+20990101T0000Z-macos-arm64-unsigned.dmg`,
+					`https://delupad.app/releases/${VERSION}/delu-pad-${VERSION}+20990101T0000Z-macos-arm64-unsigned.dmg`,
 				),
 				404,
 			],
-			["405", new Request("https://beta.example.com/install.sh", { method: "POST" }), 405],
+			["405", new Request("https://delupad.app/install.sh", { method: "POST" }), 405],
 			[
 				"412",
-				new Request("https://beta.example.com/install.sh", {
+				new Request("https://delupad.app/install.sh", {
 					headers: { "if-match": '"no-such-etag"' },
 				}),
 				412,
 			],
 			[
 				"416",
-				new Request(`https://beta.example.com${DMG_PATH}`, {
+				new Request(`https://delupad.app${DMG_PATH}`, {
 					headers: { range: "bytes=99999-" },
 				}),
 				416,

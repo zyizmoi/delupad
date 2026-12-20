@@ -104,7 +104,7 @@ What `worker/cloudflare.config.ts` declares:
 - `assets.runWorkerFirst: ["/e"]`: only the click endpoint runs the Worker first; every page, picture and font comes straight from the assets with no Worker call. (`run_worker_first` becomes `worker.assets.runWorkerFirst`.)
 - `env.ASSETS: bindings.assets()` and, in `worker/wrangler.config.ts`, `assetsDirectory: "../dist"`: the Astro build, served as static assets. (`assets.directory` is a build setting and lives in `wrangler.config.ts`, not in `cloudflare.config.ts`.)
 - `env.CLICKS: bindings.analyticsEngineDataset({ name: "delupad_clicks" })`: the click counts. There is nothing to create first; the dataset is created on the first write.
-- `domains: ["beta.example.com"]`: the custom domain (a placeholder: put the deployment's own domain here, and set `PUBLIC_SITE_URL` and `PUBLIC_SITE_HOST` when building). It is applied when the Worker is deployed, and Cloudflare creates the DNS record and certificate.
+- `domains: ["delupad.app"]`: the custom domain, delupad.app, the same host as `site.url` in `src/config.ts` and the install host (`platforms/beta-host/INSTALL_HOST`). It is applied when the Worker is deployed, and Cloudflare creates the DNS record and certificate.
 - `observability.enabled: false`: no request logs, which would hold IP addresses and user agents.
 
 To deploy (only on the owner's go; live since 14 December 2026):
@@ -120,7 +120,7 @@ npx cf deploy --dry-run             # builds and checks, uploads nothing
 npx cf deploy
 ```
 
-`beta.example.com` must be in a zone on the same Cloudflare account (`example.com`). If your sign-in can reach more than one account, set `CLOUDFLARE_ACCOUNT_ID` or add `accountId` to `cloudflare.config.ts`. `cf` asks otherwise.
+`delupad.app` must be a zone on the same Cloudflare account. If your sign-in can reach more than one account, set `CLOUDFLARE_ACCOUNT_ID` or add `accountId` to `cloudflare.config.ts`. `cf` asks otherwise.
 
 Local check with no sign-in and no account calls:
 
@@ -130,7 +130,7 @@ cd worker
 CF_SEND_TELEMETRY=0 npx cf dev -- --port 8787 --ip localhost
 ```
 
-Then open http://localhost:8787. The bindings run locally, and the page only sends clicks on the host named by `PUBLIC_SITE_HOST` at build time, `localhost:8787` and `127.0.0.1:8787` (`clicks.hosts` in `src/config.ts`). The handler's tests: `cd worker && bun test`.
+Then open http://localhost:8787. The bindings run locally, and the page only sends clicks on delupad.app, `localhost:8787` and `127.0.0.1:8787` (`clicks.hosts` in `src/config.ts`). The handler's tests: `cd worker && bun test`.
 
 Live logs are off on purpose. `cf` has no `tail` yet; the docs point to `npx wrangler tail delupad-site` for that.
 
@@ -166,7 +166,7 @@ The page says so in its footer: "This site counts anonymous visits and clicks."
 
 ## Visitor statistics
 
-Visits come from Cloudflare Web Analytics (dashboard: Web Analytics, `example.com`), which Cloudflare adds to the live page by itself; nothing in this folder loads it. It reports page views, the referring page and load times to the site's own `/cdn-cgi/rum`. It is the one script from another host the safety headers allow (`src/headers.ts`).
+Visits come from Cloudflare Web Analytics (dashboard: Web Analytics, `delupad.app`), which Cloudflare adds to the live page by itself; nothing in this folder loads it. It reports page views, the referring page and load times to the site's own `/cdn-cgi/rum`. It is the one script from another host the safety headers allow (`src/headers.ts`).
 
 ### Querying
 

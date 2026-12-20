@@ -1,8 +1,8 @@
 /** The few values that change when the site moves or the beta opens. */
 export const site = {
   name: "Delupad",
-  /** Public address of the site, with no trailing slash. Used for the canonical link and the share picture. A deployment sets PUBLIC_SITE_URL at build time; unset, it is empty and the absolute tags (canonical, og:url, og:image) are left out. */
-  url: (import.meta.env.PUBLIC_SITE_URL ?? "").replace(/\/+$/, ""),
+  /** Public address of the site, with no trailing slash. Used for the canonical link and the share picture. The install host, platforms/beta-host/INSTALL_HOST, is the same host. */
+  url: "https://delupad.app",
   /** Where the beta download lives. Empty until the download exists; set it and a "Download the beta" button appears under the platform table. */
   betaUrl: "",
   /** The local model line only ("or a local model on your computer"). The "No LLM required" lines by the question chips are always true (the on-device embeddings model) and are not gated. Must match what the app ships: true only while the shipped build offers its local model. */
@@ -14,7 +14,7 @@ export const site = {
 
 /** Where the page counts anonymous clicks (POST /e, worker/index.ts). Anywhere else, such as a static preview, it sends nothing. */
 export const clicks = {
-  hosts: [...(import.meta.env.PUBLIC_SITE_HOST ? [import.meta.env.PUBLIC_SITE_HOST as string] : []), "localhost:8787", "127.0.0.1:8787"],
+  hosts: [new URL(site.url).host, "localhost:8787", "127.0.0.1:8787"],
 } as const;
 
 /** The local AI wording switch (see `site.localAi`): true shows it, false removes it cleanly. */

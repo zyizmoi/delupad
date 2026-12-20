@@ -27,7 +27,7 @@ export default defineConfig({
 		// only for its 301 to the root path (src/host.ts). A pattern without "*"
 		// matches that one address (no query string).
 		triggers: [...DOWNLOAD_ROUTE_PATHS, ...MOVED_ROUTE_PATHS].map((path) =>
-			triggers.fetch({ pattern: `beta.example.com${path}`, zone: "example.com" }),
+			triggers.fetch({ pattern: `delupad.app${path}`, zone: "delupad.app" }),
 		),
 		env: {
 			BETA_BUCKET: bindings.r2({ name: "delupad-beta" }),

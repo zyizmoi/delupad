@@ -8,7 +8,7 @@ function env() {
   return { e, points };
 }
 const post = (body: string, headers: Record<string, string> = {}) =>
-  new Request("https://beta.example.com/e", { method: "POST", body, headers: { "content-type": "text/plain", origin: "https://beta.example.com", ...headers } });
+  new Request("https://delupad.app/e", { method: "POST", body, headers: { "content-type": "text/plain", origin: "https://delupad.app", ...headers } });
 const beacon = (e: unknown[], extra: Record<string, unknown> = {}) => JSON.stringify({ v: "m", r: "news.ycombinator.com", e, ...extra });
 
 describe("POST /e", () => {
@@ -66,7 +66,7 @@ describe("POST /e", () => {
   test("refuses other origins and other methods", async () => {
     const { e } = env();
     expect((await handleClicks(post(beacon([{ n: "nav_beta", s: "nav" }]), { origin: "https://elsewhere.example" }), e)).status).toBe(403);
-    expect((await handleClicks(new Request("https://beta.example.com/e"), e)).status).toBe(405);
+    expect((await handleClicks(new Request("https://delupad.app/e"), e)).status).toBe(405);
   });
   test("works with no dataset bound", async () => {
     const res = await handleClicks(post(beacon([{ n: "nav_beta", s: "nav" }])), { ASSETS: { fetch: async () => new Response() } });
@@ -74,7 +74,7 @@ describe("POST /e", () => {
   });
   test("every other path is served from the assets", async () => {
     const { e } = env();
-    expect(await (await worker.fetch(new Request("https://beta.example.com/"), e)).text()).toBe("asset");
+    expect(await (await worker.fetch(new Request("https://delupad.app/"), e)).text()).toBe("asset");
   });
   test("index values fit Analytics Engine's 96-byte limit", () => {
     for (const name of Object.keys(EVENTS)) expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(96);

@@ -1,4 +1,4 @@
-// Where the beta downloads sit on beta.example.com: one place for the Worker
+// Where the beta downloads sit on the install host (platforms/beta-host/INSTALL_HOST): one place for the Worker
 // (src/index.ts), its Worker routes (cloudflare.config.ts) and the tests.
 // The shell side has one more copy of the base path, the BASE_URL default in
 // platforms/beta-host/install.sh (a tester pipes that file to sh, so it cannot
