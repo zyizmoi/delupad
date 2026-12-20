@@ -52,7 +52,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           failed=""
-          for g in brand network no-dev-keys no-keychain-dev no-hotpatch no-perf-hud no-mock no-updater no-voice no-trial-ledger patches secrets version size screenshots english no-nucleo; do
+          for g in brand network no-keychain-dev no-hotpatch no-perf-hud no-mock no-updater no-voice no-trial-ledger patches secrets version size screenshots english no-nucleo; do
             echo "::group::guard $g"
             target/debug/xtask guard "$g" || failed="$failed $g"
             echo "::endgroup::"
@@ -61,6 +61,25 @@ jobs:
       - name: Markdown links (cargo xtask links)
         if: ${{ !cancelled() }}
         run: target/debug/xtask links
+
+  # This guard proves the dev-key reader (which runs macOS's `security` tool) is in a debug build and gone from a release
+  # build, so it can only run on macOS: on Linux the debug build has no reader and the check "proves nothing" and fails.
+  # It builds the small delu-native crate twice, not the app.
+  guard-no-dev-keys:
+    name: Guard no-dev-keys (macOS)
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: guard-no-dev-keys
+      - name: cargo xtask guard no-dev-keys
+        run: cargo xtask guard no-dev-keys
 
   vendor:
     name: Vendored GPUI matches upstream
