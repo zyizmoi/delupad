@@ -2137,7 +2137,13 @@ pub(crate) fn secrets_forced_memory() -> bool {
 /// environment forced (see [`IN_MEMORY_SECRETS_ENV`]).
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn session_only() -> bool {
-    SESSION_ONLY_DEV || secrets_forced_memory()
+    session_only_for(SESSION_ONLY_DEV, secrets_forced_memory())
+}
+
+/// [`session_only`] for a build channel (`dev`: [`SESSION_ONLY_DEV`]) and the environment switch.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn session_only_for(dev: bool, forced: bool) -> bool {
+    dev || forced
 }
 
 /// Where the keys live: the OS keychain on desktop, memory for the session on the web and in

@@ -21,12 +21,13 @@ cargo test                               # the libraries, the CLI and xtask (no 
 
 ## Run it
 
-Run the app against a scratch library, never your real one, and keep the keychain out of it:
+A debug build opens a scratch library in `target/dev-home` and keeps API keys in memory, so it never touches your real notes or keychain:
 
 ```sh
-mkdir -p /tmp/delu-lib
-DELU_HOME=/tmp/delu-lib DELU_IN_MEMORY_SECRETS=1 cargo run -p delu-pad
+cargo run -p delu-pad
 ```
+
+The window title says `(dev scratch)`. The folder is kept between runs; `rm -r target/dev-home` starts it again. `DELU_HOME=<folder>` opens another scratch library, and `DELU_IN_MEMORY_SECRETS=1` forces memory keys in any build (release and beta builds keep the normal library and keychain). There is no switch to open your real library from a debug build.
 
 `just dev` (macOS) rebuilds and relaunches the app on change on the demo library under `target/`. The web build is the quickest way to see a change: `just web` serves it on 127.0.0.1:8791 and reloads the page when a build lands (needs `watchexec`); `just web-demo` serves the demo library on 8792. A busy port stops the script with one line, and `PORT=<free port>` picks another. The web page loads `libraries/<name>.qmdb`; with no `?lib=` it opens the demo (`platforms/web/delu-demo`).
 

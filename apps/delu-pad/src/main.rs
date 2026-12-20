@@ -92,6 +92,8 @@ mod cli_install;
 mod clock;
 mod copy_path;
 mod design;
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+mod dev_defaults;
 mod docinfo;
 mod docmenu;
 mod editor;
@@ -253,6 +255,17 @@ fn set_app_icon() {
     }
 }
 
+/// The main window's title: a dev run on its scratch library says so.
+#[cfg(not(any(target_family = "wasm", target_os = "android")))]
+fn window_title() -> &'static str {
+    dev_defaults::window_title()
+}
+
+#[cfg(any(target_family = "wasm", target_os = "android"))]
+fn window_title() -> &'static str {
+    "Delupad"
+}
+
 /// The main window's options: at `at`, else at the remembered spot on its own
 /// display, clamped into the work area.
 pub(crate) fn main_window_options(
@@ -279,7 +292,7 @@ pub(crate) fn main_window_options(
         app_id: Some(crate::APP_ID.into()),
         window_decorations: ui::requested_decorations(),
         titlebar: Some(TitlebarOptions {
-            title: Some("Delupad".into()),
+            title: Some(window_title().into()),
             appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
             traffic_light_position: Some(crate::design::chrome::lights_at()),
         }),
@@ -529,11 +542,15 @@ fn main() {}
 
 #[cfg(not(any(target_family = "wasm", target_os = "android")))]
 fn main() {
+    // A debug build with no DELU_HOME opens a scratch library (never a real one): first, while
+    // the process has one thread.
+    dev_defaults::apply();
     // `--self-test`: runs the built-in release checks in launches of its own.
     if let Some(code) = selftest::command() {
         std::process::exit(code)
     }
     logging::init();
+    dev_defaults::log_choice();
     // A crashed print run's page holds the whole note: sweep it at startup
     // instead of at the next print, which may never come (A14-05).
     #[cfg(target_os = "windows")]
