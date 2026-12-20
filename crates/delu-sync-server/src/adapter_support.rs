@@ -265,11 +265,11 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
-/// Origins the adapters answer CORS for by default (slice 6): a range of
-/// local web dev ports, 8840–8860, on both loopback names, for pages served
-/// from a developer's machine. The ports of `just web` (8791) and
-/// `just web-demo` (8792) are not in it: serve with `PORT=8840`, or add
-/// the origin. Operators add their own origins through `cors_origins` (the
+/// Origins the adapters answer CORS for by default (slice 6): the local web
+/// dev ports on both loopback names, for pages served from a developer's
+/// machine. They are the ports of `just web` (8791) and `just web-demo`
+/// (8792), and the range 8840–8860 for any other local page (`PORT=8840`).
+/// Loopback only, plain http. Operators add their own origins through `cors_origins` (the
 /// axum binary's `DELU_SYNC_CORS_ORIGINS`, the Worker's same-named var),
 /// appended to these defaults. CORS is not the authorisation boundary — every data
 /// call still needs a device signature — so this list only decides
@@ -277,8 +277,8 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
 #[must_use]
 pub fn default_cors_origins() -> &'static [String] {
     static ORIGINS: std::sync::LazyLock<Vec<String>> = std::sync::LazyLock::new(|| {
-        let mut origins = Vec::with_capacity(42);
-        for port in 8840..=8860_u16 {
+        let mut origins = Vec::with_capacity(46);
+        for port in [8791, 8792].into_iter().chain(8840..=8860_u16) {
             origins.push(format!("http://localhost:{port}"));
             origins.push(format!("http://127.0.0.1:{port}"));
         }
@@ -460,9 +460,35 @@ mod tests {
     }
 
     #[test]
-    fn cors_allowlist_is_exact_and_defaults_to_the_dev_range() {
+    fn cors_allowlist_is_exact_and_defaults_to_the_dev_ports() {
         let defaults = default_cors_origins();
-        assert_eq!(defaults.len(), 42);
+        assert_eq!(defaults.len(), 46);
+        // The pages of `just web` and `just web-demo`, on both loopback names.
+        for origin in [
+            "http://127.0.0.1:8791",
+            "http://localhost:8791",
+            "http://127.0.0.1:8792",
+            "http://localhost:8792",
+        ] {
+            assert_eq!(cors_allowed_origin(Some(origin), defaults), Some(origin));
+        }
+        // Ports next to them and outside the range stay closed, and so do other
+        // schemes and hosts.
+        for origin in [
+            "http://127.0.0.1:8790",
+            "http://localhost:8793",
+            "http://localhost:8839",
+            "http://localhost:8080",
+            "https://127.0.0.1:8791",
+            "http://localhost:8791.evil.example",
+            "http://192.168.1.5:8791",
+        ] {
+            assert_eq!(
+                cors_allowed_origin(Some(origin), defaults),
+                None,
+                "{origin}"
+            );
+        }
         assert_eq!(
             cors_allowed_origin(Some("http://localhost:8840"), defaults),
             Some("http://localhost:8840")

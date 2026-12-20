@@ -75,7 +75,7 @@ pub struct AxumState {
     rng: Arc<std::sync::Mutex<OsRandomSource>>,
     throttle: Arc<std::sync::Mutex<Throttle>>,
     trusted_proxy: Option<IpAddr>,
-    /// CORS allowlist (slice 6): the dev-range defaults plus operator
+    /// CORS allowlist (slice 6): the local dev port defaults plus operator
     /// additions (`DELU_SYNC_CORS_ORIGINS`, main.rs), echoed exactly.
     cors_origins: Arc<Vec<String>>,
 }
@@ -733,7 +733,7 @@ mod tests {
         use tower::ServiceExt as _;
         {
             let app = router(test_state());
-            // Preflight from a dev-range origin: answered by the middleware,
+            // Preflight from a local dev origin: answered by the middleware,
             // before dispatch (no ConnectInfo needed), 204 + allow headers.
             let preflight = axum::http::Request::builder()
                 .method("OPTIONS")
