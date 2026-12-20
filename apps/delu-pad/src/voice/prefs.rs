@@ -1,4 +1,4 @@
-//! The Settings › Voice choices (docs/spec/specs/voice-capture.md §12.4). Everything that costs
+//! The Settings › Voice choices. Everything that costs
 //! power, tokens or privacy is off by default.
 
 use serde::{Deserialize, Serialize};

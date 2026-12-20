@@ -24,8 +24,7 @@
 # container. The run prints which one it uses and the measured free space, and stops before the build
 # when neither place has room.
 #
-# x86_64 on an Apple silicon Mac runs under Rosetta, about 2.7x slower than native on the rustc probe
-# (docs/plans/linux-build.md); aarch64 runs natively. No release artefact is signed or published here:
+# x86_64 on an Apple silicon Mac runs under Rosetta, about 2.7x slower than native on the rustc probe; aarch64 runs natively. No release artefact is signed or published here:
 # the .deb/.rpm/Flatpak/AppImage distribution story is in the plan.
 #
 #   docker volume rm delu-pad-linux-release-cargo     (after --clean, to drop the shared registry cache)

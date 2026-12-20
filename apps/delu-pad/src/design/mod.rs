@@ -1,4 +1,4 @@
-//! Delupad's design system (settled 2026-11-22, docs/ui/DESIGN_SYSTEM.md): shadcn/ui (MIT),
+//! Delupad's design system: shadcn/ui (MIT),
 //! **Nova's colours** — the Neutral theme, fields on a hairline, `accent` under the pointer, `muted`
 //! for what is selected — on **Vega's geometry**: 36pt controls at 8pt corners, 8pt menus over 6pt
 //! rows of 32, popovers padded 16, a 40pt table head over 8pt cell padding; all corners hang off one
@@ -6,7 +6,7 @@
 //! `shadow::popover`, `shadow::frame`): one 0.5pt ring and a soft drop, not shadcn's 1px ring over a
 //! shadow.
 //!
-//! Tokens live here; the components built from them in the submodules (docs/ui/COMPONENTS.md),
+//! Tokens live here; the components built from them in the submodules,
 //! all of them live in the 组件库 panel (`crate::gallery`, `delu-pad --components`). Every token reads `theme::dark()` when called.
 //! shadcn's colours are OKLCH; the hex here is their sRGB.
 
@@ -369,7 +369,7 @@ pub mod radius {
     /// The phone sheet's top corners.
     #[expect(
         dead_code,
-        reason = "documented top-corner radius in DESIGN_SYSTEM.md; the phone sheet uses it"
+        reason = "documented top-corner radius; the phone sheet uses it"
     )]
     pub const XL: f32 = 22.;
     /// Badges and switches (`rounded-4xl` / `rounded-full`).

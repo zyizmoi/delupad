@@ -1,6 +1,5 @@
 //! What Settings › Delu AI draws below the providers: the three rows with their pictures,
-//! the daily bar, the folders and the single switches (design/mockup-ai-connections.html,
-//! docs/spec/specs/ai-connections.md §4). The rules they follow are in [`crate::delu_ai_rows`].
+//! the daily bar, the folders and the single switches (design/mockup-ai-connections.html). The rules they follow are in [`crate::delu_ai_rows`].
 
 use gpui::prelude::*;
 use gpui::{

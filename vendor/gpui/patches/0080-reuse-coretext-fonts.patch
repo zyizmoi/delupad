@@ -10,7 +10,7 @@ bold). The cache is bounded and cleared when full, like the sized fonts.
 
 Laying out text not seen before (dragging the scrollbar of a long Chinese
 document) lost about a quarter of its time. Rendering is unchanged (same
-glyphs, positions and faces; docs/architecture/PERFORMANCE.md).
+glyphs, positions and faces).
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui_platform_apple/src/text_system.rs b/crates/gpui_platform_apple/src/text_system.rs

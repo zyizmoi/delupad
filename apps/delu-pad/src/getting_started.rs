@@ -1,4 +1,4 @@
-//! Getting started: the first-run pop-up flow (docs/spec/specs/getting-started.md).
+//! Getting started: the first-run pop-up flow.
 //!
 //! Five screens over the open note: where notes live, how typing works, how notes and
 //! ideas draw as a Graph (linking by hand first, with the on-device similar-notes switch
@@ -3624,7 +3624,7 @@ impl Workspace {
                 .text_color(c(Token::Ink3))
                 .child("first-note.md"),
         );
-        // One line for the palette (docs/spec/specs/empty-states.md §6): a complement to
+        // One line for the palette: a complement to
         // the permanent labelled entries, pointer layouts only — touch has no ⌘K to teach.
         let hint = (!crate::delu_mobile::touch_targets()).then(|| {
             let k = crate::shortcuts::keys("\u{2318}K").to_string();

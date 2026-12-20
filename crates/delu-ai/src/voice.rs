@@ -1,4 +1,4 @@
-//! The model-facing side of voice capture (docs/spec/specs/voice-capture.md §7.3, §7.5, §8.2).
+//! The model-facing side of voice capture.
 //!
 //! Filing asks the model one typed **choice** question: which of the app's own options does this
 //! voice note belong to. The answer holds an option index and probabilities, never a string

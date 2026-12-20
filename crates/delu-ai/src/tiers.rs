@@ -17,8 +17,7 @@
 //! second rule that used to name the free model for the built-in key only). The model the user
 //! picked in Settings is the model the Heavy and Light tiers run, at the tier's effort (owner
 //! decision, 15 Dec 2026): Heavy at `high`, Light at `low`, so a pick behaves as it did before the
-//! default changed; only the free default reads at `high` on both. The Decision tier stays on Jev
-//! (`docs/architecture/ai-tiers.md` §1). The one effort exception is a picked `hy4-flash` on
+//! default changed; only the free default reads at `high` on both. The Decision tier stays on Jev. The one effort exception is a picked `hy4-flash` on
 //! Light, which lists no `low` and runs at `high` (`wire_effort`). There is no automatic "deep" critique: the heavy tier runs only through
 //! Check me.
 //!
@@ -259,7 +258,7 @@ impl ProviderKind {
     /// lists). With no pick made,
     /// [`ProviderKind::tier_model`] stands: [`GO_DEFAULT_MODEL`] at `high` on Heavy and Light,
     /// whatever key the request uses. The Decision tier stays on Jev
-    /// (`docs/architecture/ai-tiers.md` §1) whatever was picked, on either OpenCode provider.
+    /// whatever was picked, on either OpenCode provider.
     ///
     /// ```
     /// use delu_ai::{ModelTier, ProviderKind, Thinking};
@@ -478,7 +477,7 @@ mod tests {
         );
         let hy4_heavy = k.tier_model_for(ModelTier::Heavy, "hy4-flash").unwrap();
         assert_eq!(hy4_heavy.model, "hy4-flash");
-        // Decision stays on Jev whatever was picked (ai-tiers.md §1).
+        // Decision stays on Jev whatever was picked.
         let decision = k.tier_model_for(ModelTier::Decision, "glm-5.2").unwrap();
         assert_eq!(decision.model, crate::jev::DEFAULT_MODEL);
         // Every other provider has no tier map: the caller's pick stands.

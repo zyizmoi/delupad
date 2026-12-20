@@ -1,5 +1,4 @@
-//! The first lines of a note's body as plain text, for the Graph's close-zoom excerpt
-//! (`docs/plans/graph-zoom-into-note.md` slice 1). Pure and wasm-safe: the caller reads the
+//! The first lines of a note's body as plain text, for the Graph's close-zoom excerpt. Pure and wasm-safe: the caller reads the
 //! note's head and this walks it with the Markdown parser the editor uses, so frontmatter,
 //! headings and block kinds are told apart the way the editor tells them. One string is
 //! allocated; nothing is written anywhere.

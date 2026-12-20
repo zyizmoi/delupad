@@ -1,4 +1,4 @@
-//! Time the core steps of 添加文件夹 on a big folder (docs/architecture/PERFORMANCE.md, "Adding a code folder"):
+//! Time the core steps of 添加文件夹 on a big folder:
 //!   TMPDIR=<dir's parent> cargo bench -p delu-doc --bench add_folder_bench -- <dir> [rounds]
 //! The folder must be under `$TMPDIR`, so what this computer keeps about it goes there too.
 use delu_doc::store::{FolderShape, Store};

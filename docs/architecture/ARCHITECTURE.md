@@ -1,201 +1,79 @@
 # Architecture
 
-Delupad is a single-process GPUI application. A document is a tree of blocks in memory (`model.rs`) and a DocxXML file on disk (`docxml.rs`). The editor renders the tree as a virtualized list.
+Delupad is a single-process GPUI application over a set of UI-free Rust crates. A page is a tree of blocks in memory (`delu-doc`'s `model.rs`) and a Markdown file on disk; the editor draws the tree as one virtualised page. Dependencies flow from the apps to the crates, and the core crates know nothing about the UI.
 
-The Cargo workspace contains three crates:
+## Crates
 
-- **`crates/delu-doc` (`delu-doc`)** contains the document model, DocxXML, editing and undo, the on-disk library, Markdown and HTML import and Markdown export. It builds and tests independently of GPUI with `cargo test -p delu-doc`. The fuzzer lives here too.
-- **The root crate (`delu-pad`)** owns windows, views, rendering, menus and overlays. `main.rs` re-exports the core modules at the crate root, and `editor/mod.rs` re-exports `editor::core` and `editor::table_ops`. The application can therefore use paths such as `crate::model` and `super::core`.
-- **`apps/delu-cli` (`delu_cli`, the `delu` binary)** is the library from the command line, for people and agents. Each command is one operation of `Session` (`session.rs`) with JSON in and out: documents and blocks there, versions, the trash and import in `library.rs`. `delu run` gives the same operations to a JavaScript script in an embedded QuickJS (`js.rs`, `prelude.js`) with no files or network; `delu mcp` (`mcp.rs`) serves them as two MCP tools. Changes stay in memory until the command or script ends, then are written in one commit through `Store` (its write lock, versions and link rewriting); a file changed on disk in the meantime stops the commit. Edits go through `editor::Core`, as in the app. Block refs carry a fingerprint of the block (`#3~k7f2`) so a ref from an earlier read finds its block or fails. The agent skill lives in `apps/delu-pad/skills/delu-pad/`; its `references/guide.md` is compiled in and printed by `delu guide`; `help.rs` holds each command's help. BRIEF phase 7 (§8 Roadmap, "Later": a CLI and an MCP server exposing the same read-only graph tools) plans a read-only graph-tools MCP; the MCP server's write behaviour is unchanged for now. The MCP server (`delu mcp`, `mcp.rs`) is confined to the library: `confine.rs` is an allowlist of commands and options (list, read, search, create, edit; no export, import, folders, open, run FILE, call, batch, settings or `--library`), paths must resolve inside the library with no `..` or symlinks, sessions run as a sandbox whose operations are an allowlist (`SANDBOX_OPS` in `session.rs`); the server is read-only as started — both tools only preview, and `apply: true` is refused naming `--allow-changes` — and only the person starting it with `delu mcp --allow-changes` permits writes (still preview-by-default per call, with MCP tool annotations for the mode); an agent cannot purge the trash in either mode.
+The workspace is `crates/*`, `apps/*`, `xtask` and `vendor/xim-ctext`. A bare `cargo build`, `test` or `clippy` skips the GPUI app (`default-members`); name it with `-p delu-pad`. `vendor/gpui` is excluded from the workspace and built through the app.
 
-Dependencies flow from the application and the CLI to core. Within the workspace, core may reference only core modules.
+The crates listed in `workspace.metadata.delu.core` in the root `Cargo.toml` must also build for `wasm32-unknown-unknown` (`cargo xtask core-wasm build`). They take time and ids as inputs and use no threads, filesystem or randomness of their own. `delu-doc` is the one exception: it reaches the clock, ids, the environment and files through its own shims (`vfs.rs`, `time.rs`), which the wasm build swaps.
 
-```text
-main.rs — window
-  └─ app.rs — Workspace (window root view)
-       ├─ store.rs — library directories and .delu/library/meta/ (see FORMAT.md) [core]
-       ├─ meta.rs — FORMAT 5/6: metadata, deletions and hand order split by device, merged field by field [core]
-       ├─ sidebar / folder_page / search / trash / tree / docmenu / docinfo / modes
-       └─ editor::Editor (view.rs) — open document
-            └─ editor::Core (core.rs) — document, selection and undo stack [core]
-```
+| Crate | Job |
+|---|---|
+| `delu-md` | Markdown blocks with byte ranges, splice-only edits, wikilinks, tags, front matter |
+| `delu-doc` | The document engine: block model, DocxXML, the editing core with undo, the library on disk, history, import and Markdown export |
+| `delu-core` | UI-free app model over the ports: vault index, links, annotations, search |
+| `delu-ports`, `delu-native` | Small traits for the vault, clock, ids, secrets and HTTP; the native adapters (folder vault, file watching, keychain) |
+| `delu-annot` | Annotations: W3C-style anchors, the JSONL sidecar log, re-anchoring, the data format epoch |
+| `delu-ai` | The `LlmClient` trait, the reader engine, prompts, schemas, cost and the offline stand-in (behind a test-only feature) |
+| `delu-llm` | The provider layer: `LlmClient` over rig-core on desktop, Android and the web |
+| `delu-reader` | The reader session that glues engine, model, workspace and feedback into the margin-note loop |
+| `delu-graph` | The idea graph: typed relations, similarity, areas, layout and read-only AI tools |
+| `delu-embed` | Local text embeddings: a static embedder, an int8 flat index, a lazy loader |
+| `delu-sync`, `delu-crypt`, `delu-sync-server`, `delu-git` | Merge rules, Delu Sync cryptography and server core, built-in git sync (native only) |
+| `delu-voice` | Voice capture core; built but off in every build |
+| `delu-evals`, `delu-dev-proxy` | The eval harness; a localhost proxy for web dev builds that adds the dev key |
 
-## Layers
+`apps/delu-pad` is the GPUI app for desktop, web and Android. `apps/delu-cli` is the `delu` command line: each command is one operation of `Session` with JSON in and out. `delu run` runs a script against the same operations in an embedded QuickJS with no files or network, and `delu mcp` serves them as two MCP tools. The MCP server is confined to the library (`confine.rs` allowlists commands and paths) and read-only as started: only a person starting it with `--allow-changes` permits writes, and even then each call previews first. Changes stay in memory until the command ends, then are written in one commit through `Store`; a file changed on disk in the meantime stops the commit.
 
-| Layer | Files | Responsibility |
-|---|---|---|
-| Model | `model.rs` | Plain data: `Document`, `Block`, `BlockKind`, `RichText` (text and style runs), and `Inline { kind, xml }`. `BlockKind::nests()` controls nesting. |
-| Format | `docxml.rs` | Converts between DocxXML and `Document`. Keeps unknown elements as `Raw`, retains inline XML, parses its type once on read and produces stable output. See FORMAT.md. |
-| Editing engine | `editor/core.rs`, `editor/table_ops.rs` | Typing, deletion, merging, indentation, conversion, dragging, tables, folding, inline objects and undo. Lives in `delu-doc` for unit testing and fuzzing without GPUI. |
-| Editor view | `editor/view.rs` and other `editor/*` modules | Translates keyboard and pointer events into Core calls and handles overlays, menus and block interactions. |
-| Rendering | `editor/render.rs`, `editor/text.rs` | Reads blocks and creates GPUI elements. `text.rs` draws rich text. |
-| Application | `app.rs` and other top-level modules | Sidebar, folder pages, search, trash, document tree, import, export and printing. Uses `Store` for disk I/O. |
+## The app (`apps/delu-pad/src`)
+
+| Area | Where |
+|---|---|
+| Window and workspace | `main.rs`; `app.rs` (`Workspace`, the window's root view); `shell/` and `delu_shell.rs` (sidebar, top bar and status bar as views of their own, so a caret blink does not re-render the root) |
+| Library and sidebar | `shared_store.rs`, `entries.rs`, `sidebar*.rs`, `tree*.rs`, `folder_page.rs`, `trash.rs`, `tree_writes.rs` |
+| Editor | `editor/` (`view.rs` handles events, `render.rs` and `page.rs` draw, the editing itself is `delu_doc::editor::Core`) |
+| Delu | `delu_reader/` (margin notes), `delu_graph/` (Connections and the Graph), `delu_ai_page.rs` and `delu_settings.rs` (Settings › Delu AI), `delu_consent.rs`, `delu_egress.rs` |
+| Sync and search | `delu_sync/` (git sync, the folder watcher, earlier-note search) |
+| Phones and tablets | `delu_mobile/` (size classes, touch, platform pieces); `android.rs` and `android/` |
+| Web | `web.rs`, `web/` (storage in the browser's file system, navigation) |
+| Design system | `design/` (tokens and components, shown in the gallery panel), `delu_theme.rs`, `themes.rs` (document themes) |
+
+`delu_egress.rs` is the one egress for every remote send. It owns the raw LLM and HTTP clients and checks its gate before either can touch a socket; the hosts and switches are those in [network.md](network.md). The document themes are CSS files described in [THEMES.md](THEMES.md); the file layout is in [FORMAT.md](FORMAT.md).
 
 ## Editing flow
 
-1. On an edit event the view calls `core.checkpoint(kind)`. This takes an undo snapshot, increments `generation` and sets `dirty`. Consecutive typing in the same block coalesces when keystrokes are less than 700 ms apart.
-2. A Core method updates `core.doc` and/or `core.sel`.
-3. Choose the notification according to where the viewport should go:
-   - Typing and navigation follow the caret. `Editor::changed()` calls `core.reveal_caret()` to unfold headings or list items hiding the selection and requests a scroll to the caret.
-   - Actions on independent targets, such as toggling a checkbox or resizing a column, use `changed_preserving_viewport()` to preserve the caret, selection and viewport. If folding moves the caret to a heading, use `changed()` to reveal it.
-   - Both paths emit `EditorEvent::Changed` for actual changes and refresh find results, the slash menu and the mention panel.
-4. `Workspace` receives `Changed` and calls `schedule_save`. After 500 ms, `flush()` writes to disk. On failure the document stays unsaved, the top bar shows the error and the app prompts before switching documents, creating one or quitting. The dialog offers retry, reload from disk or save a recovery copy. Reload resets editor state across windows showing the document. Quit checks all windows again after each resolved conflict and waits while conflicts remain. If a save still fails during system shutdown, the app writes the body to local app data in `delu-pad/recovery/<library-id>/`. Reopening that library creates a new recovery document and preserves the original on disk.
+1. On an edit event the view calls `core.checkpoint(kind)`: an undo snapshot is taken, `generation` rises and `dirty` is set. Typing in one block coalesces when keystrokes are less than 700 ms apart.
+2. A `Core` method changes `core.doc` or `core.sel`. `Core` owns every structural edit; a few view modules set single block properties directly (image size, countdown settings, code block name, icon, title), always between `checkpoint` and `changed`. A new structural operation belongs in `Core` with a matching random step in the fuzzer.
+3. `Editor::changed()` reveals the caret (unfolding what hides it) and scrolls to it; `changed_preserving_viewport()` is for actions on independent targets such as a checkbox or a column resize. Both emit `EditorEvent::Changed` and refresh find results, the slash menu and the mention panel.
+4. `Workspace` calls `schedule_save`, and 500 ms after the last edit (`SAVE_DELAY`) `flush()` writes to disk. A failed save leaves the page unsaved, shows the error and offers retry, reload or a recovery copy (see [FORMAT.md](FORMAT.md)).
 
-After a successful write, `Store::save_now` snapshots the previous on-disk body in `history/<id>/`. Automatic snapshots of a library's own saves are throttled to one every five minutes; a text it read (opened, written elsewhere) is always kept, and so is what any other rewrite replaces (`Store::keep_version`: an external revision taken in, links rewritten by a move, a page back from the trash) and what the library wrote last when the document is left (`forget_loaded`). 1–30 snapshots per document and a 200 MiB library budget. A snapshot failure logs a warning without failing the save. Restoring a version first forces a snapshot of the current body, then uses the regular save path.
+`crates/delu-doc/src/editor/fuzz_tests.rs` applies random edits and checks after each: both selection endpoints are visible caret stops in one scope; block ids are unique; style runs stay in bounds and do not overlap; table columns sum to one and merged cells do not overlap; only blocks that nest, and containers, have children; code blocks have no styles or inline objects; saving and reloading preserves the document; undoing and redoing every step returns to the same state. A second fuzzer does the same for Vim mode.
 
-The version history drawer follows the Google Docs/Feishu pattern. Selecting a snapshot previews it read-only in place, with optional change highlighting. The workspace's `preview: Option<Preview>` holds the original `Core` (document, caret, selection and undo stack) and reinstates it on return. During preview, `flush`, `schedule_save` and `sync_document` short-circuit to avoid writing historical content or sending it to sibling windows as current content.
+### Undo
 
-`changes.rs` computes a block-level longest common subsequence (LCS) to highlight new and rewritten blocks. `diff.rs` computes a line-level LCS for the drawer's added/deleted line counts. See [Storage format](FORMAT.md).
+Each `Snapshot` holds a complete `Document`. A `VecDeque` keeps up to 500 steps within a 32 MiB budget, and never fewer than 20 steps however long the page. `begin_group` … `end_group` makes everything between one step; Vim mode uses it so one command undoes as a unit. Every change, folding included, raises `generation` so caches, the outline and word counts can detect stale results.
 
-After each random edit, `crates/delu-doc/src/editor/fuzz_tests.rs` checks these invariants:
+File operations (create, duplicate, rename, move, delete, restore) have their own undo history, recorded under the store's write lock so changes from other instances stay outside the current operation. Undo checks file state and hierarchy and reads current content from disk.
 
-- Both selection endpoints are visible caret stops in the same scope (one table cell or the body).
-- Block IDs are unique. Runs stay in bounds and do not overlap. Each inline object run contains only U+FFFC.
-- Column proportions sum to one and merged table cells do not overlap.
-- Only `nests()` blocks and containers (quotes, callouts, column groups and columns) have children.
-- Code blocks have no styles or inline objects.
-- Saving and reloading preserves the document.
-- Undoing and then redoing every step returns to the same state.
+### Tree writes
 
-`random_edits_vim_keys` does the same for Vim mode alone: random key sequences (counts, operators, text objects, Visual mode, `.`, `u`, and typing with Enter and Backspace in Insert) on the same seed document. It also checks that the Normal-mode caret never sits past a line's last character.
+A rename or move rewrites every link that crosses the folder's edge, which can take over a second for a few hundred pages. So a drop in the sidebar, Move to, Rename and the file name that follows a title typed in the editor are shown at once and written afterwards (`tree_writes.rs`): the rows change, the write is queued, and a copy of the library (`Store::tree_writer`) makes the queued writes one at a time off the window's thread. A write names its page by id, so one queued behind a rename finds the page where it then is. Until a write lands, opening, deleting or importing into a page it moves waits for it; a save that cannot wait (⌘S, leaving the page, quitting) first makes every queued write. When a write fails, the rows go back and a toast says why. A top-level folder's rename is one rename and stays on the window's thread.
 
-### Direct property changes
+## Rendering and virtualisation
 
-Core owns all structural edits, including adding, removing and moving blocks and merging or splitting text. A few view modules set individual block properties directly with `core.block_mut(id)`, bracketed by `checkpoint` and `changed`:
-
-- Image size, crop and description (`image.rs`)
-- Countdown settings (`countdown.rs`)
-- Code block name (`caption.rs`)
-- Document icon (`doc_icon.rs`)
-- Title changes (`view.rs`)
-- Some checkbox and fold toggles (`view.rs`, `render.rs`)
-
-These preserve tree structure. Implement new structural operations in Core and add a corresponding random operation to the fuzzer's `step`.
-
-## Undo
-
-Each `Snapshot` holds a complete `Document`. A `VecDeque` retains up to 500 steps with an approximate 256 MB budget and a minimum of 20 steps even for long documents. During undo and redo, `keep_outside_history` preserves the current document icon and fold state. Every change, including folding, increments `generation` so rendering caches, the table of contents and word counts can detect stale results.
-
-An edit group (`begin_group` … `end_group`) makes everything in between one step, however many checkpoints it takes and however slowly it is typed. Vim mode uses it so that one command, or one Insert together with the command that began it, undoes as a unit. Undo and redo inside a group leave it open but make its next edit record a fresh snapshot, and a cloned `Core` starts outside any group.
-
-This approach copies the entire document at each history step. A historical benchmark measured 5.06 ms median synchronous frame processing while typing in a million-character document. See the [method and build](PERFORMANCE.md) for measurement details, including the exclusion of display presentation latency.
-
-## Rendering and virtualization
-
-- One `NotePageElement` (`editor/page.rs`) draws the page: the title area (`Item::Header`), the visible top-level blocks and the references section (`Item::Below`), as child elements it measures and positions itself. A row's height is measured the first time it is drawn at the current width and kept until a splice, a remeasure or a width change forgets it; the element lays out only the rows around the viewport (plus the overdraw), as Zed's `EditorElement` does.
-- Children of text, heading and list blocks get separate rows (`flattens`). Containers draw children within the container row.
-- `sync_items` uses `hash_block` as the row key. It compares keys with the previous frame and splices the page state on the interval between the unchanged prefix and suffix. Only changed rows need new height measurements.
-- `hash_block` hashes text length. The page measures the visible rows each frame. A same-length change such as applying ⌘B to a paragraph may leave an offscreen cached height temporarily stale. Hashing the text itself added about 3 ms per keystroke for a million-character document. See the measurements in the comments in `render.rs`.
-- The scrollbar estimates unmeasured rows from the average row height (`PageState::estimated_scroll_metrics`, the same rule the vendored `ListState` uses). See vendor/PATCHES.md.
+- One `NotePageElement` (`editor/page.rs`) draws the page: the title area, the visible top-level blocks and the references section, as child elements it measures and positions itself, as Zed's `EditorElement` does. A row's height is measured when it is first drawn at the current width and kept until a splice, a remeasure or a width change forgets it; only the rows around the viewport (plus overdraw) are laid out.
+- Children of text, heading and list blocks get separate rows; containers draw their children inside the container row.
+- `sync_items` keys each row by `hash_block`, compares with the previous frame and splices the page state on the interval between the unchanged prefix and suffix, so only changed rows are measured again. `hash_block` hashes text length and not the text, which was measured to cost milliseconds per keystroke on a very long page, so a same-length change can leave an offscreen row's cached height briefly stale.
+- The scrollbar estimates unmeasured rows from the average row height.
 
 ## Memory and caches
 
-- A shared cache protects document images visible in any window. Above 64 MiB of offscreen decoded images it evicts the least recently used first. Other offscreen entries expire after 30 seconds. A sweep every two seconds also cleans the GPU atlas. Up to two decodes run concurrently and stale queued requests are skipped. Original images retain full resolution and animated images keep their decoding and playback behavior.
-- Images with explicit dimensions start loading when actually painted in the visible region. Images clipped out of folder page cards avoid early decoding. Folder pages cache up to 128 recently used document previews.
-- The parse cache, window lists and file history share full-text search strings via `Arc<str>`. After a successful save when switching documents, the app releases the old document's full XML conflict-detection baseline if no other window uses it. Reopening reestablishes the baseline.
-- Metal and DirectX allocate intermediate path textures on demand and reclaim them on subsequent frames without paths. Apple GPUs use on-chip memory for multisampling at the same antialiasing sample count.
+- A shared cache keeps decoded pictures that any window shows; offscreen entries expire after about 30 seconds, and the cache evicts the least recently used first above its byte budget. Up to two decodes run at once and stale queued requests are skipped.
+- Pictures with explicit dimensions start loading when painted in the visible region; folder pages cache a bounded number of document previews.
+- The parse cache, window lists and file history share full-text search strings through `Arc<str>`.
+- Nothing recurs while the app is idle except what [CONSTITUTION.md](../../CONSTITUTION.md) lists: the caret blink while the editor is focused, and OS file events for the library.
 
-## Module map
+## Interface text
 
-### Document engine (`crates/delu-doc/src/`)
-
-| Module | Contents |
-|---|---|
-| `model.rs` | Document model, inline object types and `display_title` |
-| `docxml.rs` | DocxXML parsing and serialization, including `to_inline` for inline objects |
-| `store.rs` | Library I/O, index recovery, trash, settings and `image_path` |
-| `shown.rs` | What a folder shows: the files it lists (`LIBRARY_FILES`, checked by content for `.xml`), the folders the scan does not go into (`skips_dir`), the `.gitignore` subset (`Ignore`) and the look before 添加文件夹 (`survey`). See FORMAT.md, "What a folder shows" |
-| `welcome.rs` / `welcome_import.rs` | The first launch: `welcome.rs` unpacks the bundled Demo library (`apps/delu-pad/demo/demo.qmdb`) into a library of its own, once. `welcome_import.rs` holds `Store::import_welcome`: 设置 › 关于 › 导入欢迎笔记 and `delu guide import` write the built-in welcome notes (`build.rs` embeds `apps/delu-pad/welcome`) as a new folder at a library's top with ids of their own |
-| `across.rs` | A page or folder moved into another top-level folder (`Store::move_across`): files renamed or copied over, ids and index fields kept, pictures copied into the target's `.assets/`, mentions across the edge written by id; see the last section |
-| `pins.rs` | 置顶's own order across every top-level folder: each pin's `pin_order` key, new pins on top, keys for a drag that move only the moved pin. See docs/architecture/FORMAT.md |
-| `top_folders.rs` | `TopFolders`: the top-level folders the sidebar lists (`TopFolder`, each its own `Store` and `.delu/library/`), this computer's list of them (`folders.json`), nesting checks and ids unique across them. See the retired design notes |
-| `paste.rs` | HTML and Markdown to blocks, shared by paste and import |
-| `markdown.rs` | Markdown export |
-| `clip_html.rs` | Copied blocks as HTML for other apps, and Windows' CF_HTML envelope (written on copy, unwrapped on paste) |
-| `lang.rs` | Code language table |
-| `spacing.rs` | Where a space goes between 汉字 and Latin letters or digits (盘古之白), for typing with the preference on and Edit › 整理本文空格 |
-| `palette.rs` | RGBA text, background and callout palettes independent of GPUI. `theme.rs` converts them to GPUI colors. |
-| `time.rs` | Date conversion, local timezone and current time |
-| `editor/core.rs` | Editing engine |
-| `editor/table_ops.rs` | Table operations and cell selection (`CellSel`) |
-| `editor/vim.rs` | Vim 编辑模式's state machine: modes, motions, operators, text objects, counts, register, `.` repeat and Flash targets, editing only through `Core` |
-| `editor/fuzz_tests.rs` | Random edit fuzzer |
-
-History and sync modules in core:
-
-| Module | Contents |
-|---|---|
-| `remote/` | Git sync without git (the retired design notes §2.1): `SyncRemote` and its GitHub REST client (`github.rs`, HTTP through curl in `curl.rs`, tarballs in `tar.rs`), an in-memory `FakeRemote`, and `engine.rs`, one pull → merge → push of a folder; not wired into the app yet |
-| `versions.rs` | Directory-indexed document snapshots, throttling, quotas and trash integration |
-| `diff.rs` / `changes.rs` | Dependency-free line LCS and block-level LCS for snapshot highlighting |
-| `merge.rs` | Three-way merge of two versions of a document by block, for sync (the retired design notes §3.2); not wired into the app yet |
-
-### Application (`src/`)
-
-| Module | Contents |
-|---|---|
-| `main.rs` | Entry point, `FDL_SCRIPT` mode (devtools builds only), `--self-test` and core module re-exports |
-| `welcome.rs` | Seeds a new library once with the bundled Demo library (the `.qmdb` in `apps/delu-pad/demo`), staged and checked before it is published; a library that is there is never touched. 导入欢迎笔记 is `transfer.rs` |
-| `app.rs` | `Workspace`, the two-pane window, open/create/save/delete actions, save state and reminder scheduling |
-| `entries.rs` | `Entries`, the window's pages and folders: read as a slice, changed only through `set` / `edit` / `take`, which move its `generation`; the sidebar's rows and the folder page's cards are rebuilt when it moves |
-| `shared_store.rs` | The `TopFolders` the windows share: each call goes to the top-level folder a document is in; each folder, one or many, shows as a row of the sidebar tree and a card on a folder page (`top_row`) |
-| `html.rs` / `printing.rs` / `transfer.rs` | HTML/PDF export, printing and import/export UI |
-| `clipboard.rs` | System clipboard HTML (macOS `public.html`, Windows CF_HTML, Linux `text/html`), our copies' clipboard item, and the simulated clipboard in script mode |
-| `tree_writes.rs` | Sidebar drops, renames and a file name following its title: shown at once, written off the window's thread, one at a time and by id (see the last section) |
-| `sidebar.rs` / `tree.rs` | Sidebar and document tree, including child pages (a folder's own document, see FORMAT.md and core's `subdocs.rs`) and Move to |
-| `folder_page.rs` (with `folder_header.rs`, `thumb_style.rs`, `thumb_text.rs`) / `folder_card.rs` / `trash.rs` | A folder's page (header, cards or list, thumbnails), its folder cards and dragging into them, and the trash |
-| `search.rs` | Search dialog and advanced search |
-| `docmenu.rs` / `docinfo.rs` / `modes.rs` | More menu, document information, edit/read mode switch and shortcut panel |
-| `theme.rs` | `craft` scale, semantic `Theme::*` colors, named display colors, type scale and note panel dimensions |
-| `design/` | Delupad's design system (shadcn/ui: Nova's colours, Vega's geometry). `mod.rs` holds the tokens (neutral ramp, semantic colours with light and dark values, option colours, radii, sizes, type, the shadows' elevation ladder); `button`, `menu`, `field`, `control`, `badge`, `dialog`, `card`, `toast` (each window's stack of toasts) the components, all shown live in the 组件库 panel (`gallery/`, `delu-pad --components`). Used across the app's controls, menus and dialogs; `focus` the keyboard's focus (rings, Tab order, dialogs' and menus' traps, focus given back) |
-| `regions.rs` | The window's parts for the keyboard: F6 / ⇧F6 between the sidebar, the header and the page, Esc back to the document |
-| `page_keys.rs` | A folder page's cards or rows from the keyboard: one tab stop, a cursor item, arrows by the grid's rows and columns, ↩ / Space to open, F2, ⇧F10 |
-| `tree_keys.rs` | The sidebar's tree from the keyboard: a cursor row, ↑ ↓ Home End, → ← to open, shut and climb, ↩ / Space to open, F2 to rename, ⇧F10 for the row's menu |
-| `ui.rs` / `input.rs` | Shared menu shells and rows, white pill buttons, hints and single-line input |
-| `highlight.rs` | Code highlighting |
-| `mermaid.rs` | Mermaid code blocks drawn as diagrams: pele-rs (`vendor/pele-rs`, pure Rust, no dependencies) writes the SVG on a background thread, coloured from the Theme tokens, text measured by GPUI's resvg, laid out for the text column's width; cached in memory by source, theme and width |
-| `assets.rs` | Embedded icons and fonts |
-| `fonts.rs` / `font_classes.rs` / `font_downloads.rs` | Installed families for the font settings and what each is (黑体, 宋体 …, scripts covered: read from the font files); downloadable document fonts (the catalog is empty). See [Downloadable fonts](FONTS.md). |
-| `devtools.rs` | Script driver compiled with `--features devtools`. See tools/harness/README.md. |
-| `selftest.rs` | Release self-test: fixed end-to-end scenarios that shipped builds run with `--self-test`. See tools/harness/README.md. |
-| `history.rs` | Version drawer grouped by day, in-place read-only preview, change highlighting, naming, restore, save a copy and delete |
-
-### Editor (`src/editor/`)
-
-| Module | Contents |
-|---|---|
-| `view.rs` | `Editor` state, keyboard and pointer handlers, and `changed()` |
-| `keymap.rs` / `menus.rs` | Key bindings and data for slash and conversion menus |
-| `render.rs` / `text.rs` | Page rendering and rich text elements |
-| `overlays.rs` | Handles, slash and + menus, block menu and floating toolbar |
-| `drag.rs` / `gap.rs` | Block dragging and clicks between blocks |
-| `table.rs` / `grid.rs` | Table UI (operations live in core's `table_ops.rs`) and columns |
-| `image.rs` / `file.rs` / `doc_icon.rs` | Images, video and files, document icons |
-| `math.rs` | Formula layout from katex-rs HTML |
-| `link.rs` / `links.rs` | Link panels and cards, document mentions and references |
-| `button.rs` / `countdown.rs` / `reminder.rs` / `subpages.rs` | Buttons, countdowns, date reminders and subpage lists |
-| `emoji.rs` / `emoji_picker.rs` | Emoji data and picker |
-| `catalogue.rs` / `find.rs` / `reading.rs` / `scrollbar.rs` / `caption.rs` | Contents, find/replace, reading mode and info line, scrollbar, code block names and image captions |
-| `vim.rs` | Vim 编辑模式 (off by default): keys into core's state machine, `j`/`k` by laid-out rows, Flash labels, the mode badge and which-key card |
-
-## Interface languages
-
-`settings::Lang` supports Simplified Chinese, Traditional Chinese, English, Japanese, Korean, Spanish, French, Arabic, Turkish and Vietnamese. `Preferences::language` stores the choice. Older files fall back to `Preferences::english`, which the app still writes so older versions show English for other languages. Use `settings::text` / `label` for mapped static strings, `settings::tr` for paired strings and `localized_format!` for parameterized strings. Menu tables keep stable source labels and translate on display. Search matches both English labels and original keywords. Inputs retain their original placeholders and translate when rendered. Switching languages refreshes all windows. Arabic strings are translated, with the UI layout still left-to-right.
-
-Chinese source strings serve as translation keys. The lookup tables live in `src/l10n/zh_tw.rs`, `ja.rs`, `ko.rs`, `es.rs`, `fr.rs`, `ar.rs`, `tr.rs` and `vi.rs`; `the retired glossaries.md` fixes each language's terms, tone and punctuation, so translate new keys by it. The helpers above use the table first and fall back to English, so new strings can ship before all translations are ready. `localized_format!` uses `l10n::refill` to recover arguments from formatted Chinese and fill the translated template without changing callers. Use `settings::localized` when specifying the language without the macro, as in date reminder tests. `settings::english()` means any language other than Chinese. Run `python3 tools/l10n/keys.py --missing ja` (or `zh_tw`, `ko`, `es`, `fr`, `ar`, `tr`, `vi`) to list missing keys. The `l10n` tests verify that keys still exist in source and placeholders come from the original template.
-
-User titles, body text, attachment names and saved button labels are user content. Only UI defaults such as the empty-title label change language. The application translates core storage diagnostics from known templates, preserving paths, document IDs and OS error text. The document engine stays independent of interface language. Regression checks cover translation keys, menu tables, reminders, user content and diagnostic arguments.
-
-## Undo for folders and file operations
-
-Folders are `Meta::folder` index entries. Only folders can be parents. Core's `store/folders.rs` handles legacy tree migration, hierarchy checks and sibling order. The app's `folders.rs`, `sidebar_drag.rs` and `folder_card.rs` implement folder pages, dragging and animation; a top-level folder's heading drags among the others (`TopFolders::arrange`, folders.json), and `pin_drag.rs` drags 置顶's rows (core's `pins.rs`).
-
-Create, duplicate, rename, move, delete and restore operations have their own undo history. Under the write lock, the store records successful file operations so changes from other instances stay outside the current operation. After an asynchronous drop or rename reaches disk, the actual record replaces the preview record. Undo checks file state and hierarchy and reads current content from disk, leaving older body snapshots out of file-operation undo. When a management action changes a title, it adjusts caret boundaries in the editor and its history snapshots.
-
-Renaming a folder rewrites every link into and out of it, each file synced to disk: over a second for a few hundred pages. So a drop in the sidebar, 移动到, 重命名 and the file name that follows a title typed in the editor are shown at once and written afterwards (`tree_writes.rs`): the rows change, the write is queued, and a copy of the library (`Store::tree_writer`) makes the queued writes one at a time off the window's thread. A write names its page by id, so one queued behind a rename finds the page where it then is. Until a write lands, the window's library still holds the old paths: opening, deleting or importing into a page it moves waits for it (`after_tree_writes`), as does the open document's autosave; a save that cannot wait (⌘S, leaving the document, quitting) first makes every queued write on the window's thread (`settle_tree_writes`); any other write takes the library lock behind it and reads the index again. When a rename lands, the library takes over the writer (`SharedStore::adopt_written`); when it fails, the rows go back, a toast says why and the row returns to its field with what was typed. A top-level folder's rename is one rename of one folder and stays on the window's thread.
-
-A drop or 移动到 into another top-level folder is the same queued write with a writer of each library (`tree_writes.rs`, `save_cross_write`): `Store::move_across` hands the entries over (core's `across.rs`), both libraries take over their writers, and the window looks owners up again. The entries keep their ids, so the open document, the rows and the mentions from other top-level folders still find them; the open document's save baseline goes along (`SharedStore::hand_loaded`). Its undo record holds the move as one between the two libraries (`file_history.rs`, `Across`), undone by moving the page back to the folder and order numbers it had.
-
-The queue belongs to the window that made the rename or move. Another window on the same library learns of it when the write has landed and it lists the library again: until then, opening a page of that folder there can fail (its file is no longer where that window's rows say), and opening it again works. Nothing is written to the wrong place meanwhile: every write waits for the library lock and reads the index again under it.
-
-A move or rename writes only the files whose text changes (`Store::relocate`). A mention, a link and a Markdown file's pictures are paths from the file itself, so inside a folder that moves whole, whatever points inside it reads the same afterwards. What is rewritten is what crosses the folder's edge: files outside pointing in, files inside pointing out when their depth changes, and a DocxXML page's pictures named from the library's top through the folder. `relocate` tells which files those are from what `list` parsed (`Parsed::links`, `Parsed::files`) without reading the others. Pictures and attachments are read as paths on disk, so those that moved are pointed at their new place before the file is written.
+User-facing strings go through `settings::tr(zh, en)`; English is the default and the fallback. `cargo xtask guard english` checks that new strings follow the rule. User titles, body text and attachment names are content and never translated.

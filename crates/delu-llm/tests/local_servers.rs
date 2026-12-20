@@ -6,9 +6,7 @@
 //! address outside `127.0.0.1` is contacted.
 //!
 //! Each test names its finding (F1-F11) from
-//! `docs/research/local-model-servers.md` / the local-servers audit.
-//! Every wire shape here is quoted in the research doc's Quotes table
-//! (part 0).
+//! the local-servers audit. Every wire shape here is quoted from the servers' own source.
 
 #![cfg(not(target_family = "wasm"))]
 

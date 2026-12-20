@@ -1128,8 +1128,7 @@ fn a_cold_open_and_first_resize_at_off_stays_inside_one_frame(cx: &mut TestAppCo
 
 /// A block taller than the page paints the rows under the viewport mask only, and the layout
 /// keeps the whole map: the caret, IME, find, Vim and `apply_reveal` still answer an offset
-/// outside the window, which is the invariant the window may not take away. Phase 2 of
-/// `docs/plans/note-page-element.md`.
+/// outside the window, which is the invariant the window may not take away. Phase 2 of the note page element.
 #[gpui::test]
 fn a_tall_paragraph_paints_the_viewports_rows_and_keeps_the_whole_map(cx: &mut TestAppContext) {
     let line = "the page lays its rows out twice a frame when nothing measures them. ";
@@ -1350,7 +1349,7 @@ fn a_rewrap_fades_line_changing_words_by_position(cx: &mut TestAppContext) {
     motion::freeze(None);
 }
 
-// ===== Per-glyph stream re-wrap (variant G, docs/plans/glyph-flow.md slice 1) =====
+// ===== Per-glyph stream re-wrap =====
 
 fn stream_glyphs_of(
     ws: &Entity<Workspace>,
@@ -2184,7 +2183,7 @@ fn a_resize_selection_sits_on_the_streamed_glyphs(cx: &mut TestAppContext) {
     motion::freeze(None);
 }
 
-// ===== Per-glyph stream held preview (variant G, docs/plans/glyph-flow.md slice 2) =====
+// ===== Per-glyph stream held preview =====
 
 fn drag_glyphs_of(
     ws: &Entity<Workspace>,

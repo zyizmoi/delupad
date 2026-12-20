@@ -504,8 +504,7 @@ pub const LLAMACPP_ROOT: &str = "http://127.0.0.1:9931";
 pub const LLAMACPP_8080_ROOT: &str = "http://127.0.0.1:8080";
 
 /// Every default address a server on this computer listens on, with the server expected
-/// there, in the order they are offered. The ports are each project's documented default
-/// (docs/research/local-model-servers.md). Jan is left out: it answers nothing without
+/// there, in the order they are offered. The ports are each project's documented default. Jan is left out: it answers nothing without
 /// its key, so it is reached through a typed address.
 pub const LOCAL_ROOTS: [(&str, LocalServerKind); 9] = [
     (OLLAMA_ROOT, LocalServerKind::Ollama),

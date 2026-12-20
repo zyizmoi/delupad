@@ -1,5 +1,4 @@
-//! Black-box protocol scenarios for the Delu Sync server core (deploy doc
-//! §8), written against the sync-protocol §7.5 tables and run against the
+//! Black-box protocol scenarios for the Delu Sync server core, written against the sync-protocol §7.5 tables and run against the
 //! both stores (in-memory and `SqlStore` over SQLite — every scenario
 //! runs against each). Requests are built and signed with `delu-crypt`
 //! as a real client would; no sockets anywhere.

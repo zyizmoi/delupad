@@ -1,4 +1,4 @@
-//! The writing surface's small effects, from docs/plans/gpu-ui-ideas.html:
+//! The writing surface's small effects:
 //! W2 "A caret that lands", W5 "The typographer's blink", and the frame maths
 //! for W3 "Paragraph fog" (drawn by the list's items).
 //!

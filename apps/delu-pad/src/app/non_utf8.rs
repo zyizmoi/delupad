@@ -1,4 +1,4 @@
-//! The window's side of the non-UTF-8 refusal (`docs/design/non-utf8-warning.md`): the
+//! The window's side of the non-UTF-8 refusal: the
 //! snapshot the rows, the footer and the status bar read; the one toast a new refusal gets;
 //! the group's `Show`; the explanation dialog; and the open that lands on it.
 //!

@@ -1,4 +1,4 @@
-//! Axum self-host adapter (deploy doc §8): translates HTTP into the core
+//! Axum self-host adapter: translates HTTP into the core
 //! [`Request`] shape, calls [`crate::handle`] against a Mutex-held
 //! [`MemoryStore`], and translates [`Response`] back. Slice 5 ships this
 //! adapter with the in-memory store only — the binary refuses to start

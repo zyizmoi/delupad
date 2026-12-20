@@ -4,8 +4,8 @@
 Output: a safetensors file with an I8 `embeddings` tensor plus an F32
 `scales` tensor (one scale per row), readable by delu-embed's StaticModel
 on every platform including wasm32. The original f32 files stay the live
-pinned download until the owner hosts these int8 files (see
-docs/architecture/embeddings.md, "Switching the download pin to int8").
+pinned download until the owner hosts these int8 files (see the download pin in
+crates/delu-embed).
 
 Usage: python3 tools/convert_potion_int8.py IN.safetensors OUT.safetensors
 Needs numpy. Prints the new file size and SHA-256 (the future pin).

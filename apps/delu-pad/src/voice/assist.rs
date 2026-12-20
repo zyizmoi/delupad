@@ -1,6 +1,5 @@
 //! What a model and the person do to the card beyond the local ranking: the choice call, the
-//! title proposal and its field, and the picker's search (docs/spec/specs/voice-capture.md §7.3,
-//! §7.5). Every call here is optional and fails open: the local ranking and the first words stand.
+//! title proposal and its field, and the picker's search. Every call here is optional and fails open: the local ranking and the first words stand.
 //!
 //! Nothing in this file writes a note. A model's answer can only re-rank the options the app built,
 //! or become a checked, dashed suggestion that reaches a file name only through *Use it*.

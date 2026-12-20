@@ -1,6 +1,6 @@
 //! Navigation history: the places a window has shown, in order, like a
 //! browser's. One history per window, [`MAX`] entries each way, ids and
-//! positions only (never titles, never on disk). Spec: docs/spec/specs/navigation.md.
+//! positions only (never titles, never on disk).
 //!
 //! The mechanics follow Zed's `NavHistory` (vendor: only gpui is vendored; read
 //! zed-industries/zed at e2f00a41, crates/workspace/src/pane.rs 472-516 and 4894-4989 for

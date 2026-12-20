@@ -2,7 +2,7 @@
 //! when freed, as on Windows (whose heap does this itself). The system
 //! allocators here keep freed large blocks dirty for reuse: a decoded photo,
 //! or a decode's scratch rows, stayed in the footprint long after its image
-//! was gone (docs/architecture/MEMORY.md).
+//! was gone.
 #![allow(
     unsafe_code,
     reason = "the global allocator: mmap and munmap for large blocks, GlobalAlloc is an unsafe trait"

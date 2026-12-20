@@ -1001,7 +1001,7 @@ fn the_phone_sidebar_control_opens_the_library_drawer(cx: &mut TestAppContext) {
 /// The phone note chrome is one set however the note was opened: the drawer button,
 /// title, Links and more in the top bar, search, the notes pill and Check me in the
 /// dock, and the drawer button opens the library over the note (owner change, 5 Dec
-/// 2026). Graph zoom landing (slice 4 of docs/plans/graph-zoom-into-note.md) opens
+/// 2026). Graph zoom landing opens
 /// the note through the same page, so its landing test reruns these assertions
 /// through the Graph path.
 #[gpui::test]

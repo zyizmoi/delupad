@@ -1,4 +1,4 @@
-# The 15,000-note vault with gen_gallery.py's Gallery/ (and a Data/ folder, docs/architecture/PERFORMANCE.md "Folder pages").
+# The 15,000-note vault with gen_gallery.py's Gallery/.
 # Run with FDL_FRAMES=1 and sample the main thread meanwhile: the pointer goes between two album cards every 400 ms.
 move 5 5
 wait 5000

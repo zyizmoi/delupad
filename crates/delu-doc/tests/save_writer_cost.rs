@@ -1,5 +1,4 @@
-//! What handing a background save its copy of the library costs the window's thread, by library size
-//! (docs/architecture/PERFORMANCE.md). Ignored: it wants a generated vault.
+//! What handing a background save its copy of the library costs the window's thread, by library size. Ignored: it wants a generated vault.
 //!
 //!     python3 tools/perf/gen_library.py --vault 15000 "$TMPDIR/vault"
 //!     DELU_COST_LIB="$TMPDIR/vault" cargo test -p delu-doc --test save_writer_cost -- --ignored --nocapture

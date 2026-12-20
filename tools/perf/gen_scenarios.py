@@ -1,4 +1,4 @@
-"""The rest of docs/architecture/PERFORMANCE.md's folder-page and memory library, on top of gen_library.py --vault and gen_gallery.py.
+"""The folder-page and memory library, on top of gen_library.py --vault and gen_gallery.py.
 
 usage: python3 tools/perf/gen_scenarios.py <library dir>
 Writes into the library:

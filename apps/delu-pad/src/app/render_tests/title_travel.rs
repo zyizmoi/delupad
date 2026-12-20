@@ -1,4 +1,4 @@
-//! Title travels (docs/plans/title-travels.md slices 1-3): a sidebar/tablet/web row
+//! Title travels: a sidebar/tablet/web row
 //! open glides a copy of the title from the row to the page over `--dur-medium` on
 //! `ease_move`, Playful only, behind its switch; the note is typable on frame 0 and
 //! the window is idle once it lands. The clock is held with `motion::freeze` and the

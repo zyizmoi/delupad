@@ -106,7 +106,7 @@ pub(crate) fn ink_anchors(painted_y: f32, y_old: f32, y_new: f32, target_y: f32)
     (if d_old <= d_new { y_old } else { y_new }, target_y)
 }
 
-/// The one eligibility predicate for per-glyph stream painting (docs/plans/glyph-flow.md §1.3):
+/// The one eligibility predicate for per-glyph stream painting:
 /// animation on, no RTL, no hard break or inline object, and both caps respected. Every writer
 /// asks here; an ineligible paragraph leaves `glyphs` empty and the word table paints (B).
 pub(crate) fn stream_glyphs_for(text: &str, unit_count: usize, cluster_count: usize) -> bool {

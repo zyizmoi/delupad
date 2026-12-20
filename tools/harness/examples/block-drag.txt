@@ -1,5 +1,5 @@
 # Drag a paragraph of the 1M-character compilation by its handle: down 480 pt, back up,
-# then hold it at the bottom edge so the page autoscrolls (docs/architecture/PERFORMANCE.md, "Dragging blocks").
+# then hold it at the bottom edge so the page autoscrolls.
 resize 1280 800
 wait 900
 key cmd-j

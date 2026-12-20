@@ -480,7 +480,7 @@ pub struct Preferences {
     /// Motion (design/motion.md): "off" is Off, "low" is Gentle, and empty (the default) or the
     /// older "high" are Playful. The OS reduced-motion setting overrides all three with Off.
     pub motion: String,
-    /// Paper mode (docs/plans/paper-mode.md): "off" or "on"; empty (the default) is Auto,
+    /// Paper mode: "off" or "on"; empty (the default) is Auto,
     /// which holds still while the device saves power or runs hot. A new key: no schema bump.
     #[serde(default)]
     pub paper: String,
@@ -488,7 +488,7 @@ pub struct Preferences {
     /// black; empty (the default) is today's warm dark. A new key: no schema bump.
     #[serde(default)]
     pub dark_style: String,
-    /// Title travels (docs/plans/title-travels.md): empty (the default) is on, "off" is off.
+    /// Title travels: empty (the default) is on, "off" is off.
     /// A new key needs no schema bump: a missing key takes this default. Playful only
     /// either way (the Motion level gates it in `title_travel::eligible`).
     #[serde(default)]
@@ -576,7 +576,7 @@ pub struct Preferences {
     pub paragraph_focus: bool,
     /// Vim 编辑模式 (src/editor/vim.rs, from #286): the editor takes Vim's keys. Off by default.
     pub vim: bool,
-    /// 代码编辑器快捷键 (docs/plans/code-editor-keys.md): VS Code / Zed style editing keys
+    /// 代码编辑器快捷键: VS Code / Zed style editing keys
     /// (line commands now, occurrences and multi-cursor next). Off by default.
     pub code_keys: bool,
     /// Vim 编辑模式 › 自动切换输入法: outside Insert the system input method steps aside
@@ -585,8 +585,7 @@ pub struct Preferences {
     /// Delu settings that are not secret (delu_settings.rs).
     #[serde(default)]
     pub reader: crate::delu_settings::ReaderPrefs,
-    /// The pair of facts the list's last line was hidden in with ×, until either changes
-    /// (ai-connections.md §5.2). No counters, no note names.
+    /// The pair of facts the list's last line was hidden in with ×, until either changes. No counters, no note names.
     #[serde(default)]
     pub agree_hint: Option<delu_graph::LinePair>,
     /// What the idea graph saves (delu_graph/prefs.rs).
@@ -852,8 +851,7 @@ pub fn load() {
     {
         log::warn!("settings: migrating preferences: {e:#}");
     }
-    // The consent answer is the once-ever library answer (docs/design/privacy-ux.md section 2.1:
-    // never shown again after "Turn on Delu" is confirmed), so a persisted answer survives a web
+    // The consent answer is the once-ever library answer (never shown again after "Turn on Delu" is confirmed), so a persisted answer survives a web
     // page reload like any other preference. Only the web key itself is session-only; forgetting
     // consent stays the explicit Forget/remove-key paths (beta.2 QA 8).
     #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]

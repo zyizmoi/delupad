@@ -1,4 +1,4 @@
-//! One yes, the 30 MB inside it and the skipped folders (ai-connections.md §4.2, §6, §6.1).
+//! One yes, the 30 MB inside it and the skipped folders.
 //! Nothing is sent or fetched: the download stops at its phase and the reads go to a mock.
 
 use gpui::{Entity, TestAppContext, VisualTestContext};

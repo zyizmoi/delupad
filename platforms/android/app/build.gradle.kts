@@ -47,7 +47,7 @@ android {
         // properties that scripts/android-build.sh passes. Nothing is typed here, so nothing drifts.
         versionCode = requiredProperty("deluVersionCode").toInt()
         versionName = requiredProperty("deluVersionName")
-        // Nightly builds are another app, installed beside stable (docs/spec/VERSIONING.md, section 7).
+        // Nightly builds are another app, installed beside stable.
         if (providers.gradleProperty("deluNightly").isPresent) applicationIdSuffix = ".nightly"
         ndk {
             abiFilters += listOf("arm64-v8a")

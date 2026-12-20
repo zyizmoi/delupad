@@ -2,7 +2,7 @@
 //! check, Sparkle) cannot reach a shipped build. Owner decision, 14 Dec 2026: the
 //! updater is built but ships OFF in every build — beta, release, web release and the
 //! owner's personal builds — until Delupad is signed with an Apple Developer ID and
-//! notarised (docs/spec/specs/release-feed.md). Until then testers update by hand.
+//! notarised. Until then testers update by hand.
 //!
 //! 1. No shipped feature set resolves the `updater` feature, and it is not a default
 //!    feature (nor forwarded by any other feature). A positive control

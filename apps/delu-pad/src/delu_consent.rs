@@ -1,7 +1,6 @@
-//! The consent sheet, the hold it leaves, and the banner that says so (audit F6, design
-//! `docs/design/privacy-ux.md` §2 and §3).
+//! The consent sheet, the hold it leaves, and the banner that says so (audit F6).
 //!
-//! One sheet, one yes (docs/spec/specs/ai-connections.md §6). Until it is confirmed, nothing
+//! One sheet, one yes. Until it is confirmed, nothing
 //! from Delu leaves the device: automatic reads do not run, relation checks wait, voice routing
 //! keeps its local answer and no download starts by itself. After it everything Delu does with
 //! AI is on, except what the person switched off themselves. Switching provider or note, or
@@ -1084,8 +1083,7 @@ fn skip_words(folders: &[String]) -> (String, String) {
 }
 
 impl Workspace {
-    /// Said once to a person who already uses Delu and has notes in a folder it now skips
-    /// (ai-connections.md §4.2): the same strip as the permission banner, never in the way of
+    /// Said once to a person who already uses Delu and has notes in a folder it now skips: the same strip as the permission banner, never in the way of
     /// writing.
     pub(crate) fn skip_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = crate::settings::prefs();
@@ -1185,7 +1183,7 @@ impl Workspace {
     }
 }
 
-// The sheet's words (ai-connections.md §6, final copy).
+// The sheet's words.
 const WRITING_LEAD: &str = "What you are writing.";
 const WRITING_REST: &str = "The paragraphs Delu asks about, with the note\u{2019}s title.";
 const PASSAGES_LEAD: &str = "Passages from your other notes.";

@@ -6,7 +6,7 @@
 # RESET=1 copies the demo again, and DRY_RUN=1 prints DELU_HOME and stops without building or launching anything.
 # Edit apps/delu-pad/src/delu_shell.rs (colours, strings, padding) and save: the running window redraws, no relaunch.
 # Edits outside a render path (startup code, struct fields, new statics) need a restart: see
-# docs/research/research-hot-reload.md. Needs dx 0.7.10 (installed once, 2 minutes):
+# the hot-patching notes in the justfile. Needs dx 0.7.10 (installed once, 2 minutes):
 #   cargo install dioxus-cli --version =0.7.10 --locked --root ~/.local/dx-0.7.10
 set -e
 root=${0:A:h:h}

@@ -72,8 +72,7 @@ fn regions_follow_the_workspace_and_not_the_editor(cx: &mut TestAppContext) {
 }
 
 /// One caret blink renders only the caret overlay: not the Editor, not the
-/// cached shell regions, and not the Workspace root itself
-/// (`docs/plans/caret-blink-cost.md`).
+/// cached shell regions, and not the Workspace root itself.
 #[gpui::test]
 fn a_caret_blink_renders_only_the_caret_overlay(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -119,8 +118,7 @@ fn a_caret_blink_renders_only_the_caret_overlay(cx: &mut TestAppContext) {
 
 /// Restarts reuse the focus's one blink timer task: a burst of keys spawns
 /// nothing, the blink still runs after the burst, and only an expiry (or a
-/// blur) lets the next restart spawn again
-/// (`docs/plans/caret-blink-cost.md`).
+/// blur) lets the next restart spawn again.
 #[gpui::test]
 fn blink_restarts_reuse_one_timer_task(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
@@ -317,7 +315,7 @@ fn a_palette_keystroke_renders_the_palette_only(cx: &mut TestAppContext) {
 }
 
 /// A wheel step over the note renders the editor and nothing else: the page is one element
-/// inside the editor, not a list of views (`docs/plans/note-page-element.md`, phase 1).
+/// inside the editor, not a list of views.
 #[gpui::test]
 fn a_page_scroll_renders_the_editor_only(cx: &mut TestAppContext) {
     let text: String = (0..40)

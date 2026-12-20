@@ -25,7 +25,7 @@ the carried run; the floating copy follows the pointer while travelling and
 folds into the slot after a short rest. At Off the copy snaps and no frame is
 asked for once the pointer stops.
 
-**On by default.** Every GPU UI idea in docs/plans/gpu-ui-ideas.html ships on in every build — local dev, test and release alike. The default level is Playful, where W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift, G5's depth planes and T3's bent edge play; W3's paragraph fog, the document outline and typewriter mode default on as well. A person's own switch wins over the default (a stored off stays off), and the effects still obey Settings › Motion Off and the OS's reduced-motion setting. A new idea lands on by default too, with a switch that only turns it off.
+**On by default.** Every GPU UI idea ships on in every build — local dev, test and release alike. The default level is Playful, where W2's glide, W5's hint, A3's pulse, D1's breath, D2's lean, D3's drift, G5's depth planes and T3's bent edge play; W3's paragraph fog, the document outline and typewriter mode default on as well. A person's own switch wins over the default (a stored off stays off), and the effects still obey Settings › Motion Off and the OS's reduced-motion setting. A new idea lands on by default too, with a switch that only turns it off.
 
 ## 2. Tokens
 
@@ -124,7 +124,7 @@ The last column is what Gentle plays; Off draws every surface at its end state a
 
 ### Navigation
 
-Back and Forward, the history list and the exits of Settings, the Graph and Trash ([navigation.md](../docs/spec/specs/navigation.md) §11.2, [DESIGN.md](../DESIGN.md) §10b). The "Try it" window in [mockup-navigation.html](mockup-navigation.html) plays these, with a Reduced switch. Going back is the quietest thing the app does: you already know the place, so nothing travels and nothing is announced.
+Back and Forward, the history list and the exits of Settings, the Graph and Trash ([DESIGN.md](../DESIGN.md) §10b). The "Try it" window in [mockup-navigation.html](mockup-navigation.html) plays these, with a Reduced switch. Going back is the quietest thing the app does: you already know the place, so nothing travels and nothing is announced.
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
@@ -151,11 +151,11 @@ No Delu moment for navigation: it answers nothing the writer did to Delu.
 
 Nothing here animates. A typed letter appears on its frame. The caret moves at once and its blink is the only periodic repaint in the app; it restarts solid on every key and stops when the window is inactive or after a few idle seconds. Selection paints at once. No letter fade, no typing "pop".
 
-One exception, from docs/plans/gpu-ui-ideas.html W2 "A caret that lands": at the **Playful** level a caret moved by a pointer or a named jump (the palette, a margin note, the outline) travels to the new line over `--dur-micro` (90 ms, `ease_out`) when the move is more than about one line, with three faint trail carets. A move caused by a typed key is instant, and **Gentle** and **Off** jump. The caret is hidden while it glides; nothing is shaped or laid out per frame.
+One exception, W2 "A caret that lands": at the **Playful** level a caret moved by a pointer or a named jump (the palette, a margin note, the outline) travels to the new line over `--dur-micro` (90 ms, `ease_out`) when the move is more than about one line, with three faint trail carets. A move caused by a typed key is instant, and **Gentle** and **Off** jump. The caret is hidden while it glides; nothing is shaped or laid out per frame.
 
 ### Writing surface effects (W2, W3, W5, A3)
 
-These are the owner-picked ideas from docs/plans/gpu-ui-ideas.html. Each is a state change or one shot, triggered by what the writer did; none is a loop, and each asks for frames only while it runs.
+These are the owner-picked ideas. Each is a state change or one shot, triggered by what the writer did; none is a loop, and each asks for frames only while it runs.
 
 | Effect | What moves | Playful | Gentle | Off |
 |---|---|---|---|---|
@@ -400,7 +400,7 @@ The colours change on one frame; a slow cross-fade of every token would repaint 
 
 ### Voice capture
 
-Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md), moments M1 to M9. Drawn in [mockup-voice.html](mockup-voice.html); its "Try it" figure plays them at both levels. While the microphone is open the app is not at rest: the writer is speaking, and two readouts follow that input, the level strokes and the clock. Both stop on the frame listening stops, and the app is back to requesting no frames.
+Moments M1 to M9. Drawn in [mockup-voice.html](mockup-voice.html); its "Try it" figure plays them at both levels. While the microphone is open the app is not at rest: the writer is speaking, and two readouts follow that input, the level strokes and the clock. Both stop on the frame listening stops, and the app is back to requesting no frames.
 
 | Moment | What moves | Tokens | Reduced |
 |---|---|---|---|
@@ -430,7 +430,7 @@ Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md), moments M1
 
 ### Getting started
 
-The first-run pop-up (`getting_started.rs`, spec `docs/spec/specs/getting-started.md` §6 and §12). No new durations, curves or springs: every move is one the app already plays elsewhere. State changes first; buttons work mid-animation.
+The first-run pop-up (`getting_started.rs`). No new durations, curves or springs: every move is one the app already plays elsewhere. State changes first; buttons work mid-animation.
 
 | Moment | What moves | Tokens | Reduced (Gentle / Off) |
 |---|---|---|---|
@@ -477,7 +477,7 @@ Rules for every moment:
 
 ### The breath and the lean (GPU ideas D1, D2)
 
-Two more things the live pad does, from `docs/plans/gpu-ui-ideas.html`; both are one shot, and neither runs at rest.
+Two more things the live pad does; both are one shot, and neither runs at rest.
 
 | Effect | Trigger | What moves | Tokens | Gentle / Off |
 |---|---|---|---|---|
@@ -542,7 +542,7 @@ Cost: the pad is four small vector layers (pad, corner, eyes, mouth), each one f
 
 ### Delu while you speak
 
-A voice surface (the listening popover or sheet, the routing card, the filed toast) carries Delu's face in its header: 28 px, 22 px in the toast. It is the same four layers as the pad in the sidebar, in one colour (the ink of the title beside it; see "One colour where Delu is a character"), and every pose is one from the table above, held for as long as the state lasts, the way Nap is held. Spec: [voice-capture.md §16.2](../docs/spec/specs/voice-capture.md). Drawn in [mockup-voice.html](mockup-voice.html) and [voice/](voice/).
+A voice surface (the listening popover or sheet, the routing card, the filed toast) carries Delu's face in its header: 28 px, 22 px in the toast. It is the same four layers as the pad in the sidebar, in one colour (the ink of the title beside it; see "One colour where Delu is a character"), and every pose is one from the table above, held for as long as the state lasts, the way Nap is held. Drawn in [mockup-voice.html](mockup-voice.html) and [voice/](voice/).
 
 | State | Pose | Moment on entering |
 |---|---|---|
@@ -581,11 +581,11 @@ Still true: no loops, no idle animation, no blur or gradients, no layout animati
 ## 7. How to check
 
 - Idle: after any animation ends the window requests no frames. `cicd/perf.yaml` (`idle` step) must still read 0 % at 2,000 notes.
-- Frame time: the harness (`app/tools/harness`) during a sheet open and the graph settle, inside 8 ms native and 16 ms web. The sidebar's move is measured in [PERFORMANCE.md](../docs/architecture/PERFORMANCE.md), "The sidebar's move": a transition frame's draw is 3.7 ms median, 5.7 ms max in the web build, with no per-frame layout.
-- The move: `docs/screenshots/motion/sidebar-mid-1440.png` freezes it at 50 ms (the page glided right, the sidebar half in, its edge bowed) and `sidebar-drawer-mid-820.png` is the tablet drawer at 60 ms of its own spring.
+- Frame time: the harness (`app/tools/harness`) during a sheet open and the graph settle, inside 8 ms native and 16 ms web. The sidebar's move has no per-frame layout: a transition frame's draw is 3.7 ms median, 5.7 ms max in the web build.
+- The move: freeze it at 50 ms and the page has glided right, the sidebar is half in and its edge is bowed; the tablet drawer at 60 ms is on its own spring.
 - Static frames: `scripts/design-diff.py` at 1438×1098 compares settled frames, so motion must end on the designed frame exactly.
 - Levels: set Motion to Off, Gentle and Playful in turn (and turn on the OS Reduce Motion, which must select Off) and walk the surfaces. Off draws every end state at once and schedules no frame; Gentle never overshoots; Playful plays the table above.
-- Presets, side by side: `docs/screenshots/motion/palette-mid-1440.png` and `palette-mid-390.png` freeze the palette's arrival at 60 ms in both presets (Playful has one staggered row on screen, Gentle has every row and no wait), and `palette-off-1440.png` is the OS reduced-motion setting: the palette is fully there on the first frame.
+- Presets, side by side: frozen at 60 ms, the palette's arrival in Playful has one staggered row on screen, in Gentle every row and no wait, and with the OS reduced-motion setting it is fully there on the first frame.
 - Unit tests in `design::motion`: curves start at 0 and end at 1, overshoot is bounded, every token is finite, the rate limiter drops what it should.
 
 ## 8. What is built in the app
@@ -631,4 +631,4 @@ In Paper mode the caret does not blink and is 1 px wider.
 
 ### Checking motion deterministically (dev builds)
 
-`motion::freeze` pins the age of every animation that begins after it, so a screenshot lands on an exact frame; whatever was already on screen keeps its real age and stays settled. It exists only in tests and in the quick web builds (`dev-seed`, `devtools`); release builds read the app clock. The app clock is `crate::clock` (`apps/delu-pad/src/clock.rs`): the system clock in a build, and in a test GPUI's test clock, which only the test advances (`TestClock` in `vendor/gpui/crates/gpui_scheduler/src/clock.rs`, `advance_clock` in `vendor/gpui/crates/gpui/src/executor.rs`), so a test moves time with `crate::clock::advance` and never sleeps. `motion::since` and `motion::now` read it, and `freeze` sits on top. In the page: `?motion_t=<ms>`, `?motion=off|gentle|playful|reduced` (`reduced` sets the OS flag), and `window.deluMotion.freeze(ms)` (negative thaws), `.play(name)` (any moment, past the limiter), `.level("off"|"gentle"|"playful"|"reduced")`. To capture a strip: `freeze(0)`, trigger the surface, then `freeze(t)` and screenshot for each `t`. Strips are in `docs/screenshots/motion/`.
+`motion::freeze` pins the age of every animation that begins after it, so a screenshot lands on an exact frame; whatever was already on screen keeps its real age and stays settled. It exists only in tests and in the quick web builds (`dev-seed`, `devtools`); release builds read the app clock. The app clock is `crate::clock` (`apps/delu-pad/src/clock.rs`): the system clock in a build, and in a test GPUI's test clock, which only the test advances (`TestClock` in `vendor/gpui/crates/gpui_scheduler/src/clock.rs`, `advance_clock` in `vendor/gpui/crates/gpui/src/executor.rs`), so a test moves time with `crate::clock::advance` and never sleeps. `motion::since` and `motion::now` read it, and `freeze` sits on top. In the page: `?motion_t=<ms>`, `?motion=off|gentle|playful|reduced` (`reduced` sets the OS flag), and `window.deluMotion.freeze(ms)` (negative thaws), `.play(name)` (any moment, past the limiter), `.level("off"|"gentle"|"playful"|"reduced")`. To capture a strip: `freeze(0)`, trigger the surface, then `freeze(t)` and screenshot for each `t`.

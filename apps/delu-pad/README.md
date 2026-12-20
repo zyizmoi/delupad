@@ -17,4 +17,4 @@ The GPUI app for desktop, web and Android. The product, platforms, build and run
 | `src/` | The app (crate `delu-pad`): windows, editor, sidebar, settings, Delu (`src/delu_reader/`) and the web entry point (`src/web/`) |
 | `assets/`, `packaging/` | Fonts, icons, themes and installer metadata |
 
-Working rules for code here: [AGENTS.md](AGENTS.md). Origin and licence: [docs/architecture/APP.md](../../docs/architecture/APP.md), [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), [THIRD_PARTY.md](../../THIRD_PARTY.md).
+Working rules for code here: [AGENTS.md](AGENTS.md). Origin and licence: [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md), [THIRD_PARTY.md](../../THIRD_PARTY.md).

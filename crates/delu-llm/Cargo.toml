@@ -20,7 +20,7 @@ serde_json = { workspace = true }
 log.workspace = true
 bytes = "1"
 http = "1"
-# Pinned exactly: every rig minor is a breaking release (docs/research/research-harness-spike.md).
+# Pinned exactly: every rig minor is a breaking release.
 rig-core = { version = "=0.47.2", default-features = false, features = ["reqwest"] }
 rig-reqwest = { version = "=0.47.2", default-features = false }
 

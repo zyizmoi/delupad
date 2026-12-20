@@ -2385,7 +2385,7 @@ fn writing_surface_the_keyboard_toolbar_follows_the_ime(cx: &mut TestAppContext)
     crate::delu_mobile::set_keyboard(0.);
 }
 
-/// 代码编辑器快捷键 (docs/plans/code-editor-keys.md): ⌥↑/↓ moves the line in
+/// 代码编辑器快捷键: ⌥↑/↓ moves the line in
 /// the code mode and the whole block in the standard mode, as one undoable step.
 #[gpui::test]
 fn code_editor_keys_move_the_line_while_standard_moves_the_block(cx: &mut TestAppContext) {
@@ -2451,8 +2451,7 @@ fn code_editor_keys_move_the_line_while_standard_moves_the_block(cx: &mut TestAp
 }
 
 /// The code editor's keys live in their own context, after the standard table:
-/// same depth, later binding, so they win the strokes they share
-/// (docs/plans/code-editor-keys.md §3.1).
+/// same depth, later binding, so they win the strokes they share.
 #[gpui::test]
 fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -2510,7 +2509,7 @@ fn code_mode_binds_zed_line_keys(cx: &mut TestAppContext) {
     });
 }
 
-/// The code editor's ⌘D family (docs/plans/code-editor-keys.md §4): the word,
+/// The code editor's ⌘D family: the word,
 /// then the next occurrence, then typing at both carets as one edit.
 #[gpui::test]
 fn code_editor_keys_select_occurrences_and_type_at_each(cx: &mut TestAppContext) {

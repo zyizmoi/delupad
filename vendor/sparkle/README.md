@@ -3,8 +3,7 @@
 Sparkle 2, the macOS update framework, vendored as the official prebuilt
 distribution. Delupad uses it only behind the `updater` cargo feature, which is
 off in every shipped build until Delupad is signed with an Apple Developer ID
-and notarised (owner decision, 14 Dec 2026;
-`docs/spec/specs/release-feed.md`). With the feature off, nothing here is
+and notarised (owner decision, 14 Dec 2026). With the feature off, nothing here is
 linked, copied into a bundle, or reachable at runtime.
 
 ## Pin

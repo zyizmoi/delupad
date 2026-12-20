@@ -3,7 +3,7 @@
 //! A note is refused at the library's read boundary (`note-envelope` §2): it is never
 //! decoded, lossy-decoded or written. [`Store::not_utf8`](crate::store::Store::not_utf8)
 //! reports the files the last list (or an open) met, for the rows, the toast and the
-//! explanation dialog (`docs/design/non-utf8-warning.md`).
+//! explanation dialog.
 //!
 //! No timer, walker or thread lives here: the set is filled by the read attempt the list
 //! already makes, and its records are bounded by the refused files in the library.

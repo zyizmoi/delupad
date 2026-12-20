@@ -1,5 +1,4 @@
-//! Notes removed by sync: the shared post-round classification pass
-//! (docs/spec/specs/sync-removed-notes.md). Both sync engines are
+//! Notes removed by sync: the shared post-round classification pass. Both sync engines are
 //! path-only and learn "a path vanished" per path; whether a *note*
 //! was deleted is decided here, after the round lands, by id first,
 //! exact content second, similarity third — never by path alone, and

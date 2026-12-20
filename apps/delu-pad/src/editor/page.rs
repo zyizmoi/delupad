@@ -1,5 +1,4 @@
-//! The note page as one element (Zed's `EditorElement` pattern), phase 1 of
-//! `docs/plans/note-page-element.md`: the element owns the page's rows and positions them
+//! The note page as one element (Zed's `EditorElement` pattern): the element owns the page's rows and positions them
 //! itself, and the blocks are still child elements, so nothing about how a block draws changes.
 //!
 //! Zed's editor is one custom element that lays out only the visible display rows

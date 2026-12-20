@@ -406,8 +406,8 @@ fn every_combination_shows_sends_and_says_the_same(cx: &mut TestAppContext) {
     }
 }
 
-/// A note in a skipped folder is not compared and has no similar line, for it or from it
-/// (ai-connections.md §4.2). Taken off the list, the same pair is both.
+/// A note in a skipped folder is not compared and has no similar line, for it or from it.
+/// Taken off the list, the same pair is both.
 #[gpui::test]
 fn a_skipped_folder_is_neither_compared_nor_listed(cx: &mut TestAppContext) {
     const BUSES: &str = "Night buses stop too early for the people who clean offices.";

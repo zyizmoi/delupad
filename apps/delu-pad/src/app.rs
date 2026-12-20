@@ -945,7 +945,7 @@ pub struct RowMenu {
     pub from: Option<String>,
 }
 
-/// T3, the liquid edge (docs/plans/gpu-ui-ideas.html): the sidebar's edge bows into the page while
+/// T3, the liquid edge: the sidebar's edge bows into the page while
 /// the sidebar moves, as if its paper were turned down. One fill and one 1 px stroke of an eight-point
 /// cubic over a strip `BEND` wide; nothing is laid out and nothing is cached between frames.
 pub(crate) fn paint_bend(bounds: Bounds<Pixels>, bow: f32, window: &mut Window) {
@@ -2255,7 +2255,7 @@ impl Workspace {
     }
 
     /// The default page holds an empty folder (or an empty library): land with its
-    /// "New note" button focused (docs/spec/specs/empty-states.md §4–§5).
+    /// "New note" button focused.
     fn focus_empty_default(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let empty = match self.default_folder() {
             Some(row) => self.level_entries(Some(&row)).is_empty(),

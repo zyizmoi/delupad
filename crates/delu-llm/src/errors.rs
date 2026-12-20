@@ -206,8 +206,7 @@ fn is_loading_503(e: &ProviderError) -> bool {
 }
 
 /// Whether a refusal body is a server saying the prompt does not fit its
-/// context window. The wordings are quoted from the servers themselves
-/// (docs/research/local-model-servers.md): llama.cpp `server-context.cpp`
+/// context window. The wordings are quoted from the servers themselves: llama.cpp `server-context.cpp`
 /// "exceeds the available context size"; Ollama `llm/llama_server.go`
 /// "the prompt is longer than the context length currently available" and
 /// `server/routes.go` "input after truncation exceeds maximum context

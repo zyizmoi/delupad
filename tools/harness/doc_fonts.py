@@ -1,4 +1,4 @@
-"""设置 › 文档字体's download list (src/font_downloads.rs, docs/architecture/FONTS.md).
+"""设置 › 文档字体's download list.
 
 Build with --release --features devtools, then run this file. Needs Pillow.
 FDL_BIN selects another build. The fonts come from a local, deliberately

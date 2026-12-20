@@ -7601,8 +7601,8 @@ impl Store {
             None => Ok(()),
         }
     }
-    /// The shared post-sync pass (docs/spec/specs/sync-removed-notes.md
-    /// §2–§3): after a sync round has landed, classify the hinted
+    /// The shared post-sync pass (
+    /// after a sync round has landed, classify the hinted
     /// notes (the paths the round's hooks recorded as removed)
     /// against a fresh rescan — live ids (renames/moves with synced
     /// meta) untouched, exact/similar/case-fold re-pairings carried

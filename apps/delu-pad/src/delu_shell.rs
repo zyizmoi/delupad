@@ -1927,7 +1927,7 @@ impl Workspace {
         };
         let scroll = self.quick_scroll.clone();
         let list: AnyElement = if n == 0 {
-            // Inbox has an honest next step (specs/empty-states.md §5); Today and Pinned
+            // Inbox has an honest next step; Today and Pinned
             // have none a page button can honestly offer, so they stay text-only.
             div()
                 .px(px(40.))
@@ -3006,7 +3006,7 @@ impl Workspace {
             // 16 px stay between the title and the reader status
             .child(div().flex_none().w(px(BAR_GAP)))
             // Outside the reader block below: the palette entry must not vanish with the
-            // reader off (specs/empty-states.md §6).
+            // reader off.
             .children(palette_el)
             .when(reader, |d| {
                 // Comments tucked behind the margin toggle (no column beside the text).

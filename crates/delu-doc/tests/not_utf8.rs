@@ -1,4 +1,4 @@
-//! The library's refusal of files that are not UTF-8 (`docs/design/non-utf8-warning.md` §8.8):
+//! The library's refusal of files that are not UTF-8:
 //! the accessor, the typed read error, the edges that are text, and that nothing writes them.
 
 use delu_doc::not_utf8::{NOT_UTF8_BADGE, NOT_UTF8_LABEL, NotUtf8};

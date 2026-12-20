@@ -1,6 +1,6 @@
 # Delupad app: working rules
 
-The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI, visual checks, user data, commits); read it and [CONSTITUTION.md](../../CONSTITUTION.md) first. This file only adds what is specific to the GPUI app in `apps/delu-pad/`, which began as a fork of Quiet.md (docs/architecture/fork-history.md); we own it now and depart from upstream conventions freely.
+The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI, visual checks, user data, commits); read it and [CONSTITUTION.md](../../CONSTITUTION.md) first. This file only adds what is specific to the GPUI app in `apps/delu-pad/`, which began as a fork of Quiet.md; we own it now and depart from upstream conventions freely.
 
 ## Code
 - Industry best practice: follow the root rule in [AGENTS.md](../../AGENTS.md); for GPUI work, check Zed's patterns first and cite the source or any deliberate departure.
@@ -8,7 +8,7 @@ The root [AGENTS.md](../../AGENTS.md) is authoritative (product rules, mocked AI
 - Change document structure through `editor::Core`: `checkpoint`, the Core method, then `Editor::changed()`. Add each new structural operation to the random choices in `step` in `fuzz_tests.rs`. Only blocks for which `BlockKind::nests()` is true and containers can have children; code blocks have neither styles nor inline objects.
 - Keep DocxXML output stable: `crates/delu-doc/tests/fixtures/all-blocks.xml` must round-trip byte for byte.
 - Colours: `Theme::*` tokens first, then `theme::craft`. A hex value only for a measured colour, citing its source (the OKLCH value from design-notes.md). Shadows: `design::shadow`.
-- The design system is `crate::design` (`src/design/`, docs/ui/DESIGN_SYSTEM.md, docs/ui/COMPONENTS.md). New UI uses its components and tokens (`design::{color, chip, geo, shadow}`) and states (`selected`, `disabled`, `destructive`). Add components to the gallery (`src/gallery/`, `scripts/components.sh`).
+- The design system is `crate::design` (`src/design/`). New UI uses its components and tokens (`design::{color, chip, geo, shadow}`) and states (`selected`, `disabled`, `destructive`). Add components to the gallery (`src/gallery/`, `scripts/components.sh`).
 - Time: logic reads `crate::clock` (`now`, `since`, `unix_ms`), never `Instant::now`, `.elapsed()` or `SystemTime::now`. In a build it is the system clock; in a test it is GPUI's test clock, which stands still until a test moves it (`crate::clock::advance`, `cx.executor().advance_clock`; each frame `draw` paints is 16 ms). Only code that measures real work or waits on the OS reads the system clock, and the `REAL` list in `clock.rs` names it; a test there fails on any other direct read. Never sleep in a test for time to pass: advance the clock.
 - `unsafe` is denied crate-wide. A module that needs it (AppKit, Win32, the allocator, JNI) carries `#![allow(unsafe_code, reason = "...")]` and a `SAFETY:` comment at each block.
 - `clippy.toml` denies std calls that panic in a browser (wasm32); keep shared code wasm-safe.

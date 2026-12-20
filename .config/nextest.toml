@@ -9,8 +9,8 @@
 # There is no test group here any more. The key grids (app::render_tests::card_keys) used to be held to four
 # at a time, for fear that many at once draw slower than the animation guard in keys_rule.rs; that cap
 # was most of a full run's wall time (the grids are two thirds of its CPU), and a full run with the grids
-# as free as every other test passed (docs/development/testing.md, "Where the time went"). If a grid ever
-# fails only when the machine is loaded, bring the group back before anything else:
+# as free as every other test passed. If a grid ever fails only when the machine is loaded, bring the
+# group back before anything else:
 #   [test-groups]  key-grids = { max-threads = 4 }
 #   [[profile.default.overrides]]  filter = 'test(/::card_keys::table::/)'  test-group = 'key-grids'
 #

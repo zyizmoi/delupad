@@ -235,7 +235,7 @@ debug = false
 panic = "abort"
 
 # The web demo (platforms/web/build.sh): smallest code (opt-level z: 11% smaller wasm than s, see
-# docs/architecture/APP.md), then wasm-opt -Oz.
+# the size notes in CONSTITUTION.md), then wasm-opt -Oz.
 [profile.web]
 inherits = "release"
 opt-level = "z"

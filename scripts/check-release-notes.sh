@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails until docs/releases/X.Y.Z.md is fit to publish (docs/spec/VERSIONING.md, sections 8 and 11):
+# Fails until docs/releases/X.Y.Z.md is fit to publish:
 #   scripts/check-release-notes.sh X.Y.Z [--no-waiver-check]
 #   - no DRAFT marker, the five sections present, a "Data format:" line under Your files
 #   - the Budgets table complete: every cell a number or the words "not measured", no blank, no placeholder
@@ -25,7 +25,7 @@ done
 grep -Eq '^Data format: epoch [0-9]+ \((unchanged|new; .*)\)$' "$file" || fail "no 'Data format: epoch N (unchanged)' line under Your files"
 [[ -f docs/releases/budgets/$version.json ]] || fail "docs/releases/budgets/$version.json is missing (scripts/release-budgets.sh $version)"
 
-# A new data format epoch is a breaking change: in 0.x the minor (or the major) must go up (VERSIONING.md, section 5).
+# A new data format epoch is a breaking change: in 0.x the minor (or the major) must go up.
 if [[ -f docs/releases/budgets/$version.json ]]; then
   changed=$(jq -r 'if .previous_epoch != null and .previous_epoch != .epoch then .previous else "" end' "docs/releases/budgets/$version.json")
   if [[ -n $changed ]]; then

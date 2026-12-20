@@ -58,7 +58,7 @@
   })();
 </script>
 <script>
-  // Startup marks (docs/architecture/PERFORMANCE.md, apps/delu-pad/src/startup.rs): the page time
+  // Startup marks: the page time
   // of each phase from navigation to the first frame, one performance.mark per phase for DevTools,
   // one console summary line, and __delu.startup() for a probe. A few dozen calls a page load.
   window.__deluMarks = [];
@@ -186,7 +186,7 @@
     // IME and soft keyboards report code "" or keyCode 229; real keys carry a code.
     addEventListener("keydown", e => { if (e.code && !e.isComposing && e.keyCode !== 229) s.hardwareKey = true; }, true);
     // Zoom chords (Cmd/Ctrl with + = - 0, numpad too) are the app's text size, never the browser's page
-    // zoom: cancel the default here, and leave the event to the app (docs/spec/spec-checklist.md KB-07).
+    // zoom: cancel the default here, and leave the event to the app.
     // The phone keeps the OS's own zoom.
     const mac = /^Mac/.test(navigator.platform) || (/Mac OS X/.test(navigator.userAgent) && !/Mobile/.test(navigator.userAgent));
     addEventListener("keydown", e => {

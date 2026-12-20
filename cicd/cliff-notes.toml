@@ -1,5 +1,5 @@
 # git-cliff config for the user-notes DRAFT: only commit footers, as tagged lines that
-# scripts/draft-release-notes.sh sorts into docs/releases/X.Y.Z.md. docs/spec/VERSIONING.md, section 8.
+# scripts/draft-release-notes.sh sorts into docs/releases/X.Y.Z.md. docs/development/versioning.md.
 #   git cliff --config cicd/cliff-notes.toml --unreleased --tag v0.1.1
 #
 # Footers (a block of "Token: value" lines at the end of the commit message, after a blank line):

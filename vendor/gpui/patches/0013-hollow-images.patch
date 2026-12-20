@@ -6,7 +6,7 @@ image a window's atlas does not have, records it and asks for another frame,
 and Window::take_missing_images hands those ids to the owner, which decodes
 them again. with_scale_factor lets a downscaled decode keep the original's
 layout size. Document images are decoded at their display size and drop their
-pixels once uploaded (docs/MEMORY.md).
+pixels once uploaded.
 Trial B re-base onto gpui v0.3.0 (531fd5df): crate paths renamed (gpui_apple->gpui_platform_apple, gpui_wgpu->gpui_renderer_wgpu, gpui_web->gpui_platform_web, gpui_linux->gpui_platform_linux, gpui_android->gpui_platform_android, scheduler->gpui_scheduler); see vendor/PATCHES.md.
 
 diff --git a/crates/gpui/src/assets.rs b/crates/gpui/src/assets.rs

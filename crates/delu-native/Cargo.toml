@@ -13,7 +13,7 @@ publish.workspace = true
 dev-keys = []
 # The live watcher smoke tests (tests/watch_live.rs): one real OS event stream per layer, run
 # serially. Off by default so no ordinary test run or CI gate waits on fseventsd; CI runs them in
-# their own step (docs/plans/watch-tests-rootcause.md).
+# their own step.
 watch-live = []
 
 # Everything is native only: on wasm32 this crate compiles to an empty library.

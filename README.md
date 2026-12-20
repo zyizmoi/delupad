@@ -40,7 +40,7 @@ Bugs and questions: [open an issue](https://github.com/zyizmoi/delupad/issues). 
 ## Status
 
 > [!NOTE]
-> **Beta.** The beta has no sync and no AI key inside it. Delu stays idle until you connect a provider in Settings › Delu AI, and with none connected it makes no reads. What each platform has: [parity](docs/spec/parity.md). What changed: [CHANGELOG](CHANGELOG.md). Release channels: [VERSIONING](docs/spec/VERSIONING.md).
+> **Beta.** The beta has no sync and no AI key inside it. Delu stays idle until you connect a provider in Settings › Delu AI, and with none connected it makes no reads. What each platform has: [Platforms](#platforms). What changed: [CHANGELOG](CHANGELOG.md). Release channels: [versioning](docs/development/versioning.md).
 
 ## Features
 
@@ -64,51 +64,51 @@ Write in blocks, and let Delu ask questions about what you wrote. Delu never wri
 ### Notes and connections
 
 - Your notes are plain Markdown files in a folder you own, saved as you write, with past versions to restore.
-- Keep notes in folders, pin the ones you use often, and find today's notes and unfiled notes in the sidebar.
+- Keep notes in folders, pin the ones you use often, and find today's notes and your inbox in the sidebar.
 - Deleted notes rest in Trash for a while before they are gone for good.
 - See how the open note connects to other notes, and open the Graph to see the whole library as dots and lines.
 
 ### Works everywhere
 
-- Use the same app on macOS, Windows, Linux, Android and in a web browser, with a phone layout on small screens.
+- Use the same app on macOS, Linux, Android and in a web browser, with a phone layout on small screens.
 - Type with your system keyboard's dictation where your device offers it; the words land in the editor like any other text.
 - Choose light or dark, a page theme and a text size, and hide the chrome with Focus mode when you only want to write.
-- Sync to your own git remote from desktop and Android (the beta has no sync yet), or use any sync tool with the notes folder.
+- Sync to your own git remote from desktop and Android (the beta has no sync yet), or use any sync tool on the notes folder.
 
 ## Privacy and network
 
 Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Your notes are plain Markdown in a folder you own; keys live in the OS keychain (memory only on the web). Nothing leaves the device unless you turn it on:
 
 - **Delu** sends the paragraphs it reads, and up to five short passages from earlier notes when it looks for contradictions, to the provider you pick. A one-time sheet names the host before the first read.
-- **Sync** sends this folder, including `.delu/`, to the git remote you name, or as encrypted envelopes to the Delu Sync server you name (Delupad has none of its own). Both syncs are off by default, off in the web build, and greyed out in the beta. Your own sync tool always works with the plain files.
+- **Sync** sends this folder, including `.delu/`, to the git remote you name, or as encrypted envelopes to the Delu Sync server you name (Delupad has none of its own). Both are off by default and greyed out in the beta, and git sync is not in the web build. Your own sync tool always works with the plain files.
 - **Earlier-note search** downloads a 30 MB model once from huggingface.co, then runs on the device; matched passages can travel with a Delu read.
 - **Web images** are off by default; a click loads one.
-- **Voice** capture is planned, not available in this build: Delupad records no audio and no voice leaves the device. Groq transcription is likewise planned, not offered.
+- **Voice** capture is planned and off in every build: Delupad records no audio, and none leaves the device.
 - **Links and web search** open in your browser and send the address or the selected text to the site you chose.
 
 The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/network.md](docs/architecture/network.md) list every host and switch.
 
-The download site counts downloads (file, version, country, curl or browser); the app sends nothing.
+The install address may count installer requests (country, curl or browser), and GitHub keeps its own download counts; the app sends nothing.
 
 ## Platforms
 
-- macOS, Windows and Linux desktop apps
+- macOS and Linux desktop apps
 - Web
 - Android app (the same GPUI code, run natively)
 
-A native iOS app is planned much later, after Android; until then the web build runs in a browser there. The beta package is macOS and Linux only. Feature status on each platform is in [docs/spec/parity.md](docs/spec/parity.md).
+The beta on GitHub Releases is macOS and Linux; Android beta builds go to testers directly. `platforms/windows` holds a manual packaging script, but no Windows build ships or is tested yet. A native iOS app is planned after Android; until then the web build runs in a browser there.
 
 ## Repo layout
 
 | Path | Contents |
 |---|---|
-| `apps/delu-pad/` | The GPUI app (desktop, web, Android): windows, editor, sidebar and settings. Began as a fork of Quiet.md, see [Credits](#credits) and [docs/architecture/APP.md](docs/architecture/APP.md) |
+| `apps/delu-pad/` | The GPUI app (desktop, web, Android): windows, editor, sidebar and settings. Began as a fork of Quiet.md, see [Credits](#credits) |
 | `apps/delu-cli/` | The `delu` command line for scripts and agents |
 | `crates/` | Core crates with no UI: `delu-md`, `delu-doc` (the document engine), `delu-core`, `delu-annot`, `delu-ai`, `delu-llm`, `delu-embed`, `delu-graph`, `delu-sync`, `delu-crypt`, `delu-git`, `delu-reader` and more |
 | `platforms/` | Per-OS packaging and the web build (`android`, `beta-host`, `linux`, `macos`, `web`, `windows`) |
 | `vendor/` | A pinned snapshot of Zed's GPUI with our patches ([vendor/PATCHES.md](vendor/PATCHES.md)) |
 | `design/` | Mockups and design notes |
-| `docs/` | Product brief, architecture, research and plans: start at [docs/README.md](docs/README.md) |
+| `docs/` | The brief, architecture, development and release docs: start at [docs/README.md](docs/README.md) |
 | `cicd/`, `scripts/`, `tools/`, `xtask/` | Local CI (Dagu), dev scripts, perf and test tools, repo guards |
 
 ## Build and test
@@ -132,7 +132,7 @@ cargo xtask core-wasm build
 
 `scripts/ci-local.sh` runs the full checks: the CI DAG, `cicd/ci.yaml`, on Dagu.
 
-Heavy builds share one queue. The queue runs at most two heavy tasks and three light tasks at a time, and six light tasks while no heavy task is running or queued. Each worktree can carry its own priority, so beta work can go first. See [build queue](docs/development/build-queue.md). `DELU_NO_QUEUE=1` bypasses the queue.
+Heavy builds share one queue: at most two heavy tasks and three light tasks at a time, and six light tasks while no heavy task is running or queued. See [build queue](docs/development/build-queue.md). `DELU_NO_QUEUE=1` bypasses the queue.
 
 User-facing strings go through `tr(zh, en)` in the app. English is the default and the fallback when a translation is missing. `cargo xtask guard english` checks that new strings follow the rule.
 
@@ -156,7 +156,7 @@ Dev builds include a **Perf HUD**: press `⌘⇧P` (`Ctrl+Shift+P` on a PC). Rel
 
 ## API keys for development
 
-Add each key once, in the macOS Keychain (Linux: `secret-tool`). Debug builds, live tests and evals all read it from there. No environment variables, no key files; the key is never an argument, in shell history, in the repo, in a log or in a crash report.
+Add each key once, in the macOS Keychain (Linux: `secret-tool`). The dev proxy, the live tests and the evals read it from there. No environment variables, no key files; the key is never an argument, in shell history, in the repo, in a log or in a crash report.
 
 ```sh
 scripts/keys.sh set anthropic      # hidden prompt; also openai, openrouter, opencode-go,
@@ -183,9 +183,8 @@ scripts/dev-proxy                  # web build: http://127.0.0.1:8830, the app's
 ## Docs
 
 - [docs/spec/BRIEF.md](docs/spec/BRIEF.md): the product and build brief. It is the spec.
-- [docs/product/FEATURES.md](docs/product/FEATURES.md): every feature by name, what it does and where it runs.
-- [docs/beta/tester-guide.md](docs/beta/tester-guide.md): installing the beta on macOS and Linux. The beta builds are hosted on the maintainers' beta host; the guide says where.
-- [docs/README.md](docs/README.md): the docs index (architecture, research, plans, specs).
+- [docs/beta/tester-guide.md](docs/beta/tester-guide.md): installing the beta on macOS, Linux and Android, and reporting a bug.
+- [docs/README.md](docs/README.md): the docs index.
 - [design/](design/): mockups. Visual tokens are in [design/design-notes.md](design/design-notes.md).
 
 ## Contributing

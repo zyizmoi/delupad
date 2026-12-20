@@ -1,7 +1,6 @@
 //! Envelope merge matrix: BOM, front matter, and per-line EOLs through `merge_markdown`.
 //!
-//! The generator is hand-rolled and deterministic (§6.1 of
-//! `docs/architecture/note-envelope.md`): a seed picks every dimension, and the explicit
+//! The generator is hand-rolled and deterministic: a seed picks every dimension, and the explicit
 //! case list crosses the small ones. Every case asserts that the merge really reaches
 //! `split` (no early return), so a green run is not vacuous.
 

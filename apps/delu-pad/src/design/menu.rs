@@ -1776,7 +1776,7 @@ fn shortcut_text(s: SharedString, c: Hsla) -> Div {
 }
 
 /// A small heading over a group of rows (`DropdownMenuLabel`: px-2 py-1.5, text-xs, `muted-foreground`;
-/// font-medium wants a 500 weight, see DESIGN_SYSTEM.md).
+/// font-medium wants a 500 weight).
 #[derive(IntoElement)]
 pub struct MenuLabel {
     base: Stateful<Div>,

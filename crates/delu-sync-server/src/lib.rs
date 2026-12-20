@@ -1,4 +1,4 @@
-//! Delu Sync server core (sync-protocol §7.5, deploy doc §8): a pure
+//! Delu Sync server core (sync-protocol §7.5): a pure
 //! request→response handler over a [`Store`] port, with an in-memory store
 //! for conformance testing. The core knows nothing about sockets, SQL
 //! dialects or Cloudflare APIs — adapters translate their native request

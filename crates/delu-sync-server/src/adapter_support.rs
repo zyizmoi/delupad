@@ -1,4 +1,4 @@
-//! Shared adapter rules (slice-5 requirements, deploy doc §10): the
+//! Shared adapter rules (slice-5 requirements): the
 //! request-body cap, the per-source throttle classes for unauthenticated
 //! routes, and the `challenge_secret` parsing both adapters share. The core
 //! counts only authenticated buckets and per-pairing polls; everything a
@@ -267,9 +267,7 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
 
 /// Origins the adapters answer CORS for by default (slice 6): the local
 /// development range the web build is served on (ports 8840–8860, both
-/// loopback names). The hosted web origin joins this list with the
-/// hosted-beta hostname decision (deploy doc section 11 Q4); operators
-/// add their own origins through `cors_origins` (the axum binary's
+/// loopback names). Operators add their own origins through `cors_origins` (the axum binary's
 /// `DELU_SYNC_CORS_ORIGINS`, the Worker's same-named var), appended to
 /// these defaults. CORS is not the authorisation boundary — every data
 /// call still needs a device signature — so this list only decides

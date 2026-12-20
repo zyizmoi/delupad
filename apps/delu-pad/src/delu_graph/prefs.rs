@@ -1,5 +1,4 @@
-//! What the idea graph saves (docs/spec/specs/idea-visualisation.md 6.17; where each control
-//! is now: docs/spec/specs/ai-connections.md §10.2).
+//! What the idea graph saves.
 //!
 //! Pure data, shared with the web build. Saved with the other preferences.
 

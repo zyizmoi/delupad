@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One version for the whole repo. The root Cargo.toml [workspace.package].version is the source;
-# everything else is derived from it or checked against it (docs/spec/VERSIONING.md, section 3).
+# everything else is derived from it or checked against it.
 #
 #   scripts/version.sh                  show the version and every value derived from it
 #   scripts/version.sh print            the version, e.g. 0.1.0 or 0.2.0-beta.1

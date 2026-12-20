@@ -1,4 +1,4 @@
-//! Paper mode (docs/plans/paper-mode.md): the still caret, Auto following the power
+//! Paper mode: the still caret, Auto following the power
 //! signals, and the Settings rows. The pure decision and the level override are unit
 //! tests in `design/paper.rs` and `design/motion.rs`.
 

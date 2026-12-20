@@ -1,4 +1,4 @@
-//! Hot-patching hooks (feature `hotpatch`, dev builds only: docs/research/research-hot-reload.md).
+//! Hot-patching hooks.
 //!
 //! `dx serve --hot-patch` rebuilds only the changed functions and sends a jump table; code that
 //! runs inside [`call`] picks the patched functions up on its next call. On desktop GPUI wraps every

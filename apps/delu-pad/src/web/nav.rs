@@ -1,4 +1,4 @@
-//! The browser's history is the stack on the web (docs/spec/specs/navigation.md section 8).
+//! The browser's history is the stack on the web.
 //!
 //! Every move is a `pushState` with {delu: 1, seq} and a hash that holds an id, never a title
 //! (privacy: browser history is often synced). The app's own Back and Forward call

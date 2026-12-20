@@ -5,8 +5,7 @@
 //! build until Delupad is signed with an Apple Developer ID and notarised (owner decision,
 //! 14 Dec 2026; `cargo xtask guard no-updater` proves the shipped graphs keep it off, so a
 //! beta or release binary contains no update check, no Settings row and no Sparkle path).
-//! Dev recipes and tests may turn the feature on. The design is
-//! `docs/spec/specs/release-feed.md`: a Settings switch that is off by default, one HTTPS
+//! Dev recipes and tests may turn the feature on. The design: a Settings switch that is off by default, one HTTPS
 //! host from `cicd/network-allowlist.txt`, an Ed25519 signature check on the feed and on
 //! every artifact, at most one automatic check a day from launch events, and the host
 //! listed in `docs/architecture/network.md`. The feed URL and the release public key are
@@ -21,7 +20,7 @@
 /// `cargo deny`): numeric core first, then dot-separated pre-release identifiers compared
 /// numerically or lexically (numbers below words, a longer list above its own prefix), a
 /// release above every pre-release of it, build metadata after `+` ignored. That gives the
-/// channel order in docs/spec/VERSIONING.md §7 (`-alpha.N` < `-beta.N` < `-rc.N` < release,
+/// channel order in docs/development/versioning.md (`-alpha.N` < `-beta.N` < `-rc.N` < release,
 /// `-nightly.YYYYMMDD` between beta and rc of the same core, and a pre-release of the next
 /// core above the last stable). Anything that is not strict SemVer (a short core like `0.2`,
 /// a leading zero like `0.2.0-beta.01`) is never newer, in either direction. Used by the
@@ -629,7 +628,7 @@ mod tests {
 
     #[test]
     fn versions_follow_semver_precedence() {
-        // SemVer 2.0.0 §11, in the channel order of VERSIONING.md §7. Every pair is
+        // SemVer 2.0.0 §11, in the channel order of docs/development/versioning.md. Every pair is
         // checked both ways below.
         let ascending = [
             "0.2.0-alpha",

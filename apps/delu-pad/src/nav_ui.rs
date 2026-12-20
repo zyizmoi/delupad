@@ -1,5 +1,4 @@
-//! The Back and Forward arrows of the top bar, and the history list under them
-//! (docs/spec/specs/navigation.md section 6.1; DESIGN.md 10b; design/mockup-navigation.html).
+//! The Back and Forward arrows of the top bar, and the history list under them.
 //!
 //! The arrows are arrows, not chevrons ("arrows are history, a chevron has a name"). Both are
 //! always drawn: a greyed one keeps its plain tooltip, so the bar never shifts. The list opens on

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collects the CONSTITUTION budgets for a release (docs/spec/VERSIONING.md, section 11).
+# Collects the CONSTITUTION budgets for a release.
 #   scripts/release-budgets.sh X.Y.Z [--dist DIR] [--apk FILE] [--installer FILE] [--epoch N]
 #                                    [--set key=value ...] [--table]
 # Writes docs/releases/budgets/X.Y.Z.json and prints the Markdown table for the release notes (stdout).
@@ -8,7 +8,7 @@
 # What a script can measure it does: the web folder, wasm (raw and brotli), the APK and the installer, from
 # the files you point at (--dist defaults to dist/delu-web, the release-web DAG's output; the same numbers
 # scripts/size-gate.py checks against cicd/budgets.json). The rest are manual
-# measurements (tools/perf, docs/architecture/PERFORMANCE.md, delu-evals): record them with --set key=value, e.g.
+# measurements: record them with --set key=value, e.g.
 #   --set idle_mem_mb=148.9 --set typing_p50_ms=5.06
 # Values already in X.Y.Z.json are kept on a re-run. A metric with no number is "not measured".
 # MB means 1,000,000 bytes. A row is "worse" when it moved the wrong way by more than 2 % against the last

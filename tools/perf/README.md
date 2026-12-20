@@ -14,7 +14,7 @@ launch the app run it against a temporary library (`DELU_HOME`) and stop only th
 | `android_energy_probe.py` | Pixel energy per power rail for one scenario | Pixel perf step |
 | `android_frames_probe.py` | Pixel navigation frames (drawer open, note switch) | Pixel perf step |
 | `perfetto_tp.py` | The pinned `trace_processor_shell` for the two Android probes, SHA-256 checked before it runs | imported |
-| `gen_library.py`, `gen_scenarios.py`, `gen_gallery.py`, `gen_photo_library.py`, `gen_code_tree.py` | Fixture libraries (docs/architecture/PERFORMANCE.md) | by hand and the perf DAG |
+| `gen_library.py`, `gen_scenarios.py`, `gen_gallery.py`, `gen_photo_library.py`, `gen_code_tree.py` | Fixture libraries | by hand and the perf DAG |
 | `launch/` | Launch-time tooling (its own README) | by hand |
 
 Unit tests (no app, no device):

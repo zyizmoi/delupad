@@ -8,7 +8,7 @@
 //! Every other path the app
 //! derives from the home directory (preferences, logs, caches) is pointed into that storage too.
 //! Opening a folder of the user's own through the Storage Access Framework and syncing it come
-//! later (docs/research/research-android-port.md).
+//! later.
 #![allow(
     unsafe_code,
     reason = "JNI and the NDK glue: the activity entry point and the Java bridges are C ABI calls"

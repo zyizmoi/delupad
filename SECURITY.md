@@ -16,7 +16,7 @@ on (docs/architecture/network.md). A report that shows any of these broken is th
 
 - a way for the app, a synced device or a malformed note to change, corrupt or delete a note unasked;
 - a key, token or note text reaching a place it should not (a log, a crash report, a URL, a request to the wrong host);
-- a flaw in Delu Sync's encryption or pairing (docs/spec/specs/ has the protocol), or in the self-hostable server;
+- a flaw in Delu Sync's encryption or pairing (docs/spec/sync-protocol.md has the protocol), or in the self-hostable server;
 - a way to run code through a note, a link, an image or a pasted file.
 
 ## Supported versions

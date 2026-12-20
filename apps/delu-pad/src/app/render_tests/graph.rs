@@ -925,7 +925,7 @@ fn a_touch_tap_on_a_phone_graph_note_selects_it(cx: &mut TestAppContext) {
 
 /// The page scrollbar: at rest its thumb is not drawn; dragged half way down the track, the page
 /// stands half way through it. Phase 1's check that the page element still feeds the same thumb
-/// and lands a drag where it did (`docs/plans/note-page-element.md`).
+/// and lands a drag where it did.
 #[gpui::test]
 fn dragging_the_page_thumb_lands_the_page_where_the_thumb_goes(cx: &mut TestAppContext) {
     use crate::design::scroll::{PAD, THUMB, WINDOW_R, ends_for};

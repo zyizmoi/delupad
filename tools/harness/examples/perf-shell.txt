@@ -1,5 +1,4 @@
-# The app shell on a 5,000-note vault: what a frame redraws when only a small part of the window changes
-# (docs/architecture/perf-shell-plan.md, cicd/perf.yaml, tools/perf/perf_run.py bench). Each `bench` line
+# The app shell on a 5,000-note vault: what a frame redraws when only a small part of the window changes. Each `bench` line
 # reports frame times, the root's own render time and how many times each view rendered or was reused.
 # Library: the bench vault (5,000 notes plus "Perf Short" and "Perf Ten Thousand Words").
 # 1440 wide: the Wide layout (from 1324) has the desktop sidebar; narrower windows get the touch one

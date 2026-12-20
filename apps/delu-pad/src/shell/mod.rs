@@ -8,7 +8,7 @@
 //! sidebar, the top bar and the status bar are such views ([`region`]); each calls today's
 //! builder on the Workspace and follows the Workspace through `cx.observe`, which fires when the
 //! Workspace itself notifies and not when a child (the editor's caret blink, the Graph's pan)
-//! does. See docs/architecture/perf-shell-plan.md.
+//! does.
 
 pub(crate) mod chrome;
 // Unused until its first caller lands (A05-08): compiled only for tests so

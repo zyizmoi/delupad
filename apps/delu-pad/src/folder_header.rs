@@ -13,7 +13,7 @@ use gpui::{prelude::FluentBuilder, *};
 /// The `RowMenu::from` of a folder page's header "…".
 pub(crate) const TB_MORE: &str = "tb-more";
 
-/// The palette's visible front door (docs/spec/specs/empty-states.md §6): a button styled
+/// The palette's visible front door: a button styled
 /// like the sidebar's search field — "Search or do anything…" with the ⌘K chip on pointer
 /// layouts (on touch only with a hardware keyboard, the sidebar's existing gate). Clicking
 /// opens the palette, as ⌘K does; it is never a text input. Headers show it only when the
@@ -127,8 +127,7 @@ impl Workspace {
         let icon_btn = crate::ui::header_icon;
         // Menu state at render: a popover's outside press clears it on mouse-down, before a click would fire.
         let view_open = self.folder_page.view_menu;
-        // The palette's header entry exists only when the sidebar is not beside the page
-        // (specs/empty-states.md §6): beside it, the sidebar field is the one labelled
+        // The palette's header entry exists only when the sidebar is not beside the page: beside it, the sidebar field is the one labelled
         // entry and this header carries no second trigger. Field form at 1000 px pane and
         // up, today's search icon below that. Below the batch-bar width the header drops
         // the icon instead (the drawer's search field and the palette stay): the folder

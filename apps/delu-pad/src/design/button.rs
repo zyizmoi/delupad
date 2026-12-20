@@ -35,7 +35,7 @@ pub enum ButtonSize {
     Default,
     /// h-8: panels.
     Sm,
-    /// 28: toolbars, a panel's tools (ours: shadcn has 24 and 32, see DESIGN_SYSTEM.md).
+    /// 28: toolbars, a panel's tools (ours: shadcn has 24 and 32).
     Tool,
     /// h-6 (`xs` / `icon-xs`): the small ✕ and arrows inside a field or a bar; text-xs, 12pt glyphs.
     Xs,

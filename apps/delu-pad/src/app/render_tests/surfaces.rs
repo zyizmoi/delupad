@@ -1176,7 +1176,7 @@ fn the_sidebar_graph_hint_writes_no_cmd_glyph_off_a_mac(cx: &mut TestAppContext)
     set_key_hints_for_test(None);
 }
 
-// ---- GPU UI ideas D1–D3 (docs/plans/gpu-ui-ideas.html)
+// ---- GPU UI ideas D1–D3
 
 /// D1: the thinking pad takes one breath of its soft field — present at the start and the middle,
 /// gone by the end — and then holds still with no field and no further frames.

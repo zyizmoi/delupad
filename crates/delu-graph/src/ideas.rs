@@ -1,5 +1,5 @@
 //! Idea extraction: one note's prose split into ideas, deterministically, from its Markdown
-//! structure (`docs/plans/graph-idea-nodes.md` 1.2, 2). No model call, no tokens, no clock:
+//! structure. No model call, no tokens, no clock:
 //! the same note text always yields the same drafts, on every device. A draft is a byte range
 //! whose plain text (markup stripped, never rewritten) makes one point.
 //!
@@ -654,8 +654,7 @@ fn char_range(text: &str, bytes: &Range<usize>) -> (usize, usize) {
     (start, start + len)
 }
 
-/// Matches previous idea refs against new drafts of the same note (`docs/plans/
-/// graph-idea-nodes.md` 3.2): same-hash pairing first, then anchor location for the rest.
+/// Matches previous idea refs against new drafts of the same note : same-hash pairing first, then anchor location for the rest.
 /// Returns one durable id per draft, in draft order, plus the match report. Deterministic:
 /// the same inputs always give the same ids, on every device.
 #[must_use]

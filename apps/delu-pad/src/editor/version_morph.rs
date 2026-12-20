@@ -1,5 +1,5 @@
 //! The morph table: how one changed block blends between two versions while
-//! the History scrubber moves (docs/plans/history-scrub.md §3.3).
+//! the History scrubber moves.
 //!
 //! A [`MorphBlock`] is built once per version pair and width; a frame only
 //! reads it. [`frame`] is pure: at blend `t` (0 is the older version, 1 the

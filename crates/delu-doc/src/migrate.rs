@@ -1118,10 +1118,10 @@ mod tests {
 
     /// A user's own `docs/` of notes, an `index.json` and a `format.json` at the top.
     fn user_files(root: &Path) {
-        crate::vfs::create_dir_all(root.join("docs/plans")).unwrap();
+        crate::vfs::create_dir_all(root.join("docs/notes")).unwrap();
         crate::vfs::write(root.join("docs/Meeting.md"), "# Meeting\n").unwrap();
         crate::vfs::write(root.join("docs/v1.2 plan.md"), "# Plan\n").unwrap();
-        crate::vfs::write(root.join("docs/plans/a.md"), "# A\n").unwrap();
+        crate::vfs::write(root.join("docs/notes/a.md"), "# A\n").unwrap();
         crate::vfs::write(root.join("index.json"), r#"{"pages": [], "version": 2}"#).unwrap();
         crate::vfs::write(
             root.join("format.json"),
@@ -1136,7 +1136,7 @@ mod tests {
         for f in [
             "docs/Meeting.md",
             "docs/v1.2 plan.md",
-            "docs/plans/a.md",
+            "docs/notes/a.md",
             "index.json",
             "format.json",
             "trash/old.md",

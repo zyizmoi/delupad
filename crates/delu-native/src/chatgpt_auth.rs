@@ -5,8 +5,7 @@
 //! Everything here is a pure request builder or response parser over `delu-ports` types, so it
 //! is testable without a network. The loopback listener is [`crate::LoopbackRedirect`].
 //!
-//! Facts come from OpenAI's SIWC docs for open-source apps (read 2026-12-14; see
-//! `docs/spec/specs/chatgpt-signin-conformance.md` for the requirement-by-requirement audit):
+//! Facts come from OpenAI's SIWC docs for open-source apps (read 2026-12-14):
 //! dynamic client registration with `dynamic_agent_client`, PKCE S256, a loopback redirect on
 //! `127.0.0.1`, scope `chatgpt.tokens.use.direct` required, one-hour access tokens and rotating
 //! 30-day refresh tokens, and ID-token validation against OpenAI's JWKS. The callback parameter

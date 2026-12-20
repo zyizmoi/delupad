@@ -1,5 +1,4 @@
-//! The Graph's own menu: how the canvas looks and when it tidies itself
-//! (docs/spec/specs/ai-connections.md §10.2; these switches were on a Settings page).
+//! The Graph's own menu: how the canvas looks and when it tidies itself.
 
 use std::cell::Cell;
 use std::rc::Rc;

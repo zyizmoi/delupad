@@ -73,7 +73,7 @@ pub(crate) struct WorkCounts {
 pub(crate) struct SidecarVault {
     mem: MemoryVault,
     root: Option<PathBuf>,
-    /// What this build may do with the vault's sidecars (the data format epoch, VERSIONING.md 6.3).
+    /// What this build may do with the vault's sidecars (the data format epoch).
     access: Access,
     /// Roots whose `.delu/format.json` this vault has checked (or written).
     stamped: Arc<std::sync::Mutex<std::collections::HashSet<PathBuf>>>,
@@ -598,7 +598,7 @@ fn write_atomic(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     })
 }
 
-/// How long an epoch backup is kept (VERSIONING.md 6.3.1: 30 days).
+/// How long an epoch backup is kept (30 days).
 const EPOCH_BACKUP_DAYS_MS: u64 = 30 * 86_400_000;
 
 /// The epoch `root`'s vault stands at: a missing `format.json` is epoch 1.

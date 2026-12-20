@@ -9,7 +9,7 @@ usage: design-diff.py <frame> <screenshot.png> [--out pair.png] [--mask x0,y0,x1
 page at the frame's logical size (390x844, 820x1180, 1180x820) at scale 1. The frame's screen is
 cut out of the bezel and reduced to the same size. Both images are blurred (Gaussian 2.2 px) and a
 pixel counts only when no shift of the other image by up to 2 px makes it match (24 per channel),
-so antialiasing and 1-2 px glyph offsets drop out (docs/spec/design-parity.md). --mask hides a box
+so antialiasing and 1-2 px glyph offsets drop out. --mask hides a box
 (logical px) in both images: the mockup's own status bar, home indicator and keyboard sketch.
 Needs numpy, scipy and Pillow. Prints "frame: size raw real" and writes the pair image
 (design | web | real difference in red).

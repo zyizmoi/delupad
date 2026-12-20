@@ -21,7 +21,7 @@ pub(crate) struct ModelFile {
     pub(crate) bytes: u64,
 }
 
-/// The pinned model files (docs/architecture/embeddings.md).
+/// The pinned model files.
 pub(crate) const MODEL_FILES: [ModelFile; 2] = [
     ModelFile {
         name: "model.safetensors",
