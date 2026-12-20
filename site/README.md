@@ -104,7 +104,7 @@ What `worker/cloudflare.config.ts` declares:
 - `assets.runWorkerFirst: ["/e"]`: only the click endpoint runs the Worker first; every page, picture and font comes straight from the assets with no Worker call. (`run_worker_first` becomes `worker.assets.runWorkerFirst`.)
 - `env.ASSETS: bindings.assets()` and, in `worker/wrangler.config.ts`, `assetsDirectory: "../dist"`: the Astro build, served as static assets. (`assets.directory` is a build setting and lives in `wrangler.config.ts`, not in `cloudflare.config.ts`.)
 - `env.CLICKS: bindings.analyticsEngineDataset({ name: "delupad_clicks" })`: the click counts. There is nothing to create first; the dataset is created on the first write.
-- `domains: ["beta.example.com"]`: the custom domain (a placeholder: put the deployment's own domain here, and set `PUBLIC_SITE_URL`, `PUBLIC_SITE_HOST`, `PUBLIC_CREDIT_NAME` and `PUBLIC_CREDIT_URL` when building). It is applied when the Worker is deployed, and Cloudflare creates the DNS record and certificate.
+- `domains: ["beta.example.com"]`: the custom domain (a placeholder: put the deployment's own domain here, and set `PUBLIC_SITE_URL` and `PUBLIC_SITE_HOST` when building). It is applied when the Worker is deployed, and Cloudflare creates the DNS record and certificate.
 - `observability.enabled: false`: no request logs, which would hold IP addresses and user agents.
 
 To deploy (only on the owner's go; live since 14 December 2026):

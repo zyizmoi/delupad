@@ -17,12 +17,6 @@ export const clicks = {
   hosts: [...(import.meta.env.PUBLIC_SITE_HOST ? [import.meta.env.PUBLIC_SITE_HOST as string] : []), "localhost:8787", "127.0.0.1:8787"],
 } as const;
 
-/** The footer credit. The repository default names the project; a deployment sets PUBLIC_CREDIT_NAME and PUBLIC_CREDIT_URL at build time, so a personal credit lives in that build's config and not in the source. */
-export const credit = {
-  name: (import.meta.env.PUBLIC_CREDIT_NAME as string | undefined) || "Delupad contributors",
-  url: (import.meta.env.PUBLIC_CREDIT_URL as string | undefined) || "https://github.com/zyizmoi/delupad",
-} as const;
-
 /** The local AI wording switch (see `site.localAi`): true shows it, false removes it cleanly. */
 export const localAi = site.localAi;
 
