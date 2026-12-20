@@ -3,11 +3,16 @@
 //! library or the real keychain. Release, beta and `personal` builds keep their normal
 //! behaviour exactly.
 //!
-//! This follows Zed's dev channel, which keeps its own data apart from the installed app
-//! (`crates/paths/src/paths.rs`) and gives dev builds a credentials provider that skips the
-//! keychain unless `ZED_DEVELOPMENT_USE_KEYCHAIN` opts back in
-//! (`crates/zed_credentials_provider/src/zed_credentials_provider.rs`). Departure: there is no
-//! opt-in to the real library, because AGENTS.md says never to touch one.
+//! This follows Zed's Dev channel, read at zed-industries/zed commit 424843ec7fd8:
+//! - keys: a Dev build gets a development credentials provider that skips the keychain unless
+//!   `ZED_DEVELOPMENT_USE_KEYCHAIN` opts back in
+//!   <https://github.com/zed-industries/zed/blob/424843ec7fd80495be12ed3d7daaa4f4dbc4dacf/crates/zed_credentials_provider/src/zed_credentials_provider.rs#L14-L59>
+//! - data: Zed's `paths::data_dir` is one place that `set_custom_data_dir` (`--user-data-dir`)
+//!   moves; it has no scratch default for Dev
+//!   <https://github.com/zed-industries/zed/blob/424843ec7fd80495be12ed3d7daaa4f4dbc4dacf/crates/paths/src/paths.rs#L103-L144>
+//!
+//! Departures, by the owner's decision (21 Dec): a dev build also defaults the library to a
+//! scratch folder, and there is no opt-in to the real library (AGENTS.md: never touch one).
 //!
 //! `DELU_HOME` and `DELU_IN_MEMORY_SECRETS` stay explicit overrides: `DELU_HOME` names any
 //! library, and `DELU_IN_MEMORY_SECRETS=1` forces memory keys in every build.
