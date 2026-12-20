@@ -3,8 +3,8 @@
 # workerd (wrangler dev --local): no deploy, no account resource.
 # Usage: scripts/workerd-conformance.sh [PORT]   (default 8841)
 #
-# The whole run (worker-build included) is ONE build-queue task, the
-# way platforms/web/build.sh queues itself (m6); state lives in a
+# The whole run (worker-build included) is one task, the
+# way platforms/web/build.sh runs; state lives in a
 # per-run --persist-to directory, never in the crate.
 set -eu
 
@@ -12,9 +12,8 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 crate=$(dirname -- "$here")
 repo=$(CDPATH='' cd -- "$crate/../.." && pwd)
 
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  exec "$repo/scripts/queue.sh" sh "$here/workerd-conformance.sh" "$@"
-fi
+. "$repo/scripts/local-env.sh"
+delu_run_queued sh "$here/workerd-conformance.sh" "$@"
 
 cd "$crate"
 export PATH="$HOME/.cargo/bin:$PATH"

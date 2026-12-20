@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Headless distro matrix for the packaged Linux tarball and AppImage, one queued task on this Mac.
+# Headless distro matrix for the packaged Linux tarball and AppImage, one task on this Mac.
 #
 #   scripts/linux-distro-matrix.sh [--arch x86_64|aarch64] [--profile dist|test]
 #   just linux --distro-matrix            build, then run this on both artefacts
@@ -13,9 +13,9 @@ set +x
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  exec "$root/scripts/queue.sh" "$here/linux-distro-matrix.sh" "$@"
-fi
+# shellcheck source=local-env.sh
+. "$here/local-env.sh"
+delu_run_queued "$here/linux-distro-matrix.sh" "$@"
 
 arch=x86_64
 profile=dist

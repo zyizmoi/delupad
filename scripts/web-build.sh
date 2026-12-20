@@ -3,7 +3,7 @@
 set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$root/scripts/cargo-cache.sh"
+. "$root/scripts/local-env.sh"
 out="${1:-$root/target/web-release}"
 "$root/platforms/web/build.sh" "$out"
 # A release page never carries the watcher's reload poll, even if a build copied target/web-dev by mistake.

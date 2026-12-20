@@ -2,8 +2,7 @@
 # Beta macOS package: the dist build with the `beta` Cargo feature (sync greyed out,
 # "Coming soon"; no sync round can start), packed by scripts/release.sh as an ad-hoc signed,
 # unnotarized .dmg (and the updater .zip from the same bundle) for the tester guide in
-# docs/beta/. One run is one build, queued as one heavy task by scripts/release.sh and labelled
-# `beta-mac <version>` (docs/development/build-queue.md); the artefacts land in a dist-release.*
+# docs/beta/. One run is one build, made by scripts/release.sh; the artefacts land in a dist-release.*
 # folder in the repo root (git-ignored), named by scripts/version.sh with the -unsigned marker.
 #
 #   scripts/beta-mac.sh        arm64 (or the host arch) .dmg; MACOS_TARGET=x86_64-apple-darwin for Intel
@@ -32,8 +31,4 @@ export DELU_APP_FEATURES=beta
 # shellcheck source=lib/channel.sh
 . scripts/lib/channel.sh
 mark_beta .
-# The label names the cut on the one queued task release.sh creates (`beta-mac 0.2.0-beta.1`,
-# or `beta-mac 0.1.0-beta` for a plain version). A caller's DELU_QUEUE_LABEL wins. Priority is not
-# set here: scripts/queue.sh takes DELU_QUEUE_PRIORITY, then the per-worktree priority file, so the
-# beta cut keeps its place.
-exec env "DELU_QUEUE_LABEL=${DELU_QUEUE_LABEL:-beta-mac $BETA_VERSION}" scripts/release.sh
+exec scripts/release.sh

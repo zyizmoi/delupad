@@ -13,16 +13,13 @@
 # has no Android toolchain.
 set -eu
 here=${0:A:h}; root=${here:h}
-# The whole check is one queued task (docs/development/build-queue.md), like the APK build.
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  exec "$root/scripts/queue.sh" "$here/android-check.sh" "$@"
-fi
+. "$here/local-env.sh"
+delu_run_queued "$here/android-check.sh" "$@"
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$here/cargo-cache.sh"
 cd "$root"
 
 # A missing toolchain is a notice locally, and a failure where the check is required (CI sets
-# DELU_ANDROID_CHECK_REQUIRED=1, cicd/ci.yaml): there a skip would leave the gate green having compiled nothing.
+# DELU_ANDROID_CHECK_REQUIRED=1, the local CI): there a skip would leave the gate green having compiled nothing.
 notice() {
   if [ "${DELU_ANDROID_CHECK_REQUIRED:-0}" = 1 ]; then
     echo "android-check: $1; the check is required here (DELU_ANDROID_CHECK_REQUIRED=1)" >&2

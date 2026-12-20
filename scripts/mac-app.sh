@@ -3,24 +3,14 @@
 #   scripts/mac-app.sh             build and bundle (does not launch it)
 #   OPEN=1 scripts/mac-app.sh      also quit the running copy of this bundle and open the new one; needs
 #                                  DELU_HOME on a scratch library (target/, the checkout, $TMPDIR), which it
-#                                  launches with, or DELU_OWNER_REAL_LIBRARY=1 (the owner: open on the default
-#                                  library). scripts/lib/dev-library.sh holds the check.
+#                                  launches with. scripts/lib/dev-library.sh holds the check.
 # The bundle matches the one scripts/release.sh writes, minus the delu CLI, the document types,
 # notarization and the DMG. OPEN quits only this bundle's executable; other copies of Delupad stay up.
-# The whole build+bundle is one queued heavy task (docs/development/build-queue.md), like the web
-# and release builds; DELU_NO_QUEUE=1 runs it directly here.
 set -e
 root=${0:A:h:h}
-# One queued heavy task for the whole build; inside it DELU_QUEUED=1 runs cargo direct through
-# the shim cargo-cache.sh puts first, so nothing queues twice.
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  if [ -z "${DELU_QUEUE_LABEL:-}" ]; then
-    export DELU_QUEUE_LABEL="mac-app $("$root/scripts/version.sh" print)"
-  fi
-  exec "$root/scripts/queue.sh" "$root/scripts/mac-app.sh" "$@"
-fi
+. "$root/scripts/local-env.sh"
+delu_run_queued "$root/scripts/mac-app.sh" "$@"
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$root/scripts/cargo-cache.sh"
 app=$root/apps/delu-pad
 out=$root/target/delu-mac
 bundle=$out/"Delupad.app"
@@ -92,7 +82,7 @@ echo "built $bundle ($stamp)"
 
 if [ "${OPEN:-0}" = 1 ]; then
   . "$root/scripts/lib/dev-library.sh"
-  dev_library_scratch_or_owner "$root" "${DELU_HOME:-}" mac-app.sh
+  dev_library_scratch_only "$root" "${DELU_HOME:-}" mac-app.sh
   # Sends SIGTERM to processes whose command line starts with this bundle's executable, then waits.
   # Only processes whose command line starts with this bundle's executable: SIGTERM, then wait for them to end.
   bundle_pids() {
@@ -104,11 +94,7 @@ if [ "${OPEN:-0}" = 1 ]; then
   i=0
   while [ -n "$(bundle_pids)" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
   if [ -n "$(bundle_pids)" ]; then echo "$exe is still running; not opening" >&2; exit 1; fi
-  if [ -n "${DELU_HOME:-}" ] && [ "${DELU_OWNER_REAL_LIBRARY:-0}" != 1 ]; then
-    # A scratch library: start the bundle's executable on it directly (open would drop DELU_HOME).
-    env DELU_HOME="$DELU_HOME" DELU_IN_MEMORY_SECRETS=1 "$exe" >"$out/delu-pad.log" 2>&1 &
-    echo "running pid $! on $DELU_HOME (output in $out/delu-pad.log)"
-  else
-    open "$bundle"
-  fi
+  # A scratch library: start the bundle's executable on it directly (open would drop DELU_HOME).
+  env DELU_HOME="$DELU_HOME" DELU_IN_MEMORY_SECRETS=1 "$exe" >"$out/delu-pad.log" 2>&1 &
+  echo "running pid $! on $DELU_HOME (output in $out/delu-pad.log)"
 fi

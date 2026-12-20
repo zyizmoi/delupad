@@ -3,7 +3,7 @@
 set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$root/scripts/cargo-cache.sh"
+. "$root/scripts/local-env.sh"
 (cd "$root" && cargo build -p delu-pad)
 # The default members: every library crate, the CLI and xtask (not the GPUI app).
 (cd "$root" && cargo test)

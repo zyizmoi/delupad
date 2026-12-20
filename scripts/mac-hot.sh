@@ -11,7 +11,7 @@
 set -e
 root=${0:A:h:h}
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$root/scripts/cargo-cache.sh"
+. "$root/scripts/local-env.sh"
 # The demo by default; the same choice, seeding and safety check as `just dev` (scripts/lib/dev-library.sh).
 . "$root/scripts/lib/dev-library.sh"
 dev_library_path "$root"
@@ -32,13 +32,10 @@ stamp=$("$root/scripts/version.sh" stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$("$root/scripts/version.sh" build-id); export DELU_BUILD_ID
 # dx 0.7.10 builds with an adhoc `desktop-dev` profile (inherits `dev`), the host target triple, no
 # default features, and Rust's `--target` layout. Cargo.toml names the profile, and this is the build
-# dx's first serve would do, sent through the pueue queue (one task) so the heavy compile waits its
-# turn instead of racing CI and the gates. dx then finds the dependency tree compiled; its own
-# workspace wrapper still recompiles our crates, which is the small part. The serve and its patch
-# rebuilds stay outside the queue, because they must answer at once on save. DELU_NO_QUEUE=1 runs
-# this build here and now.
+# dx's first serve would do, so the heavy compile happens once, up front. dx then finds the dependency tree compiled; its own
+# workspace wrapper still recompiles our crates, which is the small part.
 host=$(rustc -vV | sed -n 's/^host: //p')
-echo "hot: queued warm-up build (dx reuses it; DELU_NO_QUEUE=1 skips the queue)"
+echo "hot: warm-up build (dx reuses it)"
 cargo build --profile desktop-dev --config 'profile.desktop-dev.strip=false' \
   --target "$host" --no-default-features -p delu-pad --bin delu-pad \
   --features hotpatch,perf-hud

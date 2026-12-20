@@ -16,9 +16,8 @@
 #       again on RESET=1; any other folder gets the scratch filler library (platforms/web/delu-library plus
 #       demo_filler.py --native), seeded only when it is missing or empty. DRY_RUN=1 prints DELU_HOME and the
 #       choice, and writes nothing.
-#   dev_library_scratch_or_owner "$root" <path> <who>
-#       Returns 0 when <path> resolves under target, the checkout or $TMPDIR, or when the owner set
-#       DELU_OWNER_REAL_LIBRARY=1 for a hand run on a real library. Otherwise prints why <who> refuses
+#   dev_library_scratch_only "$root" <path> <who>
+#       Returns 0 when <path> resolves under target, the checkout or $TMPDIR. Otherwise prints why <who> refuses
 #       and exits 2 (AGENTS.md: never run the app against a real library). preview.sh and mac-app.sh use it.
 #
 # LIB=target/dev-library still opens the old scratch filler library.
@@ -43,9 +42,8 @@ dev_library_path() {
   esac
 }
 
-dev_library_scratch_or_owner() {
+dev_library_scratch_only() {
   local root=${1:A} path=$2 who=$3
-  [ "${DELU_OWNER_REAL_LIBRARY:-0}" = 1 ] && return 0
   if [ -n "$path" ]; then
     path=${path/#\~/$HOME}
     case "$path" in /*) ;; *) path="$root/$path" ;; esac
@@ -55,7 +53,7 @@ dev_library_scratch_or_owner() {
     esac
   fi
   echo "$who: refusing: library '${path:-the app default}' is not under target, the repo or \$TMPDIR (it may be a real library)." >&2
-  echo "$who: set DELU_HOME to a scratch library, or DELU_OWNER_REAL_LIBRARY=1 for an owner's hand run on a real one." >&2
+  echo "$who: set DELU_HOME to a scratch library." >&2
   exit 2
 }
 

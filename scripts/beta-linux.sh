@@ -2,8 +2,7 @@
 # Beta Linux package: the dist build with the `beta` Cargo feature (sync greyed out,
 # "Coming soon"; no sync round can start), packed by scripts/linux-build.sh as a tarball and
 # an AppImage for the tester guide in docs/beta/. Arguments pass through (--arch aarch64,
-# --profile test, --smoke, --preflight); one run is one container build and the whole run
-# queues itself like every linux-build.sh run, labelled `beta-linux <version>` here.
+# --profile test, --smoke, --preflight); one run is one container build.
 #
 #   scripts/beta-linux.sh                     x86_64 tarball and AppImage
 #   scripts/beta-linux.sh --arch aarch64      the same for arm64 Linux
@@ -19,6 +18,4 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=lib/channel.sh
 . scripts/lib/channel.sh
 mark_beta .
-# linux-build.sh queues the whole run as one heavy task; the label names the beta cut. Priority
-# is not set here: scripts/queue.sh takes DELU_QUEUE_PRIORITY, then the per-worktree file.
-exec env DELU_APP_FEATURES=beta "DELU_QUEUE_LABEL=${DELU_QUEUE_LABEL:-beta-linux $BETA_VERSION}" scripts/linux-build.sh "$@"
+exec env DELU_APP_FEATURES=beta scripts/linux-build.sh "$@"
