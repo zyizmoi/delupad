@@ -3,7 +3,7 @@
 # The two addresses of a beta, for the scripts that name them (beta-upload.sh, beta-ratelimit.sh,
 # test-beta-host.sh). Each has one written home, and this reads it from there instead of repeating it:
 #   - the install host, which serves install.sh and the update feed and nothing else, in
-#     platforms/beta-host/INSTALL_HOST (a placeholder until the owner names the domain);
+#     platforms/beta-host/INSTALL_HOST (delupad.app);
 #   - the releases address, where every release file lives, in the RELEASES_URL line of
 #     platforms/beta-host/install.sh (a tester pipes that file to sh, so it cannot source anything).
 # Sourced by bash.

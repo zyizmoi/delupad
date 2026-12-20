@@ -31,7 +31,7 @@ us.aws.cdn.hf.co
 # Delu Sync has no row: the app has no built-in server, and a server the user types needs
 # none, exactly as a typed git remote does not.
 
-# The install host (a placeholder, named once in platforms/beta-host/INSTALL_HOST). Not an
+# The install host (named once, in platforms/beta-host/INSTALL_HOST). Not an
 # app call: the tester runs platforms/beta-host/install.sh themselves (curl .../install.sh | sh)
 # and the app never fetches this host. The release files come from the GitHub Releases of
 # zyizmoi/delupad (github.com, allowed below). See docs/architecture/network.md.
@@ -39,8 +39,8 @@ us.aws.cdn.hf.co
 # /notes/<version>.html) when the updater feature ships after Developer ID signing; the
 # signed update archives are assets of the GitHub release. Shipped builds today make no
 # such request: the feature is compiled out (cargo xtask guard no-updater), and the feed
-# URL itself is injected from an untracked local config, never hard-coded in tracked sources.
-beta.example.com
+# URL is injected from an untracked local config.
+delupad.app
 
 # Not a network call by the app: the user's own browser opens these on a click
 # (link search box in the editor) or the host is placeholder text in a field.
