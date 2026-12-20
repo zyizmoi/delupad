@@ -10,10 +10,19 @@
 #   scripts/mutants.sh family <name|auto>  a family of the app on its long timeout (auto: by month)
 #   scripts/mutants.sh list              the modules and families
 #
+# key-grid (docs/development/key-grid-mutation.md): the code the key grids guard (design/focus.rs, menu.rs, the press
+# and hold handling, the sidebar keys), tested by the rule grid only (render_tests/keys_rule.rs, about 20 minutes of
+# CPU a mutant, 3 to 4 minutes on 8 threads). Its mutants are too many for one run: MUTANTS_RE keeps the ones whose
+# name matches. It runs in place (a copy of the tree builds cold, and the 218 MB test binary only relinks):
+#   MUTANTS_IN_PLACE=1 MUTANTS_TIMEOUT=900 MUTANTS_THREADS=8 MUTANTS_RE='<names>' scripts/mutants.sh module key-grid
+# Do not edit the tree while it runs. The log of each mutant (mutants.out/log/) names every cell the grid failed.
+#
 # Modules: delu-settings, nav-history, transfer (files of apps/delu-pad, tested by their own unit
 # tests only, so one mutant costs seconds), delu-doc (the whole crate), frontmatter (crates/delu-md).
 # MUTANTS_TEST_PACKAGES="a b" runs the tests of those packages for every mutant (cargo-mutants --test-package; the
 # default of frontmatter is delu-md, delu-doc and delu-core, which is where its note-id helpers are exercised).
+# MUTANTS_IN_PLACE=1 mutates the tree itself (cargo-mutants --in-place --baseline skip), MUTANTS_TIMEOUT=<s> sets the
+# per-mutant test timeout (a skipped baseline gives cargo-mutants none to scale), MUTANTS_THREADS=<n> the test threads.
 # MUTANTS_RE=<regex> keeps only the mutants whose name matches, e.g. MUTANTS_RE='frontmatter_(set|remove|get)'.
 # Output: target/mutants/<name>/mutants.out/ (missed.txt is the list of survivors, outcomes.json all).
 # Exit: 0 when the run finished (survivors are listed, not a failure: this is a review aid, not a
@@ -38,7 +47,9 @@ command -v cargo-mutants > /dev/null || {
 base=${MUTANTS_BASE:-main}
 out=${MUTANTS_OUT:-$root/target/mutants}
 # Each mutant is a test run of the filtered tests: the baseline time times this, at least 60 s.
-common=(--timeout-multiplier 4 --minimum-test-timeout 60 --jobs 1)
+common=(--timeout-multiplier 4 --minimum-test-timeout 60)
+# a fixed timeout replaces the scaled one (cargo-mutants refuses both)
+[ -z "${MUTANTS_TIMEOUT:-}" ] || common=(--timeout "$MUTANTS_TIMEOUT")
 
 # name -> package, file(s), cargo test arguments after the second --
 typeset -A pkg files filter testpkgs
@@ -49,6 +60,13 @@ pkg[delu-doc]=delu-doc;       files[delu-doc]='';                               
 # the front-matter editor every note write goes through (Article 7's delu-id line): a pure file, seconds a mutant
 pkg[frontmatter]=delu-md;     files[frontmatter]='crates/delu-md/src/frontmatter.rs';     filter[frontmatter]=''
 testpkgs[frontmatter]='delu-md delu-doc delu-core'
+# the rule grid's code: where the keys go (focus.rs), the menus that borrow them (menu.rs), the hold (held_keys.rs),
+# the sidebar's keys (tree_keys.rs) and the global shortcuts. Not app.rs (the press_* functions): a file with struct
+# literals brings cargo-mutants' "delete field" mutants whatever MUTANTS_RE says, and the 18 Dec run's press_* mutants
+# were all missed.
+pkg[key-grid]=delu-pad
+files[key-grid]='apps/delu-pad/src/design/focus.rs apps/delu-pad/src/design/menu.rs apps/delu-pad/src/held_keys.rs apps/delu-pad/src/tree_keys.rs apps/delu-pad/src/shortcuts.rs'
+filter[key-grid]='app::render_tests::card_keys::table::rule::'
 
 # The monthly families: a source family of the app with the tests that exercise it, on a long timeout
 # (a render test builds a whole Workspace). One per month, in this order.
@@ -94,6 +112,10 @@ case $cmd in
     for f in ${=files[$name]}; do args+=(-f "$f"); done
     # MUTANTS_RE narrows a run to the mutants whose name matches (cargo-mutants --re), e.g. one function
     [ -n "${MUTANTS_RE:-}" ] && args+=(--re "$MUTANTS_RE")
+    # (--jobs 1 is the default, and cargo-mutants refuses it with --in-place)
+    if [ "${MUTANTS_IN_PLACE:-0}" = 1 ]; then args+=(--in-place --baseline skip); else args+=(--jobs 1); fi
+    # test threads of the libtest run (the queue caps a heavy task at six unless the caller sets it)
+    [ -n "${MUTANTS_THREADS:-}" ] && export RUST_TEST_THREADS=$MUTANTS_THREADS
     for t in ${=MUTANTS_TEST_PACKAGES:-${testpkgs[$name]:-}}; do args+=(--test-package "$t"); done
     if [ "$cmd" = diff ]; then
       mb=$(git merge-base "$base" HEAD)
