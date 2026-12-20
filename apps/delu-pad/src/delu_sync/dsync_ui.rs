@@ -407,7 +407,12 @@ impl Workspace {
         if ui.sheet == DeluSheet::None
             && let Some(err) = &ui.delu_error
         {
-            rows.push(super::ui::row_pub("Delu Sync", err.clone(), div()));
+            // The line states the problem itself, as the mockup's error line does: no second
+            // "Delu Sync" title under the switch row it belongs to.
+            rows.push(
+                crate::settings::row_named(err.clone(), None, div(), "sync-row-title")
+                    .into_any_element(),
+            );
         }
         if p.delu_deleting {
             rows.push(super::ui::row_pub(

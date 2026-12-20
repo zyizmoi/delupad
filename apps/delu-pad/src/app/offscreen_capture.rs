@@ -837,7 +837,7 @@ fn note_page_offscreen() {
 /// Delu Sync native-frame captures for side-by-side mockup comparisons
 /// (review M4: evidence from the real native screens, not the web preview).
 /// macOS only, inert unless `DSYNC_SHOT` names a PNG. Env: `DSYNC_SCREEN`
-/// (off, on, on-advanced, git-warning, removed, consent, recovery,
+/// (off, off-advanced, no-server, on, on-advanced, git-warning, removed, consent, recovery,
 /// add, approve, join, join-waiting, join-done, consent-join, recover,
 /// recover-working, recover-done, consent-recover, remove, delete),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
@@ -877,11 +877,15 @@ fn dsync_offscreen() {
     crate::settings::load();
 
     let text = std::sync::Arc::new(gpui_platform_apple::AppleTextSystem::new());
-    let mut cx = HeadlessAppContext::with_platform(text, std::sync::Arc::new(()), || {
-        gpui_platform::current_headless_renderer()
-    });
+    // The real asset source and the test secret store, as the other settings captures use:
+    // the pictures are for the owner (icons must paint), and no keychain is touched.
+    let mut cx =
+        HeadlessAppContext::with_platform(text, std::sync::Arc::new(crate::assets::Assets), || {
+            gpui_platform::current_headless_renderer()
+        });
     cx.update(|cx| {
         crate::delu_fonts::load(cx);
+        crate::delu_settings::use_test_secrets(cx);
         cx.set_global(SharedStore::with_top_folders(
             delu_doc::top_folders::TopFolders::transient(),
         ));
@@ -920,7 +924,9 @@ fn dsync_offscreen() {
         .update(|app| ws0.read(app).sync_library_root())
         .map(|r| r.to_string_lossy().into_owned())
         .unwrap_or_else(|| lib.to_string_lossy().into_owned());
-    let on = !matches!(screen.as_str(), "off");
+    // Off, off-advanced and no-server are the unbound states: no vault, no server typed.
+    let unbound = matches!(screen.as_str(), "off" | "off-advanced" | "no-server");
+    let on = !unbound;
     // No auto-round in captures (it would fail without a session and stamp
     // the damaged-state sentence over the mockup's Synced line).
     ws0.update(&mut cx, |w, _cx| {
@@ -932,8 +938,13 @@ fn dsync_offscreen() {
     let _ = crate::delu_sync::prefs::update(|p| {
         p.delu_enabled = on;
         p.delu_root = root_s.clone();
-        p.delu_vault_id = "7K2Q4M9X8T3A6BPDK5R92W7C9H".into();
-        p.delu_vault_origin = "https://sync.example.com".into();
+        if unbound {
+            p.delu_vault_id = String::new();
+            p.delu_vault_origin = String::new();
+        } else {
+            p.delu_vault_id = "7K2Q4M9X8T3A6BPDK5R92W7C9H".into();
+            p.delu_vault_origin = "https://sync.example.com".into();
+        }
         p.delu_last_sync_secs = crate::time::now_ms() / 1000 - 180;
         p.delu_paused = false;
         p.delu_keep_both = false;
@@ -946,6 +957,28 @@ fn dsync_offscreen() {
         }
     });
     let ws = handle.root(&mut cx).expect("the workspace root");
+    // A frame, then the Plan note opens (as the AI settings capture does), so the Settings
+    // page opens over a window that has drawn and has a note behind it.
+    {
+        let any0: AnyWindowHandle = handle.into();
+        cx.update_window(any0, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .expect("a frame");
+        cx.run_until_parked();
+        if let Some(id) = cx.update(|app| {
+            ws.read(app)
+                .entries
+                .iter()
+                .find(|e| e.title == "Plan")
+                .map(|e| e.id.clone())
+        }) {
+            handle
+                .update(&mut cx, |w, window, cx| w.open(&id, window, cx))
+                .expect("the note opens");
+            cx.run_until_parked();
+        }
+    }
     ws.update(&mut cx, |w, cx| {
         w.open_settings(crate::settings::Page::General, cx);
         cx.notify();
@@ -1000,11 +1033,15 @@ fn dsync_offscreen() {
         "consent-recover" => Some(15),
         "remove" => Some(12),
         "delete" => Some(13),
-        "on-advanced" => Some(16),
+        "on-advanced" | "off-advanced" => Some(16),
         _ => None,
     });
     if let Some(which) = which {
         ws.update(&mut cx, |w, cx| w.dsync_show_for_test(cx, which));
+    }
+    if screen == "no-server" {
+        // Turn on pressed with the server field empty: the row's one-line stop.
+        ws.update(&mut cx, |w, cx| w.dsync_turn_on_begin(cx));
     }
     if screen == "removed" {
         ws.update(&mut cx, |w, cx| {
@@ -1014,9 +1051,21 @@ fn dsync_offscreen() {
         });
     }
     cx.run_until_parked();
-    std::thread::sleep(Duration::from_millis(600));
-    cx.run_until_parked();
+    // The app reads `crate::clock`, which in a test stands still until it is moved (the one
+    // clock): step it, and the executor's, through a second of frames so the page's arrival
+    // fade and the theme cross-fade finish, and the frames below are the settled picture.
     let any: AnyWindowHandle = handle.into();
+    for _ in 0..20 {
+        cx.advance_clock(Duration::from_millis(50));
+        crate::clock::advance(Duration::from_millis(50));
+        cx.update_window(any, |_, window, cx| {
+            window.draw(cx).clear(cx);
+        })
+        .expect("a settling frame");
+        cx.run_until_parked();
+    }
+    std::thread::sleep(Duration::from_millis(700));
+    cx.run_until_parked();
     for _ in 0..3 {
         cx.update(|app| {
             ws.update(app, |w, cx| {
