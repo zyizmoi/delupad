@@ -160,7 +160,7 @@ How it works:
 | `beta_download` | "Download the beta" (shown once `site.betaUrl` is set) | |
 | `foot_home` | Footer logo | |
 | `foot_top` | Footer "Back to top" | |
-| `credit_link` | Footer credit (`credit` in `src/config.ts`) | |
+| `credit_link` | Footer credit (`src/layouts/Base.astro`) | |
 
 The page says so in its footer: "This site counts anonymous visits and clicks."
 
