@@ -1,6 +1,6 @@
 # macOS App Sandbox
 
-The macOS build is sandboxed. The entitlements are in `platforms/macos/delu-pad.entitlements`. `scripts/release.sh` signs the app with them, for the ad-hoc CI package and for Developer ID alike, and fails if the seal lacks the sandbox key or the bundled `delu` tool has it. `cicd/release-native.yaml` (step `sandbox-entitlements-macos`) checks both again.
+The macOS build is sandboxed. The entitlements are in `platforms/macos/delu-pad.entitlements`. `scripts/release.sh` signs the app with them, for the ad-hoc CI package and for Developer ID alike, and fails if the seal lacks the sandbox key or the bundled `delu` tool has it. the native release build (step `sandbox-entitlements-macos`) checks both again.
 
 | Entitlement | Why |
 |---|---|
@@ -46,7 +46,7 @@ The sandboxed app cannot see the old `~/Library/Application Support/delu-pad` or
 
 ## Checking a signed build
 
-The app is not launched on a developer Mac; run these in the Tart VM (see [vm-testing](../development/vm-testing.md)).
+Do not run these against a real library on a developer Mac; use a macOS virtual machine or a scratch `DELU_HOME`.
 
 1. `SIGNING_IDENTITY=- scripts/release.sh`, then `codesign -d --entitlements - <Delupad.app>` shows the entitlements above, and `Contents/Resources` has `container-migration.plist`.
 2. First launch: the default library appears under `~/Library/Containers/app.delu.pad/Data/Documents/Delupad/notes`.

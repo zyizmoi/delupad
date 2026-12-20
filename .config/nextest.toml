@@ -14,9 +14,7 @@
 #   [test-groups]  key-grids = { max-threads = 4 }
 #   [[profile.default.overrides]]  filter = 'test(/::card_keys::table::/)'  test-group = 'key-grids'
 #
-# The repo's build queue takes `cargo nextest run` like `cargo test` (scripts/cargo-cache.sh puts the
-# queue shim first on PATH; docs/development/build-queue.md). Doctests are not run by nextest: run
-# `cargo test --doc` for those.
+# Doctests are not run by nextest: run `cargo test --doc` for those.
 #
 # Sources: https://nexte.st/docs/features/slow-tests/ (slow-timeout), .../configuration/test-groups/
 # (test groups), .../machine-readable/junit/ (JUnit), .../features/retries/ (retries).

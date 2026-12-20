@@ -109,76 +109,19 @@ The beta on GitHub Releases is macOS and Linux; Android beta builds go to tester
 | `vendor/` | A pinned snapshot of Zed's GPUI with our patches ([vendor/PATCHES.md](vendor/PATCHES.md)) |
 | `design/` | Mockups and design notes |
 | `docs/` | The brief, architecture, development and release docs: start at [docs/README.md](docs/README.md) |
-| `cicd/`, `scripts/`, `tools/`, `xtask/` | Local CI (Dagu), dev scripts, perf and test tools, repo guards |
+| `scripts/`, `tools/`, `xtask/` | Dev scripts, perf and test tools, repo guards |
 
-## Build and test
+## Build from source
 
-You need Rust 1.100.1. `rust-toolchain.toml` pins it, and rustup installs it on first use, with clippy, rustfmt and the wasm32 and Android targets. `rust-version` in `Cargo.toml` (1.100) is the minimum the crates declare.
-
-```sh
-just test
-just clippy
-just clippy-app
-cargo xtask fmt --check
-```
-
-A plain `cargo build`, `test` or `clippy` at the root skips the GPUI app, because the workspace default members exclude it. Name it with `-p delu-pad` when you mean the app.
-
-The core crates must also build for the web:
+You need [rustup](https://rustup.rs) (the pinned toolchain installs itself) and, on macOS, the Xcode Command Line Tools; [CONTRIBUTING.md](CONTRIBUTING.md) lists the rest per OS. Then:
 
 ```sh
-cargo xtask core-wasm build
+cargo build -p delu-pad                                   # the native app
+DELU_HOME=/tmp/delu-lib DELU_IN_MEMORY_SECRETS=1 cargo run -p delu-pad   # on a scratch library, never your own notes
+just web                                                  # the web build on http://127.0.0.1:8791 (needs zsh)
 ```
 
-`scripts/ci-local.sh` runs the full checks: the CI DAG, `cicd/ci.yaml`, on Dagu.
-
-Heavy builds share one queue: at most two heavy tasks and three light tasks at a time, and six light tasks while no heavy task is running or queued. See [build queue](docs/development/build-queue.md). `DELU_NO_QUEUE=1` bypasses the queue.
-
-User-facing strings go through `tr(zh, en)` in the app. English is the default and the fallback when a translation is missing. `cargo xtask guard english` checks that new strings follow the rule.
-
-## Dev builds
-
-Run these from the repo root with [just](https://just.systems) (`brew install just`); `just --list` shows every recipe. `NAME=VALUE` arguments become environment variables, e.g. `just web PORT=8840`. Dev builds open a demo library under `target/`, never your own notes.
-
-| Command | What it does |
-|---|---|
-| `just dev` | Debug mac app on the demo library; rebuilds and relaunches when the code changes (`just mac` runs it once). Needs `brew install watchexec` |
-| `just web` | Web dev build on `http://127.0.0.1:8791`, rebuilt on changes |
-| `just web-ai` | The web dev build plus the dev proxy, for live AI with your [dev keys](#api-keys-for-development) |
-| `just android` | Debug APK on an emulator or attached phone; `just apk` only builds it |
-| `just linux` | Linux tarball and AppImage, built in a container |
-| `just keys` | Manage dev API keys in the Keychain |
-| `just ci` | The full CI (`cicd/ci.yaml`) on Dagu |
-
-Useful web URL flags: `?debug` (developer options, dev builds only), `?input=touch` (touch input), `?lib=<name>` (a bundled library).
-
-Dev builds include a **Perf HUD**: press `⌘⇧P` (`Ctrl+Shift+P` on a PC). Release builds never carry it. See [docs/development/perf-hud.md](docs/development/perf-hud.md).
-
-## API keys for development
-
-Add each key once, in the macOS Keychain (Linux: `secret-tool`). The dev proxy, the live tests and the evals read it from there. No environment variables, no key files; the key is never an argument, in shell history, in the repo, in a log or in a crash report.
-
-```sh
-scripts/keys.sh set anthropic      # hidden prompt; also openai, openrouter, opencode-go,
-                                   # vercel-ai-gateway, google, deepseek
-scripts/keys.sh list               # names and the last 4 characters only
-scripts/keys.sh rm anthropic
-
-cargo test -p delu-llm --features live -- --nocapture   # one tiny call per provider with a key (5 cent cap)
-cargo run -p delu-evals -- --client live --provider anthropic --model claude-haiku-5-5 \
-    --max-usd 0.50 --record evals/cassettes/haiku          # live run, saves each reply
-cargo run -p delu-evals -- --client live --provider anthropic --model claude-haiku-5-5 \
-    --replay evals/cassettes/haiku                         # offline and free, no key needed
-
-just proxy / just web-ai           # the same through just; web-ai also serves the page
-scripts/dev-proxy                  # web build: http://127.0.0.1:8830, the app's endpoints for the page on 8791
-```
-
-- **Native debug app:** like every other build, it has no provider until one is connected in Settings › Delu AI with the user's own key. The app never reads the dev keychain (the `dev-keys` feature is inert); the dev proxy and the live test crates (delu-llm, delu-evals) read keys from `scripts/keys.sh` on their own side.
-- **Web debug build:** a browser cannot read the Keychain, and the key must not reach the page. Start `scripts/dev-proxy`, open a quick web build (`scripts/web-dev.sh`, which builds with the `dev-proxy` cargo feature) with `?debug` and pick "<Provider> via dev proxy". The release web build (`scripts/web-build.sh`) is built without that feature and has none of this code or text. The proxy listens on 127.0.0.1 only, accepts pages on the web dev page's port only (8791 unless `PAGE_PORT` names another), forwards only the endpoints the app calls, drops the page's own credentials, and logs a method, a path and a status (never headers or bodies).
-- **The app never reads dev keys in any build.** The reader lives in `delu-native` (compiled only with its `dev-keys` feature and `debug_assertions`) for the dev proxy and the live test crates; `cargo xtask guard no-dev-keys` proves a release build carries no trace of it and that the app's flag links none of it.
-- Cassettes hold replies and token counts only, never keys or headers; a test scans them.
-- Check the setup without real keys: `scripts/test-dev-keys.sh` (throwaway keychain service and the fake LLM server).
+A plain `cargo build`, `test` or `clippy` at the root skips the GPUI app (name it with `-p delu-pad`). `just check` runs what CI runs, and [CONTRIBUTING.md](CONTRIBUTING.md) covers tests, pull requests and the Rust rules. User-facing strings go through `tr(zh, en)`; `cargo xtask guard english` checks that new strings follow the rule. Dev builds include a **Perf HUD** (`⌘⇧P`, `Ctrl+Shift+P` on a PC): see [docs/development/perf-hud.md](docs/development/perf-hud.md).
 
 ## Docs
 

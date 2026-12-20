@@ -45,7 +45,7 @@ python3 platforms/web/demo_bundle.py --verify apps/delu-pad/demo/demo.qmdb
 cargo xtask links
 ```
 
-`--verify` stages and packs the seed into a temporary folder and compares every file with the committed bundle (`.web/times` by path only). CI runs it as the `demo-seed` step in `cicd/ci.yaml`, so a stale bundle fails there and not in a shipped build.
+`--verify` stages and packs the seed into a temporary folder and compares every file with the committed bundle (`.web/times` by path only). CI runs it as the `demo-seed` step in the local CI, so a stale bundle fails there and not in a shipped build.
 
 ## Wiring
 

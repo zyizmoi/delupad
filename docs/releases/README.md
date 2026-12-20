@@ -1,6 +1,6 @@
 # Release notes
 
-One file per release, `X.Y.Z.md`, written for the people who use Delupad: plain English, past tense, no crate names. It is the body of the GitHub release when the maintainer makes one by hand and the text of the app's "What's new" card. A person reads it before it ships; nothing publishes it on its own. `TEMPLATE.md` is the shape and `scripts/draft-release-notes.sh X.Y.Z` fills it in. The release flow is in [development/versioning.md](../development/versioning.md).
+A release's notes are written for the people who use Delupad: plain English, past tense, no crate names. They are the body of the GitHub release when the maintainer makes one by hand and the text of the app's "What's new" card. A person reads it before it ships; nothing publishes it on its own. `TEMPLATE.md` is the shape and `scripts/draft-release-notes.sh X.Y.Z` drafts a file from it. The release flow is in [development/versioning.md](../development/versioning.md).
 
 `CHANGELOG.md` at the repository root is the other document: generated from Conventional Commits for developers.
 
