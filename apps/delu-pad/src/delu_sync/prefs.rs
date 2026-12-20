@@ -101,7 +101,7 @@ pub(crate) struct SyncPrefs {
     /// vault id is bound, every round signs for this origin only — editing
     /// the server field can never silently repoint a live vault (M3).
     pub(crate) delu_vault_origin: String,
-    /// The person's own Delu Sync server (Advanced); empty means our hosted server.
+    /// The person's own Delu Sync server, typed in the server row; empty means no server is set up.
     pub(crate) delu_server_own: String,
     /// Delu Sync paused for this library because git sync is also on (mockup section 8).
     pub(crate) delu_paused: bool,
@@ -166,35 +166,25 @@ impl SyncPrefs {
         let u = self.user.trim();
         if u.is_empty() { "git" } else { u }
     }
-    /// Our hosted Delu Sync server (the default until the hosted beta names a
-    /// hostname of its own; sync-protocol section 7.6, deploy section 11 Q4).
-    pub(crate) fn delu_hosted_origin() -> &'static str {
-        "https://delu-sync.example.workers.dev"
-    }
-
     /// The Delu Sync server origin in use. A bound vault always signs for the
     /// origin it was enrolled on (`delu_vault_origin`), never for whatever the
-    /// server field currently says (M3); before enrolment, the person's own
-    /// server when typed under Advanced, otherwise ours.
+    /// server field currently says (M3); before enrolment, the server the person
+    /// typed. Delu has no server of its own, so with neither this is empty: Delu
+    /// Sync is not set up (see `delu_has_server`).
     pub(crate) fn delu_server_origin(&self) -> String {
         let bound = self.delu_vault_origin.trim().trim_end_matches('/');
         if !bound.is_empty() {
             return bound.to_owned();
         }
-        let own = self.delu_server_own.trim().trim_end_matches('/');
-        if own.is_empty() {
-            Self::delu_hosted_origin().to_owned()
-        } else {
-            own.to_owned()
-        }
+        self.delu_server_own.trim().trim_end_matches('/').to_owned()
     }
 
-    /// Whether the origin in use is ours (creation then needs the creation secret).
-    pub(crate) fn delu_is_hosted(&self) -> bool {
-        self.delu_server_origin() == Self::delu_hosted_origin()
+    /// Whether a server is set up: a bound vault's, or one the person typed.
+    pub(crate) fn delu_has_server(&self) -> bool {
+        !self.delu_server_origin().is_empty()
     }
 
-    /// The host of the Delu Sync server in use, for copy.
+    /// The host of the Delu Sync server in use, for copy; empty when none is set up.
     pub(crate) fn delu_host(&self) -> String {
         let origin = self.delu_server_origin();
         origin

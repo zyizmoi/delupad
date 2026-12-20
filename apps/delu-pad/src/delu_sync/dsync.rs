@@ -1091,7 +1091,8 @@ pub(crate) fn host_of(url: &str) -> Option<String> {
 /// `sync-protocol.md` section 7.7 and mockup sections 7-9.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DeluFailure {
-    /// Our server, without a saved creation secret: "Sync isn't open yet".
+    /// The server only creates vaults for a caller with its creation secret,
+    /// and this device has none saved for it.
     Gated,
     /// The recovery key did not unwrap the slot (wrong key or damaged slot).
     WrongRecoveryKey,
@@ -1129,7 +1130,9 @@ impl DeluFailure {
     /// The sentence for a failure panel (mockup sections 7-9).
     pub(crate) fn sentence(&self, host: &str) -> String {
         match self {
-            Self::Gated => "Sync isn't open yet".to_owned(),
+            Self::Gated => format!(
+                "{host} asks for a creation secret. Add it under Advanced, then turn Delu Sync on again."
+            ),
             Self::WrongRecoveryKey => {
                 "That recovery key doesn't open this copy. Check the key belongs to this vault, then try again. Nothing was changed.".to_owned()
             }
@@ -2071,7 +2074,10 @@ mod tests {
 
     #[test]
     fn failure_sentences_are_plain() {
-        assert_eq!(DeluFailure::Gated.sentence("h"), "Sync isn't open yet");
+        assert_eq!(
+            DeluFailure::Gated.sentence("h"),
+            "h asks for a creation secret. Add it under Advanced, then turn Delu Sync on again."
+        );
         assert!(
             DeluFailure::Unreachable
                 .sentence("delu-sync.example")
@@ -2257,44 +2263,6 @@ mod tests {
         assert_eq!((at.unwrap() + 120_000, n), (now + 240_000, 2));
         let (at, n) = retry_edit_at(&DeluFailure::Unreachable, 9, now);
         assert_eq!((at.unwrap() + 120_000, n), (now + 1_800_000, 10));
-    }
-
-    /// H4: the Advanced own-server row is always editable while unbound; the
-    /// top row and forms show read-only text for hosted/bound, field only
-    /// when Advanced is open or an own server is saved.
-    #[test]
-    fn server_control_modes_match_the_rows() {
-        use super::super::dsync_ui::{ServerControlMode, server_control_mode};
-        // (bound, own_empty, advanced_open, advanced_row) -> mode
-        assert_eq!(
-            server_control_mode(true, true, true, true),
-            ServerControlMode::Text,
-            "bound vault is never repointed, even in Advanced"
-        );
-        assert_eq!(
-            server_control_mode(false, true, true, true),
-            ServerControlMode::Field,
-            "Advanced always offers the field while unbound"
-        );
-        assert_eq!(
-            server_control_mode(false, true, false, true),
-            ServerControlMode::Field
-        );
-        assert_eq!(
-            server_control_mode(false, true, false, false),
-            ServerControlMode::Text,
-            "top row shows hosted read-only when nothing saved"
-        );
-        assert_eq!(
-            server_control_mode(false, true, true, false),
-            ServerControlMode::Field,
-            "forms show the field when Advanced is open"
-        );
-        assert_eq!(
-            server_control_mode(false, false, false, false),
-            ServerControlMode::Field,
-            "forms/top show the field once an own server is saved"
-        );
     }
 }
 
@@ -2989,13 +2957,13 @@ mod flow_tests {
     /// Run with:
     /// `cargo test -p delu-pad --bin delu-pad live_deployed -- --ignored --nocapture`
     #[test]
-    #[ignore = "live: needs the creation secret in DELU_SYNC_CREATION_SECRET"]
+    #[ignore = "live: needs DELU_SYNC_LIVE_ORIGIN and the creation secret in DELU_SYNC_CREATION_SECRET"]
     fn live_deployed_server_two_devices() {
         use delu_native::OsRandomSource;
         let secret = std::env::var("DELU_SYNC_CREATION_SECRET").expect("creation secret env");
         assert!(!secret.is_empty());
         let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
-            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+            .expect("DELU_SYNC_LIVE_ORIGIN names the server to test against");
         let ports = super::Ports::default();
         let a = Device::new();
         let b = Device::new();
@@ -3276,14 +3244,14 @@ mod flow_tests {
     /// creation secret follows the confinement rules of
     /// `live_deployed_server_two_devices` and is never printed.
     #[test]
-    #[ignore = "live: pairs the owner's Pixel; needs DELU_SYNC_CREATION_SECRET"]
+    #[ignore = "live: pairs the owner's Pixel; needs DELU_SYNC_LIVE_ORIGIN and DELU_SYNC_CREATION_SECRET"]
     fn live_pixel_pairing() {
         use delu_native::OsRandomSource;
         use std::time::Duration;
         let secret = std::env::var("DELU_SYNC_CREATION_SECRET").expect("creation secret env");
         assert!(!secret.is_empty());
         let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
-            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+            .expect("DELU_SYNC_LIVE_ORIGIN names the server to test against");
         let ports = super::Ports::default();
         let a = Device::new();
         let mut rng_a = OsRandomSource;
@@ -3524,7 +3492,7 @@ mod flow_tests {
             .expect("pairing id parses");
         let code = std::env::var("DELU_REJOIN_CODE").expect("rejoin code env");
         let origin = std::env::var("DELU_SYNC_LIVE_ORIGIN")
-            .unwrap_or_else(|_| super::super::prefs::SyncPrefs::delu_hosted_origin().to_owned());
+            .expect("DELU_SYNC_LIVE_ORIGIN names the server to test against");
         let ports = super::Ports::default();
         let a = Device::new();
         let mut rng_a = OsRandomSource;

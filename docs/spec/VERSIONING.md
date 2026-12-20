@@ -270,7 +270,7 @@ If the owner wants a GitHub release for a tag, the owner makes it by hand, from 
 gh release create "vX.Y.Z" --draft --notes-file docs/releases/X.Y.Z.md <artifacts and their .sha256 files>
 ```
 
-Add `--prerelease` when the tag contains a `-`. The owner reviews the draft and presses Publish. The cask update and the web deploy are not automated either; each is a manual step when it exists.
+Add `--prerelease` when the tag contains a `-`, except for a numbered beta: the beta installer reads `releases/latest/download`, which GitHub serves only for the newest normal (non-prerelease) release, so a beta is published as a normal release marked latest. `scripts/beta-upload.sh --go` does that for a beta (draft with the files and a generated `SHA256SUMS`, a check that GitHub kept the file names, then publish; `platforms/beta-host/README.md`), and the owner runs it only after "go". The owner reviews the draft and presses Publish. The cask update and the web deploy are not automated either; each is a manual step when it exists.
 
 ### 9.3 Signing and notarisation: later, in this order
 

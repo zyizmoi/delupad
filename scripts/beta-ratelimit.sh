@@ -2,7 +2,7 @@
 # Create or update the WAF rate-limiting rule that caps abuse (and cost) on
 # the beta download host (docs/beta/hosting.md): at most 20 requests per
 # 10 seconds per IP (per Cloudflare location) on the download paths of
-# beta.example.com (/releases/* and /beta/*, and /downloads/* while the
+# the install host (/releases/* and /beta/*, and /downloads/* while the
 # Worker still redirects it), blocked for 10 seconds once tripped. The rule is shaped for the Free
 # plan this zone is on: Path fields only in expressions (no http.host,
 # which is Pro+), the wildcard operator (the matches regex operator is

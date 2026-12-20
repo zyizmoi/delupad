@@ -1,16 +1,19 @@
 #!/bin/sh
 # Delupad beta installer for macOS and Linux.
 #
-#   curl -fsSL https://beta.example.com/install.sh | sh
+#   curl -fsSL https://<install host>/install.sh | sh
+#
+# The install host is named in one place, platforms/beta-host/INSTALL_HOST. This script is all
+# it serves: the files themselves come from the GitHub Releases of zyizmoi/delupad.
 #
 # macOS: downloads the current beta disk image for this Mac's chip, checks it
-# against SHA256SUMS from the same host, mounts it, checks the app signature,
+# against the SHA256SUMS file of the same release, mounts it, checks the app signature,
 # and puts Delupad.app in the Applications folder. Downloading with curl means
 # the files carry no quarantine flag, so macOS does not block the first launch
 # of this unsigned tester build.
 #
 # Linux (x86_64 and aarch64): downloads the current beta tarball for this
-# computer's chip, checks it against SHA256SUMS from the same host, and
+# computer's chip, checks it against the SHA256SUMS file of the same release, and
 # installs it for your user only, no sudo: the app in ~/.local/delupad.app,
 # links to delu-pad and delu in ~/.local/bin, a menu entry in
 # ~/.local/share/applications and its icons in ~/.local/share/icons (the
@@ -23,23 +26,31 @@
 # download is truncated, sh never reaches the call and nothing runs or installs.
 #
 # Overrides (used by scripts/test-beta-host.sh):
-#   DELU_BETA_URL    download base (default: https://beta.example.com)
+#   DELU_BETA_TAG    the release to install, such as v0.2.0-beta.3 (default: the latest release)
+#   DELU_BETA_URL    the releases address (default: https://github.com/zyizmoi/delupad/releases)
 #   DELU_BETA_DEST   install folder (default: /Applications on macOS, ~/.local on Linux)
 #   DELU_BETA_ARCH   arm64 or x86_64 on macOS, aarch64 or x86_64 on Linux (default: this computer's chip)
 #   DELU_BETA_OS     Darwin or Linux (default: uname -s)
 set -eu
 main() {
 
-# The one written home of the download address: scripts/lib/beta-host.sh reads this line,
-# and the beta downloads Worker (platforms/beta-host/worker/src/host.ts) serves under its path
-# (here the root of the host).
-BASE_URL=${DELU_BETA_URL:-https://beta.example.com}
-BASE_URL=${BASE_URL%/}
-
 die() {
     printf 'Delupad install: %s\n' "$1" >&2
     exit 1
 }
+
+# The one written home of where the files come from: scripts/lib/beta-host.sh reads this line.
+# A release keeps its files flat, as GitHub does: <releases>/latest/download/<file> for the latest
+# release, <releases>/download/<tag>/<file> for one tag.
+RELEASES_URL=${DELU_BETA_URL:-https://github.com/zyizmoi/delupad/releases}
+RELEASES_URL=${RELEASES_URL%/}
+TAG=${DELU_BETA_TAG:-}
+case $TAG in
+    "") FILES_URL=$RELEASES_URL/latest/download ;;
+    *[!A-Za-z0-9._+-]*) die "DELU_BETA_TAG has a character a release name cannot have. Nothing was changed." ;;
+    v*) FILES_URL=$RELEASES_URL/download/$TAG ;;
+    *) FILES_URL=$RELEASES_URL/download/v$TAG ;;
+esac
 
 step() {
     printf '%s\n' "$1"
@@ -143,7 +154,7 @@ download() {
     # $1 = url, $2 = local file, $3 = what it is, in plain words.
     # Downloads are https-only with TLS 1.2 minimum, redirects included
     # (--proto =https also forbids downgrading to http on a redirect).
-    # Plain http is accepted only for a loopback base, which exists solely
+    # Plain http is accepted only for a loopback address, which exists solely
     # so scripts/test-beta-host.sh can serve fixtures on this machine.
     step "Downloading $3..."
     case $1 in
@@ -153,26 +164,26 @@ download() {
             curl -fsSL --retry 3 --proto =http -o "$2" "$1" ;;
         *)
             die "Refusing to download $3 from a non-https address ($1). Nothing was changed." ;;
-    esac || die "Could not download $3 from $BASE_URL. Check your connection and run this installer again. Nothing was changed."
+    esac || die "Could not download $3 from $RELEASES_URL. Check your connection and run this installer again. Nothing was changed."
 }
 
-download "$BASE_URL/SHA256SUMS" "$WORK/SHA256SUMS" "the SHA256SUMS file"
+download "$FILES_URL/SHA256SUMS" "$WORK/SHA256SUMS" "the SHA256SUMS file"
 
 if [ "$OS" = macos ]; then
     LINE=$(awk -v want="-macos-$ARCH-" 'index($0, want) { print; exit }' "$WORK/SHA256SUMS")
-    [ -n "$LINE" ] || die "No beta build for a $ARCH Mac is listed in SHA256SUMS on $BASE_URL. Nothing was changed."
+    [ -n "$LINE" ] || die "No beta build for a $ARCH Mac is listed in SHA256SUMS of this release. Nothing was changed."
 else
     LINE=$(awk -v want="-$ARCH.tar.gz" 'length($2) > length(want) && substr($2, length($2) - length(want) + 1) == want { print; exit }' "$WORK/SHA256SUMS")
-    [ -n "$LINE" ] || die "No beta build for a $ARCH Linux computer is listed in SHA256SUMS on $BASE_URL. Nothing was changed."
+    [ -n "$LINE" ] || die "No beta build for a $ARCH Linux computer is listed in SHA256SUMS of this release. Nothing was changed."
 fi
 EXPECTED=$(printf '%s\n' "$LINE" | awk '{ print $1 }')
 KEY=$(printf '%s\n' "$LINE" | awk '{ print $2 }')
 case $EXPECTED in
-    *[!0-9a-f]* | "") die "The SHA256SUMS file on $BASE_URL does not look right, so nothing was downloaded or changed." ;;
+    *[!0-9a-f]* | "") die "The SHA256SUMS file of this release does not look right, so nothing was downloaded or changed." ;;
 esac
-[ ${#EXPECTED} -eq 64 ] || die "The SHA256SUMS file on $BASE_URL does not look right, so nothing was downloaded or changed."
+[ ${#EXPECTED} -eq 64 ] || die "The SHA256SUMS file of this release does not look right, so nothing was downloaded or changed."
 case $KEY in
-    "" | /* | *".."* ) die "The SHA256SUMS file on $BASE_URL does not look right, so nothing was downloaded or changed." ;;
+    "" | */* | *".."* ) die "The SHA256SUMS file of this release does not look right, so nothing was downloaded or changed." ;;
 esac
 IMAGE_NAME=$(basename "$KEY")
 if [ "$OS" = macos ]; then
@@ -181,7 +192,7 @@ else
     step "Found the current beta for your computer: $IMAGE_NAME"
 fi
 
-download "$BASE_URL/$KEY" "$WORK/$IMAGE_NAME" "$IMAGE_NAME"
+download "$FILES_URL/$KEY" "$WORK/$IMAGE_NAME" "$IMAGE_NAME"
 
 ACTUAL=$(sha256_of "$WORK/$IMAGE_NAME")
 if [ "$ACTUAL" != "$EXPECTED" ]; then

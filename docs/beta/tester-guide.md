@@ -45,19 +45,23 @@ Quit Delupad if it is open, then run this in Terminal:
 curl -fsSL https://beta.example.com/install.sh | sh
 ```
 
-It downloads the current beta for your Mac's chip, checks the download
-against the published SHA256SUMS file, refuses to run while Delupad is
+It downloads the current beta for your Mac's chip from the latest release on
+[GitHub](https://github.com/zyizmoi/delupad/releases), checks the download
+against that release's SHA256SUMS file, refuses to run while Delupad is
 open, and puts Delupad in your Applications folder. It stops and
 installs nothing if any check fails. Because curl downloads carry no
 quarantine flag, macOS does not block the first launch with the
 "cannot verify" message below; the build is still ad-hoc signed and
 not notarized by Apple, which is expected for a tester build.
 
+To install one particular release instead of the latest, run the same command
+with `DELU_BETA_TAG=v0.2.0-beta.3` (or the tag you want) just before `sh`.
+
 ## What the one line does on Linux
 
 It works on x86_64 and aarch64 computers, for you only, with no sudo. It
-downloads the current beta tarball, checks it against the published SHA256SUMS
-file, and puts these in your home folder:
+downloads the current beta tarball from the latest GitHub release, checks it against
+that release's SHA256SUMS file, and puts these in your home folder:
 
 - the app in `~/.local/delupad.app`
 - the commands `delu-pad` and `delu` in `~/.local/bin` (add that folder to your
@@ -74,7 +78,8 @@ and later).
 
 ## Install on macOS by hand (manual .dmg fallback)
 
-macOS asks twice: once for the disk image, and once for the app. This build
+Download the `.dmg` for your Mac from the
+[releases page](https://github.com/zyizmoi/delupad/releases). macOS asks twice: once for the disk image, and once for the app. This build
 is ad-hoc signed and not notarized by Apple, which is normal for a tester
 build. The file name says which Mac it is for: `macos-arm64` for Apple
 silicon, `macos-x86_64` for Intel Macs.
@@ -99,7 +104,8 @@ guide: [open an app that can't be installed or verified](https://support.apple.c
 
 ## Install on Linux by hand (AppImage)
 
-If the one line does not suit you, use the AppImage file instead.
+If the one line does not suit you, download the AppImage from the
+[releases page](https://github.com/zyizmoi/delupad/releases) instead.
 
 1. Make the AppImage executable and run it:
 
@@ -148,8 +154,9 @@ a folder that stays on the device, use **Add folder**.
   contradictions; your reply and Delu's comment when you **Argue back**; and
   passages from pairs of your notes when Delu suggests how they are linked.
   That is the only way note text leaves your device.
-- **No telemetry and no update check.** The download site counts downloads
-  (file, version, country, curl or browser); the app sends nothing about you.
+- **No telemetry and no update check.** GitHub serves the release files
+  and keeps its own download counts; the install address serves the installer
+  and may count those requests (country, curl or browser, no IP address); the app sends nothing about you.
   Other downloads happen only when you ask: the search model (about 30 MB,
   once, from huggingface.co, then used on your device) and web images in notes
   (off by default; clicking one loads it). **Settings → General → Network and

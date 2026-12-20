@@ -76,7 +76,7 @@ cp "$here/icons/favicon.ico" "$out/favicon.ico"
 # CSP: hash every inline script of the page (they change with the file, so the hashes are computed here), and
 # let quick builds, never the release, reach the dev proxy and loopback (Delu Sync against a local server).
 # DELU_WEB_CONNECT_ORIGINS (space-separated http(s) origins) adds build-time connect-src entries, e.g. a
-# self-hosted Delu Sync server origin: the browser build can only reach origins this list names.
+# Delu Sync server origin (Delupad has none of its own): the browser build can only reach origins this list names.
 dev_connect=""; if [ -n "$FAST" ]; then dev_connect="http://127.0.0.1:$proxy_port http://localhost:$proxy_port http://localhost:* http://127.0.0.1:*"; else cp "$here/_headers" "$out/_headers"; fi
 build_connect=${DELU_WEB_CONNECT_ORIGINS:-}
 python3 - "$out/index.html" "$dev_connect" "$build_connect" <<'PY'
