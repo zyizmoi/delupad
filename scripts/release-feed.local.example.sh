@@ -13,8 +13,9 @@
 # DELU_FEED_BASE: the beta host's feed directory (no trailing slash), e.g.
 #   https://<beta-host>/beta
 # The appcast is $DELU_FEED_BASE/appcast.xml, the signed manifest is
-# $DELU_FEED_BASE/beta.json, and update archives live under
-# $DELU_FEED_BASE/../releases/<version>/ (see docs/beta/hosting.md).
+# $DELU_FEED_BASE/beta.json, and the notes page is $DELU_FEED_BASE/../notes/<version>.html.
+# The signed update archives are not on this host: they are assets of the version's GitHub
+# Release (scripts/release-feed.sh points the appcast and the manifest at them).
 DELU_FEED_BASE="https://<beta-host>/beta"
 
 # DELU_RELEASE_PUBKEY_B64: the Ed25519 public key of the Sparkle signing keypair
