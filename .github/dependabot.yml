@@ -1,0 +1,18 @@
+# Keeps the pinned action versions (full commit SHAs with a version comment) current: one pull request a week,
+# grouped, with the new SHA and the release notes. Nothing else is updated here; Cargo and npm updates are the maintainer's.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    # A new release waits a week before it is proposed, so a hijacked release is usually pulled before it arrives.
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "chore(ci)"

@@ -1,0 +1,36 @@
+name: Feature request
+description: An idea for Delupad.
+title: "Idea: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Delupad never writes your text for you, and it never changes or deletes a note unless you do it
+        ([CONSTITUTION.md](../blob/main/CONSTITUTION.md)). Ideas that would break that are out of scope.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Start from the problem, not the feature.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: What you would like Delupad to do. A sketch is welcome.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today?
+      description: A workaround, or another app that does it well.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I looked for an open issue about this first.
+          required: true
