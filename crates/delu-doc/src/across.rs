@@ -176,6 +176,8 @@ pub fn scan_log_homes(top: &Path) -> (HashMap<String, String>, HashMap<String, V
         if did.is_empty() || did.contains('/') || did.contains('\\') {
             continue;
         }
+        #[cfg(test)]
+        open_work::log_read();
         let Ok(text) = crate::vfs::read_to_string(e.path()) else {
             continue;
         };
@@ -1677,6 +1679,25 @@ fn counted_write() {
     settle_work::write();
 }
 
+/// Counts the log files the open scan reads, for tests: "open stays linear in the logs" is
+/// asserted as "each log is read once", which machine load does not change.
+#[cfg(test)]
+mod open_work {
+    use std::cell::Cell;
+    thread_local! {
+        static LOG_READS: Cell<u64> = const { Cell::new(0) };
+    }
+    pub(super) fn reset() {
+        LOG_READS.with(|c| c.set(0));
+    }
+    pub(super) fn log_reads() -> u64 {
+        LOG_READS.with(Cell::get)
+    }
+    pub(super) fn log_read() {
+        LOG_READS.with(|c| c.set(c.get() + 1));
+    }
+}
+
 /// Counts settle work for tests. Elapsed milliseconds multiply with
 /// machine load; these counts do not, so "the second settle is cheap" is
 /// asserted as "no job, no source read, no write" whatever the machine.
@@ -3102,13 +3123,17 @@ mod tests {
         );
     }
 
-    /// Start cost with 2,000 logs: identity scanning at open (homes,
+    /// Start cost with many logs: identity scanning at open (homes,
     /// evidence index, telling quotes) must stay in the same order as
-    /// a plain open. Printed, with a generous sanity bound.
+    /// a plain open. Asserted as work, not as milliseconds (load multiplies
+    /// elapsed time, not what runs): each log is read once, so the reads
+    /// are as many as the logs. A scan that read logs again per note would
+    /// read their product. The time is printed.
     #[test]
-    fn open_with_two_thousand_logs_cost() {
+    fn open_reads_each_of_many_logs_once() {
+        const LOGS: u64 = 200;
         let la = Lib::new("many-logs");
-        for i in 0..2000u64 {
+        for i in 0..LOGS {
             let did = format!("01M9XPQR080009Q59WX2PSCK{i:04}");
             put_file(
                 &la,
@@ -3131,15 +3156,17 @@ mod tests {
                 &format!("{log}\n"),
             );
         }
+        open_work::reset();
         let t0 = std::time::Instant::now();
         let mut store = la.open();
         let elapsed = t0.elapsed();
-        eprintln!("NUMBERS open_2000_logs={elapsed:?}");
-        assert_eq!(store.list().len(), 2000);
-        assert!(
-            elapsed < std::time::Duration::from_secs(10),
-            "open with 2000 logs stays sane: {elapsed:?}"
+        eprintln!("NUMBERS open_{LOGS}_logs={elapsed:?}");
+        assert_eq!(
+            open_work::log_reads(),
+            LOGS,
+            "open reads each log once, not once per note"
         );
+        assert_eq!(store.list().len() as u64, LOGS);
     }
 
     /// Property: random appends (through record-following writers at
@@ -3544,7 +3571,8 @@ mod tests {
         assert!(!log_path(&la).fs_exists(), "the source log is cleared");
     }
 
-    /// Numbers (round 5): 2,000 notes, 500 logs, 500 move records.
+    /// Numbers (round 5): 200 notes, 50 logs, 50 move records. The claim is counted work, so
+    /// the size only has to be more than one slice of work (200 notes prove it as 2,000 did).
     /// First open settles and clears; a second settle in the same session
     /// (length memory) costs no target reads; with copies left behind
     /// (carriers present, logs not cleared) the same holds.
@@ -3553,14 +3581,14 @@ mod tests {
         let (la, lb) = (Lib::new("num-a"), Lib::new("num-b"));
         let did = |i: u64| format!("01M9XPQR080009Q59WX2PSCK{i:03}");
         let mut records = String::new();
-        for i in 0..2000u64 {
-            let text = if i < 500 {
+        for i in 0..200u64 {
+            let text = if i < 50 {
                 format!("---\ndelu-id: {}\n---\n# N{i}\n\nbody {i}\n", did(i))
             } else {
                 format!("# N{i}\n\nbody {i}\n")
             };
             put_file(&la, &format!("N{i}.md"), &text);
-            if i < 500 {
+            if i < 50 {
                 let mut log = String::new();
                 for e in 0..10 {
                     log.push_str(&carry_line_for(
@@ -3599,7 +3627,7 @@ mod tests {
         let planned = a.plan_settle(None, 512, &HashSet::new());
         let plan_hold = t_plan.elapsed();
         eprintln!("NUMBERS plan_hold={plan_hold:?} jobs={}", planned.len());
-        assert_eq!(planned.len(), 500, "every moved note planned");
+        assert_eq!(planned.len(), 50, "every moved note planned");
         if std::env::var_os("CARGO_PROFILE_TEST_OPT_LEVEL").is_some() {
             assert!(
                 plan_hold < std::time::Duration::from_millis(4),

@@ -10383,9 +10383,13 @@ mod tests {
     /// QA log (entry 21): a paragraph joined into the title, cut to the file name on a reload.
     #[test]
     fn a_title_of_any_text_survives_a_save_and_a_reload() {
+        // One library holds every round (48 notes), as one library holds every case of the
+        // preserve matrix; each step that is "after a reload" opens it afresh, once for all
+        // the rounds. The import path has a library of its own: a note made with a title and
+        // the note whose title was edited into it would otherwise share a name.
         let mut seed = 0x2545_F491_4F6C_DD1D_u64;
+        let mut rounds: Vec<(usize, String, &str)> = vec![];
         for round in 0..48usize {
-            let lib = Lib::new("wild-title");
             let want = {
                 let n = [3, 40, 119, 120, 121, 200, 380, 700][round % 8];
                 let t = wild_title(&mut seed, n);
@@ -10395,7 +10399,12 @@ mod tests {
                 continue;
             }
             let front = ["", "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TVX\ntags: [a]\n---\n"][round % 2];
-            let mut s = lib.open();
+            rounds.push((round, want, front));
+        }
+        let lib = Lib::new("wild-title");
+        let mut s = lib.open();
+        let mut ids = vec![];
+        for (_, want, front) in &rounds {
             let id = s
                 .create_markdown(
                     &crate::markdown::parse_file("The body.\n\nSecond.\n", "Note", None),
@@ -10404,14 +10413,17 @@ mod tests {
                 .unwrap();
             // a title edit: Backspace at the start of the first paragraph does this
             let mut d = s.load_for_edit(&id, false).unwrap();
-            d.title = crate::model::RichText::plain(&want);
+            d.title = crate::model::RichText::plain(want);
             s.save_editor_naming_later(&id, &d).unwrap();
-            s.follow_name(&id, &want).unwrap();
-            drop(s);
-            let s = lib.open();
-            let d = s.load(&id).unwrap();
+            s.follow_name(&id, want).unwrap();
+            ids.push(id);
+        }
+        drop(s);
+        let s = lib.open();
+        for ((round, want, front), id) in rounds.iter().zip(&ids) {
+            let d = s.load(id).unwrap();
             assert_eq!(
-                d.title.text, want,
+                d.title.text, *want,
                 "round {round}: the title after a reload"
             );
             assert_eq!(
@@ -10419,47 +10431,51 @@ mod tests {
                 "The body.\nSecond.",
                 "round {round}: the body"
             );
-            let name = std::fs::read_dir(&lib.0)
-                .unwrap()
-                .filter_map(|e| e.ok())
-                .find(|e| e.path().extension().is_some_and(|x| x == "md"))
-                .expect("the note's file")
-                .file_name()
-                .to_string_lossy()
-                .into_owned();
+            let path = s.file_path(id).expect("the note's file");
+            assert!(path.is_file(), "round {round}: {path:?} is on the disk");
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
             assert!(
                 name.len() <= NAME_BYTES_FOR_TEST + 3,
                 "round {round}: {name:?}"
             );
             if front.starts_with("---") {
-                let text = crate::vfs::read_to_string(s.file_path(&id).unwrap()).unwrap();
+                let text = crate::vfs::read_to_string(&path).unwrap();
                 assert!(
                     text.contains("tags: [a]"),
                     "the other properties stay: {text}"
                 );
             }
-            // saved again unchanged: still whole, and the file is not rewritten
-            let mut s = lib.open();
-            let before = crate::vfs::read_to_string(s.file_path(&id).unwrap()).unwrap();
-            let d = s.load_for_edit(&id, false).unwrap();
-            s.save_editor_naming_later(&id, &d).unwrap();
+        }
+        drop(s);
+        // saved again unchanged: still whole, and the file is not rewritten
+        let mut s = lib.open();
+        for ((round, _, _), id) in rounds.iter().zip(&ids) {
+            let before = crate::vfs::read_to_string(s.file_path(id).unwrap()).unwrap();
+            let d = s.load_for_edit(id, false).unwrap();
+            s.save_editor_naming_later(id, &d).unwrap();
             assert_eq!(
-                crate::vfs::read_to_string(s.file_path(&id).unwrap()).unwrap(),
+                crate::vfs::read_to_string(s.file_path(id).unwrap()).unwrap(),
                 before,
                 "round {round}: a save of the same page changes nothing"
             );
-            drop(s);
-            // an import or a new note with that title: named at once
-            let lib = Lib::new("wild-title-import");
-            let mut s = lib.open();
-            let b = s
-                .create_markdown(&crate::markdown::parse_file("Imported.\n", &want, None), "")
-                .unwrap();
-            drop(s);
-            let s = lib.open();
+        }
+        drop(s);
+        // an import or a new note with that title: named at once
+        let lib = Lib::new("wild-title-import");
+        let mut s = lib.open();
+        let mut made = vec![];
+        for (_, want, _) in &rounds {
+            made.push(
+                s.create_markdown(&crate::markdown::parse_file("Imported.\n", want, None), "")
+                    .unwrap(),
+            );
+        }
+        drop(s);
+        let s = lib.open();
+        for ((round, want, _), b) in rounds.iter().zip(&made) {
             assert_eq!(
-                s.load(&b).unwrap().title.text,
-                want,
+                s.load(b).unwrap().title.text,
+                *want,
                 "round {round}: a note made with that title"
             );
         }

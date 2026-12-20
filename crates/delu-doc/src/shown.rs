@@ -496,6 +496,12 @@ const PROJECT_FILES: &[&str] = &[
 /// else every file and folder in it counted (all of them, nothing skipped) up to
 /// `SURVEY_LIMIT`. Off the main thread: a folder of projects takes a moment.
 pub fn survey(dir: &Path) -> Survey {
+    survey_with_limit(dir, SURVEY_LIMIT)
+}
+
+/// `survey` with its own limit: more than `limit` files and folders is `Survey::Big`.
+/// The app always asks with `SURVEY_LIMIT`; a test asks with a small one.
+pub(crate) fn survey_with_limit(dir: &Path, limit: usize) -> Survey {
     let names = |d: &Path| -> Vec<(String, bool)> {
         crate::vfs::read_dir(d)
             .map(|rd| {
@@ -532,7 +538,7 @@ pub fn survey(dir: &Path) -> Survey {
     while let Some(d) = queue.pop_front() {
         for (n, is_dir) in names(&d) {
             count += 1;
-            if count > SURVEY_LIMIT {
+            if count > limit {
                 return Survey::Big;
             }
             if is_dir {
@@ -762,12 +768,40 @@ mod tests {
         assert_eq!(survey(&d.join("repos/one")), Survey::Project);
         w("app/App.xcodeproj/project.pbxproj");
         assert_eq!(survey(&d.join("app")), Survey::Project);
-        for i in 0..SURVEY_LIMIT / 1000 + 1 {
-            for j in 0..1000 {
-                w(&format!("big/{i}/{j}.txt"));
+        let _ = crate::vfs::remove_dir_all(&d);
+    }
+
+    /// The stop is the limit, not a count of the real 20,000: a folder with more than `limit`
+    /// files and folders is big (files and folders in nested folders count too), one with
+    /// exactly `limit` is not, and `survey` asks with `SURVEY_LIMIT`.
+    #[test]
+    fn a_big_folder_is_one_with_more_than_the_limit() {
+        let d = crate::vfs::temp_dir().join(format!("fdl-survey-big-{}", uuid::Uuid::new_v4()));
+        let w = |rel: &str| {
+            let p = d.join(rel);
+            crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
+            crate::vfs::write(p, "x").unwrap();
+        };
+        const LIMIT: usize = 50;
+        // 5 folders of 9 files: 50 entries in all (5 folders and 45 files)
+        for i in 0..5 {
+            for j in 0..9 {
+                w(&format!("edge/{i}/{j}.txt"));
             }
         }
-        assert_eq!(survey(&d.join("big")), Survey::Big);
+        let count = 5 + 5 * 9;
+        assert_eq!(count, LIMIT, "the folder holds exactly the limit");
+        assert_eq!(survey_with_limit(&d.join("edge"), LIMIT), Survey::Plain);
+        w("edge/4/more.txt");
+        assert_eq!(survey_with_limit(&d.join("edge"), LIMIT), Survey::Big);
+        assert_eq!(
+            survey_with_limit(&d.join("edge"), LIMIT + 1),
+            Survey::Plain,
+            "one more allowed, and it is plain again"
+        );
+        // `survey` asks with the real limit: a folder far over this test's is still plain.
+        assert_eq!(SURVEY_LIMIT, 20_000);
+        assert_eq!(survey(&d.join("edge")), Survey::Plain);
         let _ = crate::vfs::remove_dir_all(&d);
     }
 

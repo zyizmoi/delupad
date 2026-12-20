@@ -47,6 +47,66 @@ fn open(tag: &str, name: &str, bytes: &[u8]) -> (Store, String, PathBuf, PathBuf
     (s, id, file, dir)
 }
 
+/// One fixture of a [`Shelf`]: its name and bytes, and the page's id and file in the library.
+struct Case {
+    name: String,
+    bytes: Vec<u8>,
+    id: String,
+    file: PathBuf,
+}
+
+/// A library holding every fixture, opened once (one library per test, as in the preserve
+/// matrix, not one per fixture). A case that changes its file needs a shelf of its own:
+/// the next pass over the fixtures must start from the original bytes.
+struct Shelf {
+    store: Store,
+    dir: PathBuf,
+    cases: Vec<Case>,
+}
+
+impl Shelf {
+    fn new(tag: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("fdl-splice-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        let fixtures = fixtures();
+        for (name, bytes) in &fixtures {
+            std::fs::write(dir.join(name), bytes).expect("write fixture");
+        }
+        let mut store = Store::open_at(dir.clone()).expect("open");
+        let listed = store.list();
+        let cases = fixtures
+            .into_iter()
+            .map(|(name, bytes)| {
+                let id = listed
+                    .iter()
+                    .find(|e| {
+                        store
+                            .file_path(&e.id)
+                            .is_some_and(|p| p.file_name().is_some_and(|n| n == name.as_str()))
+                    })
+                    .unwrap_or_else(|| panic!("{name} is not listed"))
+                    .id
+                    .clone();
+                let file = store.file_path(&id).expect("file path");
+                Case {
+                    name,
+                    bytes,
+                    id,
+                    file,
+                }
+            })
+            .collect();
+        Self { store, dir, cases }
+    }
+}
+
+impl Drop for Shelf {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
 /// The first top-level plain paragraph that has text and nothing inline but plain runs.
 fn paragraph_of(doc: &Document, last: bool) -> Option<usize> {
     let plain = |b: &delu_doc::model::Block| {
@@ -78,16 +138,19 @@ fn diff_span(before: &[u8], after: &[u8]) -> (usize, usize) {
     (p, s)
 }
 
-fn no_edit_save(name: &str, bytes: &[u8]) -> Result<(), String> {
-    let (mut s, id, file, dir) = open("noedit", name, bytes);
+fn no_edit_save(s: &mut Store, case: &Case) -> Result<(), String> {
+    let Case {
+        name,
+        bytes,
+        id,
+        file,
+    } = case;
     let doc = s
-        .load_for_edit(&id, false)
+        .load_for_edit(id, false)
         .map_err(|e| format!("load: {e}"))?;
-    s.save(&id, &doc).map_err(|e| format!("save: {e}"))?;
-    let after = std::fs::read(&file).map_err(|e| e.to_string())?;
-    drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
-    if after == bytes {
+    s.save(id, &doc).map_err(|e| format!("save: {e}"))?;
+    let after = std::fs::read(file).map_err(|e| e.to_string())?;
+    if after == *bytes {
         return Ok(());
     }
     let (p, sfx) = diff_span(bytes, &after);
@@ -98,10 +161,15 @@ fn no_edit_save(name: &str, bytes: &[u8]) -> Result<(), String> {
     ))
 }
 
-fn one_edit(name: &str, bytes: &[u8], last: bool) -> Result<bool, String> {
-    let (mut s, id, file, dir) = open("edit", name, bytes);
+fn one_edit(s: &mut Store, case: &Case, last: bool) -> Result<bool, String> {
+    let Case {
+        name,
+        bytes,
+        id,
+        file,
+    } = case;
     let doc = s
-        .load_for_edit(&id, false)
+        .load_for_edit(id, false)
         .map_err(|e| format!("load: {e}"))?;
     let Some(at) = paragraph_of(&doc, last) else {
         return Ok(false);
@@ -110,10 +178,8 @@ fn one_edit(name: &str, bytes: &[u8], last: bool) -> Result<bool, String> {
     let mut core = Core::new(doc);
     core.sel = Selection::caret(Pos::new(block, end));
     core.insert_text(TYPED);
-    s.save(&id, &core.doc).map_err(|e| format!("save: {e}"))?;
-    let after = std::fs::read(&file).map_err(|e| e.to_string())?;
-    drop(s);
-    let _ = std::fs::remove_dir_all(&dir);
+    s.save(id, &core.doc).map_err(|e| format!("save: {e}"))?;
+    let after = std::fs::read(file).map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(bytes);
     let (p, sfx) = diff_span(bytes, &after);
     let changed = &bytes[p..bytes.len() - sfx];
@@ -137,10 +203,12 @@ fn one_edit(name: &str, bytes: &[u8], last: bool) -> Result<bool, String> {
     Ok(true)
 }
 
-fn run(f: fn(&str, &[u8]) -> Result<(), String>) {
-    let fails: Vec<String> = fixtures()
+fn run(f: fn(&mut Store, &Case) -> Result<(), String>) {
+    let mut shelf = Shelf::new("noedit");
+    let fails: Vec<String> = shelf
+        .cases
         .iter()
-        .filter_map(|(n, b)| f(n, b).err())
+        .filter_map(|c| f(&mut shelf.store, c).err())
         .collect();
     assert!(
         fails.is_empty(),
@@ -165,9 +233,12 @@ fn a_save_with_no_edit_is_byte_identical() {
 fn an_edit_to_one_paragraph_leaves_the_rest_byte_identical() {
     let mut edited = 0;
     for last in [false, true] {
-        let fails: Vec<String> = fixtures()
+        // A shelf per pass: the first pass leaves the typed text in the files.
+        let mut shelf = Shelf::new(if last { "edit-last" } else { "edit-first" });
+        let fails: Vec<String> = shelf
+            .cases
             .iter()
-            .filter_map(|(n, b)| match one_edit(n, b, last) {
+            .filter_map(|c| match one_edit(&mut shelf.store, c, last) {
                 Ok(e) => {
                     edited += usize::from(e);
                     None
