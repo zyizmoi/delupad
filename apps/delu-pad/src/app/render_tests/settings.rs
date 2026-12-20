@@ -3004,7 +3004,7 @@ fn removing_keys_follows_what_is_in_use(cx: &mut TestAppContext) {
     );
 }
 
-/// Coordinator test (both pages share these rows): looking at every row
+/// Both pages share these rows: looking at every row
 /// in every state (no key, unchecked, refused, connected, in use) never
 /// switches; a refused row offers Replace key, an unchecked one Try
 /// again, and neither has Use.
@@ -3327,7 +3327,7 @@ fn failed_save_keeps_the_dots_and_try_again_saves(cx: &mut TestAppContext) {
     );
 }
 
-/// Coordinator find: removing a key that is not in use must not turn
+/// Regression test: removing a key that is not in use must not turn
 /// the privacy block into a nothing-connected block while a local
 /// server is in use; the block follows the provider in use.
 #[gpui::test]

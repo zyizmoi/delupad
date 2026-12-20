@@ -1,6 +1,6 @@
 // Builds design/mockup-ideas.html. The graphs are computed (seeded, so every run gives the same picture),
 // which is why this mockup has a generator and the other two do not. Run: node design/mockup-ideas.build.mjs
-// Add --shots to also render every frame to design/ideas/<frame id>.png (needs chrome-headless-shell; set
+// Add --shots to also render every frame to design/ideas/<frame id>.png (a folder git ignores; needs chrome-headless-shell; set
 // CHROME_HEADLESS_SHELL to its path if it is not on PATH), or --shots=id,id for some of them.
 // It copies the <style> and icon <defs> of mockup-mobile.html, so the tokens cannot drift. Rules: design-notes.md §12.
 import fs from 'node:fs';

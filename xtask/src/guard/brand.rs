@@ -128,12 +128,7 @@ pub fn run() -> Result<()> {
     let mut report = Report::new("guard brand");
     let root = root();
 
-    let dirs = [
-        "apps/delu-pad/assets",
-        "platforms",
-        "design/mobile",
-        "design/ideas",
-    ];
+    let dirs = ["apps/delu-pad/assets", "platforms"];
     let mut files = git_files(true, &dirs)?;
     files.extend(git_files(true, &["design/*.png"])?);
     let images = [".png", ".ico", ".bmp", ".icns", ".tiff", ".tif", ".webp"];
