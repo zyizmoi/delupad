@@ -30,6 +30,10 @@ DELU_HOME=/tmp/delu-lib DELU_IN_MEMORY_SECRETS=1 cargo run -p delu-pad
 
 `just dev` (macOS) rebuilds and relaunches the app on change on the demo library under `target/`. The web build is the quickest way to see a change: `just web` serves it on 127.0.0.1:8791 and reloads the page when a build lands (needs `watchexec`); `just web-demo` serves the demo library on 8792. A busy port stops the script with one line, and `PORT=<free port>` picks another. The web page loads `libraries/<name>.qmdb`; with no `?lib=` it opens the demo (`platforms/web/delu-demo`).
 
+### Live AI in development
+
+Tests and CI never call a provider. To try a real model yourself, use your own API key: `scripts/dev-keys.sh set <provider>` stores it in your OS keychain (macOS Keychain or Linux `secret-tool`; the prompt is hidden), `list` shows the names and `rm <name>` deletes one (`just dev-keys ...` runs the same script). Debug-build tools read it from there: `cargo test -p delu-llm --features live`, `delu-evals --client live`, and the dev proxy. The proxy lets the web build (`just web`, open with `?debug`, then pick "<Provider> via dev proxy" in Settings) call a provider without the key reaching the page: run `cargo run -p delu-dev-proxy -- --allow-port 8791` beside it (8791 is the page's port; 8830 is the proxy's). The native app never reads these keys, and release builds contain no code for them.
+
 The repository is one Cargo workspace. `crates/delu-doc` is the document engine and does not depend on GPUI; `apps/delu-pad` is the app and `apps/delu-cli` the `delu` command line. GPUI is vendored in `vendor/gpui` (one upstream snapshot plus local patches, kept in sync by `cargo xtask vendor`; see [vendor/PATCHES.md](vendor/PATCHES.md)). `target/debug` can grow past 10 GB; `cargo clean --profile dev` clears it.
 
 Other platforms: [Android](docs/development/android.md), [Linux packaging](platforms/linux/), [Windows](platforms/windows/README.md) (no Windows build ships or is tested yet).

@@ -9,7 +9,7 @@
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask", "vendor/xim-ctext"]
 exclude = ["vendor/gpui", "vendor/pele-rs", "vendor/notify"]
-# GPUI is not built by a bare cargo build, test or clippy. CI and the owner name the app with -p delu-pad.
+# GPUI is not built by a bare cargo build, test or clippy. Name the app with -p delu-pad (CI does).
 default-members = ["crates/*", "apps/delu-cli", "xtask"]
 
 [workspace.package]

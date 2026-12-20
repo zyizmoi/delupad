@@ -77,7 +77,6 @@ Approved pairs: `color` on paper or white, `on-dark` on ink or black, `black` on
 | Android adaptive icon | `icons/android-foreground.svg` on `@color/paper` | `app/android/app/src/main/res/mipmap-*/` |
 | Web and installable web app | cut from `app-icon.png` by `app/web/make-icons.py` | `app/web/icons/` |
 | Browser tab | `icons/favicon.svg`, `icons/favicon.ico` | `app/web/icons/`, linked from `app/web/index.html` |
-| Orca's sidebar and tabs for this repo | `icons/app-icon.svg` | `logo.png` at the repository root (256 × 256) |
 
 On a full-bleed icon the pad fills the tile and the space behind the turned corner is paper, as if the next page shows through. On Android the pad sits at 48 dp of 108 on a paper background, so it stays whole under a round mask.
 

@@ -23,7 +23,7 @@
 //! the object (`deleteAlarm` + `deleteAll`) (I1).
 //!
 //! Nothing deploys from this module by itself: no resource is created
-//! until the owner approves the first deploy (wrangler config in the
+//! until the maintainer approves the first deploy (wrangler config in the
 //! crate root, dry-run only in slice 5).
 // Reason: the #[durable_object] macro generates undocumented shim methods
 // (constructor glue) that warn at this module's lint level.

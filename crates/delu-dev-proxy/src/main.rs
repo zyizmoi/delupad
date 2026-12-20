@@ -1,4 +1,4 @@
-//! `delu-dev-proxy`: see the library docs. Run it with `dev-proxy`.
+//! `delu-dev-proxy`: see the library docs. Run it with `cargo run -p delu-dev-proxy` (CONTRIBUTING, "Live AI in development").
 #![forbid(unsafe_code)]
 
 #[cfg(target_arch = "wasm32")]
@@ -19,7 +19,7 @@ mod cli {
     const USAGE: &str = "usage: delu-dev-proxy [--port 8830] [--allow-port N]... [--service NAME]
                        [--upstream NAME=URL]... [--host IP] [--max-calls N]
   --allow-port   only pages on these localhost ports may call the proxy (the binary's default is any
-                 localhost port; dev-proxy passes 8791, or PAGE_PORT, unless told otherwise)
+                 localhost port; CONTRIBUTING passes 8791, the port `just web` serves on)
   --service      keychain service name (default delu-pad-dev; tests use a throwaway one)
   --upstream     send /NAME/... to URL instead of the real provider (tests, the fake server)
   --host IP      listen on one RFC 1918 local address instead of loopback (a VM on the NAT
@@ -141,7 +141,7 @@ mod cli {
         for r in &routes {
             let state = match keys.exists(r.name) {
                 Ok(true) => "key found",
-                Ok(false) => "no key (keys.sh set)",
+                Ok(false) => "no key (scripts/dev-keys.sh set)",
                 Err(_) => "keychain unavailable",
             };
             println!("  /{:<18} -> {:<48} {state}", r.name, r.upstream);

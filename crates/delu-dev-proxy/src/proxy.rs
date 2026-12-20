@@ -28,7 +28,7 @@ pub enum AuthStyle {
 /// One provider the proxy forwards to: requests to `/<name>/...` go to `<upstream>/...`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Route {
-    /// The first path segment, also the dev key's name (`keys.sh set <name>`).
+    /// The first path segment, also the dev key's name (`scripts/dev-keys.sh set <name>`).
     pub name: &'static str,
     /// The provider's base URL, without a trailing slash.
     pub upstream: String,
@@ -36,7 +36,7 @@ pub struct Route {
     pub style: AuthStyle,
 }
 
-/// The providers of `keys.sh`, with the base URLs delu-llm talks to.
+/// The providers of `scripts/dev-keys.sh`, with the base URLs delu-llm talks to.
 ///
 /// A client points its base URL at `http://127.0.0.1:8830/<name>` plus what it would append to the
 /// provider's own base: `/anthropic/v1`, `/openai/v1`, `/openrouter/v1`, `/vercel-ai-gateway/v1`.
@@ -85,7 +85,7 @@ pub trait KeySource: Send + Sync {
     fn key(&self, name: &str) -> Option<SecretValue>;
 }
 
-/// The dev keychain (`keys.sh`). Debug builds only.
+/// The dev keychain (`scripts/dev-keys.sh`). Debug builds only.
 #[cfg(debug_assertions)]
 #[derive(Debug, Default)]
 pub struct KeychainKeys(pub delu_native::DevKeys);
@@ -421,7 +421,7 @@ impl Proxy {
         }
         let Some(key) = self.keys.key(route.name) else {
             let msg = format!(
-                "no dev key for '{0}'. Add one with: keys.sh set {0}",
+                "no dev key for '{0}'. Add one with: scripts/dev-keys.sh set {0}",
                 route.name
             );
             let _ = reply(stream, 401, &msg, origin);

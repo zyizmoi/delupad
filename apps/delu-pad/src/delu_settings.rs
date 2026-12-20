@@ -1805,7 +1805,7 @@ pub fn dev_options(prefs: &ReaderPrefs) -> bool {
 }
 
 /// Development only, web build with the `dev-proxy` feature: `?debug&ai=proxy` in the page address
-/// picks "OpenCode Go via dev proxy" at start-up (`just web-ai`), so a fresh tab needs no clicks in
+/// picks "OpenCode Go via dev proxy" at start-up, so a fresh tab needs no clicks in
 /// Settings. Other pages and release builds never see it.
 #[cfg(all(target_family = "wasm", feature = "dev-proxy"))]
 pub(crate) fn preselect_dev_proxy(reader: &mut ReaderPrefs) {

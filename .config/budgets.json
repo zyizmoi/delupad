@@ -40,31 +40,31 @@
   "android.idle_cpu_pct": {
     "max": 0.5,
     "status": "measured",
-    "source": "Pixel idle check in scripts/pixel-perf.sh (demo library, 30 s, android_main thread ticks from /proc/<pid>/task/<tid>/stat, the same method as the other Pixel checks): measured 0.033 % (1 tick in 30 s) on the Pixel 7, 10 Dec 2026; guardrail well under the 1.1 % of the pre-fix 16 ms heartbeat",
+    "source": "Pixel idle check (demo library, 30 s, android_main thread ticks read from /proc/<pid>/task/<tid>/stat over adb, the same method as the other Pixel checks): measured 0.033 % (1 tick in 30 s) on the Pixel 7, 10 Dec 2026; guardrail well under the 1.1 % of the pre-fix 16 ms heartbeat",
     "measured": 0.033
   },
   "android.idle_ctxt_switches_per_s": {
     "max": 5,
     "status": "measured",
-    "source": "Pixel idle wake-ups in scripts/pixel-perf.sh: voluntary context switches/s of android_main over the same 30 s demo-library sample. Measured 0.07/s (2 in 30 s) on the Pixel 7, 10 Dec 2026; guardrail under the 14.6/s of the pre-mailbox-fix timers and far under the 52.5/s heartbeat",
+    "source": "Pixel idle wake-ups: voluntary context switches/s of android_main over the same 30 s demo-library sample. Measured 0.07/s (2 in 30 s) on the Pixel 7, 10 Dec 2026; guardrail under the 14.6/s of the pre-mailbox-fix timers and far under the 52.5/s heartbeat",
     "measured": 0.07
   },
   "android.energy_typing_mw": {
     "max": 2200,
     "status": "proposed",
-    "source": "Slice 1a ODPM rails (tools/perf/android_energy_probe.py typing window, sum of the listed rails, Pixel 7): spike measured ~1450 mW (REPORT section 4, Dec 2026: cpu.big 437 + cpu.little 226 + cpu.mid 145 + display 141 + memory/ddr ~170 + wifi.bt 108 + gpu ~36 mW and smaller rails). Proposed guardrail ~1.5x the spike; the Pixel CI step WARNS only until the owner accepts a number (CONSTITUTION Article 2: proposed becomes binding on acceptance + a measurement)",
+    "source": "Slice 1a ODPM rails (the on-device power meter rails read over adb during a typing window, sum of the listed rails, Pixel 7): spike measured ~1450 mW (REPORT section 4, Dec 2026: cpu.big 437 + cpu.little 226 + cpu.mid 145 + display 141 + memory/ddr ~170 + wifi.bt 108 + gpu ~36 mW and smaller rails). Proposed guardrail ~1.5x the spike; the Android energy check WARNS only until the maintainer accepts a number (CONSTITUTION Article 2: proposed becomes binding on acceptance + a measurement)",
     "measured": 1450
   },
   "android.energy_idle_mw": {
     "max": 1100,
     "status": "proposed",
-    "source": "Same probe, idle-tail window of the typing trace (screen on, demo library): spike measured ~730 mW (display ~143 + wifi.bt ~113 dominate; rails keep polling at 250 ms). Proposed guardrail ~1.5x; warning only in the Pixel CI step, as android.energy_typing_mw",
+    "source": "Same probe, idle-tail window of the typing trace (screen on, demo library): spike measured ~730 mW (display ~143 + wifi.bt ~113 dominate; rails keep polling at 250 ms). Proposed guardrail ~1.5x; warning only in the Android energy check, as android.energy_typing_mw",
     "measured": 730
   },
   "paper.typing_idle_tail_mw": {
     "max": 1100,
     "status": "proposed",
-    "source": "Paper mode spec section 5: with Paper On the 10 s after the last key (the caret-blink tail) drops to the idle level; measured with just pixel-energy typing, Paper Off against On interleaved, by the owner. Proposed at the idle guardrail until recorded",
+    "source": "Paper mode spec section 5: with Paper On the 10 s after the last key (the caret-blink tail) drops to the idle level; to be measured on a Pixel 7 with the typing window of the Android energy check, Paper Off against On interleaved. Proposed at the idle guardrail until recorded",
     "measured": null,
     "measured_note": "not yet recorded on the Pixel 7 with the real setting; the spike idle figure is android.energy_idle_mw (730 mW)"
   },
@@ -290,19 +290,19 @@
   "web.typing_frame_ms": {
     "max": 16,
     "status": "proposed",
-    "source": "CONSTITUTION Article 4, manual in the Orca browser",
+    "source": "CONSTITUTION Article 4, manual in a desktop browser (frame times from its performance panel)",
     "measured": null
   },
   "web.startup_cold_ms": {
     "max": 3000,
     "status": "proposed",
-    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a fresh origin (empty storage, nothing cached). Manual in the Orca browser",
+    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a fresh origin (empty storage, nothing cached). Manual in a desktop browser",
     "measured": 210
   },
   "web.startup_warm_ms": {
     "max": 1500,
     "status": "proposed",
-    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a warm origin (saved library, cached wasm). Manual in the Orca browser",
+    "source": "CONSTITUTION Article 4 latency: first render of the release web build on a warm origin (saved library, cached wasm). Manual in a desktop browser",
     "measured": 92
   },
   "ai.truncated_rate": {

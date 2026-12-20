@@ -18,7 +18,7 @@ use delu_ports::{PortError, PortFuture, SecretStore, SecretValue};
 
 use crate::delu_settings::{Provider, Secrets};
 
-/// The port `dev-proxy` listens on. `web-ai.sh` passes it at build time; the release build has no proxy.
+/// The port `dev-proxy` listens on. `platforms/web/build.sh` passes it at build time (`DELU_PROXY_PORT`); the release build has no proxy.
 #[cfg(feature = "dev-proxy")]
 pub(crate) const PROXY_PORT: &str = match option_env!("DELU_PROXY_PORT") {
     Some(p) => p,

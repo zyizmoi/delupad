@@ -10,7 +10,7 @@
 //!     [--related-model DIR]
 //! ```
 //!
-//! `--client live` calls a real provider with the key from the dev keychain (`keys.sh set
+//! `--client live` calls a real provider with the key from the dev keychain (`scripts/dev-keys.sh set
 //! <provider>`; debug builds only) and stops when `--max-usd` is reached. `--record DIR` saves each
 //! reply as a cassette; `--replay DIR` answers from those cassettes with no network and no key, which is
 //! how CI and reruns stay free. Cassettes hold replies only, never keys or headers.
@@ -209,7 +209,7 @@ mod cli {
                   [--notes N [--per-note M]]  (whole-note eval: Check me)
                   [--related-model DIR]  (potion-base-8M files: retrieval before the gate)
   live needs --provider (anthropic, openai, openrouter, opencode-go, vercel-ai-gateway, google,
-  deepseek) and --model; its key comes from keys.sh (debug builds only).";
+  deepseek) and --model; its key comes from scripts/dev-keys.sh (debug builds only).";
 
     /// The default spend cap of a live run, in dollars.
     const DEFAULT_MAX_USD: f64 = 0.50;

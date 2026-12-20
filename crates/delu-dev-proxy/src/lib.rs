@@ -4,7 +4,7 @@
 //! build the provider list gains "<Provider> via dev proxy", which calls this proxy on
 //! `127.0.0.1:8830` instead of the provider. The proxy forwards `/anthropic/...`, `/openai/...`,
 //! `/openrouter/...` and the other routes ([`default_routes`]) to the real API, adds the key
-//! from the dev keychain (`keys.sh`, read through delu-native's `DevKeys`) and adds CORS
+//! from the dev keychain (`scripts/dev-keys.sh`, read through delu-native's `DevKeys`) and adds CORS
 //! headers. The page sends a placeholder key, which the proxy discards.
 //!
 //! Safety, in short: it binds to loopback only, unless `--host` opts into one RFC 1918 local

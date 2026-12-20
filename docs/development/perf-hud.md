@@ -24,7 +24,7 @@ The macOS and web dev scripts print the key in their startup banner.
 |---|---|---|
 | `just dev`, `just mac`, `just dev-release`, `just dev-demo` | `scripts/mac-dev.sh` | native macOS, debug or `RELEASE=1` |
 | `just hot` | `scripts/mac-hot.sh` | native macOS through `dx serve --hot-patch` |
-| `just web`, `just web-demo`, `just web-ai` | `scripts/web-dev.sh` | quick web build: `PERF_HUD=1` adds the feature to `platforms/web/build.sh`'s `FAST` build |
+| `just web`, `just web-demo` | `scripts/web-dev.sh` | quick web build: `PERF_HUD=1` adds the feature to `platforms/web/build.sh`'s `FAST` build |
 | `just android`, `just apk` | `scripts/android-build.sh` | debug variant only |
 | `just apk-personal` | `scripts/android-build.sh --personal` | debug variant, with the baked key |
 | `PERF_HUD=1 just android-check` | `scripts/android-check.sh` | compile check of the debug APK's features; CI runs it without |

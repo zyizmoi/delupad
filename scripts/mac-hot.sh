@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Try Rust hot-patching of the native macOS app: dx serve --hot-patch on the demo library.
-# THIS LAUNCHES THE GUI APP (the project rule forbids agents from doing that; the owner may).
+# THIS LAUNCHES THE GUI APP (a person runs it; AGENTS.md keeps agents from launching the app).
 # It never touches a real library: scripts/lib/dev-library.sh picks the folder, the same helper and default as
 # `just dev` (target/demo-home/Umbrella Notes). LIB=target/dev-library opens the old scratch filler library,
 # RESET=1 copies the demo again, and DRY_RUN=1 prints DELU_HOME and stops without building or launching anything.

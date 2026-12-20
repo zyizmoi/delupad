@@ -158,7 +158,7 @@ if (( symbols )); then
 fi
 if (( personal )); then
   feature_list+=(personal)
-  # The repo's CPU budget (docs/development/build-budget.md) for a heavy build on the owner's Mac.
+  # Cap the build's CPU use: a personal build is a heavy one.
   # Unconditional: a local setup may fill an unset CARGO_BUILD_JOBS with its own single-build default.
   export CARGO_BUILD_JOBS=3
 fi

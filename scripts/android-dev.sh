@@ -5,7 +5,6 @@
 # later launches keep its edits.
 #   scripts/android-dev.sh                       all of it; logcat runs until Ctrl-C
 #   AVD=delu_tablet scripts/android-dev.sh       another AVD (default delu_phone)
-#   ATTACH_ORCA=1 scripts/android-dev.sh         also runs 'orca emulator attach <avd>'
 #   ANDROID_SERIAL=emulator-5554 scripts/android-dev.sh   a particular attached device
 #   ABI=x86_64 scripts/android-dev.sh            passed to the build (default arm64-v8a)
 # The emulator's own output goes to target/android/emulator-<avd>.log.
@@ -21,8 +20,8 @@ pkg=app.delu.pad
 # Serials of the devices that are online (state "device").
 devices() { adb devices | awk 'NR > 1 && $2 == "device" { print $1 }'; }
 
-# An emulator unless ANDROID_SERIAL names a device: the first attached device may be someone's phone (the
-# owner's Pixel), and install -r would replace its build.
+# An emulator unless ANDROID_SERIAL names a device: the first attached device may be a real phone (yours),
+# and install -r would replace its build.
 serial=${ANDROID_SERIAL:-$(devices | grep '^emulator-' | head -1 || true)}
 if [ -z "$serial" ]; then
   emulator -list-avds | grep -qx "$avd" || { echo "no AVD named $avd (see emulator -list-avds)" >&2; exit 1; }
@@ -50,8 +49,6 @@ adb -s "$serial" install -r "$apk"
 launch=$(adb -s "$serial" shell am start -W -n "$pkg/.MainActivity" 2>&1) || true
 echo "$launch"
 case "$launch" in *Error*) echo "could not start $pkg/.MainActivity" >&2; exit 1 ;; esac
-
-if [ "${ATTACH_ORCA:-0}" = 1 ]; then orca emulator attach "$avd"; fi
 
 pid=
 tries=0

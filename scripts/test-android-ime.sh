@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host-run tests of the Android IME edit helpers (vendor/gpui ... android/ime_edit.rs, repo review V02-06).
 # The file has no Android or GPUI types, so plain rustc builds its tests on the host: no NDK, no device.
-# It also checks that window.rs logs no note text. the local CI step android-ime-host; just test-android-ime.
+# It also checks that window.rs logs no note text. Run it with scripts/test-android-ime.sh.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 src="$root/vendor/gpui/crates/gpui_platform_android/src/android/ime_edit.rs"

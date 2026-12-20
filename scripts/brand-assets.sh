@@ -82,7 +82,7 @@ layer("eyes-open", "Delu's open eyes, on the eye line of the small symbol and fo
       f'<ellipse cx="{n((x0 + x1) / 2)}" cy="{n(y + 12)}" rx="17" ry="19"/><ellipse cx="{n((x2 + x3) / 2)}" cy="{n(y + 12)}" rx="17" ry="19"/>')
 PY
 
-# 2. Desktop: app icon (macOS .icns is cut from it by release.sh and preview.sh, Linux sizes by package-linux.sh),
+# 2. Desktop: app icon (macOS .icns is cut from it by release.sh, Linux sizes by package-linux.sh),
 #    the Windows .ico (40 px and below from the small drawing), the dev icon with its ribbon.
 cp "$logo/icons/app-icon-1024.png" "$app/assets/branding/app-icon.png"
 ico=()
@@ -95,11 +95,6 @@ magick "${ico[@]}" "$app/assets/branding/app-icon.ico"
 # The Windows installer's small image: the symbol on white, 64 x 64 24-bit BMP.
 png "$logo/svg/delu-pad-symbol-color.svg" "$tmp/wiz.png" 52
 magick -size 64x64 xc:white "$tmp/wiz.png" -gravity center -composite -alpha off BMP3:"$root/platforms/windows/wizard-logo.bmp"
-
-# 2b. Repo root: logo.png is the icon Orca shows for this repository (its sidebar and tabs). Orca looks for
-#     <base>.png or <base>.webp, a file at most 256 KiB, from a fixed list of names (logo, icon, app-icon,
-#     favicon and their public/, app/, src/ and assets/ variants); see INVENTORY.md. The app icon, square.
-png "$logo/icons/app-icon.svg" "$root/logo.png" 256
 
 # 3. Web: PWA icons (platforms/web/make-icons.py), the tab icons, the Safari pinned-tab mask and the share image.
 (cd "$web" && python3 make-icons.py)

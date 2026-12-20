@@ -19,7 +19,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 cd "$root"
 
 # A missing toolchain is a notice locally, and a failure where the check is required (CI sets
-# DELU_ANDROID_CHECK_REQUIRED=1, the local CI): there a skip would leave the gate green having compiled nothing.
+# DELU_ANDROID_CHECK_REQUIRED=1): there a skip would leave the gate green having compiled nothing.
 notice() {
   if [ "${DELU_ANDROID_CHECK_REQUIRED:-0}" = 1 ]; then
     echo "android-check: $1; the check is required here (DELU_ANDROID_CHECK_REQUIRED=1)" >&2

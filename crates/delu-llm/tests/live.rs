@@ -2,7 +2,7 @@
 //! skipped, so the test passes on a machine with no keys at all.
 //!
 //! ```text
-//! keys.sh set anthropic        # once per key
+//! scripts/dev-keys.sh set anthropic        # once per key
 //! cargo test -p delu-llm --features live -- --nocapture
 //! ```
 //!

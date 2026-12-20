@@ -52,7 +52,7 @@ const DEBUG_API_NEEDLES: &[&str] = &["__delu", "delu-reader "];
 /// (`__delu` would false-positive on the shipped `__deluInput`/`__deluMark` bridges).
 const READER_DBG_NEEDLE: &str = "delu-reader ";
 /// The web build's "via dev proxy" providers: their label, launcher and Jev route. A port is no longer a marker:
-/// `web-ai.sh` builds one page per `PROXY_PORT`, and a release build must carry none of this surface.
+/// A web build used to be made per `PROXY_PORT`, and a release build must carry none of this surface.
 const PROXY_NEEDLES: &[&str] = &["dev proxy", "/opencode-go/systemone"];
 
 /// True when delu-pad's `dev-keys` feature enables delu-native (the dev-key reader). An
