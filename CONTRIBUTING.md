@@ -1,6 +1,6 @@
 # Contributing to Delupad
 
-Read [docs/spec/BRIEF.md](docs/spec/BRIEF.md) first. It is the spec. [CLAUDE.md](CLAUDE.md) has the working rules.
+Read [docs/spec/BRIEF.md](docs/spec/BRIEF.md) first. It is the spec. [CLAUDE.md](CLAUDE.md) has the working rules. Everyone who takes part follows the [Code of Conduct](CODE_OF_CONDUCT.md); a security problem goes through the private report described in [SECURITY.md](SECURITY.md), not a public issue.
 
 ## Building from source
 
@@ -33,7 +33,7 @@ The pre-commit hook (`.githooks/`, enabled by `scripts/install-hooks.sh`) checks
 
 **Commit identity.** Commits and tags in this repository carry one identity, the project's GitHub noreply address (`68458835+zyizmoi@users.noreply.github.com`), so no personal address ends up in public history. Set it for this clone only: `git config user.name "Delupad contributors"` and `git config user.email 68458835+zyizmoi@users.noreply.github.com` (never `--global`). `scripts/check-identity.sh` refuses any other address: the pre-commit hook checks what you commit with, the commit-message hook refuses a personal address in a `Co-Authored-By` trailer, and the pre-push hook checks every commit and tag before anything is pushed. `scripts/test-check-identity.sh` proves the check.
 
-CI runs locally: `scripts/ci-local.sh` (`cicd/ci.yaml` on Dagu) runs the checks on the maintainer's Mac. Packages and self-tests are not in CI; run them by hand (tools/harness/README.md).
+Checks run in two places. GitHub runs `.github/workflows/ci.yml` on every pull request: formatting, clippy with `-D warnings`, the wasm32 build of the core crates, the repo guards, `cargo deny`, the links check, the landing site build and the tests (the app apart from the other crates). It only checks: it signs nothing, builds no release and uses no secrets. The maintainer's fuller CI is local: `scripts/ci-local.sh` (`cicd/ci.yaml` on Dagu) also builds the app and runs the evals, the perf probes and the script self-tests. Packages and self-tests are not in the GitHub checks; run them by hand (tools/harness/README.md).
 
 ## Platform builds
 
@@ -203,5 +203,5 @@ Linux support started in PR #7 by [VJ-2303](https://github.com/VJ-2303); maintai
 ## Before you open a pull request
 
 - The checks above pass locally.
-- CI is green: `scripts/ci-local.sh` passes (format, clippy, tests, the wasm build and the app gates).
+- The GitHub checks are green (the maintainer also runs `scripts/ci-local.sh` before merging: format, clippy, tests, the wasm build and the app gates).
 - The pull request is focused. Say what changed and why.

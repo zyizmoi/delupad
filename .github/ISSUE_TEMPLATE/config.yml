@@ -1,0 +1,3 @@
+# Issues use the two forms next to this file. A security problem goes through the Security tab (Report a vulnerability),
+# which GitHub shows beside these choices; see SECURITY.md.
+blank_issues_enabled: false
