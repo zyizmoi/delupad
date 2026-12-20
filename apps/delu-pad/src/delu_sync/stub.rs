@@ -165,8 +165,8 @@ impl Workspace {
         super::web::note_workspace(cx.weak_entity(), cx.to_async());
         crate::web::storage::note_workspace(cx.weak_entity(), cx.to_async());
         // Seed the "creation secret saved" mirror from the wrapped store, so
-        // the gated check after a reload reads the same answer as desktop's
-        // keychain cache.
+        // the creation-secret check after a reload reads the same answer as
+        // desktop's keychain cache.
         cx.spawn(async move |this, cx| {
             let seeded = this.update(cx, |w, cx| {
                 let secrets = w.dsync_secrets_arc(cx);
@@ -178,7 +178,7 @@ impl Workspace {
             let Ok((secrets, origin, known)) = seeded else {
                 return;
             };
-            if known {
+            if known || origin.is_empty() {
                 return;
             }
             if let Some(secret) = super::dsync::creation_secret_for(secrets.as_ref(), &origin).await
@@ -405,7 +405,6 @@ impl Workspace {
         let which = match name {
             "consent" => 0,
             "recovery" => 1,
-            "gated" => 2,
             "add" => 3,
             "approve" => 4,
             "join" => 5,

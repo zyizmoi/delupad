@@ -21,7 +21,7 @@ platforms/web/build.sh site/public/demo          # Production: web profile and w
 FAST=1 platforms/web/build.sh <directory>        # Debugging: release profile, skip wasm-opt
 ```
 
-The page CSP (`connect-src` in `index.html`) names the hosted Delu Sync origin and, in quick builds only, loopback. A browser build reaches a self-hosted Delu Sync server at another address only when its origin is added at build time, space-separated, as plain `http(s)://host[:port]` origins:
+The page CSP (`connect-src` in `index.html`) names no Delu Sync origin and, in quick builds only, loopback. A browser build reaches a Delu Sync server at another address only when its origin is added at build time, space-separated, as plain `http(s)://host[:port]` origins:
 
 ```sh
 DELU_WEB_CONNECT_ORIGINS="https://sync.example.com" platforms/web/build.sh <directory>

@@ -252,17 +252,17 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
   <div class="board-head">
     <div>
       <div class="wordmark"><mark>Delu Sync</mark> in Settings</div>
-      <p class="lede">An encrypted copy of this library on our hosted server by default — or on a server of your own. Notes are scrambled on this device first; the server gets random blobs, sizes and times, and this library&rsquo;s device public keys. No account, no email. These frames follow sync-protocol.md &sect;7.2, &sect;7.6 and &sect;7.7, beside the git sync block already in Settings.</p>
+      <p class="lede">An encrypted copy of this library on a server of your own; Delupad has no server of its own. Notes are scrambled on this device first; the server gets random blobs, sizes and times, and this library&rsquo;s device public keys. No account, no email. These frames follow sync-protocol.md &sect;7.2, &sect;7.6 and &sect;7.7, beside the git sync block already in Settings.</p>
     </div>
     <ul class="decisions">
-      <li><span class="k">1 — Off</span><span>Settings &rsaquo; General: the Sync group as it is, git first. Under it, a Delu Sync group whose server row is filled in with ours. Nothing is sent while off.</span></li>
+      <li><span class="k">1 — Off</span><span>Settings &rsaquo; General: the Sync group as it is, git first. Under it, a Delu Sync group whose server row is an empty field for your own server. Nothing is sent while off.</span></li>
       <li><span class="k">2 — Consent</span><span>&sect;7.7 words before the first upload. One decision, remembered per library.</span></li>
       <li><span class="k">3 — Recovery key</span><span>Shown once at creation, with Print and Save as file&hellip;. Creation finishes only after &ldquo;I kept it&rdquo;.</span></li>
       <li><span class="k">4 — On</span><span>Status, what&rsquo;s stored, enrolled devices (Remove&hellip; on each row), Add a device, Turn off, Delete vault on server&hellip;.</span></li>
       <li><span class="k">5 — Add a device</span><span>Typed code only (owner decision, 13 Dec): the 8-digit code with the vault id and pairing id, for 10 minutes. Approving is the human step: name and fingerprint first. There is no QR image and no camera scanning.</span></li>
-      <li><span class="k">6 — Join</span><span>Type the code (server prefilled, plus vault id and pairing id) on every platform. Then waiting, then done.</span></li>
+      <li><span class="k">6 — Join</span><span>Type the code (your server, plus vault id and pairing id) on every platform. Then waiting, then done.</span></li>
       <li><span class="k">7 — Recover</span><span>Server, vault and recovery key in; progress; plain errors. The key is never stored after.</span></li>
-      <li><span class="k">8 — Ongoing</span><span>Status-line wording, a failed round, a removed device&rsquo;s view, the git-on warning, and &sect;9: &ldquo;Sync isn&rsquo;t open yet&rdquo;.</span></li>
+      <li><span class="k">8 — Ongoing</span><span>Status-line wording, a failed round, a removed device&rsquo;s view, the git-on warning, and a server that asks for a creation secret.</span></li>
     </ul>
   </div>
 
@@ -271,8 +271,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       <h3>Stored where</h3>
       <ul>
         <li><b>Device keys and the wrapped vault key</b> — the OS keychain on native (Keychain, Credential Manager, Secret Service, Android Keystore). On web, non-extractable WebCrypto keys in IndexedDB (&sect;7.6). Never in the notes folder.</li>
-        <li><b>Delu Sync server and device name</b> — plain settings in <code>delu-sync.json</code>, beside the git sync settings. Not secrets. Your own server, set under Advanced, replaces ours.</li>
-        <li><b>Creation secret</b> — the keychain, per host, like a git token: <code>delu-creation-secret:&lt;host&gt;</code>. Ours is asked for until the hosted beta opens. Sent only to that host, only when creating a vault.</li>
+        <li><b>Delu Sync server and device name</b> — plain settings in <code>delu-sync.json</code>, beside the git sync settings. Not secrets. Delupad has no server of its own: the server is the one typed here.</li>
+        <li><b>Creation secret</b> — the keychain, per host, like a git token: <code>delu-creation-secret:&lt;host&gt;</code>. Only a server that asks for one needs it. Sent only to that host, only when creating a vault.</li>
         <li><b>Merge base, cursor and journal</b> — app data (<code>delu-sync/&lt;vault&gt;/</code>) on native, OPFS on web. Outside the library, never synced.</li>
         <li><b>Recovery key</b> — nowhere in the app. The scrambled recovery slot sits on the server and is useless without it.</li>
       </ul>
@@ -289,12 +289,12 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       </ul>
     </div>
     <div class="widepanel">
-      <h3>Decided — owner, 13 Dec 2026</h3>
+      <h3>Decided — owner, 13 and 20 Dec 2026</h3>
       <ul>
-        <li><b>Our server is the default.</b> The <b>Delu Sync server</b> row is filled in (delu-sync.example.workers.dev on this board; a real hostname comes with the hosted beta), so <b>Turn on Delu Sync</b> works with nothing typed. <b>Use your own server</b> sits under Advanced (&sect;1, both states).</li>
-        <li><b>Creation stays gated until the beta.</b> Our server asks for the creation secret, entered once under Advanced and kept in the keychain per host. Without it, creation shows &sect;9&rsquo;s calm &ldquo;Sync isn&rsquo;t open yet&rdquo; — not an error.</li>
+        <li><b>No built-in server.</b> The <b>Delu Sync server</b> row is an empty field. <b>Turn on Delu Sync</b> with nothing typed stops with one line, &ldquo;Type your server&rsquo;s https address first.&rdquo; With an address typed, the button saves it and goes on.</li>
+        <li><b>A creation secret only if the server asks.</b> It is entered once under Advanced and kept in the keychain per host. Without it, creating a vault shows one line in the row, not a sheet.</li>
         <li><b>One device name</b>, shared with git sync; either block edits the same value.</li>
-        <li><b>Typed-code join</b> asks for the vault id and pairing id too, with the server prefilled (&sect;6).</li>
+        <li><b>Typed-code join</b> asks for the vault id and pairing id too, with your server typed in the same sheet (&sect;6).</li>
         <li><b>Git sync also on:</b> warn, and offer to pause Delu Sync for this library (&sect;8).</li>
         <li><b>Turn off is separate from Delete vault on server.</b> Turning off leaves the server copy; only deleting removes it (&sect;4).</li>
         <li><b>Removing a device is per row.</b> No separate Remove a device&hellip; button under the list (&sect;4).</li>
@@ -306,7 +306,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
   <figure class="shot">
     <figcaption>
       <h2>1 · Settings › Sync, off</h2>
-      <p>The Sync group on the General page, as built today: git first, one switch row while off. Under it the new <b>Delu Sync</b> group. Our hosted server fills the <b>Delu Sync server</b> row, so <b>Turn on Delu Sync</b> works with nothing typed. Light shows Advanced closed; dark shows it open — <b>Use your own server</b> and the creation secret live there. The status strip says off in mono, with no colour.</p>
+      <p>The Sync group on the General page, as built today: git first, one switch row while off. Under it the new <b>Delu Sync</b> group. The <b>Delu Sync server</b> row is an empty field: the person types the address of their own server. Light shows Advanced closed; dark shows it open — the creation secret lives there. The status strip says off in mono, with no colour.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -345,8 +345,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
                   </div>
                   <div class="srow2">
                     <div><div class="t">Delu Sync server</div>
-                    <div class="d">Ours, filled in for you. Nothing is sent until you turn Delu Sync on.</div></div>
-                    <div class="field mono w300">https://delu-sync.example.workers.dev</div>
+                    <div class="d">The https address of your own server. Nothing is sent until you turn Delu Sync on.</div></div>
+                    <div class="field mono w300"><span class="ph">https://sync.example.com</span></div>
                   </div>
                   <div class="srow2">
                     <div><div class="t">This device&rsquo;s name</div>
@@ -355,7 +355,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
                   </div>
                   <div class="srow2 last">
                     <div><div class="t">Advanced</div>
-                    <div class="d">Your own server, and the creation secret our server asks for until the hosted beta opens.</div></div>
+                    <div class="d">The creation secret, for a server that asks for one.</div></div>
                     <button class="disclose" type="button">Show <span class="chev">⌄</span></button>
                   </div>
                   <div style="display:flex;justify-content:flex-end;padding-top:14px">
@@ -404,8 +404,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
                   </div>
                   <div class="srow2">
                     <div><div class="t">Delu Sync server</div>
-                    <div class="d">Ours, filled in for you. Nothing is sent until you turn Delu Sync on.</div></div>
-                    <div class="field mono w300">https://delu-sync.example.workers.dev</div>
+                    <div class="d">The https address of your own server. Nothing is sent until you turn Delu Sync on.</div></div>
+                    <div class="field mono w300"><span class="ph">https://sync.example.com</span></div>
                   </div>
                   <div class="srow2">
                     <div><div class="t">This device&rsquo;s name</div>
@@ -414,17 +414,12 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
                   </div>
                   <div class="srow2">
                     <div><div class="t">Advanced</div>
-                    <div class="d">Your own server, and the creation secret our server asks for until the hosted beta opens.</div></div>
+                    <div class="d">The creation secret, for a server that asks for one.</div></div>
                     <button class="disclose" type="button">Hide <span class="chev">⌃</span></button>
-                  </div>
-                  <div class="srow2" style="margin-left:28px">
-                    <div><div class="t">Use your own server</div>
-                    <div class="d">Type your own server&rsquo;s https address to use it instead of ours.</div></div>
-                    <div class="field mono w300"><span class="ph">https://sync.example.com</span></div>
                   </div>
                   <div class="srow2 last" style="margin-left:28px">
                     <div><div class="t">Creation secret</div>
-                    <div class="d">For our server until the hosted beta opens, and for gated servers of your own. Kept in your keychain for that host.</div></div>
+                    <div class="d">Only for a server that asks for one. Kept in your keychain for that host.</div></div>
                     <div class="field mono w220"><span class="ph">••••••••••</span></div>
                   </div>
                   <div style="display:flex;justify-content:flex-end;padding-top:14px">
@@ -439,14 +434,14 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       </div>
 
     </div></div>
-    <p class="note"><b>Decided here:</b> no new Settings page — the Delu Sync group sits under the git group on General. Our hosted address fills the <b>Delu Sync server</b> row on this board (a real hostname comes with the hosted beta), so <b>Turn on Delu Sync</b> is a live button with nothing typed. The device name is one value shared with git sync. <b>Use your own server</b> and the creation secret live under <b>Advanced</b> — dark shows it open, light closed. Without a saved creation secret, creating a vault on our server shows &sect;9&rsquo;s &ldquo;Sync isn&rsquo;t open yet&rdquo; instead of an error.</p>
+    <p class="note"><b>Decided here:</b> no new Settings page — the Delu Sync group sits under the git group on General. There is no built-in server: the <b>Delu Sync server</b> row is an empty field for the address of the person&rsquo;s own server, and <b>Turn on Delu Sync</b> with nothing typed stops with one line in the row. The device name is one value shared with git sync. The creation secret, for a server that asks for one, lives under <b>Advanced</b> — dark shows it open, light closed.</p>
   </figure>
 
   <!-- ============ 2. CONSENT SHEET (DESKTOP) ============ -->
   <figure class="shot">
     <figcaption>
       <h2>2 · Turning it on: consent</h2>
-      <p>The sheet <b>Turn on Delu Sync</b> opens, with the &sect;7.7 words in substance: what is encrypted, what the server can see, the recovery key, and no account or email. The host named is <b>our hosted server</b> — delu-sync.example.workers.dev on this board, a real hostname with the hosted beta — unless an own server was typed under Advanced in &sect;1. Nothing is uploaded until this is answered.</p>
+      <p>The sheet <b>Turn on Delu Sync</b> opens, with the &sect;7.7 words in substance: what is encrypted, what the server can see, the recovery key, and no account or email. The host named is the server typed in &sect;1. Nothing is uploaded until this is answered.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -456,10 +451,10 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="scrimstage">
             <div class="dlg">
               <h3>Delu Sync</h3>
-              <p class="sub hostline">delu-sync.example.workers.dev</p>
-              <p class="body">Delu Sync keeps an encrypted copy of this library on <b>delu-sync.example.workers.dev</b>. Your notes are encrypted on this device first. The server gets scrambled blobs with random names — never your file names or your words. It can see blob sizes, times, and how many changes you make.</p>
+              <p class="sub hostline">sync.example.com</p>
+              <p class="body">Delu Sync keeps an encrypted copy of this library on <b>sync.example.com</b>. Your notes are encrypted on this device first. The server gets scrambled blobs with random names — never your file names or your words. It can see blob sizes, times, and how many changes you make.</p>
               <p class="body">Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can&rsquo;t be opened again. Your files on this device are not affected.</p>
-              <p class="body">delu-sync.example.workers.dev is our hosted server. There is no account and no email. Nothing is uploaded until you turn this on. To use your own server instead, type its address under Advanced in Settings.</p>
+              <p class="body">sync.example.com is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on.</p>
               <div class="acts"><span class="btn ghost">Not now</span><span class="btn pri">Turn on Delu Sync</span></div>
             </div>
           </div>
@@ -472,10 +467,10 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="scrimstage">
             <div class="dlg">
               <h3>Delu Sync</h3>
-              <p class="sub hostline">delu-sync.example.workers.dev</p>
-              <p class="body">Delu Sync keeps an encrypted copy of this library on <b>delu-sync.example.workers.dev</b>. Your notes are encrypted on this device first. The server gets scrambled blobs with random names — never your file names or your words. It can see blob sizes, times, and how many changes you make.</p>
+              <p class="sub hostline">sync.example.com</p>
+              <p class="body">Delu Sync keeps an encrypted copy of this library on <b>sync.example.com</b>. Your notes are encrypted on this device first. The server gets scrambled blobs with random names — never your file names or your words. It can see blob sizes, times, and how many changes you make.</p>
               <p class="body">Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can&rsquo;t be opened again. Your files on this device are not affected.</p>
-              <p class="body">delu-sync.example.workers.dev is our hosted server. There is no account and no email. Nothing is uploaded until you turn this on. To use your own server instead, type its address under Advanced in Settings.</p>
+              <p class="body">sync.example.com is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on.</p>
               <div class="acts"><span class="btn ghost">Not now</span><span class="btn pri">Turn on Delu Sync</span></div>
             </div>
           </div>
@@ -500,7 +495,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="scrimstage">
             <div class="dlg">
               <h3>Keep this recovery key</h3>
-              <p class="body" style="margin-top:8px">Delu Sync is on for this library on <span class="hostline">delu-sync.example.workers.dev</span> — our hosted server. This key is shown once — Delu does not keep a copy.</p>
+              <p class="body" style="margin-top:8px">Delu Sync is on for this library on <span class="hostline">sync.example.com</span>. This key is shown once — Delu does not keep a copy.</p>
               <div class="keybox">
                 <div class="key">7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F</div>
                 <div class="cap">Example key, written as it prints</div>
@@ -526,7 +521,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="scrimstage">
             <div class="dlg">
               <h3>Keep this recovery key</h3>
-              <p class="body" style="margin-top:8px">Delu Sync is on for this library on <span class="hostline">delu-sync.example.workers.dev</span> — our hosted server. This key is shown once — Delu does not keep a copy.</p>
+              <p class="body" style="margin-top:8px">Delu Sync is on for this library on <span class="hostline">sync.example.com</span>. This key is shown once — Delu does not keep a copy.</p>
               <div class="keybox">
                 <div class="key">7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F</div>
                 <div class="cap">Example key, written as it prints</div>
@@ -629,20 +624,20 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
                   <div class="scap">Delu Sync</div>
                   <div class="srow2">
                     <div><div class="t">Delu Sync</div>
-                    <div class="d">On: encrypted copy on <b>delu-sync.example.workers.dev</b>, our hosted server. Last synced 3 min ago.</div></div>
+                    <div class="d">On: encrypted copy on <b>sync.example.com</b>. Last synced 3 min ago.</div></div>
                     <span class="sw on"><i></i></span>
                   </div>
                   <div class="srow2">
                     <div><div class="t">Delu Sync server</div>
-                    <div class="d">Our hosted server receives encrypted blobs with random names, sizes and times — never file names or words. Your own server sits under Advanced.</div></div>
-                    <div class="field mono w300">https://delu-sync.example.workers.dev</div>
+                    <div class="d">Your own server receives encrypted blobs with random names, sizes and times — never file names or words.</div></div>
+                    <div class="field mono w300">https://sync.example.com</div>
                   </div>
                   <div class="srow2">
                     <div><div class="t">Sync now</div>
-                    <div class="d">Synced 3 min ago to delu-sync.example.workers.dev.</div></div>
+                    <div class="d">Synced 3 min ago to sync.example.com.</div></div>
                     <span style="display:flex;gap:8px"><span class="btn line">Sync now</span><span class="btn ghost">Turn off</span></span>
                   </div>
-                  <p class="stored">On <b>our hosted server, delu-sync.example.workers.dev</b>: encrypted note blobs and a change list (random ids, sizes, times), this library&rsquo;s device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email — there is no account.</p>
+                  <p class="stored">On <b>sync.example.com</b>: encrypted note blobs and a change list (random ids, sizes, times), this library&rsquo;s device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email — there is no account.</p>
                   <div class="scap" style="margin-top:18px">Devices</div>
                   <div class="devrow">
                     <div><div class="dn">Studio Mac</div><div class="fp">7KQ2 4M9X 8T3A 6BPD K5R9 2W7C</div></div>
@@ -689,20 +684,20 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
                   <div class="scap">Delu Sync</div>
                   <div class="srow2">
                     <div><div class="t">Delu Sync</div>
-                    <div class="d">On: encrypted copy on <b>delu-sync.example.workers.dev</b>, our hosted server. Last synced 3 min ago.</div></div>
+                    <div class="d">On: encrypted copy on <b>sync.example.com</b>. Last synced 3 min ago.</div></div>
                     <span class="sw on"><i></i></span>
                   </div>
                   <div class="srow2">
                     <div><div class="t">Delu Sync server</div>
-                    <div class="d">Our hosted server receives encrypted blobs with random names, sizes and times — never file names or words. Your own server sits under Advanced.</div></div>
-                    <div class="field mono w300">https://delu-sync.example.workers.dev</div>
+                    <div class="d">Your own server receives encrypted blobs with random names, sizes and times — never file names or words.</div></div>
+                    <div class="field mono w300">https://sync.example.com</div>
                   </div>
                   <div class="srow2">
                     <div><div class="t">Sync now</div>
-                    <div class="d">Synced 3 min ago to delu-sync.example.workers.dev.</div></div>
+                    <div class="d">Synced 3 min ago to sync.example.com.</div></div>
                     <span style="display:flex;gap:8px"><span class="btn line">Sync now</span><span class="btn ghost">Turn off</span></span>
                   </div>
-                  <p class="stored">On <b>our hosted server, delu-sync.example.workers.dev</b>: encrypted note blobs and a change list (random ids, sizes, times), this library&rsquo;s device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email — there is no account.</p>
+                  <p class="stored">On <b>sync.example.com</b>: encrypted note blobs and a change list (random ids, sizes, times), this library&rsquo;s device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email — there is no account.</p>
                   <div class="scap" style="margin-top:18px">Devices</div>
                   <div class="devrow">
                     <div><div class="dn">Studio Mac</div><div class="fp">7KQ2 4M9X 8T3A 6BPD K5R9 2W7C</div></div>
@@ -741,7 +736,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="ptop"><span class="back">‹</span><span class="ttl">Settings › Sync</span></div>
             <div class="pbody">
               <h1>Delu Sync</h1>
-              <p class="psub">On · delu-sync.example.workers.dev · synced 3 min ago</p>
+              <p class="psub">On · sync.example.com · synced 3 min ago</p>
               <span class="plabel" style="margin-top:22px">Devices</span>
               <div class="devrow" style="min-height:56px">
                 <div><div class="dn">Studio Mac</div><div class="fp">7KQ2 4M9X 8T3A 6BPD</div></div>
@@ -760,7 +755,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
                 <button class="pbtn line" type="button">Turn off</button>
                 <button class="pbtn ghost" type="button" style="color:var(--destr)">Delete vault on server&hellip;</button>
               </div>
-              <p class="fhelp" style="margin-top:14px">On our hosted server, delu-sync.example.workers.dev: encrypted blobs and a change list, device public keys, and the recovery slot. Not stored: file names, note text, your email — there is no account.</p>
+              <p class="fhelp" style="margin-top:14px">On sync.example.com: encrypted blobs and a change list, device public keys, and the recovery slot. Not stored: file names, note text, your email — there is no account.</p>
             </div>
           </div></div>
         </div>
@@ -773,7 +768,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="ptop"><span class="back">‹</span><span class="ttl">Settings › Sync</span></div>
             <div class="pbody">
               <h1>Delu Sync</h1>
-              <p class="psub">On · delu-sync.example.workers.dev · synced 3 min ago</p>
+              <p class="psub">On · sync.example.com · synced 3 min ago</p>
               <span class="plabel" style="margin-top:22px">Devices</span>
               <div class="devrow" style="min-height:56px">
                 <div><div class="dn">Studio Mac</div><div class="fp">7KQ2 4M9X 8T3A 6BPD</div></div>
@@ -792,7 +787,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
                 <button class="pbtn line" type="button">Turn off</button>
                 <button class="pbtn ghost" type="button" style="color:var(--destr)">Delete vault on server&hellip;</button>
               </div>
-              <p class="fhelp" style="margin-top:14px">On our hosted server, delu-sync.example.workers.dev: encrypted blobs and a change list, device public keys, and the recovery slot. Not stored: file names, note text, your email — there is no account.</p>
+              <p class="fhelp" style="margin-top:14px">On sync.example.com: encrypted blobs and a change list, device public keys, and the recovery slot. Not stored: file names, note text, your email — there is no account.</p>
             </div>
           </div></div>
         </div>
@@ -820,7 +815,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           </div>
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Delete vault on server?</h3>
-            <p class="body">This permanently deletes the encrypted copy on <b>delu-sync.example.workers.dev</b>: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered — by us either. Files on this device are not deleted.</p>
+            <p class="body">This permanently deletes the encrypted copy on <b>sync.example.com</b>: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered — by us either. Files on this device are not deleted.</p>
             <span class="flabel">Type DELETE to begin</span>
             <div class="field mono full">DELETE</div>
             <div class="acts"><span class="btn ghost">Cancel</span><span class="btn dangerfill" aria-disabled="true">Delete vault</span></div>
@@ -838,7 +833,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           </div>
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Delete vault on server?</h3>
-            <p class="body">This permanently deletes the encrypted copy on <b>delu-sync.example.workers.dev</b>: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered — by us either. Files on this device are not deleted.</p>
+            <p class="body">This permanently deletes the encrypted copy on <b>sync.example.com</b>: every blob, the change list, and the device keys. The server purges it within 7 days; you can cancel any time before the purge. After that it cannot be undone or recovered — by us either. Files on this device are not deleted.</p>
             <span class="flabel">Type DELETE to begin</span>
             <div class="field mono full"><span class="ph">DELETE</span></div>
             <div class="acts"><span class="btn ghost">Cancel</span><span class="btn dangerfill" aria-disabled="true">Delete vault</span></div>
@@ -847,7 +842,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       </div>
 
     </div></div>
-    <p class="note"><b>After deleting:</b> the group returns to &sect;1&rsquo;s off state, with a line while the grace runs — &ldquo;Deleting from delu-sync.example.workers.dev · purge within 7 days&rdquo; — and a <b>Cancel deletion</b> button until the purge. On a phone these two sheets are bottom sheets; every target there is 48&nbsp;px.</p>
+    <p class="note"><b>After deleting:</b> the group returns to &sect;1&rsquo;s off state, with a line while the grace runs — &ldquo;Deleting from sync.example.com · purge within 7 days&rdquo; — and a <b>Cancel deletion</b> button until the purge. On a phone these two sheets are bottom sheets; every target there is 48&nbsp;px.</p>
   </figure>
 
   <!-- ============ 5. ADD A DEVICE (APPROVING) ============ -->
@@ -877,7 +872,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           </div>
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Pixel 9 wants to join</h3>
-            <p class="sub">delu-sync.example.workers.dev · this library</p>
+            <p class="sub">sync.example.com · this library</p>
             <div class="fpblock"><div class="lab">Fingerprint on the new device — check it matches its screen</div>
             <div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
             <p class="body">Approve only if the new device shows the same fingerprint.</p>
@@ -905,7 +900,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           </div>
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Pixel 9 wants to join</h3>
-            <p class="sub">delu-sync.example.workers.dev · this library</p>
+            <p class="sub">sync.example.com · this library</p>
             <div class="fpblock"><div class="lab">Fingerprint on the new device — check it matches its screen</div>
             <div class="fp">3F8A 9H3F 7K2Q 4M9X 6BPD 2W7C</div></div>
             <p class="body">Approve only if the new device shows the same fingerprint.</p>
@@ -974,7 +969,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
   <figure class="shot">
     <figcaption>
       <h2>6 · Join, on the new device</h2>
-      <p>Pairing is by typed code on every platform (owner decision, 13 Dec): the 8 digits, with the vault id and pairing id from the other device&rsquo;s screen and our server prefilled. There is no camera step. Then <b>waiting for approval</b>, showing this device&rsquo;s fingerprint to compare, and done.</p>
+      <p>Pairing is by typed code on every platform (owner decision, 13 Dec): the 8 digits, with the vault id and pairing id from the other device&rsquo;s screen and your server&rsquo;s address typed in the same sheet. There is no camera step. Then <b>waiting for approval</b>, showing this device&rsquo;s fingerprint to compare, and done.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -984,8 +979,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Join a Delu Sync library</h3>
             <p class="sub">Type the code from a device that is already in.</p>
-            <span class="flabel">Delu Sync server <span class="opt">· prefilled — ours, or yours from Advanced</span></span>
-            <div class="field mono full">https://delu-sync.example.workers.dev</div>
+            <span class="flabel">Delu Sync server <span class="opt">· your own server</span></span>
+            <div class="field mono full">https://sync.example.com</div>
             <span class="flabel">Vault ID <span class="opt">· from the other device&rsquo;s screen</span></span>
             <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
             <span class="flabel">Pairing ID <span class="opt">· from the other device&rsquo;s screen</span></span>
@@ -1006,7 +1001,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="dlg" style="width:100%">
             <div class="okmark"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div>
             <h3 style="font-size:18px">Pixel 9 is in</h3>
-            <p class="body">This device now syncs with delu-sync.example.workers.dev. Notes already here stay; the first sync merges them with the synced copy.</p>
+            <p class="body">This device now syncs with sync.example.com. Notes already here stay; the first sync merges them with the synced copy.</p>
             <div class="acts"><span class="btn pri">Open library</span></div>
           </div>
         </div></div>
@@ -1018,8 +1013,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Join a Delu Sync library</h3>
             <p class="sub">Type the code from a device that is already in.</p>
-            <span class="flabel">Delu Sync server <span class="opt">· prefilled — ours, or yours from Advanced</span></span>
-            <div class="field mono full">https://delu-sync.example.workers.dev</div>
+            <span class="flabel">Delu Sync server <span class="opt">· your own server</span></span>
+            <div class="field mono full">https://sync.example.com</div>
             <span class="flabel">Vault ID <span class="opt">· from the other device&rsquo;s screen</span></span>
             <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
             <span class="flabel">Pairing ID <span class="opt">· from the other device&rsquo;s screen</span></span>
@@ -1040,7 +1035,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="dlg" style="width:100%">
             <div class="okmark"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div>
             <h3 style="font-size:18px">Pixel 9 is in</h3>
-            <p class="body">This device now syncs with delu-sync.example.workers.dev. Notes already here stay; the first sync merges them with the synced copy.</p>
+            <p class="body">This device now syncs with sync.example.com. Notes already here stay; the first sync merges them with the synced copy.</p>
             <div class="acts"><span class="btn pri">Open library</span></div>
           </div>
         </div></div>
@@ -1058,8 +1053,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="pbody">
               <h1>Join a Delu Sync library</h1>
               <p class="psub">Type the code from a device that is already in.</p>
-              <span class="flabel">Delu Sync server <span class="opt">· prefilled</span></span>
-              <div class="field mono full">https://delu-sync.example.workers.dev</div>
+              <span class="flabel">Delu Sync server <span class="opt">· your own server</span></span>
+              <div class="field mono full">https://sync.example.com</div>
               <span class="flabel">Vault ID <span class="opt">· from the other device&rsquo;s screen</span></span>
               <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
               <span class="flabel">Pairing ID <span class="opt">· from the other device&rsquo;s screen</span></span>
@@ -1103,7 +1098,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
   <figure class="shot">
     <figcaption>
       <h2>7 · Recover on a new device</h2>
-      <p>No enrolled device left: enter the <b>vault id and recovery key</b>, with our server prefilled. The key is checked and unwraps the vault key <b>on this device</b> (&sect;7.2 recovery); progress names each step. <b>Wrong key</b> and <b>offline</b> are plain sentences, and nothing local changes on either.</p>
+      <p>No enrolled device left: enter the <b>vault id and recovery key</b>, with your server&rsquo;s address typed in the same sheet. The key is checked and unwraps the vault key <b>on this device</b> (&sect;7.2 recovery); progress names each step. <b>Wrong key</b> and <b>offline</b> are plain sentences, and nothing local changes on either.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -1113,8 +1108,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Recover on this device</h3>
             <p class="sub">Use the recovery key from when Delu Sync was turned on.</p>
-            <span class="flabel">Delu Sync server <span class="opt">· prefilled — ours, or yours from Advanced</span></span>
-            <div class="field mono full">https://delu-sync.example.workers.dev</div>
+            <span class="flabel">Delu Sync server <span class="opt">· your own server</span></span>
+            <div class="field mono full">https://sync.example.com</div>
             <span class="flabel">Vault ID</span>
             <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
             <span class="flabel">Recovery key</span>
@@ -1126,7 +1121,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <h3 style="font-size:18px">Opening the synced copy&hellip;</h3>
             <ul class="steplist">
               <li class="done"><span>✓</span><span>Recovery key checked on this device</span></li>
-              <li><span>·</span><span>Downloading encrypted notes from delu-sync.example.workers.dev</span></li>
+              <li><span>·</span><span>Downloading encrypted notes from sync.example.com</span></li>
               <li class="wait"><span>·</span><span>First sync</span></li>
             </ul>
             <div class="prog"><i style="width:62%"></i></div>
@@ -1136,7 +1131,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="dlg" style="width:100%">
             <div class="okmark"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div>
             <h3 style="font-size:18px">Library recovered</h3>
-            <p class="body">This device is in Devices, and syncs with delu-sync.example.workers.dev. Keep the recovery key where it is — it is still the only way back in if every device is lost.</p>
+            <p class="body">This device is in Devices, and syncs with sync.example.com. Keep the recovery key where it is — it is still the only way back in if every device is lost.</p>
             <div class="acts"><span class="btn pri">Open library</span></div>
           </div>
         </div></div>
@@ -1148,8 +1143,8 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Recover on this device</h3>
             <p class="sub">Use the recovery key from when Delu Sync was turned on.</p>
-            <span class="flabel">Delu Sync server <span class="opt">· prefilled — ours, or yours from Advanced</span></span>
-            <div class="field mono full">https://delu-sync.example.workers.dev</div>
+            <span class="flabel">Delu Sync server <span class="opt">· your own server</span></span>
+            <div class="field mono full">https://sync.example.com</div>
             <span class="flabel">Vault ID</span>
             <div class="field mono full">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
             <span class="flabel">Recovery key</span>
@@ -1161,7 +1156,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <h3 style="font-size:18px">Opening the synced copy&hellip;</h3>
             <ul class="steplist">
               <li class="done"><span>✓</span><span>Recovery key checked on this device</span></li>
-              <li><span>·</span><span>Downloading encrypted notes from delu-sync.example.workers.dev</span></li>
+              <li><span>·</span><span>Downloading encrypted notes from sync.example.com</span></li>
               <li class="wait"><span>·</span><span>First sync</span></li>
             </ul>
             <div class="prog"><i style="width:62%"></i></div>
@@ -1171,7 +1166,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="dlg" style="width:100%">
             <div class="okmark"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l5 5L20 6"/></svg></div>
             <h3 style="font-size:18px">Library recovered</h3>
-            <p class="body">This device is in Devices, and syncs with delu-sync.example.workers.dev. Keep the recovery key where it is — it is still the only way back in if every device is lost.</p>
+            <p class="body">This device is in Devices, and syncs with sync.example.com. Keep the recovery key where it is — it is still the only way back in if every device is lost.</p>
             <div class="acts"><span class="btn pri">Open library</span></div>
           </div>
         </div></div>
@@ -1190,7 +1185,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="acts"><span class="btn pri">Try again</span></div>
           </div>
           <div class="dlg" style="width:100%">
-            <h3 style="font-size:18px">Can&rsquo;t reach delu-sync.example.workers.dev</h3>
+            <h3 style="font-size:18px">Can&rsquo;t reach sync.example.com</h3>
             <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span>Check your connection, then try again. <b>Your files on this device are not affected.</b></span></div>
             <div class="acts"><span class="btn line">Try again</span></div>
           </div>
@@ -1206,7 +1201,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="acts"><span class="btn pri">Try again</span></div>
           </div>
           <div class="dlg" style="width:100%">
-            <h3 style="font-size:18px">Can&rsquo;t reach delu-sync.example.workers.dev</h3>
+            <h3 style="font-size:18px">Can&rsquo;t reach sync.example.com</h3>
             <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span>Check your connection, then try again. <b>Your files on this device are not affected.</b></span></div>
             <div class="acts"><span class="btn line">Try again</span></div>
           </div>
@@ -1226,7 +1221,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
               <h1>Recover on this device</h1>
               <p class="psub">Use the recovery key from when Delu Sync was turned on.</p>
               <span class="plabel">Delu Sync server</span>
-              <div class="pfield mono">https://delu-sync.example.workers.dev</div>
+              <div class="pfield mono">https://sync.example.com</div>
               <span class="plabel">Vault ID</span>
               <div class="pfield mono">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
               <span class="plabel">Recovery key</span>
@@ -1247,7 +1242,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
               <h1>Recover on this device</h1>
               <p class="psub">Use the recovery key from when Delu Sync was turned on.</p>
               <span class="plabel">Delu Sync server</span>
-              <div class="pfield mono">https://delu-sync.example.workers.dev</div>
+              <div class="pfield mono">https://sync.example.com</div>
               <span class="plabel">Vault ID</span>
               <div class="pfield mono">7K2Q4M9X8T3A6BPDK5R92W7C9H</div>
               <span class="plabel">Recovery key</span>
@@ -1267,7 +1262,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
   <figure class="shot">
     <figcaption>
       <h2>8 · Ongoing: status, errors, removal, Advanced</h2>
-      <p>The shared status line (&sect;7.6 reuses git sync&rsquo;s wording) with Delu Sync&rsquo;s own failure sentences. A removed device&rsquo;s view, on its phone. <b>Advanced</b> holds your own server and the creation secret — shown open here — and the warning when git sync is also on. Creating on our server without its secret is &sect;9, calm rather than an error.</p>
+      <p>The shared status line (&sect;7.6 reuses git sync&rsquo;s wording) with Delu Sync&rsquo;s own failure sentences. A removed device&rsquo;s view, on its phone. <b>Advanced</b> holds the creation secret — shown open here — and the warning when git sync is also on.</p>
     </figcaption>
     <div class="stage"><div class="pair">
 
@@ -1277,22 +1272,19 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="minipanel">
             <h3>Status line</h3>
             <div style="margin-top:8px">
-              <div class="statline"><span><b>Sync</b> · synced 3 min ago</span><span class="sp"></span><span class="mono">delu-sync.example.workers.dev</span></div>
+              <div class="statline"><span><b>Sync</b> · synced 3 min ago</span><span class="sp"></span><span class="mono">sync.example.com</span></div>
               <div class="statline"><span><b>Sync</b> · syncing&hellip; 1,240 of 2,000 files</span><span class="sp"></span><span class="mono">first sync</span></div>
               <div class="statline"><span><b>Sync</b> · changes waiting</span><span class="sp"></span><span class="mono">last synced 2 h ago</span></div>
               <div class="statline"><span><b>Sync</b> · synced 3 min ago · 1 note to look at</span><span class="sp"></span><span class="mono">conflict kept both</span></div>
             </div>
-            <p class="body">In Settings the same facts read: &ldquo;Last synced 3 min ago to delu-sync.example.workers.dev.&rdquo; A failed round replaces the line, never a spinner:</p>
-            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span><b>Delu Sync couldn&rsquo;t reach delu-sync.example.workers.dev.</b> Your files are unchanged on this device. <span style="text-decoration:underline;text-underline-offset:3px">Try again</span></span></div>
+            <p class="body">In Settings the same facts read: &ldquo;Last synced 3 min ago to sync.example.com.&rdquo; A failed round replaces the line, never a spinner:</p>
+            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span><b>Delu Sync couldn&rsquo;t reach sync.example.com.</b> Your files are unchanged on this device. <span style="text-decoration:underline;text-underline-offset:3px">Try again</span></span></div>
           </div>
           <div class="minipanel">
-            <h3 style="font-size:15px">Advanced — your own server, creation secret</h3>
-            <span class="flabel">Use your own server</span>
-            <div class="field mono full"><span class="ph">https://sync.example.com</span></div>
-            <p class="fhelp">Leave empty to use our hosted server, delu-sync.example.workers.dev.</p>
-            <span class="flabel">Creation secret <span class="opt">· ours asks for one until the beta opens</span></span>
+            <h3 style="font-size:15px">Advanced — creation secret</h3>
+            <span class="flabel">Creation secret <span class="opt">· only if your server asks for one</span></span>
             <div class="field mono full"><span class="ph">••••••••••</span></div>
-            <p class="fhelp">Entered once, kept in your keychain for that host, and sent only when a vault is created there. Without it on our server, creation shows &sect;9&rsquo;s &ldquo;Sync isn&rsquo;t open yet&rdquo;.</p>
+            <p class="fhelp">Entered once, kept in your keychain for that host, and sent only when a vault is created there.</p>
           </div>
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Git sync is also on</h3>
@@ -1308,22 +1300,19 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
           <div class="minipanel">
             <h3>Status line</h3>
             <div style="margin-top:8px">
-              <div class="statline"><span><b>Sync</b> · synced 3 min ago</span><span class="sp"></span><span class="mono">delu-sync.example.workers.dev</span></div>
+              <div class="statline"><span><b>Sync</b> · synced 3 min ago</span><span class="sp"></span><span class="mono">sync.example.com</span></div>
               <div class="statline"><span><b>Sync</b> · syncing&hellip; 1,240 of 2,000 files</span><span class="sp"></span><span class="mono">first sync</span></div>
               <div class="statline"><span><b>Sync</b> · changes waiting</span><span class="sp"></span><span class="mono">last synced 2 h ago</span></div>
               <div class="statline"><span><b>Sync</b> · synced 3 min ago · 1 note to look at</span><span class="sp"></span><span class="mono">conflict kept both</span></div>
             </div>
-            <p class="body">In Settings the same facts read: &ldquo;Last synced 3 min ago to delu-sync.example.workers.dev.&rdquo; A failed round replaces the line, never a spinner:</p>
-            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span><b>Delu Sync couldn&rsquo;t reach delu-sync.example.workers.dev.</b> Your files are unchanged on this device. <span style="text-decoration:underline;text-underline-offset:3px">Try again</span></span></div>
+            <p class="body">In Settings the same facts read: &ldquo;Last synced 3 min ago to sync.example.com.&rdquo; A failed round replaces the line, never a spinner:</p>
+            <div class="errline"><svg class="i" viewBox="0 0 24 24"><path d="M12 4L21 20H3z"/><path d="M12 10v5"/><path d="M12 18h.01"/></svg><span><b>Delu Sync couldn&rsquo;t reach sync.example.com.</b> Your files are unchanged on this device. <span style="text-decoration:underline;text-underline-offset:3px">Try again</span></span></div>
           </div>
           <div class="minipanel">
-            <h3 style="font-size:15px">Advanced — your own server, creation secret</h3>
-            <span class="flabel">Use your own server</span>
-            <div class="field mono full"><span class="ph">https://sync.example.com</span></div>
-            <p class="fhelp">Leave empty to use our hosted server, delu-sync.example.workers.dev.</p>
-            <span class="flabel">Creation secret <span class="opt">· ours asks for one until the beta opens</span></span>
+            <h3 style="font-size:15px">Advanced — creation secret</h3>
+            <span class="flabel">Creation secret <span class="opt">· only if your server asks for one</span></span>
             <div class="field mono full">••••••••••</div>
-            <p class="fhelp">Entered once, kept in your keychain for that host, and sent only when a vault is created there. Without it on our server, creation shows &sect;9&rsquo;s &ldquo;Sync isn&rsquo;t open yet&rdquo;.</p>
+            <p class="fhelp">Entered once, kept in your keychain for that host, and sent only when a vault is created there.</p>
           </div>
           <div class="dlg" style="width:100%">
             <h3 style="font-size:18px">Git sync is also on</h3>
@@ -1344,7 +1333,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="ptop"><span class="back">‹</span><span class="ttl">Delu Sync</span></div>
             <div class="pbody">
               <h1>This device was removed</h1>
-              <p class="body">Studio Mac removed this device from Delu Sync. It can no longer sync with delu-sync.example.workers.dev.</p>
+              <p class="body">Studio Mac removed this device from Delu Sync. It can no longer sync with sync.example.com.</p>
               <p class="body">Files already on this device are unchanged, and this device can still read them. To sync again, pair this device from Studio Mac, or recover with the recovery key.</p>
               <div class="pacts">
                 <button class="pbtn line" type="button">Turn Delu Sync off on this device</button>
@@ -1363,7 +1352,7 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
             <div class="ptop"><span class="back">‹</span><span class="ttl">Delu Sync</span></div>
             <div class="pbody">
               <h1>This device was removed</h1>
-              <p class="body">Studio Mac removed this device from Delu Sync. It can no longer sync with delu-sync.example.workers.dev.</p>
+              <p class="body">Studio Mac removed this device from Delu Sync. It can no longer sync with sync.example.com.</p>
               <p class="body">Files already on this device are unchanged, and this device can still read them. To sync again, pair this device from Studio Mac, or recover with the recovery key.</p>
               <div class="pacts">
                 <button class="pbtn line" type="button">Turn Delu Sync off on this device</button>
@@ -1376,92 +1365,10 @@ textarea.pfield{align-items:flex-start;line-height:1.55}
       </div>
 
     </div></div>
-    <p class="note"><b>Decided:</b> <b>Advanced</b> holds your own server and the creation secret (§1 shows it open in dark) — the secret is entered once and kept in the keychain per host, and ours is asked for until the hosted beta opens. There is no secret prompt: creating on our server without a saved secret shows &sect;9&rsquo;s calm &ldquo;Sync isn&rsquo;t open yet&rdquo;. When git sync is also on, the warning above offers to pause Delu Sync for this library. The status vocabulary is git sync&rsquo;s (<code>off · waiting · syncing&hellip; · synced {ago} · {n} to look at</code>); Delu Sync adds only its failure sentences, including &ldquo;this device was removed from the vault&rdquo; in the status strip.</p>
+    <p class="note"><b>Decided:</b> <b>Advanced</b> holds the creation secret, for a server that asks for one (&sect;1 shows it open in dark) — it is entered once and kept in the keychain per host. There is no secret prompt: creating on a server that asks for one without a saved secret shows one line in the row, in the words of the app. When git sync is also on, the warning above offers to pause Delu Sync for this library. The status vocabulary is git sync&rsquo;s (<code>off · waiting · syncing&hellip; · synced {ago} · {n} to look at</code>); Delu Sync adds only its failure sentences, including &ldquo;this device was removed from the vault&rdquo; in the status strip.</p>
   </figure>
 
-  <!-- ============ 9. SYNC ISN'T OPEN YET (HOSTED BETA GATE) ============ -->
-  <figure class="shot">
-    <figcaption>
-      <h2>9 · Sync isn&rsquo;t open yet</h2>
-      <p>Until the hosted beta opens, creating a vault on our server needs the creation secret — entered once under <b>Advanced</b> (§§1, 8) and kept in the keychain for that host. Anyone without it sees this instead: <b>plain and calm, not an error</b>, with their own server or git sync still open beside it.</p>
-    </figcaption>
-    <div class="stage"><div class="pair">
-
-      <div>
-        <span class="tag">Light — desktop</span>
-        <div class="th-light" style="width:820px">
-          <div class="scrimstage">
-            <div class="dlg">
-              <h3>Sync isn&rsquo;t open yet</h3>
-              <p class="body">Our hosted server, <b>delu-sync.example.workers.dev</b>, opens to everyone when the hosted beta starts. Until then, creating a vault there needs a creation secret from us.</p>
-              <p class="body">You can still turn on Delu Sync with <b>your own server</b> under Advanced in Settings, or use <b>git sync</b> instead. Your files on this device are unchanged.</p>
-              <div class="acts"><span class="btn ghost">Not now</span><span class="btn line">Use git sync</span><span class="btn pri">Use your own server</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div>
-        <span class="tag">Dark — desktop</span>
-        <div class="th-dark" style="width:820px">
-          <div class="scrimstage">
-            <div class="dlg">
-              <h3>Sync isn&rsquo;t open yet</h3>
-              <p class="body">Our hosted server, <b>delu-sync.example.workers.dev</b>, opens to everyone when the hosted beta starts. Until then, creating a vault there needs a creation secret from us.</p>
-              <p class="body">You can still turn on Delu Sync with <b>your own server</b> under Advanced in Settings, or use <b>git sync</b> instead. Your files on this device are unchanged.</p>
-              <div class="acts"><span class="btn ghost">Not now</span><span class="btn line">Use git sync</span><span class="btn pri">Use your own server</span></div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-    </div></div>
-
-    <div class="stage" style="margin-top:28px"><div class="pair">
-
-      <div>
-        <span class="tag">Light — phone 390</span>
-        <div class="th-light">
-          <div class="phone"><div class="scr">
-            <div class="ptop"><span class="back">‹</span><span class="ttl">Settings › Sync</span></div>
-            <div class="pbody">
-              <h1>Sync isn&rsquo;t open yet</h1>
-              <p class="body">Our hosted server, <b>delu-sync.example.workers.dev</b>, opens to everyone when the hosted beta starts. Until then, creating a vault there needs a creation secret from us.</p>
-              <p class="body">You can still turn on Delu Sync with <b>your own server</b> under Advanced in Settings, or use <b>git sync</b> instead. Your files on this device are unchanged.</p>
-              <div class="pacts">
-                <button class="pbtn pri" type="button">Use your own server</button>
-                <button class="pbtn line" type="button">Use git sync</button>
-                <button class="pbtn ghost" type="button">Not now</button>
-              </div>
-            </div>
-          </div></div>
-        </div>
-      </div>
-
-      <div>
-        <span class="tag">Dark — phone 390</span>
-        <div class="th-dark">
-          <div class="phone"><div class="scr">
-            <div class="ptop"><span class="back">‹</span><span class="ttl">Settings › Sync</span></div>
-            <div class="pbody">
-              <h1>Sync isn&rsquo;t open yet</h1>
-              <p class="body">Our hosted server, <b>delu-sync.example.workers.dev</b>, opens to everyone when the hosted beta starts. Until then, creating a vault there needs a creation secret from us.</p>
-              <p class="body">You can still turn on Delu Sync with <b>your own server</b> under Advanced in Settings, or use <b>git sync</b> instead. Your files on this device are unchanged.</p>
-              <div class="pacts">
-                <button class="pbtn pri" type="button">Use your own server</button>
-                <button class="pbtn ghost" type="button">Use git sync</button>
-                <button class="pbtn ghost" type="button">Not now</button>
-              </div>
-            </div>
-          </div></div>
-        </div>
-      </div>
-
-    </div></div>
-    <p class="note"><b>When this shows:</b> turning Delu Sync on against our hosted server with no saved creation secret (§§1, 8). It is not styled as an error — no warning mark, no red — and nothing is created or uploaded. The gate is vault <b>creation</b> only, until the beta: a vault that already exists on our server still pairs and recovers as in &sect;&sect;5–7. <b>Use your own server</b> opens Settings at Advanced (§1 dark); <b>Use git sync</b> opens the git block above (§1).</p>
-  </figure>
-
-  <p class="note" style="margin-top:40px"><b>Board notes.</b> Light and dark use the same tokens as mockup-sync-clash.html and mockup-history-pick.html; status is ink and words, never a colour. Phones are 390&nbsp;px with 48&nbsp;px targets (&sect;&sect;3–9). The only sync.example.com left on the board is the placeholder in the Use your own server fields. No vault key material appears anywhere; the recovery key in &sect;3 is invented example text. Nothing here changes app code. Spec: docs/spec/sync-protocol.md &sect;7.2, &sect;7.6, &sect;7.7 and docs/spec/specs/delu-sync-deploy.md (&sect;&sect;6, 11 Q3–Q4).</p>
+  <p class="note" style="margin-top:40px"><b>Board notes.</b> Light and dark use the same tokens as mockup-sync-clash.html and mockup-history-pick.html; status is ink and words, never a colour. Phones are 390&nbsp;px with 48&nbsp;px targets (&sect;&sect;3–8). sync.example.com is the placeholder for the server a person runs; Delupad has none of its own. No vault key material appears anywhere; the recovery key in &sect;3 is invented example text. Nothing here changes app code. Spec: docs/spec/sync-protocol.md &sect;7.2, &sect;7.6, &sect;7.7 and docs/spec/specs/delu-sync-deploy.md (&sect;&sect;6, 11 Q3–Q4).</p>
 </div>
 </body>
 </html>

@@ -837,7 +837,7 @@ fn note_page_offscreen() {
 /// Delu Sync native-frame captures for side-by-side mockup comparisons
 /// (review M4: evidence from the real native screens, not the web preview).
 /// macOS only, inert unless `DSYNC_SHOT` names a PNG. Env: `DSYNC_SCREEN`
-/// (off, on, on-advanced, git-warning, removed, consent, recovery, gated,
+/// (off, on, on-advanced, git-warning, removed, consent, recovery,
 /// add, approve, join, join-waiting, join-done, consent-join, recover,
 /// recover-working, recover-done, consent-recover, remove, delete),
 /// `DSYNC_SIZE` WxH (default 1100x820), `DSYNC_LOOK` light|dark (default dark).
@@ -933,7 +933,7 @@ fn dsync_offscreen() {
         p.delu_enabled = on;
         p.delu_root = root_s.clone();
         p.delu_vault_id = "7K2Q4M9X8T3A6BPDK5R92W7C9H".into();
-        p.delu_vault_origin = "https://delu-sync.example.workers.dev".into();
+        p.delu_vault_origin = "https://sync.example.com".into();
         p.delu_last_sync_secs = crate::time::now_ms() / 1000 - 180;
         p.delu_paused = false;
         p.delu_keep_both = false;
@@ -985,7 +985,6 @@ fn dsync_offscreen() {
     let which: Option<u8> = match screen.as_str() {
         "consent" => Some(0),
         "recovery" => Some(1),
-        "gated" => Some(2),
         "add" => Some(3),
         "approve" => Some(4),
         _ => None,
