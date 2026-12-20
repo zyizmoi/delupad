@@ -1,6 +1,7 @@
 //! The rule of the keys: the next letter goes where the caret is drawn, and replaces only a
 //! selection the person sees as active in the place that has the keys. Every place that can hold
-//! the keys, every kind of action on it, drawn by only the frames the app asks for.
+//! the keys is entered and probed; the few presses and menus the mutation run of
+//! docs/development/key-grid-mutation.md showed to be needed come on top (see [`kept`]).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -40,110 +41,53 @@ enum Place {
     Rename,
 }
 
-/// Grid of window points: the title bar, the sidebar, both sides of the text column, the card
-/// column and the window's edges are all on it. The rows of points come in bands, one test each
-/// (see [`Part`]).
-///
-/// Cut from 9 columns to 7 by a mutation run (cargo-mutants on the key code, `target/tmp/mutants*`,
-/// recorded in the commit of proposal 2): a column is dropped only where another column was caught
-/// by exactly the same mutants in every place and every row, so it caught nothing the other did not.
-/// 130 was never told from 8 (both in the sidebar's strip), nor 1250 from 1130 (both in the card
-/// column). 420/700, 300/1000 and 1000/1130 differ in 3 to 6 rows of 119 and stay.
-const XS: &[f32] = &[8., 300., 420., 700., 1000., 1130., 1432.];
-const BANDS: &[&[f32]] = &[&[8., 60., 130.], &[200., 400.], &[560., 890.]];
-
-const KEYS: &[&str] = &[
-    "escape",
-    "enter",
-    "shift-enter",
-    "tab",
-    "shift-tab",
-    "left",
-    "right",
-    "up",
-    "down",
-    "home",
-    "end",
-    "backspace",
-    "delete",
-    "space",
-    "a",
-    "d",
-    "e",
-    "r",
-    "cmd-a",
-    "cmd-k",
-    "cmd-p",
-    "cmd-f",
-    "cmd-n",
-    "cmd-s",
-    "cmd-z",
-    "cmd-,",
-    "cmd-.",
-    "cmd-\\",
-    "alt-]",
-    "alt-[",
-    "f6",
-    "shift-f6",
-    "cmd-shift-k",
-];
-
+/// What the grid does in a place after entering it: a press at a window point.
 #[derive(Clone, Copy, Debug)]
-enum Act {
-    Press(f32, f32),
-    Keys(&'static str),
-    Save,
-    Reload,
-    AwayAndBack,
-    SecondWindow,
-    /// A second window from the sidebar row's menu.
-    RowMenuWindow,
-    FocusMode,
-    Narrow,
-    Phone,
-    Nothing,
+struct Press(f32, f32);
+
+/// A menu a place can have open above it, as far as the grid still opens one.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Menus {
+    /// The document's menu, an app menu: it borrows the keys and gives them back.
+    Doc,
+    /// The "+" menu of a block, a note menu.
+    Add,
 }
 
-/// One slice of a place's grid. A test is the unit the runner spreads over its threads (libtest and
-/// nextest both), so one test per place meant 17 long tests that set the length of the whole run;
-/// one test per slice makes five short ones, with the same actions in the same order (nextest
-/// runs each test as its own process, <https://nexte.st/docs/design/how-it-works/>).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Part {
-    /// The presses of one band of rows of points.
-    Presses(usize),
-    /// Every key.
-    Keys,
-    /// What the world does (a save, a reload, a second window, a new shape), after the place as it
-    /// is entered.
-    World,
+/// What the grid keeps of a place beyond entering it and a probe of the next letter.
+struct Kept {
+    presses: &'static [Press],
+    menus: &'static [Menus],
 }
 
-impl Part {
-    /// The actions of this slice.
-    fn actions(self) -> Vec<Act> {
-        match self {
-            Self::Presses(band) => BANDS[band]
-                .iter()
-                .flat_map(|y| XS.iter().map(move |x| Act::Press(*x, *y)))
-                .collect(),
-            Self::Keys => KEYS.iter().map(|k| Act::Keys(k)).collect(),
-            Self::World => WORLD.to_vec(),
-        }
+/// The cells that stay, from the mutation run of docs/development/key-grid-mutation.md. The grid
+/// pressed 63 points, 33 keys, 9 world events and 11 menus in 17 places, and a cell stays only where
+/// a mutant needs it: the smallest set that fails every mutant the whole grid failed (24 of 52).
+///
+/// - Entering a place (every place, below) fails the mutants of the Tab filter, `typing_in`, the
+///   dialog trap and the places' own setup.
+/// - A press beside a caption's field: `typing`.
+/// - A press on blank space beside the shortcuts filter: `HoldsFocus::holds_blank`, which lets a
+///   touch on a blank space beside a field drop the keyboard.
+/// - The document's menu and the block's "+" menu over a caption, shut with Esc after every key:
+///   the menus' borrow of the keys (`borrow`, `give_back`, `took`, `restore`), `menu_has_focus` and
+///   `menu_key`'s Escape arm.
+fn kept(place: Place) -> Kept {
+    match place {
+        Place::Caption => Kept {
+            presses: &[Press(300., 560.)],
+            menus: &[Menus::Doc, Menus::Add],
+        },
+        Place::Shortcuts => Kept {
+            presses: &[Press(300., 560.)],
+            menus: &[],
+        },
+        _ => Kept {
+            presses: &[],
+            menus: &[],
+        },
     }
 }
-
-const WORLD: &[Act] = &[
-    Act::Nothing,
-    Act::Save,
-    Act::Reload,
-    Act::AwayAndBack,
-    Act::SecondWindow,
-    Act::RowMenuWindow,
-    Act::FocusMode,
-    Act::Narrow,
-    Act::Phone,
-];
 
 /// What can be seen of the keys and of every text.
 #[derive(Clone, Debug, PartialEq)]
@@ -290,8 +234,6 @@ struct Scene {
     app: TestAppContext,
     run: Run,
     place: Place,
-    /// The note's selection as it was when the note last had the keys.
-    seen: Range<usize>,
     /// The text column on screen, left and right.
     column: (f32, f32),
 }
@@ -340,7 +282,7 @@ impl Scene {
                 id: String::new(),
             };
             Run {
-                held: Held::new(),
+                _held: Held::new(),
                 w,
                 other: None,
                 size: DESKTOP,
@@ -365,12 +307,10 @@ impl Scene {
         });
         select_words(&w.ws, &mut w.cx, words);
         asked(&mut w.cx);
-        let seen = shot(w, "setup").texts["note"].1.clone();
         let mut scene = Self {
             app,
             run,
             place,
-            seen,
             column,
         };
         scene.enter();
@@ -468,73 +408,19 @@ impl Scene {
         }
     }
 
-    fn act(&mut self, act: Act) {
+    /// A press at a window point, a second after the last (past the double click's time).
+    fn press(&mut self, Press(x, y): Press) {
         let run = &mut self.run;
-        // past the double click's time
         run.w
             .cx
             .executor()
             .advance_clock(std::time::Duration::from_secs(1));
         asked(&mut run.w.cx);
-        match act {
-            Act::Press(x, y) => run.press_at(point(px(x), px(y))),
-            Act::Keys(k) => run.other_step(Do::Keys(k)),
-            Act::Save => run.w.ws.update(&mut run.w.cx, |ws, cx| {
-                ws.flush(cx);
-            }),
-            Act::Reload => run.w.ws.update(&mut run.w.cx, |ws, cx| {
-                ws.reader_refresh(cx);
-                if let Some(editor) = &ws.editor {
-                    editor.update(cx, |e, cx| e.files_changed(cx));
-                }
-            }),
-            Act::AwayAndBack => {
-                run.w.cx.deactivate_window();
-                asked(&mut run.w.cx);
-            }
-            Act::SecondWindow => {
-                if run.w.ws.read_with(&run.w.cx, |ws, _| ws.current.is_some()) {
-                    let mut other = second(&mut run.w);
-                    other.cx.update(|window, _| window.activate_window());
-                    asked(&mut other.cx);
-                    run.other = Some(other);
-                }
-            }
-            Act::RowMenuWindow => self.row_menu_window(),
-            Act::FocusMode => run.other_step(Do::FocusMode),
-            Act::Narrow => run.size = NARROW,
-            Act::Phone => {
-                run.held.set_touch(&mut run.w.cx);
-                run.size = PHONE;
-            }
-            Act::Nothing => {}
-        }
-        let run = &mut self.run;
+        run.press_at(point(px(x), px(y)));
         // the window is this one again
         run.w.cx.update(|window, _| window.activate_window());
         run.frame();
         asked(&mut run.w.cx);
-    }
-
-    fn row_menu_window(&mut self) {
-        let run = &mut self.run;
-        let row = run.w.ws.read_with(&run.w.cx, |ws, _| {
-            let id = ws.current.as_ref()?;
-            ws.title_labels.borrow().get(id).map(|l| l.0.center())
-        });
-        let Some(row) = row else { return };
-        run.w
-            .cx
-            .simulate_mouse_down(row, MouseButton::Right, Modifiers::none());
-        run.w
-            .cx
-            .simulate_mouse_up(row, MouseButton::Right, Modifiers::none());
-        asked(&mut run.w.cx);
-        if drawn(&mut run.w, "rm-window") {
-            let at = run.w.cx.debug_bounds("rm-window").expect("drawn").center();
-            run.press_at(at);
-            asked(&mut run.w.cx);
-        }
     }
 
     /// The next letter goes where the caret is, and nowhere else.
@@ -573,67 +459,31 @@ impl Scene {
         self.app.quit();
     }
 
-    /// One action from the place, judged. True when the scene can be used again.
-    fn judge(&mut self, act: Act) -> bool {
-        let what = format!("{:?}, then {act:?}", self.place);
+    /// One press from the place, judged. True when the scene can be used again.
+    fn judge(&mut self, press: Press) -> bool {
+        let Press(x, y) = press;
+        let what = format!("{:?}, then {press:?}", self.place);
         let before = shot(&mut self.run.w, &what);
-        self.act(act);
+        self.press(press);
         let after = shot(&mut self.run.w, &what);
         if after == before {
             return true;
         }
         let what = format!("{what}: {} to {}", before.holder, after.holder);
         let moved = before.holder != after.holder;
-        match act {
-            Act::Keys(_) => {}
-            Act::Press(x, y) => {
-                // a press moves the keys to what was pressed, or by opening or closing something;
-                // the design's two named rules are the sidebar's keys and the one-line rename
-                let into_note = after.holder == "note"
-                    && y > 40.
-                    && ((self.column.0..self.column.1).contains(&x)
-                        || !before.typed_in()
-                        || before.holder == "rename");
-                let takes = after.holder != "note"
-                    && after.holder != "window"
-                    && after.holder != "elsewhere";
-                assert!(
-                    !moved || before.open != after.open || into_note || takes,
-                    "{what}: a press on what takes no keys moved them: {before:?} {after:?}"
-                );
-            }
-            _ => {
-                // the world, a save, a change of shape or a row menu's pick moves no keys, unless
-                // the place they were in left the screen with it (the press on the sidebar's row
-                // is outside a one-line rename, which ends it)
-                let reshaped = matches!(act, Act::FocusMode | Act::Narrow | Act::Phone)
-                    || (matches!(act, Act::RowMenuWindow) && before.holder == "rename");
-                assert!(
-                    !moved
-                        || (reshaped
-                            && matches!(after.holder.as_str(), "note" | "elsewhere" | "window")),
-                    "{what}: the keys moved by themselves"
-                );
-                for (name, (_, sel)) in &before.texts {
-                    if let Some((_, now)) = after.texts.get(name) {
-                        assert!(
-                            now == sel || now.is_empty(),
-                            "{what}: {name}'s selection changed"
-                        );
-                    }
-                }
-            }
-        }
-        // what is selected where the keys arrived was selected there by the person
-        // (a press puts its own, and undo brings back the one an edit was made over)
-        if moved && after.holder == "note" && !matches!(act, Act::Press(..) | Act::Keys("cmd-z")) {
-            let sel = &after.texts["note"].1;
-            assert!(
-                sel.is_empty() || *sel == self.seen,
-                "{what}: a selection the person did not make is live: {sel:?}, not {:?}",
-                self.seen
-            );
-        }
+        // a press moves the keys to what was pressed, or by opening or closing something;
+        // the design's two named rules are the sidebar's keys and the one-line rename
+        let into_note = after.holder == "note"
+            && y > 40.
+            && ((self.column.0..self.column.1).contains(&x)
+                || !before.typed_in()
+                || before.holder == "rename");
+        let takes =
+            after.holder != "note" && after.holder != "window" && after.holder != "elsewhere";
+        assert!(
+            !moved || before.open != after.open || into_note || takes,
+            "{what}: a press on what takes no keys moved them: {before:?} {after:?}"
+        );
         self.probe(&after, &what);
         false
     }
@@ -709,29 +559,32 @@ impl Failures {
     }
 }
 
-fn every_action(place: Place, part: Part) {
+/// A place: entered and probed, then its kept presses (one app serves every press that leaves it as
+/// it was), then its kept menus (an app each).
+fn every_action(place: Place) {
     let mut failed = Failures::default();
-    if part == Part::World {
-        // the place as it is, typed in
-        apart(|| {
-            failed.cell(
-                || format!("{place:?} as entered"),
-                || {
-                    let mut scene = Scene::new(place);
-                    let at = shot(&mut scene.run.w, "as entered");
-                    scene.probe(&at, &format!("{place:?} as entered"));
-                    scene.close();
-                },
-            );
-        });
-    }
-    let mut actions = part.actions().into_iter().peekable();
-    // one app serves every action that leaves it as it was
-    while actions.peek().is_some() {
+    // the place as it is, typed in
+    apart(|| {
+        failed.cell(
+            || format!("{place:?} as entered"),
+            || {
+                let mut scene = Scene::new(place);
+                let at = shot(&mut scene.run.w, "as entered");
+                scene.probe(&at, &format!("{place:?} as entered"));
+                scene.close();
+            },
+        );
+    });
+    let kept = kept(place);
+    let mut presses = kept.presses.iter().copied().peekable();
+    while presses.peek().is_some() {
         apart(|| {
             let mut scene = Scene::new(place);
-            for act in actions.by_ref() {
-                match failed.cell(|| format!("{place:?}, then {act:?}"), || scene.judge(act)) {
+            for press in presses.by_ref() {
+                match failed.cell(
+                    || format!("{place:?}, then {press:?}"),
+                    || scene.judge(press),
+                ) {
                     Some(true) => {}
                     Some(false) => break,
                     None => return,
@@ -740,6 +593,18 @@ fn every_action(place: Place, part: Part) {
             scene.close();
         });
     }
+    apart(|| {
+        for menu in kept.menus {
+            failed.cell(
+                || format!("{place:?}, {menu:?}"),
+                || {
+                    let mut scene = Scene::new(place);
+                    scene.under_a_menu(*menu);
+                    scene.close();
+                },
+            );
+        }
+    });
     failed.end();
 }
 
@@ -859,52 +724,6 @@ fn a_touch_on_a_button_beside_a_field_keeps_the_keyboard(cx: &mut TestAppContext
     run.end();
 }
 
-/// Every menu there is that a place can have open above it.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Menus {
-    Row,
-    FolderRow,
-    Library,
-    Doc,
-    Create,
-    Text,
-    Block,
-    Add,
-    TurnInto,
-    Align,
-    Color,
-    More,
-    Language,
-    Emoji,
-    Number,
-    Theme,
-    Font,
-}
-
-impl Menus {
-    // Over the note, from whatever has the keys beside it, in three slices (one test each, see
-    // [`Part`]): the app's menus, the note's, and the pickers a block hangs.
-    const APP: &[Self] = &[
-        Self::Row,
-        Self::FolderRow,
-        Self::Library,
-        Self::Doc,
-        Self::Create,
-    ];
-    const NOTE: &[Self] = &[Self::Text, Self::Block, Self::Add];
-    const PICKERS: &[Self] = &[Self::Language, Self::Emoji, Self::Number];
-    /// The selection bar's, which only the note's selection brings.
-    const OF_A_SELECTION: &[Self] = &[Self::TurnInto, Self::Align, Self::Color, Self::More];
-
-    /// ↩ picks what it opens on: a list that lights its current choice, or a field's submit.
-    fn enter_picks(self) -> bool {
-        matches!(
-            self,
-            Self::Theme | Self::Font | Self::Language | Self::Emoji
-        )
-    }
-}
-
 /// Every key, on a menu just opened; the arrows last, as they light a row.
 const MENU_KEYS: &[&str] = &[
     "enter",
@@ -943,16 +762,6 @@ const MENU_KEYS: &[&str] = &[
     "end",
 ];
 
-/// How a menu is closed without picking from it.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Shuts {
-    Esc,
-    /// A press on the top bar, outside every menu.
-    Press,
-    /// Another window comes to the front, then this one again.
-    Away,
-}
-
 impl Scene {
     /// The block whose words or kind `pick` says, and a point on its first line.
     fn block(
@@ -978,38 +787,16 @@ impl Scene {
         })
     }
 
-    /// Opens `menu`: by the pointer (its own press where the pointer is what opens it), or with the
-    /// keyboard in use, as its row or shortcut does.
-    /// False when the place's note has nothing the menu is about.
-    fn open_menu(&mut self, menu: Menus, by_keyboard: bool) -> bool {
+    /// Opens `menu` by the pointer: the keyboard has not been used since a press that means nothing.
+    fn open_menu(&mut self, menu: Menus) {
         use delu_doc::model::BlockKind;
         // the note's second paragraph, or a card note's first
         let para = self
             .block(|b| b.text.text.starts_with("A second"))
             .or_else(|| self.block(|b| matches!(b.kind, BlockKind::Text) && !b.text.is_empty()))
             .expect("a paragraph");
-        let code = self.block(|b| matches!(b.kind, BlockKind::Code { .. }));
-        let numbered = self.block(|b| matches!(b.kind, BlockKind::Ordered { .. }));
-        let callout = self.block(|b| matches!(b.kind, BlockKind::Callout { .. }));
-        let folder = self.run.w.ws.read_with(&self.run.w.cx, |ws, _| {
-            let folder = ws.entries.iter().find(|e| e.title == "Sub");
-            folder.map(|e| e.id.clone())
-        });
-        if (menu == Menus::Language && code.is_none())
-            || (menu == Menus::Number && numbered.is_none())
-            || (menu == Menus::Emoji && callout.is_none())
-            || (matches!(menu, Menus::FolderRow | Menus::Create) && folder.is_none())
-        {
-            return false;
-        }
-        // the callout the emoji picker hangs from is at the note's end: a window tall enough to show it
-        if menu == Menus::Emoji {
-            draw(&mut self.run.w.cx, &self.run.w.ws, (DESKTOP.0, 2000.));
-        }
-        if by_keyboard {
-            self.run.w.cx.simulate_keystrokes("f13");
-        } else if self.place != Place::Rename {
-            // (any press would end a one-line rename)
+        // (any press would end a one-line rename)
+        if self.place != Place::Rename {
             // a press that means nothing: the pointer was used last
             self.run.w.cx.simulate_mouse_down(
                 point(px(700.), px(2.)),
@@ -1019,112 +806,31 @@ impl Scene {
         }
         asked(&mut self.run.w.cx);
         let w = &mut self.run.w;
-        let right_press = |w: &mut Win, at: Point<Pixels>| {
-            w.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-            w.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
-        };
-        let note_row = w.ws.read_with(&w.cx, |ws, _| {
-            let id = ws.current.as_ref()?;
-            ws.title_labels.borrow().get(id).map(|l| l.0.center())
-        });
-        match menu {
-            Menus::Row if !by_keyboard => right_press(w, note_row.expect("the note's row")),
-            Menus::Text if !by_keyboard => right_press(w, para.1),
-            _ => {
-                let ws = w.ws.clone();
-                w.cx.update(|window, cx| {
-                    ws.update(cx, |ws, cx| {
-                        let at = point(px(300.), px(300.));
-                        let note = ws.current.clone();
-                        let row = |id: Option<String>| crate::app::RowMenu {
-                            id: id.expect("listed"),
-                            pos: at,
-                            corner: gpui::Anchor::TopLeft,
-                            sub: false,
-                            batch: false,
-                            from: None,
-                        };
-                        use crate::editor::view::{CtxKind, Menu};
+        let ws = w.ws.clone();
+        w.cx.update(|_, cx| {
+            ws.update(cx, |ws, cx| {
+                match menu {
+                    Menus::Doc => ws.doc_menu = true,
+                    Menus::Add => {
                         let editor = ws.editor.clone().expect("editor");
-                        match menu {
-                            Menus::Row => ws.row_menu = Some(row(note)),
-                            Menus::FolderRow => ws.row_menu = Some(row(folder.clone())),
-                            Menus::Library => ws.shell.lib_open = true,
-                            Menus::Doc => ws.doc_menu = true,
-                            Menus::Create => ws.set_create_menu(
-                                Some((folder.clone(), at, "create-folder".into())),
-                                cx,
-                            ),
-                            Menus::Theme => {
-                                ws.theme_menu = Some(crate::settings::prefs().theme_id())
-                            }
-                            Menus::Font => {
-                                ws.toggle_font_menu(crate::settings::FontTarget::Ui, window, cx)
-                            }
-                            _ => editor.update(cx, |e, cx| {
-                                match menu {
-                                    Menus::Text => {
-                                        e.menu = Some(Menu::Ctx {
-                                            pos: point(px(200.), px(200.)),
-                                            kind: CtxKind::Selection,
-                                            sub: None,
-                                        })
-                                    }
-                                    Menus::Block => e.open_block_menu(para.0, false, cx),
-                                    Menus::Add => e.open_block_menu(para.0, true, cx),
-                                    Menus::TurnInto => {
-                                        // the bar's "Aa" group, which its dropdowns hang from
-                                        e.tb_format = true;
-                                        e.tb_format_block = Some(e.core.ordered().0.block);
-                                        e.menu = Some(Menu::TurnInto)
-                                    }
-                                    Menus::Align | Menus::Color | Menus::More => {
-                                        e.tb_format = true;
-                                        e.tb_format_block = Some(e.core.ordered().0.block);
-                                        e.menu = Some(match menu {
-                                            Menus::Align => Menu::Align,
-                                            Menus::Color => Menu::Color,
-                                            _ => Menu::TbMore,
-                                        })
-                                    }
-                                    Menus::Language => e.open_lang_menu(code.expect("code").0, cx),
-                                    Menus::Emoji => e.toggle_emoji_picker(
-                                        crate::editor::EmojiTarget::Callout(
-                                            callout.expect("a callout").0,
-                                        ),
-                                        cx,
-                                    ),
-                                    Menus::Number => {
-                                        e.menu = Some(Menu::OrderedNumber {
-                                            block: numbered.expect("a list").0,
-                                            pos: point(px(200.), px(300.)),
-                                            edit: false,
-                                            depth: 0,
-                                        })
-                                    }
-                                    _ => unreachable!("not one of the note's"),
-                                }
-                                cx.notify();
-                            }),
-                        }
-                        cx.notify();
-                    })
-                });
-            }
-        }
+                        editor.update(cx, |e, cx| {
+                            e.open_block_menu(para.0, true, cx);
+                            cx.notify();
+                        });
+                    }
+                }
+                cx.notify();
+            })
+        });
         asked(&mut self.run.w.cx);
-        true
     }
 
     /// `menu` over whatever has the keys: every key is the menu's and changes nothing anyone wrote,
-    /// and closing it gives the keys back to where they were.
-    fn under_a_menu(&mut self, menu: Menus, by_keyboard: bool, shuts: Shuts) {
-        let how = if by_keyboard { "keyboard" } else { "pointer" };
-        let what = format!("{:?}, {menu:?} by {how}, shut by {shuts:?}", self.place);
+    /// and closing it with Esc gives the keys back to where they were.
+    fn under_a_menu(&mut self, menu: Menus) {
+        let what = format!("{:?}, {menu:?}", self.place);
         let before = shot(&mut self.run.w, &what);
-        if !self.open_menu(menu, by_keyboard) {
-            return;
-        }
+        self.open_menu(menu);
         let owns = |w: &mut Win| {
             w.cx.update(|window, _| crate::design::menu::menu_has_focus(window))
         };
@@ -1141,13 +847,7 @@ impl Scene {
             }
             t
         };
-        let keys = if shuts == Shuts::Esc { MENU_KEYS } else { &[] };
-        for key in keys {
-            // a row the keyboard lit is picked by ↩ and space: that is the person's own pick
-            let picks = matches!(*key, "enter" | "space" | "shift-enter");
-            if picks && (by_keyboard || menu.enter_picks()) {
-                continue;
-            }
+        for key in MENU_KEYS {
             self.run.w.cx.simulate_keystrokes(key);
             asked(&mut self.run.w.cx);
             let now = shot(&mut self.run.w, &what);
@@ -1165,27 +865,11 @@ impl Scene {
                 break;
             }
         }
-        match shuts {
-            // a submenu shuts first
-            Shuts::Esc => {
-                for _ in 0..3 {
-                    if owns(&mut self.run.w) {
-                        self.run.w.cx.simulate_keystrokes("escape");
-                        asked(&mut self.run.w.cx);
-                    }
-                }
-            }
-            Shuts::Press => {
-                let w = &mut self.run.w;
-                w.cx.simulate_click(point(px(700.), px(2.)), Modifiers::none());
-                asked(&mut w.cx);
-            }
-            Shuts::Away => {
-                let w = &mut self.run.w;
-                w.cx.deactivate_window();
-                asked(&mut w.cx);
-                w.cx.update(|window, _| window.activate_window());
-                asked(&mut w.cx);
+        // a submenu shuts first
+        for _ in 0..3 {
+            if owns(&mut self.run.w) {
+                self.run.w.cx.simulate_keystrokes("escape");
+                asked(&mut self.run.w.cx);
             }
         }
         assert!(!owns(&mut self.run.w), "{what}: the menu is still open");
@@ -1203,141 +887,12 @@ impl Scene {
     }
 }
 
-/// Each menu from `place`, by the pointer and by the keyboard, one app for all while it holds.
-fn menus_over(place: Place, menus: &'static [Menus]) {
-    let mut failed = Failures::default();
-    apart(|| {
-        for menu in menus {
-            for (by_keyboard, shuts) in [
-                (false, Shuts::Esc),
-                (true, Shuts::Esc),
-                (false, Shuts::Press),
-                (false, Shuts::Away),
-            ] {
-                // a press outside a one-line rename ends it, whatever else it closes
-                if place == Place::Rename && shuts == Shuts::Press {
-                    continue;
-                }
-                // the other ways of closing differ by what the keys go back to: the note, a
-                // field drawn only while it is typed in, a comment, a field laid out early
-                let other_ways = matches!(
-                    place,
-                    Place::Body | Place::Caption | Place::NewComment | Place::Rename
-                );
-                if shuts != Shuts::Esc && !other_ways {
-                    continue;
-                }
-                // a right press is outside a one-line rename, which it ends (no menu over it then)
-                if place == Place::Rename
-                    && !by_keyboard
-                    && matches!(menu, Menus::Row | Menus::Text)
-                {
-                    continue;
-                }
-                failed.cell(
-                    || format!("{place:?}, {menu:?}, by keyboard {by_keyboard}, shut by {shuts:?}"),
-                    || {
-                        let mut scene = Scene::new(place);
-                        if place == Place::Settings {
-                            let w = &mut scene.run.w;
-                            w.ws.update(&mut w.cx, |ws, cx| {
-                                ws.open_settings(crate::settings::Page::Appearance, cx)
-                            });
-                            asked(&mut w.cx);
-                        }
-                        scene.under_a_menu(*menu, by_keyboard, shuts);
-                        scene.close();
-                    },
-                );
-            }
-        }
-    });
-    failed.end();
-}
-
-/// The menus over a place that holds the note's words or a field beside it: one module per place, one
-/// test per kind of menu.
-///
-/// One module per focus handle, not per place: what a menu takes the keys from and gives them back to
-/// is the handle that had them (`design::focus::borrow`, `give_back`, `restore`), so a place that
-/// shares its handle with another is the same menu cell. The title, a table cell and a code block
-/// are the note's one editor handle (the body stands for them), and an older comment is the new
-/// comment's `note_field`. Their presses, keys and world events stay below, one set per place. Cut
-/// in the commit of proposal 11 (the keyboard-focus rule is GPUI's focus, not a function of ours, so
-/// the grid is cut where two cells run the same code): 119 tests of the rule grid took 1569 test-seconds,
-/// these four modules 282 of them.
-macro_rules! over_a_note {
-    ($($name:ident: $place:ident,)*) => {$(
-        mod $name {
-            use super::*;
-
-            #[test]
-            fn the_apps_menus() {
-                menus_over(Place::$place, Menus::APP);
-            }
-
-            #[test]
-            fn the_notes_menus() {
-                menus_over(Place::$place, Menus::NOTE);
-            }
-
-            #[test]
-            fn the_pickers() {
-                menus_over(Place::$place, Menus::PICKERS);
-            }
-        }
-    )*};
-}
-
-over_a_note! {
-    menus_over_the_body: Body,
-    menus_over_a_caption: Caption,
-    menus_over_a_new_comment: NewComment,
-    menus_over_a_reply: Reply,
-    menus_over_find: Find,
-    menus_over_a_rename: Rename,
-}
-
-#[test]
-fn menus_of_a_selection() {
-    menus_over(Place::Body, Menus::OF_A_SELECTION);
-}
-
-#[test]
-fn menus_of_settings() {
-    menus_over(Place::Settings, &[Menus::Font, Menus::Theme]);
-}
-
-/// Every place: one module, one test per slice of its grid (the presses by band, the keys, the world).
+/// Every place: one test that enters it, probes it and runs the cells kept for it (see [`kept`]).
 macro_rules! places {
     ($($name:ident: $place:ident,)*) => {$(
-        mod $name {
-            use super::*;
-
-            #[test]
-            fn presses_at_the_top() {
-                every_action(Place::$place, Part::Presses(0));
-            }
-
-            #[test]
-            fn presses_in_the_middle() {
-                every_action(Place::$place, Part::Presses(1));
-            }
-
-            #[test]
-            fn presses_at_the_bottom() {
-                every_action(Place::$place, Part::Presses(2));
-            }
-
-            #[test]
-            fn keys() {
-                every_action(Place::$place, Part::Keys);
-            }
-
-            #[test]
-            fn the_world() {
-                every_action(Place::$place, Part::World);
-            }
+        #[test]
+        fn $name() {
+            every_action(Place::$place);
         }
     )*};
 }

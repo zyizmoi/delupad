@@ -173,7 +173,7 @@ const TABLE: &[Row] = rows![
 
 struct Run {
     /// Puts the touch device back when the run ends, or when the test unwinds before it does.
-    held: Held,
+    _held: Held,
     w: Win,
     other: Option<Win>,
     size: (f32, f32),
@@ -226,7 +226,7 @@ impl Run {
             held.set_touch(&mut w.cx);
         }
         let mut run = Self {
-            held,
+            _held: held,
             w,
             other: None,
             size,

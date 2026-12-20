@@ -116,8 +116,8 @@ test threads. See the table at the end for the before and after.
   could still decide the result. The app now reads one clock, `crate::clock`: the system clock in a build,
   GPUI's test clock in a test, the one `cx.executor().advance_clock` moves and `executor.timer` waits on
   (Zed's pattern: `BackgroundExecutor::now`, `TestClock`). See "Time in a test" below.
-- **What is left.** The median test takes 0.27 s; 101 take over 5 s (124 before the one clock). The heaviest are still the key grids and
-  `held_outside`. Fewer cells (audit proposal 2) needs a mutation run to be safe. The audit's proposal 11 (the key
+- **What is left.** The median test takes 0.27 s; 101 take over 5 s (124 before the one clock; 39 after the mutation cut). The key grids are no longer among
+  them: audit proposals 2 and 10 are done (below). The audit's proposal 11 (the key
   rule as one pure function, `holder(state)`) was **not feasible as worded**: who gets the next key is
   GPUI's own focus (a `FocusHandle` and its `KeyContext`, as in Zed), moved from about 150
   `window.focus` call sites in some 40 files, and the shared rules (a press keeps the keys, a layer
@@ -127,7 +127,8 @@ test threads. See the table at the end for the before and after.
   are large because the test multiplies that one rule by 17 places, so the cure is a smaller grid:
   the menus cells run once per focus handle (the title, a table cell and a code block are the
   editor's one handle, the body stands for them; an older comment is the new comment's field), and
-  every place keeps its own presses, keys and world events. Measured below. The queue's six test threads for a full run are a policy of the queue,
+  every place keeps its own presses, keys and world events. Then a mutation run
+  cut the rule grid to what fails a mutant ([key-grid-mutation.md](key-grid-mutation.md)). The queue's six test threads for a full run are a policy of the queue,
   not of the tests; a higher cap is the one lever left that needs no change to a test.
 - **One build per half.** `cargo nextest run --workspace` builds delu-pad together with the other crates, and
   delu-pad's dev-dependencies switch on features in them: delu-doc's `test-state-root` (a test's data folder
@@ -167,3 +168,17 @@ and the four removed modules took 282 s of the first run).
 
 A full `cargo nextest run -p delu-pad` after the cut: 2990 passed, 654.7 s wall (the machine was busy with other
 worktrees' builds; the 394 s of the table above was a quieter hour).
+
+### The key rule grid, after the mutation cut
+
+The same filter, `cargo nextest run -p delu-pad -E 'test(/card_keys::table::rule::/)'`, the same machine, in the hour
+after (load 6 to 240, so the wall times carry noise; the sum of the test times is the steadier figure).
+
+| Run | Tests | Wall time | Test CPU (sum of per-test times) |
+| --- | --- | --- | --- |
+| before (the grid after the menus cut) | 107 | 329 s | 1233 s |
+| after: entered and probed in 17 places, 2 presses, 2 menus | 19 | 6.8 s | 21 s |
+
+A full `cargo nextest run -p delu-pad` before: 2994 tests, 403.7 s (test CPU 2402 s). After: 2906 tests, 272.9 s (test
+CPU 1619 s; 101 tests over 5 s became 39). The kept cells fail the same 24 mutants of 52 as the whole grid did, and
+the 21 it misses are listed in [key-grid-mutation.md](key-grid-mutation.md).

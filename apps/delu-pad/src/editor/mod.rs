@@ -49,9 +49,6 @@ pub(crate) mod touch;
 pub(crate) mod version_morph;
 pub mod view;
 #[cfg(test)]
-pub(crate) use emoji_picker::EmojiTarget;
-
-#[cfg(test)]
 mod move_tests {
     use super::core::{Core, Pos};
     use delu_annot::{Anchor, Annotation, Author, Kind, State, reanchor_all};
