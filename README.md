@@ -10,14 +10,13 @@
 [![Latest release](https://img.shields.io/github/v/release/zyizmoi/delupad?include_prereleases)](https://github.com/zyizmoi/delupad/releases)
 [![MIT licence](https://img.shields.io/github/license/zyizmoi/delupad)](LICENSE)
 
-Delupad is a writing app with an AI reader that asks questions in the margin.<br>
-It never writes a word for you.<br>
+Delupad is a writing app with an AI that questions your drafts but never writes a word.<br>
 Your notes stay plain Markdown files in a folder you own.
 
 <p><picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/hero-dark.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/readme/hero-light.png">
-  <img src="docs/screenshots/readme/hero-light.png" alt="Delupad's writing page: a paragraph of an essay with a margin note beside it, a counterpoint that asks a question" width="900">
+  <img src="docs/screenshots/readme/hero-light.png" alt="Delupad's writing page: a paragraph of an essay, and beside it a short comment from the AI asking a question about the argument" width="900">
 </picture></p>
 
 ## Install
@@ -33,7 +32,7 @@ curl -fsSL https://delupad.app/install.sh | sh
 | Android | Build it from source with `just apk` | No public download yet |
 | Web | Build it from source with `just web` | Experimental |
 
-The web build is experimental and mainly for local development. Delu AI features on the web need a local proxy that adds your API key, so the key never reaches the page ([setup](CONTRIBUTING.md#live-ai-in-development)). Windows and iOS have no build yet.
+The web build is experimental and mainly for local development. AI features in the web build need a small proxy running on your computer that adds your API key, so the key never reaches the page ([setup](CONTRIBUTING.md#live-ai-in-development)). Windows and iOS have no build yet.
 
 macOS builds are unsigned for now, so macOS asks you to confirm the first launch. The [tester guide](docs/beta/tester-guide.md) walks through it.
 
@@ -41,47 +40,47 @@ Bugs and questions: [open an issue](https://github.com/zyizmoi/delupad/issues). 
 
 ## Status
 
-Delupad is in beta. The beta has no sync, and Delu AI stays off until you connect a provider in Settings › Delu AI. Changes are listed in the [CHANGELOG](CHANGELOG.md).
+Delupad is in beta. The beta has no sync, and the AI features stay off until you add an AI provider in Settings › Delu AI. Changes are listed in the [CHANGELOG](CHANGELOG.md).
 
 ## Features
 
 ### Writing
 
-- Write with blocks for headings, lists, to-dos, quotes, tables, code, pictures, equations and diagrams, saved as plain Markdown.
-- Type `#` for a heading or `/` at the start of a line to add a block.
-- Link notes by typing `@` or `[[` and picking a note. The other note lists the link under Linked here.
-- Drag selected words and whole blocks to a new place.
-- Press ⌘K or Ctrl+K to jump to a note or run a command, and search inside the open note.
+- Headings, lists, to-dos, quotes, tables, code, pictures, equations and diagrams, all saved as plain Markdown.
+- Type `#` for a heading, or `/` at the start of a line to add a list, table, picture and more.
+- Link one note to another by typing `@` or `[[` and picking it. The note you linked to shows which notes point to it.
+- Select words or whole paragraphs and drag them to a new place.
+- Press ⌘K (Ctrl+K on Linux) to jump to a note or run a command, and search inside the open note.
 
 ### Questions about your writing
 
-- Delu reads the open note and leaves margin notes beside your text. A margin note points out a counterpoint, an unstated assumption, a fallacy, or a line that disagrees with an earlier note.
-- Ask for a read with Check me, or let Delu read after each paragraph, every five minutes, or only when you ask.
-- Answer a margin note with Fair point, Argue back, Dismiss or Pin. Highlight your own words and add your own margin note.
-- Delu can suggest that two notes are related. You decide whether to link them.
+- Delu, the AI in Delupad, reads the note you have open and adds short comments beside your text. A comment might raise a counterargument, point out an assumption you didn't state, flag a hole in your reasoning, or notice that you said the opposite in an earlier note.
+- Ask for comments with the Check me button, or let Delu read after each paragraph, every five minutes, or only when you ask.
+- Reply to a comment: agree with it, argue back, dismiss it, or pin it to keep it. You can also highlight your own words and write your own comment.
+- Delu can suggest that two notes are about the same thing. You decide whether to link them.
 
-### Notes and connections
+### Notes
 
-- Your notes are plain Markdown files in a folder you own, saved as you write, with past versions to restore.
-- Keep notes in folders, pin the ones you use often, and find today's notes and your inbox in the sidebar.
-- Deleted notes stay in Trash for a while before they are gone for good.
-- See how the open note connects to other notes, and open the Graph to see the whole library as dots and lines.
+- Each note is a plain Markdown file in a folder you choose. Delupad saves as you type and keeps earlier versions you can go back to.
+- Sort notes into folders, pin the ones you use often, and find today's notes and your inbox in the sidebar.
+- Deleted notes go to the Trash and stay there for a while before they are removed for good.
+- See which notes link to the one you have open, or open the Graph: a map of all your notes and the links between them.
 
-### Everywhere you write
+### On your devices
 
-- The same app runs on macOS, Linux and Android, with a phone layout on small screens.
-- Dictate with your system keyboard where your device offers it.
-- Choose light or dark, a page theme and a text size, and hide the chrome with Focus mode when you only want to write.
-- Sync to your own git remote from desktop and Android (not in the beta yet), or use any sync tool on the notes folder.
+- macOS, Linux and Android run the same app, with a layout made for phones on small screens.
+- Dictate with your keyboard's voice typing where your device offers it.
+- Choose light or dark, a page style and a text size. Focus mode hides everything but your writing.
+- Sync your notes through your own git repository from desktop and Android (not in the beta yet), or keep the folder in a sync service you already use.
 
 ## Privacy and network
 
 Delupad has no account, no telemetry, no crash reporting, no update check and no analytics. Keys live in the OS keychain (in memory only on the web). Nothing leaves the device unless you turn it on:
 
-- **Delu** sends the paragraphs it reads to the provider you pick, plus up to five short passages from earlier notes when it looks for contradictions. Before the first read, a sheet names the host.
-- **Sync** sends this folder, including `.delu/`, to the git remote you name, or as encrypted envelopes to the Delu Sync server you name (Delupad runs no server of its own). Both are off by default and greyed out in the beta. Git sync is not in the web build.
-- **Earlier-note search** downloads a 30 MB model once from huggingface.co, then runs on the device. Matched passages can travel with a Delu read.
-- **Web images** are off by default; a click loads one.
+- **The AI** sends the paragraphs it reads to the AI provider you pick, plus up to five short passages from earlier notes when it checks whether you contradict yourself. Before it reads for the first time, Delupad shows you where the text will go.
+- **Sync** sends the notes folder, including its hidden `.delu/` folder, to a git repository you choose, or encrypted to a Delu Sync server you choose (Delupad runs no server of its own). Both are off by default and not available in the beta. Git sync is not in the web build.
+- **Finding related notes** uses a 30 MB model, downloaded once from huggingface.co, that then runs on your device. Passages it finds can be sent along when the AI reads.
+- **Images from the web** in your notes stay unloaded until you click one.
 - **Voice** capture is planned and off in every build, so Delupad records no audio.
 - **Links and web search** open in your browser and send the address or the selected text to the site you chose.
 
