@@ -976,7 +976,7 @@ fn a_wikilink_chip_never_breaks_across_rows(cx: &mut TestAppContext) {
     }
 }
 
-/// Pixel QA: dragging the first word of a two-word highlight leaves the second
+/// Android QA: dragging the first word of a two-word highlight leaves the second
 /// word highlighted where it stayed, and one undo restores the whole highlight.
 #[gpui::test]
 fn dragging_part_of_a_highlight_leaves_the_rest_and_undo_restores_it(cx: &mut TestAppContext) {

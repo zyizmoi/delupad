@@ -39,7 +39,7 @@ impl Guard {
     }
 
     /// A guard for host mode: listening on `host` (an RFC 1918 local
-    /// address, e.g. the NAT gateway a Tart VM reaches). Requests must
+    /// address, e.g. the NAT gateway a local VM reaches). Requests must
     /// carry no `Origin` at all; the listener and the peer check in
     /// [`crate::Proxy`] do the rest of the restricting.
     #[must_use]

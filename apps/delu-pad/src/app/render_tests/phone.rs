@@ -3624,7 +3624,7 @@ fn the_phone_banner_carries_the_track(cx: &mut TestAppContext) {
 /// thumb) moves it — the press claims the gesture (`prevent_default`), so
 /// the recognizer resolves a drag instead of a scroll pan and the moves
 /// reach the scrubber. Without the claim the swipe resolved as scroll and
-/// the thumb never moved on the Pixel.
+/// the thumb never moved on Android.
 #[gpui::test]
 fn a_touch_drag_on_the_track_moves_the_thumb(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_text(cx, "# Parking\n\nFirst marker alpha.\n");

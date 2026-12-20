@@ -3235,7 +3235,7 @@ mod flow_tests {
         eprintln!("live: PASS");
     }
 
-    /// Live pairing with the owner's Pixel (owner approved, ignored by
+    /// Live pairing with a phone (manual, ignored by
     /// default): this harness is the Mac-side approver over real HTTPS; the
     /// phone joins by typed code in the app. The pairing code and ids are
     /// printed (eprintln, test log only) for the operator typing them —
@@ -3244,7 +3244,7 @@ mod flow_tests {
     /// creation secret follows the confinement rules of
     /// `live_deployed_server_two_devices` and is never printed.
     #[test]
-    #[ignore = "live: pairs the owner's Pixel; needs DELU_SYNC_LIVE_ORIGIN and DELU_SYNC_CREATION_SECRET"]
+    #[ignore = "live: pairs a phone; needs DELU_SYNC_LIVE_ORIGIN and DELU_SYNC_CREATION_SECRET"]
     fn live_pixel_pairing() {
         use delu_native::OsRandomSource;
         use std::time::Duration;
@@ -3372,7 +3372,7 @@ mod flow_tests {
             invite.pairing_id
         );
         eprintln!(
-            "pixel-live: type the code on the Pixel (Settings > Sync > Delu Sync > Add this device), server prefilled"
+            "pixel-live: type the code on the phone (Settings > Sync > Delu Sync > Add this device), server prefilled"
         );
         // Poll for the phone's join, then approve.
         let mut approver = Some(approver);
@@ -3423,27 +3423,27 @@ mod flow_tests {
             }
             std::thread::sleep(Duration::from_secs(2));
         }
-        assert!(approved, "the Pixel did not join within the pairing window");
+        assert!(approved, "the phone did not join within the pairing window");
         // Wait for the phone's first edit to arrive (it syncs on Sync now or
         // after its edit debounce), polling rounds on the Mac side.
         let mut saw_pixel_edit = false;
         for _ in 0..150 {
             let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
             live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
-            if a.read("Plan.md").is_some_and(|t| t.contains("Pixel edit")) {
+            if a.read("Plan.md").is_some_and(|t| t.contains("Phone edit")) {
                 saw_pixel_edit = true;
                 break;
             }
             std::thread::sleep(Duration::from_secs(2));
         }
-        assert!(saw_pixel_edit, "the Pixel edit never arrived");
-        eprintln!("pixel-live: Mac pulled the Pixel edit");
+        assert!(saw_pixel_edit, "the Phone edit never arrived");
+        eprintln!("pixel-live: Mac pulled the Phone edit");
         // Mac edits, then both edit the same words for the clash.
         a.write("Plan.md", "# Plan\n\nMac wording for the clash.\n");
         let session_a = live_load(&a, &ports, &mut rng_a, &cfg_a, vault_id);
         live_round(&a, &ports, &mut rng_a, &cfg_a, session_a);
         eprintln!(
-            "pixel-live: now edit the same paragraph on the Pixel to BRAVO wording and sync there"
+            "pixel-live: now edit the same paragraph on the phone to BRAVO wording and sync there"
         );
         let mut saw_clash = false;
         for _ in 0..150 {
@@ -3471,14 +3471,14 @@ mod flow_tests {
         eprintln!("pixel-live: PASS");
     }
 
-    /// Mac rejoin for the Pixel clash step (owner approved, ignored): joins
+    /// Mac rejoin for the phone clash step (manual, ignored): joins
     /// the phone's vault by typed code (details via `DELU_REJOIN_VAULT_ID`,
     /// `DELU_REJOIN_PAIRING_ID`, `DELU_REJOIN_CODE` in the environment, read
     /// off the phone's Add-a-device sheet — short-lived pairing credential,
     /// test log/screen only), edits the shared paragraph, pushes, then polls
     /// until the phone's merge lands with clash tokens. Deletes the vault.
     #[test]
-    #[ignore = "live: rejoins the Pixel vault from the Mac; needs DELU_REJOIN_* env"]
+    #[ignore = "live: rejoins the phone's vault from the Mac; needs DELU_REJOIN_* env"]
     fn live_mac_rejoin_pairing() {
         use delu_native::OsRandomSource;
         use std::time::Duration;

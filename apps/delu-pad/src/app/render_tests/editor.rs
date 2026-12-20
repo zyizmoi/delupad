@@ -1905,7 +1905,7 @@ fn a_machine_range_wins_over_a_stale_live_mark(cx: &mut TestAppContext) {
 }
 
 /// Gboard's autocorrect arrives as deleteSurroundingText + commitText; when the two
-/// deliveries coalesce (recorded on the Pixel 7, 15 Dec 2026) the diff against the
+/// deliveries coalesce (recorded on an Android phone, 15 Dec 2026) the diff against the
 /// uncorrected word lands inside the marked word: "tommorow" -> "tomorrow " diffs to
 /// replacing "morow" with "orrow ". Typing that diff over the whole marked word lost
 /// its first letters ("orrow"); the splice must land at its own range instead.
@@ -2064,7 +2064,7 @@ fn a_disjoint_replace_keeps_the_mark(cx: &mut TestAppContext) {
 
 /// The same autocorrect as two deliveries (the usual case): deleteSurroundingText
 /// removes the marked word, commitText inserts the correction. Recorded companion
-/// to the coalesced diff above (Pixel 7, 15 Dec 2026).
+/// to the coalesced diff above (Android, 15 Dec 2026).
 #[gpui::test]
 fn a_delete_then_commit_autocorrect_lands_whole(cx: &mut TestAppContext) {
     use delu_doc::editor::core::{Pos, Selection};
@@ -3123,7 +3123,7 @@ fn busy_pause_copy_is_discarded_when_switching_notes_saves(cx: &mut TestAppConte
 /// A windowed long block scrolled to its end paints its last rows. Regression:
 /// the paint loops clamped the row index handed to GPUI to the built band's
 /// length, so on a scrolled long block the walk started hundreds of rows
-/// early and broke after one bandful, leaving the tail blank (Pixel,
+/// early and broke after one bandful, leaving the tail blank (Android,
 /// keyboard down at the end of a note).
 #[gpui::test]
 fn windowed_long_block_paints_its_last_rows(cx: &mut TestAppContext) {

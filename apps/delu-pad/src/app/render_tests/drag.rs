@@ -2495,7 +2495,7 @@ fn android_back_while_holding_with_empty_history_stays_in_the_note(cx: &mut Test
     cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
 }
 
-/// Pixel QA 4 + nav audit finding 4: with the note's Connections sheet still set, Android
+/// Android QA 4 + nav audit finding 4: with the note's Connections sheet still set, Android
 /// Back from a chip-switched Graph mode leaves the Graph in one step (the mode switch
 /// added no history). It must not be consumed as closing an invisible layer.
 #[gpui::test]

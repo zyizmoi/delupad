@@ -2885,7 +2885,7 @@ impl Workspace {
         // At phone width the preview banner stacks (COMPACT_BANNER_H) and keeps
         // its buttons; the drawer starts below it instead of over them. The
         // banner's top is the safe-area inset plus the phone top bar, not
-        // HEADER_H (the desktop bar): 51.8 + 48 on the Pixel 7, measured.
+        // HEADER_H (the desktop bar): 51.8 + 48 on an Android phone, measured.
         let top = if self.preview.is_some()
             && f32::from(window.viewport_size().width) < crate::delu_mobile::size_class::PHONE_MAX
         {

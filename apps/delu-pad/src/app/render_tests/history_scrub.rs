@@ -461,7 +461,7 @@ fn nothing_is_drawn_at_rest(cx: &mut TestAppContext) {
 /// wall median read 54 ms in the loaded 349 s gate run for a frame that costs a
 /// few ms uncontended, because the scheduler kept this thread off a core), and
 /// the wall minimum catches a frame that blocks instead of working. The spec's
-/// 6 ms native budget is the release figure, guarded on the Pixel and web.
+/// 6 ms native budget is the release figure, guarded on Android and web.
 #[gpui::test]
 fn frame_cost_of_a_scrub(cx: &mut TestAppContext) {
     set_test_level(Some(Level::Playful));
