@@ -180,7 +180,10 @@ impl Store {
             writer.inodes_due.set(false);
             return;
         }
-        if self.writes.get() == n {
+        if writer.writes.get() == 0 {
+            // A save that took in no device file (`unchanged_save`) has none of the library to take over.
+            writer.inodes_due.set(false);
+        } else if self.writes.get() == n {
             self.adopt(writer);
         } else {
             self.writes.set(self.writes.get() + 1);

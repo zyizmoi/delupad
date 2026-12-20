@@ -6718,6 +6718,11 @@ impl Store {
         doc: &Document,
         overtaken: &dyn Fn() -> bool,
     ) -> Result<Meta> {
+        if !overtaken()
+            && let Some(meta) = self.unchanged_save(id, doc)
+        {
+            return Ok(meta);
+        }
         let _lock = self.begin_write()?;
         if overtaken() {
             return Err(Superseded.into());
@@ -6744,6 +6749,40 @@ impl Store {
         // `save` does. A mismatch refuses with `ChangedOnDisk`; the caller merges or
         // reloads rather than writing over the outside change.
         self.write_doc_against(id, doc, Some(disk), false)
+    }
+
+    /// A save of one page's copy of the library (`save_writer`) that changes nothing: the text is the one the
+    /// file holds, as the editor loaded it, nothing in it is rewritten or renamed, and the file is left alone
+    /// (`left_alone`). It is answered from the file and the copy's own entry, without the library's lock and
+    /// without taking in the device files again (`begin_write`): that read every shard of a library, about
+    /// five milliseconds in a hundred and fifty notes, on every autosave of an untouched note. The same
+    /// result as the write path's: the entry's modified time and table widths, and the copy's note that the
+    /// page is no longer written by this session. `None` for any other save, which takes the write path.
+    fn unchanged_save(&mut self, id: &str, doc: &Document) -> Option<Meta> {
+        if !self.slim || self.batch.lock.is_some() || !self.is_markdown(id) {
+            return None;
+        }
+        let disk = self.read_doc_text(id).ok()?;
+        if self.loaded.borrow().get(id) != Some(&disk)
+            || self.relinks_to_follow(id, &disk).is_some()
+        {
+            return None;
+        }
+        let (xml, copies, refusal) = self.serialize_with_copies(id, doc, Some(&disk));
+        if refusal.is_some() || !copies.is_empty() || !self.left_alone(id, &xml, Some(&disk)) {
+            return None;
+        }
+        // A title that asks for another file name is a rename, which only the write path follows.
+        if !self.named_by_file(id) || doc.title.text.trim() != self.markdown_title(id) {
+            return None;
+        }
+        let widths = crate::markdown::table_widths(&doc.blocks);
+        let m = self.index.get_mut(id)?;
+        m.modified = now();
+        m.table_widths = widths;
+        let m = m.clone();
+        self.written.borrow_mut().remove(id);
+        Some(m)
     }
 
     /// What a rewrite of `id`'s file (a move, `relocate`) changed that its editor has yet to follow: what the
@@ -9384,6 +9423,87 @@ mod tests {
         titles.sort();
         assert_eq!(titles, ["改过", "新名", "页 2"]);
         let _ = std::fs::remove_dir_all(&lib.0);
+    }
+
+    /// The window saves a page through a copy of the library made for it (`save_writer`), which takes the
+    /// device files in under the lock at each save. A save that changes nothing, as an idle autosave of
+    /// an untouched note does, needs none of that: it reads no shard and writes nothing, and the library
+    /// that takes the copy back is as it was.
+    #[test]
+    fn a_save_that_changes_nothing_reads_no_shard() {
+        const NOTES: usize = 150;
+        let lib = Lib::new("no-op-save");
+        std::fs::create_dir_all(&lib.0).unwrap();
+        for i in 0..NOTES {
+            std::fs::write(
+                lib.0.join(format!("Note {i}.md")),
+                format!("# Note {i}\n\nBody {i}.\n"),
+            )
+            .unwrap();
+        }
+        let mut s = lib.open();
+        let id = s
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "Note 7.md")
+            .unwrap()
+            .id;
+        let d = s.load_for_edit(&id, false).unwrap();
+        let file = s.file_path(&id).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        let shard_reads = || meta::SHARD_READS.with(|n| n.get());
+        let modified = |s: &mut Store| {
+            s.list()
+                .into_iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .meta
+                .modified
+        };
+        let before = modified(&mut s);
+
+        let mut took = vec![];
+        let mut read = 0;
+        for _ in 0..5 {
+            let n = s.writes();
+            let mut w = s.save_writer(&id);
+            let reads = shard_reads();
+            let t = std::time::Instant::now();
+            let m = w.save_editor(&id, &d).unwrap();
+            took.push(t.elapsed());
+            read += shard_reads() - reads;
+            assert!(m.modified >= before);
+            s.adopt_saved(n, &id, w);
+        }
+        took.sort();
+        eprintln!(
+            "NUMBERS no_op_save_in_{NOTES}_notes={:?} shard_reads_per_save={}",
+            took[took.len() / 2],
+            read / 5
+        );
+        assert_eq!(read, 0, "a save that changes nothing reads no shard");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            bytes,
+            "the file is as it was"
+        );
+        // The library that took the copies back is whole.
+        assert_eq!(s.list().len(), NOTES);
+        assert!(modified(&mut s) >= before);
+
+        // The control, so the counter counts: a save that renames the note takes the device files in.
+        let n = s.writes();
+        let mut w = s.save_writer(&id);
+        let mut renamed = d.clone();
+        renamed.title = crate::model::RichText::plain("Seven");
+        let reads = shard_reads();
+        w.save_editor(&id, &renamed).unwrap();
+        assert!(
+            shard_reads() > reads,
+            "a save that renames reads the device files"
+        );
+        s.adopt_saved(n, &id, w);
+        assert_eq!(s.list().len(), NOTES);
     }
 
     /// #216: importing N files must stay O(N) disk checks — the per-file
