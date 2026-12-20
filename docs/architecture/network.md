@@ -30,11 +30,11 @@ Opening a link or file with the system (`cx.open_url`, `open`, `xdg-open`) hands
 
 ## Web hosting
 
-The web release is hosted on a static host, on a dedicated origin (OPFS and IndexedDB are kept per origin, so no other site shares it).
+No web release is hosted today: delupad.app serves the project site, whose interactive preview is plain page script and not the app, and the web build runs from source (`just web`). The notes below are what a hosted web build would use: it would live on a static host, on a dedicated origin (OPFS and IndexedDB are kept per origin, so no other site shares it).
 
 - `platforms/web/_headers` is authoritative. It carries `frame-ancestors 'none'`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff` and the `Permissions-Policy`, which a meta tag cannot carry. The release build copies it into `dist/delu-web` (`platforms/web/build.sh`).
 - The `Content-Security-Policy` meta tag in `platforms/web/index.html` stays as a fallback for a host that ignores `_headers` and for a page opened from disk. It lists the same hosts as `.config/network-allowlist.txt`. A new host changes the allowlist, the meta tag and this file together.
-- the release web build builds the files, and the maintainer publishes them by hand. No account token is stored in the repository or in CI.
+- The release web build builds the files, and the maintainer would publish them by hand. No account token is stored in the repository or in CI.
 
 ## Platform hardening
 
