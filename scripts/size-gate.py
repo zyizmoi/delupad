@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Size gates: fail when a build is over its budget (cicd/budgets.json, CONSTITUTION.md Article 1).
+"""Size gates: fail when a build is over its budget (.config/budgets.json, CONSTITUTION.md Article 1).
 
   scripts/size-gate.py web DIR            release web build: folder, first load, wasm, compressed folder
   scripts/size-gate.py apk FILE           Android release APK
@@ -22,7 +22,7 @@ import sys
 import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BUDGETS = os.path.join(HERE, "..", "cicd", "budgets.json")
+BUDGETS = os.path.join(HERE, "..", ".config", "budgets.json")
 # An APK over this share of its own compressed entries keeps dead space (CONSTITUTION Article 1:
 # a guardrail against accidental growth, not a byte budget).
 APK_PAYLOAD_MAX_PERCENT = 130
@@ -200,7 +200,7 @@ def main():
             print(e, file=sys.stderr)
         return 2
     if failed:
-        print("size-gate: a budget is over (cicd/budgets.json, CONSTITUTION.md)", file=sys.stderr)
+        print("size-gate: a budget is over (.config/budgets.json, CONSTITUTION.md)", file=sys.stderr)
         return 1
     return 0
 

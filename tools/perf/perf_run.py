@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The perf DAG's steps (cicd/perf.yaml), one subcommand each. Results go to $PERF_OUT (default
-perf-results/<stamp> under the repository root); `report` judges them against cicd/budgets.json,
+"""The perf DAG's steps (the local perf run), one subcommand each. Results go to $PERF_OUT (default
+perf-results/<stamp> under the repository root); `report` judges them against .config/budgets.json,
 writes report.json and diff.txt beside them and exits 1 when a budget is over.
 
   perf_run.py idle  --binary delu-pad              idle CPU and footprint, 2k and 15k notes
@@ -29,7 +29,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-BUDGETS = os.path.join(ROOT, "cicd", "budgets.json")
+BUDGETS = os.path.join(ROOT, ".config", "budgets.json")
 # `devtools.rs` prints p99 in both brackets; older lines have neither. The step's p99 is not used
 # by a metric, the frame's is kept for the shells table.
 BENCH = re.compile(
@@ -81,7 +81,7 @@ def idle(a):
                "--settle-consecutive-seconds", str(a.settle_consecutive_seconds),
                "--settle-timeout-seconds", str(a.settle_timeout_seconds)]
         print("+", " ".join(cmd), flush=True)
-        # stderr is inherited (it streams into the Dagu step log); stdout is the JSON rows, echoed as they arrive.
+        # stderr is inherited (it streams into the CI step log); stdout is the JSON rows, echoed as they arrive.
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True)
         lines = []
         for line in proc.stdout:
@@ -225,8 +225,8 @@ def graph(_a):
 
 
 def web(_a):
-    steps = ("Manual: Orca browser needs eval to read frame times and this DAG does not use it. "
-             "Build the release web app (scripts/web-build.sh), serve target/web-release, open it in the Orca browser, "
+    steps = ("Manual: reading frame times needs a browser with DevTools, which this run does not drive. "
+             "Build the release web app (scripts/web-build.sh), serve target/web-release, open it in a browser, "
              "open a 10k-word note, type 100 characters, read the frame times from the DevTools Performance panel, "
              "and record P95 under web.typing_frame_ms in the PR. Budget: 16 ms per frame (CONSTITUTION Article 4).")
     save("web.json", {"status": "manual", "how": steps})
@@ -316,7 +316,7 @@ PRODUCED = {
 }
 
 # What report requires when --required is not given: the full perf DAG's set
-# (cicd/perf.yaml runs idle and bench, then report with no --required).
+# (the local perf run runs idle and bench, then report with no --required).
 DEFAULT_REQUIRED = ["idle.cpu_pct.2k", "idle.cpu_pct.15k", "idle.settle_seconds.2k",
                     "idle.settle_seconds.15k", "latency.typing_p95_ms",
                     "latency.typing_step_p95_ms", "latency.open_note_ms",

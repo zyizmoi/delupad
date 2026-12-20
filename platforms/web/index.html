@@ -7,7 +7,7 @@
      (resizes-visual), so the keyboard shows up in visual_viewport_bounds(). -->
 <!-- Content Security Policy (docs/architecture/network.md). frame-ancestors, Referrer-Policy and the other
      headers cannot be set from a meta tag: they are in _headers. connect-src lists the allowlisted hosts of
-     cicd/network-allowlist.txt that a page can reach; build.sh fills in the inline script hashes and, in
+     .config/network-allowlist.txt that a page can reach; build.sh fills in the inline script hashes and, in
      quick (dev) builds only, the dev proxy and loopback. No Delu Sync origin is listed (Delupad has no
      server of its own); the person's server origin is added at build time via DELU_WEB_CONNECT_ORIGINS (platforms/web/build.sh, README). -->
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' __SCRIPT_HASHES__; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:; manifest-src 'self'; connect-src 'self' https://api.openai.com https://api.anthropic.com https://openrouter.ai https://opencode.ai https://ai-gateway.vercel.sh https://generativelanguage.googleapis.com https://api.deepseek.com https://api.groq.com https://auth.openai.com https://huggingface.co https://us.aws.cdn.hf.co __DEV_CONNECT__ __BUILD_CONNECT__; object-src 'none'; base-uri 'none'; form-action 'none'">

@@ -6,7 +6,7 @@
 //! 14 Dec 2026; `cargo xtask guard no-updater` proves the shipped graphs keep it off, so a
 //! beta or release binary contains no update check, no Settings row and no Sparkle path).
 //! Dev recipes and tests may turn the feature on. The design: a Settings switch that is off by default, one HTTPS
-//! host from `cicd/network-allowlist.txt`, an Ed25519 signature check on the feed and on
+//! host from `.config/network-allowlist.txt`, an Ed25519 signature check on the feed and on
 //! every artifact, at most one automatic check a day from launch events, and the host
 //! listed in `docs/architecture/network.md`. The feed URL and the release public key are
 //! injected at build time from an untracked local config (see build.rs); no host literal

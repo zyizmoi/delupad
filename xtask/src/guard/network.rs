@@ -1,4 +1,4 @@
-//! `guard network`: a shipped source names no host that is not in cicd/network-allowlist.txt.
+//! `guard network`: a shipped source names no host that is not in .config/network-allowlist.txt.
 //!
 //! Delupad makes no network call except the ones the user turns on (docs/architecture/network.md).
 //! Scans the shipped sources only: the crates' src, the apps' src, the web shell, the app's assets
@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 /// Entry point.
 pub fn run(args: &[String]) -> Result<()> {
     let allow_text =
-        util::read("cicd/network-allowlist.txt").context("cicd/network-allowlist.txt")?;
+        util::read(".config/network-allowlist.txt").context(".config/network-allowlist.txt")?;
     let shipped = Regex::new(
         r"^(crates/[^/]+/src/|apps/delu-pad/src/|apps/delu-cli/src/|platforms/web/|apps/delu-pad/assets/|platforms/(macos|windows|linux|ios|android)/)",
     )?;
@@ -72,7 +72,7 @@ pub fn run(args: &[String]) -> Result<()> {
         });
         if !ok {
             report.bad(format!(
-                "host not in cicd/network-allowlist.txt: {host} ({file})"
+                "host not in .config/network-allowlist.txt: {host} ({file})"
             ));
         }
     }

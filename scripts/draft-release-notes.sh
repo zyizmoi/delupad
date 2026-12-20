@@ -19,7 +19,7 @@ cliff=${GIT_CLIFF:-git-cliff}
 command -v "$cliff" >/dev/null || die "git-cliff is not installed (cargo install git-cliff, or brew install git-cliff)"
 command -v jq >/dev/null || die "jq is needed"
 
-lines=$("$cliff" --config cicd/cliff-notes.toml --unreleased --tag "v$version")
+lines=$("$cliff" --config .config/cliff-notes.toml --unreleased --tag "v$version")
 section() { printf '%s\n' "$lines" | awk -F'|' -v tag="$1" '$1 == tag { sub(/^[^|]*\|/, ""); print "- " $0 }'; }
 new=$(section NEW); fixed=$(section FIX); files=$(section FILES)
 [[ -n $new ]] || new="- Nothing new for you in this release."
