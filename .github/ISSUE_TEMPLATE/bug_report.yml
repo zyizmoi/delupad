@@ -1,0 +1,61 @@
+name: Bug report
+description: Something in Delupad does not work as it should.
+title: "Bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time. Please do not paste the text of your notes, API keys or tokens here.
+        A security problem does not belong in a public issue: use the Security tab, **Report a vulnerability** (see [SECURITY.md](../blob/main/SECURITY.md)).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you see, and what did you expect to see instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it?
+      description: The steps, from opening Delupad. A short screen recording helps.
+      placeholder: |
+        1. Open a note
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Settings, About.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Where does it happen?
+      options:
+        - macOS
+        - Windows
+        - Linux
+        - Android
+        - Web
+    validations:
+      required: true
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else?
+      description: A log, a picture, or what you already tried.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I looked for an open issue about this first.
+          required: true
+        - label: I left out the text of my notes and any keys.
+          required: true
