@@ -615,12 +615,10 @@ pub struct Editor {
     /// A press in the gap between blocks, for `gap_release`.
     pub gap_press: Option<Point<Pixels>>,
     pub hover: Option<BlockId>,
-    /// The hovered block's top has scrolled out of the page viewport (last frame).
-    pub hover_clipped: bool,
     /// An overlay is above the editor this frame (the library drawer, Settings, a sheet, a dialog
-    /// or a menu): no hover handle and no floating layer is drawn or hit-tested, and a hover left from
-    /// before it opened is dropped. Deferred draws paint after the whole tree, so a cached editor
-    /// would otherwise keep its handle over the overlay.
+    /// or a menu): no floating layer of the editor (its menus and bars are deferred draws, which
+    /// paint after the whole tree) is drawn or hit-tested. What the editor paints in the page
+    /// (the text, the caret, the block handle) needs no flag: the overlay covers it.
     pub covered: bool,
     /// An edit since the pointer last moved: the hover handle hides until it moves.
     pub typing: bool,
@@ -1340,6 +1338,7 @@ impl Editor {
         let caret_sink = Rc::new(RefCell::new(super::text::CaretSink {
             visible: true,
             rects: vec![],
+            covers: vec![],
         }));
         let caret_blink = cx.new(|_| CaretBlink {
             sink: caret_sink.clone(),
@@ -1540,7 +1539,6 @@ impl Editor {
             drag_active: None,
             gap_press: None,
             hover: None,
-            hover_clipped: false,
             covered: false,
             typing: false,
             fx: Default::default(),

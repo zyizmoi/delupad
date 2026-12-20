@@ -593,6 +593,7 @@ impl Editor {
         Some(
             div()
                 .id("catalogue")
+                .debug_selector(|| "catalogue".into())
                 .absolute()
                 .left(px(if floating { FLOAT_X } else { 0. }))
                 .top(px(top))
@@ -607,6 +608,7 @@ impl Editor {
                     d.bg(crate::design::alpha(crate::design::color::popover(), 0.95))
                         .rounded(px(crate::design::R))
                         .shadow(crate::design::shadow::popover())
+                        .child(super::text::covers_caret(&self.caret_sink))
                 })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(pin)

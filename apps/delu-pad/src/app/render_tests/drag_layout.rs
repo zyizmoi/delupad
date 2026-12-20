@@ -423,7 +423,6 @@ fn block_drag_drop_shows_moved_undo_toast_that_undoes_the_move(cx: &mut TestAppC
         let ed = w.editor.clone().expect("the note is open");
         ed.update(cx, |e, cx| {
             e.hover = Some(first);
-            e.hover_clipped = false;
             e.typing = false;
             cx.notify();
         });

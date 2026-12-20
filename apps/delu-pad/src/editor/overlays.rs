@@ -580,22 +580,20 @@ impl Editor {
         out
     }
 
-    /// The shell reports whether an overlay is above the page this frame. When it opens, the hover
-    /// and the hover handle go (a hover left from before it opened must not flash through), and
-    /// any floating layer still open closes; while it is open, [`Self::handle_block`] and
-    /// [`Self::render_overlays`] draw nothing. The editor's previews are deferred draws, painted
-    /// after the whole element tree (vendor/gpui/crates/gpui/src/window.rs, `paint_deferred_draws`),
-    /// so the overlay itself cannot cover them; the layers must not exist. A cached editor keeps
-    /// its last deferred draws (window.rs, `rendered_frame.deferred_draws`), hence the re-render
-    /// when the flag changes.
+    /// The shell reports whether an overlay is above the page this frame. When it opens, any
+    /// floating layer still open closes, and while it is open [`Self::render_overlays`] draws
+    /// nothing. The editor's menus and bars are deferred draws, painted after the whole element
+    /// tree (vendor/gpui, `paint_deferred_draws`), so the overlay itself cannot cover them; the
+    /// layers must not exist. A cached editor keeps its last deferred draws
+    /// (`rendered_frame.deferred_draws`), hence the re-render when the flag changes. The page's
+    /// own paint (text, caret, handle) is not deferred and the overlay covers it as it covers any
+    /// other page content.
     pub(crate) fn set_covered(&mut self, on: bool, cx: &mut Context<Self>) {
         if self.covered == on {
             return;
         }
         self.covered = on;
         if on {
-            self.hover = None;
-            self.hover_clipped = false;
             self.gap_hover = None;
             self.menu = None;
             self.menu_last = None;
@@ -610,8 +608,7 @@ impl Editor {
 
     /// The block that shows the handle this frame.
     pub(super) fn handle_block(&self) -> Option<BlockId> {
-        if self.covered
-            || self.read_only
+        if self.read_only
             || self.selecting.is_some()
             || self.slash.is_some()
             || self.block_drag.as_ref().is_some_and(|d| d.started)
@@ -623,7 +620,7 @@ impl Editor {
             // to drag anything.
             Some(Menu::Ctx { .. }) => None,
             Some(Menu::Block { block, .. }) | Some(Menu::Add { block, .. }) => Some(*block),
-            _ => self.hover.filter(|_| !self.hover_clipped && !self.typing),
+            _ => self.hover.filter(|_| !self.typing),
         }
     }
 
@@ -716,11 +713,16 @@ impl Editor {
                     }),
                 )
         });
-        Some(at(
-            point(px(left), px(top)),
-            Anchor::TopLeft,
-            div().relative().child(el).children(plus),
-        ))
+        // Part of the page, in its mask and its stacking: what floats over the note (the outline,
+        // the bars, a drawer) covers it, and a block scrolled under the top bar takes it along.
+        Some(
+            div()
+                .absolute()
+                .left(px(left))
+                .top(px(top))
+                .child(div().relative().child(el).children(plus))
+                .into_any_element(),
+        )
     }
 
     // ---- slash / add menu

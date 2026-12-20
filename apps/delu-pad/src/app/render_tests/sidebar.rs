@@ -211,7 +211,6 @@ fn the_block_handle_sits_in_the_panes_gutter_beside_the_text(cx: &mut TestAppCon
             let ed = w.editor.clone().expect("the note is open");
             ed.update(cx, |e, cx| {
                 e.hover = Some(first);
-                e.hover_clipped = false;
                 e.typing = false;
                 cx.notify();
             });
@@ -263,7 +262,6 @@ fn the_block_handle_sits_in_the_panes_gutter_beside_the_text(cx: &mut TestAppCon
             let ed = w.editor.clone().expect("the note is open");
             ed.update(cx, |e, cx| {
                 e.hover = Some(heading);
-                e.hover_clipped = false;
                 e.typing = false;
                 cx.notify();
             });
