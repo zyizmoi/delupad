@@ -2408,13 +2408,24 @@ impl Workspace {
         // two-pane touch bar shows, 113 on the desktop (the frames' 112). The key cap
         // appears at 1000, so its width is reserved below that too: nothing the bar
         // draws may shrink when a later control appears.
-        let check_w = if touch && env.layout.docked() {
-            131.
-        } else if touch {
-            100.
+        // The cap writes `⌘↵` on a Mac and `Ctrl+Enter` elsewhere (`shortcuts::keys`), and the
+        // button is as wide as its cap: the constants are the Mac's, so the cap's own width
+        // beyond the Mac's is added (nothing on a Mac), or the title would pay for it.
+        let cap_extra = if touch && !env.layout.docked() {
+            0.
         } else {
-            113.
+            (crate::design::badge::key_hint_w(window, crate::shortcuts::keys("\u{2318}\u{21b5}"))
+                - crate::design::badge::key_hint_w(window, "\u{2318}\u{21b5}"))
+            .max(0.)
         };
+        let check_w = cap_extra
+            + if touch && env.layout.docked() {
+                131.
+            } else if touch {
+                100.
+            } else {
+                113.
+            };
         // Without the `voice` feature the mic takes no room at all.
         let voice_on = cfg!(feature = "voice");
         let mic_full = if touch { 98. } else { 88. };

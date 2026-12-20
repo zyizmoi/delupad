@@ -70,6 +70,20 @@ const REPEATING: [(&str, &str, usize); 19] = [
     ("cmd-z", "p3", 6),
 ];
 
+/// The chords above that are Mac spellings. Off macOS the keymap drops Ctrl+H and Ctrl+F (Cocoa's
+/// control-key navigation), moves Option+Left and Option+Backspace to Ctrl, and keeps Alt+Left as
+/// Back (`shortcuts::pc_binding`). The test keymap is the Mac-spelled base without that mapping, so
+/// there Alt+Left would run Back and leave the window moved. The repeat guard these chords reach is
+/// the same for any modifier: ⌘V, ⌘Z and Tab cover it on every platform.
+const MAC_CHORDS: [&str; 4] = ["alt-left", "alt-backspace", "ctrl-h", "ctrl-f"];
+
+/// The chords that exist on this platform.
+fn repeating() -> impl Iterator<Item = &'static (&'static str, &'static str, usize)> {
+    REPEATING
+        .iter()
+        .filter(|case| cfg!(target_os = "macos") || !MAC_CHORDS.contains(&case.0))
+}
+
 /// A window with a note open, and that note as it was.
 struct Win {
     ws: Entity<Workspace>,
@@ -193,8 +207,7 @@ impl Win {
 
     /// Every case against what one window did; the cases that differ.
     fn differing(&mut self, expected: &[String]) -> Vec<&'static str> {
-        REPEATING
-            .iter()
+        repeating()
             .zip(expected)
             .filter(|(case, want)| self.press(**case, REPEATS) != **want)
             .map(|(case, _)| case.0)
@@ -216,15 +229,13 @@ fn every_repeating_key_repeats_the_same_with_more_windows(cx: &mut TestAppContex
     let mut first = Win::new(ws, cx.clone());
 
     let mut once = vec![];
-    let expected: Vec<String> = REPEATING
-        .iter()
+    let expected: Vec<String> = repeating()
         .map(|case| {
             once.push(first.press(*case, 0));
             first.press(*case, REPEATS)
         })
         .collect();
-    let still: Vec<&str> = REPEATING
-        .iter()
+    let still: Vec<&str> = repeating()
         .zip(once.iter().zip(&expected))
         .filter(|(_, (once, held))| once == held)
         .map(|(case, _)| case.0)

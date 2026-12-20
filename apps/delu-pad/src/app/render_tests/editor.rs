@@ -2424,11 +2424,8 @@ fn code_editor_keys_move_the_line_while_standard_moves_the_block(cx: &mut TestAp
     assert_eq!(body_text(&ws, cx, a), "one");
     assert_eq!(body_text(&ws, cx, b), "two\nsecond");
     // One undo brings the line back.
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-z"
-    } else {
-        "ctrl-z"
-    });
+    // The test keymap is the Mac-spelled base on every platform (no `shortcuts::pc_binding`).
+    cx.simulate_keystrokes("cmd-z");
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, a), "one\ntwo");
     assert_eq!(body_text(&ws, cx, b), "second");
@@ -2533,11 +2530,8 @@ fn code_editor_keys_select_occurrences_and_type_at_each(cx: &mut TestAppContext)
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, block), "X beta X");
     // One undo takes both replacements back, with the two carets in place.
-    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
-        "cmd-z"
-    } else {
-        "ctrl-z"
-    });
+    // The test keymap is the Mac-spelled base on every platform (no `shortcuts::pc_binding`).
+    cx.simulate_keystrokes("cmd-z");
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, block), "alpha beta alpha");
 }
@@ -2606,11 +2600,8 @@ fn code_mode_smart_punctuation_reaches_every_caret(cx: &mut TestAppContext) {
     assert_eq!(body_text(&ws, cx, b), "beta—");
     // As with one caret (W5), the first undo gives the typed dashes back and
     // the second undoes the typing itself.
-    let undo = if cfg!(target_os = "macos") {
-        "cmd-z"
-    } else {
-        "ctrl-z"
-    };
+    // The test keymap is the Mac-spelled base on every platform (no `shortcuts::pc_binding`).
+    let undo = "cmd-z";
     cx.simulate_keystrokes(undo);
     draw(cx, &ws, (1200., 800.));
     assert_eq!(body_text(&ws, cx, a), "alpha--");
@@ -2796,15 +2787,15 @@ fn a_ctrl_wheel_over_text_neither_zooms_nor_scrolls_it(cx: &mut TestAppContext) 
     let before = crate::settings::prefs().doc_size.clone();
     let (block, _) = text_block(&ws, cx);
     let centre = caret_point(&ws, cx, block, 10);
+    // Ctrl (a browser's pinch) and the platform's zoom key: Command on macOS, Ctrl elsewhere.
+    // Super on Linux and Windows is no zoom key, so its wheel scrolls as any other.
+    let secondary = cx.update(|_, cx| gpui::Modifiers::secondary_key(cx));
     for modifiers in [
         gpui::Modifiers {
             control: true,
             ..Default::default()
         },
-        gpui::Modifiers {
-            platform: true,
-            ..Default::default()
-        },
+        secondary,
     ] {
         for _ in 0..6 {
             cx.simulate_event(gpui::ScrollEvent {

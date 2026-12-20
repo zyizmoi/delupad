@@ -9,6 +9,19 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 
 /// What the system says about the connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(
+        test,
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android",
+        target_family = "wasm"
+    )),
+    expect(
+        dead_code,
+        reason = "Linux cannot tell, so only Unknown is ever produced there"
+    )
+)]
 pub(crate) enum Link {
     /// Wi-Fi or cable.
     Open,
@@ -64,6 +77,16 @@ fn with_watchers(f: impl FnOnce(&mut Vec<UnboundedSender<()>>)) {
 }
 
 /// The connection changed: wakes every watcher and forgets the ones that stopped listening.
+#[cfg_attr(
+    not(any(
+        test,
+        target_os = "macos",
+        target_os = "windows",
+        target_os = "android",
+        target_family = "wasm"
+    )),
+    expect(dead_code, reason = "Linux has no change notification to call it")
+)]
 fn changed() {
     with_watchers(|list| list.retain(|tx| tx.unbounded_send(()).is_ok()));
 }

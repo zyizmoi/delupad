@@ -4083,18 +4083,23 @@ fn held_option_and_command_arrows_keep_their_press(cx: &mut TestAppContext) {
         held_key_press(ws, cx, SURFACE_SIZE, key, repeats, true);
         caret_at(ws, cx)
     };
-    let one = press(&ws, cx, alt_key("left"), 16, 0);
-    let held = press(&ws, cx, alt_key("left"), 16, 2);
-    assert!(
-        held.1 < one.1,
-        "Option+Left held keeps moving by words: one {one:?}, held {held:?}"
-    );
-    let one = press(&ws, cx, alt_key("right"), 0, 0);
-    let held = press(&ws, cx, alt_key("right"), 0, 2);
-    assert!(
-        held.1 > one.1,
-        "Option+Right held keeps moving by words: one {one:?}, held {held:?}"
-    );
+    // Option+arrows are the Mac's word moves. Off macOS the keymap maps them to Ctrl and keeps
+    // Alt+arrows as Back and Forward (`shortcuts::pc_binding`), which the test keymap, the
+    // Mac-spelled base, does not map: there Alt+Left would run Back.
+    if cfg!(target_os = "macos") {
+        let one = press(&ws, cx, alt_key("left"), 16, 0);
+        let held = press(&ws, cx, alt_key("left"), 16, 2);
+        assert!(
+            held.1 < one.1,
+            "Option+Left held keeps moving by words: one {one:?}, held {held:?}"
+        );
+        let one = press(&ws, cx, alt_key("right"), 0, 0);
+        let held = press(&ws, cx, alt_key("right"), 0, 2);
+        assert!(
+            held.1 > one.1,
+            "Option+Right held keeps moving by words: one {one:?}, held {held:?}"
+        );
+    }
     let snap0 = note_snapshot(&ws, cx);
     set_caret(&ws, cx, block, 16);
     held_key_press(&ws, cx, SURFACE_SIZE, cmd_key("left"), 3, true);
@@ -7526,6 +7531,11 @@ fn nothing_leaves_the_hold_without_turn_on_delu(cx: &mut TestAppContext) {
         // platform cannot host (the process aborts); printing the user's own note never
         // touches the hold, so this loop skips it.
         if cmd.act == crate::delu_palette::Act::Print {
+            continue;
+        }
+        // Keep window on top is offered where the platform keeps a window on top (macOS and
+        // Windows); the palette lists no command it does not offer (`on_top::SUPPORTED`).
+        if cmd.act == crate::delu_palette::Act::OnTop && !crate::on_top::SUPPORTED {
             continue;
         }
         ws.update(cx, |w, cx| w.show_view(crate::app::View::Doc, cx));
