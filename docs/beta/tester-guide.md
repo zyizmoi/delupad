@@ -42,7 +42,7 @@ Then check the stamp in **Settings → About**.
 Quit Delupad if it is open, then run this in Terminal:
 
 ```sh
-curl -fsSL https://beta.example.com/install.sh | sh
+curl -fsSL https://delupad.app/install.sh | sh
 ```
 
 It downloads the current beta for your Mac's chip from the latest release on

@@ -62,13 +62,13 @@ esac
 
 . scripts/lib/beta-host.sh
 beta_host_load
-FEED_BASE="<beta-host>/beta"
+FEED_BASE="https://$BETA_HOST/beta"
 if [ -f .release-feed-local.sh ]; then
   . ./.release-feed-local.sh
   FEED_BASE=${DELU_FEED_BASE:-$FEED_BASE}
 fi
 case $FEED_BASE in
-  *\<*) [ "$GO" = 0 ] || die ".release-feed-local.sh still has the <beta-host> placeholder; fill it in (scripts/release-feed.local.example.sh)" ;;
+  *\<*) [ "$GO" = 0 ] || die ".release-feed-local.sh DELU_FEED_BASE still has a placeholder; fill it in (scripts/release-feed.local.example.sh)" ;;
 esac
 ROOT=${FEED_BASE%/beta}
 ARTIFACT_BASE="$BETA_RELEASES_URL/download/v$VERSION"

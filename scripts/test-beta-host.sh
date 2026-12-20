@@ -29,10 +29,13 @@ pass "install.sh names the GitHub Releases of zyizmoi/delupad; the install host 
 [ "$(grep -c -F "$BETA_INSTALL_CMD" docs/beta/tester-guide.md)" = 1 ] || fail "docs/beta/tester-guide.md must show '$BETA_INSTALL_CMD' exactly once"
 pass "the tester guide shows the install command once"
 
-# The install host is a placeholder the owner has not named, and it stays in these places only. A new
-# file that names it fails here, so the list the owner reads stays true.
-HOST_PLACES=$( (git grep -l -F "$BETA_HOST" || true) | sort | tr '\n' ' ')
-HOST_ALLOWED="cicd/network-allowlist.txt docs/beta/tester-guide.md platforms/beta-host/INSTALL_HOST platforms/beta-host/worker/cloudflare.config.ts platforms/beta-host/worker/src/host.ts platforms/beta-host/worker/test/index.test.ts site/README.md site/worker/clicks.test.ts site/worker/cloudflare.config.ts "
+# The install host is named once, in INSTALL_HOST, and it appears in these other places only. A new
+# file that names it fails here, so the list stays true. The name also reads as the Linux install folder
+# (~/.local/delupad.app, .delupad.app.new): a name after a path or a dot is not the host, and
+# install_source.rs, which names that folder in its doc comments, is listed for it.
+HOST_RE="(://|(^|[^/.A-Za-z0-9-]))$(printf '%s' "$BETA_HOST" | sed 's/\./\\./g')"
+HOST_PLACES=$( (git grep -l -E "$HOST_RE" || true) | sort | tr '\n' ' ')
+HOST_ALLOWED="apps/delu-pad/src/install_source.rs cicd/network-allowlist.txt docs/architecture/network.md docs/beta/tester-guide.md docs/spec/specs/release-feed.md platforms/beta-host/INSTALL_HOST platforms/beta-host/README.md platforms/beta-host/worker/cloudflare.config.ts platforms/beta-host/worker/src/host.ts platforms/beta-host/worker/test/index.test.ts scripts/lib/beta-host.sh scripts/release-feed.local.example.sh site/README.md site/src/config.ts site/worker/clicks.test.ts site/worker/cloudflare.config.ts "
 for place in $HOST_PLACES; do
   case " $HOST_ALLOWED " in
     *" $place "*) ;;

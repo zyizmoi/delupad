@@ -21,9 +21,9 @@
 use std::path::Path;
 
 /// The command the beta installer page gives; the Linux and macOS installer are the same script.
-/// The host is the one named place, `platforms/beta-host/INSTALL_HOST` (a placeholder until the
-/// owner's domain goes in); it serves only `install.sh` and the update feed. The release files
-/// the script fetches come from the GitHub Releases page.
+/// The host is the one named place, `platforms/beta-host/INSTALL_HOST` (delupad.app); it
+/// serves only `install.sh` and the update feed. The release files the script fetches come
+/// from the GitHub Releases page.
 pub(crate) const INSTALL_COMMAND: &str = concat!(
     "curl -fsSL https://",
     include_str!("../../../platforms/beta-host/INSTALL_HOST"),

@@ -3,8 +3,8 @@
 Where a beta lives: every release file (disk images, Linux tarballs, AppImages, update archives and
 the generated `SHA256SUMS`) is an asset of one GitHub Release of zyizmoi/delupad, tagged
 `v<version>`. The owner's install host serves two things only: `install.sh` and the update feed
-(`/beta/appcast.xml`, `/beta/beta.json`, `/notes/<version>.html`). The host is a placeholder
-that the owner has not named yet; it is written once, in `INSTALL_HOST` (no newline), and
+(`/beta/appcast.xml`, `/beta/beta.json`, `/notes/<version>.html`). The host is delupad.app; it is
+named once, in `INSTALL_HOST` (no newline), and
 `scripts/lib/beta-host.sh` and the app's install command (`apps/delu-pad/src/install_source.rs`)
 read it from there.
 
