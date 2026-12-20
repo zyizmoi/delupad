@@ -249,7 +249,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     // CORS for the web client (slice 6), answered at the entry before any
     // Durable Object is named: preflights short-circuit here, and every
     // other answer carries the allow headers when the origin is listed
-    // (the dev-range defaults plus the `DELU_SYNC_CORS_ORIGINS` var).
+    // (the local dev port defaults plus the `DELU_SYNC_CORS_ORIGINS` var).
     // No credentials; signed requests carry their own authority.
     let origin = req
         .headers()
