@@ -1,0 +1,222 @@
+# GitHub checks for Delupad: format, lints, the wasm build, the repo guards, dependency policy, links and tests.
+# Checks only: nothing here signs, builds a release, publishes, or reads a secret. The maintainer's own CI is still
+# cicd/ci.yaml on Dagu (scripts/ci-local.sh); this runs the same commands on a clean Linux machine for pull requests.
+# Why it is written this way (sources in the commit that added it):
+#   - actions are pinned to a full commit SHA, with the version in a comment, and Dependabot moves the pins
+#     (docs.github.com: Secure use reference, "Using third-party actions"; .github/dependabot.yml);
+#   - the token is read-only for the whole workflow (docs.github.com: Controlling permissions for GITHUB_TOKEN);
+#   - a new push to a pull request cancels the run it replaces (docs.github.com: Control the concurrency of workflows);
+#   - cargo is cached with Swatinem/rust-cache, written by main only; the toolchain comes from rust-toolchain.toml.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # Only a pull request is replaced by its next push; a run on main always finishes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0" # every run is a new commit: incremental data only fills the cache (as cicd/ci.yaml)
+  CARGO_NET_RETRY: "10"
+  RUSTUP_MAX_RETRIES: "10"
+
+jobs:
+  gates:
+    name: Format, guards, links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: gates
+      - name: Build xtask
+        run: cargo build -p xtask --locked
+      - name: Format (cargo xtask fmt --check)
+        run: target/debug/xtask fmt --check
+      # Every guard runs even when one fails, so a pull request sees all of them at once.
+      - name: Repo guards (cargo xtask guard ...)
+        if: ${{ !cancelled() }}
+        run: |
+          failed=""
+          for g in brand network no-dev-keys no-keychain-dev no-hotpatch no-perf-hud no-mock no-updater no-voice no-trial-ledger patches secrets version size screenshots english no-nucleo; do
+            echo "::group::guard $g"
+            target/debug/xtask guard "$g" || failed="$failed $g"
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error::guards failed:$failed"; exit 1; fi
+      - name: Markdown links (cargo xtask links)
+        if: ${{ !cancelled() }}
+        run: target/debug/xtask links
+
+  vendor:
+    name: Vendored GPUI matches upstream
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: gates
+      # Reads the pinned upstream revision (vendor/gpui/upstream.toml) with a blobless clone, then compares.
+      - name: cargo xtask vendor check
+        run: cargo xtask vendor check
+
+  deny:
+    name: Dependency policy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: deny
+          tools: cargo-deny@0.18.9
+      # Advisories need the network and a moving database: they run in the maintainer's nightly, not on every push.
+      - name: cargo deny check bans licenses sources
+        run: cargo deny check bans licenses sources
+
+  clippy:
+    name: Clippy (every crate but the app)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: clippy
+      - name: cargo clippy
+        run: cargo clippy --workspace --exclude delu-pad --all-targets --locked -- -D warnings
+
+  clippy-app:
+    name: Clippy (the GPUI app)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: clippy-app
+          system-libs: "true"
+      - name: cargo clippy -p delu-pad
+        run: cargo clippy -p delu-pad --all-targets --locked -- -D warnings
+
+  wasm:
+    name: Core crates for wasm32
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: wasm
+      - name: Build (cargo xtask core-wasm build)
+        run: cargo xtask core-wasm build
+      - name: Clippy (cargo xtask core-wasm clippy)
+        if: ${{ !cancelled() }}
+        run: cargo xtask core-wasm clippy
+
+  # The tests run in two jobs because they must: delu-pad's dev-dependencies switch on features in other crates, and
+  # thirteen tests in delu-doc, delu-cli, delu-evals and delu-llm fail in one combined build (docs/development/testing.md,
+  # "One build per half").
+  test:
+    name: Tests (every crate but the app)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: test
+          tools: cargo-nextest@0.9.154
+      # The ci profile (.config/nextest.toml) names a test at 20 s and kills one stuck over five minutes.
+      - name: cargo nextest run
+        run: cargo nextest run --workspace --exclude delu-pad --locked --profile ci
+      # nextest does not run doctests.
+      - name: Doctests
+        if: ${{ !cancelled() }}
+        run: cargo test --doc --workspace --exclude delu-pad --locked
+      # The axum adapter's tests are behind a feature the workspace run does not turn on (cicd/ci.yaml, sync-server-adapters).
+      - name: Sync server (axum feature)
+        if: ${{ !cancelled() }}
+        run: cargo test -p delu-sync-server --features axum --locked
+
+  test-app:
+    name: Tests (the GPUI app)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache-key: test-app
+          system-libs: "true"
+          tools: cargo-nextest@0.9.154
+      - name: cargo nextest run -p delu-pad
+        run: cargo nextest run -p delu-pad --locked --profile ci
+
+  site:
+    name: Landing site builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.5.0"
+      # site/ is locked by bun.lock, so bun install --frozen-lockfile is its npm ci.
+      - name: Install (frozen lockfile)
+        run: bun install --frozen-lockfile
+      - name: Build
+        run: bun run build
+      - name: Copy rules
+        if: ${{ !cancelled() }}
+        run: bun run check:copy
