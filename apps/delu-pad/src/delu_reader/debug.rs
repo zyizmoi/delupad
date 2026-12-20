@@ -151,7 +151,7 @@ pub(crate) fn register(ws: WeakEntity<Workspace>, cx: AsyncApp) {
     set("open", open.as_ref().clone());
     open.forget();
     // dsyncOpen(name): shows one native Delu Sync screen in the web quick build
-    // for pixel checks (mockup sections 1-9; in-memory server, debug-api only).
+    // for pixel checks (mockup sections 1-8; in-memory server, debug-api only).
     let dsync_open = Closure::<dyn Fn(JsValue) -> bool>::new(|name: JsValue| {
         with_ws(|w, cx| w.dsync_qa_open(&name.as_string().unwrap_or_default(), cx)).unwrap_or(false)
     });

@@ -33,7 +33,7 @@ fn now_secs() -> u64 {
     crate::clock::unix_ms() / 1000
 }
 
-/// Which Delu Sync sheet (mockup sections 2-9) is open, if any. Sheets draw as
+/// Which Delu Sync sheet (mockup sections 2-8) is open, if any. Sheets draw as
 /// cards inside the Delu Sync group, so Settings itself stays put.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum DeluSheet {
@@ -41,7 +41,6 @@ pub(crate) enum DeluSheet {
     None,
     Consent,
     Recovery,
-    Gated,
     AddDevice,
     Join,
     Recover,
@@ -235,24 +234,29 @@ pub(crate) fn ensure_ui(cx: &mut Context<Workspace>) {
                 let t = f.read(cx).text.trim().to_owned();
                 if !t.is_empty() {
                     let prefs_now = prefs::get();
-                    let host = super::dsync::host_of(&prefs_now.delu_server_origin())
-                        .unwrap_or_else(|| "delu-sync.example.workers.dev".to_owned());
-                    #[cfg(not(target_family = "wasm"))]
-                    {
-                        shared_secrets(cx).set_creation_secret(&host, &t);
+                    // A creation secret belongs to one server's host: with no
+                    // server typed there is nothing to keep it for.
+                    if let Some(host) = super::dsync::host_of(&prefs_now.delu_server_origin()) {
+                        #[cfg(not(target_family = "wasm"))]
+                        {
+                            shared_secrets(cx).set_creation_secret(&host, &t);
+                        }
+                        #[cfg(target_family = "wasm")]
+                        {
+                            let secrets = w.dsync_secrets_arc(cx);
+                            let key = format!("delu-creation-secret:{host}");
+                            let value = t.clone();
+                            cx.spawn(async move |_, _| {
+                                let _ =
+                                    secrets.set(&key, delu_ports::SecretValue::new(value)).await;
+                            })
+                            .detach();
+                        }
+                        w.sync.native.delu_creation_saved.insert(host);
+                        w.show_toast("Creation secret saved for this server", cx);
+                    } else {
+                        w.show_toast("Type your server's address first", cx);
                     }
-                    #[cfg(target_family = "wasm")]
-                    {
-                        let secrets = w.dsync_secrets_arc(cx);
-                        let key = format!("delu-creation-secret:{host}");
-                        let value = t.clone();
-                        cx.spawn(async move |_, _| {
-                            let _ = secrets.set(&key, delu_ports::SecretValue::new(value)).await;
-                        })
-                        .detach();
-                    }
-                    w.sync.native.delu_creation_saved.insert(host);
-                    w.show_toast("Creation secret saved for this server", cx);
                 }
                 f.update(cx, |f, cx| f.set_text("", cx));
                 cx.global_mut::<SyncUi>().editing_secret = false;

@@ -97,25 +97,23 @@ time. Please include it in every bug report.*
 
 ### How to install (Mac and Linux)
 
-Quit Delupad if it is open, then run this in Terminal:
+Quit Delupad if it is open, then run the one-line installer from the tester guide
+(`docs/beta/tester-guide.md`).
 
-```sh
-curl -fsSL https://beta.example.com/install.sh | sh
-```
-
-It downloads the current beta for your computer's chip, checks the download against
-the published SHA256SUMS file, refuses to run while Delupad is open, and installs
+It downloads the current beta for your computer's chip from the latest release on GitHub
+(https://github.com/zyizmoi/delupad/releases), checks the download against that
+release's SHA256SUMS file, refuses to run while Delupad is open, and installs
 it: on a Mac in your Applications folder, on Linux (x86_64 and aarch64) in your home
 folder with an entry in your applications menu, no sudo. It installs nothing if any
 check fails.
 
-Prefer a file you can keep? Download the `.dmg` from the same host, drag
+Prefer a file you can keep? Download the `.dmg` from the release page on GitHub, drag
 Delupad into Applications, and open it once. This build is signed for
 testers but not notarized by Apple, so on that first manual open macOS may
 refuse and ask you to allow it in System Settings → Privacy & Security →
 Open Anyway. That step is expected for this beta; the one-line install above
 does not need it. Full steps, including Linux and Android, are in the tester
-guide (`docs/beta/tester-guide.md`, also hosted next to the download).
+guide (`docs/beta/tester-guide.md`).
 
 ### What is not in this beta
 
@@ -198,7 +196,7 @@ time. Please include it in every bug report.*
   your daily limit.
 - **Acknowledgements in Settings → About.** A new row lists the open-source
   projects Delupad is built from.
-- **A new home page.** beta.example.com now introduces Delupad with a short
+- **A new home page.** The beta site now introduces Delupad with a short
   draft you can tap through: each underlined passage jumps to Delu's question
   about it, on desktop and on phones. The site counts anonymous link clicks
   only; the app itself sends nothing.
@@ -208,23 +206,21 @@ time. Please include it in every bug report.*
 
 ### How to install (Mac)
 
-Quit Delupad if it is open, then run this in Terminal:
+Quit Delupad if it is open, then run the one-line installer from the tester guide
+(`docs/beta/tester-guide.md`).
 
-```sh
-curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh
-```
-
-It downloads the current beta for your Mac's chip, checks the download against
-the published SHA256SUMS file, refuses to run while Delupad is open, and puts
+It downloads the current beta for your Mac's chip from the latest release on GitHub
+(https://github.com/zyizmoi/delupad/releases), checks the download against that
+release's SHA256SUMS file, refuses to run while Delupad is open, and puts
 Delupad in your Applications folder. It installs nothing if any check fails.
 
-Prefer a file you can keep? Download the `.dmg` from the same host, drag
+Prefer a file you can keep? Download the `.dmg` from the release page on GitHub, drag
 Delupad into Applications, and open it once. This build is signed for
 testers but not notarized by Apple, so on that first manual open macOS may
 refuse and ask you to allow it in System Settings → Privacy & Security →
 Open Anyway. That step is expected for this beta; the one-line install above
 does not need it. Full steps, including Linux, are in the tester guide
-(`docs/beta/tester-guide.md`, also hosted next to the download).
+(`docs/beta/tester-guide.md`).
 
 ### What is not in this beta
 
@@ -279,23 +275,21 @@ time. Please include it in every bug report.*
 
 ### How to install (Mac)
 
-Quit Delupad if it is open, then run this in Terminal:
+Quit Delupad if it is open, then run the one-line installer from the tester guide
+(`docs/beta/tester-guide.md`).
 
-```sh
-curl -fsSL --proto =https --tlsv1.2 https://beta.example.com/install.sh | sh
-```
-
-It downloads the current beta for your Mac's chip, checks the download against
-the published SHA256SUMS file, refuses to run while Delupad is open, and puts
+It downloads the current beta for your Mac's chip from the latest release on GitHub
+(https://github.com/zyizmoi/delupad/releases), checks the download against that
+release's SHA256SUMS file, refuses to run while Delupad is open, and puts
 Delupad in your Applications folder. It installs nothing if any check fails.
 
-Prefer a file you can keep? Download the `.dmg` from the same host, drag
+Prefer a file you can keep? Download the `.dmg` from the release page on GitHub, drag
 Delupad into Applications, and open it once. This build is signed for
 testers but not notarized by Apple, so on that first manual open macOS may
 refuse and ask you to allow it in System Settings → Privacy & Security →
 Open Anyway. That step is expected for this beta; the one-line install above
 does not need it. Full steps, including Linux, are in the tester guide
-(`docs/beta/tester-guide.md`, also hosted next to the download).
+(`docs/beta/tester-guide.md`).
 
 ### What is not in this beta
 

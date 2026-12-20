@@ -1,4 +1,4 @@
-//! Delu Sync screens (mockup sections 1-9): every screen and state draws —
+//! Delu Sync screens (mockup sections 1-8): every screen and state draws —
 //! as a dialog on desktop widths and a bottom sheet at phone width — within
 //! the frame budget the other settings surfaces are held to (32 ms debug
 //! guard; the release figure is tighter).
@@ -101,9 +101,10 @@ fn section1_off_and_section4_on_frames(cx: &mut TestAppContext) {
     }
 }
 
-/// Sections 2 (consent) and 9 (Sync isn't open yet).
+/// Section 2 (consent), and a press with no server typed: no sheet, no write,
+/// one short line in the row (Delu has no server of its own).
 #[gpui::test]
-fn section2_consent_and_section9_gated(cx: &mut TestAppContext) {
+fn section2_consent_and_no_server_stops(cx: &mut TestAppContext) {
     let _serial = serial_guard();
     let (ws, cx) = open_files(cx, &[("Plan".to_owned(), "# Plan\n\nWords.\n".to_owned())]);
     cx.run_until_parked();
@@ -123,15 +124,34 @@ fn section2_consent_and_section9_gated(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     budget(cx, &ws, "section 2 consent bottom sheet");
     close(&ws, cx);
-    // Hosted with no saved secret shows section 9 (or consent where a secret
-    // is saved on this machine): either dialog must draw within budget.
-    let _ = crate::delu_sync::prefs::update(|p| p.delu_server_own = String::new());
-    ws.update(cx, |w: &mut Workspace, cx| w.dsync_turn_on_begin(cx));
+    // No server typed: the press stops with the field empty, opens no sheet and
+    // saves nothing; the row says what is missing.
+    let _ = crate::delu_sync::prefs::update(|p| {
+        p.delu_server_own = String::new();
+        p.delu_enabled = false;
+        p.delu_vault_id = String::new();
+    });
+    ws.update(cx, |w: &mut Workspace, cx| {
+        let f = cx
+            .global::<crate::delu_sync::ui::SyncUi>()
+            .delu_server_own
+            .clone();
+        f.update(cx, |f, cx| f.set_text("", cx));
+        w.dsync_turn_on_begin(cx);
+    });
     cx.run_until_parked();
+    let (sheet, error) = cx.update(|_, app| {
+        let ui = app.global::<crate::delu_sync::ui::SyncUi>();
+        (ui.sheet, ui.delu_error.clone())
+    });
+    assert_eq!(sheet, crate::delu_sync::ui::DeluSheet::None);
+    assert_eq!(
+        error.as_deref(),
+        Some("Type your server's https address first.")
+    );
+    assert!(!crate::delu_sync::prefs::get().delu_has_server());
     draw(cx, &ws, (1100., 820.));
-    budget(cx, &ws, "section 9 gated sheet");
-    draw(cx, &ws, (390., 844.));
-    budget(cx, &ws, "section 9 gated sheet at phone width");
+    budget(cx, &ws, "section 1 off, no server typed");
     close(&ws, cx);
 }
 

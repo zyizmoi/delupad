@@ -379,7 +379,7 @@ Base URL is the server the person typed or accepted (7.6); paths below are relat
 | `DELETE …/blobs/{blob_id}` *(later, collection)* | Enrolled device | Client-driven garbage collection only (§7.4, deploy doc §9). Not in v1 |
 | `GET /v1/vaults/{id}/nudge` (WebSocket) *(later)* | Signed upgrade (§7.8) | `{"changed":<seq>}` per commit. No socket in v1 (§7.8) |
 
-In v1 every enrolled device is `admin`; the scope column exists in the device record for later finer scopes (§7.8) and no v1 call distinguishes them. Vault creation in v1 needs no sign-up machinery: the hosted Worker accepts creation only with the operator's shared creation secret, or not at all once the first vault exists (see deploy doc). Self-hosted servers configure the same gate, or none.
+In v1 every enrolled device is `admin`; the scope column exists in the device record for later finer scopes (§7.8) and no v1 call distinguishes them. Vault creation in v1 needs no sign-up machinery: a server can accept creation only with the operator's shared creation secret, or not at all once the first vault exists (see deploy doc); the reference Worker does both. Servers configure the same gate, or none. The app asks for the secret only when a server says it needs one (Settings › Delu Sync › Advanced).
 
 **Authentication without accounts: signed requests.** Headers on every authenticated call: `X-Delu-Device` (fingerprint: base64url of `SHA-256(ed_pub)[0..16]`), `X-Delu-Timestamp` (Unix ms), `X-Delu-Nonce` (16 random bytes, base64url), `X-Delu-Signature` (base64url Ed25519 over the canonical string below).
 
@@ -436,7 +436,7 @@ One Rust client path on desktop, Android and web, per the brief: merge planning 
 
 **Where it plugs in.**
 
-- Settings › Sync gains a **Delu Sync** block under the built-in git block: server address (empty = the hosted default once the owner names one; any self-hosted URL works, exactly like a git remote), **Turn on Delu Sync** (consent sheet, 7.7), **Add a device**, **Remove a device…**, **Delete vault on server…**, and the same device-name field git sync has. Vault key material is never shown. At creation the screen shows the recovery key once (§7.2) and asks for confirmation that it was kept; at recovery the person types or pastes it. There is no rotation screen in v1 (§7.8).
+- Settings › Sync gains a **Delu Sync** block under the built-in git block: server address (empty until the person types one: there is no built-in server, owner decision 20 Dec 2026; any URL works, exactly like a git remote), **Turn on Delu Sync** (consent sheet, 7.7), **Add a device**, **Remove a device…**, **Delete vault on server…**, and the same device-name field git sync has. Vault key material is never shown. At creation the screen shows the recovery key once (§7.2) and asks for confirmation that it was kept; at recovery the person types or pastes it. There is no rotation screen in v1 (§7.8).
 - Status line: the existing sync status (`off · waiting · syncing… · synced {ago} · {n} to look at`, `apps/delu-pad/src/delu_sync/model.rs`) is shared; Delu Sync adds only its own failure sentences ("Delu Sync couldn't reach {host}", "this device was removed from the vault", "update this device to keep syncing").
 - Conflict banner and merge view: unchanged. Callouts, conflict copies and the keep-this/keep-other/keep-both choices are the same objects git sync produces (§§3–5).
 
@@ -467,7 +467,7 @@ Voice: the existing consent-sheet voice — named host, named data, one decision
 > **Delu Sync**
 > Delu Sync keeps an encrypted copy of this folder on {host}. Your notes are encrypted on this device first. The server gets scrambled blobs with random names — never your file names or your words. It can see blob sizes, times, and how many changes you make.
 > Delu Sync creates a recovery key for this folder and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can't be opened again. Your files on this device are not affected.
-> {host} is {Delu's hosted server / a server you chose}. Nothing is uploaded until you turn this on.
+> {host} is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on.
 > [Turn on Delu Sync] [Not now]
 
 **What's stored (Settings › Sync › Delu Sync, always visible while on):**
@@ -488,7 +488,7 @@ Voice: the existing consent-sheet voice — named host, named data, one decision
 **Costs:** the hosted service (the owner's own Cloudflare account; a hosted offer to other people is a later decision — deploy doc §11) is free to the person turning it on. Self-hosting costs whatever the person's server costs. If hosted terms ever change, this block changes in the same release, before anything new applies to anyone.
 **Web build:** in a browser vault the Settings block adds one sentence: "The site serving Delu can read this vault while the tab runs. Enrol this browser from a device you trust." (§7.1)
 
-**Network listing:** before any shipped build names a hosted sync host, it gets a row in `docs/architecture/network.md` and `cicd/network-allowlist.txt` with the owner's sign-off (Constitution Article 6). A user-typed self-hosted URL needs no row, exactly as user-typed git remotes don't.
+**Network listing:** the app has no built-in sync server (owner decision, 20 Dec 2026): the person types the address of their own, which needs no row, exactly as user-typed git remotes don't. A shipped build that ever names a sync host gets a row in `docs/architecture/network.md` and `cicd/network-allowlist.txt` with the owner's sign-off first (Constitution Article 6).
 
 ### 7.8 Boundaries
 

@@ -1,4 +1,4 @@
-//! Delu Sync screens (mockup `design/mockup-delu-sync.html` sections 1-9,
+//! Delu Sync screens (mockup `design/mockup-delu-sync.html` sections 1-8,
 //! sync-protocol sections 7.2, 7.6, 7.7): the Settings group under git sync,
 //! consent, the recovery-key ceremony, devices with per-row Remove, Add a
 //! device (QR + typed code + fingerprint approval), Join, Recover, the
@@ -161,9 +161,8 @@ fn callout(lines: Vec<AnyElement>) -> AnyElement {
         .into_any_element()
 }
 
-/// The effective server shown read-only (H3): the hosted origin prefilled, or
-/// the origin this vault is bound to (M3) — a bordered box like the field it
-/// replaces, so the mockup's filled-in server is what the person sees.
+/// The origin a bound vault signs for, shown read-only (M3) — a bordered box
+/// like the field it replaces, so the row keeps its shape.
 fn server_text_control(origin: &str, width: f32) -> AnyElement {
     div()
         .w(px(width))
@@ -184,52 +183,19 @@ fn server_text_control(origin: &str, width: f32) -> AnyElement {
         .into_any_element()
 }
 
-/// Which server control a row draws (see `server_control_mode`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ServerControlMode {
-    Text,
-    Field,
-}
-
-/// H4: which server control a row draws. Bound vaults are never repointed
-/// (Text everywhere). Unbound, the Advanced row always offers the field;
-/// the top row and Join/Recover forms show the field only when Advanced is
-/// open or an own server is already saved, else the hosted origin as
-/// read-only prefilled text.
-pub(crate) fn server_control_mode(
-    bound: bool,
-    own_empty: bool,
-    advanced_open: bool,
-    advanced_row: bool,
-) -> ServerControlMode {
-    if bound {
-        ServerControlMode::Text
-    } else if advanced_row || advanced_open || !own_empty {
-        ServerControlMode::Field
-    } else {
-        ServerControlMode::Text
-    }
-}
-
-fn dsync_server_control(
-    ui: &SyncUi,
-    id: &'static str,
-    width: f32,
-    advanced_row: bool,
-) -> AnyElement {
+/// The server row's control: the field while no vault is bound; once one is
+/// bound, its origin as read-only text (M3: editing the field must never
+/// repoint a live vault).
+fn dsync_server_control(ui: &SyncUi, id: &'static str, width: f32) -> AnyElement {
     let p = prefs::get();
-    match server_control_mode(
-        !p.delu_vault_origin.trim().is_empty(),
-        p.delu_server_own.trim().is_empty(),
-        ui.advanced_open,
-        advanced_row,
-    ) {
-        ServerControlMode::Text => server_text_control(&p.delu_server_origin(), width),
-        ServerControlMode::Field => field(id, &ui.delu_server_own, width).into_any_element(),
+    if p.delu_vault_origin.trim().is_empty() {
+        field(id, &ui.delu_server_own, width).into_any_element()
+    } else {
+        server_text_control(&p.delu_server_origin(), width)
     }
 }
 
-/// One Delu Sync sheet (mockup sections 2-9) as a dialog: title, description,
+/// One Delu Sync sheet (mockup sections 2-8) as a dialog: title, description,
 /// body and footer, drawn by `dsync_overlay` over a scrim on desktop and as a
 /// bottom sheet on the phone — the app's existing modal components.
 struct DialogSpec {
@@ -422,8 +388,6 @@ impl Workspace {
         let switch_desc = if on_here {
             if p.delu_paused {
                 format!("Paused for this library. The encrypted copy stays on {host}.")
-            } else if p.delu_is_hosted() {
-                format!("On: encrypted copy on {host}, our hosted server.")
             } else {
                 format!("On: encrypted copy on {host}.")
             }
@@ -443,7 +407,12 @@ impl Workspace {
         if ui.sheet == DeluSheet::None
             && let Some(err) = &ui.delu_error
         {
-            rows.push(super::ui::row_pub("Delu Sync", err.clone(), div()));
+            // The line states the problem itself, as the mockup's error line does: no second
+            // "Delu Sync" title under the switch row it belongs to.
+            rows.push(
+                crate::settings::row_named(err.clone(), None, div(), "sync-row-title")
+                    .into_any_element(),
+            );
         }
         if p.delu_deleting {
             rows.push(super::ui::row_pub(
@@ -457,15 +426,16 @@ impl Workspace {
         let server_desc = if !p.delu_vault_origin.trim().is_empty() {
             "This library is bound to this server. Turning Delu Sync off does not change it; delete the vault on the server to start on another."
                 .to_owned()
-        } else if p.delu_is_hosted() {
-            "Ours, filled in for you. Nothing is sent until you turn Delu Sync on.".to_owned()
+        } else if p.delu_server_own.trim().is_empty() {
+            "The https address of your own server. Nothing is sent until you turn Delu Sync on."
+                .to_owned()
         } else {
             "Your own server receives encrypted blobs with random names, sizes and times. It never receives file names or words.".to_owned()
         };
         rows.push(super::ui::row_pub(
             "Delu Sync server",
             server_desc,
-            dsync_server_control(ui, "delu-server-shown", 280., false),
+            dsync_server_control(ui, "delu-server", 280.),
         ));
         rows.push(super::ui::row_pub(
             "This device's name",
@@ -663,14 +633,7 @@ impl Workspace {
             ));
             rows.push(super::ui::row_pub(
                 "Turn on Delu Sync",
-                format!(
-                    "Nothing is uploaded until you turn this on. {host} is {}.",
-                    if p.delu_is_hosted() {
-                        "our hosted server"
-                    } else {
-                        "a server you chose"
-                    }
-                ),
+                "Nothing is uploaded until you turn this on.",
                 crate::settings::button("delu-turn-on", "Turn on Delu Sync")
                     .on_click(cx.listener(|w, _, _, cx| w.dsync_turn_on_begin(cx))),
             ));
@@ -678,25 +641,19 @@ impl Workspace {
 
         rows.push(super::ui::row_pub(
             "Advanced",
-            "Your own server, and the creation secret our server asks for until the hosted beta opens.",
-            crate::settings::button("delu-advanced", if advanced_open { "Hide" } else { "Show" }).on_click(
-                cx.listener(|_w, _, _, cx| {
+            "The creation secret, for a server that asks for one.",
+            crate::settings::button("delu-advanced", if advanced_open { "Hide" } else { "Show" })
+                .on_click(cx.listener(|_w, _, _, cx| {
                     cx.global_mut::<SyncUi>().advanced_open = !cx.global::<SyncUi>().advanced_open;
                     cx.notify();
-                }),
-            ),
+                })),
         ));
         if advanced_open {
             #[cfg(target_family = "wasm")]
             rows.push(super::ui::row_pub(
                 "Delu Sync in the browser",
-                "This web version reaches our hosted server or a server on this device (localhost). A server at another address needs a web build made with that address allowed.",
+                "This web version reaches a server on this device (localhost). A server at another address needs a web build made with that address allowed.",
                 div(),
-            ));
-            rows.push(super::ui::row_pub(
-                "Use your own server",
-                format!("Type your own server's https address to use it instead of ours, then press Enter to save it. Leave empty to use our hosted server, {host}."),
-                dsync_server_control(ui, "delu-server-own", 280., true),
             ));
             let secret_control = if editing_secret {
                 field("delu-secret", &secret_f, 280.).into_any_element()
@@ -713,7 +670,7 @@ impl Workspace {
             };
             rows.push(super::ui::row_pub(
                 "Creation secret",
-                format!("For our server until the hosted beta opens, and for gated servers of your own. {} for {host}; sent only when a vault is created there. Without it on our server, creation shows \u{201c}Sync isn't open yet\u{201d}.", if cfg!(target_family = "wasm") { "Kept wrapped in this browser" } else if crate::delu_settings::SESSION_ONLY_DEV { "Kept for this session only" } else { "Kept in your keychain" }),
+                format!("Only for a server that asks for one. {} for {}; sent only when a vault is created there.", if cfg!(target_family = "wasm") { "Kept wrapped in this browser" } else if crate::delu_settings::SESSION_ONLY_DEV { "Kept for this session only" } else { "Kept in your keychain" }, if host.is_empty() { "your server" } else { host.as_str() }),
                 secret_control,
             ));
         }
@@ -723,13 +680,8 @@ impl Workspace {
         // workspace root), not as cards in this group.
         let mut stack = div().w_full().flex().flex_col().gap(px(10.)).child(group);
         if on_here {
-            let where_note = if p.delu_is_hosted() {
-                format!("our hosted server, {host}")
-            } else {
-                host.clone()
-            };
             stack = stack.child(dim(format!(
-                "On {where_note}: encrypted note blobs and a change list (random ids, sizes, times), this library's device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email. There is no account."
+                "On {host}: encrypted note blobs and a change list (random ids, sizes, times), this library's device public keys, and the recovery slot (scrambled, useless without your recovery key). Not stored: file names, note text, your email. There is no account."
             )));
         }
         #[cfg(target_family = "wasm")]
@@ -750,11 +702,9 @@ impl Workspace {
         match ui.sheet {
             DeluSheet::None => None,
             DeluSheet::Consent => {
-                let hosted_note = if p.delu_is_hosted() {
-                    format!("{host} is our hosted server. There is no account and no email. Nothing is uploaded until you turn this on. To use your own server instead, type its address under Advanced in Settings.")
-                } else {
-                    format!("{host} is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on.")
-                };
+                let server_note = format!(
+                    "{host} is a server you chose. There is no account and no email. Nothing is uploaded until you turn this on."
+                );
                 let busy = ui.busy;
                 Some(DialogSpec {
                     title: "Delu Sync".into(),
@@ -768,7 +718,7 @@ impl Workspace {
                         } else {
                             ink("Delu Sync creates a recovery key for this library and shows it once. Keep it somewhere safe: if you lose every device and the recovery key, the cloud copy can't be opened again. Your files on this device are not affected.").into_any_element()
                         },
-                        dim(hosted_note).into_any_element(),
+                        dim(server_note).into_any_element(),
                         err_el.unwrap_or_else(|| div().into_any_element()),
                     ],
                     footer: div().flex().items_center().gap(px(8.)).flex_wrap()
@@ -781,10 +731,9 @@ impl Workspace {
                 let kept = ui.kept_recovery;
                 let busy = ui.busy;
                 let key_text = ui.recovery_text.clone();
-                let hosted = if p.delu_is_hosted() { " (our hosted server)" } else { "" };
                 Some(DialogSpec {
                     title: "Keep this recovery key".into(),
-                    description: Some(format!("Delu Sync is on for this library on {host}{hosted}. This key is shown once. Delu does not keep a copy.")),
+                    description: Some(format!("Delu Sync is on for this library on {host}. This key is shown once. Delu does not keep a copy.")),
                     width: 480.,
                     alert: false,
                     body: vec![
@@ -822,32 +771,20 @@ impl Workspace {
                         .into_any_element(),
                 })
             }
-            DeluSheet::Gated => Some(DialogSpec {
-                title: "Sync isn't open yet".into(),
-                description: None,
-                width: 480.,
-                alert: false,
-                body: vec![
-                    ink(format!("Our hosted server, {host}, opens to everyone when the hosted beta starts. Until then, creating a vault there needs a creation secret from us.")).into_any_element(),
-                    ink("You can still turn on Delu Sync with your own server under Advanced in Settings, or use git sync instead. Your files on this device are unchanged.").into_any_element(),
-                ],
-                footer: div().flex().items_center().gap(px(8.)).flex_wrap()
-                    .child(Button::ghost("delu-gated-not-now").sized(ButtonSize::Sm).label("Not now").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                    .child(Button::ghost("delu-gated-git").sized(ButtonSize::Sm).label("Use git sync").on_click(cx.listener(|w, _, _, cx| w.dsync_close_sheet(cx))))
-                    .child(Button::ghost("delu-gated-own").sized(ButtonSize::Sm).label("Use your own server").on_click(cx.listener(|_w, _, _, cx| {
-                        let ui2 = cx.global_mut::<SyncUi>();
-                        ui2.sheet = DeluSheet::None;
-                        ui2.advanced_open = true;
-                        cx.notify();
-                    })))
-                    .into_any_element(),
-            }),
             DeluSheet::AddDevice => Some(self.dsync_add_sheet(cx, &err)),
             DeluSheet::Join => Some(self.dsync_join_sheet(cx, &err)),
             DeluSheet::Recover => Some(self.dsync_recover_sheet(cx, &err)),
             DeluSheet::RemoveDevice => {
-                let target = ui.remove_target.clone().unwrap_or(ServerDevice { fingerprint: String::new(), name: String::new(), is_own: false });
-                let name = if target.name.is_empty() { "That device".to_owned() } else { target.name.clone() };
+                let target = ui.remove_target.clone().unwrap_or(ServerDevice {
+                    fingerprint: String::new(),
+                    name: String::new(),
+                    is_own: false,
+                });
+                let name = if target.name.is_empty() {
+                    "That device".to_owned()
+                } else {
+                    target.name.clone()
+                };
                 let busy = ui.busy;
                 Some(DialogSpec {
                     title: format!("Remove {name}?"),
@@ -1494,8 +1431,8 @@ impl Workspace {
                 width: 480.,
                 alert: false,
                 body: vec![
-                    dim("Delu Sync server, prefilled with ours. Yours can be entered in Advanced").into_any_element(),
-                    dsync_server_control(ui, "delu-join-server", 420., false),
+                    dim("Delu Sync server \u{b7} your own server's https address").into_any_element(),
+                    dsync_server_control(ui, "delu-join-server", 420.),
                     dim("Vault ID \u{b7} from the other device's screen").into_any_element(),
                     field("delu-join-vault", &ui.delu_vault.clone(), 420.).into_any_element(),
                     dim("Pairing ID \u{b7} from the other device's screen").into_any_element(),
@@ -1559,8 +1496,8 @@ impl Workspace {
                 width: 480.,
                 alert: false,
                 body: vec![
-                    dim("Delu Sync server, prefilled with ours. Yours can be entered in Advanced").into_any_element(),
-                    dsync_server_control(ui, "delu-rec-server", 420., false),
+                    dim("Delu Sync server \u{b7} your own server's https address").into_any_element(),
+                    dsync_server_control(ui, "delu-rec-server", 420.),
                     dim("Vault ID").into_any_element(),
                     field("delu-rec-vault", &ui.delu_vault.clone(), 420.).into_any_element(),
                     dim("Recovery key").into_any_element(),
@@ -1673,25 +1610,43 @@ impl Workspace {
             cx.notify();
             return;
         }
-        let host = p.delu_host();
-        #[cfg(not(target_family = "wasm"))]
-        let saved = shared_secrets(cx).creation_secret(&host).is_some();
-        #[cfg(target_family = "wasm")]
-        let saved = self.sync.native.delu_creation_saved.contains(&host);
+        if !self.dsync_server_ready(cx) {
+            return;
+        }
         let ui = cx.global_mut::<SyncUi>();
         ui.delu_error = None;
-        ui.sheet = if p.delu_is_hosted() && !saved {
-            DeluSheet::Gated
-        } else {
-            DeluSheet::Consent
-        };
+        ui.sheet = DeluSheet::Consent;
         cx.notify();
+    }
+
+    /// The server field is the one place a server address comes from. Before a
+    /// vault is bound, the press that needs the address saves what the field
+    /// holds (typing alone saves nothing, M3). With no address the press stops
+    /// and says so: Delu has no server to fall back on.
+    fn dsync_server_ready(&mut self, cx: &mut Context<Self>) -> bool {
+        if prefs::get().delu_vault_origin.trim().is_empty() {
+            let typed = cx
+                .global::<SyncUi>()
+                .delu_server_own
+                .read(cx)
+                .text
+                .trim()
+                .to_owned();
+            let _ = prefs::update(|p| p.delu_server_own = typed);
+        }
+        if prefs::get().delu_has_server() {
+            return true;
+        }
+        cx.global_mut::<SyncUi>().delu_error =
+            Some("Type your server's https address first.".to_owned());
+        cx.notify();
+        false
     }
 
     /// Turn on while a vault deletion is in its grace: cancel the deletion
     /// and resume if the vault still exists; if it is already gone (purged,
     /// or this device can no longer sign for it), clear the dead binding and
-    /// fall through to the consent/gated flow for a fresh vault (H1).
+    /// fall through to the consent flow for a fresh vault (H1).
     fn dsync_turn_on_after_delete(&mut self, cx: &mut Context<Self>) {
         let p = prefs::get();
         let Ok(vault_id) = p.delu_vault_id.parse::<VaultId>() else {
@@ -1867,12 +1822,7 @@ impl Workspace {
                     }
                     Err(e) => {
                         let f = super::dsync::failure_of_client(&e, false);
-                        if matches!(f, DeluFailure::Gated) {
-                            ui.sheet = DeluSheet::Gated;
-                            ui.delu_error = None;
-                        } else {
-                            ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
-                        }
+                        ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
                     }
                 }
                 cx.notify();
@@ -1954,15 +1904,17 @@ impl Workspace {
                         let f = super::dsync::failure_of_client(&e, false);
                         if matches!(f, DeluFailure::Gated) {
                             // L8: the ceremony is over — discard the prepared
-                            // vault and its shown key instead of keeping them
-                            // alive behind the gated sheet.
+                            // vault and its shown key. The server asks for a
+                            // creation secret: say so in the row, with Advanced
+                            // open where it is added.
                             let vid = prepared.session.vault_id;
                             drop(prepared);
                             ui.prepared = None;
                             ui.recovery_text.clear();
                             ui.kept_recovery = false;
-                            ui.sheet = DeluSheet::Gated;
-                            ui.delu_error = None;
+                            ui.sheet = DeluSheet::None;
+                            ui.advanced_open = true;
+                            ui.delu_error = Some(f.sentence(&prefs::get().delu_host()));
                             let ports = w.dsync_ports();
                             let secrets = w.dsync_secrets_arc(cx);
                             let config = w.dsync_config(None);
@@ -2796,8 +2748,8 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Test-only sheet opener for the render tests (mockup sections 1-9):
-    /// `which` 0 consent, 1 recovery, 2 gated, 3 add-show, 4 add-approve,
+    /// Test-only sheet opener for the render tests (mockup sections 1-8):
+    /// `which` 0 consent, 1 recovery, 3 add-show, 4 add-approve,
     /// 5 join-form, 7 join-waiting, 8 join-done, 9 recover-form,
     /// 10 recover-working, 11 recover-done, 12 remove, 13 delete,
     /// 14 consent-after-join, 15 consent-after-recover.
@@ -2815,7 +2767,6 @@ impl Workspace {
                 ui.recovery_text = "7K2Q-4M9X-8T3A-6BPD-K5R9-2W7C-9H3F".into();
                 ui.kept_recovery = false;
             }
-            2 => ui.sheet = DeluSheet::Gated,
             3 => {
                 ui.sheet = DeluSheet::AddDevice;
                 ui.add_phase = AddPhase::ShowCode;
@@ -2905,10 +2856,10 @@ impl Workspace {
     }
 
     fn dsync_join_submit(&mut self, cx: &mut Context<Self>) {
-        let ui = cx.global::<SyncUi>();
-        if ui.busy {
+        if cx.global::<SyncUi>().busy || !self.dsync_server_ready(cx) {
             return;
         }
+        let ui = cx.global::<SyncUi>();
         let vault_text = ui.delu_vault.read(cx).text.trim().to_owned();
         let pairing_text = ui.delu_pairing.read(cx).text.trim().to_owned();
         let code = ui.delu_code.read(cx).text.trim().to_owned();
@@ -3109,10 +3060,10 @@ impl Workspace {
     }
 
     fn dsync_recover_submit(&mut self, cx: &mut Context<Self>) {
-        let ui = cx.global::<SyncUi>();
-        if ui.busy {
+        if cx.global::<SyncUi>().busy || !self.dsync_server_ready(cx) {
             return;
         }
+        let ui = cx.global::<SyncUi>();
         let vault_text = ui.delu_vault.read(cx).text.trim().to_owned();
         let key_text = ui.delu_recovery.read(cx).text.trim().to_owned();
         let vault_id = match super::dsync::parse_vault_id(&vault_text) {
