@@ -636,6 +636,7 @@ impl Editor {
             .min_w(px(BOX_W))
             .cursor(CursorStyle::Arrow)
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(super::text::covers_caret(&self.caret_sink))
             .child(
                 div()
                     .relative()

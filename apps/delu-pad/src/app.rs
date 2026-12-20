@@ -5750,11 +5750,12 @@ impl Workspace {
         // leave Back navigating the note (beta.2 recheck). Android's back stays
         // the app's own.
         self.shell_home(window, cx);
-        // An overlay above the page takes the editor's floating block UI with it. GPUI paints
-        // deferred draws after the whole tree, so a deferred handle would sit over the drawer or
-        // Settings; the editor drops its hover handle and floating layers instead, and re-renders
-        // (a cached editor otherwise keeps its last deferred draws) when this changes. See
-        // `Editor::set_covered`.
+        // An overlay above the page takes the editor's floating layers (menus, bars) with it. GPUI
+        // paints deferred draws after the whole tree, so a deferred menu would sit over the drawer
+        // or Settings; the editor drops its floating layers instead, and re-renders (a cached
+        // editor otherwise keeps its last deferred draws) when this changes. See
+        // `Editor::set_covered`. The page's own paint (text, caret, handle) is covered by the
+        // overlay like any other page content.
         let editor_covered = self.view != View::Doc
             || self.mobile.drawer
             || self.search_open

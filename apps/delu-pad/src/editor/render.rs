@@ -3329,13 +3329,6 @@ impl Editor {
             self.reveal = Some((Reveal::Caret, 0));
             self.tw_snap = true;
         }
-        // The handle floats above everything (deferred), so the page viewport
-        // doesn't clip it: hide it once its block's top scrolls out of view.
-        let viewport = self.page.viewport_bounds();
-        self.hover_clipped = self
-            .hover
-            .and_then(|id| self.block_bounds.borrow().get(&id).copied())
-            .is_some_and(|b| b.top() < viewport.top() || b.top() + px(26.) > viewport.bottom());
         self.code_rows = code_rows(&self.cache.borrow());
         // The animated re-wrap: step the glides of a width change, and ask for the next frame
         // while one moves (nothing runs once they land). Before `update_catalogue` reads the new
@@ -3555,6 +3548,7 @@ impl Editor {
                 .flex_col()
                 .items_end()
                 .gap(px(6.))
+                .child(super::text::covers_caret(&self.caret_sink))
                 .children(self.render_which_key())
                 .children(self.render_vim_badge())
         });
@@ -3562,6 +3556,7 @@ impl Editor {
         let origin = self.content_origin.clone();
         let pane0 = self.pane_size();
         let link_rects = self.pointer_rects();
+        let caret_sink = self.caret_sink.clone();
         let root_canvas = canvas(
             move |b, window, _| {
                 origin.set(b.origin);
@@ -3571,6 +3566,8 @@ impl Editor {
                     .collect::<Vec<_>>()
             },
             move |bounds, link_hitboxes, window, cx| {
+                // The last thing the editor paints: its text and what floats over it are done.
+                caret_sink.borrow_mut().clear_covered();
                 if takes_text {
                     window.handle_input(
                         &focus,
@@ -3923,7 +3920,11 @@ impl Render for Editor {
         let t0 = web_time::Instant::now();
         // This render's blocks refill the blink sink as they paint; a cached
         // replay (a blink frame) keeps last frame's rects, which still stand.
-        self.caret_sink.borrow_mut().rects.clear();
+        {
+            let mut sink = self.caret_sink.borrow_mut();
+            sink.rects.clear();
+            sink.covers.clear();
+        }
         // Which caption (if any) is being typed in this frame. Captions that
         // are not focused render their inline formulas instead of the source.
         let editing = self
@@ -4047,6 +4048,7 @@ impl Editor {
                 .bottom(px(12.))
                 .right(px(34.))
                 .opacity(a)
+                .child(super::text::covers_caret(&self.caret_sink))
                 .child(crate::design::Badge::new(format!("{pct}%")))
                 .into_any_element(),
         )

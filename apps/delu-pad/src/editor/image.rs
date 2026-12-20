@@ -3029,6 +3029,7 @@ impl Editor {
             .h(px(vh))
             .bg(theme::rgbaf(0, 0, 0, 0.8))
             .opacity(fade)
+            .child(super::text::covers_caret(&self.caret_sink))
             .on_action(cx.listener(|e, _: &LbClose, window, cx| e.close_lightbox(window, cx)))
             .on_action(cx.listener(|e, _: &LbPrev, window, cx| {
                 lb_held(window, cx);

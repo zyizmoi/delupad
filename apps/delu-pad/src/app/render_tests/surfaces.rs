@@ -941,11 +941,12 @@ fn a_note_layer_is_no_layer_on_settings_or_the_graph(cx: &mut TestAppContext) {
     }
 }
 
-/// An overlay above the page takes the editor's hover handle and floating layers with it: the
-/// deferred handle used to paint over the drawer and Settings (owner's screenshot). With either
-/// open there is no handle to paint or to press.
+/// An overlay above the page covers the editor's hover handle and takes its floating layers with
+/// it: the handle used to be a deferred draw that painted over the drawer and Settings (owner's
+/// screenshot). It is part of the page now, so the drawer covers it and takes the press meant for
+/// it; Settings replaces the page.
 #[gpui::test]
-fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestAppContext) {
+fn an_overlay_covers_the_editors_block_handle_and_its_press_area(cx: &mut TestAppContext) {
     let (ws, cx) = open_with_note(cx);
     draw(cx, &ws, (390., 844.));
     // a hovered body block, as a pointer resting on it leaves
@@ -959,7 +960,6 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
                 }
             });
             e.hover = Some(found.expect("a text block"));
-            e.hover_clipped = false;
             e.typing = false;
             cx.notify();
         });
@@ -983,12 +983,7 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
     ws.read_with(cx, |w, cx| {
         let e = w.editor.as_ref().expect("the note").read(cx);
         assert!(e.covered, "the editor knows the drawer covers it");
-        assert!(e.hover.is_none(), "a hover from before it opened goes");
     });
-    assert!(
-        cx.debug_bounds("block-handle").is_none(),
-        "no handle paints over the drawer"
-    );
     cx.simulate_click(handle.center(), gpui::Modifiers::none());
     draw(cx, &ws, (390., 844.));
     ws.read_with(cx, |w, cx| {
@@ -1016,7 +1011,7 @@ fn an_overlay_hides_the_editors_block_handle_and_its_press_area(cx: &mut TestApp
     );
     assert!(
         cx.debug_bounds("block-handle").is_none(),
-        "no handle over Settings"
+        "Settings replaces the page, handle and all"
     );
 }
 

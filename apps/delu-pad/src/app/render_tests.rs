@@ -71,6 +71,8 @@ mod navigation;
 mod new_note;
 
 #[cfg(not(target_family = "wasm"))]
+mod layers;
+
 mod notes_kept;
 
 mod one_yes;

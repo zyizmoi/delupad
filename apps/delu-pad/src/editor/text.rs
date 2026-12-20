@@ -1023,6 +1023,69 @@ pub struct CaretRect {
 pub struct CaretSink {
     pub visible: bool,
     pub rects: Vec<CaretRect>,
+    /// Where the editor paints something over its text this frame (the floating outline, the find
+    /// box, the lightbox): [`covers_caret`] records them as the frame is laid out and
+    /// [`Self::clear_covered`] takes them out of `rects` when the editor has painted.
+    pub covers: Vec<Bounds<Pixels>>,
+}
+
+impl CaretRect {
+    /// What is left of this rect when `cover` is painted over it: up to four pieces around it.
+    fn minus(self, cover: Bounds<Pixels>) -> Vec<CaretRect> {
+        let b = self.bounds;
+        if !b.intersects(&cover) {
+            return vec![self];
+        }
+        let piece = |left: Pixels, top: Pixels, right: Pixels, bottom: Pixels| {
+            (right > left && bottom > top).then(|| CaretRect {
+                bounds: Bounds::from_corners(point(left, top), point(right, bottom)),
+                block: self.block,
+            })
+        };
+        let (l, t, r, bt) = (b.left(), b.top(), b.right(), b.bottom());
+        let (cl, ct, cr, cb) = (
+            cover.left().max(l),
+            cover.top().max(t),
+            cover.right().min(r),
+            cover.bottom().min(bt),
+        );
+        [
+            piece(l, t, r, ct),
+            piece(l, cb, r, bt),
+            piece(l, ct, cl, cb),
+            piece(cr, ct, r, cb),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
+    }
+}
+
+impl CaretSink {
+    /// Takes the parts the frame's covers paint over out of the carets, so the overlay, which is
+    /// painted after the whole editor, never shows a caret through what floats over the text.
+    pub fn clear_covered(&mut self) {
+        for cover in std::mem::take(&mut self.covers) {
+            self.rects = std::mem::take(&mut self.rects)
+                .into_iter()
+                .flat_map(|r| r.minus(cover))
+                .collect();
+        }
+    }
+}
+
+/// An element that fills whatever floats over the editor's text (a panel, a box, a layer) and
+/// tells the caret overlay where it is. The overlay is a view of its own, painted after the whole
+/// editor so that a blink never renders the note (docs/plans/caret-blink-cost.md); this is how the
+/// things the editor lays over its text still cover the caret.
+pub(super) fn covers_caret(sink: &Rc<RefCell<CaretSink>>) -> impl IntoElement {
+    let sink = sink.clone();
+    canvas(
+        move |bounds, _, _| sink.borrow_mut().covers.push(bounds),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// Title travels (design/title_travel.rs): what the title element hides and fades
@@ -4065,7 +4128,12 @@ impl RichTextElement {
             bounds
         };
         if let Some(sink) = &self.caret_sink {
-            sink.borrow_mut().rects.push(CaretRect { bounds, block });
+            // Inside the mask the text is drawn under (the page's viewport, a table cell): a caret
+            // scrolled out of it leaves no mark over the bar above.
+            let bounds = bounds.intersect(&window.content_mask().bounds);
+            if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
+                sink.borrow_mut().rects.push(CaretRect { bounds, block });
+            }
             return;
         }
         let mut color = Theme::caret();
