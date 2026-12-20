@@ -96,7 +96,7 @@ fn main() {
 /// malformed key stops the build: a personal build never ships with an empty key.
 ///
 /// The generated module holds the key mixed with a mask, not as a string literal: OUT_DIR lives in
-/// the target dir, and `linux-personal.sh --host-target` bind-mounts that dir into the repo,
+/// the target dir, and a container build can bind-mount that dir into the repo,
 /// so no file there may hold the key in plain text. `key()` decodes it on first use.
 fn personal_key() {
     let wasm = std::env::var("CARGO_CFG_TARGET_FAMILY").as_deref() == Ok("wasm");
@@ -107,8 +107,8 @@ fn personal_key() {
     println!("cargo:rerun-if-env-changed=DELU_PERSONAL_KEY_FILE");
     println!("cargo:rerun-if-env-changed=DELU_PERSONAL_PROVIDER");
     let path = std::env::var_os("DELU_PERSONAL_KEY_FILE").expect(
-        "the personal feature needs DELU_PERSONAL_KEY_FILE (linux-personal.sh and \
-         scripts/android-build.sh --personal set it)",
+        "the personal feature needs DELU_PERSONAL_KEY_FILE (a personal build script sets it, \
+         as scripts/android-build.sh --personal does)",
     );
     println!("cargo:rerun-if-changed={}", Path::new(&path).display());
     let key = std::fs::read_to_string(&path).expect("reading DELU_PERSONAL_KEY_FILE");

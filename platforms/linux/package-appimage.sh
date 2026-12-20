@@ -2,7 +2,7 @@
 # Build on Ubuntu 22.04 (glibc 2.35) for the default release baseline; DELU_GLIBC_MAX raises it
 # for a personal build whose image has a newer glibc. Graphics drivers stay system-provided.
 # Builds x86_64 and aarch64: the linuxdeploy release is picked by the host architecture.
-# DELU_DIST_DIR (default dist/linux) changes where it goes, DELU_PERSONAL=1 (linux-personal.sh)
+# DELU_DIST_DIR (default dist/linux) changes where it goes, DELU_PERSONAL=1
 # marks it personal, and DELU_APP_FEATURES adds delu-pad features (the CLI never takes them).
 # DELU_BUILD_PROFILE names the Cargo profile (dist by default, linux-test for --profile test) and
 # DELU_PROFILE_NAME puts test- in names and desktop metadata so a test build is unmistakable.
@@ -30,7 +30,7 @@ profile=${DELU_BUILD_PROFILE:-dist}
 profile_name=${DELU_PROFILE_NAME:-dist}
 case $profile in dist | linux-test) ;; *) echo "unknown build profile: $profile" >&2; exit 2 ;; esac
 target_dir="${CARGO_TARGET_DIR:-target}/$profile"
-# One stamp for the names and the binaries, the host's (linux-personal.sh passes DELU_STAMP).
+# One stamp for the names and the binaries, the host's (a container build passes DELU_STAMP).
 stamp=$(scripts/version.sh stamp); export DELU_STAMP="$stamp"
 DELU_BUILD_ID=$(scripts/version.sh build-id); export DELU_BUILD_ID
 personal=()

@@ -31,7 +31,7 @@ path = "src/main.rs"
 [features]
 default = []
 # Inert. This flag used to link delu-native's dev-key reader so debug builds ran on a key from
-# keys.sh; the app no longer reads the dev keychain at all, so it enables nothing. It stays
+# scripts/dev-keys.sh; the app no longer reads the dev keychain at all, so it enables nothing. It stays
 # defined (empty) so `--features dev-keys` builds and tests still compile and prove that a dev-keys
 # build lists no built-in provider (`cargo xtask guard no-dev-keys` fails if it ever links the
 # reader again). The reader itself stays in delu-native for the dev proxy and the live test crates
@@ -58,8 +58,7 @@ debug-api = ["gpui/debug-selectors", "gpui/render-counts", "dep:delu-sync-server
 devtools = ["gpui/render-counts"]
 # The Perf HUD (src/perf_hud.rs): a translucent overlay of frame times, input latency, CPU, memory,
 # wake-ups and cache hit rates, with a Developer section in Settings. On in every dev recipe
-# (scripts/mac-dev.sh, mac-hot.sh, web-dev.sh, android-build.sh's debug variants and
-# linux-personal.sh), off in every release and CI graph (cargo xtask guard no-perf-hud). The same
+# (scripts/mac-dev.sh, mac-hot.sh, web-dev.sh, android-build.sh's debug variants), off in every release and CI graph (cargo xtask guard no-perf-hud). The same
 # `render-counts` counters, plus a fixed ring of per-frame costs (patch 0099), and the HUD's phases
 # as trace sections so a Perfetto capture names them (patch 0123).
 perf-hud = ["gpui/render-counts", "trace-slices"]
@@ -79,7 +78,7 @@ voice = ["dep:delu-voice"]
 # next to the Vulkan and BufferQueue ones. Cost when the device is not tracing: one
 # `ATrace_isEnabled` per frame plus a thread-local read per section. Dev and personal builds only; a release graph has none of the calls.
 trace-slices = ["gpui/trace-slices", "gpui_platform_android/trace-slices"]
-# The owner's personal builds (linux-personal.sh, scripts/android-build.sh --personal): the
+# Personal builds (scripts/android-build.sh --personal, and the maintainer's own Linux build): the
 # provider key the compiler bakes in at build time (build.rs, DELU_PERSONAL_KEY_FILE). Never a
 # release or CI graph: `cargo xtask guard no-hotpatch` keeps it off by default, and the guard's
 # feature list names it with the other dev-only features. The key is a fallback after the app's own

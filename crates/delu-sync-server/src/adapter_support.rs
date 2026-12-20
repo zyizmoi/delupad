@@ -265,11 +265,13 @@ pub fn parse_challenge_secret(hex_value: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
-/// Origins the adapters answer CORS for by default (slice 6): the local
-/// development range the web build is served on (ports 8840–8860, both
-/// loopback names). Operators add their own origins through `cors_origins` (the axum binary's
-/// `DELU_SYNC_CORS_ORIGINS`, the Worker's same-named var), appended to
-/// these defaults. CORS is not the authorisation boundary — every data
+/// Origins the adapters answer CORS for by default (slice 6): a range of
+/// local web dev ports, 8840–8860, on both loopback names, for pages served
+/// from a developer's machine. The ports of `just web` (8791) and
+/// `just web-demo` (8792) are not in it: serve with `PORT=8840`, or add
+/// the origin. Operators add their own origins through `cors_origins` (the
+/// axum binary's `DELU_SYNC_CORS_ORIGINS`, the Worker's same-named var),
+/// appended to these defaults. CORS is not the authorisation boundary — every data
 /// call still needs a device signature — so this list only decides
 /// which browsers may run the protocol code at all.
 #[must_use]

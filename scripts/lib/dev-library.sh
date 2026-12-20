@@ -1,7 +1,7 @@
 #!/bin/zsh
 # The library a dev run opens, shared by scripts/mac-dev.sh and scripts/mac-hot.sh so the two cannot drift.
 #
-# A dev run never opens the owner's notes: the chosen folder must be under target/, this checkout or $TMPDIR.
+# A dev run never opens your real notes: the chosen folder must be under target/, this checkout or $TMPDIR.
 # The default is the show-off demo (platforms/web/delu-demo, staged by platforms/web/demo_library.py --native:
 # margin notes, tensions, proposals and pins) in target/demo-home/Umbrella Notes. That is the same library the
 # web page opens with no ?lib= and the one the desktop and Android first launches unpack.
@@ -18,7 +18,7 @@
 #       choice, and writes nothing.
 #   dev_library_scratch_only "$root" <path> <who>
 #       Returns 0 when <path> resolves under target, the checkout or $TMPDIR. Otherwise prints why <who> refuses
-#       and exits 2 (AGENTS.md: never run the app against a real library). preview.sh and mac-app.sh use it.
+#       and exits 2 (AGENTS.md: never run the app against a real library). mac-app.sh uses it.
 #
 # LIB=target/dev-library still opens the old scratch filler library.
 

@@ -1732,7 +1732,7 @@ fn text_drag_v4_ink_chain_rows_forward_and_back(cx: &mut TestAppContext) {
                 // wall time. Hold that guard's clock here and step it by hand:
                 // one draw registers the new legs at the held time, the next
                 // draw reads the frozen age. A real sleep would make the
-                // result depend on how fast the build queue drew the frame.
+                // result depend on how fast the machine drew the frame.
                 let mut prev_ink: Option<f32> = None;
                 for (i, aim) in seq.iter().enumerate() {
                     cx.simulate_mouse_move(

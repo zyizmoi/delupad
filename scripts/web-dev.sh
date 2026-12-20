@@ -25,7 +25,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/local-env.sh"
 out="$root/target/web-dev"
 pool="$root/target/web-dev.d"
-# Several watchers of one checkout may run at once (web-ai on another port, web-demo --cycle): each build goes into a
+# Several watchers of one checkout may run at once (a second one on another PORT, web-demo --cycle): each build goes into a
 # staging directory of its own (keyed by an instance id its --cycle children inherit), and only the adopt and the
 # swap, the two steps that touch the shared symlink and the build pool, run under a lock.
 export WEB_DEV_INSTANCE=${WEB_DEV_INSTANCE:-$$}

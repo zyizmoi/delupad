@@ -62,7 +62,7 @@ pub fn credential_id(provider: &ProviderKind) -> String {
     }
 }
 
-/// The provider ids that dev keys, live tests and live evals use (the names of `keys.sh`).
+/// The provider ids that dev keys, live tests and live evals use (the names of `scripts/dev-keys.sh`).
 /// Each is [`credential_id`] of a [`ProviderKind`], except `deepseek`, which is the OpenAI-compatible
 /// endpoint at `https://api.deepseek.com/v1`.
 pub const DEV_PROVIDER_IDS: [&str; 8] = [

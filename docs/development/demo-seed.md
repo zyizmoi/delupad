@@ -13,10 +13,10 @@ It lives in [`platforms/web/delu-demo/`](../../platforms/web/delu-demo), in six 
 | `just dev`, `just mac`, `just dev-release` (`scripts/mac-dev.sh`) | The demo, seeded into `target/demo-home` when missing or empty and kept as you left it otherwise. `LIB=target/dev-library` opens a scratch filler library, `RESET=1` copies the demo again, `DRY_RUN=1` prints `DELU_HOME` only |
 | `just hot` (`scripts/mac-hot.sh`) | The same demo, through `scripts/lib/dev-library.sh`, with the same `LIB`, `RESET` and `DRY_RUN` |
 | `just dev-demo` (`scripts/mac-demo.sh`) | The demo with its own run name: an alias for a `LIB`-less `mac-dev.sh` run |
-| `just web`, `just web-ai`, `just web-release` | The page's default `libraries/delu-demo.qmdb`. `?lib=delu` opens the larger design-mockup filler library. The browser keeps its own copy after the first visit |
+| `just web`, `just web-release` | The page's default `libraries/delu-demo.qmdb`. `?lib=delu` opens the larger design-mockup filler library. The browser keeps its own copy after the first visit |
 | `just web-demo` (`scripts/web-demo.sh`) | `delu-demo`, on 8792; `LIB=<name>` picks another bundle and `/reset` drops the browser's copy |
 | `just android` | The APK's first launch unpacks `assets/demo.qmdb` into `files/Demo`; later launches keep its edits |
-| `just linux`, `just linux-personal` | Builds only. A fresh Linux first launch unpacks the demo into `Documents/Demo` |
+| `just linux` | Builds only. A fresh Linux first launch unpacks the demo into `Documents/Demo` |
 | `just app` | The installed app's own library; it sets no `DELU_HOME` |
 
 ## Edge cases for QA

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Packs the Linux tarball. DELU_DIST_DIR (default dist/linux) changes where it goes, DELU_PERSONAL=1
-# (linux-personal.sh) marks it personal, and DELU_APP_FEATURES adds delu-pad features (the CLI
+# marks it personal, and DELU_APP_FEATURES adds delu-pad features (the CLI
 # never takes them). DELU_BUILD_PROFILE names the Cargo profile (dist by default, linux-test for
 # --profile test); DELU_PROFILE_NAME puts test- in names and desktop metadata so a test build is
 # unmistakable. Every name and metadata value comes from scripts/version.sh (the build stamp).

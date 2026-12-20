@@ -1,6 +1,6 @@
 """The one launcher for every script under tools/ that starts the app.
 
-A scripted run works on a copied library and must never open the owner's real
+A scripted run works on a copied library and must never open the user's real
 keychain or prompt for it, in any build profile: every launch through here
 sets `DELU_IN_MEMORY_SECRETS=1` on the child (inherited values never weaken
 it), refuses a binary built before the switch existed, and defaults to the

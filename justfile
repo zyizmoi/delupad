@@ -42,6 +42,10 @@ web *args:
 web-demo *args:
     env "$@" scripts/web-demo.sh
 
+# Your own provider keys for live tests, evals and the dev proxy: 'just dev-keys set anthropic', 'list', 'rm <name>' (scripts/dev-keys.sh).
+dev-keys *args:
+    scripts/dev-keys.sh "$@"
+
 # Release web build into target/web-release (scripts/web-build.sh).
 web-release:
     scripts/web-build.sh

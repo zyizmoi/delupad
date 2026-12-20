@@ -2,7 +2,7 @@
 //!
 //! Compiled only with the `dev-keys` cargo feature **and** `debug_assertions`, so a release build
 //! has no code that can read them and no string that names them. The keys are added once with
-//! `keys.sh set <name>` (macOS: Apple's `/usr/bin/security`, service `delu-pad-dev`,
+//! `scripts/dev-keys.sh set <name>` (macOS: Apple's `/usr/bin/security`, service `delu-pad-dev`,
 //! account = name; Linux: `secret-tool` with the attributes `service` and `account`). They are read
 //! by running the same tool, not through the Keychain API, so a rebuilt binary never triggers an
 //! "allow access" prompt: the item belongs to `security`, not to us.
