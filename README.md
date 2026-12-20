@@ -8,10 +8,6 @@
 
 Delupad is a writing app for people who think by writing. As you draft, an AI reads along like a sharp friend and leaves notes in the margin: a counterpoint, an assumption you didn't state, a line that contradicts something you wrote last month. It helps you find the gaps and the links between your ideas, but it never writes a word for you. Your notes stay plain Markdown files in a folder you own.
 
-## Credits
-
-Delupad began as a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu, released under the MIT licence. Thank you for the foundations. Its notice is kept in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The author of Quiet.md does not endorse or maintain Delupad.
-
 ## Features
 
 Write in blocks, and let Delu ask questions about what you wrote. Delu never writes your text.
@@ -186,4 +182,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 MIT. See [LICENSE](LICENSE).
 
-See [Credits](#credits) above. The upstream MIT licence does not cover the Quiet name and icon.
+See [Credits](#credits) below. The upstream MIT licence does not cover the Quiet name and icon.
+
+## Credits
+
+Delupad began as a fork of [Quiet.md](https://github.com/s1dashu/quiet-md) by s1dashu, released under the MIT licence. Thank you for the foundations. Its notice is kept in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
