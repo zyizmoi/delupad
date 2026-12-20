@@ -1,6 +1,8 @@
 #!/bin/sh
-# Refuses a Co-Authored-By trailer that names a personal address; only noreply addresses may appear
+# Drops any Claude co-author trailer from the message (this repo's commits carry no such line), then
+# refuses a Co-Authored-By trailer that names a personal address; only noreply addresses may appear
 # (scripts/check-identity.sh --message). Enabled with the other hooks by scripts/install-hooks.sh.
 cd "$(git rev-parse --show-toplevel)" || exit 0
+grep -vi '^[ -]*co-authored-by:[[:space:]]*claude' "$1" > "$1.tmp" && mv "$1.tmp" "$1"
 [ -x scripts/check-identity.sh ] || exit 0
 sh scripts/check-identity.sh --message "$1"
