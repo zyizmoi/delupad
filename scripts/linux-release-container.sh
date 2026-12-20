@@ -11,8 +11,7 @@
 # tarball's binaries on the host after this build). DELU_BUILD_PROFILE
 # (dist or linux-test) and DELU_PROFILE_NAME (dist or test) come from the host; a test build is
 # named -test and never overwrites the release checksum list.
-# The host run (scripts/linux-build.sh) is the one queued heavy task for this build; nothing
-# queues from inside the container (there is no pueued here).
+# The host run (scripts/linux-build.sh) is the one build; nothing queues from inside the container.
 set -euo pipefail
 set +x
 

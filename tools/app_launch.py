@@ -8,8 +8,8 @@ debug binary. A release binary is for a named speed measurement only: the
 caller passes `allow_release=True` (a CLI flag such as `--release` /
 `--release-ok`, set by the perf drivers) or `DELU_ALLOW_RELEASE_BINARY=1`.
 
-`guard no-keychain-dev` holds every direct app launch under tools/, scripts/
-and cicd/ to this helper.
+`guard no-keychain-dev` holds every direct app launch under tools/ and scripts/
+to this helper.
 """
 
 import os

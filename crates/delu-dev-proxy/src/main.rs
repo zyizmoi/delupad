@@ -1,4 +1,4 @@
-//! `delu-dev-proxy`: see the library docs. Run it with `scripts/dev-proxy`.
+//! `delu-dev-proxy`: see the library docs. Run it with `dev-proxy`.
 #![forbid(unsafe_code)]
 
 #[cfg(target_arch = "wasm32")]
@@ -19,7 +19,7 @@ mod cli {
     const USAGE: &str = "usage: delu-dev-proxy [--port 8830] [--allow-port N]... [--service NAME]
                        [--upstream NAME=URL]... [--host IP] [--max-calls N]
   --allow-port   only pages on these localhost ports may call the proxy (the binary's default is any
-                 localhost port; scripts/dev-proxy passes 8791, or PAGE_PORT, unless told otherwise)
+                 localhost port; dev-proxy passes 8791, or PAGE_PORT, unless told otherwise)
   --service      keychain service name (default delu-pad-dev; tests use a throwaway one)
   --upstream     send /NAME/... to URL instead of the real provider (tests, the fake server)
   --host IP      listen on one RFC 1918 local address instead of loopback (a VM on the NAT
@@ -141,7 +141,7 @@ mod cli {
         for r in &routes {
             let state = match keys.exists(r.name) {
                 Ok(true) => "key found",
-                Ok(false) => "no key (scripts/keys.sh set)",
+                Ok(false) => "no key (keys.sh set)",
                 Err(_) => "keychain unavailable",
             };
             println!("  /{:<18} -> {:<48} {state}", r.name, r.upstream);
@@ -178,7 +178,7 @@ mod cli {
     pub(super) fn main() -> ExitCode {
         let _ = parse(std::env::args().skip(1));
         eprintln!(
-            "delu-dev-proxy reads dev keys, which release builds never do. Run a debug build: scripts/dev-proxy"
+            "delu-dev-proxy reads dev keys, which release builds never do. Run a debug build: dev-proxy"
         );
         ExitCode::from(2)
     }

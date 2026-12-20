@@ -25,14 +25,14 @@
 #                                       the next owner-release version on a channel (alpha by
 #                                       default): the next minor's next numbered pre-release,
 #                                       computed from the v* tags (0.2.0-alpha.1)
-#                                       (scripts/release-internal.sh, docs/development/versioning.md)
+#                                       (docs/development/versioning.md)
 #   scripts/version.sh check            fail if any copy differs from the source (cargo xtask guard version, the CI drift check)
 #   scripts/version.sh nightly [--date YYYYMMDD] [--sha SHA] [--run N]
 #                                       print the nightly version, e.g. 0.1.0-nightly.20261204+20261207T0412Z.3f2a1bc
 #   scripts/version.sh nightly-env [same options]
 #                                       print DELU_PRERELEASE=, DELU_BUILD_ID=, DELU_BUILD_TIME=,
 #                                       DELU_BUILD_NUMBER=, DELU_STAMP= and DELU_NIGHTLY_VERSION= lines
-#                                       (eval them once, as cicd/nightly.yaml does)
+#                                       (eval them once, as the nightly build does)
 #   scripts/version.sh gradle-args      the -P arguments scripts/android-build.sh gives Gradle
 #
 # Build stamp: the version, the UTC build time and the commit, one string for every artefact name and
@@ -44,7 +44,7 @@
 # DELU_BUILD_TIME, else SOURCE_DATE_EPOCH, else this host's UTC clock. Export DELU_STAMP once a build
 # has taken it, so every artefact and every later version.sh call carry the same stamp. DELU_STAMP,
 # DELU_BUILD_ID and DELU_BUILD_NUMBER name the build instead of the git state when they are set: the
-# Linux container builds from a bind-mounted checkout it does not own, so scripts/linux-personal.sh
+# Linux container builds from a bind-mounted checkout it does not own, so a personal Linux build
 # passes them in.
 #
 # Android versionCode (strictly increasing, under Google Play's 2,100,000,000 cap):
@@ -206,7 +206,7 @@ build_number() {
   fi
   # Opt-in floor for local probe builds: the shared Pixel may carry a higher
   # code from a checkout ahead of this one, and `install -r` refuses a
-  # downgrade (scripts/pixel-perf.sh sets this from the installed code).
+  # downgrade (a device probe sets this from the installed code).
   if [ -n "${DELU_VERSION_CODE_MIN:-}" ] && [ "$DELU_VERSION_CODE_MIN" -gt "$n" ]; then
     n=$DELU_VERSION_CODE_MIN
   fi

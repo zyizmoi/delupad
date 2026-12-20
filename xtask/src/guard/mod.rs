@@ -1,4 +1,4 @@
-//! `cargo xtask guard <name>`: the repo gates the CI runs (cicd/ci.yaml).
+//! `cargo xtask guard <name>`: the repo gates the CI runs (`.github/workflows/ci.yml` runs them).
 
 mod brand;
 mod dev_keychain;

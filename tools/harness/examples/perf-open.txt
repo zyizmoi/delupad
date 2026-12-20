@@ -1,5 +1,5 @@
 # Open a 10,000-word note from the palette, five times, switching to a short note in between
-# (cicd/perf.yaml, tools/perf/perf_run.py bench). Library: a 5,000-note vault with "Perf Ten Thousand
+# (the local perf run, tools/perf/perf_run.py bench). Library: a 5,000-note vault with "Perf Ten Thousand
 # Words" and "Perf Short" in it. Each `bench 1` is the step plus the first frame after Enter.
 resize 1280 800
 wait 4000

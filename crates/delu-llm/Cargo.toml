@@ -9,7 +9,7 @@ publish = false
 
 [features]
 # `cargo test -p delu-llm --features live`: a tiny real call per provider whose dev key exists
-# (scripts/keys.sh), with a spend cap. Skips the providers without a key.
+# (keys.sh), with a spend cap. Skips the providers without a key.
 live = []
 
 [dependencies]

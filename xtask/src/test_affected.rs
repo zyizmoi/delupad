@@ -7,7 +7,7 @@
 //! 2. `cargo metadata` gives the packages and their dependency edges (normal, dev and build). A changed
 //!    file belongs to the package whose directory holds it; every package that depends on it, directly
 //!    or not, is affected.
-//! 3. The affected workspace members run through `cargo nextest run -p …` (so the build queue takes it),
+//! 3. The affected workspace members run through `cargo nextest run -p …`,
 //!    and their doctests through `cargo test --doc`, which nextest does not run.
 //! 4. `delu-pad` is one huge crate, so a change that only touches its own `src/*.rs` files is narrowed
 //!    further to a nextest filterset of module-path prefixes (see the `pad` module). Anything it cannot

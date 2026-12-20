@@ -29,7 +29,7 @@ gradle.taskGraph.whenReady {
     if (releaseTask && signingPropsPath == null && !allowUnsigned) {
         throw GradleException(
             "A release build needs the release key. Build through scripts/android-build.sh (VARIANT=release), " +
-                "which reads it from the macOS keychain (scripts/android-keystore.sh setup). It is never signed with the debug key."
+                "which takes the signing properties file from DELU_SIGNING_PROPS. It is never signed with the debug key."
         )
     }
 }

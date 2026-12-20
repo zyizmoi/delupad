@@ -16,7 +16,7 @@
 //! - [`lazy_static_model`]: loads the local embedding model from a folder on first use.
 //!
 //! - `DevKeys` (only with the `dev-keys` feature in a debug build): API keys added with
-//!   `scripts/keys.sh`, read from the OS keychain for development. A release build has no code for it.
+//!   `keys.sh`, read from the OS keychain for development. A release build has no code for it.
 //!
 //! [`FsVault`], [`SystemClock`], [`UlidGen`], [`OsRandomSource`], [`lazy_static_model`] and
 //! [`apply`] are the native side of the ports the app is moving onto (`delu-ports`): the app

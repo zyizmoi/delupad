@@ -111,8 +111,6 @@ pub fn run() -> Result<()> {
         "scripts/mac-app.sh",
         "scripts/mac-dev.sh",
         "scripts/release.sh",
-        "scripts/linux-personal.sh",
-        "scripts/linux-personal-container.sh",
         "platforms/linux/package-linux.sh",
         "platforms/linux/package-appimage.sh",
         "platforms/web/build.sh",
@@ -148,7 +146,6 @@ pub fn run() -> Result<()> {
     for script in [
         "scripts/android-build.sh",
         "scripts/release.sh",
-        "scripts/linux-personal-container.sh",
         "platforms/linux/package-linux.sh",
         "platforms/linux/package-appimage.sh",
     ] {

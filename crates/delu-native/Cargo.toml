@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-# Reads development API keys from the OS keychain (scripts/keys.sh). Off by default, and compiled
+# Reads development API keys from the OS keychain (keys.sh). Off by default, and compiled
 # only in debug builds even when on: a release build never contains the reader.
 dev-keys = []
 # The live watcher smoke tests (tests/watch_live.rs): one real OS event stream per layer, run

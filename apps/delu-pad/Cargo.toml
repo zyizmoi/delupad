@@ -31,15 +31,15 @@ path = "src/main.rs"
 [features]
 default = []
 # Inert. This flag used to link delu-native's dev-key reader so debug builds ran on a key from
-# scripts/keys.sh; the app no longer reads the dev keychain at all, so it enables nothing. It stays
+# keys.sh; the app no longer reads the dev keychain at all, so it enables nothing. It stays
 # defined (empty) so `--features dev-keys` builds and tests still compile and prove that a dev-keys
 # build lists no built-in provider (`cargo xtask guard no-dev-keys` fails if it ever links the
 # reader again). The reader itself stays in delu-native for the dev proxy and the live test crates
 # (delu-llm, delu-evals), which read keys on their own side.
 dev-keys = []
-# The web build's "<Provider> via dev proxy" entries (scripts/dev-proxy). Only the quick web builds
+# The web build's "<Provider> via dev proxy" entries (dev-proxy). Only the quick web builds
 # (FAST=1: scripts/web-dev.sh and CI's check build) turn it on; the release web build
-# (scripts/web-build.sh, cicd/release-web.yaml) has none of its code or text.
+# (scripts/web-build.sh, the release web build) has none of its code or text.
 dev-proxy = []
 # The quick web builds only (FAST=1): the idea graph demo library `?lib=delu-graph` (platforms/web/graph_variant.py) gets a
 # hashing embedder and Delu's proposals from the mockup, so Similar, Same question and Proposed
@@ -79,7 +79,7 @@ voice = ["dep:delu-voice"]
 # next to the Vulkan and BufferQueue ones. Cost when the device is not tracing: one
 # `ATrace_isEnabled` per frame plus a thread-local read per section. Dev and personal builds only; a release graph has none of the calls.
 trace-slices = ["gpui/trace-slices", "gpui_platform_android/trace-slices"]
-# The owner's personal builds (scripts/linux-personal.sh, scripts/android-build.sh --personal): the
+# The owner's personal builds (linux-personal.sh, scripts/android-build.sh --personal): the
 # provider key the compiler bakes in at build time (build.rs, DELU_PERSONAL_KEY_FILE). Never a
 # release or CI graph: `cargo xtask guard no-hotpatch` keeps it off by default, and the guard's
 # feature list names it with the other dev-only features. The key is a fallback after the app's own

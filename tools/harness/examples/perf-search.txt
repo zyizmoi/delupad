@@ -1,5 +1,5 @@
 # Search a 5,000-note vault: the palette opens, then four letters are typed one at a time, each
-# timed as step plus the first frame (cicd/perf.yaml). Repeated three times with the palette closed in between.
+# timed as step plus the first frame (the local perf run). Repeated three times with the palette closed in between.
 resize 1280 800
 wait 4000
 key cmd-k
