@@ -2,9 +2,9 @@
 # Local tests for the installer disk image window layout: make-dmg.sh writes
 # the .DS_Store directly (no Finder), check-dmg.sh proves a built image
 # carries it, a plain image (DMG_PLAIN=1, the explicit choice) fails that
-# check and is refused by beta-upload.sh, and the shipped background TIFF
+# check and the shipped background TIFF
 # must be the render of its SVG. Builds a tiny ad-hoc fixture Delupad.app
-# (the /bin/sleep stand-in the beta-host tests use); nothing is launched and
+# (the /bin/sleep stand-in the installer tests use); nothing is launched and
 # only images mounted here are detached.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -12,12 +12,6 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 fail() { echo "test-dmg-layout: FAIL: $*" >&2; exit 1; }
 pass() { echo "test-dmg-layout: ok: $*"; }
-
-case $(uname -m) in
-  arm64 | aarch64) HOST_ARCH=arm64 ;;
-  x86_64) HOST_ARCH=x86_64 ;;
-  *) fail "unsupported host arch $(uname -m)" ;;
-esac
 
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/delu-dmg-layout-test.XXXXXX")
 cleanup() {
@@ -57,14 +51,6 @@ DMG_PLAIN=1 platforms/macos/make-dmg.sh "$APP" "$WORK/plain.dmg" >/dev/null 2>&1
 if OUT=$(platforms/macos/check-dmg.sh "$WORK/plain.dmg" 2>&1); then fail "check-dmg.sh accepted the plain image: $OUT"; fi
 printf '%s' "$OUT" | grep -q ".DS_Store is missing" || fail "plain-image refusal gave the wrong message: $OUT"
 pass "check-dmg.sh refuses a plain image (no .DS_Store)"
-
-# --- beta-upload refuses the plain image -----------------------------------------
-PLAIN_BETA="$WORK/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
-cp "$WORK/plain.dmg" "$PLAIN_BETA"
-(cd "$WORK" && shasum -a 256 "$(basename "$PLAIN_BETA")" >"$(basename "$PLAIN_BETA").sha256")
-if OUT=$(scripts/beta-upload.sh "$PLAIN_BETA" 2>&1); then fail "beta-upload.sh accepted a plain image: $OUT"; fi
-printf '%s' "$OUT" | grep -q "layout check failed" || fail "beta-upload refusal gave the wrong message: $OUT"
-pass "beta-upload.sh refuses a disk image without the laid-out window"
 
 # --- background TIFF must be in date with its SVG --------------------------------
 OUT=$(platforms/macos/check-dmg-background.sh 2>&1) || fail "check-dmg-background.sh refused the wired pair: $OUT"

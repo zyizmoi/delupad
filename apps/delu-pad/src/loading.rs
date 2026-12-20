@@ -442,7 +442,7 @@ pub fn note_layer(
 /// The loading layer's backdrop: soft light on a near-white page, frosted
 /// with grain: sky blue above, cloud and grass green below, each patch a blurred circle wandering on its
 /// own slow loop. Colours measured from the website's hillside picture
-/// (site/public/bg.png).
+/// (public/bg.png in the website repository).
 pub(crate) fn paint_backdrop(b: Bounds<Pixels>, t: f32, window: &mut Window) {
     use std::f32::consts::TAU;
     let (x, y, w, h) = (

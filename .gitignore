@@ -4,7 +4,6 @@ target/
 /dist-preview
 /dist-release.*
 /platforms/web/dist
-/site/public/demo/
 .wrangler/
 /archive/
 

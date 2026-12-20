@@ -10,7 +10,7 @@
 //! - A Flatpak sets `FLATPAK_ID` and mounts `/.flatpak-info` (the Flatpak documentation names
 //!   both); its updates come from the Flatpak remote.
 //! - An AppImage's runtime sets `APPIMAGE` to the file's path.
-//! - The Linux installer (`platforms/beta-host/install.sh`) always unpacks into a folder named
+//! - The Linux installer (`scripts/install.sh`) always unpacks into a folder named
 //!   `delupad.app` and runs the program as `delupad.app/bin/delu-pad`; no other way of getting
 //!   Delupad on Linux uses that folder name, so the path is the mark and nothing needs writing.
 //! - On macOS the installer and the disk image both leave `Delupad.app` in Applications, and the
@@ -21,12 +21,12 @@
 use std::path::Path;
 
 /// The command the beta installer page gives; the Linux and macOS installer are the same script.
-/// The host is the one named place, `platforms/beta-host/INSTALL_HOST` (delupad.app); it
+/// The host is the one named place, `scripts/INSTALL_HOST` (delupad.app); it
 /// serves only `install.sh` and the update feed. The release files the script fetches come
 /// from the GitHub Releases page.
 pub(crate) const INSTALL_COMMAND: &str = concat!(
     "curl -fsSL https://",
-    include_str!("../../../platforms/beta-host/INSTALL_HOST"),
+    include_str!("../../../scripts/INSTALL_HOST"),
     "/install.sh | sh"
 );
 

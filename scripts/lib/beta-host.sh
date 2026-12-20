@@ -1,11 +1,11 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # sourced: the scripts that source this file read the variables it sets
-# The two addresses of a beta, for the scripts that name them (beta-upload.sh,
-# test-beta-host.sh). Each has one written home, and this reads it from there instead of repeating it:
+# The two addresses of a beta, for the scripts that name them (test-install.sh, and the maintainer's
+# publishing scripts, which live outside this repo). Each has one written home, and this reads it from there instead of repeating it:
 #   - the install host, which serves install.sh and the update feed and nothing else, in
-#     platforms/beta-host/INSTALL_HOST (delupad.app);
+#     scripts/INSTALL_HOST (delupad.app);
 #   - the releases address, where every release file lives, in the RELEASES_URL line of
-#     platforms/beta-host/install.sh (a tester pipes that file to sh, so it cannot source anything).
+#     scripts/install.sh (a tester pipes that file to sh, so it cannot source anything).
 # Sourced by bash.
 
 # beta_host_load: sets
@@ -16,11 +16,11 @@
 beta_host_load() {
   local root installer
   root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd) || return 1
-  installer=$root/platforms/beta-host/install.sh
-  BETA_HOST=$(cat "$root/platforms/beta-host/INSTALL_HOST")
+  installer=$root/scripts/install.sh
+  BETA_HOST=$(cat "$root/scripts/INSTALL_HOST")
   case $BETA_HOST in
     "" | *[!A-Za-z0-9.-]* | .* | *. | -*)
-      echo "beta-host.sh: platforms/beta-host/INSTALL_HOST must hold one host name and nothing else (no newline, no scheme)" >&2
+      echo "beta-host.sh: scripts/INSTALL_HOST must hold one host name and nothing else (no newline, no scheme)" >&2
       return 1
       ;;
   esac

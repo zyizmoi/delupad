@@ -154,7 +154,7 @@ system appearances (see `platforms/macos/dmgtools/README.md`).
 Final design: the owner-picked ruled-paper background with three rising
 z marks, wired in `platforms/macos/dmg-background.svg` (final-*.png here).
 `delupad-final.dmg` beside these previews is a real disk image built from a
-stand-in fixture app bundle (the ad-hoc signed test app the beta-host tests
+stand-in fixture app bundle (the ad-hoc signed test app the installer tests
 use), passing `platforms/macos/check-dmg.sh`. Earlier concept previews and
 images from the previous round also remain in this folder, untouched.
 """

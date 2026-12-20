@@ -217,7 +217,7 @@ pub(crate) mod feed {
 
     /// The manifest payload inside the `{payload, signature}` envelope, once the
     /// signature over the payload bytes verifies under `pubkey`. The signer signs the
-    /// exact bytes it ships (scripts/release-feed.sh), so no canonical JSON form has to
+    /// exact bytes it ships (the maintainer's release-feed script), so no canonical JSON form has to
     /// agree between the signer and this verifier.
     fn verified_payload(envelope: &[u8], pubkey: &[u8; 32]) -> Result<Vec<u8>, FeedError> {
         if envelope.len() > MAX_MANIFEST_BYTES {

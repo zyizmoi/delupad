@@ -6,7 +6,7 @@
 #   cp scripts/release-feed.local.example.sh .release-feed-local.sh
 #
 # then replace the public key placeholder (the feed base is already the install host's). `scripts/release.sh` (WITH_UPDATER=1 dev builds),
-# `scripts/mac-dev.sh` and `scripts/release-feed.sh` source it. The real feed
+# `scripts/mac-dev.sh` source it; the maintainer's release-feed script reads the same file. The real feed
 # URL lives in that untracked copy; this template shows the install host's feed directory.
 #
 # DELU_FEED_BASE: the beta host's feed directory (no trailing slash), e.g.
@@ -14,7 +14,7 @@
 # The appcast is $DELU_FEED_BASE/appcast.xml, the signed manifest is
 # $DELU_FEED_BASE/beta.json, and the notes page is $DELU_FEED_BASE/../notes/<version>.html.
 # The signed update archives are not on this host: they are assets of the version's GitHub
-# Release (scripts/release-feed.sh points the appcast and the manifest at them).
+# Release (the release-feed script points the appcast and the manifest at them).
 DELU_FEED_BASE="https://delupad.app/beta"
 
 # DELU_RELEASE_PUBKEY_B64: the Ed25519 public key of the Sparkle signing keypair
