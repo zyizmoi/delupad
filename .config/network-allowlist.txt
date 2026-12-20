@@ -31,8 +31,8 @@ us.aws.cdn.hf.co
 # Delu Sync has no row: the app has no built-in server, and a server the user types needs
 # none, exactly as a typed git remote does not.
 
-# The install host (named once, in platforms/beta-host/INSTALL_HOST). Not an
-# app call: the tester runs platforms/beta-host/install.sh themselves (curl .../install.sh | sh)
+# The install host (named once, in scripts/INSTALL_HOST). Not an
+# app call: the tester runs scripts/install.sh themselves (curl .../install.sh | sh)
 # and the app never fetches this host. The release files come from the GitHub Releases of
 # zyizmoi/delupad (github.com, allowed below). See docs/architecture/network.md.
 # The same host will serve the opt-in update feed (/beta/appcast.xml, /beta/beta.json,

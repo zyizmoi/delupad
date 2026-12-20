@@ -1,6 +1,6 @@
 # Delupad for the web
 
-The website's example notebooks (`site/public/notebooks/`, not in this repo) run Delupad itself, compiled for wasm32. The web and desktop apps share their source. GPUI's single-threaded web backend in `vendor/gpui/crates/gpui_platform_web` builds on the stable toolchain.
+The website's example notebooks (the website lives in its own repository, not this one) run Delupad itself, compiled for wasm32. The web and desktop apps share their source. GPUI's single-threaded web backend in `vendor/gpui/crates/gpui_platform_web` builds on the stable toolchain.
 
 ## Platform differences
 
@@ -29,7 +29,7 @@ DELU_WEB_CONNECT_ORIGINS="https://sync.example.com" platforms/web/build.sh <dire
 
 Settings › Sync › Delu Sync › Advanced says so plainly, so an unlisted own-server address never fails silently.
 
-The site (`site/`) does not embed or serve the app, and no web release is hosted today; the output directory is for a host the maintainer picks. Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. The fonts are embedded in the Wasm (`assets/fonts/delu`) and registered with the text system before the first frame, so startup waits on no font request: the page preloads only the Wasm and the library bundle, and the dev server `scripts/web-serve.py` (started by `scripts/web-dev.sh`) marks every response no-cache (QA 56 E1) while the Wasm URL carries a content hash.
+The website (its own repository) does not embed or serve the app, and no web release is hosted today; the output directory is for a host the maintainer picks. Compressed transfers are about 7 MB of Wasm (Brotli) and 2 MB of fonts. The fonts are embedded in the Wasm (`assets/fonts/delu`) and registered with the text system before the first frame, so startup waits on no font request: the page preloads only the Wasm and the library bundle, and the dev server `scripts/web-serve.py` (started by `scripts/web-dev.sh`) marks every response no-cache (QA 56 E1) while the Wasm URL carries a content hash.
 ### No service worker
 
 The web build has no service worker, and does not need one: the app is a static bundle, the Wasm URL carries a content hash (`build.sh`), and `_headers` makes the page and its JS glue revalidate on every load. A worker is the one thing that can keep an old `index.html` or glue beside a newer Wasm; that pairing fails at instantiate time with a WebAssembly LinkError (QA 57 on a leftover origin at `127.0.0.1:8791`). So `index.html` asks `navigator.serviceWorker.getRegistrations()` on every load, and when an origin still holds a registration (from an older build, another app, or a proxy) it unregisters it, deletes the origin's Cache Storage (only worker caches: IndexedDB and localStorage hold the user's library and settings and are left alone), and reloads once into the network build. The reloaded page deletes caches once more, because the old worker can re-add its navigation cache while the reload passes through it. The cleanup is small, runs in a fresh page only, and is inert on a clean origin. Do not add a caching worker later without folding the build hash into its cache name and deleting old caches on activate.
@@ -43,14 +43,4 @@ Persona materials live in the private `marketing/mock-users/<name>/` directory. 
 3. Open it once with a devtools build (`tools/harness/run.py` with `FDL_LIB_NAME="Delu Notes"`, the web build's folder name), which writes `.delu/library/` (the order kept in `.delu/library/meta`, the hotkey off in `shortcuts.json`). Bundle that copy, without `.delu/library/local/` and the window size in `.delu/library/settings.json`.
 4. Run `platforms/web/bundle.py <library> <directory>/libraries/<name>.qmdb`. It copies the pictures (`.assets/` and every other picture) to `libraries/<name>/` and lists them for fetching on first display. Bundles are zlib-compressed (they start with `QMZ1`) because static hosting does not compress `.qmdb`. `--inline-pictures` packs the pictures inside instead, for a bundle unpacked onto a disk (the first-launch demo of the desktop and Android builds, `platforms/web/demo_bundle.py`).
 
-Open a library at `/demo/?lib=<name>`. To add a persona, generate the bundle, add an `index.html` modeled on an existing notebook and a 1280×800 devtools screenshot named `home.webp` in `site/public/notebooks/<name>/`, and add the entry to `notebooks/data.js`. The home page currently shows only Han Meimei (one `article.showcase` in `main.live`).
-
-## Website
-
-- `site/public/index.html` opens with the title, introduction and downloads. Next comes "Browse someone's notebook": a heading, one line of introduction, and Han Meimei's window right under it (the site shows this one example). Each persona's own page `site/public/notebooks/<name>/index.html` uses the same layout for one notebook.
-- Window styling follows measurements from a macOS 26 screenshot: continuous corners with a 23 pt curve (visually about a 16 pt radius), 14 pt traffic lights spaced 23 pt apart, with the first center at (26.75, 23.75). The webpage draws the controls. The web app reserves 92 pt as on macOS (`theme::TRAFFIC_LIGHTS_W`).
-- On desktop, a window loads the app at `/demo/?lib=<name>` when it enters the viewport; nothing loads with the page itself. Only one instance runs at a time. Starting another releases the offscreen one, which restarts on return. A transparent overlay lets the wheel scroll the page. A press removes the overlay and is handed to the app, whichever button it is (holding the wheel to pan a board works too). Moving the pointer out of the window restores it. Mobile shows `home.webp`.
-- `site/public/window-resize.js` supplies resize behavior and styles. White outer handles resize the centered window horizontally on either side and vertically at the bottom. Double-click a handle to reset. Minimum size is 560×420. On first appearance the window briefly narrows and springs back, with a hint below. Resizing once sets `demo-resized` in localStorage to suppress the hint. These controls are desktop-only.
-- The top GitHub button initially displays 1.9k stars, then fetches the live count from GitHub and caches it in the browser for one hour.
-- The footer has another group of download buttons (`section.cta`).
-- Persona descriptions in five languages live in `site/public/notebooks/data.js`.
+Open a library at `/demo/?lib=<name>`. The notebook pages, their screenshots and the persona list live in the website repository.

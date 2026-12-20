@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Proves platforms/beta-host/install.sh on Linux for real, in debian:stable-slim containers
+# Proves scripts/install.sh on Linux for real, in debian:stable-slim containers
 # (aarch64 natively, x86_64 under emulation), against a local copy of the bucket layout.
 # Docker only: it changes no Docker context or OrbStack setting, starts nothing on the host, and
 # the web server lives inside each container on 127.0.0.1:8852 (a high port; install.sh downloads over plain http only from a loopback address).
@@ -40,7 +40,7 @@ for tarball in "$dir"/delu-pad-*-x86_64.tar.gz "$dir"/delu-pad-*-aarch64.tar.gz;
   printf '%064d  releases/%s/%s\n' 0 "$version" "$base" >>"$work/bucket-bad/SHA256SUMS"
 done
 [ -n "$version" ] || die "no delu-pad-*-x86_64|aarch64.tar.gz in $dir"
-cp platforms/beta-host/install.sh "$work/bucket/install.sh"
+cp scripts/install.sh "$work/bucket/install.sh"
 
 status=0
 for platform in "${platforms[@]}"; do # nonempty-array

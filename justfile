@@ -70,11 +70,11 @@ test-affected *args:
 test *args:
     cargo test "$@"
 
-# The script self-tests: the Python unit tests in scripts/tests and tools/perf, the beta host and packaging checks.
+# The script self-tests: the Python unit tests in scripts/tests and tools/perf, the installer and packaging checks.
 test-scripts:
     python3 -m unittest discover -s scripts/tests -p '*_test.py'
     python3 -m unittest discover -s tools/perf -p 'test_*.py'
-    scripts/test-beta-host.sh
+    scripts/test-install.sh
     scripts/test-packaging.sh
 
 # The build stamp's rules: untracked files are clean, tracked changes are -dirty, the versionCode only grows (scripts/test-version.sh).

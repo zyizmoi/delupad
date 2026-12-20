@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs inside a debian:stable-slim container (scripts/test-beta-linux.sh starts it, one per arch);
 # never on the host. Serves the fixture bucket on 127.0.0.1 inside the container (install.sh
-# downloads over plain http only from a loopback address), runs platforms/beta-host/install.sh
+# downloads over plain http only from a loopback address), runs scripts/install.sh
 # as an ordinary user, and checks what lands, upgrade, the running-app refusal and a checksum
 # mismatch. Prints a transcript; exits non-zero when any check fails.
 set -uo pipefail

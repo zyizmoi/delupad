@@ -93,7 +93,7 @@ The guide in the app (`Learn/Network and privacy.md`) and [docs/architecture/net
 | `apps/delu-pad/` | The GPUI app (desktop, web, Android): windows, editor, sidebar and settings |
 | `apps/delu-cli/` | The `delu` command line for scripts and agents |
 | `crates/` | Core crates with no UI: `delu-md`, `delu-doc` (the document engine), `delu-core`, `delu-annot`, `delu-ai`, `delu-llm`, `delu-embed`, `delu-graph`, `delu-sync`, `delu-crypt`, `delu-git`, `delu-reader` and more |
-| `platforms/` | Per-OS packaging and the web build (`android`, `beta-host`, `linux`, `macos`, `web`, `windows`) |
+| `platforms/` | Per-OS packaging and the web build (`android`, `linux`, `macos`, `web`, `windows`) |
 | `vendor/` | A pinned snapshot of Zed's GPUI with our patches ([vendor/PATCHES.md](vendor/PATCHES.md)) |
 | `design/` | Mockups and design notes |
 | `docs/` | The brief, architecture, development and release docs: start at [docs/README.md](docs/README.md) |
