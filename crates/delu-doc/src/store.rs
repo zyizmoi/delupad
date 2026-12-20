@@ -9067,6 +9067,10 @@ thread_local! {
     pub(crate) static AFTER_WALK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     /// Times `load_meta` took the device files in again.
     pub(crate) static META_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Run before a rename follows its links into each file (`relink_one`), where this thread holds
+    /// no lock: what another window does there, however fast or slow the machine is.
+    pub(crate) static BEFORE_RELINK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(not(test))]

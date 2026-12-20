@@ -997,6 +997,12 @@ impl Store {
         locked: bool,
         pre: Option<(String, Document)>,
     ) {
+        #[cfg(test)]
+        crate::store::BEFORE_RELINK.with(|h| {
+            if let Some(f) = h.borrow_mut().as_mut() {
+                f();
+            }
+        });
         let k = c.id.as_str();
         if !self.index.contains_key(k) {
             return;
@@ -1089,6 +1095,126 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A rename that rewrites many notes does not hold the library's lock for all of them: a save of
+    /// another note made between two of its files goes through at once. Each file's rewrite takes the
+    /// lock itself (`relink_one`), so a save waits for one file at most, never for the whole rename.
+    /// Not a ratio of two times: before each file the other window saves and the rename waits for that
+    /// save to land (a save held up by the rename would never land, and the wait gives up).
+    fn between_the_files_of_a_rename_another_window_saves(name: &str, link: &str) {
+        use crate::editor::core::{Core, Pos, Selection};
+        use crate::model::BlockKind;
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        use std::time::Duration;
+
+        let dir = crate::vfs::temp_dir().join(format!(
+            "fdl-test-relink-lock-{name}-{}",
+            uuid::Uuid::new_v4()
+        ));
+        for d in ["Journal", "Essays", "Other"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+        }
+        std::fs::write(dir.join("Essays/Note.md"), "# Note\n\nBody.\n").unwrap();
+        std::fs::write(dir.join("Other/Free.md"), "# Free\n\nBody.\n").unwrap();
+        const LINKERS: usize = 40;
+        for i in 0..LINKERS {
+            std::fs::write(
+                dir.join(format!("Journal/Day {i}.md")),
+                format!("# Day {i}\n\nsee {link}\n"),
+            )
+            .unwrap();
+        }
+        let mut s = crate::store::Store::open_at(dir.clone()).unwrap();
+        let entries = s.list();
+        let id = |rel: &str| {
+            entries
+                .iter()
+                .find(|e| e.meta.rel == rel)
+                .unwrap()
+                .id
+                .clone()
+        };
+        let (note, free) = (id("Essays/Note.md"), id("Other/Free.md"));
+
+        // The other window: its own store on the same library, saving the free note on request.
+        let (ask, asked) = channel::<usize>();
+        let (done, landed) = channel::<()>();
+        let window = {
+            let (dir, free) = (dir.clone(), free.clone());
+            std::thread::spawn(move || {
+                let mut other = crate::store::Store::open_at(dir).unwrap();
+                other.list();
+                while let Ok(n) = asked.recv() {
+                    let mut doc = other.load_for_edit(&free, false).unwrap();
+                    let i = doc
+                        .blocks
+                        .iter()
+                        .rposition(|b| matches!(b.kind, BlockKind::Text) && !b.text.is_empty())
+                        .unwrap();
+                    let at = doc.blocks[i].id;
+                    let end = doc.blocks[i].text.len();
+                    let mut core = Core::new(doc);
+                    core.sel = Selection::caret(Pos::new(at, end));
+                    core.insert_text(&format!(" {n}"));
+                    doc = core.doc.clone();
+                    other.save_editor(&free, &doc).unwrap();
+                    if done.send(()).is_err() {
+                        break;
+                    }
+                }
+            })
+        };
+        let saved = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let stuck = std::rc::Rc::new(std::cell::Cell::new(false));
+        crate::store::BEFORE_RELINK.with(|h| {
+            let (saved, stuck) = (saved.clone(), stuck.clone());
+            *h.borrow_mut() = Some(Box::new(move || {
+                if stuck.get() {
+                    return;
+                }
+                ask.send(saved.get()).unwrap();
+                match landed.recv_timeout(Duration::from_secs(60)) {
+                    Ok(()) => saved.set(saved.get() + 1),
+                    Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => {
+                        stuck.set(true);
+                    }
+                }
+            }));
+        });
+        s.rename(&note, "Renamed").unwrap();
+        crate::store::BEFORE_RELINK.with(|h| *h.borrow_mut() = None);
+        let _ = window.join();
+        assert!(
+            !stuck.get(),
+            "a save made between two files of a rename waited for the whole rename"
+        );
+        assert_eq!(
+            saved.get(),
+            LINKERS,
+            "the other window saved before each file of the rename"
+        );
+        let free_text = std::fs::read_to_string(dir.join("Other/Free.md")).unwrap();
+        assert!(
+            free_text.contains(&format!(" {}", LINKERS - 1)),
+            "the last save landed: {free_text:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_save_made_during_a_big_rename_waits_for_a_file_not_for_the_rename() {
+        between_the_files_of_a_rename_another_window_saves("wiki", "[[Note]] and [[Note|n]]");
+    }
+
+    /// Standard Markdown links took the document-serialisation path, which wrote under the rename's
+    /// whole-library lock; they must take the same per-file ticket and short lock as wikilinks.
+    #[test]
+    fn a_save_made_during_a_big_rename_with_markdown_links_waits_for_a_file_not_for_the_rename() {
+        between_the_files_of_a_rename_another_window_saves(
+            "markdown",
+            "[Note](../Essays/Note.md) and [n](../Essays/Note.md#Goals)",
+        );
+    }
 
     fn names(rels: &[&'static str]) -> Names {
         Names::new(rels.iter().copied())
