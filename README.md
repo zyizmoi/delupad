@@ -106,39 +106,21 @@ User-facing strings go through `tr(zh, en)` in the app. English is the default a
 
 ## Dev builds
 
-Run these from the repo root. [just](https://just.systems) runs them (`brew install just`); `just` or `just --list` lists every recipe. Each recipe runs the script in the last column, and `NAME=VALUE` arguments become environment variables for it: `just web PORT=8840`, `just dev LIB=target/dev-library`. Watch mode needs `brew install watchexec`.
+Run these from the repo root with [just](https://just.systems) (`brew install just`); `just --list` shows every recipe. `NAME=VALUE` arguments become environment variables, e.g. `just web PORT=8840`. Dev builds open a demo library under `target/`, never your own notes.
 
-| Command | What it does | Runs |
-|---|---|---|
-| `just mac` | Debug run of the mac app: the show-off demo library (`platforms/web/delu-demo`: 152 linked notes with margin notes, tensions, proposals and pins), copied into `target/demo-home`. `LIB=target/dev-library` opens the old scratch library instead. Never your own notes | `scripts/mac-dev.sh` |
-| `just dev` | The same, with watch: rebuilds and relaunches when `apps/delu-pad/src`, `apps/delu-pad/assets`, `vendor`, `crates/` or a Cargo file changes. Output in `target/mac-dev.log` | `scripts/mac-dev.sh` with `WATCH=1` |
-| `just dev-demo` | Alias for the default of `just dev` (the demo library in `target/demo-home`). `RESET=1` copies it again, `WATCH=1` rebuilds on change | `scripts/mac-demo.sh` |
-| `just dev-release` | Release build of the mac app on the demo library, once. `just dev-release WATCH=1` rebuilds on change | `scripts/mac-dev.sh` with `RELEASE=1` |
-| `just app` | Release build bundled as `target/delu-mac/Delupad.app` (ad-hoc signed), then opened. Opening needs `DELU_HOME` on a scratch library, or `DELU_OWNER_REAL_LIBRARY=1` for the maintainer's real library. `OPEN=0` builds without opening | `scripts/mac-app.sh` |
-| `just web` | Web dev build on `http://127.0.0.1:8791` (`PORT` changes it), rebuilt on changes. The open page reloads when a build lands. The dev server sends `Cache-Control: no-cache` on every file, and the wasm URL carries its content hash, so a reload never gets an older build (QA 56 E1) | `scripts/web-dev.sh` with `WATCH=1` |
-| `just web-demo` | The show-off library as the default library of the quick web build, on `http://127.0.0.1:8792` (`PORT` changes it). Shares `target/web-dev` with `just web` and skips its own build while that one watches; `SKIP_BUILD=1` only serves. The browser keeps its copy of the library: `/reset` starts it again | `scripts/web-demo.sh` |
-| `just web-release` | Release web build in `target/web-release` | `scripts/web-build.sh` |
-| `just beta-mac` | Beta macOS package for the beta host: ad-hoc signed, not notarized, no key in the build, sync greyed out | `scripts/beta-mac.sh` |
-| `just beta-linux` | Beta Linux AppImage: no key in the build, sync greyed out | `scripts/beta-linux.sh` |
-| `just linux` | Linux release build (tarball and AppImage) in a container. `--arch aarch64` for arm64, `--distro-matrix` for the pinned smoke matrix | `scripts/linux-build.sh` |
-| `just android` | Debug APK (with the Perf HUD) on an emulator: builds, boots `AVD` (default `delu_phone`) if no device is attached, installs, launches `app.delu.pad` and follows its logcat. `ATTACH_ORCA=1` also runs `orca emulator attach` | `scripts/android-dev.sh` |
-| `just apk` | Debug APK only (with the Perf HUD), into `target/android/delu-pad-<stamp>-arm64-debug.apk` (and the stable `target/android/delu-pad-latest.apk` link; [versioning](docs/development/versioning.md)) | `scripts/android-build.sh` |
-| `just proxy` | Dev proxy for live AI in the web build, on `http://127.0.0.1:8830`; reads the `delu-pad-dev` keychain key. Serves only the app's endpoints, and only pages on the web dev page's port (8791 unless `PAGE_PORT` says otherwise); `--allow-port` overrides. Flags pass through: `just proxy --allow-port 8840` | `scripts/dev-proxy` |
-| `just web-ai` | Dev proxy plus the web dev build together; prints `http://127.0.0.1:8791/?debug&ai=proxy`, which preselects "OpenCode Go via dev proxy". `PORT` changes the page port, `PROXY_PORT` moves both the proxy and the page's build-time URL/CSP (dev only; a release build names no localhost). `WATCH=0` stops watching. Reuses a proxy already running, stops its own on exit | `scripts/web-ai.sh` |
-| `just keys` | Dev API keys in the Keychain: `just keys set anthropic`, `list`, `rm` (see [API keys](#api-keys-for-development)) | `scripts/keys.sh` |
-| `just ci` | The CI: the DAG in `cicd/ci.yaml`, run with Dagu | `scripts/ci-local.sh` |
-| `just hot` | Opt-in hot patching of the native macOS app on the demo library, the same seed `just dev` opens in `target/demo-home`. `LIB=target/dev-library` opens the old scratch library; `DRY_RUN=1` prints `DELU_HOME` and stops without building or launching. Launches the GUI (see the hot-reload notes). Its first full build goes through the pueue queue; `dx serve` and its patch rebuilds stay outside it | `scripts/mac-hot.sh` |
-| `just ci-ui` | Dagu's web UI for the DAGs, on `http://127.0.0.1:8099` | `dagu server` ([cicd/README.md](cicd/README.md)) |
-| `just owner-release` | Cut the next alpha or beta release tag on `main`. Alpha is for the maintainer's own devices with the maintainer's key and stays local only. Beta is for testers with no key. `--dry-run` prints the plan ([versioning](docs/development/versioning.md#owner-releases)) | `scripts/release-internal.sh` |
-| `?debug` (dev builds only) | Web URL flag: development options, the local fake provider and, with `scripts/dev-proxy`, the dev-key providers. Release builds ignore it. | web page |
-| `?input=touch` | Web URL flag: forces touch input (`?input=pointer` forces the mouse), for testing | web page |
-| `?ai=proxy` | Web URL flag, dev build with `?debug`: preselects "OpenCode Go via dev proxy" (`just web-ai` prints the address) | web page |
-| `?lib=<name>` | Web URL flag: opens the library bundled as `libraries/<name>.qmdb` (default `delu-demo`; the build also carries `delu`, the 412-note mockup library, and quick builds carry `delu-graph`) | web page |
-| `?demo=mobile` | Web URL flag: the phone and tablet components instead of the app | web page |
+| Command | What it does |
+|---|---|
+| `just dev` | Debug mac app on the demo library; rebuilds and relaunches when the code changes (`just mac` runs it once). Needs `brew install watchexec` |
+| `just web` | Web dev build on `http://127.0.0.1:8791`, rebuilt on changes |
+| `just web-ai` | The web dev build plus the dev proxy, for live AI with your [dev keys](#api-keys-for-development) |
+| `just android` | Debug APK on an emulator or attached phone; `just apk` only builds it |
+| `just linux` | Linux tarball and AppImage, built in a container |
+| `just keys` | Manage dev API keys in the Keychain |
+| `just ci` | The full CI (`cicd/ci.yaml`) on Dagu |
 
-Every dev recipe carries the **Perf HUD**: `just dev`, `mac`, `dev-release`, `dev-demo`, `hot`, `web`, `web-demo`, `web-ai`, `android`, `apk`, `apk-personal` and `linux-personal`, plus `PERF_HUD=1 just android-check`. Press `⌘⇧P` (`Ctrl+Shift+P` on a PC), or `⌘⌥⇧P` where a browser keeps the first; the first press in a dev build also turns developer mode on. The web build has no process to sample, so it leaves the CPU, memory and wake-up line out. No release or CI build has it (`cargo xtask guard no-perf-hud`). Each command's startup banner prints the key. [docs/development/perf-hud.md](docs/development/perf-hud.md) has the details.
+Useful web URL flags: `?debug` (developer options, dev builds only), `?input=touch` (touch input), `?lib=<name>` (a bundled library).
 
-By default, changing Rust code rebuilds and relaunches the app (`just dev`) or rebuilds the page (`just web`). `just hot` patches a running native app instead; it is opt-in and never in a release build. Theme CSS files reload live: a `.css` file in the library's `themes/` folder takes effect while the app runs, with no rebuild. The web dev page's reload poll goes only into the dev copy of `index.html` in `target/web-dev`; the release build never has it.
+Dev builds include a **Perf HUD**: press `⌘⇧P` (`Ctrl+Shift+P` on a PC). Release builds never carry it. See [docs/development/perf-hud.md](docs/development/perf-hud.md).
 
 ## API keys for development
 
