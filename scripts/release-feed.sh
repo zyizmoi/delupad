@@ -3,8 +3,13 @@
 # appcast + shared signed manifest + update archives), ready for
 # scripts/beta-upload.sh --feed-dir. Dry-run by default: it prints the plan and
 # writes nothing. --go writes only the local staging tree under
-# target/release-feed/<version>/; uploading stays beta-upload.sh's separate,
+# target/release-feed/<version>/; publishing stays beta-upload.sh's separate,
 # owner-confirmed --go step. Nothing here deploys, uploads or touches DNS.
+#
+# Where things end up: the update archives are assets of the version's GitHub Release (the
+# appcast enclosures and the manifest point at its download addresses, from
+# scripts/lib/beta-host.sh); the appcast, the notes page and beta.json are pointers on the
+# owner's install host (DELU_FEED_BASE below).
 #
 #   scripts/release-feed.sh 0.2.0-beta.2 --macos-zip <dist/...-macos-arm64-...zip>
 #                           [--macos-zip <...x86_64 zip>] [--linux-appimage <file>]
@@ -55,6 +60,8 @@ case $VERSION in
 esac
 [ ${#MAC_ZIPS[@]} -gt 0 ] || die "give at least one --macos-zip (the release.sh updater zip for this version)"
 
+. scripts/lib/beta-host.sh
+beta_host_load
 FEED_BASE="<beta-host>/beta"
 if [ -f .release-feed-local.sh ]; then
   . ./.release-feed-local.sh
@@ -64,6 +71,7 @@ case $FEED_BASE in
   *\<*) [ "$GO" = 0 ] || die ".release-feed-local.sh still has the <beta-host> placeholder; fill it in (scripts/release-feed.local.example.sh)" ;;
 esac
 ROOT=${FEED_BASE%/beta}
+ARTIFACT_BASE="$BETA_RELEASES_URL/download/v$VERSION"
 NOTES_MD="docs/releases/$VERSION.md"
 STAGE="target/release-feed/$VERSION"
 WORK="target/release-feed/$VERSION.work"
@@ -96,17 +104,17 @@ printf 'Delupad release feed plan\n'
 printf '  version:  %s\n' "$VERSION"
 printf '  feed:     %s/appcast.xml (Sparkle) and %s/beta.json (shared manifest)\n' "$FEED_BASE" "$FEED_BASE"
 printf '  notes:    %s/notes/%s.html\n' "$ROOT" "$VERSION"
-printf '  mode:     %s\n' "$([ "$GO" = 1 ] && echo 'WRITE STAGING (local only; upload stays beta-upload.sh --go)' || echo 'DRY RUN (nothing is written or signed; pass --go to write the staging tree)')"
+printf '  mode:     %s\n' "$([ "$GO" = 1 ] && echo 'WRITE STAGING (local only; publishing stays beta-upload.sh --go)' || echo 'DRY RUN (nothing is written or signed; pass --go to write the staging tree)')"
 SEEN_KEYS=""
 for zip in "${MAC_ZIPS[@]}"; do  # nonempty-array
   key=$(artifact_key "$(basename "$zip")")
   [ -n "$key" ] || die "cannot read the arch from $zip"
   case " $SEEN_KEYS " in *" $key "*) die "two zips for $key" ;; esac
   SEEN_KEYS="$SEEN_KEYS $key"
-  printf '  macos:    %s -> releases/%s/%s (sha256 %s)\n' "$zip" "$VERSION" "$(basename "$zip")" "$(shasum -a 256 "$zip" | cut -d' ' -f1)"
+  printf '  macos:    %s -> %s/%s (sha256 %s)\n' "$zip" "$ARTIFACT_BASE" "$(basename "$zip")" "$(shasum -a 256 "$zip" | cut -d' ' -f1)"
 done
 if [ -n "$LINUX_APPIMAGE" ]; then
-  printf '  linux:    %s -> releases/%s/%s (sha256 %s)\n' "$LINUX_APPIMAGE" "$VERSION" "$(basename "$LINUX_APPIMAGE")" "$(shasum -a 256 "$LINUX_APPIMAGE" | cut -d' ' -f1)"
+  printf '  linux:    %s -> %s/%s (sha256 %s)\n' "$LINUX_APPIMAGE" "$ARTIFACT_BASE" "$(basename "$LINUX_APPIMAGE")" "$(shasum -a 256 "$LINUX_APPIMAGE" | cut -d' ' -f1)"
 fi
 for y in ${YANKS[@]+"${YANKS[@]}"}; do
   printf '  yanked:   %s\n' "$y"
@@ -151,7 +159,7 @@ for zip in "${MAC_ZIPS[@]}"; do  # nonempty-array
   cp "$STAGE/notes/$VERSION.html" "$WORK/$(basename "$zip" .zip).html"
 done
 "$TOOLS/generate_appcast" "$WORK" \
-  --download-url-prefix "$ROOT/releases/$VERSION/" \
+  --download-url-prefix "$ARTIFACT_BASE/" \
   --release-notes-url-prefix "$ROOT/notes/"
 [ -f "$WORK/appcast.xml" ] || die "generate_appcast wrote no appcast.xml in $WORK"
 
@@ -213,10 +221,10 @@ fi
 # (sign_update -p prints only the signature; the private key never leaves the keychain).
 # The envelope is {payload, signature} over the exact payload bytes, the shape
 # update::feed::evaluate verifies.
-python3 - "$VERSION" "$ROOT" "$STAGE" "$WORK/manifest-payload.json" "$TOOLS/sign_update" ${YANKS[@]+"${YANKS[@]}"} <<'PY'
+python3 - "$VERSION" "$ROOT" "$STAGE" "$WORK/manifest-payload.json" "$TOOLS/sign_update" "$ARTIFACT_BASE" ${YANKS[@]+"${YANKS[@]}"} <<'PY'
 import base64, hashlib, json, pathlib, re, subprocess, sys, time
-version, root, stage = sys.argv[1], pathlib.Path(sys.argv[2]), pathlib.Path(sys.argv[3])
-payload_path, sign_update, yanked = pathlib.Path(sys.argv[4]), sys.argv[5], sys.argv[6:]
+version, root, stage = sys.argv[1], sys.argv[2], pathlib.Path(sys.argv[3])
+payload_path, sign_update, artifact_base, yanked = pathlib.Path(sys.argv[4]), sys.argv[5], sys.argv[6], sys.argv[7:]
 
 def signature_of(path: pathlib.Path) -> str:
     out = subprocess.run([sign_update, "-p", str(path)], capture_output=True, text=True, check=True).stdout
@@ -244,7 +252,7 @@ for path in sorted((stage / "releases" / version).iterdir()):
         continue
     data = path.read_bytes()
     artifacts[key] = {
-        "url": f"{root}/releases/{version}/{path.name}",
+        "url": f"{artifact_base}/{path.name}",
         "sha256": hashlib.sha256(data).hexdigest(),
         "size": len(data),
         "signature": signature_of(path),
@@ -286,5 +294,5 @@ PY
 
 printf 'Staging tree: %s\n' "$STAGE"
 find "$STAGE" -type f | sort | sed 's/^/  /'
-printf 'Upload with: scripts/beta-upload.sh --feed-dir %s <unsigned .dmg> [...] (review its dry run first)\n' "$STAGE"
+printf 'Publish with: scripts/beta-upload.sh --feed-dir %s <unsigned .dmg> [...] (review its dry run first; add --go --host after the owner says go)\n' "$STAGE"
 

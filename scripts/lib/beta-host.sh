@@ -1,31 +1,38 @@
 # shellcheck shell=bash
 # shellcheck disable=SC2034 # sourced: the scripts that source this file read the variables it sets
-# The beta download address, for the scripts that name it (beta-upload.sh, beta-ratelimit.sh).
-# Its one written home for testers is the BASE_URL default in platforms/beta-host/install.sh (a
-# tester pipes that file to sh, so it cannot source anything); this reads it from there instead of
-# repeating it. The Worker's base path (platforms/beta-host/worker/src/host.ts, DOWNLOADS_BASE_PATH)
-# is the one other copy, and scripts/test-beta-host.sh fails when it differs. Sourced by bash.
+# The two addresses of a beta, for the scripts that name them (beta-upload.sh, beta-ratelimit.sh,
+# test-beta-host.sh). Each has one written home, and this reads it from there instead of repeating it:
+#   - the install host, which serves install.sh and the update feed and nothing else, in
+#     platforms/beta-host/INSTALL_HOST (a placeholder until the owner names the domain);
+#   - the releases address, where every release file lives, in the RELEASES_URL line of
+#     platforms/beta-host/install.sh (a tester pipes that file to sh, so it cannot source anything).
+# Sourced by bash.
 
 # beta_host_load: sets
-#   BETA_BASE_URL     https://<host>[/<prefix>], where install.sh, SHA256SUMS and releases/ live
-#   BETA_PATH_PREFIX  the path the Worker serves the downloads under: empty at the root of the host
-#   BETA_INSTALL_CMD  the one-line installer a tester runs
+#   BETA_HOST          the install host, without a scheme
+#   BETA_INSTALL_CMD   the one-line installer a tester runs
+#   BETA_RELEASES_URL  https://github.com/<owner>/<repo>/releases, where the release files are
+#   BETA_REPO          <owner>/<repo>, for gh
 beta_host_load() {
-  local root installer rest
+  local root installer
   root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd) || return 1
   installer=$root/platforms/beta-host/install.sh
-  BETA_BASE_URL=$(sed -n 's/^BASE_URL=\${DELU_BETA_URL:-\(.*\)}$/\1/p' "$installer")
-  case $BETA_BASE_URL in
-    https://*[!/]) ;;
-    *)
-      echo "beta-host.sh: could not read an https://<host>[/<prefix>] default for BASE_URL from $installer" >&2
+  BETA_HOST=$(cat "$root/platforms/beta-host/INSTALL_HOST")
+  case $BETA_HOST in
+    "" | *[!A-Za-z0-9.-]* | .* | *. | -*)
+      echo "beta-host.sh: platforms/beta-host/INSTALL_HOST must hold one host name and nothing else (no newline, no scheme)" >&2
       return 1
       ;;
   esac
-  rest=${BETA_BASE_URL#https://}
-  case $rest in
-    */*) BETA_PATH_PREFIX=/${rest#*/} ;;
-    *) BETA_PATH_PREFIX="" ;;
+  BETA_RELEASES_URL=$(sed -n 's/^RELEASES_URL=\${DELU_BETA_URL:-\(.*\)}$/\1/p' "$installer")
+  case $BETA_RELEASES_URL in
+    https://github.com/*/*/releases) ;;
+    *)
+      echo "beta-host.sh: could not read an https://github.com/<owner>/<repo>/releases default for RELEASES_URL from $installer" >&2
+      return 1
+      ;;
   esac
-  BETA_INSTALL_CMD="curl -fsSL $BETA_BASE_URL/install.sh | sh"
+  BETA_REPO=${BETA_RELEASES_URL#https://github.com/}
+  BETA_REPO=${BETA_REPO%/releases}
+  BETA_INSTALL_CMD="curl -fsSL https://$BETA_HOST/install.sh | sh"
 }

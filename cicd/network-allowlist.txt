@@ -28,20 +28,18 @@ huggingface.co
 # The redirect target of its model download (observed 2026-12-04; a signed URL, no identifier sent)
 us.aws.cdn.hf.co
 
-# Delu Sync, our hosted server (only when the user turns Delu Sync on; a typed
-# own server needs no row, exactly as a typed git remote does not)
-delu-sync.example.workers.dev
+# Delu Sync has no row: the app has no built-in server, and a server the user types needs
+# none, exactly as a typed git remote does not.
 
-# Beta downloads (owner decision 13 Dec 2026): not an app call. The tester runs
-# platforms/beta-host/install.sh themselves (curl .../install.sh | sh); the app never
-# fetches this host. The beta downloads Worker serves the files from R2 and counts
-# downloads (file, version, country, curl or browser); the app sends nothing.
-# See docs/architecture/network.md and docs/beta/hosting.md.
+# The install host (a placeholder, named once in platforms/beta-host/INSTALL_HOST). Not an
+# app call: the tester runs platforms/beta-host/install.sh themselves (curl .../install.sh | sh)
+# and the app never fetches this host. The release files come from the GitHub Releases of
+# zyizmoi/delupad (github.com, allowed below). See docs/architecture/network.md.
 # The same host will serve the opt-in update feed (/beta/appcast.xml, /beta/beta.json,
-# /notes/<version>.html, /releases/<version>/<zip>) when the updater feature ships
-# after Developer ID signing. Shipped builds today make no such request: the feature
-# is compiled out (cargo xtask guard no-updater), and the feed URL itself is injected
-# from an untracked local config, never hard-coded in tracked sources.
+# /notes/<version>.html) when the updater feature ships after Developer ID signing; the
+# signed update archives are assets of the GitHub release. Shipped builds today make no
+# such request: the feature is compiled out (cargo xtask guard no-updater), and the feed
+# URL itself is injected from an untracked local config, never hard-coded in tracked sources.
 beta.example.com
 
 # Not a network call by the app: the user's own browser opens these on a click

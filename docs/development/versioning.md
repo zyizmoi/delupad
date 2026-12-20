@@ -194,7 +194,7 @@ same minor line:
 | Channel | Who | Key inside | Distribution | Example |
 | --- | --- | --- | --- | --- |
 | `alpha` (default) | the owner, on their own devices (Mac, Pixel, Surface) | embedded | **Local only**: built here, delivered over the tailnet, never uploaded or hosted anywhere, never in a feed | `0.2.0-alpha.1`, `0.2.0-alpha.2`, ... |
-| `beta` | beta testers | none, ever | the only hosted channel: macOS builds at beta.example.com with the one-line installer (see the [tester guide](../beta/tester-guide.md)), Linux builds sent by the beta runner | `0.2.0-beta.1`, `0.2.0-beta.2`, ... |
+| `beta` | beta testers | none, ever | the only hosted channel: macOS and Linux builds on GitHub Releases with the one-line installer (see the [tester guide](../beta/tester-guide.md)), Android builds sent by the beta runner | `0.2.0-beta.1`, `0.2.0-beta.2`, ... |
 
 The counters do not reset each other: after `v0.2.0-alpha.1` the next alpha is `alpha.2` and
 the next beta is still `beta.1`, on the same `0.2.0` line. [Semantic Versioning
@@ -242,8 +242,8 @@ commits since the last tag. It then, in order:
 
 It never pushes, publishes, uploads or deploys. That is the whole distribution rule for
 alpha: local tag, local build, tailnet delivery, nothing hosted. A beta is likewise only
-tagged locally here. Uploading a beta to the host is a separate step through
-`scripts/beta-upload.sh` (the beta host), and an alpha
+tagged locally here. Publishing a beta is a separate step through
+`scripts/beta-upload.sh` (a GitHub Release of the files; the install host only gets `install.sh` and the feed), and an alpha
 artefact must never be attached to a feed, a release or a host. If the script fails partway the changes stay
 uncommitted for inspection (`git status`); the preflight refuses to run again until the tree
 is clean.

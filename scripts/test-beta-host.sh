@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Local tests for platforms/beta-host/install.sh against a throwaway
-# file server on 127.0.0.1 (docs/beta/hosting.md). Builds a tiny fake
+# file server on 127.0.0.1 that has GitHub's release layout (latest/download/<file> and
+# download/<tag>/<file>). Builds a tiny fake
 # Delupad.app disk image, serves it with a generated SHA256SUMS, and
-# runs the real installer against it: happy path, bad hash, wrong arch,
+# runs the real installer against it: happy path, a named tag, bad hash, wrong arch,
 # and Delupad already running. The Linux path runs here too (DELU_BETA_OS=Linux
 # with a throwaway HOME, fixture tarballs); the real thing in Linux containers
-# is docs/beta/hosting.md's "Linux install check". Nothing leaves this machine, and the
+# is scripts/test-beta-linux.sh. Nothing leaves this machine (no GitHub, no gh, no cf), and the
 # server and fake processes started here are stopped again.
 set -euo pipefail
 export PATH="$HOME/.cargo/bin:$PATH"
@@ -14,16 +15,31 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 fail() { echo "test-beta-host: FAIL: $*" >&2; exit 1; }
 pass() { echo "test-beta-host: ok: $*"; }
 
-# The download base path is written twice, in the installer's BASE_URL default (read by the scripts
-# through scripts/lib/beta-host.sh) and in the Worker (worker/src/host.ts). They must agree.
+# The two addresses of a beta each have one written home (scripts/lib/beta-host.sh): the install host in
+# platforms/beta-host/INSTALL_HOST, and where the release files are in install.sh's RELEASES_URL line.
 . scripts/lib/beta-host.sh
 beta_host_load
-grep -q '^export const DOWNLOADS_BASE_PATH = ".*";$' platforms/beta-host/worker/src/host.ts || fail "could not read DOWNLOADS_BASE_PATH from platforms/beta-host/worker/src/host.ts"
-WORKER_PREFIX=$(sed -n 's/^export const DOWNLOADS_BASE_PATH = "\(.*\)";$/\1/p' platforms/beta-host/worker/src/host.ts)
-[ "$WORKER_PREFIX" = "$BETA_PATH_PREFIX" ] || fail "the Worker serves under '$WORKER_PREFIX' but install.sh downloads from $BETA_BASE_URL"
-[ "$BETA_BASE_URL" = "https://beta.example.com" ] || fail "install.sh's default base is $BETA_BASE_URL, not the root of beta.example.com"
-[ "$BETA_INSTALL_CMD" = "curl -fsSL https://beta.example.com/install.sh | sh" ] || fail "the tester command is '$BETA_INSTALL_CMD'"
-pass "install.sh and the Worker agree on the download base path (the root of the host)"
+[ "$BETA_RELEASES_URL" = "https://github.com/zyizmoi/delupad/releases" ] || fail "install.sh's default releases address is $BETA_RELEASES_URL, not the GitHub Releases of zyizmoi/delupad"
+[ "$BETA_INSTALL_CMD" = "curl -fsSL https://$BETA_HOST/install.sh | sh" ] || fail "the tester command is '$BETA_INSTALL_CMD'"
+printf '%s' "$BETA_HOST" | grep -q '^[A-Za-z0-9.-]*$' || fail "INSTALL_HOST is not one bare host name"
+[ "$(wc -l <platforms/beta-host/INSTALL_HOST | tr -d ' ')" = 0 ] || fail "platforms/beta-host/INSTALL_HOST must hold the host without a newline (the app builds its install command from it)"
+pass "install.sh names the GitHub Releases of zyizmoi/delupad; the install host has one home"
+
+# The tester guide shows the install command once, exactly as the scripts build it.
+[ "$(grep -c -F "$BETA_INSTALL_CMD" docs/beta/tester-guide.md)" = 1 ] || fail "docs/beta/tester-guide.md must show '$BETA_INSTALL_CMD' exactly once"
+pass "the tester guide shows the install command once"
+
+# The install host is a placeholder the owner has not named, and it stays in these places only. A new
+# file that names it fails here, so the list the owner reads stays true.
+HOST_PLACES=$( (git grep -l -F "$BETA_HOST" || true) | sort | tr '\n' ' ')
+HOST_ALLOWED="cicd/network-allowlist.txt docs/beta/tester-guide.md platforms/beta-host/INSTALL_HOST platforms/beta-host/worker/cloudflare.config.ts platforms/beta-host/worker/src/host.ts platforms/beta-host/worker/test/index.test.ts site/README.md site/worker/clicks.test.ts site/worker/cloudflare.config.ts "
+for place in $HOST_PLACES; do
+  case " $HOST_ALLOWED " in
+    *" $place "*) ;;
+    *) fail "$place names the install host $BETA_HOST; the places are listed in HOST_ALLOWED of this script, and a new one needs a reason" ;;
+  esac
+done
+pass "the install host appears only where it is listed"
 
 case $(uname -m) in
   arm64 | aarch64) HOST_ARCH=arm64; OTHER_ARCH=x86_64 ;;
@@ -61,10 +77,12 @@ codesign --force --sign - --deep "$APP" >/dev/null 2>&1 || fail "could not ad-ho
 codesign --verify --deep --strict "$APP" >/dev/null 2>&1 || fail "fixture app signature does not verify"
 
 VERSION=0.2.0-beta.1
-# The server mirrors the host: everything sits under the download base path (the root).
-PUB="$WORK/server$BETA_PATH_PREFIX"
-SRV="$PUB/releases/$VERSION"
-mkdir -p "$SRV"
+# The server mirrors GitHub: a tag's files are flat under download/<tag>/, and latest/download is the newest tag's folder.
+REL="$WORK/server"
+SRV="$REL/download/v$VERSION"
+PUB="$SRV"
+mkdir -p "$SRV" "$REL/latest"
+ln -s "../download/v$VERSION" "$REL/latest/download"
 NAME_HOST="delu-pad-$VERSION+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
 NAME_OTHER="delu-pad-$VERSION+20261213T0000Z-macos-$OTHER_ARCH-unsigned.dmg"
 # Laid out through the real packaging path (make-dmg.sh writes the .DS_Store
@@ -102,13 +120,13 @@ write_sums() {
   sum_other=$(shasum -a 256 "$SRV/$NAME_OTHER" | awk '{print $1}')
   : >"$sums"
   # The Linux tarballs are always listed (the Mac cases look only at the macos- lines).
-  printf '%s  releases/%s/%s\n' "$(shasum -a 256 "$SRV/$LX_ARM" | awk '{print $1}')" "$VERSION" "$LX_ARM" >>"$sums"
-  printf '%s  releases/%s/%s\n' "$(shasum -a 256 "$SRV/$LX_X86" | awk '{print $1}')" "$VERSION" "$LX_X86" >>"$sums"
+  printf '%s  %s\n' "$(shasum -a 256 "$SRV/$LX_ARM" | awk '{print $1}')" "$LX_ARM" >>"$sums"
+  printf '%s  %s\n' "$(shasum -a 256 "$SRV/$LX_X86" | awk '{print $1}')" "$LX_X86" >>"$sums"
   case $1 in
-    host | both) printf '%s  releases/%s/%s\n' "$sum_host" "$VERSION" "$NAME_HOST" >>"$sums" ;;
+    host | both) printf '%s  %s\n' "$sum_host" "$NAME_HOST" >>"$sums" ;;
   esac
   case $1 in
-    other | both) printf '%s  releases/%s/%s\n' "$sum_other" "$VERSION" "$NAME_OTHER" >>"$sums" ;;
+    other | both) printf '%s  %s\n' "$sum_other" "$NAME_OTHER" >>"$sums" ;;
   esac
 }
 write_sums both
@@ -117,16 +135,16 @@ write_sums both
 PORT=$(AUTO_PORT=1 scripts/port-check.sh 8947 beta-host-test 2>/dev/null) || fail "no free port for the test server"
 python3 -m http.server "$PORT" --bind 127.0.0.1 --directory "$WORK/server" >"$WORK/server.log" 2>&1 &
 SERVER_PID=$!
-BASE="http://127.0.0.1:$PORT$BETA_PATH_PREFIX"
+BASE="http://127.0.0.1:$PORT"
 for _ in $(seq 1 50); do
-  curl -fsS "$BASE/SHA256SUMS" >/dev/null 2>&1 && break
+  curl -fsS "$BASE/latest/download/SHA256SUMS" >/dev/null 2>&1 && break
   sleep 0.1
 done
-curl -fsS "$BASE/SHA256SUMS" >/dev/null 2>&1 || fail "test server did not come up on $BASE"
+curl -fsS "$BASE/latest/download/SHA256SUMS" >/dev/null 2>&1 || fail "test server did not come up on $BASE"
 
 run_installer() {
   # $1 = dest dir, $2 = arch; output on stdout+stderr, exit code preserved
-  env DELU_BETA_URL="$BASE" DELU_BETA_DEST="$1" DELU_BETA_ARCH="$2" sh platforms/beta-host/install.sh
+  env -u DELU_BETA_TAG DELU_BETA_URL="$BASE" DELU_BETA_DEST="$1" DELU_BETA_ARCH="$2" sh platforms/beta-host/install.sh
 }
 
 # --- happy path --------------------------------------------------------------
@@ -136,6 +154,33 @@ OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1) || fail "happy path failed: $OUT"
 printf '%s' "$OUT" | grep -q "Delupad is installed" || fail "happy path output did not say Delupad is installed: $OUT"
 printf '%s' "$OUT" | grep -q "macos-$HOST_ARCH-" || fail "happy path picked the wrong arch: $OUT"
 pass "installs the $HOST_ARCH build into a fresh folder and says so"
+
+# --- a named tag: the tag's files, not the latest release's ------------------
+# latest/download now points at a newer release whose build is not there; a run with no tag follows it
+# and fails, a run with the tag (with or without the v) installs the files of download/v$VERSION.
+NEWER="$REL/download/v0.2.0-beta.2"
+mkdir -p "$NEWER"
+printf '%s  delu-pad-0.2.0-beta.2+20261214T0000Z-macos-%s-unsigned.dmg\n' "$(printf x | shasum -a 256 | awk '{print $1}')" "$HOST_ARCH" >"$NEWER/SHA256SUMS"
+rm "$REL/latest/download"
+ln -s "../download/v0.2.0-beta.2" "$REL/latest/download"
+DEST="$WORK/dest-latest"
+if OUT=$(run_installer "$DEST" "$HOST_ARCH" 2>&1); then fail "a run that follows latest to a release with no file unexpectedly succeeded: $OUT"; fi
+printf '%s' "$OUT" | grep -q "0.2.0-beta.2" || fail "a run with no tag did not follow latest/download: $OUT"
+[ ! -e "$DEST/Delupad.app" ] || fail "a failed latest run installed something"
+for tag in "v$VERSION" "$VERSION"; do
+  DEST="$WORK/dest-tag-$tag"
+  OUT=$(env DELU_BETA_TAG="$tag" DELU_BETA_URL="$BASE" DELU_BETA_DEST="$DEST" DELU_BETA_ARCH="$HOST_ARCH" sh platforms/beta-host/install.sh 2>&1) || fail "install of tag $tag failed: $OUT"
+  [ -x "$DEST/Delupad.app/Contents/MacOS/delu-pad" ] || fail "tag $tag did not install Delupad.app"
+  printf '%s' "$OUT" | grep -q "$VERSION+" || fail "tag $tag installed another release: $OUT"
+done
+if OUT=$(env DELU_BETA_TAG="v9.9.9" DELU_BETA_URL="$BASE" DELU_BETA_DEST="$WORK/dest-notag" DELU_BETA_ARCH="$HOST_ARCH" sh platforms/beta-host/install.sh 2>&1); then fail "an unknown tag unexpectedly succeeded: $OUT"; fi
+printf '%s' "$OUT" | grep -q "Could not download" || fail "an unknown tag gave the wrong message: $OUT"
+if OUT=$(env DELU_BETA_TAG="v1/../x" DELU_BETA_URL="$BASE" DELU_BETA_DEST="$WORK/dest-badtag" DELU_BETA_ARCH="$HOST_ARCH" sh platforms/beta-host/install.sh 2>&1); then fail "a tag with a slash unexpectedly succeeded: $OUT"; fi
+printf '%s' "$OUT" | grep -q "character a release name cannot have" || fail "a bad tag gave the wrong message: $OUT"
+rm "$REL/latest/download"
+ln -s "../download/v$VERSION" "$REL/latest/download"
+rm -rf "$NEWER"
+pass "DELU_BETA_TAG installs that release (with or without the v), latest follows latest/download, and a bad or unknown tag installs nothing"
 
 # --- bad hash (an existing install stays untouched) -------------------------
 cp "$PUB/SHA256SUMS" "$WORK/SHA256SUMS.good"
@@ -200,7 +245,7 @@ run_linux() {
   # $1 = HOME, $2 = arch, then extra VAR=value settings
   local home=$1 arch=$2
   shift 2
-  env -u XDG_DATA_HOME -u DELU_BETA_DEST HOME="$home" DELU_BETA_OS=Linux DELU_BETA_URL="$BASE" DELU_BETA_ARCH="$arch" "$@" sh platforms/beta-host/install.sh
+  env -u XDG_DATA_HOME -u DELU_BETA_DEST -u DELU_BETA_TAG HOME="$home" DELU_BETA_OS=Linux DELU_BETA_URL="$BASE" DELU_BETA_ARCH="$arch" "$@" sh platforms/beta-host/install.sh
 }
 no_leftovers() {
   # $1 = folder; fails when staging or backup folders or temp files are left behind
@@ -282,7 +327,7 @@ mkdir -p "$LHOME" "$WORK/badtar/x"
 printf 'not a program\n' >"$WORK/badtar/x/README"
 cp "$SRV/$LX_X86" "$WORK/lx-x86.good"
 tar -C "$WORK/badtar" -czf "$SRV/$LX_X86" x
-printf '%s  releases/%s/%s\n' "$(shasum -a 256 "$SRV/$LX_X86" | awk '{print $1}')" "$VERSION" "$LX_X86" >"$PUB/SHA256SUMS"
+printf '%s  %s\n' "$(shasum -a 256 "$SRV/$LX_X86" | awk '{print $1}')" "$LX_X86" >"$PUB/SHA256SUMS"
 if OUT=$(run_linux "$LHOME" x86_64 2>&1); then fail "Linux bad-layout run unexpectedly succeeded: $OUT"; fi
 printf '%s' "$OUT" | grep -q "is missing bin/delu-pad" || fail "Linux bad-layout run gave the wrong message: $OUT"
 [ -z "$(ls -A "$LHOME")" ] || fail "Linux bad-layout run created files in HOME"
@@ -380,8 +425,10 @@ make_sidecar "$SRV/$NAME_HOST"
 OUT=$(scripts/beta-upload.sh "$SRV/$NAME_HOST" 2>&1) || fail "clean numbered-beta upload dry run failed: $OUT"
 printf '%s' "$OUT" | grep -q "layout check passed" || fail "clean upload dry run did not report the layout check: $OUT"
 printf '%s' "$OUT" | grep -q "key scan passed" || fail "clean upload dry run did not report the key scan: $OUT"
-printf '%s' "$OUT" | grep -q "cf r2 objects put" || fail "upload plan does not show the cf commands: $OUT"
-printf '%s' "$OUT" | grep -q "caching is set by the beta downloads Worker" || fail "upload plan does not print the Worker caching step: $OUT"
+printf '%s' "$OUT" | grep -q "gh release create v$VERSION --repo $BETA_REPO --draft --verify-tag" || fail "upload plan does not show the draft release command: $OUT"
+printf '%s' "$OUT" | grep -q "gh release edit v$VERSION --repo $BETA_REPO --draft=false --latest" || fail "upload plan does not show the publish command: $OUT"
+printf '%s' "$OUT" | grep -q "cf r2" && fail "a plain upload plan puts something on the install host: $OUT"
+printf '%s' "$OUT" | grep -q "dry run: nothing was published" || fail "upload dry run did not say nothing was published: $OUT"
 pass "upload dry run accepts a clean numbered beta image after the key scan"
 
 cp "$SRV/$NAME_HOST" "$UP/delu-pad-0.2.0+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg"
@@ -417,15 +464,15 @@ planted_dmg 'Paste your oc_sk_ key' "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-ma
 OUT=$(scripts/beta-upload.sh "$UP/delu-pad-0.2.0-beta.1+20261213T0000Z-macos-$HOST_ARCH-unsigned.dmg" 2>&1) || fail "oc_sk_ prefix-only (settings copy) upload dry run failed: $OUT"
 printf '%s' "$OUT" | grep -q "key scan passed" || fail "oc_sk_ prefix-only image did not pass the scan: $OUT"
 pass "upload key scan accepts the bare oc_sk_ prefix in settings copy"
-printf '%s' "$OUT" | grep -q "$BETA_BASE_URL" || fail "the upload plan does not name $BETA_BASE_URL: $OUT"
-printf '%s' "$OUT" | grep -q "$BETA_PATH_PREFIX/releases/<version>/<dmg|tar.gz|AppImage>" || fail "the upload plan's cache note lacks $BETA_PATH_PREFIX/releases: $OUT"
+printf '%s' "$OUT" | grep -q "$BETA_RELEASES_URL" || fail "the upload plan does not name $BETA_RELEASES_URL: $OUT"
+printf '%s' "$OUT" | grep -qF "$BETA_INSTALL_CMD" || fail "the upload plan does not end with the install command: $OUT"
 printf '%s' "$OUT" | grep -q -- "--proto" && fail "the upload plan still prints the long installer command: $OUT"
 printf '%s' "$OUT" | grep -q "/downloads" && fail "the upload plan names /downloads: $OUT"
 OUT=$(scripts/beta-ratelimit.sh 2>&1) || fail "rate-limit dry run failed: $OUT"
 for rl_path in /releases/ /beta/ /downloads/; do
   printf '%s' "$OUT" | grep -qF "wildcard \"$rl_path*\"" || fail "the rate-limit expression lacks $rl_path*: $OUT"
 done
-pass "upload plan and rate-limit expression use the root paths (and /downloads/* for the redirect)"
+pass "upload plan names the GitHub release; the rate-limit expression keeps the host's own paths"
 pass "upload key scan refuses planted oc_sk_ and credential-shaped sk- tokens"
 
 # --- upload: Linux packages beside the disk images ---------------------------
@@ -436,11 +483,11 @@ OUT=$(scripts/beta-upload.sh "$LXUP/$LX_X86" "$LXUP/$LX_ARM" 2>&1) || fail "Linu
 printf '%s' "$OUT" | grep -q "key scan passed for $LX_X86" || fail "Linux upload dry run did not scan the x86_64 tarball: $OUT"
 printf '%s' "$OUT" | grep -q "key scan passed for $LX_ARM" || fail "Linux upload dry run did not scan the aarch64 tarball: $OUT"
 printf '%s' "$OUT" | grep -q "layout check" && fail "Linux upload dry run ran the disk image layout check: $OUT"
-printf '%s' "$OUT" | grep -q "put      cf r2 objects put releases/$VERSION/$LX_X86 " || fail "Linux upload plan does not put the tarball: $OUT"
-printf '%s' "$OUT" | grep -qF "  releases/$VERSION/$LX_ARM" || fail "Linux upload plan's SHA256SUMS lacks the aarch64 tarball: $OUT"
+printf '%s' "$OUT" | grep -qF "    asset   $LXUP/$LX_X86" || fail "Linux upload plan does not attach the tarball: $OUT"
+printf '%s' "$OUT" | awk -v n="$LX_ARM" '$2 == n && length($1) == 64 { found = 1 } END { exit !found }' || fail "Linux upload plan's SHA256SUMS lacks the flat aarch64 tarball line: $OUT"
 # Together with a disk image: one SHA256SUMS lists them all.
 OUT=$(scripts/beta-upload.sh "$SRV/$NAME_HOST" "$LXUP/$LX_X86" "$LXUP/$LX_ARM" 2>&1) || fail "mixed upload dry run failed: $OUT"
-[ "$(printf '%s' "$OUT" | grep -cE "^    [0-9a-f]{64}  releases/$VERSION/")" = 3 ] || fail "mixed upload plan does not list three files in SHA256SUMS: $OUT"
+[ "$(printf '%s' "$OUT" | grep -cE "^    [0-9a-f]{64}  delu-pad-")" = 3 ] || fail "mixed upload plan does not list three files in SHA256SUMS: $OUT"
 pass "upload dry run accepts Linux tarballs alone and beside a disk image, and lists them in SHA256SUMS"
 
 cp "$LXUP/$LX_X86" "$LXUP/delu-pad-$LX_STAMP-riscv64.tar.gz"
@@ -514,5 +561,26 @@ PY
 else
   echo "test-beta-host: skipped: AppImage upload cases need mksquashfs and unsquashfs (brew install squashfs)"
 fi
+
+# --- upload: the update feed (--feed-dir) and the install host (--host) -----------------
+FEED="$WORK/feed-stage"
+mkdir -p "$FEED/releases/$VERSION" "$FEED/notes"
+printf '<rss><item><enclosure url="x" sparkle:edSignature="abc"/></item></rss>\n' >"$FEED/appcast.xml"
+printf '{"payload":"e30=","signature":"abc"}\n' >"$FEED/beta.json"
+printf '<html></html>\n' >"$FEED/notes/$VERSION.html"
+FEED_ZIP="delu-pad-$VERSION+20261213T0000Z-macos-$HOST_ARCH-unsigned.zip"
+printf 'zip fixture\n' >"$FEED/releases/$VERSION/$FEED_ZIP"
+OUT=$(scripts/beta-upload.sh --host --feed-dir "$FEED" "$SRV/$NAME_HOST" 2>&1) || fail "feed upload dry run failed: $OUT"
+printf '%s' "$OUT" | grep -qF "    asset   $FEED/releases/$VERSION/$FEED_ZIP" || fail "the feed archive is not a release asset in the plan: $OUT"
+printf '%s' "$OUT" | grep -q "cf r2 objects put install.sh " || fail "--host does not put install.sh in the plan: $OUT"
+printf '%s' "$OUT" | grep -q "cf r2 objects put appcast.xml " || fail "--host does not put the appcast in the plan: $OUT"
+printf '%s' "$OUT" | grep -q "cf r2 objects put beta.json " || fail "--host does not put the manifest in the plan: $OUT"
+printf '%s' "$OUT" | grep -qE "cf r2 objects put [^ ]*(\.dmg|\.zip|SHA256SUMS) " && fail "--host puts a release file on the install host: $OUT"
+OUT=$(scripts/beta-upload.sh --feed-dir "$FEED" "$SRV/$NAME_HOST" 2>&1) || fail "feed upload dry run without --host failed: $OUT"
+printf '%s' "$OUT" | grep -q "cf r2" && fail "a plan without --host puts something on the install host: $OUT"
+printf 'zip fixture\n' >"$FEED/releases/$VERSION/delu-pad-$VERSION+20261213T0000Z-macos-$OTHER_ARCH-unsigned.zip"
+if OUT=$(scripts/beta-upload.sh --feed-dir "$FEED" "$SRV/$NAME_HOST" 2>&1); then fail "a feed archive with no matching disk image unexpectedly accepted: $OUT"; fi
+printf '%s' "$OUT" | grep -q "no $OTHER_ARCH disk image is being published" || fail "the feed arch refusal gave the wrong message: $OUT"
+pass "upload plan: feed archives are release assets, install.sh and the feed pointers go to the install host only with --host"
 
 echo "test-beta-host: all cases passed"

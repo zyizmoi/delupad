@@ -21,7 +21,14 @@
 use std::path::Path;
 
 /// The command the beta installer page gives; the Linux and macOS installer are the same script.
-pub(crate) const INSTALL_COMMAND: &str = "curl -fsSL https://beta.example.com/install.sh | sh";
+/// The host is the one named place, `platforms/beta-host/INSTALL_HOST` (a placeholder until the
+/// owner's domain goes in); it serves only `install.sh` and the update feed. The release files
+/// the script fetches come from the GitHub Releases page.
+pub(crate) const INSTALL_COMMAND: &str = concat!(
+    "curl -fsSL https://",
+    include_str!("../../../platforms/beta-host/INSTALL_HOST"),
+    "/install.sh | sh"
+);
 
 /// The system the running program was built for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -274,6 +281,10 @@ mod tests {
         }
         let step = update_step(InstallSource::LinuxInstaller).expect("a step");
         assert_eq!(step.command, Some(INSTALL_COMMAND));
+        assert!(
+            INSTALL_COMMAND.starts_with("curl -fsSL https://") && !INSTALL_COMMAND.contains('\n'),
+            "the host file holds one bare host name: {INSTALL_COMMAND:?}"
+        );
         assert!(
             INSTALL_COMMAND.ends_with("/install.sh | sh"),
             "the same line install.sh's header gives"
