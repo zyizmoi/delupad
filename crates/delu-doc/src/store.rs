@@ -6662,6 +6662,45 @@ impl Store {
         saved
     }
 
+    /// The text `id`'s file holds after `save_editor` of `doc`, found without writing anything (no
+    /// file, history or index write, no lock): what the save serializes, or the file's own text when the
+    /// save leaves the file alone. The error is the refusal a preserving save would hit (it would
+    /// rewrite blocks nobody touched). A link rewrite that a move left pending for the editor to
+    /// follow is not applied here. Tests of what a save produces read it instead of saving: a save
+    /// that writes flushes the note, its history copy and the index to the drive.
+    pub fn text_after_save(&self, id: &str, doc: &Document) -> Result<String> {
+        let disk = self.read_doc_text(id)?;
+        let (xml, _copies, refusal) = self.serialize_with_copies(id, doc, Some(&disk));
+        if let Some(why) = refusal {
+            anyhow::bail!(why);
+        }
+        Ok(if self.left_alone(id, &xml, Some(&disk)) {
+            disk
+        } else {
+            xml
+        })
+    }
+
+    /// Whether a save that serialized `xml` leaves the file, whose text is `disk`, alone: no write, no
+    /// new modification time. For Markdown that is the user's formatting to keep: byte-identical, or
+    /// the same title keys and a reparse that serializes to the same text. For our own DocxXML the
+    /// serializer is deterministic, so byte-identical is the whole test (audit F4). An edited
+    /// DocxXML note is still written whole (our format may be) and the tests pin that it reads back
+    /// equal. (The `title:` key is Delu's to keep up to date, so a text that differs in it is a
+    /// change even when the page reads back as itself.)
+    fn left_alone(&self, id: &str, xml: &str, disk: Option<&str>) -> bool {
+        disk.is_some_and(|d| d == xml)
+            || (self.is_markdown(id)
+                && disk.is_some_and(|d| {
+                    delu_md::frontmatter_key(d, "title") == delu_md::frontmatter_key(xml, "title")
+                        && delu_md::frontmatter_key(d, crate::markdown::DELU_TITLE)
+                            == delu_md::frontmatter_key(xml, crate::markdown::DELU_TITLE)
+                        && self
+                            .parse_doc(id, d)
+                            .is_ok_and(|was| self.serialize_doc(id, &was, Some(d)) == xml)
+                }))
+    }
+
     /// Whether a background save of `id` (`save_writer`) is on its way: the disk may hold text this
     /// library has not taken over yet (`adopt_saved`).
     pub fn saving(&self, id: &str) -> bool {
@@ -6903,25 +6942,8 @@ impl Store {
                 return Err(ChangedOnDisk::new(message).into());
             }
         }
-        // A file whose content did not change is left alone — no write, no
-        // new modification time. For Markdown that is the user's formatting
-        // to keep: byte-identical, or the same title keys and a reparse that
-        // serializes to the same text. For our own DocxXML the serializer is
-        // deterministic, so byte-identical is the whole test (audit F4). An
-        // edited DocxXML note is still written whole — our format may be —
-        // and the tests pin that it reads back equal.
-        // (The `title:` key is Delu's to keep up to date, so a text that differs in it is a change
-        // even when the page reads back as itself.)
-        let same = disk.as_deref().is_some_and(|d| d == xml.as_str())
-            || (self.is_markdown(id)
-                && disk.as_deref().is_some_and(|d| {
-                    delu_md::frontmatter_key(d, "title") == delu_md::frontmatter_key(&xml, "title")
-                        && delu_md::frontmatter_key(d, crate::markdown::DELU_TITLE)
-                            == delu_md::frontmatter_key(&xml, crate::markdown::DELU_TITLE)
-                        && self
-                            .parse_doc(id, d)
-                            .is_ok_and(|was| self.serialize_doc(id, &was, Some(d)) == xml)
-                }));
+        // A file whose content did not change is left alone (`left_alone`).
+        let same = self.left_alone(id, &xml, disk.as_deref());
         if !same {
             // Images and attachments first, so the file never links to a missing one
             // (beside a 本机文件, or in an Obsidian vault's attachment folder).
