@@ -7,6 +7,7 @@ mod english;
 mod hotpatch;
 mod network;
 mod no_mock;
+mod no_test_flush;
 mod nucleo;
 mod patches;
 mod perf_hud;
@@ -31,6 +32,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("no-hotpatch") => hotpatch::run(),
         Some("no-perf-hud") => perf_hud::run(),
         Some("no-mock") => no_mock::run(),
+        Some("no-test-flush") => no_test_flush::run(),
         Some("no-nucleo") => nucleo::run(),
         Some("patches") => patches::run(),
         Some("secrets") => secrets::run(rest),
@@ -42,7 +44,7 @@ pub fn run(args: &[String]) -> Result<()> {
         Some("no-voice") => voice::run(),
         Some("no-trial-ledger") => trial_ledger::run(),
         _ => bail!(
-            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-updater|no-voice|no-trial-ledger|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
+            "usage: cargo xtask guard <brand|network|no-dev-keys [--web] [--web-built] [--no-build] [--debug-api] [files]|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-test-flush|no-updater|no-voice|no-trial-ledger|patches|secrets [--staged] [files]|version|size|screenshots|english|no-nucleo>"
         ),
     }
 }

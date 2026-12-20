@@ -33,6 +33,8 @@ fn meta_files(
 }
 
 fn main() {
+    // Benches time the real thing: the drive flush that tests skip (delu-doc's `test-no-flush`).
+    let _drive = delu_doc::flush::real();
     let root = std::path::PathBuf::from(
         std::env::args()
             .filter(|a| a != "--bench")

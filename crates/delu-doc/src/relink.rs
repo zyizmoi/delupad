@@ -976,7 +976,9 @@ impl Store {
         let prog = std::mem::take(&mut job.prog);
         #[cfg(unix)]
         for dir in &prog.synced {
-            if let Err(e) = crate::vfs::File::open(dir).and_then(|f| f.sync_all()) {
+            if let Err(e) = crate::vfs::File::open(dir)
+                .and_then(|f| crate::store::sync_file(&f, crate::store::Flush::Full))
+            {
                 self.warnings.push(crate::localized_format!(
                     "未能同步文件夹：{}",
                     "The folder could not be synced: {}",

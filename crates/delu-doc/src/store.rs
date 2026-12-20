@@ -1341,6 +1341,11 @@ pub(crate) enum Flush {
     )
 )]
 pub(crate) fn sync_file(file: &crate::vfs::File, flush: Flush) -> std::io::Result<()> {
+    // Tests only (the `test-no-flush` feature, which no app build has): counted, not sent to the drive.
+    #[cfg(feature = "test-no-flush")]
+    if crate::flush::skip(flush == Flush::Ordered) {
+        return Ok(());
+    }
     #[cfg(target_vendor = "apple")]
     if flush == Flush::Ordered {
         use std::os::fd::AsRawFd;
@@ -4563,7 +4568,7 @@ impl Store {
         let mut r: Result<()> = Ok(());
         #[cfg(unix)]
         for dir in self.batch.dirs.take() {
-            if let Err(e) = crate::vfs::File::open(&dir).and_then(|f| f.sync_all()) {
+            if let Err(e) = crate::vfs::File::open(&dir).and_then(|f| sync_file(&f, Flush::Full)) {
                 r = Err(e.into());
             }
         }
@@ -9327,6 +9332,58 @@ mod tests {
             title: crate::model::RichText::plain(title),
             ..Default::default()
         }
+    }
+
+    /// Every durable write ends in a flush of its file and then of its folder (`sync_file`). With
+    /// `test-no-flush` the drive is not asked, but each flush is still counted, so a flush taken out of
+    /// the write path fails here, and a mutant that removes it does not survive.
+    #[cfg(unix)]
+    #[test]
+    fn a_durable_write_flushes_its_file_and_then_its_folder() {
+        let lib = Lib::new("flush-count");
+        std::fs::create_dir_all(&lib.0).unwrap();
+        let p = lib.0.join("a.md");
+        crate::flush::reset_calls();
+        write_atomic(&p, b"one").unwrap();
+        assert_eq!(crate::flush::calls(), (2, 0), "the file, then its folder");
+        // The batch's way: the folder is left to the caller, which syncs it once.
+        write_atomic_with(&p, b"two", false, Flush::Full, None).unwrap();
+        assert_eq!(crate::flush::calls(), (3, 0), "the file only");
+        // A metadata shard is ordered, not flushed.
+        write_atomic_with(&p, b"three", false, Flush::Ordered, None).unwrap();
+        assert_eq!(crate::flush::calls(), (3, 1), "ordered: before its rename");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "three");
+        let _ = std::fs::remove_dir_all(&lib.0);
+    }
+
+    /// The flush is skipped in tests, so one test per write path takes `flush::real` and runs the real
+    /// calls (F_FULLFSYNC, F_BARRIERFSYNC, a folder opened and flushed): a library written and read back,
+    /// a batch that flushes each folder before its index, and the private-file writer.
+    #[test]
+    fn the_real_flush_reaches_the_drive_on_every_write_path() {
+        let _drive = crate::flush::real();
+        let lib = Lib::new("flush-real");
+        let mut s = lib.open();
+        crate::flush::reset_calls();
+        let ids = s
+            .batch(|s| {
+                (0..3)
+                    .map(|i| s.create_from(&doc(&format!("页 {i}"))).unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        s.save(&ids[0], &doc("改过")).unwrap();
+        s.rename(&ids[1], "新名").unwrap();
+        let (full, ordered) = crate::flush::calls();
+        assert!(full > 0 && ordered > 0, "full {full}, ordered {ordered}");
+        let private = lib.0.join("private.json");
+        crate::vfs::write_private(&private, "{}").unwrap();
+        assert_eq!(crate::vfs::read_to_string(&private).unwrap(), "{}");
+        drop(s);
+        let mut titles: Vec<String> = lib.open().list().into_iter().map(|e| e.title).collect();
+        titles.sort();
+        assert_eq!(titles, ["改过", "新名", "页 2"]);
+        let _ = std::fs::remove_dir_all(&lib.0);
     }
 
     /// #216: importing N files must stay O(N) disk checks — the per-file

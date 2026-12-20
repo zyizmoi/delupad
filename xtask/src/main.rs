@@ -48,7 +48,7 @@ fn run(args: &[String]) -> Result<()> {
         Some("shot") => shot::run(rest),
         Some("test-affected") => test_affected::run_affected(rest),
         _ => bail!(
-            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-voice|no-trial-ledger|patches|secrets|version|size|screenshots|english|no-nucleo> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh> | links | test-affected [--base <ref>] [--dry-run] [--no-doc] [--profile <name>] [-- <nextest args>] | shot <note-page|dsync|ai-settings|tone-sheet|state-word|narrow-reading|mermaid-dump>>"
+            "usage: cargo xtask <guard <brand|network|no-dev-keys|no-keychain-dev|no-hotpatch|no-perf-hud|no-mock|no-test-flush|no-voice|no-trial-ledger|patches|secrets|version|size|screenshots|english|no-nucleo> | fmt [--check] | core-wasm <build|clippy> | vendor <sync|check|save|refresh> | links | test-affected [--base <ref>] [--dry-run] [--no-doc] [--profile <name>] [-- <nextest args>] | shot <note-page|dsync|ai-settings|tone-sheet|state-word|narrow-reading|mermaid-dump>>"
         ),
     }
 }

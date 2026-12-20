@@ -117,6 +117,8 @@ fn backlinks(n: usize, root: &std::path::Path) {
 }
 
 fn main() {
+    // Benches time the real thing: the drive flush that tests skip (delu-doc's `test-no-flush`).
+    let _drive = delu_doc::flush::real();
     let mut args = std::env::args().filter(|a| a != "--bench").skip(1);
     let first = args.next().expect("a library folder");
     if first == "--backlinks" {

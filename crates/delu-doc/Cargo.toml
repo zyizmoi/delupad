@@ -13,8 +13,12 @@ readme = "../../README.md"
 
 # Delupad's bin tests turn this on as a dev-dependency: every path this computer keeps about
 # an app or a library resolves under the temp dir. Release, web and library-only builds have it off.
+# Tests only, and only through a dev-dependency (this crate's own, delu-cli's, delu-pad's): the drive flush
+# every durable write ends in is counted but not sent (`flush.rs`). It is the slowest thing a library test
+# does. `cargo xtask guard no-test-flush` proves that no app graph carries it.
 [features]
 test-state-root = []
+test-no-flush = []
 
 [dependencies]
 anyhow.workspace = true
@@ -46,6 +50,8 @@ uuid = { workspace = true, features = ["js"] }
 js-sys = "0.3"
 
 [dev-dependencies]
+# Its own test builds (unit, integration, bench) skip the drive flush: see `test-no-flush` above.
+delu-doc = { path = ".", features = ["test-no-flush"] }
 delu-sync = { workspace = true }
 dhat = { version = "0.3", default-features = false }
 

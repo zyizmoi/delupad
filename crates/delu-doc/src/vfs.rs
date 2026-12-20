@@ -208,7 +208,7 @@ pub fn write_private<P: AsRef<Path>, C: AsRef<[u8]>>(p: P, contents: C) -> io::R
                 f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
             }
             f.write_all(contents.as_ref())?;
-            f.sync_all()?;
+            crate::store::sync_file(&f, crate::store::Flush::Full)?;
             drop(f);
             std::fs::rename(&tmp, p)
         })();

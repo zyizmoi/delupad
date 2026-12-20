@@ -994,7 +994,7 @@ fn migrate(
             .open(abs(rel))
             .with_context(|| format!("Could not write {rel}"))?;
         f.write_all(text.as_bytes())?;
-        f.sync_all()?;
+        crate::store::sync_file(&f, crate::store::Flush::Full)?;
     }
     // The 回收站: same files under `.delu/library/trash/`, same index.
     let trash_dir = internal.join("trash");
