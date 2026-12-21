@@ -422,7 +422,12 @@ struct Run<'a> {
 
 impl Run<'_> {
     fn path(&mut self, path: &Path) {
+        let before = self.tally.files;
         self.path_named(path, None);
+        if path.is_dir() && self.tally.files == before {
+            self.report
+                .bad(format!("{}: no file inside it was scanned", path.display()));
+        }
     }
 
     fn path_named(&mut self, path: &Path, name: Option<String>) {
@@ -450,14 +455,17 @@ impl Run<'_> {
 
     /// Scans a folder that a tool unpacked or mounted for `label`, naming its files as parts of `label`.
     fn unpacked(&mut self, root: &Path, label: &str) {
-        let before = self.report.failed();
         let mut inner = Run {
             scanner: self.scanner,
             report: self.report,
             tally: Tally::default(),
         };
         inner.dir(root, label);
-        let _ = before;
+        if inner.tally.files == 0 {
+            inner
+                .report
+                .bad(format!("{label}: no file inside it was scanned"));
+        }
         self.tally.files += inner.tally.files;
         self.tally.bytes += inner.tally.bytes;
     }
@@ -554,8 +562,9 @@ impl Run<'_> {
         let _ = fs::remove_dir_all(&scratch);
     }
 
+    /// Walks a folder. An empty folder inside a tree is nothing to scan; the folder a run was given (or an
+    /// image unpacked or mounted) must hold a file, which `path` and `unpacked` check.
     fn dir(&mut self, dir: &Path, label: &str) {
-        let before = self.tally.files;
         let mut kids = match fs::read_dir(dir) {
             Ok(rd) => rd
                 .filter_map(Result::ok)
@@ -570,10 +579,6 @@ impl Run<'_> {
                 .file_name()
                 .map(|n| format!("{}/{}", label.trim_end_matches('/'), n.to_string_lossy()));
             self.path_named(&kid, named);
-        }
-        if self.tally.files == before {
-            self.report
-                .bad(format!("{label}: no file inside it was scanned"));
         }
     }
 
@@ -781,6 +786,16 @@ mod tests {
                 .all(|h| h.text != "/Users/someone2")
         );
         assert!(s.scan(b"/home/ is a folder, /Users/ too").is_empty());
+    }
+
+    #[test]
+    fn an_empty_folder_inside_a_tree_is_fine_and_an_empty_tree_is_not() {
+        let dir = scratch("emptysub");
+        fs::create_dir_all(dir.join("usr/share/pixmaps")).unwrap();
+        assert_eq!(failures(std::slice::from_ref(&dir)), 1, "nothing to scan");
+        fs::write(dir.join("usr/app"), b"clean").unwrap();
+        assert_eq!(failures(std::slice::from_ref(&dir)), 0);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
