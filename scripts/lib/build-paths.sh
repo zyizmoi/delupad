@@ -50,6 +50,7 @@ delu_bp_one() {
 delu_bp_emit() {
   delu_bp_rust=''
   delu_bp_c=''
+  delu_bp_ccc=''
   _bp_sorted=$(printf '%s' "$delu_bp_list" | sort -s -n -t "$delu_bp_tab" -k1,1)
   while IFS="$delu_bp_tab" read -r _bp_len _bp_from _bp_to; do
     [ -n "$_bp_from" ] || continue
@@ -58,6 +59,11 @@ delu_bp_emit() {
     _bp_word=$(printf '%s' "-ffile-prefix-map=$_bp_from=$_bp_to" | sed "s/'/'\\\\''/g")
     # shellcheck disable=SC2089
     delu_bp_c="${delu_bp_c}${delu_bp_c:+ }'${_bp_word}'"
+    # The same maps for the clang driver (it reads them from its environment, split at spaces).
+    case $_bp_from in
+      *[[:space:]]*) ;;
+      *) delu_bp_ccc="${delu_bp_ccc}${delu_bp_ccc:+ }+-ffile-prefix-map=$_bp_from=$_bp_to" ;;
+    esac
   done <<EOF
 $_bp_sorted
 EOF
@@ -78,8 +84,12 @@ delu_bp_add() {
   return 0
 }
 
+# --clang (a build whose C compiler is always clang, such as the NDK's): the C maps go through the driver's own
+# environment (CCC_OVERRIDE_OPTIONS) and not through CFLAGS. A C library that records its compiler command line
+# (OpenSSL's "compiler:" line) would otherwise carry the maps, and so the paths they remove.
 delu_remap_paths() {
   _bp_root=${1:-}
+  _bp_clang=${2:-}
   case $_bp_root in
     /?*) ;;
     *) echo "build-paths.sh: delu_remap_paths needs the absolute workspace root" >&2; return 1 ;;
@@ -105,6 +115,7 @@ delu_remap_paths() {
   delu_bp_add "${ANDROID_HOME:-}" /android-sdk
   delu_bp_add "${ANDROID_NDK_HOME:-}" /android-ndk
   delu_bp_add "$_bp_target" /target
+  delu_bp_add "${CARGO_BUILD_BUILD_DIR:-}" /build-dir
   delu_bp_emit
   # The flags the caller already set come first and stay.
   _bp_base=${CARGO_ENCODED_RUSTFLAGS:-}
@@ -112,12 +123,17 @@ delu_remap_paths() {
     _bp_base=$(printf '%s' "$RUSTFLAGS" | tr -s ' ' "$delu_bp_us")
   fi
   CARGO_ENCODED_RUSTFLAGS="${_bp_base}${_bp_base:+$delu_bp_us}${delu_bp_rust}"
-  CFLAGS="${CFLAGS:-}${CFLAGS:+ }${delu_bp_c}"
-  CXXFLAGS="${CXXFLAGS:-}${CXXFLAGS:+ }${delu_bp_c}"
-  CC_SHELL_ESCAPED_FLAGS=1
   DELU_REMAP_PATHS=$_bp_root
-  # shellcheck disable=SC2090 # CFLAGS holds quoted words on purpose (CC_SHELL_ESCAPED_FLAGS=1)
-  export CARGO_ENCODED_RUSTFLAGS CFLAGS CXXFLAGS CC_SHELL_ESCAPED_FLAGS DELU_REMAP_PATHS
+  if [ "$_bp_clang" = --clang ]; then
+    CCC_OVERRIDE_OPTIONS="${CCC_OVERRIDE_OPTIONS:-}${CCC_OVERRIDE_OPTIONS:+ }${delu_bp_ccc}"
+    export CARGO_ENCODED_RUSTFLAGS CCC_OVERRIDE_OPTIONS DELU_REMAP_PATHS
+  else
+    CFLAGS="${CFLAGS:-}${CFLAGS:+ }${delu_bp_c}"
+    CXXFLAGS="${CXXFLAGS:-}${CXXFLAGS:+ }${delu_bp_c}"
+    CC_SHELL_ESCAPED_FLAGS=1
+    # shellcheck disable=SC2090 # CFLAGS holds quoted words on purpose (CC_SHELL_ESCAPED_FLAGS=1)
+    export CARGO_ENCODED_RUSTFLAGS CFLAGS CXXFLAGS CC_SHELL_ESCAPED_FLAGS DELU_REMAP_PATHS
+  fi
   echo "build-paths: the workspace, CARGO_HOME, the Rust sysroot, the target directory and the home folder are remapped to neutral names" >&2
   return 0
 }
@@ -130,7 +146,7 @@ delu_build_paths_scan() {
   _bp_xtask=${CARGO_TARGET_DIR:-$_bp_root/target}/debug/xtask
   # Always built (a no-op when current), so an old binary without the guard cannot answer. Without the
   # remapping flags: they are for the shipped build, and would rebuild everyday xtask.
-  (cd "$_bp_root" && env -u CARGO_ENCODED_RUSTFLAGS -u RUSTFLAGS -u CFLAGS -u CXXFLAGS -u CC_SHELL_ESCAPED_FLAGS \
+  (cd "$_bp_root" && env -u CARGO_ENCODED_RUSTFLAGS -u RUSTFLAGS -u CFLAGS -u CXXFLAGS -u CC_SHELL_ESCAPED_FLAGS -u CCC_OVERRIDE_OPTIONS -u CARGO_BUILD_BUILD_DIR \
     cargo build -q -p xtask --locked) || return 1
   [ -x "$_bp_xtask" ] || { echo "build-paths.sh: $_bp_xtask was not built" >&2; return 1; }
   "$_bp_root/scripts/xtask.sh" guard build-paths "$@"
