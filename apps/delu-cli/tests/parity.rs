@@ -433,6 +433,28 @@ fn format_json_is_json() {
     let _ = std::fs::remove_dir_all(&lib);
 }
 
+/// A note that is a Markdown file leaves as its own text, byte for byte (no heading added, no line
+/// break turned into a blank line); the id Delupad wrote in it stays in the library.
+#[test]
+fn export_markdown_note_as_its_own_text() {
+    let lib = library(&[]);
+    let text = "---\ntags: [a]\n---\none\ntwo\n\n- a\n- b\n* c\r\nthree\n";
+    std::fs::write(lib.join("Lines.md"), text).unwrap();
+    let out = temp("out-own");
+    std::fs::create_dir_all(&out).unwrap();
+    let md = out.join("Lines.md");
+    for all in [false, true] {
+        let mut args = vec!["export", "Lines", "--to", md.to_str().unwrap(), "--force"];
+        if all {
+            args.push("--all");
+        }
+        ok(&lib, &args);
+        assert_eq!(std::fs::read_to_string(&md).unwrap(), text, "all: {all}");
+    }
+    let _ = std::fs::remove_dir_all(&lib);
+    let _ = std::fs::remove_dir_all(&out);
+}
+
 /// Download as › Markdown (text only / everything); never over a file without --force.
 #[test]
 fn export_markdown() {

@@ -595,6 +595,34 @@ impl Workspace {
         }
     }
 
+    /// 复制为 Markdown with nothing selected: a Markdown note's own text, as saved (pictures by
+    /// their absolute paths, Delupad's own `delu-id:` line left out), on the clipboard.
+    pub(crate) fn copy_note_markdown(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else {
+            return;
+        };
+        // What is on the screen is what is copied: pending edits are saved first.
+        if !self.save_before(cx, |w, _, cx| w.copy_note_markdown(cx)) {
+            return;
+        }
+        let text = self
+            .store
+            .with(Some(&id), |s| {
+                let Some(disk) = s.markdown_text(&id) else {
+                    return Ok(None);
+                };
+                s.export_markdown(&id, &disk, None, crate::store::Leaves::Absolute)
+                    .map(|out| Some(out.text))
+            })
+            .ok()
+            .flatten();
+        match (text, self.editor.clone()) {
+            (Some(text), _) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            (None, Some(ed)) => ed.update(cx, |e, cx| e.copy_blocks_as_markdown(cx)),
+            (None, None) => {}
+        }
+    }
+
     /// 在新窗口中打开 for the open note (the palette's Open in new window, slice 8; the
     /// ⋯ row it replaces): from a main window a window of its own, sized and with the
     /// sidebar as this one; from a document's own window, the window showing it comes

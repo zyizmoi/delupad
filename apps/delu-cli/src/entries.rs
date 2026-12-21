@@ -516,6 +516,34 @@ impl Session {
         let doc = self.docs[i].doc.clone();
         let mut v = json!({ "path": it.path, "file": to.display().to_string() });
         let io = |e: anyhow::Error| fail("io", format!("{}: {e:#}", to.display()));
+        // A Markdown note leaves as the text of its file (what this session changed in it too);
+        // a DocxXML page goes through the converter, its title a heading.
+        let own = if it.kind == "md" {
+            let d = &self.docs[i];
+            let disk = String::from_utf8_lossy(&d.disk).into_owned();
+            let edited = d.dirty.then(|| d.doc.clone());
+            let dir = to.parent().unwrap_or(&root).to_path_buf();
+            let stem = to
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("doc")
+                .to_string();
+            let leaves = if all {
+                delu_doc::store::Leaves::Beside {
+                    dir: &dir,
+                    stem: &stem,
+                }
+            } else {
+                delu_doc::store::Leaves::Same
+            };
+            let out = self
+                .lib(&it.top)?
+                .export_markdown(&it.id, &disk, edited.as_ref(), leaves)
+                .map_err(io)?;
+            Some(out)
+        } else {
+            None
+        };
         match (it.kind, ext.as_str()) {
             (_, "md" | "markdown") => {
                 // subpages list shows the pages under it: a folder's own document lists the folder's.
@@ -543,8 +571,11 @@ impl Session {
                 if let Ok(store) = self.lib(&it.top) {
                     store.snapshot_at(&to);
                 }
-                let missing =
-                    delu_doc::markdown::export_to(&doc, &to, &subs, all, &root).map_err(io)?;
+                let missing = match &own {
+                    Some(out) => delu_doc::markdown::write_export(out, &to, &root),
+                    None => delu_doc::markdown::export_to(&doc, &to, &subs, all, &root),
+                }
+                .map_err(io)?;
                 v["format"] = json!("md");
                 v["all"] = json!(all);
                 v["missing"] = json!(missing);
