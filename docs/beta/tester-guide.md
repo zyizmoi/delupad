@@ -1,11 +1,11 @@
 # Delupad closed beta — tester guide
 
 Thank you for testing Delupad. This beta is for **macOS, Linux and
-Android**. This round is `0.2.0-beta.3`. These are tester builds from outside
+Android**. This round is `0.2.0-beta.4`. These are tester builds from outside
 the app stores (ad-hoc signed on Mac, not notarized), so your device may ask
 you to confirm the first launch or the install. That is expected.
 
-Your build stamp looks like `0.2.0-beta.3+20261217T0600Z` (version, then
+Your build stamp looks like `0.2.0-beta.4+20261221T0600Z` (version, then
 build time; some builds add a short code after the time). You will find it in
 **Settings → About**. Please include it in every bug report.
 
