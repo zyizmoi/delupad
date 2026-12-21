@@ -295,8 +295,30 @@ fn on_screen(cx: &mut VisualTestContext, what: &'static str) -> bool {
     cx.debug_bounds(what).is_some()
 }
 
-/// Every combination of the row, the single switches, an AI and the permission, off and on
-/// again in one session: what shows at once, what is sent and what the rows say.
+/// The combinations the screens are checked on: a pairwise set (an orthogonal array of eight
+/// rows, so every two switches meet in all four ways), everything on, and each switch off alone
+/// from everything on. All 64 are checked without a window in
+/// `delu_ai_rows::tests::the_six_switches_agree_in_every_combination`.
+fn combinations() -> Vec<u32> {
+    let mut all: Vec<u32> = (0..8u32)
+        .map(|i| {
+            [1u32, 2, 4, 3, 5, 6]
+                .iter()
+                .enumerate()
+                .fold(0, |n, (bit, mask)| {
+                    n | (((i & mask).count_ones() & 1) << bit)
+                })
+        })
+        .collect();
+    all.push(63);
+    all.extend((0..6).map(|bit| 63 ^ (1 << bit)));
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
+/// Every combination of [`combinations`], off and on again in one session: what shows at once,
+/// what is sent and what the rows say.
 #[gpui::test]
 fn every_combination_shows_sends_and_says_the_same(cx: &mut TestAppContext) {
     let _device = Device::new(true, true, true);
@@ -316,7 +338,7 @@ fn every_combination_shows_sends_and_says_the_same(cx: &mut TestAppContext) {
         "Trains.md",
         "Night buses stop too early for the people who clean offices.",
     );
-    for n in 0..64u32 {
+    for n in combinations() {
         let bit = |i: u32| n & (1 << i) != 0;
         let [row, topic, question, compare, ai, permission] =
             [bit(0), bit(1), bit(2), bit(3), bit(4), bit(5)];

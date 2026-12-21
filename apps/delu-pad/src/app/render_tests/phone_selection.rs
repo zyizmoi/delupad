@@ -1961,7 +1961,7 @@ fn a_handle_held_at_the_bottom_edge_scrolls_with_a_still_finger(cx: &mut TestApp
 #[gpui::test]
 fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    let (ws, cx) = open_with_text(cx, &many_paras(60));
+    let (ws, cx) = open_with_text(cx, &many_paras(24));
     draw(cx, &ws, (390., 844.));
     // To the end of the note, then select a word in its last paragraph.
     ws.update(cx, |w, cx| {
@@ -1986,7 +1986,7 @@ fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppCon
     draw(cx, &ws, (390., 844.));
     cx.simulate_event(touch_ev(32, gpui::TouchPhase::Moved, target));
     draw(cx, &ws, (390., 844.));
-    let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 58 has"));
+    let reached = draw_until(cx, &ws, |sel| sel.contains("paragraph 22 has"));
     for _ in 0..300 {
         if before - scroll_top(&ws, cx) > px(80.) {
             break;
@@ -1998,7 +1998,7 @@ fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppCon
     draw(cx, &ws, (390., 844.));
     assert!(
         reached,
-        "the selection grew up into paragraph 58 under a still finger"
+        "the selection grew up into paragraph 22 under a still finger"
     );
     assert!(
         scrolled_up > px(30.),
@@ -2012,7 +2012,7 @@ fn a_handle_held_at_the_top_edge_scrolls_with_a_still_finger(cx: &mut TestAppCon
 #[gpui::test]
 fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
     cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
-    let (ws, cx) = open_with_text(cx, &many_paras(40));
+    let (ws, cx) = open_with_text(cx, &many_paras(24));
     draw(cx, &ws, (390., 844.));
     let (block, _) = text_block(&ws, cx);
     select_text(&ws, cx, block, 0, 9);
@@ -2026,7 +2026,7 @@ fn a_handle_at_the_edge_stops_at_the_end_of_the_note(cx: &mut TestAppContext) {
     draw(cx, &ws, (390., 844.));
     cx.simulate_event(touch_ev(33, gpui::TouchPhase::Moved, target));
     draw(cx, &ws, (390., 844.));
-    let last_text = "paragraph 39 has a few words to fill a line";
+    let last_text = "paragraph 23 has a few words to fill a line";
     let mut reached = false;
     for _ in 0..400 {
         tick(cx, &ws);

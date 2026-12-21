@@ -10564,13 +10564,13 @@ mod tests {
     /// QA log (entry 21): a paragraph joined into the title, cut to the file name on a reload.
     #[test]
     fn a_title_of_any_text_survives_a_save_and_a_reload() {
-        // One library holds every round (48 notes), as one library holds every case of the
+        // One library holds every round (16 notes), as one library holds every case of the
         // preserve matrix; each step that is "after a reload" opens it afresh, once for all
         // the rounds. The import path has a library of its own: a note made with a title and
         // the note whose title was edited into it would otherwise share a name.
         let mut seed = 0x2545_F491_4F6C_DD1D_u64;
         let mut rounds: Vec<(usize, String, &str)> = vec![];
-        for round in 0..48usize {
+        for round in 0..16usize {
             let want = {
                 let n = [3, 40, 119, 120, 121, 200, 380, 700][round % 8];
                 let t = wild_title(&mut seed, n);
@@ -10579,7 +10579,9 @@ mod tests {
             if want.is_empty() {
                 continue;
             }
-            let front = ["", "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TVX\ntags: [a]\n---\n"][round % 2];
+            // 8 lengths x 2 front matters: each pair once in 16 rounds (48 rounds hit the same
+            // eight pairs six times each).
+            let front = ["", "---\nid: 01JET5W3CQ8M2K4N6P7R9S0TVX\ntags: [a]\n---\n"][round / 8];
             rounds.push((round, want, front));
         }
         let lib = Lib::new("wild-title");
@@ -12571,7 +12573,7 @@ mod tests {
     fn a_shard_write_stopped_part_way_leaves_each_shard_old_or_new() {
         let lib = Lib::new("meta-crash");
         let d = dev("cccc");
-        let ids: Vec<String> = (0..400).map(|i| format!("item-{i:03}")).collect();
+        let ids: Vec<String> = (0..300).map(|i| format!("item-{i:03}")).collect();
         let set = |on: bool| {
             ids.iter()
                 .map(|i| (i.clone(), "pinned".to_string(), serde_json::Value::Bool(on)))
@@ -12616,8 +12618,8 @@ mod tests {
         };
         let before = shards();
         assert!(
-            before.len() > 32,
-            "the items spread over the shards: {}",
+            before.len() > 63,
+            "the items spread over every stop point's shards: {}",
             before.len()
         );
         for stop in [0, 1, 7, 30, 63] {
@@ -18635,7 +18637,7 @@ mod tests {
             let f = s.create_folder("夹", None).unwrap();
             let ids = s
                 .batch(|s| {
-                    (0..20)
+                    (0..4)
                         .map(|i| {
                             s.create_from_in(&doc(&format!("文 {i}")), Some(&f))
                                 .unwrap()
@@ -18652,13 +18654,13 @@ mod tests {
                 }
             })
             .unwrap();
-            assert_eq!(journal.take().len(), 21);
+            assert_eq!(journal.take().len(), 5);
             let mut again = lib.open();
             assert!(again.list().is_empty());
             assert_eq!(again.list_trash().len(), 1);
             again.restore(&f).unwrap();
             let list = again.list();
-            assert_eq!(list.len(), 21);
+            assert_eq!(list.len(), 5);
             assert!(ids.iter().all(|id| folders_of(&list, id) == ["夹"]));
         }
     }

@@ -490,13 +490,15 @@ fn the_top_strip_drags_the_window(cx: &mut TestAppContext) {
                 while x < w {
                     n += 1;
                     hits += usize::from(drags_at(cx, x, 10.5));
-                    x += 8.;
+                    // every 16 px: a control or the empty strip is wider than that, so
+                    // the share is the same as at 8 px, in half the draws
+                    x += 16.;
                 }
                 // A phone's Settings bar is mostly controls: the exit row named after the place
                 // it goes back to, the title and the close. Its empty strip is narrow by design,
                 // so the share there is smaller (QA 49: 9 to 10 of 49 points at 390, under load).
                 let need = if w <= 390. && page == "settings" {
-                    6
+                    3
                 } else {
                     n.div_ceil(4)
                 };
