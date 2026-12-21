@@ -564,6 +564,68 @@ mod tests {
         }
     }
 
+    /// The rule of the six switches, for all 64 combinations, with no window: the Find
+    /// similar notes row is on only when its press is on and a single switch is on; the
+    /// agree row and the comparing follow from that. The UI test in `similar_off` keeps a
+    /// pairwise set of these through the real screens.
+    #[test]
+    fn the_six_switches_agree_in_every_combination() {
+        for n in 0..64u32 {
+            let bit = |i: u32| n & (1 << i) != 0;
+            let [row, topic, question, compare, ai, permission] =
+                [bit(0), bit(1), bit(2), bit(3), bit(4), bit(5)];
+            let case = format!(
+                "row {row}, topic {topic}, question {question}, compare {compare}, AI {ai}, \
+                 permission {permission}"
+            );
+            let mut p = Preferences::default();
+            p.graph.similar = topic;
+            p.graph.same_question = question;
+            p.graph.set_ai_relations(compare);
+            p.reader.tensions_row = true;
+            p.reader.questions_enabled = false;
+            // Compared on both rows: the pairs half decides when questions are off.
+            assert_eq!(agree_on(&p), compare, "agree, pairs half only: {case}");
+            assert_eq!(comparing_on(&p), compare, "comparing: {case}");
+            p.reader.tensions_row = false;
+            assert!(
+                !agree_on(&p) && !comparing_on(&p),
+                "row off mutes both: {case}"
+            );
+
+            // The similar row: wanted needs the press and a single switch; the device is
+            // one that has the files, so nothing else changes the answer.
+            let similar = Similar {
+                wanted: row && (topic || question),
+                files: SimilarFiles::Kept,
+                device: MeaningSearch::Ready,
+                ..facts()
+            };
+            let on = similar.row().on();
+            assert_eq!(on, row && (topic || question), "the switch: {case}");
+
+            // The agree row says: no AI, needs similar, or the switch itself.
+            let mut p = Preferences::default();
+            p.graph.set_ai_relations(compare);
+            p.reader.tensions_row = true;
+            p.reader.questions_enabled = false;
+            let expected = match (ai, on) {
+                (false, _) => AgreeRow::NoAi,
+                (true, false) => AgreeRow::NeedsSimilar { on: compare },
+                (true, true) => AgreeRow::Set { on: compare },
+            };
+            assert_eq!(
+                agree_row(ai, similar.row(), &p),
+                expected,
+                "agree row: {case}"
+            );
+            // Nothing is sent unless every switch allows it.
+            let sends = row && topic && compare && ai && permission;
+            let allowed = on && topic && comparing_on(&p) && ai && permission;
+            assert_eq!(allowed, sends, "sends: {case}");
+        }
+    }
+
     #[test]
     fn the_tension_kind_is_the_contradiction() {
         assert_eq!(

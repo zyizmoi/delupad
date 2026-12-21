@@ -124,6 +124,12 @@ fn table_rows(cx: &mut TestAppContext, slice: usize, reduced: bool) {
             if at_once && !Run::takes_a_card_away(row) {
                 continue;
             }
+            // Reduced motion changes only the timing of a card taken away, which the "at once"
+            // runs press before any frame; a row that routes the same either way (keys_rule.rs
+            // checks its places) runs once, with motion.
+            if reduced && !at_once {
+                continue;
+            }
             let what = format!("{} (reduced {reduced}, at once {at_once})", row.what);
             run_row(cx, row, at_once, &what);
         }
