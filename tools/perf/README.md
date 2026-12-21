@@ -12,6 +12,7 @@ launch the app run it against a temporary library (`DELU_HOME`) and stop only th
 | `mem_probe.py` | Memory at each `shot` of a harness script (`mem/*.txt`) | by hand |
 | `fps_probe.py` | Real-pacing present intervals and frame costs on the visible window (needs `--features devtools,perf-hud`) | by hand: `python3 tools/perf/fps_probe.py target/release/delu-pad` |
 | `gen_library.py`, `gen_scenarios.py`, `gen_gallery.py`, `gen_photo_library.py`, `gen_code_tree.py` | Fixture libraries | by hand and the perf run |
+| `readme_figure.py` | Draws the README's performance figure from the measured numbers typed in it | by hand: `uv run tools/perf/readme_figure.py` |
 | `launch/` | Launch-time tooling (its own README) | by hand |
 
 Unit tests (no app, no device):
