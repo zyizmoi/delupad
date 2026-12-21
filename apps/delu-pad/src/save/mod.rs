@@ -8,12 +8,16 @@
 //! 2. The caller writes to [`Place::local`]: the chosen path itself on a desktop, a file in the
 //!    app's own temporary folder on Android, because the save screen answers there with a
 //!    `content://` document, not a path. The writing code is the same on every platform, so the
-//!    bytes are too.
+//!    bytes are too. It writes that file and nothing else: no temporary file, folder or picture
+//!    beside it. A sandboxed Mac app is granted the one file the person chose, not its folder
+//!    (<https://developer.apple.com/documentation/security/app-sandbox>, "user-selected files"),
+//!    so a sibling is refused ("Operation not permitted"). Anything made on the way goes in the
+//!    app's own temporary folder.
 //! 3. [`Place::finish`] puts a staged file into the document (Android) or does nothing. It says
 //!    what was saved, or why not: an error is shown to the person, never dropped.
 //!
-//! Android's save screen makes one document, so a note with its pictures and attachments is one
-//! zip there ([`ONE_FILE`]). The other way, picking a folder to write into, would not work for
+//! A save screen makes one file on every platform, so a note with its pictures and attachments is
+//! one zip ([`zip`]). The other way, picking a folder to write into, would not work for
 //! most places a person saves to: since Android 11 the system refuses a folder pick on the
 //! Downloads folder and on the storage root
 //! (<https://developer.android.com/training/data-storage/shared/documents-files#document-tree-access-restrictions>),
@@ -29,10 +33,6 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use anyhow::{Context as _, Result, anyhow};
 use gpui::App;
-
-/// Whether the save screen makes one file at a time. Android's does; a note's pictures and
-/// attachments then travel in a zip instead of beside the Markdown file.
-pub(crate) const ONE_FILE: bool = cfg!(target_os = "android");
 
 /// What `ask` tells a caller to do with the file.
 #[derive(Debug)]
