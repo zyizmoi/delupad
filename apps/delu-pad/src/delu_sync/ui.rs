@@ -378,6 +378,9 @@ pub(crate) fn now_secs_pub() -> u64 {
     now_secs()
 }
 
+/// The most of a key file that is read (and the most an Android pick copies).
+const SSH_KEY_MAX: u64 = 64 * 1024;
+
 impl Workspace {
     /// "Choose your SSH key": the system's open panel hands the app that one file (the sandbox
     /// allows nothing more); its text is checked and kept in the keychain for this remote's host.
@@ -385,21 +388,25 @@ impl Workspace {
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn sync_choose_ssh_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let remote = prefs::get().remote;
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Use This Key".into()),
-            extensions: None,
-        });
+        let picked = crate::picked::files(
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some("Use This Key".into()),
+                extensions: None,
+            },
+            SSH_KEY_MAX,
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let Some(path) = picked
-                .await
-                .ok()
-                .and_then(Result::ok)
-                .flatten()
-                .and_then(|v| v.into_iter().next())
-            else {
+            let Some(picked) = picked.await else { return };
+            let Some(path) = picked.paths().first().cloned() else {
+                let _ = this.update(cx, |w, cx| {
+                    if let Some(problem) = picked.problem() {
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &problem, cx);
+                    }
+                });
                 return;
             };
             let read = cx
@@ -408,10 +415,12 @@ impl Workspace {
                     use std::io::Read as _;
                     let mut text = String::new();
                     std::fs::File::open(path)
-                        .and_then(|f| f.take(64 * 1024).read_to_string(&mut text))
+                        .and_then(|f| f.take(SSH_KEY_MAX).read_to_string(&mut text))
                         .map(|_| text)
                 })
                 .await;
+            // The key is in memory: an Android pick's copy of the file goes.
+            drop(picked);
             let _ = this.update(cx, |w, cx| {
                 let result = match read {
                     Ok(text) => delu_git::check_ssh_key(&text)

@@ -119,10 +119,13 @@ pub(crate) fn not_opened() -> &'static str {
     crate::settings::tr("无法打开保存窗口", "Couldn't open the save screen")
 }
 
-/// The file name in `name`, whatever separators it holds.
-fn file_name(name: &str) -> String {
-    let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default().trim();
-    if leaf.is_empty() {
+/// The file name in `name`, whatever separators it holds: one plain name, never a path part or a
+/// control character (a provider's display name is not ours to trust). Shared with `picked`.
+pub(crate) fn file_name(name: &str) -> String {
+    let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let leaf: String = leaf.chars().filter(|c| !c.is_control()).collect();
+    let leaf = leaf.trim();
+    if leaf.is_empty() || leaf == "." || leaf == ".." {
         "file".to_owned()
     } else {
         leaf.to_owned()
@@ -231,5 +234,7 @@ mod tests {
         assert_eq!(file_name("a/b\\c.md"), "c.md");
         assert_eq!(file_name(""), "file");
         assert_eq!(file_name("../"), "file");
+        assert_eq!(file_name(".."), "file");
+        assert_eq!(file_name("a\u{0}b\n.md"), "ab.md");
     }
 }

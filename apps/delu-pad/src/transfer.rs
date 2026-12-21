@@ -86,9 +86,12 @@ pub(crate) fn import_list() -> Vec<(
             ImportPick::Kind(ImportKind::DocxXml),
         ),
     ];
-    // Delupad is Markdown-only: see crate::delu.
+    // Delupad is Markdown-only: see crate::delu. Android's folder picker answers with a tree
+    // the app mirrors as a shared folder (a copy-in import of one is not a thing there), and
+    // the other apps' folders it looks for are a desktop's.
     list.retain(|(id, ..)| match *id {
         "import-xml" => crate::delu::XML_DOCS,
+        "import-folder" | "import-apps" => !cfg!(target_os = "android"),
         _ => true,
     });
     // The web build edits a real folder where the browser can pick one (Chromium).
@@ -108,7 +111,7 @@ pub(crate) fn import_list() -> Vec<(
 /// 导入文件夹 refuses folders with more documents than this.
 pub(crate) const IMPORT_FOLDER_LIMIT: usize = 2000;
 /// Bigger files are not documents.
-const IMPORT_FILE_LIMIT: u64 = 32 * 1024 * 1024;
+pub(crate) const IMPORT_FILE_LIMIT: u64 = 32 * 1024 * 1024;
 
 /// What to do with a folder 导入文件夹 brought in (a drop puts it in its slot).
 pub(crate) type AfterImport = Box<dyn FnOnce(&mut Workspace, &str)>;
@@ -645,8 +648,9 @@ fn pictures_skipped(pictures: usize) -> String {
 
 /// Markdown and DocxXML files to import: the system open panel, or a
 /// scripted answer.
-fn open_paths(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
-    let picked = crate::devtools::take_pick();
+fn open_paths(
+    cx: &mut App,
+) -> impl std::future::Future<Output = Option<crate::picked::Picked>> + use<> {
     let extensions = Some(
         MARKDOWN_EXTS
             .iter()
@@ -654,21 +658,17 @@ fn open_paths(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<Path
             .map(|e| SharedString::from(*e))
             .collect(),
     );
-    let prompt = picked.is_none().then(|| {
-        cx.prompt_for_paths(PathPromptOptions {
+    crate::picked::files(
+        PathPromptOptions {
             files: true,
             directories: false,
             multiple: true,
             prompt: Some(crate::settings::text("导入").into()),
             extensions,
-        })
-    });
-    async move {
-        match prompt {
-            Some(p) => p.await.ok().and_then(Result::ok).flatten(),
-            None => picked,
-        }
-    }
+        },
+        IMPORT_FILE_LIMIT,
+        cx,
+    )
 }
 
 /// 导出's writing, the same on every platform: the Markdown at `place` and, with `all`, the pictures
@@ -986,14 +986,36 @@ impl Workspace {
             return;
         }
         cx.notify();
-        let paths = open_paths(cx);
+        let picked = open_paths(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(paths) = paths.await else { return };
+            let Some(picked) = picked.await else { return };
             let _ = this.update_in(cx, |w, window, cx| {
-                w.import_paths(&paths, None, true, window, cx)
+                w.import_picked(picked, None, window, cx)
             });
         })
         .detach();
+    }
+
+    /// Import what the file picker answered with into `parent`; the last one opens. A file that
+    /// could not come in is said at once (toasts stack, so the import's own go on beside it). The
+    /// pick rides in the after-import callback, which is dropped when the import is over or
+    /// refused, and that removes the files an Android pick staged.
+    fn import_picked(
+        &mut self,
+        picked: crate::picked::Picked,
+        parent: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(problem) = picked.problem() {
+            self.show_toast_kind(ToastKind::Error, &problem, cx);
+        }
+        if picked.paths().is_empty() {
+            return;
+        }
+        let paths = picked.paths().to_vec();
+        let then: AfterImports = Box::new(move |_, _| drop(picked));
+        self.import_paths_then(&paths, parent, true, Some(then), window, cx);
     }
 
     /// Import files into `parent` (a folder; None: the top of 我的文档); with
@@ -1189,7 +1211,6 @@ impl Workspace {
     ) {
         self.close_menus();
         cx.notify();
-        let picked = crate::devtools::take_pick();
         let (folders, extensions): (bool, &[&str]) = match kind {
             ImportKind::Markdown => (false, &["md", "markdown", "mdown"]),
             ImportKind::Folder => (true, &[]),
@@ -1211,29 +1232,32 @@ impl Workspace {
             extensions: (!extensions.is_empty())
                 .then(|| extensions.iter().map(|e| SharedString::from(*e)).collect()),
         };
-        let prompt = picked.is_none().then(|| cx.prompt_for_paths(options));
+        let picked = crate::picked::files(options, IMPORT_FILE_LIMIT, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let paths = match prompt {
-                Some(p) => p.await.ok().and_then(Result::ok).flatten(),
-                None => picked,
-            };
-            let Some(paths) = paths.filter(|p| !p.is_empty()) else {
-                return;
-            };
+            let Some(picked) = picked.await else { return };
             let _ = this.update_in(cx, |w, window, cx| match kind {
-                // An Obsidian vault: ask first, open where it is or copy (the 从其他应用导入 panel).
-                ImportKind::Folder if ask && paths[0].join(".obsidian").is_dir() => {
-                    let name = paths[0]
-                        .file_name()
-                        .map(|n| n.to_string_lossy().into_owned())
-                        .unwrap_or_default();
-                    w.open_import_apps(parent.clone(), window, cx);
-                    if let Some(a) = w.import_apps.as_mut() {
-                        a.choose = Some(Choice::At(paths[0].clone(), name));
+                ImportKind::Folder => {
+                    if let Some(problem) = picked.problem() {
+                        w.show_toast_kind(ToastKind::Error, &problem, cx);
+                    }
+                    let Some(dir) = picked.paths().first().cloned() else {
+                        return;
+                    };
+                    // An Obsidian vault: ask first, open where it is or copy (the 从其他应用导入 panel).
+                    if ask && dir.join(".obsidian").is_dir() {
+                        let name = dir
+                            .file_name()
+                            .map(|n| n.to_string_lossy().into_owned())
+                            .unwrap_or_default();
+                        w.open_import_apps(parent.clone(), window, cx);
+                        if let Some(a) = w.import_apps.as_mut() {
+                            a.choose = Some(Choice::At(dir, name));
+                        }
+                    } else {
+                        w.import_folder(&dir, parent.clone(), true, window, cx);
                     }
                 }
-                ImportKind::Folder => w.import_folder(&paths[0], parent.clone(), true, window, cx),
-                _ => w.import_paths(&paths, parent.clone(), true, window, cx),
+                _ => w.import_picked(picked, parent.clone(), window, cx),
             });
         })
         .detach();

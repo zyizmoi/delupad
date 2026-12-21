@@ -308,6 +308,9 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("cmd-shift-n", crate::quick_note::QuickNew, None),
         KeyBinding::new("cmd-,", OpenSettings, None),
         KeyBinding::new("cmd-shift-i", ImportDoc, None),
+        // Android has no 打开文件: its picker hands over a copy, and a copy must never stand in
+        // for the file (`local_files::open_file_dialog`); Import is the way a file comes in there.
+        #[cfg(not(target_os = "android"))]
         KeyBinding::new("cmd-o", OpenFile, None),
         KeyBinding::new("cmd-shift-o", OpenFolder, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
@@ -6611,7 +6614,11 @@ impl Workspace {
             )
             .on_action(cx.listener(|w, _: &NewDoc, window, cx| w.new_doc(window, cx)))
             .on_action(cx.listener(|w, _: &ImportDoc, window, cx| w.open_import(window, cx)))
-            .on_action(cx.listener(|w, _: &OpenFile, window, cx| w.open_file_dialog(window, cx)))
+            .when(!cfg!(target_os = "android"), |d| {
+                d.on_action(
+                    cx.listener(|w, _: &OpenFile, window, cx| w.open_file_dialog(window, cx)),
+                )
+            })
             .on_action(
                 cx.listener(|w, _: &OpenFolder, window, cx| w.open_folder_dialog(window, cx)),
             )

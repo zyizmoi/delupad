@@ -2656,26 +2656,38 @@ impl Editor {
     }
 
     fn pick_image(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(crate::settings::text("插入图片").into()),
-            extensions: None,
-        });
+        let picked = crate::picked::files(
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: false,
+                prompt: Some(crate::settings::text("插入图片").into()),
+                extensions: None,
+            },
+            super::image::MAX_BYTES,
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(paths))) = rx.await
-                && let Some(p) = paths.into_iter().next()
-            {
-                // Checked (format, size) and copied off the UI thread: a
-                // picked 6 GB video is refused by its size, never read (A01-01).
-                let assets = crate::store::Store::assets_dir();
-                let b = cx
-                    .background_executor()
-                    .spawn(async move { super::image::image_block_from_file_in(&assets, &p) })
-                    .await;
-                let _ = this.update_in(cx, |e, window, cx| e.insert_image_block(b, window, cx));
-            }
+            let Some(picked) = picked.await else { return };
+            let Some(p) = picked.paths().first().cloned() else {
+                // A picture that could not come in is said, not dropped.
+                let _ = this.update(cx, |e, cx| {
+                    if let Some(problem) = picked.problem() {
+                        e.toast_kind(crate::editor_ui::ToastKind::Error, &problem, cx);
+                    }
+                });
+                return;
+            };
+            // Checked (format, size) and copied off the UI thread: a
+            // picked 6 GB video is refused by its size, never read (A01-01).
+            let assets = crate::store::Store::assets_dir();
+            let b = cx
+                .background_executor()
+                .spawn(async move { super::image::image_block_from_file_in(&assets, &p) })
+                .await;
+            // The picture is in the library now: an Android pick's copy goes.
+            drop(picked);
+            let _ = this.update_in(cx, |e, window, cx| e.insert_image_block(b, window, cx));
         })
         .detach();
     }
