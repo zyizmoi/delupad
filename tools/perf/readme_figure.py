@@ -21,8 +21,8 @@ OUT = ROOT / "docs/screenshots/readme"
 
 STATS = [  # number, unit, what it is, the conditions
     ("17.7", "MB", "Mac download", "55 MB installed"),
-    ("78", "MB", "of memory", "at rest, 2,000 notes"),
-    ("0.03", "%", "processor use", "at rest, 2,000 notes"),
+    ("78", "MB", "of memory", "at rest, AI off"),
+    ("0.03", "%", "processor use", "at rest, AI off"),
     ("10.9", "ms", "to open a note", "in a library of 5,000"),
 ]
 BARS = [  # what, the conditions, milliseconds
