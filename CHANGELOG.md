@@ -19,7 +19,7 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   the app or with `delu import` keeps its bullet marks, numbering, spacing,
   line endings, byte order mark and front matter. Only the address of a picture
   copied beside the note changes. A `.txt` file imported in the app becomes a
-  Markdown note too.
+  Markdown note too, with its text kept the same way.
 - **`delu help` and the agent guide are true again.** They no longer name
   Homebrew, a Windows installer or a Settings page that is not there. On a Mac,
   Settings › General › Command line copies the install command.
