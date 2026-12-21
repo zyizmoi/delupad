@@ -9885,6 +9885,114 @@ mod tests {
         );
     }
 
+    /// 所有内容 into a folder of its own: whatever picture or file the note shows, wherever the
+    /// library keeps it (`.assets/`, or `<note>.assets/` beside the note, at the top or in a
+    /// folder), is copied there and the text's addresses reach the copies; names that clash are
+    /// numbered; a note with none writes no file.
+    #[test]
+    fn export_all_content_copies_every_picture_into_the_folder() {
+        let lib = Lib::new("export-all-shapes");
+        let w = |rel: &str, bytes: &[u8]| {
+            let p = lib.0.join(rel);
+            crate::vfs::create_dir_all(p.parent().unwrap()).unwrap();
+            crate::vfs::write(p, bytes).unwrap();
+        };
+        w(".assets/1a2b3c4d-pic.png", b"one");
+        w(".assets/5e6f7a8b-pic.png", b"two");
+        w("Beside.assets/p.png", b"beside");
+        w("sub/Deep.assets/q.png", b"deep");
+        w(
+            "Twice.md",
+            b"x\n\n![](.assets/1a2b3c4d-pic.png)\n\n![](.assets/5e6f7a8b-pic.png)\n",
+        );
+        w("Beside.md", b"![](Beside.assets/p.png)\n");
+        w("sub/Deep.md", b"![](Deep.assets/q.png)\n");
+        w("Plain.md", b"just words\n");
+        let mut s = lib.open();
+        s.list();
+        let by_rel = |rel: &str, s: &Store| {
+            s.index
+                .iter()
+                .find(|(_, m)| m.rel == rel)
+                .map(|(k, _)| k.clone())
+                .unwrap()
+        };
+        let cases: [(&str, &str, &[(&str, &[u8])]); 4] = [
+            (
+                "two pictures of one name",
+                "Twice.md",
+                &[("pic.png", b"one"), ("pic-2.png", b"two")],
+            ),
+            (
+                "beside the note, at the top",
+                "Beside.md",
+                &[("N-1.png", b"beside")],
+            ),
+            (
+                "beside the note, in a folder",
+                "sub/Deep.md",
+                &[("N-1.png", b"deep")],
+            ),
+            ("no picture", "Plain.md", &[]),
+        ];
+        for (what, rel, want) in cases {
+            let id = by_rel(rel, &s);
+            let disk = s.markdown_text(&id).unwrap();
+            // A folder that does not exist yet, outside the library: what a zip is made from.
+            let to = crate::vfs::temp_dir().join(format!("export-{}", uuid::Uuid::new_v4()));
+            let out = s
+                .export_markdown(
+                    &id,
+                    &disk,
+                    None,
+                    Leaves::Beside {
+                        dir: &to,
+                        stem: "N",
+                    },
+                )
+                .unwrap();
+            let got: Vec<(String, Vec<u8>)> = out
+                .files
+                .iter()
+                .map(|(from, rel)| {
+                    assert!(rel.starts_with("N.assets/"), "{what}: {rel}");
+                    (
+                        rel["N.assets/".len()..].to_string(),
+                        crate::vfs::read(from).unwrap_or_else(|e| panic!("{what}: {from:?}: {e}")),
+                    )
+                })
+                .collect();
+            let want: Vec<(String, Vec<u8>)> = want
+                .iter()
+                .map(|(n, b)| (n.to_string(), b.to_vec()))
+                .collect();
+            assert_eq!(got, want, "{what}");
+            // Written, every address in the text reaches a file beside it.
+            crate::vfs::create_dir_all(&to).unwrap();
+            crate::markdown::write_export(&out, &to.join("N.md"), &lib.0).unwrap();
+            let mut links = 0;
+            for l in out.text.lines().filter_map(|l| l.strip_prefix("![](")) {
+                links += 1;
+                assert!(to.join(l.trim_end_matches(')')).fs_is_file(), "{what}: {l}");
+            }
+            assert_eq!(links, want.len(), "{what}");
+        }
+        // The library's own folder as the target is the one place a picture needs no copy: it is
+        // already "beside" the .md there. Never the folder to ask what leaves with a note.
+        let id = by_rel("Twice.md", &s);
+        let disk = s.markdown_text(&id).unwrap();
+        let there = Leaves::Beside {
+            dir: &lib.0,
+            stem: "N",
+        };
+        assert!(
+            s.export_markdown(&id, &disk, None, there)
+                .unwrap()
+                .files
+                .is_empty()
+        );
+    }
+
     /// The shapes a Markdown file has that a re-written export loses.
     const EXPORT_SHAPES: &[(&str, &str)] = &[
         ("single breaks", "one\ntwo\nthree\n\nnext line\nand more\n"),

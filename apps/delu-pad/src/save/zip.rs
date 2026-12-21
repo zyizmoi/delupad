@@ -147,40 +147,44 @@ pub(crate) fn zip_dir(dir: &Path, to: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+fn u16_at(b: &[u8], at: usize) -> usize {
+    usize::from(u16::from_le_bytes([b[at], b[at + 1]]))
+}
+
+#[cfg(test)]
+fn u32_at(b: &[u8], at: usize) -> usize {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize
+}
+
+/// Every entry of a zip written by `zip_dir`: name and bytes, read back by its central directory.
+#[cfg(test)]
+pub(crate) fn entries(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
+    let end = zip.len() - 22;
+    assert_eq!(u32_at(zip, end), 0x0605_4b50);
+    let (count, mut at) = (u16_at(zip, end + 10), u32_at(zip, end + 16));
+    let mut out = Vec::new();
+    for _ in 0..count {
+        assert_eq!(u32_at(zip, at), 0x0201_4b50);
+        let (crc, size, name_len) = (
+            u32_at(zip, at + 16),
+            u32_at(zip, at + 24),
+            u16_at(zip, at + 28),
+        );
+        let local = u32_at(zip, at + 42);
+        let name = String::from_utf8(zip[at + 46..at + 46 + name_len].to_vec()).unwrap();
+        assert_eq!(u32_at(zip, local), 0x0403_4b50);
+        let data = local + 30 + u16_at(zip, local + 26) + u16_at(zip, local + 28);
+        let bytes = zip[data..data + size].to_vec();
+        assert_eq!(crc32(&bytes) as usize, crc, "{name}");
+        out.push((name, bytes));
+        at += 46 + name_len;
+    }
+    out
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-
-    fn u16_at(b: &[u8], at: usize) -> usize {
-        usize::from(u16::from_le_bytes([b[at], b[at + 1]]))
-    }
-    fn u32_at(b: &[u8], at: usize) -> usize {
-        u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) as usize
-    }
-
-    /// Every entry of a zip written by `zip_dir`: name and bytes, read back by its central directory.
-    fn entries(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
-        let end = zip.len() - 22;
-        assert_eq!(u32_at(zip, end), 0x0605_4b50);
-        let (count, mut at) = (u16_at(zip, end + 10), u32_at(zip, end + 16));
-        let mut out = Vec::new();
-        for _ in 0..count {
-            assert_eq!(u32_at(zip, at), 0x0201_4b50);
-            let (crc, size, name_len) = (
-                u32_at(zip, at + 16),
-                u32_at(zip, at + 24),
-                u16_at(zip, at + 28),
-            );
-            let local = u32_at(zip, at + 42);
-            let name = String::from_utf8(zip[at + 46..at + 46 + name_len].to_vec()).unwrap();
-            assert_eq!(u32_at(zip, local), 0x0403_4b50);
-            let data = local + 30 + u16_at(zip, local + 26) + u16_at(zip, local + 28);
-            let bytes = zip[data..data + size].to_vec();
-            assert_eq!(crc32(&bytes) as usize, crc, "{name}");
-            out.push((name, bytes));
-            at += 46 + name_len;
-        }
-        out
-    }
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = delu_doc::vfs::temp_dir()

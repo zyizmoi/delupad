@@ -49,6 +49,15 @@ impl Place {
         &self.local
     }
 
+    /// A place at `path` itself, as a desktop's save screen answers.
+    #[cfg(test)]
+    pub(crate) fn at(path: PathBuf) -> Self {
+        Self {
+            local: path,
+            document: None,
+        }
+    }
+
     /// `local`, to change: a caller that adds an extension the panel let the person drop
     /// (PDF). Only a file chosen on a desktop is changed that way; a staged file is named by us.
     pub(crate) fn local_mut(&mut self) -> &mut PathBuf {
