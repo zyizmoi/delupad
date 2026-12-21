@@ -6,7 +6,9 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 `just owner-release` (docs/development/versioning.md).
 
-## [Unreleased]
+## [0.2.0-beta.4] - 2026-12-21
+
+*This build replaces `0.2.0-beta.3` (its stamp in Settings → About should read `0.2.0-beta.4` followed by the build time; please include it in every bug report).*
 
 ### Fixed
 
