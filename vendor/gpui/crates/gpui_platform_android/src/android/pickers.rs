@@ -56,6 +56,12 @@ use super::jni_glue::{java_string_to_rust, with_activity};
 /// cancelled, `Ok(Some(_))` is a non-empty list of URIs.
 type PickResult = Result<Option<Vec<PathBuf>>>;
 
+/// What a pending request resolves: the pickers' list, or the one document the save screen made.
+enum Waiting {
+    Many(oneshot::Sender<PickResult>),
+    One(oneshot::Sender<Result<Option<PathBuf>>>),
+}
+
 /// Request codes mint above this floor so they're unlikely to collide
 /// with codes the host application is already using for its own
 /// `startActivityForResult` calls.
@@ -63,9 +69,9 @@ const REQUEST_CODE_BASE: i32 = 0x6770_0000;
 
 static REQUEST_CODE_COUNTER: AtomicI32 = AtomicI32::new(REQUEST_CODE_BASE);
 
-static PENDING: Mutex<Option<HashMap<i32, oneshot::Sender<PickResult>>>> = Mutex::new(None);
+static PENDING: Mutex<Option<HashMap<i32, Waiting>>> = Mutex::new(None);
 
-fn pending() -> std::sync::MutexGuard<'static, Option<HashMap<i32, oneshot::Sender<PickResult>>>> {
+fn pending() -> std::sync::MutexGuard<'static, Option<HashMap<i32, Waiting>>> {
     let mut guard = PENDING.lock().expect("picker registry poisoned");
     if guard.is_none() {
         *guard = Some(HashMap::new());
@@ -74,23 +80,29 @@ fn pending() -> std::sync::MutexGuard<'static, Option<HashMap<i32, oneshot::Send
 }
 
 fn register(sender: oneshot::Sender<PickResult>) -> i32 {
+    register_waiting(Waiting::Many(sender))
+}
+
+fn register_waiting(waiting: Waiting) -> i32 {
     let code = REQUEST_CODE_COUNTER.fetch_add(1, Ordering::SeqCst);
     pending()
         .as_mut()
         .expect("registry initialised")
-        .insert(code, sender);
+        .insert(code, waiting);
     code
 }
 
 fn complete(code: i32, result: PickResult) {
-    let sender = pending().as_mut().and_then(|map| map.remove(&code));
-    match sender {
-        Some(sender) => match sender.send(result) {
-            Ok(()) => {}
-            // Receiver dropped — caller cancelled the future before the
-            // picker resolved. Benign; nothing to do.
-            Err(_dropped_payload) => {}
-        },
+    let waiting = pending().as_mut().and_then(|map| map.remove(&code));
+    match waiting {
+        // A dropped receiver means the caller cancelled the future before the picker resolved.
+        // Benign; nothing to do.
+        Some(Waiting::Many(sender)) => drop(sender.send(result)),
+        Some(Waiting::One(sender)) => {
+            // The save screen makes one document: the first URI, or none when it was cancelled.
+            let one = result.map(|picked| picked.and_then(|v| v.into_iter().next()));
+            drop(sender.send(one));
+        }
         None => log::warn!("Activity result for unknown request code {code}"),
     }
 }
@@ -123,6 +135,31 @@ pub fn pick_files(
     if let Err(error) = with_activity(&app, |env, activity| {
         launch_open_document(env, activity, code, multiple, mime_types)
     }) {
+        complete(code, Err(error));
+    }
+    rx
+}
+
+/// Launch the system save screen (`Intent.ACTION_CREATE_DOCUMENT`, delu 0182): the person
+/// names and places a new document and the answer is its `content://` URI, or `None` when
+/// they backed out. `suggested_name` is `EXTRA_TITLE` and its extension picks the MIME type.
+/// The URI holds a write grant for this task only (no persistable flag): a saved file is one
+/// write, not a folder the app keeps. The provider never replaces an existing document: it adds
+/// `(1)` to the name.
+///
+/// <https://developer.android.com/training/data-storage/shared/documents-files#create>
+pub fn create_document(suggested_name: &str) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+    let (tx, rx) = oneshot::channel();
+    let Some(app) = android_app() else {
+        drop(tx.send(Err(anyhow!("AndroidApp not registered"))));
+        return rx;
+    };
+    let code = register_waiting(Waiting::One(tx));
+    let mime = super::platform_values::mime_for(suggested_name);
+    if let Err(error) = with_activity(&app, |env, activity| {
+        launch_create_document(env, activity, code, suggested_name, mime)
+    }) {
+        log::warn!("save screen launch failed: {error:#}");
         complete(code, Err(error));
     }
     rx
@@ -192,6 +229,20 @@ fn launch_open_document<'local>(
     if multiple {
         put_extra_bool(env, &intent, "android.intent.extra.ALLOW_MULTIPLE", true)?;
     }
+    start_activity_for_result(env, activity, &intent, request_code)
+}
+
+fn launch_create_document<'local>(
+    env: &mut Env<'local>,
+    activity: &JObject<'local>,
+    request_code: i32,
+    suggested_name: &str,
+    mime: &str,
+) -> Result<()> {
+    let intent = build_intent(env, "android.intent.action.CREATE_DOCUMENT")?;
+    add_category(env, &intent, "android.intent.category.OPENABLE")?;
+    set_intent_type(env, &intent, mime)?;
+    put_extra_string(env, &intent, "android.intent.extra.TITLE", suggested_name)?;
     start_activity_for_result(env, activity, &intent, request_code)
 }
 
@@ -313,6 +364,26 @@ fn put_extra_bool<'local>(
         &[JValue::Object(&name_jstr), JValue::Bool(value)],
     )
     .context("Intent.putExtra(boolean)")?;
+    Ok(())
+}
+
+fn put_extra_string<'local>(
+    env: &mut Env<'local>,
+    intent: &JObject<'local>,
+    name: &str,
+    value: &str,
+) -> Result<()> {
+    let name_jstr = env.new_string(name).context("alloc extra name")?;
+    let value_jstr = env.new_string(value).context("alloc extra value")?;
+    env.call_method(
+        intent,
+        jni_str!("putExtra"),
+        jni_sig!(
+            (name: "java.lang.String", value: "java.lang.String") -> "android.content.Intent"
+        ),
+        &[JValue::Object(&name_jstr), JValue::Object(&value_jstr)],
+    )
+    .context("Intent.putExtra(String, String)")?;
     Ok(())
 }
 

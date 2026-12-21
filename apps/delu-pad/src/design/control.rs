@@ -280,11 +280,17 @@ impl RenderOnce for Segmented {
         let caller = std::mem::take(d.style());
         let mut d = d
             .flex_none()
-            .h(px(track_h))
+            .min_h(px(track_h))
+            .max_w_full()
             .rounded(px(g.seg_r))
             .bg(color::muted())
             .flex()
             .items_center()
+            // at a large system text size the segments stack, as the phone's cadence control does,
+            // instead of running off the page
+            .when(crate::themes::system_text_scale() > 1.2, |d| {
+                d.flex_col().items_stretch().w_full()
+            })
             .p(px(g.seg_pad));
         d.style().refine(&caller);
         match self.name {
@@ -392,8 +398,12 @@ impl RenderOnce for Segment {
             let d = d.debug_selector(move || sel.to_string());
             let d = super::focus::member(d, seg_r, on, off, pick, report, window, cx);
             let d = d
-                .flex_1()
-                .h(px(seg_h))
+                // equal shares across; at a large text size each segment takes a row of its own
+                .when(crate::themes::system_text_scale() <= 1.2, |d| d.flex_1())
+                .when(crate::themes::system_text_scale() > 1.2, |d| {
+                    d.w_full().min_w_0()
+                })
+                .min_h(px(seg_h))
                 .px(px(8.))
                 .flex()
                 .items_center()

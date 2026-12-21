@@ -7,10 +7,10 @@ use crate::profiler;
 use crate::subscription::SingleSubscriberSet;
 use crate::taffy::TaffyLayoutEngine;
 use crate::{
-    Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
+    AbsoluteLength, Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
+    Decorations, DefiniteLength, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
     KeyContext, KeyDownEvent, KeyEvent, KeyUpEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayout,
@@ -26,7 +26,7 @@ use crate::{
     TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
     Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
     WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
-    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    WindowVisibility, Rems, point, prelude::*, px, rems, size, transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -1669,6 +1669,10 @@ pub struct Window {
     prev_line_layout_end: LineLayoutIndex,
     prev_prepaint_end: PrepaintStateIndex,
     prev_appearance: WindowAppearance,
+    /// delu 0182: the system font size, applied to every text style this window resolves
+    /// (`Window::text_style`); 1.0 where the platform has none. Set by `App` when the platform
+    /// reports a change.
+    pub(crate) text_scale: f32,
     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
     focus_lost_path: SmallVec<[FocusId; 8]>,
@@ -2887,6 +2891,7 @@ impl Window {
             prev_line_layout_end: LineLayoutIndex::default(),
             prev_prepaint_end: PrepaintStateIndex::default(),
             prev_appearance: WindowAppearance::Light,
+            text_scale: cx.text_scale_factor(),
             focus_listeners: SingleSubscriberSet::new(),
             focus_lost_listeners: SingleSubscriberSet::new(),
             focus_lost_path: SmallVec::new(),
@@ -3259,6 +3264,15 @@ impl Window {
         let mut style = TextStyle::default();
         for refinement in &self.text_style_stack {
             style.refine(refinement);
+        }
+        // delu 0182: the platform's text scale (the phone's font size) on top of whatever size
+        // the refinements named, in pixels or rems; a line height given in pixels moves with
+        // it, one given as a fraction of the font size already does.
+        if self.text_scale != 1.0 {
+            style.font_size = scale_length(style.font_size, self.text_scale);
+            if let DefiniteLength::Absolute(height) = style.line_height {
+                style.line_height = scale_length(height, self.text_scale).into();
+            }
         }
         style
     }
@@ -9977,6 +9991,15 @@ fn with_element_arena_erased(callback: &mut dyn FnMut(&mut Arena)) -> Result<(),
         Ok(())
     } else {
         ELEMENT_ARENA.try_with(|arena| callback(&mut arena.borrow_mut()))
+    }
+}
+
+
+/// `length` times `scale`, in the unit it was given in.
+fn scale_length(length: AbsoluteLength, scale: f32) -> AbsoluteLength {
+    match length {
+        AbsoluteLength::Pixels(p) => AbsoluteLength::Pixels(p * scale),
+        AbsoluteLength::Rems(r) => AbsoluteLength::Rems(Rems(r.0 * scale)),
     }
 }
 

@@ -145,8 +145,9 @@ fn caption_placeholder(kind: CaptionKind) -> &'static str {
 
 fn caption_spec() -> TextSpec {
     let mut spec = TextSpec::body();
-    spec.size = 13.;
-    spec.line_height = 20.;
+    // the note's text size: a caption follows the system's and the in-app step like the body
+    spec.size = crate::themes::doc_len(13.);
+    spec.line_height = crate::themes::doc_len(20.);
     spec.weight = FontWeight::LIGHT;
     spec.color = Theme::caption();
     spec.wrap = true;

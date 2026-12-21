@@ -120,13 +120,19 @@ pub fn room(pos: Point<Pixels>, corner: Anchor) -> f32 {
     .max(ROW_H_MIN)
 }
 thread_local! {
+    static VIEWPORT_W: Cell<f32> = const { Cell::new(f32::MAX) };
     /// The window's height, as last laid out (`set_viewport`): `hang` and `room` are asked where no
     /// window is at hand (a click handler, a state change).
     static VIEWPORT: Cell<f32> = const { Cell::new(f32::MAX) };
 }
-/// Notes the window's height for `hang` and `room`: the window's root calls it as it renders.
+/// Notes the window's size for `hang`, `room` and `room_w`: the window's root calls it as it renders.
 pub fn set_viewport(window: &Window) {
     VIEWPORT.with(|v| v.set(f32::from(window.viewport_size().height)));
+    VIEWPORT_W.with(|v| v.set(f32::from(window.viewport_size().width)));
+}
+/// The widest a menu may be: the window's width less `EDGE` on each side.
+pub fn room_w() -> f32 {
+    VIEWPORT_W.with(|v| v.get()) - 2. * EDGE
 }
 fn viewport() -> Pixels {
     px(VIEWPORT.with(|v| v.get()))
@@ -1659,7 +1665,7 @@ impl RenderOnce for MenuItem {
             d.relative()
                 .children(probe)
                 .flex_none()
-                .when(!two_lines, |d| d.h(px(g.menu_row_h)))
+                .when(!two_lines, |d| d.min_h(px(g.menu_row_h)))
                 .when(two_lines, |d| d.min_h(px(g.menu_row_h)).py(px(6.)))
                 .mx(px(g.menu_pad))
                 .px(px(g.menu_row_px))

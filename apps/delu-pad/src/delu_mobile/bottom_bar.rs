@@ -98,6 +98,13 @@ pub(crate) fn dock_label(count: usize, word: &str, detached: usize, width: f32) 
     }
 }
 
+/// The width the dock lays out for: the window's, less what the system's text size takes. The
+/// labels grow with the text, so at 200 % a 412 pt phone lays out like a 206 pt one and the dock
+/// gives up its words (Search, Check me, the comment count) for their marks, as it does at 320.
+pub(crate) fn dock_width(window_width: f32) -> f32 {
+    window_width / crate::themes::system_text_scale().max(1.)
+}
+
 pub(crate) fn bar_pad(width: f32) -> f32 {
     if width < NARROW_BELOW { 10. } else { 14. }
 }

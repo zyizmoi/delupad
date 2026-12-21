@@ -2015,19 +2015,21 @@ impl Workspace {
 
     fn dsync_save_recovery(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let key = cx.global::<SyncUi>().recovery_text.clone();
-        let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Save Here".into()),
-            extensions: None,
-        });
+        let place = crate::save::ask("delu-recovery-key.txt", cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(dir) = picked.await.ok().and_then(Result::ok).flatten().and_then(|v| v.into_iter().next()) else {
-                return;
+            let place = match place.await {
+                Ok(Some(place)) => place,
+                Ok(None) => return,
+                Err(e) => {
+                    log::warn!("recovery key: the save screen did not open: {e:#}");
+                    let _ = this.update(cx, |w, cx| {
+                        w.show_toast_kind(crate::ui::ToastKind::Error, crate::save::not_opened(), cx)
+                    });
+                    return;
+                }
             };
             let written = off_ui!(cx, async move {
-                    let path = dir.join("delu-recovery-key.txt");
+                    let path = place.local().to_path_buf();
                     let text = format!(
                         "Delu Sync recovery key\n\n{key}\n\nKeep this key somewhere safe. If you lose every device and this key, the synced copy can't be opened again. Your files on each device are not affected. Delu does not keep a copy of this key.\n"
                     );
@@ -2037,12 +2039,15 @@ impl Workspace {
                         use std::os::unix::fs::PermissionsExt as _;
                         let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
                     }
-                    Ok::<(), std::io::Error>(())
+                    place.finish()
                 })
                 .await;
             let _ = this.update(cx, |w, cx| match written {
-                Ok(()) => w.show_toast("Recovery key saved. Keep it somewhere safe.", cx),
-                Err(_) => w.show_toast_kind(crate::ui::ToastKind::Error, "That file could not be saved", cx),
+                Ok(_) => w.show_toast("Recovery key saved. Keep it somewhere safe.", cx),
+                Err(e) => {
+                    log::warn!("recovery key not saved: {e:#}");
+                    w.show_toast_kind(crate::ui::ToastKind::Error, "That file could not be saved", cx)
+                }
             });
         })
         .detach();
