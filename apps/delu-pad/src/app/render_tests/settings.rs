@@ -4232,3 +4232,69 @@ fn the_shown_model_is_one_answer_the_default_else_the_first_listed(cx: &mut Test
         assert_eq!(picked.0, pick, "{p:?}: a saved pick is the one shown");
     }
 }
+
+/// Android's largest text size (200 %) on a phone, as a width: the text doubles while the paddings
+/// stay, so the room per word is that of a window half as wide. A row title longer than its room goes
+/// onto more lines between words (it used to run off the right edge), the version on About breaks where
+/// its line ends, and every page's words stay inside the column.
+const TEXTS: &[&str] = &[
+    "settings-title-text",
+    "settings-row-title",
+    "settings-row-desc",
+    "about-version-text",
+];
+
+#[gpui::test]
+fn settings_pages_fit_the_largest_text_size(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_note(cx);
+    // the window stands for the text: half as wide at the usual text size is as much room per word
+    // as the phone's width at double size (the test platform cannot set a text scale)
+    let phone = (206., 844.);
+    draw(cx, &ws, phone);
+    let mut over = vec![];
+    let line = px(19.5);
+    for page in [Page::General, Page::Appearance, Page::Reader, Page::About] {
+        ws.update(cx, |w, cx| w.open_settings(page, cx));
+        for _ in 0..3 {
+            draw(cx, &ws, phone);
+        }
+        let name = if page == Page::Reader {
+            "reader-column"
+        } else {
+            "settings-column"
+        };
+        let column = cx
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("{page:?} draws its column"));
+        let records = cx.update(|window, _| window.debug_bounds_all().to_vec());
+        let start = records.iter().position(|(s, _)| s == name).unwrap_or(0);
+        let mut longest = px(0.);
+        for (selector, b) in &records[start + 1..] {
+            // the words only: a control keeps its size at any text size
+            if !TEXTS.contains(&selector.as_ref()) {
+                continue;
+            }
+            if b.left() < column.left() - px(0.5) || b.right() > column.right() + px(0.5) {
+                over.push(format!("{page:?}: {selector} {b:?} past column {column:?}"));
+            }
+            if selector == "settings-row-title" {
+                longest = longest.max(b.size.height);
+            }
+            if selector == "about-version-text" {
+                assert!(
+                    b.size.height >= px(30.),
+                    "the version breaks where the line ends: {b:?}"
+                );
+            }
+        }
+        if page == Page::General {
+            assert!(
+                longest >= line * 2.,
+                "a row title longer than its room wraps between words, longest {longest:?}"
+            );
+        }
+    }
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+    assert!(over.is_empty(), "{}", over.join("\n"));
+}

@@ -1,0 +1,65 @@
+A list of picture extensions asks the Android picker for image/*; any other list is left as it was.
+
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index c64eee1e5d84d1d2f3d4f7ff66debe1ff1d4862d..e61e69986f97e33ea718086adeca0d83baaacae4 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -669,7 +669,11 @@ impl Platform for AndroidPlatform {
+         if options.directories && !options.files {
+             pickers::pick_directory()
+         } else {
+-            pickers::pick_files(options.multiple, &[])
++            // delu 0183: a list of picture extensions asks the picker for pictures (`image/*`), so
++            // it lists no other file. Any other list is left as it was: providers name a note's
++            // type in their own way, and a note would vanish from the list.
++            let pictures = super::platform_values::only_pictures(options.extensions.as_deref());
++            pickers::pick_files(options.multiple, if pictures { &["image/*"] } else { &[] })
+         }
+     }
+ 
+diff --git a/crates/gpui_platform_android/src/android/platform_values.rs b/crates/gpui_platform_android/src/android/platform_values.rs
+index 4af4ebf22268b133b0aed9f04df1a13e46bad76a..6259c1f33df8d38abe78bdc480651129d0e80103 100644
+--- a/crates/gpui_platform_android/src/android/platform_values.rs
++++ b/crates/gpui_platform_android/src/android/platform_values.rs
+@@ -17,6 +17,7 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
+         "jpg" | "jpeg" => "image/jpeg",
+         "gif" => "image/gif",
+         "webp" => "image/webp",
++        "bmp" => "image/bmp",
+         "svg" => "image/svg+xml",
+         "json" => "application/json",
+         "xml" => "application/xml",
+@@ -26,6 +27,17 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
+     }
+ }
+ 
++/// Whether `extensions` (the file types a prompt lets the person pick) are all pictures: the
++/// picker is then asked for `image/*` (delu 0183).
++pub(crate) fn only_pictures<S: AsRef<str>>(extensions: Option<&[S]>) -> bool {
++    extensions.is_some_and(|all| {
++        !all.is_empty()
++            && all
++                .iter()
++                .all(|e| mime_for(&format!("x.{}", e.as_ref())).starts_with("image/"))
++    })
++}
++
+ /// Smallest and largest font scale honoured. Settings offers 0.85 to 2.0 ("Font size" up to
+ /// 200 %); a value outside it (set from a shell) is held to this range so the layouts stay usable.
+ pub(crate) const FONT_SCALE_RANGE: (f32, f32) = (0.5, 2.0);
+@@ -53,6 +65,15 @@ mod tests {
+         assert_eq!(mime_for("clip.heic"), "application/octet-stream");
+     }
+ 
++    #[test]
++    fn a_list_of_pictures_asks_the_picker_for_pictures_and_nothing_else_does() {
++        assert!(only_pictures(Some(&["png", "jpg", "jpeg", "gif", "webp", "bmp"])));
++        assert!(!only_pictures(Some(&["md", "markdown"])));
++        assert!(!only_pictures(Some(&["png", "md"])));
++        assert!(!only_pictures(Some(&[] as &[&str])));
++        assert!(!only_pictures::<&str>(None));
++    }
++
+     #[test]
+     fn the_font_scale_stays_in_the_range_settings_offers() {
+         assert_eq!(clamp_font_scale(1.0), 1.0);

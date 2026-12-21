@@ -17,6 +17,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   attachments only their addresses change. The `delu-id` line Delupad keeps in
   a note stays in the library. Older Delupad pages (`.xml`) still export with
   their title as a heading.
+- **Settings fits the phone's largest text size.** Page titles and row titles
+  wrap between words, a control moves under its text when there is no room, and
+  the version on About breaks across lines instead of being cut off. The
+  Shortcuts page is not offered on Android, "on your computer" says "on your
+  phone" there, and Insert picture lists only pictures.
 
 ## [0.2.0-beta.4] - 2026-12-21
 

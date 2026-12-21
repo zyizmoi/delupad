@@ -2665,7 +2665,13 @@ impl Editor {
                 directories: false,
                 multiple: false,
                 prompt: Some(crate::settings::text("插入图片").into()),
-                extensions: None,
+                // pictures only: on Android the picker lists no other file (the macOS panel greys them)
+                extensions: Some(
+                    ["png", "jpg", "jpeg", "gif", "webp", "bmp"]
+                        .into_iter()
+                        .map(SharedString::from)
+                        .collect(),
+                ),
             },
             super::image::MAX_BYTES,
             cx,
