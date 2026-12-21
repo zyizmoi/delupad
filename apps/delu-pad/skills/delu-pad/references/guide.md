@@ -1,7 +1,7 @@
 # delu: the Delupad library for agents
 
-`delu` reads, searches and edits a Delupad library: a folder of documents
-(`.xml` DocxXML and `.md` Markdown). `delu guide` prints this guide as the installed `delu` knows
+`delu` reads, searches and edits a Delupad library: a folder of notes
+(`.md` Markdown; older `.xml` DocxXML pages are still read and edited). `delu guide` prints this guide as the installed `delu` knows
 it; `delu help COMMAND` shows one command in detail.
 
 The library is plain files, and you may read them directly. Edit through
@@ -23,7 +23,7 @@ judgement on the previous result.
 
 ## Addressing
 
-- A document is its path (`Work/Weekly.xml`; the extension may be left off) or its title.
+- A document is its path (`Work/Weekly.md`; the extension may be left off) or its title.
 - A block is a **ref** as `outline`, `blocks` and `find` print it: `#3~k7f2`,
   its 1-based position (`#3.2` is the second child of `#3`) and a
   fingerprint of its text. A ref checks itself: if the document changed and
@@ -55,7 +55,7 @@ delu links DOC                                @mentions out of DOC and into it
 delu path DOC|FOLDER [--relative]             the file or folder on disk (what Delupad's Copy path copies); every command takes it back as DOC
 delu check                                    unreadable files, broken links, empty pages, unused assets
 
-delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md]
+delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind md|doc]   a Markdown note; --kind doc: an older .xml page, the only kind with subpages (--child-of)
 delu mkdir NAME [--in FOLDER]
 delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
 delu replace DOC#REF [--section] --md TEXT|-
@@ -75,7 +75,7 @@ delu pin|unpin ITEM…        the sidebar's Pinned list
 delu info ITEM              where, created/modified, words, characters, size, versions
 delu props DOC [--icon EMOJI|none] [--width standard|wide|full]
               [--reading on|off] [--outline on|off] [--info-row off|created,modified]
-delu convert DOC --to md|doc [--force]      error confirm lists what would be lost
+delu convert DOC --to md|doc [--force]      Markdown or an older .xml page; error confirm lists what would be lost
 delu export DOC --to FILE.md [--all] [--force]   --all: pictures and files in FILE.assets/
 
 delu folders                the folders the app's sidebar lists (name, path, key, default)
@@ -91,7 +91,7 @@ delu history save DOC [--label NAME] | history label DOC VERSION [NAME] | histor
 delu trash                  what is in the trash
 delu trash purge NAME… --force | delu trash empty --force   delete for good
 delu untrash NAME…          bring documents and folders back
-delu import PATH… [--in FOLDER]   .md/.txt, .xml; a folder of notes
+delu import PATH… [--in FOLDER]   .md/.txt (kept as written), .xml; a folder of notes
                              (Obsidian, Typora…) with its folders
 delu settings [--trash-days N] [--history-limit N]   days the trash keeps things, versions kept
 delu assets | delu assets clean [NAME…]   pictures and files no document uses
@@ -113,7 +113,7 @@ Every write takes `--dry-run` (print what would change, write nothing) and
 quotes, code fences, tables, links, **bold** and so on; `--md -` reads stdin.
 **Links to other documents** (@mentions, which follow a document when it
 moves and show as backlinks) are written `[[path or title]]`, e.g.
-`see [[Projects/Plan]]`; a Markdown link to a library file (`[Plan](Projects/Plan.xml)`)
+`see [[Projects/Plan]]`; a Markdown link to a library file (`[Plan](Projects/Plan.md)`)
 becomes one too. `[[…]]` looks in the document's own top folder first (a
 new document's: the one it lands in), then in the others; a name only one
 other document has is that one, and several are `ambiguous` (the error lists

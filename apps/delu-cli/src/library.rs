@@ -631,7 +631,6 @@ pub(crate) fn import_file(
 ) -> R<String> {
     let bytes = delu_doc::store::read_bounded(path, IMPORT_LIMIT)?;
     let text = String::from_utf8_lossy(&bytes);
-    let text = text.trim_start_matches('\u{feff}');
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -640,7 +639,7 @@ pub(crate) fn import_file(
         .to_string();
     let made = match kind_of_file(path)? {
         FileKind::Markdown => {
-            let mut doc = delu_doc::markdown::parse_file(text, &stem, path.parent());
+            let mut doc = delu_doc::markdown::parse_file(&text, &stem, path.parent());
             if let Some(dir) = path.parent() {
                 delu_doc::markdown::wiki_images(&mut doc.blocks, dir, root);
             }
@@ -674,7 +673,8 @@ pub(crate) fn import_file(
             if let Some(e) = failed {
                 return Err(fail("io", e));
             }
-            store.create_markdown_in(&doc, delu_doc::markdown::front_matter(text).0, parent)
+            // The file's own text, so what the import does not have to change stays as written.
+            store.create_markdown_in(&doc, &text, parent)
         }
         FileKind::DocxXml => store.import_into(path, parent),
     };
