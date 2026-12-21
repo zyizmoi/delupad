@@ -48,10 +48,10 @@
 # passes them in.
 #
 # Android versionCode (strictly increasing, under Google Play's 2,100,000,000 cap):
-#   code = 1_000_000 + git rev-list --count HEAD (the build number, also the macOS CFBundleVersion)
-# The base is above every code the retired version-derived scheme
-# (major*1e8 + minor*1e5 + patch*100 + slot) ever shipped: 0.1.0 was 100099 on the owner's phone, and
-# Android refuses a lower code as a downgrade. The commit count on top only grows, whatever the
+#   code = 1_010_000 + git rev-list --count HEAD (the build number, also the macOS CFBundleVersion)
+# The base is above every code ever shipped: 0.1.0 was 100099 (the retired version-derived scheme) and
+# 0.2.0-beta.3 was 1004117 (this scheme with a base of 1_000_000, before the history was shortened).
+# Android refuses a lower code as a downgrade. A history rewrite that drops commits needs a higher base. The commit count on top only grows, whatever the
 # version does. No git history is an error: pass DELU_BUILD_NUMBER (the Linux container gets it from
 # the host).
 # Nightly builds are a separate app (app.delu.pad.nightly), so they have a code space of their own:
@@ -88,10 +88,10 @@ validate() {
   return 0
 }
 
-# Android's versionCode must only grow. 1_000_000 is above every code the retired version-derived
-# scheme ever shipped (0.1.0 was 100099; Android refuses a lower code as a downgrade), and the commit
-# count on top keeps it strictly increasing. Google Play caps it at 2,100,000,000.
-VERSION_CODE_BASE=1000000
+# Android's versionCode must only grow. 1_010_000 is above every code ever shipped (0.2.0-beta.3 was
+# 1004117; Android refuses a lower code as a downgrade), and the commit count on top keeps it strictly
+# increasing. Google Play caps it at 2,100,000,000.
+VERSION_CODE_BASE=1010000
 
 # --- the build stamp and the artefact names -------------------------------------------------------
 
