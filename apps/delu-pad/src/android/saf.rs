@@ -12,6 +12,7 @@ use anyhow::{Context as _, Result, bail};
 use delu_sync::shared::{Action, Manifest, Stamp, plan};
 
 use super::mirror::{self, Listed, confined};
+use crate::picked::Staged;
 use gpui_platform_android::{android_app, java_string_to_rust, with_activity};
 use jni::{
     Env, jni_sig, jni_str,
@@ -113,6 +114,50 @@ pub(crate) fn save(doc_uri: &str, src: &Path) -> Result<String> {
         java_string_to_rust(env, obj).map(Some)
     })?;
     named.context("the system could not write the file")
+}
+
+/// Copies the document the system file picker answered with (`content://` URI) to the file at
+/// `dest`, byte for byte, refusing one over `max` bytes. Blocks on the provider (a cloud
+/// file may download first): call it off the UI thread. The original is only read; no storage
+/// permission is involved, the picker's answer is the grant
+/// (<https://developer.android.com/training/data-storage/shared/documents-files#open>).
+pub(crate) fn stage(doc_uri: &str, dest: &Path, max: u64) -> Result<Staged> {
+    let dest = dest.to_string_lossy();
+    let max = i64::try_from(max).unwrap_or(i64::MAX);
+    let answer = call(|env, act| {
+        let strings = [doc_uri, &dest]
+            .iter()
+            .map(|a| env.new_string(a).map(JObject::from))
+            .collect::<Result<Vec<_>, _>>()
+            .context("alloc strings")?;
+        let r = env
+            .call_method(
+                act,
+                jni_str!("safStage"),
+                jni_sig!((doc: "java.lang.String", dest: "java.lang.String", max: long) -> "java.lang.String"),
+                &[
+                    JValue::Object(&strings[0]),
+                    JValue::Object(&strings[1]),
+                    JValue::Long(max),
+                ],
+            )
+            .context("safStage")?;
+        let obj = r.l()?;
+        if obj.is_null() {
+            return Ok(None);
+        }
+        java_string_to_rust(env, obj).map(Some)
+    })?;
+    let (verdict, name) = answer
+        .as_deref()
+        .and_then(|a| a.split_once('\t'))
+        .unwrap_or(("read", ""));
+    let name = name.to_owned();
+    Ok(match verdict {
+        "ok" => Staged::Named(name),
+        "big" => Staged::TooBig(name),
+        _ => Staged::Unreadable(name),
+    })
 }
 
 fn bool_call(method: &'static str, tree: &str, a: &str, b: Option<&str>) -> bool {

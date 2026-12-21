@@ -37,7 +37,7 @@ pub(super) const MIN: f32 = 32.;
 /// Size of an image whose pixels can't be measured.
 const FALLBACK: (f32, f32) = (480., 270.);
 const FORMATS: [&str; 6] = ["jpeg", "jpg", "png", "gif", "webp", "bmp"];
-const MAX_BYTES: u64 = 20 * 1024 * 1024;
+pub(super) const MAX_BYTES: u64 = 20 * 1024 * 1024;
 pub(super) fn bad_format() -> &'static str {
     crate::settings::tr(
         "图片格式仅支持 jpeg、jpg、png、gif、webp、bmp",
@@ -3290,7 +3290,7 @@ impl Editor {
         }
         if !others.is_empty() {
             let after = blocks.last().map(|b| (b.id, DropPlace::After)).or(target);
-            self.import_files(others, after, window, cx);
+            self.import_files(others, after, None, window, cx);
         }
         let Some(last) = blocks.last().map(|b| b.id) else {
             return cx.notify();

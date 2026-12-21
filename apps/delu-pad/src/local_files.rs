@@ -32,40 +32,37 @@ pub fn opens_here(p: &std::path::Path) -> bool {
         .is_some_and(|(kind, markdown)| kind.is_doc() && markdown)
 }
 
-/// Markdown files to open: the system open panel, or a scripted answer.
-fn pick(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
-    let picked = crate::devtools::take_pick();
-    let extensions = Some(
-        MARKDOWN_EXTS
-            .iter()
-            .map(|e| SharedString::from(*e))
-            .collect(),
-    );
-    let prompt = picked.is_none().then(|| {
-        cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some(tr("打开", "Open").into()),
-            extensions,
-        })
-    });
-    async move {
-        match prompt {
-            Some(p) => p.await.ok().and_then(Result::ok).flatten(),
-            None => picked,
-        }
-    }
-}
-
 impl Workspace {
-    /// 打开文件…: pick Markdown files and open them in place.
+    /// 打开文件…: pick Markdown files and open them in place. Not on Android (no key or menu
+    /// reaches it there): its picker answers with a copy, and a copy must never pass for the
+    /// file itself. Importing is how a file comes in there (`Workspace::open_import`).
     pub fn open_file_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.row_menu = None;
-        let paths = pick(cx);
+        let extensions = Some(
+            MARKDOWN_EXTS
+                .iter()
+                .map(|e| SharedString::from(*e))
+                .collect(),
+        );
+        // Opened where they are: a file picked here is read from where it lives, never copied.
+        let picked = crate::picked::paths(
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some(tr("打开", "Open").into()),
+                extensions,
+            },
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let Some(paths) = paths.await else { return };
-            let _ = this.update_in(cx, |w, window, cx| w.open_paths(&paths, window, cx));
+            let Some(picked) = picked.await else { return };
+            let _ = this.update_in(cx, |w, window, cx| {
+                if let Some(problem) = picked.problem() {
+                    w.show_toast_kind(ToastKind::Error, &problem, cx);
+                }
+                w.open_paths(picked.paths(), window, cx)
+            });
         })
         .detach();
     }

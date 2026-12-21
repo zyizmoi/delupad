@@ -31,6 +31,9 @@ use std::time::Duration;
 const PREVIEW_MAX_W: f32 = 818.;
 /// New attachments open as 预览视图 under these sizes (documents, video).
 const DOC_PREVIEW_MAX: u64 = 10 << 20;
+/// The most an attachment picked on Android may weigh: it is copied out of the document first,
+/// and the phone's storage holds both copies for a moment.
+const ATTACHMENT_MAX: u64 = 512 << 20;
 const VIDEO_PREVIEW_MAX: u64 = 100 << 20;
 /// Cards in the page stay crisp: radius 5 with a 1pt hairline.
 const RADIUS: f32 = 5.;
@@ -1428,35 +1431,40 @@ impl Editor {
 
     /// 视频或文件: the picked files become attachments at the caret.
     pub(super) fn pick_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let picked = crate::devtools::take_pick();
-        let rx = picked.is_none().then(|| {
-            cx.prompt_for_paths(PathPromptOptions {
+        let picked = crate::picked::files(
+            PathPromptOptions {
                 files: true,
                 directories: false,
                 multiple: true,
                 prompt: Some(crate::settings::text("插入视频或文件").into()),
                 extensions: None,
-            })
-        });
+            },
+            ATTACHMENT_MAX,
+            cx,
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let paths = match rx {
-                Some(rx) => rx.await.ok().and_then(Result::ok).flatten(),
-                None => picked,
-            };
-            let Some(paths) = paths.filter(|p| !p.is_empty()) else {
-                return;
-            };
-            let _ = this.update_in(cx, |e, window, cx| e.import_files(paths, None, window, cx));
+            let Some(picked) = picked.await else { return };
+            let _ = this.update_in(cx, |e, window, cx| {
+                if let Some(problem) = picked.problem() {
+                    e.toast_kind(crate::editor_ui::ToastKind::Error, &problem, cx);
+                }
+                let paths = picked.paths().to_vec();
+                if !paths.is_empty() {
+                    e.import_files(paths, None, Some(picked), window, cx);
+                }
+            });
         })
         .detach();
     }
 
     /// Copies `paths` into the library off the main thread, then inserts
-    /// them at `target` (or the caret).
+    /// them at `target` (or the caret). `keep`: the pick `paths` came from, held until they are
+    /// copied (an Android pick's staged files go with it).
     pub(super) fn import_files(
         &mut self,
         paths: Vec<PathBuf>,
         target: Option<(BlockId, DropPlace)>,
+        keep: Option<crate::picked::Picked>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1479,6 +1487,7 @@ impl Editor {
         });
         cx.spawn_in(window, async move |this, cx| {
             let blocks = task.await;
+            drop(keep);
             let _ = this.update_in(cx, |e, window, cx| {
                 let failed = blocks.iter().any(Option::is_none);
                 let blocks: Vec<Block> = blocks.into_iter().flatten().collect();

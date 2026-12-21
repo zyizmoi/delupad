@@ -254,6 +254,15 @@ pub(crate) fn save_to_document(document: &str, file: &Path) -> anyhow::Result<St
     saf::save(document, file)
 }
 
+/// Copies a document the file picker answered with to a file: `picked`'s one way in.
+pub(crate) fn stage_document(
+    document: &str,
+    dest: &Path,
+    max: u64,
+) -> anyhow::Result<crate::picked::Staged> {
+    saf::stage(document, dest, max)
+}
+
 /// The folder picker hands back `content://` tree URIs. Each is mirrored into the app's storage
 /// (a first copy, off the UI thread) and remembered for later rescans; the paths returned are the
 /// mirrors, which the app opens like any folder. Other paths pass through.

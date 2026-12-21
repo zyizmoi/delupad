@@ -222,6 +222,8 @@ public class MainActivity extends GameActivity {
     public boolean safRemove(String tree, String docId) { return Saf.remove(this, tree, docId); }
     // The save screen's document, filled from a file (Rust: src/android/saf.rs `save`).
     public String safSave(String docUri, String src) { return Saf.save(this, docUri, src); }
+    // A document the file picker answered with, copied to a file (Rust: src/android/saf.rs `stage`).
+    public String safStage(String docUri, String dest, long max) { return Saf.stage(this, docUri, dest, max); }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
