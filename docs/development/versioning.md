@@ -54,7 +54,7 @@ The time is taken once per build, in this order: the time in `DELU_STAMP`, `DELU
 | --- | --- |
 | Android `versionName`, macOS `DeluVersion`, web `<meta name="delu-version">` and `version.json`, Settings › About, `delu version` | the stamp |
 | macOS `CFBundleShortVersionString` | the numeric core, `0.1.0` |
-| Android `versionCode`, macOS `CFBundleVersion` | the build number: `1_000_000 + git rev-list --count HEAD` |
+| Android `versionCode`, macOS `CFBundleVersion` | the build number: `1_010_000 + git rev-list --count HEAD` |
 
 Android only compares the integer, so the code must grow with every build. The base is above every code an earlier scheme shipped (100099), and the commit count on top only grows whatever the version does. A tree with no git history cannot count and fails the build unless `DELU_BUILD_NUMBER` names it. A nightly is a separate app (`app.delu.pad.nightly`) with its own code space (`(YYYYMMDD - 20000000) * 100 + quarter-hour of the UTC day`), taken from `scripts/version.sh nightly-env`.
 
