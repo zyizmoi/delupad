@@ -21,6 +21,15 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Android no longer shows Open file and Import folder, which cannot work there.
 - A provider's name in Settings no longer breaks in the middle of a word when
   text is large.
+- **Mac: Download as › Markdown saves to Downloads and Desktop.** It used to show
+  "Export failed. Please try again." and save nothing. The Mac lets Delupad write
+  only the one file you pick in the save panel, and the export also made a
+  working file next to it, which the Mac refused. Delupad now writes just the
+  file you picked. Text only saves the note as a `.md`. All content on a note
+  with pictures saves one `.zip` holding the note and its pictures, the same on
+  every computer and phone, in place of a `<note>.assets` folder beside the file;
+  a note without pictures is still a plain `.md`. Saving over a file that is
+  already there (Replace) works too.
 - **On a phone, Download as › Markdown › All content keeps the pictures.** A note
   with pictures is saved as one zip holding the note and its pictures; the file
   used to be the note alone, with picture addresses that led nowhere, and still
