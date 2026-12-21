@@ -7166,17 +7166,21 @@ impl Store {
         Ok(id)
     }
 
-    /// A new Markdown document in the library (导入, 创建副本): `front`
-    /// matter, then `doc`; named after `doc`'s title.
-    pub fn create_markdown(&mut self, doc: &Document, front: &str) -> Result<String> {
-        self.create_markdown_in(doc, front, None)
+    /// A new Markdown document in the library (导入, 创建副本): `doc`
+    /// named after its title, saved as a normal save saves it. `source` is
+    /// the text it was read from (front matter, then body; "" for a note
+    /// made new): what `doc` still says as `source` does stays as it is,
+    /// byte for byte, so an import keeps the writer's bullets, numbering,
+    /// spacing, line endings, byte order mark and front matter.
+    pub fn create_markdown(&mut self, doc: &Document, source: &str) -> Result<String> {
+        self.create_markdown_in(doc, source, None)
     }
 
     /// `create_markdown` into folder `parent`, like `create_from_in`.
     pub fn create_markdown_in(
         &mut self,
         doc: &Document,
-        front: &str,
+        source: &str,
         parent: Option<&str>,
     ) -> Result<String> {
         let id = uuid::Uuid::new_v4().to_string();
@@ -7212,28 +7216,16 @@ impl Store {
             );
             derive_tree(&mut self.index);
         }
-        // Its pictures relative to its folder, as a save writes them: the library can move.
-        let file = self.path(&id);
-        // The name is the title cut to a file name; the front matter holds what it could not.
-        let layout = delu_md::locate(front);
-        let front = if self.flat {
-            std::borrow::Cow::Borrowed(front)
-        } else {
-            crate::markdown::front_with_title(front, &doc.title.text, "", false, None, &layout)
-        };
-        let text = format!(
-            "{front}{}",
-            crate::markdown::write_file_with(
-                doc,
-                "",
-                &crate::markdown::Options {
-                    library_dir: Some(&self.top_dir),
-                    dir: file.parent(),
-                    ..Default::default()
-                }
-            )
-            .text
-        );
+        // The one way a note is saved (`serialize_as`), over the text it came from: its
+        // pictures relative to its folder, the title kept in the front matter where the file
+        // name cannot hold it, and the blocks that still read as they did left as written.
+        let original = (!source.is_empty()).then_some(source);
+        let (mut text, _, refusal) = self.serialize_as(&id, doc, original, true);
+        if refusal.is_some() {
+            // No form that keeps the source's lines reads back as this document (a picture's new
+            // address changed what a neighbour means): the note is written fresh, as a new one is.
+            text = self.serialize_as(&id, doc, None, true).0;
+        }
         if let Err(e) = self
             .write_file(&self.path(&id), text.as_bytes())
             .and_then(|_| self.save_index())
@@ -11365,6 +11357,24 @@ mod tests {
                 Some(folder.as_str())
             );
         }
+    }
+
+    /// A Markdown note made from the text it was read from (an import) is that text: the
+    /// writer's bullet marks, numbering, line endings, byte order mark and front matter stay;
+    /// a note made new is written as ever.
+    #[test]
+    fn a_markdown_note_made_from_its_source_keeps_it() {
+        let lib = Lib::new("md-from-source");
+        let mut s = lib.open();
+        let source = "\u{feff}---\r\ntags:   [a]\r\n---\r\n\r\n* odd\r\n* bullets\r\n\r\n1) one\r\n2) two\r\n";
+        let doc = crate::markdown::parse_file(source, "Note", None);
+        let id = s.create_markdown(&doc, source).unwrap();
+        let on_disk = crate::vfs::read(s.file_path(&id).unwrap()).unwrap();
+        assert_eq!(String::from_utf8(on_disk).unwrap(), source);
+        // Made new, with no source: the canonical writing.
+        let (_, blank) = s.create().unwrap();
+        let fresh = s.create_markdown(&blank, "").unwrap();
+        assert!(s.file_path(&fresh).unwrap().fs_exists());
     }
 
     /// Obsidian's `![[picture.png]]` in a Markdown document — one in the

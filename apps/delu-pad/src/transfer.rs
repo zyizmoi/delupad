@@ -382,7 +382,7 @@ impl Drop for NoCloudDownloads {
     }
 }
 
-/// A Markdown file as a new Markdown document inside `parent`; `root`: the
+/// A Markdown file as a new Markdown document inside `parent`, its text kept as written (`Store::create_markdown_in`); `root`: the
 /// folder being imported, where `![[picture.png]]` embeds are also looked up.
 /// The id, and how many pictures outside `root` were skipped.
 pub(crate) fn import_markdown(
@@ -391,13 +391,13 @@ pub(crate) fn import_markdown(
     root: Option<&Path>,
     parent: Option<&str>,
 ) -> anyhow::Result<(String, usize)> {
-    let (doc, front, left_out) =
+    let (doc, source, left_out) =
         read_markdown(path, root, &crate::store::Store::assets_in(store.top_dir()))?;
-    let id = store.create_markdown_in(&doc, &front, parent)?;
+    let id = store.create_markdown_in(&doc, &source, parent)?;
     Ok((id, left_out))
 }
 
-/// `import_markdown`'s document and front matter, its pictures copied into
+/// `import_markdown`'s document and the file's text, its pictures copied into
 /// `assets` (the importing library's: not whichever is in front meanwhile);
 /// how many pictures outside the import root were skipped.
 fn read_markdown(
@@ -406,15 +406,14 @@ fn read_markdown(
     assets: &Path,
 ) -> anyhow::Result<(Document, String, usize)> {
     let bytes = crate::store::read_bounded(path, IMPORT_FILE_LIMIT)?;
-    let text = String::from_utf8_lossy(&bytes);
-    let text = text.trim_start_matches('\u{feff}');
+    let source = String::from_utf8_lossy(&bytes).into_owned();
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or_default()
         .trim()
         .to_string();
-    let mut doc = crate::markdown::parse_file(text, &stem, path.parent());
+    let mut doc = crate::markdown::parse_file(&source, &stem, path.parent());
     if let Some(dir) = path.parent() {
         crate::markdown::wiki_images(&mut doc.blocks, dir, root);
         assets_above(&mut doc.blocks, dir, root);
@@ -425,11 +424,7 @@ fn read_markdown(
     if doc.blocks.is_empty() {
         doc.blocks.push(Block::text(""));
     }
-    Ok((
-        doc,
-        crate::markdown::front_matter(text).0.to_string(),
-        left_out,
-    ))
+    Ok((doc, source, left_out))
 }
 
 /// Pictures at `assets/…` that are not beside the file: some exporters write
@@ -519,9 +514,9 @@ fn tree(
                     &crate::store::Store::assets_in(store.top_dir()),
                 )
             };
-            read.and_then(|(doc, front, skipped)| {
+            read.and_then(|(doc, source, skipped)| {
                 *left_out += skipped;
-                store.create_markdown_in(&doc, &front, Some(&id))
+                store.create_markdown_in(&doc, &source, Some(&id))
             })
         } else {
             store.import_into(p, Some(&id))
@@ -552,7 +547,7 @@ pub(crate) fn import_file(
             let (doc, left_out) =
                 markdown_document(p, &crate::store::Store::assets_in(store.top_dir()))
                     .map_err(anyhow::Error::from)?;
-            (store.create_from_in(&doc, parent)?, left_out)
+            (store.create_markdown_in(&doc, "", parent)?, left_out)
         }
         "xml" => (store.import_into(p, parent)?, 0),
         _ => {
@@ -2754,6 +2749,81 @@ mod tests {
             assert_eq!((e.meta.created, e.meta.modified), (t, t), "{title}");
             assert_eq!(mtime(&store.file_path(&e.id).unwrap()), t);
         }
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    /// An import keeps the note's bytes (the corpus the delu-doc and delu-md tests share): the
+    /// library's copy of each file is the file, bullet marks, numbering, spacing, line endings,
+    /// byte order mark, front matter and all. Only a picture's address may change.
+    #[test]
+    fn importing_markdown_keeps_every_byte() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (tmp, from, mut store) = places("bytes");
+        let mut files = vec![];
+        for dir in [
+            "crates/delu-md/tests/fixtures",
+            "crates/delu-doc/tests/fixtures/corpus50",
+        ] {
+            for e in std::fs::read_dir(root.join(dir)).unwrap() {
+                let p = e.unwrap().path();
+                if p.extension().is_some_and(|x| x == "md") && std::fs::read_to_string(&p).is_ok() {
+                    files.push(p);
+                }
+            }
+        }
+        assert!(files.len() > 50, "the corpus is there: {}", files.len());
+        let mut changed = vec![];
+        for p in &files {
+            let src = from.join(p.file_name().unwrap());
+            std::fs::copy(p, &src).unwrap();
+            let (id, _) = super::import_markdown(&mut store, &src, None, None).unwrap();
+            let made = std::fs::read(store.file_path(&id).unwrap()).unwrap();
+            if made != std::fs::read(p).unwrap() {
+                changed.push(p.file_name().unwrap().to_string_lossy().into_owned());
+            }
+        }
+        assert!(changed.is_empty(), "an import changed: {changed:?}");
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    /// Markdown is the only format a note is made in: a text file imports as a Markdown note.
+    #[test]
+    fn a_text_file_imports_as_a_markdown_note() {
+        let (tmp, from, mut store) = places("txt");
+        let src = from.join("Plain.txt");
+        std::fs::write(&src, "one\n\ntwo\n").unwrap();
+        let (id, _) = super::import_file(&mut store, &src, None).unwrap();
+        assert!(store.is_markdown(&id));
+        assert!(
+            store
+                .file_path(&id)
+                .unwrap()
+                .extension()
+                .is_some_and(|e| e == "md")
+        );
+        std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    /// The one thing an import must change is a copied picture's address: the lines around it
+    /// stay as written.
+    #[test]
+    fn an_import_changes_only_the_picture_it_copies() {
+        let (tmp, from, mut store) = places("picture");
+        image::RgbImage::new(2, 2)
+            .save(from.join("pic.png"))
+            .unwrap();
+        let src = from.join("Trip.md");
+        std::fs::write(&src, "* odd bullet\n\n![alt](pic.png)\n\n* tail\n").unwrap();
+        let (id, _) = super::import_markdown(&mut store, &src, None, None).unwrap();
+        let made = std::fs::read_to_string(store.file_path(&id).unwrap()).unwrap();
+        assert!(
+            made.starts_with("* odd bullet\n\n![alt](") && made.ends_with(")\n\n* tail\n"),
+            "{made}"
+        );
+        assert!(
+            !made.contains("pic.png\n") && !made.contains("(pic.png)"),
+            "{made}"
+        );
         std::fs::remove_dir_all(tmp).unwrap();
     }
 
