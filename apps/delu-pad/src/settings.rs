@@ -1579,6 +1579,8 @@ pub(crate) const NAV: &[Option<Page>] = &[
     Some(Page::Graph),
     #[cfg(feature = "voice")]
     Some(Page::Voice),
+    // a page for a keyboard: not on a phone
+    #[cfg(not(target_os = "android"))]
     Some(Page::Shortcuts),
     #[cfg(feature = "perf-hud")]
     Some(Page::Developer),
@@ -4287,8 +4289,12 @@ impl Workspace {
                                                 .when(page != Page::Shortcuts, |d| {
                                                     d.flex_1().min_w_0()
                                                 })
-                                                .whitespace_nowrap()
                                                 .px(px(4.))
+                                                // between words only: "Connections and graph" goes on a
+                                                // second line at a large text size
+                                                .when(page == Page::Shortcuts, |d| {
+                                                    d.whitespace_nowrap()
+                                                })
                                                 .text_size(px(28.))
                                                 .line_height(px(31.))
                                                 .font_weight(FontWeight(750.))
@@ -5102,7 +5108,7 @@ impl Workspace {
             );
         }
         // A new folder is made in the system's own open panel (its 新建文件夹 button), not here.
-        folders.push(row(tr("添加文件夹", "Add a folder"), Some(tr("原位使用电脑上的文件夹。要新建，在选择窗口里新建。", "Uses a folder on your computer where it is. New folder: make it in the picker.").into()),
+        folders.push(row(tr("添加文件夹", "Add a folder"), Some(tr("原位使用电脑上的文件夹。要新建，在选择窗口里新建。", if cfg!(target_os = "android") { "Uses a folder on your phone where it is. New folder: make it in the picker." } else { "Uses a folder on your computer where it is. New folder: make it in the picker." }).into()),
             button("open-folder", tr("添加…", "Add…")).on_click(cx.listener(|w, _, window, cx| w.open_folder_dialog(window, cx)))).into_any_element());
         let field = |id: &'static str, f: &Entity<TextField>| {
             Field::new(id)
@@ -5162,8 +5168,10 @@ impl Workspace {
         div().w_full().flex().flex_col().gap(px(SECTION_GAP)).child(div().w_full().pt(px(24.)).flex().flex_col().items_center().gap(px(10.))
             .child(img(about_icon()).size(px(88.)))
             .child(div().text_size(px(20.)).line_height(px(26.)).font_weight(FontWeight::SEMIBOLD).child("Delupad"))
-            .child(div().flex().items_center().gap(px(8.))
-                .child(div().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
+            // wraps when it must: the version is one long word, broken where the line ends, and
+            // the Copy button goes under it
+            .child(div().w_full().flex().flex_wrap().items_center().justify_center().gap(px(8.))
+                .child(div().debug_selector(|| "about-version-text".into()).min_w_0().max_w_full().text_size(px(theme::ui_font())).line_height(px(theme::ui_font() + 5.)).text_color(Theme::text_caption()).child(format!("{} {}", tr("版本", "Version"), crate::buildinfo::display())))
                 .child(button("copy-version", tr("复制", "Copy")).on_click(cx.listener(|w, _, _, cx| {
                     cx.write_to_clipboard(gpui::ClipboardItem::new_string(crate::buildinfo::display()));
                     w.show_toast(tr("版本号已复制", "Version copied"), cx);

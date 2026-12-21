@@ -17,6 +17,7 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
         "jpg" | "jpeg" => "image/jpeg",
         "gif" => "image/gif",
         "webp" => "image/webp",
+        "bmp" => "image/bmp",
         "svg" => "image/svg+xml",
         "json" => "application/json",
         "xml" => "application/xml",
@@ -24,6 +25,17 @@ pub(crate) fn mime_for(name: &str) -> &'static str {
         "mp4" => "video/mp4",
         _ => "application/octet-stream",
     }
+}
+
+/// Whether `extensions` (the file types a prompt lets the person pick) are all pictures: the
+/// picker is then asked for `image/*` (delu 0183).
+pub(crate) fn only_pictures<S: AsRef<str>>(extensions: Option<&[S]>) -> bool {
+    extensions.is_some_and(|all| {
+        !all.is_empty()
+            && all
+                .iter()
+                .all(|e| mime_for(&format!("x.{}", e.as_ref())).starts_with("image/"))
+    })
 }
 
 /// Smallest and largest font scale honoured. Settings offers 0.85 to 2.0 ("Font size" up to
@@ -51,6 +63,15 @@ mod tests {
         assert_eq!(mime_for("notes.txt"), "text/plain");
         assert_eq!(mime_for("README"), "application/octet-stream");
         assert_eq!(mime_for("clip.heic"), "application/octet-stream");
+    }
+
+    #[test]
+    fn a_list_of_pictures_asks_the_picker_for_pictures_and_nothing_else_does() {
+        assert!(only_pictures(Some(&["png", "jpg", "jpeg", "gif", "webp", "bmp"])));
+        assert!(!only_pictures(Some(&["md", "markdown"])));
+        assert!(!only_pictures(Some(&["png", "md"])));
+        assert!(!only_pictures(Some(&[] as &[&str])));
+        assert!(!only_pictures::<&str>(None));
     }
 
     #[test]

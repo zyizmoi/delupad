@@ -447,6 +447,9 @@ impl Workspace {
                 .child(legend_line(kind, color))
                 .child(
                     div()
+                        // wraps between words at a large text size, never off the right edge
+                        .flex_1()
+                        .min_w_0()
                         .text_size(px(12.))
                         .text_color(crate::delu_theme::color(crate::delu_theme::Token::Ink2))
                         .child(label),

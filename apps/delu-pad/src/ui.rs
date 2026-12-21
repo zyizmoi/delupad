@@ -605,12 +605,14 @@ pub fn cjk_punct_font() -> Option<&'static str> {
 pub struct UiText {
     text: SharedString,
     optical: bool,
+    wrap: bool,
 }
 
 pub fn ui_text(text: impl Into<SharedString>) -> UiText {
     UiText {
         text: text.into(),
         optical: false,
+        wrap: false,
     }
 }
 
@@ -620,9 +622,23 @@ pub struct UiTextLayout {
     line_height: Pixels,
     ellipsis: Option<SharedString>,
     full: Rc<RefCell<Option<ShapedLine>>>,
+    wrap: bool,
+}
+
+/// What `UiText` paints: its one line, or, wrapped, its lines.
+pub struct UiTextPaint {
+    line: Option<ShapedLine>,
+    wrapped: Option<Vec<WrappedLine>>,
 }
 
 impl UiText {
+    /// Between words, onto more lines, when the line does not fit its width (a title at a large
+    /// text size); one line, exactly as before, when it does.
+    pub fn wrap(mut self) -> Self {
+        self.wrap = true;
+        self
+    }
+
     /// Centred on its line by what it looks like, not by its font box: GPUI sets the baseline
     /// half the line's ascent minus descent below the box's middle, and a CJK fallback's tall
     /// ascent drops the text half a point under its neighbours (the header row, lined up on the
@@ -753,7 +769,7 @@ fn cap_height(ts: &WindowTextSystem, id: FontId, size: Pixels) -> Pixels {
 
 impl Element for UiText {
     type RequestLayoutState = UiTextLayout;
-    type PrepaintState = Option<ShapedLine>;
+    type PrepaintState = UiTextPaint;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -792,6 +808,7 @@ impl Element for UiText {
             full.clone(),
             ellipsis.is_some(),
         );
+        let wrap = self.wrap;
         let id =
             window.request_measured_layout(Style::default(), move |known, avail, window, _| {
                 let mut slot = f.borrow_mut();
@@ -801,6 +818,21 @@ impl Element for UiText {
                         .shape_line(text.clone(), font_size, &r, None)
                 });
                 let mut w = line.width.ceil();
+                if wrap
+                    && let Some(room) = known.width.or(match avail.width {
+                        AvailableSpace::Definite(x) => Some(x),
+                        _ => None,
+                    })
+                    && w > room
+                    && room > px(0.)
+                {
+                    let lines = window
+                        .text_system()
+                        .shape_text(text.clone(), font_size, &r, Some(room), None)
+                        .map(|l| l.iter().map(|l| l.wrap_boundaries.len() + 1).sum::<usize>())
+                        .unwrap_or(1);
+                    return size(room, line_height * lines as f32);
+                }
                 if clip {
                     let limit = known.width.or(match avail.width {
                         AvailableSpace::Definite(x) => Some(x),
@@ -820,6 +852,7 @@ impl Element for UiText {
                 line_height,
                 ellipsis,
                 full,
+                wrap,
             },
         )
     }
@@ -832,9 +865,31 @@ impl Element for UiText {
         layout: &mut UiTextLayout,
         window: &mut Window,
         _: &mut App,
-    ) -> Option<ShapedLine> {
-        let full = layout.full.borrow().clone()?;
-        match &layout.ellipsis {
+    ) -> UiTextPaint {
+        let Some(full) = layout.full.borrow().clone() else {
+            return UiTextPaint {
+                line: None,
+                wrapped: None,
+            };
+        };
+        if layout.wrap && full.width > bounds.size.width + px(0.5) && bounds.size.width > px(0.) {
+            let wrapped = window
+                .text_system()
+                .shape_text(
+                    full.text.clone(),
+                    layout.font_size,
+                    &layout.runs,
+                    Some(bounds.size.width),
+                    None,
+                )
+                .ok()
+                .map(|l| l.into_iter().collect());
+            return UiTextPaint {
+                line: Some(full),
+                wrapped,
+            };
+        }
+        let line = match &layout.ellipsis {
             Some(suffix) if full.width > bounds.size.width + px(0.5) => Some(truncated(
                 &full,
                 &layout.runs,
@@ -844,6 +899,10 @@ impl Element for UiText {
                 window,
             )),
             _ => Some(full),
+        };
+        UiTextPaint {
+            line,
+            wrapped: None,
         }
     }
 
@@ -853,11 +912,19 @@ impl Element for UiText {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         layout: &mut UiTextLayout,
-        line: &mut Option<ShapedLine>,
+        painted: &mut UiTextPaint,
         window: &mut Window,
         cx: &mut App,
     ) {
-        if let Some(line) = line {
+        if let Some(lines) = &painted.wrapped {
+            let mut at = bounds.origin;
+            for l in lines {
+                let _ = l.paint(at, layout.line_height, TextAlign::Left, None, window, cx);
+                at.y += layout.line_height * (l.wrap_boundaries.len() + 1) as f32;
+            }
+            return;
+        }
+        if let Some(line) = &painted.line {
             let mut origin = bounds.origin;
             if self.optical
                 && let Some(run) = layout.runs.first()
