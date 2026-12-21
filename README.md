@@ -26,10 +26,10 @@ It is written in Rust and drawn on the GPU by [GPUI](https://gpui.rs), the UI fr
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/screenshots/readme/performance-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/screenshots/readme/performance-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/performance-dark.svg">
-  <img src="docs/screenshots/readme/performance-light.svg" alt="Mac download: 17.7 MB on Apple silicon. At rest with 2,000 notes: 78 MB of memory and 0.03 % processor use. Typing in a note of a million characters takes 4.4 ms and scrolling through it 4.2 ms, both under one frame at 120 Hz (8.3 ms). Opening a note in a library of 5,000 takes 10.9 ms, under one frame at 60 Hz (16.7 ms)." width="900">
+  <img src="docs/screenshots/readme/performance-light.svg" alt="Mac download: 17.7 MB, 55 MB installed. At rest with 2,000 notes: 78 MB of memory and 0.03 % processor use. Opening a note in a library of 5,000 takes 10.9 ms. Typing in a note of a million characters takes 4.4 ms and scrolling through it 4.2 ms, both under one frame at 120 Hz (8.3 ms)." width="900">
 </picture></p>
 
-Measured in December 2026 on an Apple M5 Pro with release builds; the download is 0.2.0-beta.3. Typing and scrolling are 95th percentiles, opening a note is a median, and all three count the app's own work, not the display's delay. Memory grows with the library: about 217 MB at 15,000 notes. The limits we hold ourselves to are in [CONSTITUTION.md](CONSTITUTION.md), and [profiling.md](docs/development/profiling.md) lists the measuring tools.
+Measured in December 2026 on an Apple M5 Pro with release builds; the sizes are 0.2.0-beta.3 for Apple silicon. Typing and scrolling are 95th percentiles, opening a note is a median, and all three count the app's own work, not the display's delay. Memory grows with the library: about 217 MB at 15,000 notes. The limits we hold ourselves to are in [CONSTITUTION.md](CONSTITUTION.md), and [profiling.md](docs/development/profiling.md) lists the measuring tools.
 
 ## Install
 

@@ -20,14 +20,14 @@ FONTS = ROOT / "apps/delu-pad/assets/fonts/delu"
 OUT = ROOT / "docs/screenshots/readme"
 
 STATS = [  # number, unit, what it is, the conditions
-    ("17.7", "MB", "Mac download", "Apple silicon"),
+    ("17.7", "MB", "Mac download", "55 MB installed"),
     ("78", "MB", "of memory", "at rest, 2,000 notes"),
     ("0.03", "%", "processor use", "at rest, 2,000 notes"),
+    ("10.9", "ms", "to open a note", "in a library of 5,000"),
 ]
 BARS = [  # what, the conditions, milliseconds
     ("Typing", "in a note of a million characters", 4.4),
     ("Scrolling", "through the same note", 4.2),
-    ("Opening a note", "in a library of 5,000", 10.9),
 ]
 FRAMES = [(1000 / 120, "8.3 ms", "one frame at 120 Hz"), (1000 / 60, "16.7 ms", "one frame at 60 Hz")]
 
@@ -86,13 +86,13 @@ def figure(t, narrow, bold, plain):
             y += 62
         y += 6
     else:
-        col = inner / 3
+        col = (inner + 28) / len(STATS)
         for i, (number, unit, what, when) in enumerate(STATS):
             x = pad + i * col
             if i:
-                out.append(rect(x - 28, pad + 2, 1, 92, t["rule"]))
-            out.append(bold.draw(number, x, pad + 40, 52, t["ink"]))
-            out.append(bold.draw(unit, x + bold.width(number, 52) + 8, pad + 40, 24, t["ink2"]))
+                out.append(rect(x - 24, pad + 2, 1, 92, t["rule"]))
+            out.append(bold.draw(number, x, pad + 40, 48, t["ink"]))
+            out.append(bold.draw(unit, x + bold.width(number, 48) + 7, pad + 40, 22, t["ink2"]))
             out.append(plain.draw(what, x, pad + 70, 18, t["ink"]))
             out.append(plain.draw(when, x, pad + 92, 15, t["ink3"]))
         y = pad + 124
