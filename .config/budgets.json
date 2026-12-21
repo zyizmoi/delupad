@@ -143,8 +143,8 @@
   "latency.typing_p95_ms": {
     "max": 8,
     "status": "stated",
-    "source": "BRIEF §7 typing < 8 ms per frame",
-    "measured": 5.78
+    "source": "BRIEF §7 typing < 8 ms per frame; measured 5 Dec 2026 on the 1,000,000-character note (Apple M5 Pro, release)",
+    "measured": 4.39
   },
   "latency.typing_step_p95_ms": {
     "max": 8,
@@ -185,8 +185,8 @@
   "latency.scroll_p95_ms": {
     "max": 16,
     "status": "proposed",
-    "source": "CONSTITUTION Article 4",
-    "measured": 4.14
+    "source": "CONSTITUTION Article 4; measured 5 Dec 2026 on the 1,000,000-character note (Apple M5 Pro, release)",
+    "measured": 2.16
   },
   "latency.history_scrub_frame_ms": {
     "max": 6,

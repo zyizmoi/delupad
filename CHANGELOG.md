@@ -10,6 +10,8 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- Typing a space after a non-breaking or full-width space no longer closes the
+  app. Text pasted from web pages often has non-breaking spaces.
 - **`delu new` makes a Markdown note.** A new note from the command line, a
   script or an agent is a `.md` file, as in the app. `delu new --kind doc`
   still makes an older Delupad page (`.xml`), which the app still opens.
