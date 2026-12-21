@@ -1050,6 +1050,38 @@ fn the_master_download_button_is_drawn_while_the_model_is_missing(cx: &mut TestA
     crate::delu_sync::prefs::set_meaning_for_test(None);
 }
 
+/// At the phone's largest text size (a narrow window stands for it: the text doubles, the
+/// paddings stay) the Download button and the master switch do not fit side by side: the switch
+/// goes under the button, inside the column, never off the right edge.
+#[cfg(not(target_family = "wasm"))]
+#[gpui::test]
+fn the_master_download_row_wraps_at_the_largest_text_size(cx: &mut TestAppContext) {
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    crate::delu_sync::prefs::set_meaning_for_test(Some(true));
+    let (ws, cx) = open_with_note(cx);
+    ws.update(cx, |w, cx| w.open_settings(Page::Graph, cx));
+    for _ in 0..3 {
+        draw(cx, &ws, (300., 844.));
+    }
+    let column = cx.debug_bounds("settings-column").expect("the column");
+    let button = cx
+        .debug_bounds("graph-meaning-download")
+        .expect("the Download button");
+    let switch = cx.debug_bounds("graph-meaning").expect("the master switch");
+    for (name, b) in [("Download", button), ("switch", switch)] {
+        assert!(
+            b.left() >= column.left() - px(0.5) && b.right() <= column.right() + px(0.5),
+            "{name} {b:?} stays inside the column {column:?}"
+        );
+    }
+    assert!(
+        switch.top() >= button.bottom() - px(0.5) || switch.left() >= button.right(),
+        "the switch is beside the button or under it, never over it: {button:?} {switch:?}"
+    );
+    crate::delu_sync::prefs::set_meaning_for_test(None);
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
 /// The layout switch holds only layouts that work: Links, and Table right beside it. A dead
 /// "Meaning" segment stood between them.
 #[cfg(not(target_family = "wasm"))]

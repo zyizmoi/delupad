@@ -2106,6 +2106,12 @@ impl App {
         self.platform.read_from_clipboard()
     }
 
+    /// Whether the platform clipboard holds something to paste; it is not read.
+    // delu: new (see `Platform::clipboard_has_item`).
+    pub fn clipboard_has_item(&self) -> bool {
+        self.platform.clipboard_has_item()
+    }
+
     /// Reads data from the platform clipboard, resolving once the contents
     /// are available.
     ///

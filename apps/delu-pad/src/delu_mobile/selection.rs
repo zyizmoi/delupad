@@ -58,12 +58,18 @@ pub(crate) enum BarSlot {
 }
 
 /// The bar's contents. Highlight and Note come first because they are what this app is for, then
-/// Copy, Copy all and Aa; Aa opens the format group (Cut, Paste, bold, italic, Link) at every
+/// Copy, Paste (only when the clipboard has something; it replaces the selection) in Android's own
+/// order (Cut, Copy, Paste, Select all), Copy all and Aa; Aa opens the format group (Cut, Paste, bold, italic, Link) at every
 /// width, and Link opens a second step with the two link kinds spelled out: two full labels cannot
 /// join Cut, Paste, B and I in one phone-width row. Copy all sits on the closed bar so copying the
 /// whole note is one tap whatever is selected; at 360 px the bar holds it by going tight
 /// ([`fit`]: Highlight shows only its glyph, every closed-bar target stays 48 wide).
-pub(crate) fn bar_slots(format_open: bool, link_open: bool, attach_here: bool) -> Vec<BarSlot> {
+pub(crate) fn bar_slots(
+    format_open: bool,
+    link_open: bool,
+    attach_here: bool,
+    paste: bool,
+) -> Vec<BarSlot> {
     use BarItem::*;
     use BarSlot::{Item, Sep};
     if attach_here {
@@ -86,14 +92,18 @@ pub(crate) fn bar_slots(format_open: bool, link_open: bool, attach_here: bool) -
             Item(LinkStep),
         ];
     }
-    vec![
-        Item(Highlight),
-        Item(Note),
-        Sep,
-        Item(Copy),
-        Item(CopyAll),
-        Item(Aa),
-    ]
+    let mut slots = vec![Item(Highlight), Item(Note), Sep, Item(Copy)];
+    if paste {
+        slots.push(Item(Paste));
+    }
+    slots.extend([Item(CopyAll), Item(Aa)]);
+    slots
+}
+
+/// The bar a caret alone gets (a long press on an empty line or an empty note), when the
+/// clipboard has something: Paste, as Android's own text menu offers it there.
+pub(crate) fn caret_slots() -> Vec<BarSlot> {
+    vec![BarSlot::Item(BarItem::Paste)]
 }
 
 /// An estimate of an item's width, for centring the bar before it is laid out: the label at
@@ -106,7 +116,7 @@ fn item_w(i: BarItem) -> f32 {
         BarItem::Copy => 62.,
         BarItem::CopyAll => 82.,
         BarItem::Cut => 62.,
-        BarItem::Paste => 72.,
+        BarItem::Paste => 64.,
         BarItem::LinkStep => 56.,
         BarItem::LinkNote => 114.,
         BarItem::LinkWeb => 134.,
@@ -334,9 +344,38 @@ mod tests {
     fn closed_bar_is_highlight_note_copy_copy_all_aa_at_every_width() {
         use BarItem::*;
         assert_eq!(
-            items_of(bar_slots(false, false, false)),
+            items_of(bar_slots(false, false, false, false)),
             vec![Highlight, Note, Copy, CopyAll, Aa]
         );
+    }
+
+    /// With something on the clipboard Paste joins the closed bar between Copy and Copy all, as
+    /// Android's own menu orders Copy, Paste, Select all; without, the bar is as it was. A caret
+    /// alone gets Paste only.
+    #[test]
+    fn paste_joins_the_closed_bar_only_when_the_clipboard_has_something() {
+        use BarItem::*;
+        assert_eq!(
+            items_of(bar_slots(false, false, false, true)),
+            vec![Highlight, Note, Copy, Paste, CopyAll, Aa]
+        );
+        assert_eq!(items_of(caret_slots()), vec![Paste]);
+        // Never on the format group's other steps, which have their own.
+        assert_eq!(
+            items_of(bar_slots(true, true, false, true)),
+            vec![Back, LinkNote, LinkWeb]
+        );
+        // A 390 or 411 px phone holds it with Highlight at its mark; a 320 px one cannot, and
+        // the touch layer leaves Paste off there (the closed bar's 48 targets come first).
+        for view in [411., 390.] {
+            let (w, _) = fit(&bar_slots(false, false, false, true), view);
+            assert!(
+                w <= view - 2. * EDGE,
+                "closed bar with Paste in {view}: {w}"
+            );
+        }
+        let (w, _) = fit(&bar_slots(false, false, false, true), 320.);
+        assert!(w > 320. - 2. * EDGE, "{w}");
     }
 
     fn width_at(slots: &[BarSlot], tight: BarTight) -> Vec<(BarItem, f32)> {
@@ -361,7 +400,7 @@ mod tests {
     /// every width, with no closed-bar item under the 48 target.
     #[test]
     fn the_closed_bar_fits_360_and_320_with_48_targets() {
-        let slots = bar_slots(false, false, false);
+        let slots = bar_slots(false, false, false, false);
         let (w, tight) = fit(&slots, 411.);
         assert_eq!(tight, BarTight::Roomy, "411 px keeps every label: {w}");
         assert!(w <= 411. - 2. * EDGE, "{w}");
@@ -399,7 +438,7 @@ mod tests {
     #[test]
     fn the_format_and_link_bars_still_fit_320() {
         for (format_open, link_open) in [(true, false), (true, true)] {
-            let slots = bar_slots(format_open, link_open, false);
+            let slots = bar_slots(format_open, link_open, false, false);
             let (w, tight) = fit(&slots, 320.);
             assert!(
                 w <= 320. - 2. * EDGE,
@@ -413,11 +452,11 @@ mod tests {
     fn aa_open_shows_the_rest() {
         use BarItem::*;
         assert_eq!(
-            items_of(bar_slots(true, false, false)),
+            items_of(bar_slots(true, false, false, false)),
             vec![Back, Cut, Paste, Bold, Italic, LinkStep]
         );
         assert_eq!(
-            items_of(bar_slots(true, true, false)),
+            items_of(bar_slots(true, true, false, false)),
             vec![Back, LinkNote, LinkWeb],
             "the link step spells both link kinds out"
         );

@@ -251,7 +251,14 @@ impl Workspace {
             master_status(&phase, armed, &host, pct, self.sync.embed_verifying)
         };
         let master_control: AnyElement = {
-            let mut ctl = div().flex().items_center().gap(px(8.)).flex_none();
+            // The button and the switch wrap onto lines of their own when the row is too narrow
+            // for both (the phone's largest text size), never past the column's edge.
+            let mut ctl = div()
+                .flex()
+                .flex_wrap()
+                .max_w_full()
+                .items_center()
+                .gap(px(8.));
             if desktop_only {
                 ctl = ctl.child(
                     switch("graph-meaning", false)

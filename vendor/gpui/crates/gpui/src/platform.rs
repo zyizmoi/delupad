@@ -630,6 +630,14 @@ pub trait Platform: 'static {
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn write_to_clipboard(&self, item: ClipboardItem);
 
+    /// Whether the clipboard holds something to paste, without reading it. A platform that
+    /// shows the person a notice when an app reads the clipboard (Android 12 and later) asks
+    /// it a lighter question here, so a menu can offer Paste and read only on the tap.
+    // delu: new; the default reads, which costs nothing where reading is silent.
+    fn clipboard_has_item(&self) -> bool {
+        self.read_from_clipboard().is_some()
+    }
+
     /// Reads the clipboard, resolving once its contents are available.
     ///
     /// Most platforms read synchronously and return a ready task. Platforms

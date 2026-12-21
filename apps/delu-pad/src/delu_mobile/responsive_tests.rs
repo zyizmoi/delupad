@@ -79,7 +79,7 @@ fn the_columns_fit_the_pane_at_every_width() {
 #[test]
 fn the_phone_selection_bar_fits_320() {
     for (format_open, link_open) in [(false, false), (true, false), (true, true)] {
-        let slots = bar_slots(format_open, link_open, false);
+        let slots = bar_slots(format_open, link_open, false, false);
         for view in [320., 360., 390., 430.] {
             let (w, _) = super::selection::fit(&slots, view);
             assert!(
