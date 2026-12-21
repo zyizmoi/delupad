@@ -334,7 +334,7 @@ fn a_script_spans_documents_and_folders() {
     let code = "lib.mkdir('Inbox'); let md = ''; for (const e of lib.ls()) { const t = lib.doc(e.path).blocks({ kind: 'todo', done: false }); if (t.length) md += `## ${e.title}\\n` + t.map(x => `- [ ] ${x.text}`).join('\\n') + '\\n\\n'; } return lib.create('Todos', { folder: 'Inbox', md }).path";
     let out = ok(&lib, &["run", "-e", code]);
     assert!(
-        out.starts_with("Inbox/Todos.xml") && out.contains("folder created Inbox"),
+        out.starts_with("Inbox/Todos.md") && out.contains("folder created Inbox"),
         "{out}"
     );
     let todos = json(&lib, &["blocks", "Inbox/Todos", "--kind", "todo"]);
@@ -414,7 +414,7 @@ fn a_library_begun_but_never_written_opens_empty() {
         serde_json::json!([])
     );
     assert!(ok(&dir, &["new", "First", "--md", "hello"]).contains("First"));
-    assert!(dir.join("First.xml").is_file());
+    assert!(dir.join("First.md").is_file());
 }
 
 #[test]
@@ -539,14 +539,14 @@ fn path_prints_the_file_and_takes_it_back() {
         Path::new(&file).is_file() && Path::new(&file).starts_with(&lib),
         "{file}"
     );
-    assert_eq!(v["relative"], "Work/Report.xml");
+    assert_eq!(v["relative"], "Work/Report.md");
     assert_eq!(ok(&lib, &["path", "Report"]).trim(), file);
     assert_eq!(
         ok(&lib, &["path", "Report", "--relative"]).trim(),
-        "Work/Report.xml"
+        "Work/Report.md"
     );
     assert!(ok(&lib, &["read", &file]).contains("Weekly."));
-    assert!(ok(&lib, &["read", "Work/Report.xml"]).contains("Weekly."));
+    assert!(ok(&lib, &["read", "Work/Report.md"]).contains("Weekly."));
     let dir = json(&lib, &["path", "Work"]);
     assert!(Path::new(dir["file"].as_str().unwrap()).is_dir());
     assert_eq!(dir["relative"], "Work");
@@ -1135,30 +1135,29 @@ fn new_documents_land_in_one_folder() {
     let (work, personal, file) = two_folders(&[("Plan", PLAN)], &[("Recipes", "Bread.")]);
     // Nothing said: the first top-level folder, and the path says so.
     let out = folders_ok(&file, &["new", "Inbox", "--md", "first"]);
-    assert!(out.contains("created Work/Inbox.xml"), "{out}");
-    assert!(work.join("Inbox.xml").is_file() && !personal.join("Inbox.xml").exists());
+    assert!(out.contains("created Work/Inbox.md"), "{out}");
+    assert!(work.join("Inbox.md").is_file() && !personal.join("Inbox.md").exists());
     assert!(
         folders_ok(&file, &["new", "Shopping", "--in", "Personal"])
-            .contains("created Personal/Shopping.xml")
+            .contains("created Personal/Shopping.md")
     );
-    assert!(personal.join("Shopping.xml").is_file());
+    assert!(personal.join("Shopping.md").is_file());
     // Into a folder: by its full path, or by a name only one folder has.
     folders_ok(&file, &["mkdir", "Kitchen", "--in", "Personal"]);
     let out = folders_ok(&file, &["new", "Soup", "--in", "Personal/Kitchen"]);
     assert!(
-        out.contains("Personal/Kitchen/Soup.xml") && personal.join("Kitchen/Soup.xml").is_file(),
+        out.contains("Personal/Kitchen/Soup.md") && personal.join("Kitchen/Soup.md").is_file(),
         "{out}"
     );
     assert!(
-        folders_ok(&file, &["new", "Stew", "--in", "Kitchen"])
-            .contains("Personal/Kitchen/Stew.xml")
+        folders_ok(&file, &["new", "Stew", "--in", "Kitchen"]).contains("Personal/Kitchen/Stew.md")
     );
     // A folder that is not there is not_found, whichever top-level folder is named.
     let o = folders_run(&file, &["new", "Pie", "--in", "Work/Kitchen"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("error[not_found]"));
     assert!(!work.join("Kitchen").exists());
     let made = folders_json(&file, &["new", "Notes", "--dry-run"]);
-    assert_eq!(made["path"], "Work/Notes.xml");
+    assert_eq!(made["path"], "Work/Notes.md");
     // Not out beside the top-level folders; into another one, the file goes over (as a drag there).
     let o = folders_run(&file, &["mv", "Work/Plan", "/"]);
     assert!(String::from_utf8_lossy(&o.stderr).contains("error[bad_args]"));
@@ -1175,7 +1174,7 @@ fn new_documents_land_in_one_folder() {
     let trash = folders_json(&file, &["trash"]);
     assert_eq!(trash["items"][0]["folder"], "Personal");
     folders_ok(&file, &["untrash", "Shopping"]);
-    assert!(personal.join("Shopping.xml").is_file());
+    assert!(personal.join("Shopping.md").is_file());
 }
 
 #[test]
@@ -1207,7 +1206,7 @@ fn a_missing_folder_is_listed_and_the_rest_work() {
     // New documents go to the first top-level folder that opens.
     folders_ok(&file, &["new", "Later"]);
     assert!(
-        personal.join("Later.xml").is_file() && !work.exists(),
+        personal.join("Later.md").is_file() && !work.exists(),
         "a missing top-level folder is never made anew"
     );
     let o = folders_run(&file, &["ls", "Work"]);
@@ -1338,8 +1337,8 @@ fn wiki_links_look_in_their_own_folder_first() {
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(
         err.contains("error[ambiguous]")
-            && err.contains("Attic/A/Box.xml")
-            && err.contains("Attic/B/Box.xml")
+            && err.contains("Attic/A/Box.md")
+            && err.contains("Attic/B/Box.md")
             && !err.contains("Personal/Box"),
         "{err}"
     );
@@ -2175,4 +2174,143 @@ fn sandbox_refuses_disk_operations_and_unlisted_ones() {
     ok(&lib, &["export", "Plan", "--to", out.to_str().unwrap()]);
     assert!(out.exists());
     let _ = std::fs::remove_file(&out);
+}
+
+/// Every Markdown file of the repo's corpus and fixtures that is UTF-8.
+fn import_corpus() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut files = vec![];
+    for dir in [
+        "crates/delu-md/tests/fixtures",
+        "crates/delu-doc/tests/fixtures/corpus50",
+    ] {
+        for e in std::fs::read_dir(root.join(dir)).unwrap() {
+            let p = e.unwrap().path();
+            if p.extension().is_some_and(|x| x == "md") && std::fs::read_to_string(&p).is_ok() {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// An import keeps the note's bytes: the library's copy of each corpus file is the file.
+#[test]
+fn importing_markdown_keeps_every_byte() {
+    let files = import_corpus();
+    assert!(files.len() > 50, "the corpus is there: {}", files.len());
+    let lib = library(&[]);
+    let mut changed = vec![];
+    for src in &files {
+        let name = src.file_name().unwrap().to_str().unwrap();
+        let out = ok(&lib, &["import", src.to_str().unwrap()]);
+        assert!(out.contains(name), "{out}");
+        let made = std::fs::read(lib.join(name)).unwrap();
+        if made != std::fs::read(src).unwrap() {
+            changed.push(name.to_string());
+        }
+    }
+    assert!(changed.is_empty(), "an import changed: {changed:?}");
+}
+
+/// What a person writes in their own way stays: bullet marks, numbering, spacing, a byte order
+/// mark, line endings, front matter and hard breaks.
+#[test]
+fn importing_markdown_keeps_the_writers_own_marks() {
+    let lib = library(&[]);
+    let src = lib.with_extension("src");
+    std::fs::create_dir_all(&src).unwrap();
+    let notes: [(&str, &[u8]); 5] = [
+        (
+            "Trains",
+            b"# Trains\n\n* odd bullet\n* another\n\n+ plus list\n\n1) first\n2) second\n",
+        ),
+        (
+            "Spaced",
+            b"Intro   with  spaces\n\n\n\nafter three blanks\n\nhard  \nbreak and back\\\nslash break\n",
+        ),
+        ("Bom", b"\xef\xbb\xbf# Bom\n\n* kept\n"),
+        ("Crlf", b"# Crlf\r\n\r\n* one\r\n* two\r\n\r\nend\r\n"),
+        (
+            "Front",
+            b"---\ntags: [a, b]\nowner:   me\n---\n\n* bullet under front matter\n",
+        ),
+    ];
+    for (name, bytes) in notes {
+        let file = src.join(format!("{name}.md"));
+        std::fs::write(&file, bytes).unwrap();
+        ok(&lib, &["import", file.to_str().unwrap()]);
+        assert_eq!(
+            std::fs::read(lib.join(format!("{name}.md"))).unwrap(),
+            bytes,
+            "{name}"
+        );
+        // and the original is left alone
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    }
+}
+
+/// A new note is a Markdown file wherever the command line makes one: new, a script,
+/// call, batch and MCP. A Delupad page (.xml) only on request.
+#[test]
+fn a_new_note_is_markdown_by_default() {
+    let lib = library(&[]);
+    let on_disk = |name: &str| lib.join(name).is_file();
+    ok(&lib, &["new", "By command", "--md", "hello"]);
+    assert!(on_disk("By command.md") && !on_disk("By command.xml"));
+    let o = script(&lib, "lib.create('By script', { md: 'hello' })", &[]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(on_disk("By script.md") && !on_disk("By script.xml"));
+    ok(
+        &lib,
+        &["call", "create", r#"{"title": "By call", "md": "hello"}"#],
+    );
+    assert!(on_disk("By call.md") && !on_disk("By call.xml"));
+    ok(
+        &lib,
+        &[
+            "batch",
+            r#"[{"op": "create", "args": {"title": "By batch", "md": "hello"}}]"#,
+        ],
+    );
+    assert!(on_disk("By batch.md") && !on_disk("By batch.xml"));
+    let r = mcp_changes(
+        &lib,
+        &[(
+            "delu",
+            serde_json::json!({ "args": ["new", "By mcp", "--md", "hello"], "apply": true }),
+        )],
+    );
+    assert!(!r[0].1, "{}", r[0].0);
+    assert!(on_disk("By mcp.md") && !on_disk("By mcp.xml"));
+    // Asked for, an older Delupad page is still made, and its subpages follow it.
+    ok(&lib, &["new", "Old style", "--kind", "doc"]);
+    assert!(on_disk("Old style.xml"));
+    ok(&lib, &["new", "Sub", "--child-of", "Old style"]);
+    assert!(lib.join("Old style/Sub.xml").is_file());
+    // A Markdown note takes no subpages.
+    let o = delu(&lib, &["new", "Nope", "--child-of", "By command"]);
+    assert!(!o.status.success());
+}
+
+/// The one thing an import must change is a copied picture's address: the lines around it stay.
+#[test]
+fn an_import_changes_only_the_picture_it_copies() {
+    let lib = library(&[]);
+    let src = lib.with_extension("src");
+    std::fs::create_dir_all(&src).unwrap();
+    std::fs::write(src.join("pic.png"), b"\x89PNG\r\n\x1a\nbeside").unwrap();
+    std::fs::write(
+        src.join("Trip.md"),
+        "* odd bullet\n\n![alt](pic.png)\n\n* tail\n",
+    )
+    .unwrap();
+    ok(&lib, &["import", src.join("Trip.md").to_str().unwrap()]);
+    let made = std::fs::read_to_string(lib.join("Trip.md")).unwrap();
+    assert!(
+        made.starts_with("* odd bullet\n\n![alt](") && made.ends_with(")\n\n* tail\n"),
+        "{made}"
+    );
+    assert!(!made.contains("(pic.png)"), "{made}");
 }

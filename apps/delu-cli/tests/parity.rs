@@ -229,19 +229,18 @@ fn moving_across_top_level_folders() {
     tops_ok(&file, &["mkdir", "Box", "--in", "Home"]);
     let dry = tops_ok(&file, &["mv", "Work/Target", "Home/Box", "--dry-run"]);
     assert!(
-        dry.contains("would move Work/Target.xml → Home/Box")
-            && dirs[0].join("Target.xml").is_file(),
+        dry.contains("would move Work/Target.md → Home/Box") && dirs[0].join("Target.md").is_file(),
         "{dry}"
     );
     let out = tops_ok(&file, &["mv", "Work/Target", "Home/Box"]);
-    assert!(out.contains("moved across Home/Box/Target.xml"), "{out}");
-    assert!(dirs[1].join("Box/Target.xml").is_file() && !dirs[0].join("Target.xml").exists());
+    assert!(out.contains("moved across Home/Box/Target.md"), "{out}");
+    assert!(dirs[1].join("Box/Target.md").is_file() && !dirs[0].join("Target.md").exists());
     let links: Value =
         serde_json::from_slice(&tops(&file, &["--json", "links", "Work/Source"]).stdout).unwrap();
-    assert_eq!(links["out"][0]["to"], "Home/Box/Target.xml", "{links}");
+    assert_eq!(links["out"][0]["to"], "Home/Box/Target.md", "{links}");
     // A folder with what it holds.
     tops_ok(&file, &["mv", "Home/Box/", "Work"]);
-    assert!(dirs[0].join("Box/Target.xml").is_file());
+    assert!(dirs[0].join("Box/Target.md").is_file());
 }
 
 /// 新建子文档: under a document, which becomes a folder holding it as its 正文.

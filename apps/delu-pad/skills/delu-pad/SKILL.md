@@ -5,9 +5,8 @@ description: Read, search, edit and organize the user's Delupad notes library (d
 
 # Delupad: the user's notes library
 
-Delupad keeps notes as plain files in the folders the user opened in it:
-`.xml` documents and `.md` notes. The
-user edits them in the app; you work on the same files with `delu`, which
+Delupad keeps notes as plain Markdown files (`.md`) in the folders the user
+opened in it; older notes may be `.xml` pages. The user edits them in the app; you work on the same files with `delu`, which
 keeps them valid, rewrites links when a document moves, keeps every replaced
 text as a version, and refuses to overwrite a change made since you read.
 
@@ -15,15 +14,12 @@ text as a version, and refuses to overwrite a change made since you read.
 
 Run `delu version`. If it is not found, it ships inside the Delupad app:
 
-- **macOS**: ask the user to click Settings › Agent › Install command line tool in
-  Delupad (it links `delu` into `~/.local/bin`), or do it yourself:
-  `mkdir -p ~/.local/bin && ln -sf /Applications/Delupad.app/Contents/MacOS/delu ~/.local/bin/delu`
-  (the app may be in `~/Applications` instead). If `~/.local/bin` is not on
-  the PATH, add `export PATH="$HOME/.local/bin:$PATH"` to `~/.zshrc` (or the
-  user's shell profile) and call `~/.local/bin/delu` until a new shell.
-- **Windows**: the installer puts `delu.exe` on the user's PATH (open a new
-  terminal); otherwise it is in the install folder beside `delu-pad.exe`,
-  `%LOCALAPPDATA%\Programs\delu.md\` by default.
+- **macOS**: ask the user to open Settings › General › Command line in Delupad,
+  press Copy install command and paste it in Terminal (it links `delu` as
+  `/usr/local/bin/delu` and asks for their password). The tool is also at
+  `/Applications/Delupad.app/Contents/MacOS/delu` (the app may be in
+  `~/Applications` instead): call it by that path until it is linked.
+- **Windows**: there is no Windows build yet.
 - **Linux**: `bin/delu` in the `.tar.gz` package; the AppImage runs it when
   called through a link named `delu` (`ln -sf /path/to/delu-pad-*.AppImage ~/.local/bin/delu`).
 - No Delupad, or an app without `delu` in it: ask the user to download
@@ -34,12 +30,12 @@ Then `delu ls` lists the folders the app has open: you are set.
 ## Commands
 
 ```
-delu ls [FOLDER] [-r] [--kind doc|md]   what is there (no folder: the top folders)
+delu ls [FOLDER] [-r] [--kind md|doc]   what is there (no folder: the top folders)
 delu find WORDS… [--in FOLDER]        documents holding every word, with matching blocks and refs
 delu outline DOC                      headings with refs and sizes: read this before a long document
 delu read DOC#REF --section           one section (refs look like #3~k7f2); the whole: delu read DOC
 delu blocks DOC --kind todo --undone  blocks by kind, text, state
-delu new TITLE [--in FOLDER] --md '…' a new document from Markdown (--kind md)
+delu new TITLE [--in FOLDER] --md '…' a new Markdown note from Markdown
 delu insert DOC --end-of HEADING --md '…'   add to a section (or --after REF, --start, --end)
 delu replace DOC#REF --section --md '…'     rewrite a block or a heading's section
 delu set DOC#REF --text '…' | --done  change one block

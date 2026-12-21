@@ -1837,9 +1837,12 @@ impl Session {
             return Err(fail("bad_args", "a new document needs a title"));
         }
         let folder = arg(a, "folder").map(str::to_string);
+        // A note is Markdown, as in the app. A Delupad document (.xml) is made only on request:
+        // `--kind doc`, or as a subpage, which only a document can have.
         let kind: &'static str = match arg(a, "kind") {
-            None if flag(a, "markdown") => "md",
-            None | Some("doc") => "doc",
+            None if arg(a, "child_of").is_some() && !flag(a, "markdown") => "doc",
+            None => "md",
+            Some("doc") => "doc",
             Some("md" | "markdown") => "md",
             Some(k) => {
                 return Err(fail(

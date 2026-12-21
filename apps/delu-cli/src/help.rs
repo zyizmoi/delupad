@@ -16,7 +16,7 @@ pub const HELP: &str = "delu — A writing app where Delu reads your drafts and 
   delu path DOC|FOLDER [--relative]     where it is on disk (what Copy path copies in Delupad)
   delu check                            broken links, unreadable files, unused assets
 
-  delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md] [--open]
+  delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind md|doc] [--open]
   delu mkdir NAME [--in FOLDER]
   delu insert DOC [--after|--before|--into|--end-of REF | --start | --end] --md TEXT|-
   delu replace DOC#REF [--section] --md TEXT|-
@@ -31,7 +31,7 @@ pub const HELP: &str = "delu — A writing app where Delu reads your drafts and 
   delu pin|unpin ITEM…                  the sidebar's Pinned list
   delu info ITEM                        Info: where, times, word count, size
   delu props DOC [--icon E] [--width W] [--reading on|off] …
-  delu convert DOC --to md|doc [--force]   Convert to Markdown / Delupad document
+  delu convert DOC --to md|doc [--force]   Convert to Markdown / Convert to Delupad note
   delu export DOC --to FILE.md [--all] [--force]   Download as
 
   delu history DOC [VERSION]            saved versions, or what changed since one
@@ -64,12 +64,12 @@ own, paths starting in it), --json (or --format json): output and errors as
 JSON. Exit codes: 0 done; 2 usage, bad_args; 3 not_found, ambiguous, stale_ref;
 4 stale_rev, conflict; 1 the rest (io, confirm, exists, bad_kind…).
 
-delu ships inside Delupad. On macOS, Settings › Agent ›
-Install command line tool links it into ~/.local/bin (or link
-/Applications/Delupad.app/Contents/MacOS/delu there yourself); Homebrew's
-cask and the Windows installer put it on the PATH; on Linux it is bin/delu
-in the .tar.gz, and the AppImage runs it when called as delu. The agent
-skill ships in the source tree (apps/delu-pad/skills/delu-pad).";
+delu ships inside Delupad. On macOS, open Settings › General › Command line and
+press Copy install command, then paste it in Terminal: it links the tool as
+/usr/local/bin/delu and asks for your password. On Linux it is bin/delu in the
+.tar.gz, and the AppImage runs it when called through a link named delu
+(or as delu-pad.AppImage --cli). There is no Windows build yet. The agent
+skill is in the source tree (apps/delu-pad/skills/delu-pad).";
 
 /// (names, usage and notes).
 const COMMANDS: &[(&[&str], &str)] = &[
@@ -118,24 +118,26 @@ A heading also carries level and seq_auto (whether it numbers itself).
 that mention DOC."),
     (&["path"], "delu path DOC|FOLDER [--relative]
 
-Where a document or folder is on disk: the file itself (.xml, .md; a folder
-with its own document: that document's file), or the folder. --relative: its path from its top-level folder. What Delupad's
+Where a document or folder is on disk: the file itself (.md; .xml for an older
+Delupad page; a folder with its own document: that document's file), or the folder. --relative: its path from its top-level folder. What Delupad's
 Copy path and Copy relative path copy, and every command takes either back as DOC.
 
   delu path Weekly
-  delu read ~/Documents/Delupad/notes/Work/Weekly.xml"),
+  delu read ~/Documents/Delupad/notes/Work/Weekly.md"),
     (&["check"], "delu check
 
 The whole library: files that do not parse, mentions of documents that are
 gone, empty documents, pictures and files no document uses."),
-    (&["new"], "delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind doc|md] [--open]
+    (&["new"], "delu new TITLE [--in FOLDER | --child-of DOC] [--md TEXT|-] [--kind md|doc] [--open]
 
 --open shows it in Delupad once written, as New there does (`delu open`).
---child-of: New subpage, a page under DOC (a Delupad document), which becomes a
-folder holding it, with DOC as the folder's own document.
+--child-of: New subpage, a page under DOC, which becomes a folder holding it,
+with DOC as the folder's own document. Only an older Delupad page (.xml) takes
+subpages; a Markdown note does not.
 
-A new document (DocxXML; --kind md or --markdown for a .md file), its body
-from Markdown.
+A new note is a Markdown file (.md), its body from Markdown. --kind doc makes
+an older Delupad page (.xml) instead, which the app still opens but no longer
+makes; a subpage of one is one too.
 
   delu new Minutes --in Meetings --md '# Agenda\\n- [ ] Budget'"),
     (&["mkdir"], "delu mkdir NAME [--in FOLDER]"),
@@ -234,7 +236,7 @@ Brings the documents and folders called NAME (or with that id) back from the tra
     (&["import"], "delu import PATH… [--in FOLDER]
 
 Copies into the library, the originals left alone: a file — Markdown (.md,
-.txt; pictures beside it are copied in), DocxXML (.xml); a folder of notes (Obsidian, Typora, any
+.txt: text kept as written; pictures beside it are copied in), DocxXML (.xml); a folder of notes (Obsidian, Typora, any
 Markdown) as a folder, its sub-folders, front matter and file times kept,
 ![[embeds]] found as Obsidian finds them, hidden folders and node_modules
 skipped."),
@@ -257,12 +259,12 @@ kept and rev; for a folder how many documents and folders it holds."),
       [--info-row off|created,modified]
 
 A document's own settings, shown, or set: document icon, page width, reading mode, the pinned outline, the
-info row under the title. The icon is a Delupad document's.
+info row under the title. Only an older Delupad page (.xml) keeps an icon.
 
   delu props Weekly --icon 📝 --width wide"),
     (&["convert"], "delu convert DOC --to md|doc [--force]
 
-Convert to Markdown / Convert to Delupad document: the file changes format (its text before is
+Convert to Markdown / Convert to Delupad note: the file changes format (its text before is
 kept as a version). What the other format cannot hold (colors, columns,
 icon and cover…; front matter the other way) is listed in error confirm;
 --force goes ahead."),

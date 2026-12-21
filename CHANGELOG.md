@@ -10,7 +10,22 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
-- **No build-machine paths in packages.** Release files carried the folder they were built in; every package is now built with those paths removed and scanned before it is handed out.
+- Typing a space after a non-breaking or full-width space no longer closes the
+  app. Text pasted from web pages often has non-breaking spaces.
+- **`delu new` makes a Markdown note.** A new note from the command line, a
+  script or an agent is a `.md` file, as in the app. `delu new --kind doc`
+  still makes an older Delupad page (`.xml`), which the app still opens.
+- **Importing keeps your text as you wrote it.** A Markdown note imported in
+  the app or with `delu import` keeps its bullet marks, numbering, spacing,
+  line endings, byte order mark and front matter. Only the address of a picture
+  copied beside the note changes. A `.txt` file imported in the app becomes a
+  Markdown note too, with its text kept the same way.
+- **`delu help` and the agent guide are true again.** They no longer name
+  Homebrew, a Windows installer or a Settings page that is not there. On a Mac,
+  Settings › General › Command line copies the install command.
+- **No build-machine paths in the downloads.** Release files named the folder
+  they were built in. Those paths are now removed, and every file is checked
+  before it is published.
 
 ## [0.2.0-beta.3] - 2026-12-18
 
