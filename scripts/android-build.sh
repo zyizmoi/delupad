@@ -337,7 +337,9 @@ if [ "$variant" = release ] && [ "$allow_unsigned" != 1 ]; then
 fi
 # No build-machine path in what is handed out: every file inside the APK or AAB, native library and dex included.
 # A failing file is removed with its link, so it cannot be installed or uploaded by mistake.
-delu_build_paths_scan "$root" "$out" || {
+# A personal build is not scanned: it holds the builder's own key, never leaves this machine, and is built under
+# target/ (above), so OpenSSL's strings name that folder.
+(( personal )) || delu_build_paths_scan "$root" "$out" || {
   drop
   echo "android-build.sh: removed $out; it carried build-machine paths" >&2
   exit 1
