@@ -1,5 +1,5 @@
-//! A zip file written from a folder: the one file Android's save screen can make for a note and
-//! its pictures and attachments (see [`super::ONE_FILE`]). Entries are stored, not compressed:
+//! A zip file written from a folder: the one file a save screen can make for a note and
+//! its pictures and attachments (see [`super`]). Entries are stored, not compressed:
 //! pictures and most attachments are compressed already, and the Markdown beside them is small.
 //! Entry times are the zip epoch (1 Jan 1980), so the same folder always gives the same bytes.
 //! Only the baseline format is written (no Zip64): up to 65 535 entries and 4 GiB in all.

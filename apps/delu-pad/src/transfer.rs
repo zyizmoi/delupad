@@ -671,10 +671,10 @@ fn open_paths(
     )
 }
 
-/// What leaves with a note, made once: its text and the pictures and files that go with it
-/// into `<name>.assets/` beside the .md (`all`, 所有内容). `dir` is the folder the .md lands in
-/// and `name` its name without `.md`. A picture already under `dir` is not copied: never ask with
-/// the library's own folder to find what leaves, its pictures are all "beside" it.
+/// What leaves with a note, made once: its text and, with `beside` (`all`, 所有内容: the folder the
+/// .md is made in and its name without `.md`), the pictures and files that go with it into
+/// `<name>.assets/` there. A picture already under that folder is not copied: never ask with the
+/// library's own folder to find what leaves, its pictures are all "beside" it.
 /// A Markdown note leaves as its own text (`note`), a DocxXML page goes through the converter.
 fn leaving(
     store: &crate::store::Store,
@@ -682,34 +682,32 @@ fn leaving(
     note: Option<&str>,
     doc: &Document,
     subs: &[String],
-    all: bool,
     root: &Path,
-    dir: &Path,
-    name: &str,
+    beside: Option<(&Path, &str)>,
 ) -> anyhow::Result<crate::markdown::Export> {
     if let Some(disk) = note {
-        let to = if all {
-            crate::store::Leaves::Beside { dir, stem: name }
-        } else {
-            crate::store::Leaves::Same
+        let to = match beside {
+            Some((dir, stem)) => crate::store::Leaves::Beside { dir, stem },
+            None => crate::store::Leaves::Same,
         };
         return store.export_markdown(id, disk, None, to);
     }
-    let assets = format!("{name}.assets");
+    let assets = beside.map(|(_, name)| format!("{name}.assets"));
     Ok(crate::markdown::export(
         doc,
         &crate::markdown::Options {
             sub_pages: subs,
-            assets: all.then_some(assets.as_str()),
+            assets: assets.as_deref(),
             library_dir: Some(root),
             ..Default::default()
         },
     ))
 }
 
-/// 所有内容 for a save screen that makes one file (Android's): what leaves with the note, made
-/// once, and whether it is a zip (the note has pictures or files) or the .md alone. The text never
-/// depends on the folder it is written into: that one is new, so nothing there is taken.
+/// 所有内容: what leaves with the note, made once, and whether it is a zip (the note has pictures
+/// or files) or the .md alone. A save screen makes one file, on every platform (a desktop's grants
+/// the chosen file only, not its folder), so the pictures never go beside it. The text never
+/// depends on the folder it is written into: this one is new, so nothing there is taken.
 fn one_file(
     store: &crate::store::Store,
     id: &str,
@@ -720,45 +718,40 @@ fn one_file(
     stem: &str,
 ) -> anyhow::Result<(crate::markdown::Export, bool)> {
     let work = delu_doc::vfs::temp_dir().join(format!("delu-export-{}", uuid::Uuid::new_v4()));
-    let out = leaving(store, id, note, doc, subs, true, root, &work, stem)?;
+    let out = leaving(store, id, note, doc, subs, root, Some((&work, stem)))?;
     let bundle = !out.files.is_empty();
     Ok((out, bundle))
 }
 
-/// 导出's writing, the same on every platform: the Markdown at `place` and, with `all`, the
-/// pictures and files in `out` beside it in `<stem>.assets/`; as one zip when `bundle` (Android).
+/// 导出's writing, the same on every platform, and only the path the save screen chose: the
+/// Markdown alone as that file, or, when `out` has pictures or files, one zip of the .md (named
+/// `<stem>.md`) and them in `<stem>.assets/`. The zip is made in a folder of the app's own
+/// (the temporary one) and written to the chosen path once: a sandboxed app is granted that file
+/// and nothing around it, so no temporary file, folder or picture may sit beside it
+/// (<https://developer.apple.com/documentation/security/app-sandbox>, "user-selected files").
 /// How many pictures or files could not be copied, and the name the file was saved under.
 fn write_markdown(
     out: anyhow::Result<crate::markdown::Export>,
     root: &Path,
     stem: &str,
-    bundle: bool,
     place: crate::save::Place,
 ) -> anyhow::Result<(usize, String)> {
     let out = out?;
-    let missing = if bundle {
-        // The folder the zip is made from: the .md and its assets, exactly as a desktop writes them.
-        let work = place.local().with_file_name("export");
-        delu_doc::vfs::create_dir_all(&work)?;
-        let missing = crate::markdown::write_export(&out, &work.join(format!("{stem}.md")), root)?;
-        crate::save::zip::zip_dir(&work, place.local())?;
-        missing
+    let missing = if out.files.is_empty() {
+        delu_doc::vfs::write(place.local(), &out.text)?;
+        out.missing
     } else {
-        crate::markdown::write_export(&out, place.local(), root)?
+        let work = delu_doc::vfs::temp_dir().join(format!("delu-export-{}", uuid::Uuid::new_v4()));
+        delu_doc::vfs::create_dir_all(&work)?;
+        let made = crate::markdown::write_export(&out, &work.join(format!("{stem}.md")), root)
+            .and_then(|missing| {
+                crate::save::zip::zip_dir(&work, place.local())?;
+                Ok(missing)
+            });
+        let _ = delu_doc::vfs::remove_dir_all(&work);
+        made?
     };
     Ok((missing, place.finish()?))
-}
-
-/// The folder of the .md a desktop writes and its name without `.md`: where `export_markdown`
-/// writes the note's pictures and files.
-fn leaves_at(picked: &Path, stem: &str) -> (PathBuf, String) {
-    let dir = picked.parent().map(Path::to_path_buf).unwrap_or_default();
-    let named = picked
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or(stem)
-        .to_string();
-    (dir, named)
 }
 
 /// The page title as a file name.
@@ -830,9 +823,9 @@ impl Workspace {
         cx.notify();
     }
 
-    /// 导出: the .md where the user picks; 所有内容 copies local images into
-    /// `<name>.assets` beside it, or on Android, where the save screen makes one file, packs the
-    /// .md and that folder into one zip (`save::ONE_FILE`).
+    /// 导出: the .md where the user picks, written to that path and nothing else; 所有内容 of a
+    /// note with pictures or files packs the .md and `<name>.assets/` into one zip (the save
+    /// screen makes one file, on every platform).
     fn export_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ExportMd { id, all }) = self.export_md.take() else {
             return;
@@ -871,10 +864,9 @@ impl Workspace {
             .with(Some(&id), |s| Ok(s.markdown_text(&id)))
             .ok()
             .flatten();
-        // What leaves with the note is worked out once: for a zip, here, into a folder of its own
-        // (the zip's), so the name, the zip and the write all follow from one answer; for a file
-        // beside the .md, once the folder is picked.
-        let packed = (all && crate::save::ONE_FILE).then(|| {
+        // What leaves with the note is worked out once: for 所有内容, here, into a folder of its own
+        // (the zip's), so the name, the zip and the write all follow from one answer.
+        let packed = all.then(|| {
             self.store.with(Some(&id), |s| {
                 one_file(s, &id, note.as_deref(), &doc, &subs, &root, &stem)
             })
@@ -917,28 +909,15 @@ impl Workspace {
                     });
                     match packed {
                         Some(done) => done.map(|(out, _)| out),
-                        // Made here, where the file is read, once the folder it goes to is known.
-                        None => {
-                            let (dir, named) = leaves_at(&picked, &stem);
-                            w.store.with(Some(&id), |s| {
-                                leaving(
-                                    s,
-                                    &id,
-                                    note.as_deref(),
-                                    &doc,
-                                    &subs,
-                                    all,
-                                    &root,
-                                    &dir,
-                                    &named,
-                                )
-                            })
-                        }
+                        // Made here, where the file is read, once the place is chosen.
+                        None => w.store.with(Some(&id), |s| {
+                            leaving(s, &id, note.as_deref(), &doc, &subs, &root, None)
+                        }),
                     }
                 })
                 .unwrap_or_else(|e| Err(e.context("the window closed")));
             let saved = bg
-                .spawn(async move { write_markdown(out, &root, &stem, bundle, place) })
+                .spawn(async move { write_markdown(out, &root, &stem, place) })
                 .await;
             let _ = this.update(cx, |w, cx| match saved {
                 Err(e) => {
@@ -3265,14 +3244,9 @@ mod tests {
                 super::one_file(&store, &id, note.as_deref(), &nothing(), &[], &root, "N").unwrap();
             assert!(bundle, "{rel}: a zip, the name says so");
             let zip = out_dir.join("N.zip");
-            let (missing, _) = super::write_markdown(
-                Ok(out),
-                &root,
-                "N",
-                bundle,
-                crate::save::Place::at(zip.clone()),
-            )
-            .unwrap();
+            let (missing, _) =
+                super::write_markdown(Ok(out), &root, "N", crate::save::Place::at(zip.clone()))
+                    .unwrap();
             assert_eq!(missing, 0, "{rel}");
             let entries = crate::save::zip::entries(&std::fs::read(&zip).unwrap());
             let named: Vec<&str> = entries.iter().map(|(n, _)| n.as_str()).collect();
@@ -3307,14 +3281,7 @@ mod tests {
         assert!(!bundle);
         let md = saved.join("N.md");
         std::fs::create_dir_all(&saved).unwrap();
-        super::write_markdown(
-            Ok(out),
-            &root,
-            "N",
-            bundle,
-            crate::save::Place::at(md.clone()),
-        )
-        .unwrap();
+        super::write_markdown(Ok(out), &root, "N", crate::save::Place::at(md.clone())).unwrap();
         assert_eq!(std::fs::read_to_string(md).unwrap(), "just words\n");
     }
 
@@ -3325,73 +3292,80 @@ mod tests {
         let (root, mut store) = shapes();
         let id = id_of(&mut store, "Twice.md");
         let note = store.markdown_text(&id);
-        let (out, bundle) =
+        let (out, _) =
             super::one_file(&store, &id, note.as_deref(), &nothing(), &[], &root, "N").unwrap();
         std::fs::remove_file(root.join(".assets/5e6f7a8b-pic.png")).unwrap();
         let zip = root.with_file_name("gone.zip");
-        let (missing, _) = super::write_markdown(
-            Ok(out),
-            &root,
-            "N",
-            bundle,
-            crate::save::Place::at(zip.clone()),
-        )
-        .unwrap();
+        let (missing, _) =
+            super::write_markdown(Ok(out), &root, "N", crate::save::Place::at(zip.clone()))
+                .unwrap();
         assert_eq!(missing, 1);
         let entries = crate::save::zip::entries(&std::fs::read(zip).unwrap());
         assert!(entries.iter().any(|(n, _)| n == "N.assets/pic.png"));
     }
 
-    /// 所有内容 on a desktop, beside the .md: into a folder of its own, into the library's top
-    /// folder and into the note's own folder, every address reaches a file beside the .md.
+    /// A desktop's save screen grants the one file picked, not its folder (the sandbox): an export
+    /// writes that path and nothing else, whatever it holds. A plain note, a note with pictures
+    /// (one zip) and a file picked over an existing one (Replace) leave the folder with exactly
+    /// the one file in it, no temporary file, no `.assets` folder, no `export` folder.
     #[test]
-    fn all_content_beside_the_markdown_file_reaches_every_picture() {
+    fn an_export_writes_only_the_chosen_path() {
         let (root, mut store) = shapes();
-        let elsewhere = root.with_file_name("elsewhere");
-        std::fs::create_dir_all(&elsewhere).unwrap();
-        for (rel, into) in [
-            ("Twice.md", elsewhere.clone()),
-            ("Twice.md", root.clone()),
-            ("Beside.md", elsewhere.clone()),
-            ("Beside.md", root.clone()),
-            ("sub/Deep.md", elsewhere.clone()),
-            ("sub/Deep.md", root.join("sub")),
+        let picked_in = root.with_file_name("picked");
+        for (rel, ext, text_only) in [
+            ("Plain.md", "md", None),
+            ("Twice.md", "zip", None),
+            ("Twice.md", "md", Some(())),
+            ("Beside.md", "zip", None),
         ] {
+            let dir = picked_in.join(format!(
+                "{}-{ext}-{}",
+                rel.replace('/', "_"),
+                text_only.is_some()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
             let id = id_of(&mut store, rel);
             let note = store.markdown_text(&id);
-            let picked = into.join("Copy.md");
-            let (dir, named) = super::leaves_at(&picked, "Copy");
-            let out = super::leaving(
-                &store,
-                &id,
-                note.as_deref(),
-                &nothing(),
-                &[],
-                true,
-                &root,
-                &dir,
-                &named,
-            );
-            let (missing, name) = super::write_markdown(
-                out,
-                &root,
-                "Copy",
-                false,
-                crate::save::Place::at(picked.clone()),
-            )
-            .unwrap();
+            let out = if text_only.is_some() {
+                store.export_markdown(
+                    &id,
+                    note.as_deref().unwrap(),
+                    None,
+                    crate::store::Leaves::Same,
+                )
+            } else {
+                super::one_file(&store, &id, note.as_deref(), &nothing(), &[], &root, "N").map(
+                    |(out, bundle)| {
+                        assert_eq!(bundle, ext == "zip", "{rel}");
+                        out
+                    },
+                )
+            };
+            let to = dir.join(format!("N.{ext}"));
+            // Replace: a file already there, longer than what comes.
+            std::fs::write(&to, vec![b'x'; 4096]).unwrap();
+            let (missing, name) =
+                super::write_markdown(out, &root, "N", crate::save::Place::at(to.clone())).unwrap();
             assert_eq!(
                 (missing, name.as_str()),
-                (0, "Copy.md"),
-                "{rel} into {into:?}"
+                (0, format!("N.{ext}").as_str()),
+                "{rel}"
             );
-            let md = std::fs::read_to_string(&picked).unwrap();
-            let found = addresses(&md);
-            assert!(!found.is_empty(), "{rel}");
-            for address in found {
+            let left: Vec<_> = std::fs::read_dir(&dir)
+                .unwrap()
+                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(left, [format!("N.{ext}")], "{rel}: only the chosen file");
+            let bytes = std::fs::read(&to).unwrap();
+            if ext == "md" {
+                // The note's own text, replacing all 4096 bytes.
+                assert_eq!(bytes, note.unwrap().into_bytes(), "{rel}");
+            } else {
                 assert!(
-                    into.join(&address).is_file(),
-                    "{rel} into {into:?}: {address}"
+                    crate::save::zip::entries(&bytes)
+                        .iter()
+                        .any(|(n, _)| n == "N.md"),
+                    "{rel}"
                 );
             }
         }
@@ -3437,14 +3411,9 @@ mod tests {
         let (out, bundle) = super::one_file(&store, "none", None, &doc, &[], &root, "N").unwrap();
         assert!(bundle);
         let zip = root.with_file_name("page.zip");
-        let (missing, _) = super::write_markdown(
-            Ok(out),
-            &root,
-            "N",
-            bundle,
-            crate::save::Place::at(zip.clone()),
-        )
-        .unwrap();
+        let (missing, _) =
+            super::write_markdown(Ok(out), &root, "N", crate::save::Place::at(zip.clone()))
+                .unwrap();
         assert_eq!(missing, 0);
         let entries = crate::save::zip::entries(&std::fs::read(zip).unwrap());
         let get = |n: &str| entries.iter().find(|(e, _)| e == n).map(|(_, b)| b.clone());
