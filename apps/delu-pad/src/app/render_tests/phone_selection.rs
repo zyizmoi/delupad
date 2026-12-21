@@ -2825,3 +2825,151 @@ fn just_typed_hold_then_drag_extends_by_words(cx: &mut TestAppContext) {
     );
     phone_touch(cx, 7, gpui::TouchPhase::Ended, onto);
 }
+
+/// A raw press-and-hold at `press` on the phone (the gesture the finger makes), held past the
+/// long-press delay and let go.
+fn hold_at(cx: &mut VisualTestContext, ws: &Entity<Workspace>, press: gpui::Point<gpui::Pixels>) {
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(21),
+        phase: gpui::TouchPhase::Started,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    cx.simulate_event(gpui::TouchEvent {
+        id: gpui::TouchId(21),
+        phase: gpui::TouchPhase::Ended,
+        position: press,
+        predicted_position: None,
+        force: None,
+    });
+    draw(cx, ws, (390., 844.));
+    draw(cx, ws, (390., 844.));
+}
+
+/// Android's own text menu offers Paste at an empty field and an empty line when the clipboard
+/// has something, and the phone does the same: a long press on an empty line puts the caret
+/// there and shows Paste; with nothing on the clipboard there is no bar. The tap pastes the
+/// clipboard at the caret and the bar goes.
+#[gpui::test]
+fn a_long_press_on_an_empty_line_offers_paste_when_the_clipboard_has_something(
+    cx: &mut TestAppContext,
+) {
+    use gpui::Modifiers;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(cx, "# N\n\nfirst words\n\n&nbsp;\n\nlast words\n");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let empty = text_blocks(&ws, cx)
+        .into_iter()
+        .find(|(_, len)| *len == 0)
+        .expect("the empty line")
+        .0;
+    let press = caret_point(&ws, cx, empty, 0) + point(px(2.), px(6.));
+    // Nothing on the clipboard: nothing to offer.
+    hold_at(cx, &ws, press);
+    assert!(
+        cx.debug_bounds("selbar-paste").is_none(),
+        "no Paste with an empty clipboard"
+    );
+    cx.update(|_, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("pasted words".into()))
+    });
+    hold_at(cx, &ws, press);
+    let paste = cx
+        .debug_bounds("selbar-paste")
+        .expect("Paste is offered on an empty line");
+    assert!(
+        cx.debug_bounds("selbar-copy").is_none() && cx.debug_bounds("selbar-highlight").is_none(),
+        "only Paste: nothing is selected"
+    );
+    assert!(
+        paste.origin.x >= px(8.) - px(0.5) && paste.right() <= px(390. - 8.) + px(0.5),
+        "the bar stays in the window: {paste:?}"
+    );
+    cx.simulate_click(paste.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert_eq!(body_text(&ws, cx, empty), "pasted words");
+    assert!(
+        cx.debug_bounds("selbar-paste").is_none(),
+        "the bar goes once it has pasted"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// In an empty note the long press offers Paste too, and a tap elsewhere takes the bar away.
+#[gpui::test]
+fn a_long_press_in_an_empty_note_offers_paste_until_a_tap_elsewhere(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    cx.update(|cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("from elsewhere".into())));
+    let (ws, cx) = open_with_text(cx, "");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (block, _) = text_block(&ws, cx);
+    let press = caret_point(&ws, cx, block, 0) + point(px(2.), px(6.));
+    hold_at(cx, &ws, press);
+    assert!(
+        cx.debug_bounds("selbar-paste").is_some(),
+        "Paste is offered in an empty note"
+    );
+    cx.simulate_click(point(px(200.), px(500.)), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("selbar-paste").is_none(),
+        "a tap elsewhere takes the bar away"
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}
+
+/// With text selected the closed bar gains Paste (between Copy and Copy all, as Android orders
+/// Copy, Paste, Select all) when the clipboard has something, and a tap replaces the selection
+/// with it; with nothing on the clipboard the bar is as it was.
+#[gpui::test]
+fn the_closed_bar_offers_paste_over_a_selection_and_it_replaces_it(cx: &mut TestAppContext) {
+    use gpui::Modifiers;
+    cx.update(|cx| crate::delu_mobile::set_touch_for_test(cx, true));
+    let (ws, cx) = open_with_text(
+        cx,
+        "# Parking\n\nCities keep copying the same parking quota, and nobody checks the numbers at all.\n",
+    );
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        cx.debug_bounds("selbar-paste").is_none(),
+        "no Paste while the clipboard is empty"
+    );
+    cx.update(|_, cx| cx.write_to_clipboard(gpui::ClipboardItem::new_string("curb space".into())));
+    // A bar that came up before the clipboard had something asks again when it comes up again.
+    let (block, _) = text_block(&ws, cx);
+    clear_selection(&ws, cx, block);
+    draw(cx, &ws, (390., 844.));
+    select_words(&ws, cx, "parking quota");
+    draw(cx, &ws, (390., 844.));
+    draw(cx, &ws, (390., 844.));
+    let (copy, paste, all) = (
+        cx.debug_bounds("selbar-copy").expect("Copy"),
+        cx.debug_bounds("selbar-paste").expect("Paste is offered"),
+        cx.debug_bounds("selbar-copy-all").expect("Copy all"),
+    );
+    assert!(
+        copy.right() <= paste.origin.x + px(1.) && paste.right() <= all.origin.x + px(1.),
+        "Copy, Paste, Copy all, in that order: {copy:?} {paste:?} {all:?}"
+    );
+    cx.simulate_click(paste.center(), Modifiers::none());
+    cx.run_until_parked();
+    draw(cx, &ws, (390., 844.));
+    assert!(
+        ws.read_with(cx, note_markdown)
+            .contains("the same curb space, and"),
+        "Paste replaced the selection: {}",
+        ws.read_with(cx, note_markdown)
+    );
+    cx.update(|_, cx| crate::delu_mobile::set_touch_for_test(cx, false));
+}

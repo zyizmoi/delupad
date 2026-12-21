@@ -8726,7 +8726,7 @@ fn reattach_on_a_phone_lets_the_sheet_go_and_attach_here_finishes(cx: &mut TestA
         ids,
         "the entry is armed for Attach here"
     );
-    let slots = crate::delu_mobile::selection::bar_slots(false, false, true);
+    let slots = crate::delu_mobile::selection::bar_slots(false, false, true, false);
     assert_eq!(
         slots.first(),
         Some(&crate::delu_mobile::selection::BarSlot::Item(

@@ -55,6 +55,15 @@ pub(crate) struct TouchLayer {
     kb_toolbar_scroll: gpui::ScrollHandle,
     /// The selection's ends as of the last paint: the editor's layout exists only after it paints.
     geo: Rc<Cell<Option<TouchGeometry>>>,
+    /// The clipboard holds something to paste, asked (never read) when a bar comes up: Android
+    /// shows a notice whenever an app reads the clipboard, so Paste is offered on this answer and
+    /// the clipboard is read on the tap.
+    clip: bool,
+    /// A bar was up at the last frame: the next one to come up asks the clipboard again.
+    bar_up: bool,
+    /// A long press on an empty line or note put the caret here and offered Paste. The bar goes
+    /// when the caret moves, text is selected, or a finger lands elsewhere.
+    paste_at: Option<crate::editor::core::Pos>,
     /// The check controls: where they painted, which one the finger is on, and the reader's state.
     check: CheckWiring,
     /// The check control the finger started on, for the whole of that touch: a finger that slides
@@ -212,6 +221,9 @@ impl TouchLayer {
             kbd: false,
             kb_toolbar_scroll: gpui::ScrollHandle::new(),
             geo: Rc::default(),
+            clip: false,
+            bar_up: false,
+            paste_at: None,
             check,
             check_touch: None,
             check_origin: None,
@@ -400,7 +412,11 @@ impl TouchLayer {
                 });
             }
             BarItem::Cut => window.dispatch_action(Box::new(k::Cut), cx),
-            BarItem::Paste => window.dispatch_action(Box::new(k::Paste), cx),
+            BarItem::Paste => {
+                // The caret's Paste bar has done its work; the tap reads the clipboard.
+                self.paste_at = None;
+                window.dispatch_action(Box::new(k::Paste), cx)
+            }
             BarItem::Bold => window.dispatch_action(Box::new(k::Bold), cx),
             BarItem::Italic => window.dispatch_action(Box::new(k::Italic), cx),
             BarItem::LinkWeb => window.dispatch_action(Box::new(k::Link), cx),
@@ -473,6 +489,7 @@ impl TouchLayer {
             return true;
         }
         self.lifting = false;
+        self.paste_at = None;
         let ok = self
             .ed
             .update(cx, |e, cx| e.touch_select_word_at(p, window, cx));
@@ -480,9 +497,27 @@ impl TouchLayer {
             self.format_open = false;
             self.link_open = false;
             self.dismissed = false;
+            self.clip = cx.clipboard_has_item();
+            cx.notify();
+            return ok;
+        }
+        // No word here (an empty note, an empty line, past the end of one): the caret goes
+        // where the finger is, and with something on the clipboard the bar offers Paste, as
+        // Android's own text menu does. Without, there is nothing to offer: the press is left to
+        // whatever else wants it.
+        if !cx.clipboard_has_item() {
+            return false;
+        }
+        let at = self.ed.update(cx, |e, cx| e.touch_caret_at(p, window, cx));
+        self.clip = at.is_some();
+        self.paste_at = at;
+        if at.is_some() {
+            self.format_open = false;
+            self.link_open = false;
+            self.dismissed = false;
             cx.notify();
         }
-        ok
+        at.is_some()
     }
 
     fn drag_to(&mut self, p: Point<Pixels>, cx: &mut Context<Self>) {
@@ -962,6 +997,7 @@ impl Render for TouchLayer {
                                 l.format_open = false;
                                 l.link_open = false;
                                 l.dismissed = false;
+                                l.paste_at = None;
                                 cx.notify();
                             });
                         }
@@ -1046,7 +1082,18 @@ impl Render for TouchLayer {
                 .ws
                 .upgrade()
                 .is_some_and(|ws| !ws.read(cx).reader.reattach_pending.is_empty());
-            let mut slots = selection::bar_slots(self.format_open, self.link_open, attach_armed);
+            // The clipboard is asked when a bar comes up, not every frame.
+            if !self.bar_up {
+                self.bar_up = true;
+                self.clip = cx.clipboard_has_item();
+            }
+            let mut slots =
+                selection::bar_slots(self.format_open, self.link_open, attach_armed, self.clip);
+            // Paste is the first thing to go where the closed bar cannot hold it, even
+            // with Highlight and Note at their marks (a 320 px phone).
+            if self.clip && selection::fit(&slots, vw).0 > vw - 2. * selection::EDGE {
+                slots = selection::bar_slots(self.format_open, self.link_open, attach_armed, false);
+            }
             if self.ed.read(cx).touch_selection_is_title_only() {
                 // Highlight and Note would do nothing on a title-only selection (they act
                 // on body blocks); do not offer dead controls. Copy, Copy all and Aa stay.
@@ -1117,6 +1164,58 @@ impl Render for TouchLayer {
                     .into_any_element(),
             });
             root = root.child(bar(items.collect(), place.x, place.y));
+        } else {
+            self.bar_up = false;
+            // A caret with nothing selected: Paste, when a long press on an empty line asked for it.
+            if let Some(at) = self.paste_at {
+                let (still, caret) = {
+                    let ed = self.ed.read(cx);
+                    (
+                        ed.core.sel.is_collapsed() && ed.core.sel.head == at,
+                        ed.touch_caret_point(),
+                    )
+                };
+                if !still {
+                    self.paste_at = None;
+                } else if let Some((c, lh)) = caret {
+                    let vp = self.ed.read(cx).page.viewport_bounds();
+                    let view_bottom = f32::from(vp.bottom()).min(env.size.1 - env.keyboard);
+                    let slots = selection::caret_slots();
+                    let (w, tight) = selection::fit(&slots, vw);
+                    let (col_left, col_right) = self.ed.read(cx).text_column();
+                    let (left, right) = if col_right - col_left >= w + 2. * selection::EDGE {
+                        (col_left, col_right)
+                    } else {
+                        (f32::from(vp.left()), f32::from(vp.right()))
+                    };
+                    let (y, x) = (f32::from(c.y), f32::from(c.x));
+                    let place = selection::place_bar(
+                        y,
+                        y + f32::from(lh) + selection::KNOB + 2.,
+                        y,
+                        x,
+                        w,
+                        selection::BAR_H,
+                        selection::BAR_GAP,
+                        selection::BarView {
+                            left,
+                            right,
+                            top: f32::from(vp.top()),
+                            bottom: view_bottom,
+                        },
+                    );
+                    let t = this.clone();
+                    let press: Rc<dyn Fn(BarItem, &mut Window, &mut App)> =
+                        Rc::new(move |i, window, cx| {
+                            t.update(cx, |l, cx| l.bar_press(i, window, cx));
+                        });
+                    let items = slots.iter().enumerate().filter_map(|(n, s)| match s {
+                        BarSlot::Item(i) => Some(bar_item(*i, &press, n, tight)),
+                        BarSlot::Sep => None,
+                    });
+                    root = root.child(bar(items.collect(), place.x, place.y));
+                }
+            }
         }
 
         // The keyboard toolbar, on the bottom of what is visible, and the note being written above it.

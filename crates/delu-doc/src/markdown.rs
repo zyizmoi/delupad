@@ -889,12 +889,12 @@ impl Writer<'_> {
                 .collect::<Vec<_>>()
                 .join("/");
         }
-        // The library's own image or attachment: a copy beside the file.
-        let assets = crate::store::Store::assets_in(&root);
+        // The library's own image or attachment, wherever in the library it sits (`.assets/`, or
+        // `<note>.assets/` beside the note): a copy beside the file.
         match self
             .opts
             .name
-            .filter(|_| self.opts.base.is_some() && abs.starts_with(&assets) && abs.fs_is_file())
+            .filter(|_| self.opts.base.is_some() && abs.starts_with(&root) && abs.fs_is_file())
         {
             Some(name) => self.beside(&abs, base, name, image),
             None => crate::paths::portable(&abs, base)

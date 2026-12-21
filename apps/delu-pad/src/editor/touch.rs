@@ -156,6 +156,35 @@ impl Editor {
         true
     }
 
+    /// Long press where there is no word to select (an empty note, an empty line, past the end of
+    /// one): the caret goes to the finger and the touch layer offers Paste there. None when the
+    /// press is not on text.
+    pub(crate) fn touch_caret_at(
+        &mut self,
+        p: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Pos> {
+        let (pos, _) = self.pos_at(p)?;
+        self.core.text_of(pos.block)?;
+        window.focus(&self.focus, cx);
+        self.sel_drag = None;
+        self.core.clear_block_sel();
+        self.set_caret(pos, false);
+        self.toolbar_hidden = true;
+        self.restart_blink(window, cx);
+        cx.notify();
+        Some(pos)
+    }
+
+    /// The caret on screen (its top and its line's height), once its block has been laid out.
+    pub(crate) fn touch_caret_point(&self) -> Option<(Point<Pixels>, Pixels)> {
+        let head = self.core.sel.head;
+        let cache = self.cache.borrow();
+        let l = cache.get(&head.block)?;
+        Some((l.position_for(head.offset), l.line_height))
+    }
+
     /// `pos` clamped to its block's end when `p` is below the block (or its start when
     /// above): a finger dragged past the text — over the top bar, the keyboard, or the
     /// note's last line at any x — means the document's end there, as Android's selection

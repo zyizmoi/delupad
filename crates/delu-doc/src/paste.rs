@@ -1204,8 +1204,8 @@ pub struct Off {
     pub todo: bool,
     pub quote: bool,
     pub code_divider: bool,
-    /// Importing a whole file: blank lines only separate blocks, and a line
-    /// holding just `![alt](src)` is an image.
+    /// Importing a whole file: a line holding just `![alt](src)` is an image, a heading may
+    /// have six levels, a quote line carries on lazily.
     pub file: bool,
     /// A Markdown file edited as itself: an image keeps its alt text (as its caption).
     pub alt: bool,
@@ -1441,11 +1441,9 @@ fn md_blocks(
             break;
         }
         let line = lines[i];
-        // Blank lines are empty paragraphs (none before the first block).
+        // A blank line only separates blocks, as in a file; an empty paragraph is a
+        // `markdown::BLANK` line, below.
         if line.trim().is_empty() {
-            if !out.is_empty() && !off.file {
-                out.push(Block::text(""));
-            }
             last_list = false;
             i += 1;
             continue;
