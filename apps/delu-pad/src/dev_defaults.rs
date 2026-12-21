@@ -83,7 +83,9 @@ pub(crate) fn choose(dev: bool, home_set: bool, memory_forced: bool, repo: &Path
     Choice { library, keys }
 }
 
-/// The checkout this binary was built from: the app's manifest is `<repo>/apps/delu-pad`.
+/// The checkout this binary was built from: the app's manifest is `<repo>/apps/delu-pad`. Only a dev (debug)
+/// build uses it, so only a debug build has it: a release binary carries no build-machine path.
+#[cfg(any(debug_assertions, test))]
 fn repo_root() -> PathBuf {
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
     manifest
@@ -91,6 +93,13 @@ fn repo_root() -> PathBuf {
         .and_then(Path::parent)
         .unwrap_or(manifest)
         .to_path_buf()
+}
+
+/// A release, beta or personal build never opens the dev scratch library, so it has no checkout to name (and
+/// `env!("CARGO_MANIFEST_DIR")` is the one path that path remapping cannot reach: it is text, not a source location).
+#[cfg(not(any(debug_assertions, test)))]
+fn repo_root() -> PathBuf {
+    PathBuf::new()
 }
 
 /// Makes the choice real: in a dev build with no `DELU_HOME`, points it at the scratch

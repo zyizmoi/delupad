@@ -11,7 +11,8 @@
 # tarball's binaries on the host after this build). DELU_BUILD_PROFILE
 # (dist or linux-test) and DELU_PROFILE_NAME (dist or test) come from the host; a test build is
 # named -test and never overwrites the release checksum list.
-# The host run (scripts/linux-build.sh) is the one build; nothing queues from inside the container.
+# The host run (scripts/linux-build.sh) is the one build; nothing queues from inside the container. The host also
+# scans the tarball for build-machine paths; the AppImage is scanned here, unpacked (platforms/linux/package-appimage.sh).
 set -euo pipefail
 set +x
 
@@ -59,6 +60,11 @@ appimage=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}"
 
 if [ "$mode" = build ]; then
   started=$(date +%s)
+  # Build-machine paths: /work, the cargo home, the toolchain and the target volume are remapped to the same neutral
+  # names as on the Mac (scripts/lib/build-paths.sh), for rustc and for the C dependencies.
+  # shellcheck source=lib/build-paths.sh
+  . /work/scripts/lib/build-paths.sh
+  delu_remap_paths /work
   platforms/linux/package-linux.sh
   packed=$(date +%s)
   platforms/linux/package-appimage.sh

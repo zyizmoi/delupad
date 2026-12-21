@@ -11,6 +11,9 @@ root=${0:A:h:h}
 . "$root/scripts/local-env.sh"
 delu_run_queued "$root/scripts/mac-app.sh" "$@"
 export PATH="$HOME/.cargo/bin:$PATH"
+# Build-machine paths are remapped for the build and the finished bundle is scanned (scripts/lib/build-paths.sh).
+. "$root/scripts/lib/build-paths.sh"
+delu_remap_paths "$root"
 app=$root/apps/delu-pad
 out=$root/target/delu-mac
 bundle=$out/"Delupad.app"
@@ -78,6 +81,12 @@ plutil -lint "$contents/Info.plist"
 xattr -cr "$bundle"
 codesign --force --sign - "$bundle"
 codesign --verify --deep --strict --verbose=2 "$bundle"
+# The bundle as it stands: a home folder in it stops the run, and the bundle is removed so it is not opened by mistake.
+delu_build_paths_scan "$root" "$bundle" || {
+  rm -rf "$bundle"
+  echo "mac-app.sh: the bundle carried build-machine paths; removed $bundle" >&2
+  exit 1
+}
 echo "built $bundle ($stamp)"
 
 if [ "${OPEN:-0}" = 1 ]; then

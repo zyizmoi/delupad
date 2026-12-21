@@ -10,6 +10,8 @@ authors.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+# Reads the zip, gzip and tar files that guard build-paths looks inside (an APK, a tarball).
+flate2 = { workspace = true, features = ["rust_backend"] }
 regex.workspace = true
 serde_json.workspace = true
 sha2 = { workspace = true, features = ["std"] }

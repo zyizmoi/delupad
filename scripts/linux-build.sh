@@ -41,6 +41,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/lib/channel.sh"
 # shellcheck source=lib/no-key-scan.sh
 . "$root/scripts/lib/no-key-scan.sh"
+# shellcheck source=lib/build-paths.sh
+. "$root/scripts/lib/build-paths.sh"
 if [ -z "${DELU_APP_FEATURES:-}" ] && numbered_beta "$root"; then
   export DELU_APP_FEATURES=beta
 fi
@@ -250,6 +252,23 @@ scan_ok=0
 case "${DELU_APP_FEATURES:-}" in
   '' | beta) scan_ok=1 ;;
 esac
+# No build-machine path in what is handed out, for every build: the tarball (the binaries, the licences, the desktop entry),
+# the package list beside it, and the container's own paths (/work, /cargo-target, the toolchain). The AppImage is
+# scanned inside the container, on its unpacked contents (platforms/linux/package-appimage.sh), because a
+# squashfs cannot be read here. A failing build is removed.
+if [ "$mode" = build ]; then
+  tarball=$("$root/scripts/version.sh" artifact linux --arch "$arch" --format tar --profile "$profile")
+  appimage=$("$root/scripts/version.sh" artifact linux --arch "$arch" --format appimage --profile "$profile")
+  [ -f "$out/$tarball" ] || die "missing $out/$tarball after the build"
+  paths_status=0
+  # shellcheck disable=SC2086,SC2154 # the denials are separate words, assigned in lib/build-paths.sh
+  delu_build_paths_scan "$root" $delu_container_denials "$out/$tarball" "$out/delu-build-packages-$arch-$profile.txt" || paths_status=$?
+  if (( paths_status != 0 )); then
+    rm -f "$out/$tarball" "$out/$appimage" "$out/$tarball.sha256" "$out/SHA256SUMS"
+    [ "$profile" = dist ] || rm -f "$out/SHA256SUMS-$profile"
+    die "the packaged files in $out carry build-machine paths; removed the tarball and the AppImage"
+  fi
+fi
 if [ "$mode" = build ] && (( scan_ok )); then
   tarball=$("$root/scripts/version.sh" artifact linux --arch "$arch" --format tar --profile "$profile")
   [ -f "$out/$tarball" ] || die "missing $out/$tarball after the build"

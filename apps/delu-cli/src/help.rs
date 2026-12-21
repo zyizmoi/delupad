@@ -123,7 +123,7 @@ with its own document: that document's file), or the folder. --relative: its pat
 Copy path and Copy relative path copy, and every command takes either back as DOC.
 
   delu path Weekly
-  delu read '/Users/me/Documents/Delupad/notes/Work/Weekly.xml'"),
+  delu read ~/Documents/Delupad/notes/Work/Weekly.xml"),
     (&["check"], "delu check
 
 The whole library: files that do not parse, mentions of documents that are

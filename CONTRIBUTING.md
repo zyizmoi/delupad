@@ -60,7 +60,7 @@ cargo xtask test-affected                            # only what your change can
 GitHub runs `.github/workflows/ci.yml` on every pull request. `just check` runs the same list on your machine (it needs `cargo-nextest` and `cargo-deny`; the app's tests are the separate command above):
 
 - `cargo xtask fmt --check` (use `cargo xtask fmt`, not `cargo fmt --all`, which breaks in nested worktrees)
-- `cargo xtask guard <name>` for each repo guard: brand, network, no-keychain-dev, no-hotpatch, no-perf-hud, no-mock, no-test-flush, no-updater, no-voice, no-trial-ledger, patches, secrets, version, size, screenshots, english, no-nucleo
+- `cargo xtask guard <name>` for each repo guard: brand, network, no-keychain-dev, no-hotpatch, no-perf-hud, no-mock, no-test-flush, no-updater, no-voice, no-trial-ledger, patches, secrets, version, size, screenshots, english, no-nucleo (and `build-paths <files>`, which the packaging scripts run on finished packages)
 - `cargo xtask links`, `cargo xtask vendor check`, `cargo deny check bans licenses sources`
 - `cargo clippy --workspace --exclude delu-pad --all-targets -- -D warnings`, and the same for `-p delu-pad`
 - `cargo xtask core-wasm build` and `cargo xtask core-wasm clippy` (the core crates for wasm32)

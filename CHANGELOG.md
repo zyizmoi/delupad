@@ -6,6 +6,12 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 `just owner-release` (docs/development/versioning.md).
 
+## [Unreleased]
+
+### Fixed
+
+- **No build-machine paths in packages.** Release files carried the folder they were built in; every package is now built with those paths removed and scanned before it is handed out.
+
 ## [0.2.0-beta.3] - 2026-12-18
 
 *Third beta build for testers. Thank you for trying Delupad. Your build
