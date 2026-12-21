@@ -26,10 +26,10 @@ It is written in Rust and drawn on the GPU by [GPUI](https://gpui.rs), the UI fr
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/screenshots/readme/performance-narrow-dark.svg">
   <source media="(max-width: 600px)" srcset="docs/screenshots/readme/performance-narrow-light.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/readme/performance-dark.svg">
-  <img src="docs/screenshots/readme/performance-light.svg" alt="Installed on a Mac: 55 MB, from a 17.7 MB download. At rest with 2,000 notes: 129 MB of memory with all features enabled. Opening a note in a library of 5,000 takes 10.9 ms. Typing in a note of a million characters takes 4.4 ms and scrolling through it 4.2 ms, both under one frame at 120 Hz (8.3 ms)." width="900">
+  <img src="docs/screenshots/readme/performance-light.svg" alt="Installed on a Mac: 55 MB, from a 17.7 MB download. At rest with 2,000 notes: 129 MB RAM usage with all features enabled. Opening a note in a library of 5,000 takes 10.9 ms. Typing in a note of a million characters takes 4.4 ms and scrolling through it 4.2 ms, both under one frame at 120 Hz (8.3 ms)." width="900">
 </picture></p>
 
-Measured in December 2026 on an Apple M5 Pro with release builds; the sizes are 0.2.0-beta.3 for Apple silicon. Typing and scrolling are 95th percentiles, opening a note is a median, and all three count the app's own work, not the display's delay. Memory is a median of three launches of 0.2.0-beta.3 in a virtual Mac, at rest with 2,000 notes, the AI connected and the related-notes model loaded; it grows with the library. The limits we hold ourselves to are in [CONSTITUTION.md](CONSTITUTION.md), and [profiling.md](docs/development/profiling.md) lists the measuring tools.
+Measured in December 2026 on an Apple M5 Pro with release builds; the sizes are 0.2.0-beta.3 for Apple silicon. Typing and scrolling are 95th percentiles, opening a note is a median, and all three count the app's own work, not the display's delay. RAM usage is a median of three launches of 0.2.0-beta.3 in a virtual Mac, at rest with 2,000 notes, the AI connected and the related-notes model loaded; it grows with the library. The limits we hold ourselves to are in [CONSTITUTION.md](CONSTITUTION.md), and [profiling.md](docs/development/profiling.md) lists the measuring tools.
 
 ## Install
 
