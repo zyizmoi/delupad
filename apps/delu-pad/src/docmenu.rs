@@ -871,7 +871,7 @@ impl Workspace {
                     .unwrap_or(false)
                 }
             })
-            .w(px(MENU_W))
+            .w(px(crate::design::menu_w::scaled(MENU_W)))
             // a press on the "…" button is its click's to toggle, one in a submenu is the menu's
             .dismiss(
                 &[self.more_btn_bounds.get(), sub_bounds.get()],
@@ -1086,7 +1086,7 @@ impl Workspace {
                 .menu()
                 .submenu()
                 .keyboard(shut_sub())
-                .w(px(MENU_W))
+                .w(px(crate::design::menu_w::scaled(MENU_W)))
                 .child(recorder())
                 .child(record_panel("dm-view-panel"))
                 .children(self.view_rows(cx, false, hints, preset, on_top, sub))
@@ -1118,7 +1118,7 @@ impl Workspace {
                             .menu()
                             .submenu()
                             .keyboard(shut_sub())
-                            .w(px(crate::design::menu_w::SM))
+                            .w(px(crate::design::menu_w::scaled(crate::design::menu_w::SM)))
                             .child(recorder())
                             .children(self.download_rows(cx, &id))
                             .into_any_element(),

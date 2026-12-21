@@ -91,6 +91,30 @@ fn list(tree: &str) -> Result<BTreeMap<String, Listed>> {
     Ok(listed)
 }
 
+/// Fills the document the system save screen made (`content://` URI) with the file at `src`, byte
+/// for byte, and returns the name the provider gave it. An error when the write failed: Java has
+/// then removed the empty document.
+pub(crate) fn save(doc_uri: &str, src: &Path) -> Result<String> {
+    let src = src.to_string_lossy();
+    let named = call(|env, act| {
+        let r = str_call(env, act, &[doc_uri, &src], |env, act, s| {
+            env.call_method(
+                act,
+                jni_str!("safSave"),
+                jni_sig!((doc: "java.lang.String", src: "java.lang.String") -> "java.lang.String"),
+                &[JValue::Object(&s[0]), JValue::Object(&s[1])],
+            )
+            .context("safSave")
+        })?;
+        let obj = r.l()?;
+        if obj.is_null() {
+            return Ok(None);
+        }
+        java_string_to_rust(env, obj).map(Some)
+    })?;
+    named.context("the system could not write the file")
+}
+
 fn bool_call(method: &'static str, tree: &str, a: &str, b: Option<&str>) -> bool {
     let run = || {
         call(|env, act| {

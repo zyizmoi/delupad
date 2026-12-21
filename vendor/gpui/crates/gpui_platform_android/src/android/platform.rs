@@ -1,5 +1,5 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     path::{Path, PathBuf},
     rc::Rc,
     sync::Arc,
@@ -37,6 +37,7 @@ struct PlatformCallbacks {
     validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     keyboard_layout_change: Option<Box<dyn FnMut()>>,
     thermal_state_change: Option<Box<dyn FnMut()>>,
+    text_scale_change: Option<Box<dyn FnMut()>>,
 }
 
 /// GPUI [`Platform`] implementation for Android.
@@ -83,6 +84,9 @@ pub struct AndroidPlatform {
     /// trait-object indirection.
     window: RefCell<Option<Rc<AndroidWindow>>>,
     callbacks: RefCell<PlatformCallbacks>,
+    /// The system font size (`Configuration.fontScale`, delu 0182), read at launch and on each
+    /// configuration change.
+    text_scale: Cell<f32>,
     menus: RefCell<Vec<OwnedMenu>>,
     gpu_context: GpuContext,
     headless: bool,
@@ -124,6 +128,7 @@ impl AndroidPlatform {
             active_window: RefCell::new(None),
             window: RefCell::new(None),
             callbacks: RefCell::new(PlatformCallbacks::default()),
+            text_scale: Cell::new(1.0),
             menus: RefCell::new(Vec::new()),
             gpu_context: Rc::new(std::cell::RefCell::new(None)),
             headless,
@@ -151,6 +156,21 @@ impl AndroidPlatform {
             }
             window.update_size(physical_size, scale_factor);
             window.update_insets(insets);
+        }
+    }
+
+    /// Reads the system font size; when it moved, tells the app so every window draws again.
+    fn sync_text_scale(&self, app: &AndroidApp) {
+        let Some(scale) = super::text_scale::read(app) else { return };
+        if scale.to_bits() == self.text_scale.get().to_bits() {
+            return;
+        }
+        self.text_scale.set(scale);
+        // Taken out while it runs: the app reads the new factor back through the platform.
+        let callback = self.callbacks.borrow_mut().text_scale_change.take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.callbacks.borrow_mut().text_scale_change.get_or_insert(callback);
         }
     }
 
@@ -216,6 +236,7 @@ impl AndroidPlatform {
                 }
             }
             MainEvent::ConfigChanged { .. } => {
+                self.sync_text_scale(app);
                 self.sync_surface(app, false);
                 if let Some(window) = self.window.borrow().as_ref() {
                     window.set_appearance(appearance_from_app(app));
@@ -323,6 +344,9 @@ impl Platform for AndroidPlatform {
             while self.main_mailbox.drain_blocking() {}
             return;
         };
+
+        // delu 0182: the window opens at the phone's font size, not after a change.
+        self.sync_text_scale(&app);
 
         // Hold on to `on_finish_launching` until a `NativeWindow` is alive.
         // GPUI's `Application::run -> on_finish_launching -> cx.open_window`
@@ -652,27 +676,13 @@ impl Platform for AndroidPlatform {
     fn prompt_for_new_path(
         &self,
         _directory: &Path,
-        _suggested_name: Option<&str>,
+        suggested_name: Option<&str>,
     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
-        // `ACTION_CREATE_DOCUMENT` would land here, but its return value
-        // is a `content://` URI we'd have to map back into a single
-        // `PathBuf`, the suggested name has to be threaded through as
-        // `EXTRA_TITLE`, and the activity-result plumbing differs from
-        // the read pickers in subtle ways. Wire that up alongside the
-        // first feature that actually needs to *write* a picked file.
-        let (tx, rx) = oneshot::channel();
-        let error = anyhow::anyhow!(
-            "prompt_for_new_path is not implemented on Android (CREATE_DOCUMENT not yet wired up)"
-        );
-        // The receiver was just constructed and is returned below, so the
-        // only way `send` can fail is if the caller dropped `rx` between
-        // construction and our send — effectively impossible from a
-        // single task — log instead of swallowing.
-        match tx.send(Err(error)) {
-            Ok(()) => {}
-            Err(_) => log::warn!("prompt_for_new_path: receiver dropped before send"),
-        }
-        rx
+        // delu 0182: the system save screen (`ACTION_CREATE_DOCUMENT`). The answer is a
+        // `content://` URI held in a `PathBuf`, like the read pickers'; it is not a file system
+        // path, so the caller fills it through the activity (the app's `android::saf::save`).
+        // The directory has no use here: the system screen starts where the person last saved.
+        pickers::create_document(suggested_name.unwrap_or("Untitled"))
     }
 
     fn can_select_mixed_files_and_dirs(&self) -> bool {
@@ -739,6 +749,14 @@ impl Platform for AndroidPlatform {
 
     fn on_system_sleep(&self, callback: Box<dyn FnMut()>) {
         self.callbacks.borrow_mut().sleep = Some(callback);
+    }
+
+    fn text_scale_factor(&self) -> f32 {
+        self.text_scale.get()
+    }
+
+    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
+        self.callbacks.borrow_mut().text_scale_change = Some(callback);
     }
 
     fn on_system_wake(&self, callback: Box<dyn FnMut()>) {

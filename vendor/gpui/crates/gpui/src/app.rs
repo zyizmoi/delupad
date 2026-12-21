@@ -1220,6 +1220,12 @@ impl App {
             move || {
                 if let Some(app) = app.upgrade() {
                     let cx = &mut app.borrow_mut();
+                    // delu 0182: every window's text styles take the new factor and draw again.
+                    let scale = cx.platform.text_scale_factor();
+                    for window in cx.windows.values_mut().filter_map(|w| w.as_deref_mut()) {
+                        window.text_scale = scale;
+                        window.refresh();
+                    }
                     cx.text_scale_factor_observers
                         .clone()
                         .retain(move |callback| (callback)(cx));

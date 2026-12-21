@@ -861,6 +861,7 @@ thread_local! {
     static TEST_DOC_FONT: std::cell::RefCell<Option<&'static str>> = const { std::cell::RefCell::new(None) };
     static TEST_DOC_STEP: std::cell::Cell<i32> = const { std::cell::Cell::new(0) };
     static TEST_DOC_ABS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static TEST_SYSTEM_TEXT: std::cell::Cell<u32> = const { std::cell::Cell::new(1.0_f32.to_bits()) };
 }
 
 /// The theme being drawn.
@@ -1074,7 +1075,45 @@ pub fn doc_len_in(st: &Style, n: f32) -> f32 {
     } else {
         step
     };
-    scale_len(n, body, step)
+    scale_len(n, body, step, system_text_scale())
+}
+
+/// The system's font size, as a factor: Android's Settings › Font size (85 % to 200 %), or what
+/// a Linux desktop's text scaling says; 1.0 where the platform has none. The note's type
+/// metrics all go through `doc_len`, so this is the one place the note's text follows it,
+/// with 外观 › 正文字号 on top. The rest of the interface scales in GPUI's text style
+/// (`Window::text_style`, vendor patch 0182), by the same factor.
+#[cfg(not(test))]
+static SYSTEM_TEXT: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(1.0_f32.to_bits());
+
+/// The factor in force.
+pub fn system_text_scale() -> f32 {
+    #[cfg(test)]
+    {
+        f32::from_bits(TEST_SYSTEM_TEXT.with(|c| c.get()))
+    }
+    #[cfg(not(test))]
+    {
+        f32::from_bits(SYSTEM_TEXT.load(Ordering::Relaxed))
+    }
+}
+
+/// The platform's font size changed (or was read at start): the note draws at it from the next
+/// frame, and the editor measures its rows again. A value that is not a usable size is 1.0.
+pub fn set_system_text_scale(scale: f32) {
+    let scale = if scale.is_finite() && scale > 0. {
+        scale
+    } else {
+        1.0
+    };
+    #[cfg(test)]
+    let changed = TEST_SYSTEM_TEXT.with(|c| c.replace(scale.to_bits())) != scale.to_bits();
+    #[cfg(not(test))]
+    let changed = SYSTEM_TEXT.swap(scale.to_bits(), Ordering::Relaxed) != scale.to_bits();
+    if changed {
+        touch();
+    }
 }
 
 fn doc_size_state() -> (f32, i32) {
@@ -1094,12 +1133,12 @@ fn doc_size_state() -> (f32, i32) {
     }
 }
 
-/// Whole pixels keep baselines crisp; step 0 returns `n` untouched.
-fn scale_len(n: f32, body: f32, step: i32) -> f32 {
-    if step == 0 || body <= 0. {
+/// Whole pixels keep baselines crisp; step 0 at the system's own size returns `n` untouched.
+fn scale_len(n: f32, body: f32, step: i32, system: f32) -> f32 {
+    if (step == 0 && system == 1.) || body <= 0. {
         return n;
     }
-    (n * (body + step as f32).max(1.) / body).round()
+    (n * (body + step as f32).max(1.) / body * system).round()
 }
 /// Bumped whenever what is drawn may change (the editor re-measures its rows).
 pub fn generation() -> u64 {
@@ -2274,16 +2313,41 @@ mod tests {
     fn document_size_scales_by_the_body_step() {
         // Empty (and anything unknown) is the theme's size, untouched.
         assert_eq!((doc_step(""), doc_step("huge")), (0, 0));
-        assert_eq!(scale_len(55.25, 16., 0), 55.25);
+        assert_eq!(scale_len(55.25, 16., 0, 1.), 55.25);
         // craft: 15 → 14 / 17 / 19; headings and lines keep the ratio, in whole px.
         assert_eq!(
             [doc_step("small"), doc_step("large"), doc_step("xlarge")]
-                .map(|s| scale_len(15., 15., s)),
+                .map(|s| scale_len(15., 15., s, 1.)),
             [14., 17., 19.]
         );
-        assert_eq!(scale_len(22., 15., doc_step("large")), 25.);
-        assert_eq!(scale_len(28., 15., doc_step("xlarge")), 35.);
-        assert_eq!(scale_len(13., 16., doc_step("small")), 12.);
+        assert_eq!(scale_len(22., 15., doc_step("large"), 1.), 25.);
+        assert_eq!(scale_len(28., 15., doc_step("xlarge"), 1.), 35.);
+        assert_eq!(scale_len(13., 16., doc_step("small"), 1.), 12.);
+    }
+
+    #[test]
+    fn the_system_font_size_multiplies_the_note_s_type_and_the_in_app_step_rides_on_it() {
+        // 200 %: every metric doubles; the default size is no longer untouched.
+        assert_eq!(scale_len(17., 17., 0, 2.), 34.);
+        assert_eq!(scale_len(26., 17., 0, 2.), 52.);
+        // 外观 › 正文字号 "large" (+2 pt) first, then the system's factor on that.
+        assert_eq!(scale_len(15., 15., 2, 1.5), 26.);
+        // A smaller system size shrinks the line too.
+        assert_eq!(scale_len(20., 20., 0, 0.85), 17.);
+    }
+
+    #[test]
+    fn doc_len_follows_the_platform_size_and_a_bad_one_is_ignored() {
+        set_system_text_scale(2.0);
+        assert_eq!(doc_len(17.), 34.);
+        let before = generation();
+        set_system_text_scale(2.0);
+        assert_eq!(generation(), before, "the same size is not a change");
+        set_system_text_scale(f32::NAN);
+        assert_eq!(system_text_scale(), 1.0);
+        assert_eq!(doc_len(17.), 17.);
+        set_system_text_scale(0.);
+        assert_eq!(system_text_scale(), 1.0);
     }
 
     #[test]

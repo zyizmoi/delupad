@@ -166,7 +166,7 @@ impl RenderOnce for Badge {
         let caller = std::mem::take(d.style());
         let mut d = d
             .flex_none()
-            .h(px(g.badge_h))
+            .min_h(px(g.badge_h))
             .max_w(px(180.))
             .px(px(g.badge_px))
             .rounded(px(g.badge_r))

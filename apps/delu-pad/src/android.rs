@@ -249,6 +249,11 @@ pub(crate) fn rescan_shared() {
     });
 }
 
+/// Fills the document the system save screen made with a file (`save`): the name it was given.
+pub(crate) fn save_to_document(document: &str, file: &Path) -> anyhow::Result<String> {
+    saf::save(document, file)
+}
+
 /// The folder picker hands back `content://` tree URIs. Each is mirrored into the app's storage
 /// (a first copy, off the UI thread) and remembered for later rescans; the paths returned are the
 /// mirrors, which the app opens like any folder. Other paths pass through.

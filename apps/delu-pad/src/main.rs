@@ -129,6 +129,7 @@ mod printing;
 mod regions;
 #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
 mod remove_data;
+mod save;
 mod search;
 #[cfg(not(target_family = "wasm"))]
 mod selftest;
@@ -477,6 +478,14 @@ fn system_current_offset() -> i64 {
 }
 
 /// Fonts, keys, preferences and theme: the same for the desktop and the web build.
+/// The note's text follows the system's font size (Android's Settings › Font size), at start and
+/// when it changes; GPUI scales the rest of the interface by the same factor in its text style.
+fn follow_system_text_size(cx: &mut App) {
+    themes::set_system_text_scale(cx.text_scale_factor());
+    cx.on_text_scale_factor_change(|cx| themes::set_system_text_scale(cx.text_scale_factor()))
+        .detach();
+}
+
 pub(crate) fn init_app(cx: &mut App) {
     startup::mark("app:init");
     // The editor and fields hide the pointer themselves while typing
@@ -499,6 +508,7 @@ pub(crate) fn init_app(cx: &mut App) {
     app::bind_keys(cx);
     regions::bind_keys(cx);
     settings::load();
+    follow_system_text_size(cx);
     design::motion::set_os_reduced(design::motion::os_reduced());
     settings::apply_appearance(&settings::prefs().appearance);
     settings::sync_dark(cx);

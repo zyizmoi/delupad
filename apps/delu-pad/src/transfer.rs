@@ -643,30 +643,6 @@ fn pictures_skipped(pictures: usize) -> String {
     )
 }
 
-fn downloads() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join("Downloads"))
-        .unwrap_or_default()
-}
-
-/// Where to save `name`: the system save panel (Downloads first), or a
-/// scripted answer.
-fn save_path(
-    name: &str,
-    cx: &mut App,
-) -> impl std::future::Future<Output = Option<PathBuf>> + use<> {
-    let picked = crate::devtools::take_pick().and_then(|p| p.into_iter().next());
-    let prompt = picked
-        .is_none()
-        .then(|| cx.prompt_for_new_path(&downloads(), Some(name)));
-    async move {
-        match prompt {
-            Some(p) => p.await.ok().and_then(Result::ok).flatten(),
-            None => picked,
-        }
-    }
-}
-
 /// Markdown and DocxXML files to import: the system open panel, or a
 /// scripted answer.
 fn open_paths(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<PathBuf>>> + use<> {
@@ -693,6 +669,32 @@ fn open_paths(cx: &mut App) -> impl std::future::Future<Output = Option<Vec<Path
             None => picked,
         }
     }
+}
+
+/// 导出's writing, the same on every platform: the Markdown at `place` and, with `all`, the pictures
+/// and files beside it in `<stem>.assets/`; as one zip when `bundle` (Android). How many pictures
+/// or files could not be copied, and the name the file was saved under.
+fn write_markdown(
+    doc: &Document,
+    subs: &[String],
+    all: bool,
+    root: &Path,
+    stem: &str,
+    bundle: bool,
+    place: crate::save::Place,
+) -> anyhow::Result<(usize, String)> {
+    let missing = if bundle {
+        // The folder the zip is made from: the .md and its assets, exactly as a desktop writes them.
+        let work = place.local().with_file_name("export");
+        delu_doc::vfs::create_dir_all(&work)?;
+        let missing =
+            crate::markdown::export_to(doc, &work.join(format!("{stem}.md")), subs, all, root)?;
+        crate::save::zip::zip_dir(&work, place.local())?;
+        missing
+    } else {
+        crate::markdown::export_to(doc, place.local(), subs, all, root)?
+    };
+    Ok((missing, place.finish()?))
 }
 
 /// The page title as a file name.
@@ -765,7 +767,8 @@ impl Workspace {
     }
 
     /// 导出: the .md where the user picks; 所有内容 copies local images into
-    /// `<name>.assets` beside it.
+    /// `<name>.assets` beside it, or on Android, where the save screen makes one file, packs the
+    /// .md and that folder into one zip (`save::ONE_FILE`).
     fn export_markdown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ExportMd { id, all }) = self.export_md.take() else {
             return;
@@ -783,40 +786,69 @@ impl Workspace {
             .top_of(&id)
             .and_then(|k| self.store.top_path(&k))
             .unwrap_or_else(crate::store::Store::active_dir);
-        let path = save_path(&format!("{}.md", file_name(&doc)), cx);
+        let stem = file_name(&doc);
+        let bundle = all
+            && crate::save::ONE_FILE
+            && !crate::markdown::export(
+                &doc,
+                &crate::markdown::Options {
+                    sub_pages: &subs,
+                    assets: Some("assets"),
+                    library_dir: Some(&root),
+                    ..Default::default()
+                },
+            )
+            .files
+            .is_empty();
+        let name = format!("{stem}.{}", if bundle { "zip" } else { "md" });
+        let place = crate::save::ask(&name, cx);
+        let bg = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
-            let Some(path) = path.await else { return };
+            let place = match place.await {
+                Ok(Some(place)) => place,
+                Ok(None) => return,
+                Err(e) => {
+                    log::warn!("export: the save screen did not open: {e:#}");
+                    let _ = this.update(cx, |w, cx| {
+                        w.show_toast_kind(ToastKind::Error, crate::save::not_opened(), cx)
+                    });
+                    return;
+                }
+            };
             // L2: an export picked over a library note keeps what it replaces.
+            let picked = place.local().to_path_buf();
             let _ = this.update(cx, |w, _| {
                 let _ = w.store.with(Some(&id), |s| {
-                    s.snapshot_at(&path);
+                    s.snapshot_at(&picked);
                     Ok(())
                 });
             });
-            let written = crate::markdown::export_to(&doc, &path, &subs, all, &root);
-            let missing = *written.as_ref().unwrap_or(&0);
-            if written.is_err() {
-                let _ = this.update(cx, |w, cx| {
+            let saved = bg
+                .spawn(async move { write_markdown(&doc, &subs, all, &root, &stem, bundle, place) })
+                .await;
+            let _ = this.update(cx, |w, cx| match saved {
+                Err(e) => {
+                    log::warn!("export failed: {e:#}");
                     w.show_toast_kind(
                         ToastKind::Error,
                         crate::settings::text("导出失败，请重试"),
                         cx,
                     )
-                });
-            } else if missing > 0 {
-                let _ = this.update(cx, |w, cx| {
-                    w.show_toast_kind(
-                        ToastKind::Error,
-                        &crate::localized_count!(
-                            missing,
-                            "已导出，{missing} 个图片或附件复制失败",
-                            "Exported; {missing} image or attachment failed to copy",
-                            "Exported; {missing} images or attachments failed to copy"
-                        ),
-                        cx,
-                    )
-                });
-            }
+                }
+                Ok((0, name)) => {
+                    w.show_toast_kind(ToastKind::Success, &crate::save::saved(&name), cx)
+                }
+                Ok((missing, _)) => w.show_toast_kind(
+                    ToastKind::Error,
+                    &crate::localized_count!(
+                        missing,
+                        "已导出，{missing} 个图片或附件复制失败",
+                        "Exported; {missing} image or attachment failed to copy",
+                        "Exported; {missing} images or attachments failed to copy"
+                    ),
+                    cx,
+                ),
+            });
         })
         .detach();
     }
@@ -841,19 +873,30 @@ impl Workspace {
         };
         let subs = self.sub_page_titles(id);
         let name = file_name(&doc);
-        let path = save_path(&format!("{name}.pdf"), cx);
+        let place = crate::save::ask(&format!("{name}.pdf"), cx);
         let view = printing::parent_of(window);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(mut path) = path.await else { return };
+            let mut place = match place.await {
+                Ok(Some(place)) => place,
+                Ok(None) => return,
+                Err(e) => {
+                    log::warn!("pdf: the save screen did not open: {e:#}");
+                    let _ = this.update(cx, |w, cx| {
+                        w.show_toast_kind(ToastKind::Error, crate::save::not_opened(), cx)
+                    });
+                    return;
+                }
+            };
             // The save panel lets the name lose its `.pdf`; add it back, but never
             // replace a file the panel didn't ask about.
+            let path = place.local_mut();
             if !path
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
             {
-                let mut p = path.into_os_string();
+                let mut p = std::mem::take(path).into_os_string();
                 p.push(".pdf");
-                path = PathBuf::from(p);
+                *path = PathBuf::from(p);
                 if path.fs_exists() {
                     let msg = crate::localized_format!(
                         "已有同名文件：{}",
@@ -875,13 +918,19 @@ impl Workspace {
                     crate::html::to_html(&doc, &crate::html::Options { sub_pages: &subs })
                 })
                 .await;
+            let path = place.local().to_path_buf();
             let _ = delu_doc::vfs::remove_file(&path);
             let res = printing::run(html, name, Job::Pdf(path.clone()), view, cx).await;
             let ok = matches!(res, Ok(true)) && path.fs_is_file();
+            let saved = ok.then(|| place.finish());
             let _ = this.update(cx, |w, cx| {
-                if ok {
+                if let Some(Ok(name)) = &saved {
                     w.dismiss_progress(crate::settings::text("正在导出文档"), cx);
+                    w.show_toast_kind(ToastKind::Success, &crate::save::saved(name), cx);
                 } else {
+                    if let Some(Err(e)) = &saved {
+                        log::warn!("pdf: {e:#}");
+                    }
                     w.show_toast_kind(
                         ToastKind::Error,
                         crate::settings::text("导出失败，请重试"),
@@ -1937,9 +1986,11 @@ impl Workspace {
                 .id(id)
                 .flex()
                 .items_center()
+                .max_w_full()
                 .cursor_default()
                 .child(radio(on))
-                .child(div().ml(px(8.)).child(label))
+                // A long label wraps inside the card instead of running past its edge (a phone).
+                .child(div().ml(px(8.)).min_w_0().child(label))
                 .on_click(cx.listener(move |w, _, _, cx| {
                     if let Some(e) = w.export_md.as_mut() {
                         e.all = value;
@@ -1973,17 +2024,24 @@ impl Workspace {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
+                    // On a phone the options drop under their label; where the card is wide
+                    // enough nothing wraps and the row is as it was.
+                    .gap_x(px(40.))
+                    .gap_y(px(12.))
                     .child(
                         div()
-                            .mr(px(40.))
                             .text_color(crate::design::color::muted_foreground())
                             .child(crate::settings::text("内容范围")),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap(px(24.))
+                            .flex_wrap()
+                            .min_w_0()
+                            .gap_x(px(24.))
+                            .gap_y(px(10.))
                             .child(option(
                                 "export-md-text",
                                 !all,
