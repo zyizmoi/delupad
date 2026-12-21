@@ -23,8 +23,9 @@ cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/no-key-scan.sh" "$root/scri
 cp "$root/platforms/linux/Dockerfile.release" "$root/platforms/linux/Dockerfile.flatpak" "$repo/platforms/linux/"
 cp "$root/platforms/linux/flatpak/app.delu.pad.yml" "$repo/platforms/linux/flatpak/"
 : > "$repo/scripts/cargo-cache.sh"
+printf 'delu_run_queued() { return 0; }\n' > "$repo/scripts/local-env.sh"
 printf '#!/bin/sh\necho personal-build >> "$CALLS"\nexit 1\n' > "$repo/scripts/linux-personal.sh"
-printf '#!/bin/sh\necho "label=$DELU_QUEUE_LABEL prerelease=${DELU_PRERELEASE:-none}" >> "$CALLS"\n' > "$repo/scripts/release.sh"
+printf '#!/bin/sh\necho "prerelease=${DELU_PRERELEASE:-none}" >> "$CALLS"\n' > "$repo/scripts/release.sh"
 # The scripts run these by path.
 chmod +x "$repo"/scripts/*.sh
 version() { printf '[workspace.package]\nversion = "%s"\n' "$1" > "$repo/Cargo.toml"; }
@@ -146,6 +147,7 @@ mkdir -p "$mac/scripts/lib" "$work/machome/.cargo/bin"
 cp "$root/scripts/release.sh" "$root/scripts/version.sh" "$mac/scripts/"
 cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/mac-links.sh" "$root/scripts/lib/build-paths.sh" "$mac/scripts/lib/"
 : >"$mac/scripts/cargo-cache.sh"
+printf 'delu_run_queued() { return 0; }\n' >"$mac/scripts/local-env.sh"
 chmod +x "$mac"/scripts/*.sh
 # The stand-in records the command line, and the rustflags it was started with in a file of their own.
 cat >"$work/machome/.cargo/bin/cargo" <<'EOF'
@@ -297,7 +299,7 @@ for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
   has "$(stamp "$named")" "beta-linux.sh at $source"
   has DELU_APP_FEATURES=beta "beta-linux.sh at $source"
   built -- scripts/beta-mac.sh
-  has "label=beta-mac $named prerelease=$prerelease" "beta-mac.sh at $source"
+  has "prerelease=$prerelease" "beta-mac.sh at $source"
 done
 pass "beta-linux.sh and beta-mac.sh keep a numbered beta's number and mark a plain version"
 

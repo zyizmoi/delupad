@@ -38,11 +38,10 @@ set +x
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd)
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  exec "$root/scripts/queue.sh" "$here/linux-flatpak.sh" "$@"
-fi
+# shellcheck source=local-env.sh
+. "$here/local-env.sh"
+delu_run_queued "$here/linux-flatpak.sh" "$@"
 export PATH="$HOME/.cargo/bin:$PATH"
-. "$root/scripts/cargo-cache.sh"
 # shellcheck source=lib/channel.sh
 . "$root/scripts/lib/channel.sh"
 # shellcheck source=lib/build-paths.sh

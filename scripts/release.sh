@@ -16,34 +16,13 @@
 # decision, 14 Dec 2026; `cargo xtask guard no-updater` proves beta/release keep it out).
 set -euo pipefail
 # Packaging preview switches must never ride into a release: unset them here, before any
-# queue re-exec, so make-dmg.sh always lays out and check-dmg.sh always gates.
+# re-exec of a local setup, so make-dmg.sh always lays out and check-dmg.sh always gates.
 unset DMG_PLAIN DMG_BG_TIFF DMG_EXPECT_BG_TIFF
 root=$(cd "$(dirname "$0")/.." && pwd)
-# The whole build (dist cargo, signing, packaging, notarization and the optional Android builds) is
-# one queued heavy task (docs/development/build-queue.md), like the web and Android builds: queuing
-# each cargo call alone would run this build beside the other heavy tasks, invisible as one unit.
-# Inside the task DELU_QUEUED=1 makes the cargo shim and the nested android-build.sh runs direct, so
-# nothing queues twice; DELU_NO_QUEUE=1 runs everything here and now. beta-mac.sh passes its own
-# DELU_QUEUE_LABEL; priority stays queue.sh's (DELU_QUEUE_PRIORITY, then the per-worktree file).
-if [ -z "${DELU_QUEUED:-}" ] && [ -z "${DELU_NO_QUEUE:-}" ]; then
-  if [ -z "${DELU_QUEUE_LABEL:-}" ]; then
-    release_label_version=$("$root/scripts/version.sh" print 2>/dev/null || printf 'unknown')
-    if [ "${DELU_APP_FEATURES:-}" = beta ]; then
-      DELU_QUEUE_LABEL="beta-mac $release_label_version"
-    else
-      DELU_QUEUE_LABEL="release $release_label_version"
-    fi
-    if [ "${WITH_ANDROID:-0}" = 1 ]; then
-      DELU_QUEUE_LABEL="$DELU_QUEUE_LABEL +android"
-    fi
-    export DELU_QUEUE_LABEL
-  fi
-  exec "$root/scripts/queue.sh" "$root/scripts/release.sh" "$@"
-fi
+. "$root/scripts/local-env.sh"
+delu_run_queued "$root/scripts/release.sh" "$@"
 cd "$root"
 export PATH="$HOME/.cargo/bin:$PATH"
-# shellcheck source=cargo-cache.sh
-. "$root/scripts/cargo-cache.sh"
 # shellcheck source=lib/channel.sh
 . "$root/scripts/lib/channel.sh"
 # shellcheck source=lib/mac-links.sh

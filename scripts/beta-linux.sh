@@ -19,6 +19,4 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 # shellcheck source=lib/channel.sh
 . scripts/lib/channel.sh
 mark_beta .
-# linux-build.sh queues the whole run as one heavy task; the label names the beta cut. Priority
-# is not set here: scripts/queue.sh takes DELU_QUEUE_PRIORITY, then the per-worktree file.
-exec env DELU_APP_FEATURES=beta "DELU_QUEUE_LABEL=${DELU_QUEUE_LABEL:-beta-linux $BETA_VERSION}" scripts/linux-build.sh "$@"
+exec env DELU_APP_FEATURES=beta scripts/linux-build.sh "$@"

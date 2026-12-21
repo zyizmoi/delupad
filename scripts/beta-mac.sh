@@ -32,8 +32,4 @@ export DELU_APP_FEATURES=beta
 # shellcheck source=lib/channel.sh
 . scripts/lib/channel.sh
 mark_beta .
-# The label names the cut on the one queued task release.sh creates (`beta-mac 0.2.0-beta.1`,
-# or `beta-mac 0.1.0-beta` for a plain version). A caller's DELU_QUEUE_LABEL wins. Priority is not
-# set here: scripts/queue.sh takes DELU_QUEUE_PRIORITY, then the per-worktree priority file, so the
-# beta cut keeps its place.
-exec env "DELU_QUEUE_LABEL=${DELU_QUEUE_LABEL:-beta-mac $BETA_VERSION}" scripts/release.sh
+exec scripts/release.sh
