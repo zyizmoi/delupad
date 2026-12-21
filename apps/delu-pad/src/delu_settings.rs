@@ -5757,8 +5757,10 @@ impl Workspace {
             // roving handler and hijack its arrows.
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(10.))
+                .gap_x(px(10.))
+                .gap_y(px(4.))
                 .min_h(px(56.))
                 .px(px(10.))
                 .rounded(px(10.))
@@ -5772,7 +5774,6 @@ impl Workspace {
                             .id(SharedString::from(format!("reader-provider-{q:?}")))
                             .debug_selector(move || q.name().to_owned())
                             .flex_1()
-                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap(px(10.))
@@ -5802,45 +5803,53 @@ impl Workspace {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w_0()
                                     .child(
                                         div()
                                             .font_weight(FontWeight(650.))
                                             .text_size(px(14.5))
                                             .line_height(px(19.))
+                                            .whitespace_nowrap()
                                             .child(q.name()),
                                     )
-                                    .child(if refused_sub {
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(4.))
-                                            .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
-                                            .child(
-                                                div()
-                                                    .debug_selector({
-                                                        let t = sub.clone();
-                                                        move || t
-                                                    })
-                                                    .font_weight(FontWeight(600.))
-                                                    .text_size(px(12.))
-                                                    .line_height(px(16.))
-                                                    .text_color(ink(Token::Ink))
-                                                    .child(div().child(sub.clone())),
-                                            )
-                                            .into_any_element()
-                                    } else {
-                                        div()
-                                            .debug_selector({
-                                                let t = sub.clone();
-                                                move || t
-                                            })
-                                            .text_size(px(12.))
-                                            .line_height(px(16.))
-                                            .text_color(ink(Token::Ink3))
-                                            .child(div().child(sub.clone()))
-                                            .into_any_element()
-                                    }),
+                                    .child(
+                                        // Contributes no width of its own (`w(0)`, filled by `min_w_full`): the name,
+                                        // never broken, sets the column's least width and this line wraps in the rest.
+                                        div().w(px(0.)).min_w_full().child(if refused_sub {
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(4.))
+                                                .child(glyph(
+                                                    "delu-mark-error",
+                                                    12.,
+                                                    ink(Token::Ink),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .debug_selector({
+                                                            let t = sub.clone();
+                                                            move || t
+                                                        })
+                                                        .font_weight(FontWeight(600.))
+                                                        .text_size(px(12.))
+                                                        .line_height(px(16.))
+                                                        .text_color(ink(Token::Ink))
+                                                        .child(div().child(sub.clone())),
+                                                )
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .debug_selector({
+                                                    let t = sub.clone();
+                                                    move || t
+                                                })
+                                                .text_size(px(12.))
+                                                .line_height(px(16.))
+                                                .text_color(ink(Token::Ink3))
+                                                .child(div().child(sub.clone()))
+                                                .into_any_element()
+                                        }),
+                                    ),
                             ),
                         10.,
                     )
@@ -5853,10 +5862,14 @@ impl Workspace {
         } else {
             // As in the tile branch: the right-side button is a sibling
             // of the row head, never a child of the roving member.
+            // A provider's name never breaks: the row's button goes under it when the text size
+            // leaves no room (`flex_wrap`; the head's least width is the name's, as no `min_w_0`).
             div()
                 .flex()
+                .flex_wrap()
                 .items_center()
-                .gap(px(10.))
+                .gap_x(px(10.))
+                .gap_y(px(4.))
                 .px(px(10.))
                 .py(px(8.))
                 .rounded(px(radius))
@@ -5877,7 +5890,6 @@ impl Workspace {
                             .id(SharedString::from(format!("reader-provider-{q:?}")))
                             .debug_selector(move || q.name().to_owned())
                             .flex_1()
-                            .min_w_0()
                             .flex()
                             .items_center()
                             .gap(px(10.))
@@ -5918,45 +5930,53 @@ impl Workspace {
                             .child(
                                 div()
                                     .flex_1()
-                                    .min_w_0()
                                     .child(
                                         div()
                                             .font_weight(FontWeight(650.))
                                             .text_size(px(if t { 14.5 } else { 13.5 }))
                                             .line_height(px(if t { 19. } else { 18.9 }))
+                                            .whitespace_nowrap()
                                             .child(q.name()),
                                     )
-                                    .child(if refused_sub {
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(4.))
-                                            .child(glyph("delu-mark-error", 12., ink(Token::Ink)))
-                                            .child(
-                                                div()
-                                                    .debug_selector({
-                                                        let t = sub.clone();
-                                                        move || t
-                                                    })
-                                                    .font_weight(FontWeight(600.))
-                                                    .text_size(px(if t { 12.5 } else { 12. }))
-                                                    .line_height(px(16.8))
-                                                    .text_color(ink(Token::Ink))
-                                                    .child(sub),
-                                            )
-                                            .into_any_element()
-                                    } else {
-                                        div()
-                                            .debug_selector({
-                                                let t = sub.clone();
-                                                move || t
-                                            })
-                                            .text_size(px(if t { 12.5 } else { 12. }))
-                                            .line_height(px(16.8))
-                                            .text_color(ink(Token::Ink3))
-                                            .child(sub)
-                                            .into_any_element()
-                                    }),
+                                    .child(
+                                        // Contributes no width of its own (`w(0)`, filled by `min_w_full`): the name,
+                                        // never broken, sets the column's least width and this line wraps in the rest.
+                                        div().w(px(0.)).min_w_full().child(if refused_sub {
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(4.))
+                                                .child(glyph(
+                                                    "delu-mark-error",
+                                                    12.,
+                                                    ink(Token::Ink),
+                                                ))
+                                                .child(
+                                                    div()
+                                                        .debug_selector({
+                                                            let t = sub.clone();
+                                                            move || t
+                                                        })
+                                                        .font_weight(FontWeight(600.))
+                                                        .text_size(px(if t { 12.5 } else { 12. }))
+                                                        .line_height(px(16.8))
+                                                        .text_color(ink(Token::Ink))
+                                                        .child(sub),
+                                                )
+                                                .into_any_element()
+                                        } else {
+                                            div()
+                                                .debug_selector({
+                                                    let t = sub.clone();
+                                                    move || t
+                                                })
+                                                .text_size(px(if t { 12.5 } else { 12. }))
+                                                .line_height(px(16.8))
+                                                .text_color(ink(Token::Ink3))
+                                                .child(sub)
+                                                .into_any_element()
+                                        }),
+                                    ),
                             ),
                         radius,
                     )

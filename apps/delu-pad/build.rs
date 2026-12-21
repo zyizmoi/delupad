@@ -342,10 +342,17 @@ fn mirror_tree(from: &Path, to: &Path, per_entry: bool) {
 fn link_or_copy(from: &Path, to: &Path) {
     #[cfg(unix)]
     {
-        // A stale copy from an older mirror scheme is replaced by the link;
-        // an existing link already points at the live source.
+        // A stale copy from an older mirror scheme is replaced by the link. A link that points
+        // at the live source stays; one that points elsewhere is replaced: the Android build
+        // directory is shared by every checkout (`/tmp/delupad-android-build`), so a mirror
+        // left by another checkout, or one since removed, would build that checkout's source.
         match to.symlink_metadata() {
-            Ok(md) if md.file_type().is_symlink() => return,
+            Ok(md) if md.file_type().is_symlink() => {
+                if std::fs::read_link(to).is_ok_and(|t| t == from) {
+                    return;
+                }
+                std::fs::remove_file(to).expect("mirror stale link");
+            }
             Ok(_) => {
                 if to.is_dir() {
                     std::fs::remove_dir_all(to).expect("mirror stale dir");

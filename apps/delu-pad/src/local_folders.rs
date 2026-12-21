@@ -28,47 +28,47 @@ pub(crate) fn show_in_files() -> &'static str {
 }
 
 /// Folders to open: the system open panel (its message is `prompt_text`), or a scripted answer.
+/// A picker that could not open is a pick holding that problem, which the caller shows.
 fn pick_with(
     cx: &mut App,
     prompt_text: &'static str,
-) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
-    let picked = crate::devtools::take_pick();
-    let prompt = picked.is_none().then(|| {
-        cx.prompt_for_paths(PathPromptOptions {
+) -> impl Future<Output = Option<crate::picked::Picked>> + use<> {
+    let asked = crate::picked::paths(
+        PathPromptOptions {
             files: false,
             directories: true,
             multiple: true,
             prompt: Some(prompt_text.into()),
             extensions: None,
-        })
-    });
+        },
+        cx,
+    );
     #[cfg(target_os = "android")]
     let bg = cx.background_executor().clone();
     async move {
-        let paths = match prompt {
-            Some(p) => p.await.ok().and_then(Result::ok).flatten(),
-            None => picked,
-        };
+        let picked = asked.await;
         // Android: a shared folder comes back as a content:// tree; its mirror in app storage is what opens.
         #[cfg(target_os = "android")]
-        let paths = match paths {
+        let picked = match picked {
             Some(p) => Some(
-                bg.spawn(async move { crate::android::resolve_picked(p) })
+                bg.spawn(async move { p.map(crate::android::resolve_picked) })
                     .await,
             ),
             None => None,
         };
-        paths
+        picked
     }
 }
 
 #[cfg(not(target_family = "wasm"))]
-fn pick(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+fn pick(cx: &mut App) -> impl Future<Output = Option<crate::picked::Picked>> + use<> {
     pick_with(cx, tr("添加到侧栏", "Add to Sidebar"))
 }
 
 /// Getting started's folder step: one folder, asked for in plain words.
-pub(crate) fn pick_gs_folder(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+pub(crate) fn pick_gs_folder(
+    cx: &mut App,
+) -> impl Future<Output = Option<crate::picked::Picked>> + use<> {
     pick_with(
         cx,
         tr(
@@ -79,7 +79,9 @@ pub(crate) fn pick_gs_folder(cx: &mut App) -> impl Future<Output = Option<Vec<Pa
 }
 
 /// Getting started's "Choose another place…": one parent folder, asked for in plain words.
-pub(crate) fn pick_gs_parent(cx: &mut App) -> impl Future<Output = Option<Vec<PathBuf>>> + use<> {
+pub(crate) fn pick_gs_parent(
+    cx: &mut App,
+) -> impl Future<Output = Option<crate::picked::Picked>> + use<> {
     pick_with(
         cx,
         tr(
@@ -103,10 +105,17 @@ impl Workspace {
         self.new_folder(None, window, cx);
         #[cfg(not(target_family = "wasm"))]
         {
-            let paths = pick(cx);
+            let picked = pick(cx);
             cx.spawn_in(window, async move |this, cx| {
-                let Some(paths) = paths.await else { return };
-                let _ = this.update_in(cx, |w, window, cx| w.add_folders(&paths, window, cx));
+                let Some(picked) = picked.await else { return };
+                let _ = this.update_in(cx, |w, window, cx| {
+                    if let Some(problem) = picked.problem() {
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &problem, cx);
+                    }
+                    if !picked.paths().is_empty() {
+                        w.add_folders(picked.paths(), window, cx);
+                    }
+                });
             })
             .detach();
         }

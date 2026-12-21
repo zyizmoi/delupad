@@ -9,6 +9,7 @@ import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
+import android.provider.OpenableColumns;
 import android.provider.DocumentsContract;
 
 import java.io.File;
@@ -143,6 +144,69 @@ final class Saf {
             // the file is written; only its name could not be read back
         }
         return from.getName();
+    }
+
+    /**
+     * Copies a document the system file picker answered with (ACTION_OPEN_DOCUMENT) into the file
+     * {@code dest}, byte for byte: the app reads it as a plain file, and the original is never
+     * touched. No storage permission: the picker's grant is the access. Answers
+     * "okTABname" after a whole copy, "bigTABname" when the document is over {@code max} bytes,
+     * "readTABname" when the provider could not give it; the name is the display name. A
+     * failed copy leaves no file behind.
+     */
+    static String stage(Context c, String docUri, String dest, long max) {
+        ContentResolver r = c.getContentResolver();
+        Uri doc = Uri.parse(docUri);
+        String name = null;
+        long size = -1;
+        try (Cursor q = r.query(doc, new String[] {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE}, null, null, null)) {
+            if (q != null && q.moveToFirst()) {
+                if (!q.isNull(0)) name = q.getString(0);
+                if (!q.isNull(1)) size = q.getLong(1);
+            }
+        } catch (Exception ignored) {
+            // some providers answer no columns: the name comes from the end of the URI below
+        }
+        if (name == null || name.isEmpty()) {
+            String last = doc.getLastPathSegment();
+            name = last == null ? "file" : last;
+        }
+        // A provider that names a document without its extension (a cloud file picked from
+        // Recent): the type it reports gives one back, so the app still knows what it is.
+        if (name.lastIndexOf('.') <= 0) {
+            try {
+                String mime = r.getType(doc);
+                String ext = mime == null ? null : android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+                if (ext != null) name = name + "." + ext;
+            } catch (Exception ignored) {
+            }
+        }
+        if (size > max) return "big\t" + name;
+        File out = new File(dest);
+        long got = 0;
+        try (InputStream in = r.openInputStream(doc); OutputStream o = new FileOutputStream(out)) {
+            if (in == null) throw new java.io.IOException("no input stream");
+            byte[] buf = new byte[32 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                got += n;
+                if (got > max) {
+                    out.delete();
+                    return "big\t" + name;
+                }
+                o.write(buf, 0, n);
+            }
+            o.flush();
+        } catch (Exception e) {
+            android.util.Log.w("delu", "staging a picked document failed", e);
+            out.delete();
+            return "read\t" + name;
+        }
+        if (size >= 0 && got != size) {
+            out.delete();
+            return "read\t" + name;
+        }
+        return "ok\t" + name;
     }
 
     static boolean pull(Context c, String treeUri, String docId, String dest) {

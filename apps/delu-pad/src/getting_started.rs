@@ -1033,8 +1033,13 @@ impl Workspace {
         let paths = crate::local_folders::pick_gs_folder(cx);
         let bg = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
-            let Some(paths) = paths.await else { return };
-            let Some(dir) = paths.into_iter().next() else {
+            let Some(picked) = paths.await else { return };
+            let Some(dir) = picked.paths().first().cloned() else {
+                let _ = this.update(cx, |w, cx| {
+                    if let Some(problem) = picked.problem() {
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &problem, cx);
+                    }
+                });
                 return;
             };
             let dir2 = dir.clone();
@@ -1112,8 +1117,13 @@ impl Workspace {
         }
         let paths = crate::local_folders::pick_gs_parent(cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(paths) = paths.await else { return };
-            let Some(parent) = paths.into_iter().next() else {
+            let Some(picked) = paths.await else { return };
+            let Some(parent) = picked.paths().first().cloned() else {
+                let _ = this.update(cx, |w, cx| {
+                    if let Some(problem) = picked.problem() {
+                        w.show_toast_kind(crate::ui::ToastKind::Error, &problem, cx);
+                    }
+                });
                 return;
             };
             let _ = this.update_in(cx, |w, _, cx| {
