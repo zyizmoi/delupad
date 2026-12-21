@@ -57,6 +57,11 @@ pub(super) fn now_ms() -> u64 {
     crate::time::now_ms()
 }
 #[cfg(test)]
+thread_local!(
+    /// Shard files read, by this thread: what a write that changes nothing must not cost.
+    pub(super) static SHARD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }
+);
+#[cfg(test)]
 thread_local!(pub(super) static CLOCK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) });
 
 /// Which shard item `id` is kept in: the low six bits of the first byte of
@@ -975,6 +980,8 @@ pub(super) fn load(root: &Path, me: &str, warnings: &mut Vec<String>) -> Merged 
 
 /// Shard `rel` (`<id>/<nn>.json`) into `merged` as its device's.
 fn read_shard(root: &Path, me: &str, rel: &str, merged: &mut Merged, warnings: &mut Vec<String>) {
+    #[cfg(test)]
+    SHARD_READS.with(|n| n.set(n.get() + 1));
     let p = dir(root).join(rel);
     let dev = rel.split_once('/').map_or(rel, |d| d.0);
     let f: ShardFile = if dev == me {
@@ -1411,7 +1418,7 @@ pub(super) fn to_shards(root: &Path, me: &Device, warnings: &mut Vec<String>) ->
     sync_file(&crate::vfs::File::open(&tmp)?, Flush::Ordered)?;
     crate::vfs::rename(&tmp, &own)?;
     #[cfg(unix)]
-    crate::vfs::File::open(&d)?.sync_all()?;
+    sync_file(&crate::vfs::File::open(&d)?, Flush::Full)?;
     remove()
 }
 

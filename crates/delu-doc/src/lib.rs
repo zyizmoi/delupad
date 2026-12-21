@@ -19,6 +19,8 @@ pub mod editor;
 pub mod emoji;
 pub mod file_ids;
 pub mod find;
+#[cfg(feature = "test-no-flush")]
+pub mod flush;
 pub mod folder_access;
 #[cfg(test)]
 mod format_fuzz_tests;

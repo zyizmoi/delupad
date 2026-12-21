@@ -22,6 +22,8 @@ fn rss_kb() -> u64 {
 #[test]
 #[ignore = "needs DELU_COST_LIB, a generated vault"]
 fn save_writer_cost() {
+    // The real drive flush, which tests skip (delu-doc's `test-no-flush`).
+    let _drive = delu_doc::flush::real();
     let Ok(src) = std::env::var("DELU_COST_LIB") else {
         return;
     };

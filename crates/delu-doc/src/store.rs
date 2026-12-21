@@ -1341,6 +1341,11 @@ pub(crate) enum Flush {
     )
 )]
 pub(crate) fn sync_file(file: &crate::vfs::File, flush: Flush) -> std::io::Result<()> {
+    // Tests only (the `test-no-flush` feature, which no app build has): counted, not sent to the drive.
+    #[cfg(feature = "test-no-flush")]
+    if crate::flush::skip(flush == Flush::Ordered) {
+        return Ok(());
+    }
     #[cfg(target_vendor = "apple")]
     if flush == Flush::Ordered {
         use std::os::fd::AsRawFd;
@@ -4563,7 +4568,7 @@ impl Store {
         let mut r: Result<()> = Ok(());
         #[cfg(unix)]
         for dir in self.batch.dirs.take() {
-            if let Err(e) = crate::vfs::File::open(&dir).and_then(|f| f.sync_all()) {
+            if let Err(e) = crate::vfs::File::open(&dir).and_then(|f| sync_file(&f, Flush::Full)) {
                 r = Err(e.into());
             }
         }
@@ -6713,6 +6718,11 @@ impl Store {
         doc: &Document,
         overtaken: &dyn Fn() -> bool,
     ) -> Result<Meta> {
+        if !overtaken()
+            && let Some(meta) = self.unchanged_save(id, doc)
+        {
+            return Ok(meta);
+        }
         let _lock = self.begin_write()?;
         if overtaken() {
             return Err(Superseded.into());
@@ -6739,6 +6749,40 @@ impl Store {
         // `save` does. A mismatch refuses with `ChangedOnDisk`; the caller merges or
         // reloads rather than writing over the outside change.
         self.write_doc_against(id, doc, Some(disk), false)
+    }
+
+    /// A save of one page's copy of the library (`save_writer`) that changes nothing: the text is the one the
+    /// file holds, as the editor loaded it, nothing in it is rewritten or renamed, and the file is left alone
+    /// (`left_alone`). It is answered from the file and the copy's own entry, without the library's lock and
+    /// without taking in the device files again (`begin_write`): that read every shard of a library, about
+    /// five milliseconds in a hundred and fifty notes, on every autosave of an untouched note. The same
+    /// result as the write path's: the entry's modified time and table widths, and the copy's note that the
+    /// page is no longer written by this session. `None` for any other save, which takes the write path.
+    fn unchanged_save(&mut self, id: &str, doc: &Document) -> Option<Meta> {
+        if !self.slim || self.batch.lock.is_some() || !self.is_markdown(id) {
+            return None;
+        }
+        let disk = self.read_doc_text(id).ok()?;
+        if self.loaded.borrow().get(id) != Some(&disk)
+            || self.relinks_to_follow(id, &disk).is_some()
+        {
+            return None;
+        }
+        let (xml, copies, refusal) = self.serialize_with_copies(id, doc, Some(&disk));
+        if refusal.is_some() || !copies.is_empty() || !self.left_alone(id, &xml, Some(&disk)) {
+            return None;
+        }
+        // A title that asks for another file name is a rename, which only the write path follows.
+        if !self.named_by_file(id) || doc.title.text.trim() != self.markdown_title(id) {
+            return None;
+        }
+        let widths = crate::markdown::table_widths(&doc.blocks);
+        let m = self.index.get_mut(id)?;
+        m.modified = now();
+        m.table_widths = widths;
+        let m = m.clone();
+        self.written.borrow_mut().remove(id);
+        Some(m)
     }
 
     /// What a rewrite of `id`'s file (a move, `relocate`) changed that its editor has yet to follow: what the
@@ -9067,6 +9111,10 @@ thread_local! {
     pub(crate) static AFTER_WALK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     /// Times `load_meta` took the device files in again.
     pub(crate) static META_LOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Run before a rename follows its links into each file (`relink_one`), where this thread holds
+    /// no lock: what another window does there, however fast or slow the machine is.
+    pub(crate) static BEFORE_RELINK: std::cell::RefCell<Option<Box<dyn FnMut()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(not(test))]
@@ -9323,6 +9371,139 @@ mod tests {
             title: crate::model::RichText::plain(title),
             ..Default::default()
         }
+    }
+
+    /// Every durable write ends in a flush of its file and then of its folder (`sync_file`). With
+    /// `test-no-flush` the drive is not asked, but each flush is still counted, so a flush taken out of
+    /// the write path fails here, and a mutant that removes it does not survive.
+    #[cfg(unix)]
+    #[test]
+    fn a_durable_write_flushes_its_file_and_then_its_folder() {
+        let lib = Lib::new("flush-count");
+        std::fs::create_dir_all(&lib.0).unwrap();
+        let p = lib.0.join("a.md");
+        crate::flush::reset_calls();
+        write_atomic(&p, b"one").unwrap();
+        assert_eq!(crate::flush::calls(), (2, 0), "the file, then its folder");
+        // The batch's way: the folder is left to the caller, which syncs it once.
+        write_atomic_with(&p, b"two", false, Flush::Full, None).unwrap();
+        assert_eq!(crate::flush::calls(), (3, 0), "the file only");
+        // A metadata shard is ordered, not flushed.
+        write_atomic_with(&p, b"three", false, Flush::Ordered, None).unwrap();
+        assert_eq!(crate::flush::calls(), (3, 1), "ordered: before its rename");
+        assert_eq!(std::fs::read_to_string(&p).unwrap(), "three");
+        let _ = std::fs::remove_dir_all(&lib.0);
+    }
+
+    /// The flush is skipped in tests, so one test per write path takes `flush::real` and runs the real
+    /// calls (F_FULLFSYNC, F_BARRIERFSYNC, a folder opened and flushed): a library written and read back,
+    /// a batch that flushes each folder before its index, and the private-file writer.
+    #[test]
+    fn the_real_flush_reaches_the_drive_on_every_write_path() {
+        let _drive = crate::flush::real();
+        let lib = Lib::new("flush-real");
+        let mut s = lib.open();
+        crate::flush::reset_calls();
+        let ids = s
+            .batch(|s| {
+                (0..3)
+                    .map(|i| s.create_from(&doc(&format!("页 {i}"))).unwrap())
+                    .collect::<Vec<_>>()
+            })
+            .unwrap();
+        s.save(&ids[0], &doc("改过")).unwrap();
+        s.rename(&ids[1], "新名").unwrap();
+        let (full, ordered) = crate::flush::calls();
+        assert!(full > 0 && ordered > 0, "full {full}, ordered {ordered}");
+        let private = lib.0.join("private.json");
+        crate::vfs::write_private(&private, "{}").unwrap();
+        assert_eq!(crate::vfs::read_to_string(&private).unwrap(), "{}");
+        drop(s);
+        let mut titles: Vec<String> = lib.open().list().into_iter().map(|e| e.title).collect();
+        titles.sort();
+        assert_eq!(titles, ["改过", "新名", "页 2"]);
+        let _ = std::fs::remove_dir_all(&lib.0);
+    }
+
+    /// The window saves a page through a copy of the library made for it (`save_writer`), which takes the
+    /// device files in under the lock at each save. A save that changes nothing, as an idle autosave of
+    /// an untouched note does, needs none of that: it reads no shard and writes nothing, and the library
+    /// that takes the copy back is as it was.
+    #[test]
+    fn a_save_that_changes_nothing_reads_no_shard() {
+        const NOTES: usize = 150;
+        let lib = Lib::new("no-op-save");
+        std::fs::create_dir_all(&lib.0).unwrap();
+        for i in 0..NOTES {
+            std::fs::write(
+                lib.0.join(format!("Note {i}.md")),
+                format!("# Note {i}\n\nBody {i}.\n"),
+            )
+            .unwrap();
+        }
+        let mut s = lib.open();
+        let id = s
+            .list()
+            .into_iter()
+            .find(|e| e.meta.rel == "Note 7.md")
+            .unwrap()
+            .id;
+        let d = s.load_for_edit(&id, false).unwrap();
+        let file = s.file_path(&id).unwrap();
+        let bytes = std::fs::read(&file).unwrap();
+        let shard_reads = || meta::SHARD_READS.with(|n| n.get());
+        let modified = |s: &mut Store| {
+            s.list()
+                .into_iter()
+                .find(|e| e.id == id)
+                .unwrap()
+                .meta
+                .modified
+        };
+        let before = modified(&mut s);
+
+        let mut took = vec![];
+        let mut read = 0;
+        for _ in 0..5 {
+            let n = s.writes();
+            let mut w = s.save_writer(&id);
+            let reads = shard_reads();
+            let t = std::time::Instant::now();
+            let m = w.save_editor(&id, &d).unwrap();
+            took.push(t.elapsed());
+            read += shard_reads() - reads;
+            assert!(m.modified >= before);
+            s.adopt_saved(n, &id, w);
+        }
+        took.sort();
+        eprintln!(
+            "NUMBERS no_op_save_in_{NOTES}_notes={:?} shard_reads_per_save={}",
+            took[took.len() / 2],
+            read / 5
+        );
+        assert_eq!(read, 0, "a save that changes nothing reads no shard");
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            bytes,
+            "the file is as it was"
+        );
+        // The library that took the copies back is whole.
+        assert_eq!(s.list().len(), NOTES);
+        assert!(modified(&mut s) >= before);
+
+        // The control, so the counter counts: a save that renames the note takes the device files in.
+        let n = s.writes();
+        let mut w = s.save_writer(&id);
+        let mut renamed = d.clone();
+        renamed.title = crate::model::RichText::plain("Seven");
+        let reads = shard_reads();
+        w.save_editor(&id, &renamed).unwrap();
+        assert!(
+            shard_reads() > reads,
+            "a save that renames reads the device files"
+        );
+        s.adopt_saved(n, &id, w);
+        assert_eq!(s.list().len(), NOTES);
     }
 
     /// #216: importing N files must stay O(N) disk checks — the per-file

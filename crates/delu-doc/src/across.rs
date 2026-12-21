@@ -87,7 +87,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
         crate::vfs::OpenOptions::new()
             .write(true)
             .open(to)
-            .and_then(|f| f.sync_all())?;
+            .and_then(|f| crate::store::sync_file(&f, crate::store::Flush::Full))?;
     }
     Ok(())
 }
@@ -1055,7 +1055,7 @@ impl Store {
         if let Some(dir) = dest.parent()
             && let Ok(f) = crate::vfs::File::open(dir)
         {
-            let _ = f.sync_all();
+            let _ = crate::store::sync_file(&f, crate::store::Flush::Full);
         }
         for (k, out) in &written {
             if let Err(e) = write_atomic(&to.path(k), out.as_bytes()) {

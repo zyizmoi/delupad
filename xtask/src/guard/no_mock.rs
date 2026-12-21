@@ -25,7 +25,7 @@ use toml_edit::DocumentMut;
 
 /// The app feature sets shipped builds use: the default graph (release and the release web
 /// build), beta, the dev recipes' sets, and the owner's personal (alpha) builds.
-const APP_FEATURE_SETS: &[&[&str]] = &[
+pub(super) const APP_FEATURE_SETS: &[&[&str]] = &[
     &[],
     &["beta"],
     &["dev-keys"],

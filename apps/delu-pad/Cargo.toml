@@ -225,7 +225,7 @@ objc = "0.2"
 # (one `hover` per element, one tooltip, ...) fire. Test builds only.
 [dev-dependencies]
 gpui = { path = "../../vendor/gpui/crates/gpui", features = ["test-support", "debug-selectors"] }
-delu-doc = { workspace = true, features = ["test-state-root"] }
+delu-doc = { workspace = true, features = ["test-state-root", "test-no-flush"] }
 # Tests only: the seeded `StdRng` that `#[gpui::test(iterations = N)]` passes (render_tests/notes_kept.rs).
 rand.workspace = true
 # Tests only: the offline stand-in client behind the test bridges. A dev-dependency, so no app
