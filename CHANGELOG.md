@@ -6,23 +6,6 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 `just owner-release` (docs/development/versioning.md).
 
-## [Unreleased]
-
-### Fixed
-
-- **Exporting a Markdown note keeps its text.** Download as › Markdown, Copy as
-  Markdown and `delu export` give the note's own text, byte for byte: line
-  breaks, bullet marks, numbering, spacing, line endings, byte order mark and
-  front matter stay as they were, and no heading is added. With pictures and
-  attachments only their addresses change. The `delu-id` line Delupad keeps in
-  a note stays in the library. Older Delupad pages (`.xml`) still export with
-  their title as a heading.
-- **Settings fits the phone's largest text size.** Page titles and row titles
-  wrap between words, a control moves under its text when there is no room, and
-  the version on About breaks across lines instead of being cut off. The
-  Shortcuts page is not offered on Android, "on your computer" says "on your
-  phone" there, and Insert picture lists only pictures.
-
 ## [0.2.0-beta.5] - 2026-12-21
 
 *This build replaces `0.2.0-beta.4` (its stamp in Settings → About should read `0.2.0-beta.5` followed by the build time; please include it in every bug report).*
@@ -38,6 +21,18 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - Android no longer shows Open file and Import folder, which cannot work there.
 - A provider's name in Settings no longer breaks in the middle of a word when
   text is large.
+- **Exporting a Markdown note keeps its text.** Download as › Markdown, Copy as
+  Markdown and `delu export` give the note's own text, byte for byte: line
+  breaks, bullet marks, numbering, spacing, line endings, byte order mark and
+  front matter stay as they were, and no heading is added. With pictures and
+  attachments only their addresses change. The `delu-id` line Delupad keeps in
+  a note stays in the library. Older Delupad pages (`.xml`) still export with
+  their title as a heading.
+- **Settings fits the phone's largest text size.** Page titles and row titles
+  wrap between words, a control moves under its text when there is no room, and
+  the version on About breaks across lines instead of being cut off. The
+  Shortcuts page is not offered on Android, "on your computer" says "on your
+  phone" there, and Insert picture lists only pictures.
 
 ## [0.2.0-beta.4] - 2026-12-21
 
