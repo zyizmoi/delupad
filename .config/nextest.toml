@@ -35,3 +35,23 @@ slow-timeout = { period = "20s", terminate-after = 15, grace-period = "10s" }
 # Run every test and report all failures, as `cargo test --no-fail-fast` does.
 fail-fast = false
 retries = 0
+
+# Start the slowest tests first, so a long one never starts last and runs alone at the end of the
+# run (the 14 to 18 s tail the merge-check audit measured). Priority is -100 to 100, default 0,
+# and needs nextest 0.9.91 or later: https://nexte.st/docs/configuration/test-priorities/
+# The times are the audit's (gate b1600a97); an override that matches no test is harmless.
+[[profile.ci.overrides]]
+platform = 'cfg(all())'
+filter = '''
+test(=app::render_tests::held_keys::held_keys_on_every_settings_control)
+| test(=app::render_tests::held_keys::held_repeating_keys_go_on)
+| test(=app::render_tests::phone_selection::a_handle_at_the_edge_stops_at_the_end_of_the_note)
+| test(=app::render_tests::held_outside::held_in_a_field_never_writes_in_the_note)
+| test(=app::render_tests::held_outside::held_from_outside_never_writes_in_the_note)
+| test(=app::render_tests::surfaces::the_top_strip_drags_the_window)
+| test(=store::tests::a_shard_write_stopped_part_way_leaves_each_shard_old_or_new)
+| test(=store::tests::a_title_of_any_text_survives_a_save_and_a_reload)
+| test(=n9_fold_memory_budget_at_reference_size)
+| test(=n9_stalled_fork_fold_memory_budget)
+'''
+priority = 100
