@@ -8132,7 +8132,11 @@ impl Core {
         let Some(before) = t.text[..p.offset].strip_suffix(' ') else {
             return false;
         };
-        let start = before.rfind(char::is_whitespace).map_or(0, |i| i + 1);
+        // Past the whole space character: a non-breaking or full-width one is longer than a byte.
+        let start = before
+            .char_indices()
+            .rfind(|(_, c)| c.is_whitespace())
+            .map_or(0, |(i, c)| i + c.len_utf8());
         let word = before[start..]
             .trim_end_matches(|c: char| ".,;:!?)]}'\"。，；：！？）】、".contains(c));
         let lower = word.to_ascii_lowercase();
@@ -10478,6 +10482,26 @@ mod tests {
         assert_eq!(c.cell_vertical(&us, 1, true), None);
         assert_eq!(c.cell_vertical(&us, 2, true), Some(Some(3)));
         assert_eq!(c.cell_vertical(&us, 3, false), Some(Some(2)));
+    }
+
+    #[test]
+    fn a_space_typed_after_a_wide_or_non_breaking_space_is_safe() {
+        // The word before the caret starts after the whole space character:
+        // one byte past the start of a longer one is not a place to cut.
+        for ws in ["\u{a0}", "\u{2003}", "\u{3000}"] {
+            let mut c = doc("<title>T</title><p></p>");
+            let b = id(&c, 1);
+            c.sel = Selection::caret(Pos::new(b, 0));
+            c.insert_text(&format!("a{ws}b "));
+            assert!(!c.autolink(), "{ws:?}");
+            c.insert_text(&format!("{ws}www.a.com "));
+            assert!(c.autolink(), "{ws:?}");
+            assert!(
+                xml(&c).contains("<a href=\"https://www.a.com\">www.a.com</a>"),
+                "{ws:?}: {}",
+                xml(&c)
+            );
+        }
     }
 
     #[test]
