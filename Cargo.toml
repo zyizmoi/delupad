@@ -13,7 +13,7 @@ exclude = ["vendor/gpui", "vendor/pele-rs", "vendor/notify"]
 default-members = ["crates/*", "apps/delu-cli", "xtask"]
 
 [workspace.package]
-version = "0.2.0-beta.4"
+version = "0.2.0-beta.5"
 description = "A writing app with an AI that questions your drafts but never writes a word."
 edition = "2024"
 license = "MIT"
