@@ -10,6 +10,11 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 
 ### Fixed
 
+- **On a phone, Download as › Markdown › All content keeps the pictures.** A note
+  with pictures is saved as one zip holding the note and its pictures; the file
+  used to be the note alone, with picture addresses that led nowhere, and still
+  said it was saved. Pictures kept beside a note (`<note>.assets/`) leave with
+  it too, on every platform.
 - **Exporting a Markdown note keeps its text.** Download as › Markdown, Copy as
   Markdown and `delu export` give the note's own text, byte for byte: line
   breaks, bullet marks, numbering, spacing, line endings, byte order mark and
