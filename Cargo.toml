@@ -67,6 +67,7 @@ ed25519-dalek = { version = "2", default-features = false, features = ["alloc", 
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
 spake2 = { version = "0.4", default-features = false }
 dirs = "7.0.0"
+flate2 = { version = "1.1", default-features = false }
 futures = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 getrandom = { version = "0.3", default-features = false }
 html5ever = "0.27"
@@ -180,7 +181,11 @@ inherits = "dev"
 # a third smaller than `release`. `release` stays the quick everyday build that
 # tests, the harness and the preview use. Line tables go to a separate file
 # (delu-pad.dSYM, .pdb, .dwp) that release.sh keeps beside the package, so
-# the raw addresses a panic logs can still be resolved (src/logging.rs).
+# the raw addresses a panic logs can still be resolved (src/logging.rs). The packaging
+# scripts remap the build machine's paths (scripts/lib/build-paths.sh): the file names in
+# a panic location and in the line tables then read /cargo/registry/..., /delupad/... and
+# /target/..., still a file and a line. Cargo's trim-paths would do this in the profile,
+# but it is nightly-only on the pinned toolchain.
 [profile.dist]
 inherits = "release"
 lto = "fat"

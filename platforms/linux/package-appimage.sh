@@ -88,6 +88,15 @@ if [ "${DELU_PERSONAL:-0}" != 1 ]; then
       ;;
   esac
 fi
+# No build-machine path in what the AppImage holds, whoever built it and whatever the features: the unpacked files are
+# the squashfs's contents, which the host cannot read. A failing AppImage is removed.
+# shellcheck source=../../scripts/lib/build-paths.sh
+. scripts/lib/build-paths.sh
+delu_build_paths_scan "$PWD" "$stage/squashfs-root" || {
+  rm -f "$OUTPUT"
+  echo "the AppImage carries build-machine paths; removed $OUTPUT" >&2
+  exit 1
+}
 # OpenSSL gets security updates from the distro, so no frozen copy may ride inside the AppImage.
 # linuxdeploy excludes by file name; check the extracted payload itself, not just the build log.
 if [ -n "$(find "$stage/squashfs-root" -type f \( -name 'libssl.so*' -o -name 'libcrypto.so*' \) -print -quit)" ]; then
@@ -115,6 +124,7 @@ readelf -h "$payload" | grep -q "$expected_machine" \
   || { echo "the AppImage payload is not a $(uname -m) binary" >&2; exit 1; }
 LD_LIBRARY_PATH="$stage/squashfs-root/usr/lib" ldd "$payload" > "$OUTPUT.libraries.txt"
 if grep -q 'not found' "$OUTPUT.libraries.txt"; then cat "$OUTPUT.libraries.txt" >&2; exit 1; fi
+delu_build_paths_scan "$PWD" "$OUTPUT.libraries.txt" || { rm -f "$OUTPUT"; echo "the library list carries build-machine paths; removed $OUTPUT" >&2; exit 1; }
 if grep -q 'squashfs-root/usr/lib/lib\(ssl\|crypto\)\.so' "$OUTPUT.libraries.txt"; then
   echo 'the AppImage payload still resolves OpenSSL from its own lib folder' >&2
   exit 1

@@ -45,6 +45,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/cargo-cache.sh"
 # shellcheck source=lib/channel.sh
 . "$root/scripts/lib/channel.sh"
+# shellcheck source=lib/build-paths.sh
+. "$root/scripts/lib/build-paths.sh"
 
 mode=release
 reuse=0
@@ -143,6 +145,12 @@ fi
 bundle_name="${tarball##*/}"
 bundle_name="${bundle_name%.tar.gz}.flatpak"
 
+# The tarball is what the bundle is packed from, and --reuse-binary and --personal take one a build made earlier: it must be
+# clean before it goes into a container, a bundle or a log. (The container's own paths are refused too.)
+# shellcheck disable=SC2086,SC2154 # the denials are separate words, assigned in lib/build-paths.sh
+delu_build_paths_scan "$root" $delu_container_denials "$tarball" \
+  || die "$tarball carries build-machine paths; build it again with scripts/linux-build.sh, which remaps them"
+
 echo "linux-flatpak: image $image ($platform, $arch)"
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   docker build --platform "$platform" -f "$dockerfile" -t "$image" "$root/platforms/linux" \
@@ -202,10 +210,19 @@ docker run --rm --platform "$platform" --privileged \
     flatpak build-finish --command=delu-pad $DELU_FINISH_ARGS /stage/appdir
     flatpak build-export /stage/repo /stage/appdir
     flatpak build-bundle /stage/repo "/stage/$DELU_BUNDLE_NAME" app.delu.pad
+    # The finished bundle, unpacked the way a user gets it: install it and copy out what was installed, so the
+    # host can scan the bundle'"'"'s real contents (an OSTree bundle cannot be read as it is).
+    rm -rf /stage/verify
+    flatpak install --system -y --bundle "/stage/$DELU_BUNDLE_NAME"
+    cp -a "$(flatpak info --system --show-location app.delu.pad)" /stage/verify
     ls -la /stage/*.flatpak
   ' 2>&1 | tee "$root/target/flatpak-pack-$arch.log"
 
 [ -f "$stage/$bundle_name" ] || die "packaging produced no $stage/$bundle_name (see $root/target/flatpak-pack-$arch.log)"
+# The unpacked bundle, before it is copied to where bundles are collected.
+# shellcheck disable=SC2086,SC2154 # the denials are separate words, assigned in lib/build-paths.sh
+delu_build_paths_scan "$root" $delu_container_denials "$stage/verify" \
+  || { rm -f "$stage/$bundle_name"; die "the Flatpak bundle carries build-machine paths; removed it"; }
 cp "$stage/$bundle_name" "$out/$bundle_name"
 (cd "$out" && shasum -a 256 "$bundle_name" > "$bundle_name.sha256")
 echo "linux-flatpak: bundle $out/$bundle_name"

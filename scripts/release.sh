@@ -48,6 +48,8 @@ export PATH="$HOME/.cargo/bin:$PATH"
 . "$root/scripts/lib/channel.sh"
 # shellcheck source=lib/mac-links.sh
 . "$root/scripts/lib/mac-links.sh"
+# shellcheck source=lib/build-paths.sh
+. "$root/scripts/lib/build-paths.sh"
 : "${SIGNING_IDENTITY:?Set SIGNING_IDENTITY to your Developer ID Application identity}"
 if [ "$SIGNING_IDENTITY" != - ]; then
   : "${NOTARY_PROFILE:?Set NOTARY_PROFILE to a notarytool keychain profile}"
@@ -145,6 +147,9 @@ if [ "$with_updater" = 1 ]; then
     feature_args[1]="${feature_args[1]},updater"
   fi
 fi
+# No build-machine path in a shipped file: the workspace, CARGO_HOME, the sysroot and the target directory are
+# remapped for rustc and the C compilers (scripts/lib/build-paths.sh), and everything handed out is scanned.
+delu_remap_paths "$root"
 # The dist profile (root Cargo.toml): LTO, no symbols, line tables in a dSYM.
 binary="${CARGO_TARGET_DIR:-target}/dist/delu-pad"
 if [ -n "${MACOS_TARGET:-}" ]; then
@@ -159,7 +164,10 @@ lipo "$binary" -verify_arch "$arch"
 lipo "$cli" -verify_arch "$arch"
 # What ships carries no dev-key reader, personal-build marker or dev-proxy entry: checked on the built
 # binaries before anything is signed (cicd/release-native.yaml checks the CI package the same way).
-[ -x "${CARGO_TARGET_DIR:-target}/debug/xtask" ] || cargo build -p xtask --locked
+# The build-path scan builds xtask (without the remapping flags, which are for the shipped build) and fails
+# closed: a home folder found here stops the run before anything is packaged, signed or sent to Apple.
+delu_build_paths_scan "$root" "$binary" "$cli" \
+  || { echo "release.sh: the built binaries carry build-machine paths; refusing to package them" >&2; exit 1; }
 scripts/xtask.sh guard no-dev-keys --no-build "$binary" "$cli"
 # What ships links only macOS's own libraries: a dylib from Homebrew or a toolchain would crash at
 # launch on a tester's Mac that does not have it.
@@ -244,6 +252,9 @@ cat > "$app/Contents/Info.plist" <<PLIST
 $sparkle_plist</dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
+# The whole bundle, before it is signed and before notarization sends it to Apple.
+delu_build_paths_scan "$root" "$app" \
+  || { echo "release.sh: $app carries build-machine paths; refusing to sign or notarize it" >&2; exit 1; }
 # The nested tool first: notarization wants every executable signed.
 # The app gets the App Sandbox entitlements (platforms/macos/delu-pad.entitlements). The `delu` tool
 # gets none: unsandboxed, so it runs from Terminal and reads the folders as the user (a sandboxed or
@@ -313,6 +324,12 @@ mkdir "$out/zip-root"
 ditto --norsrc --noextattr --noqtn "$app" "$legacy"
 ditto -c -k --norsrc --noextattr --noqtn --keepParent "$legacy" "$archive"
 rm -rf "$out/zip-root"
+# The in-app updater's package, as it is handed out.
+delu_build_paths_scan "$root" "$archive" || {
+  rm -f "$archive"
+  echo "release.sh: $archive carries build-machine paths; removed it" >&2
+  exit 1
+}
 if unzip -l "$archive" | grep '/\._' >/dev/null; then echo "AppleDouble entries in $archive" >&2; exit 1; fi
 (cd "$out" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
 # The download people install from: the same stapled .app beside an /Applications link to drag it onto,
@@ -345,8 +362,12 @@ mount=$(mktemp -d)
 hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$mount" "$dmg"
 check=0
 codesign --verify --deep --strict "$mount/Delupad.app" && [ -L "$mount/Applications" ] || check=1
+# The disk image as people open it: the volume's own files, the layout metadata included.
+paths_check=0
+delu_build_paths_scan "$root" "$mount" || paths_check=1
 hdiutil detach "$mount"; rmdir "$mount"
 [ $check = 0 ] || { echo "$dmg: the app inside does not verify" >&2; exit 1; }
+[ $paths_check = 0 ] || { rm -f "$dmg" "$archive" "$archive.sha256"; echo "$dmg: it carries build-machine paths; removed it and the updater package" >&2; exit 1; }
 (cd "$out" && shasum -a 256 "$(basename "$dmg")" > "$(basename "$dmg").sha256")
 if [ "$with_android" = 1 ]; then
   # android-build.sh reads the key from the keychain, builds, and verifies the signature of what it wrote.
@@ -356,6 +377,8 @@ if [ "$with_android" = 1 ]; then
   aab_name=$(scripts/version.sh artifact aab --abi arm64)
   cp "target/android/$apk_name" "$out/$apk_name"
   cp "target/android/$aab_name" "$out/$aab_name"
+  delu_build_paths_scan "$root" "$out/$apk_name" "$out/$aab_name" \
+    || { rm -f "$out/$apk_name" "$out/$aab_name"; echo "release.sh: the Android release files carry build-machine paths; removed them" >&2; exit 1; }
   (cd "$out" && shasum -a 256 "$apk_name" "$aab_name" > "${apk_name%.apk}.sha256")
 fi
 printf 'Release artifacts: %s (download), %s (in-app update)\nDebug symbols (keep, do not publish): %s\n' "$dmg" "$archive" "$out/$(scripts/version.sh artifact macos --arch "$arch" --format dsym)"

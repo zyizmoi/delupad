@@ -52,6 +52,8 @@ fi
 export PATH="$HOME/.cargo/bin:$PATH"
 . "${0:A:h}/cargo-cache.sh"
 . "$here/lib/channel.sh"
+# Build-machine paths are remapped for the build, and the finished APK or AAB is scanned (scripts/lib/build-paths.sh).
+. "$here/lib/build-paths.sh"
 export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}
 personal=0
@@ -220,6 +222,9 @@ if (( personal )); then
 fi
 
 cd "$root"
+# After ANDROID_HOME and ANDROID_NDK_HOME are set, so the toolchain's own folders are remapped too. cargo-ndk keeps
+# the rustflags it finds (it adds its linker flags to CARGO_ENCODED_RUSTFLAGS).
+delu_remap_paths "$root"
 if (( preflight )); then
   echo "android-build.sh: cargo ndk -t $abi check --profile $profile -p delu-pad --lib ${features[*]+"${features[*]}"} (no APK)"
   cargo ndk -t $abi check --profile $profile -p delu-pad --lib --locked ${features[@]+"${features[@]}"}
@@ -326,6 +331,13 @@ if [ "$variant" = release ] && [ "$allow_unsigned" != 1 ]; then
   esac
   printf '%s\n' "$certs" | grep -iE 'SHA-256 digest|SHA256:' | head -1
 fi
+# No build-machine path in what is handed out: every file inside the APK or AAB, native library and dex included.
+# A failing file is removed with its link, so it cannot be installed or uploaded by mistake.
+delu_build_paths_scan "$root" "$out" || {
+  drop
+  echo "android-build.sh: removed $out; it carried build-machine paths" >&2
+  exit 1
+}
 ls -la "$out" "$root/target/android/$alias_name"
 
 # Keep only the newest personal APK and the newest symbols APK: each stamped debug build is about 64 MB and

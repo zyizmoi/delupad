@@ -13,6 +13,7 @@
 # named -test and never overwrites the release checksum list.
 # The host run (scripts/linux-build.sh) is the one queued heavy task for this build; nothing
 # queues from inside the container (there is no pueued here).
+# The host also scans the tarball for build-machine paths; the AppImage is scanned here, unpacked (platforms/linux/package-appimage.sh).
 set -euo pipefail
 set +x
 
@@ -60,6 +61,11 @@ appimage=$(scripts/version.sh artifact linux "${arch_args[@]+"${arch_args[@]}"}"
 
 if [ "$mode" = build ]; then
   started=$(date +%s)
+  # Build-machine paths: /work, the cargo home, the toolchain and the target volume are remapped to the same neutral
+  # names as on the Mac (scripts/lib/build-paths.sh), for rustc and for the C dependencies.
+  # shellcheck source=lib/build-paths.sh
+  . /work/scripts/lib/build-paths.sh
+  delu_remap_paths /work
   platforms/linux/package-linux.sh
   packed=$(date +%s)
   platforms/linux/package-appimage.sh

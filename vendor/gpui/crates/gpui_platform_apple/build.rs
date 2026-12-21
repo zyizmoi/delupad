@@ -153,6 +153,14 @@ mod apple_build {
         println!("cargo:rerun-if-changed={shader_source_path}");
     }
 
+    /// FNV-1a, to name a scratch folder after a path without carrying the path.
+    #[cfg(not(feature = "runtime_shaders"))]
+    fn fnv1a(bytes: &[u8]) -> u64 {
+        bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+            (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+        })
+    }
+
     #[cfg(not(feature = "runtime_shaders"))]
     fn compile_metal_shaders(header_path: &Path) {
         use std::process::{self, Command};
@@ -187,22 +195,23 @@ mod apple_build {
 
         let shader_path = "./src/shaders.metal";
         let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
-        let air_output_path = out_dir.join("shaders.air");
         let metallib_output_path = out_dir.join("shaders.metallib");
         println!("cargo:rerun-if-changed={}", shader_path);
 
-        // The metal compiler records the resolved absolute path of its input
-        // unconditionally. Compile a copy staged in OUT_DIR so the recorded
-        // location is the build's canonical output directory, never the
-        // checkout (corgi rejects artifacts that embed the build path).
-        let staged_shader_path = out_dir.join("shaders.metal");
-        std::fs::copy(shader_path, &staged_shader_path).unwrap();
+        // delu: the Metal tools record in the metallib (which the app embeds) the working directory they ran in,
+        // the paths they were given and, with debug info, the source's path. All of that must be neutral: no
+        // checkout, home folder or target directory in a shipped file. So the compile runs in a scratch
+        // folder with a fixed, neutral name, on copies of the inputs and with relative arguments, and only the
+        // finished metallib is copied back. The folder is named by a hash of this build's OUT_DIR, so two
+        // builds never share one and the name is the same on every run of the same build.
+        let stage = PathBuf::from("/tmp").join(format!("delu-metal-{:016x}", fnv1a(out_dir.as_os_str().as_encoded_bytes())));
+        let _ = std::fs::remove_dir_all(&stage);
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::copy(shader_path, stage.join("shaders.metal")).unwrap();
+        std::fs::copy(header_path, stage.join("scene.h")).unwrap();
 
-        // When targeting macOS 12+, both `metal` and `metallib` also record
-        // their working directory in the metallib. Run them from OUT_DIR so
-        // that path isn't the checkout either.
         let output = Command::new("xcrun")
-            .current_dir(&out_dir)
+            .current_dir(&stage)
             .arg("-sdk")
             .arg(&sdk)
             .args([
@@ -211,10 +220,12 @@ mod apple_build {
                 minimum_version_argument,
                 "-MO",
                 "-c",
+                "shaders.metal",
+                "-include",
+                "scene.h",
+                "-o",
+                "shaders.air",
             ])
-            .arg(&staged_shader_path)
-            .args(["-include", header_path.to_str().unwrap(), "-o"])
-            .arg(&air_output_path)
             .output()
             .unwrap();
 
@@ -227,13 +238,10 @@ mod apple_build {
         }
 
         let output = Command::new("xcrun")
-            .current_dir(&out_dir)
+            .current_dir(&stage)
             .arg("-sdk")
             .arg(&sdk)
-            .arg("metallib")
-            .arg(&air_output_path)
-            .arg("-o")
-            .arg(metallib_output_path)
+            .args(["metallib", "shaders.air", "-o", "shaders.metallib"])
             .output()
             .unwrap();
 
@@ -245,7 +253,8 @@ mod apple_build {
             process::exit(1);
         }
 
-        // Nothing reads the .air intermediate after this point.
-        std::fs::remove_file(&air_output_path).unwrap();
+        // Nothing reads the .air intermediate after this point; only the metallib leaves the scratch folder.
+        std::fs::copy(stage.join("shaders.metallib"), metallib_output_path).unwrap();
+        let _ = std::fs::remove_dir_all(&stage);
     }
 }

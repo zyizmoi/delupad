@@ -210,6 +210,7 @@ owner's decision of 2026-12-05 keeps them as local patches for now (docs/plans/z
 | 0177 key-release-observers | New | `gpui/app.rs`, `gpui/window.rs` | `App::observe_key_releases` hears every key release before dispatch. A release dispatched with nothing drawn in focus reaches only the root node, so a view's `capture_key_up` misses it |
 | 0178 x11-held-from-server-events | New | `gpui_platform_linux/x11/client.rs` | Which keys are held is read from the server's own events, not from the keys an input method sends back, and detectable auto-repeat is asked for, so a repeat is not a release and a press |
 | 0179 web-touch-return-held-flag | New | `gpui_platform_web/events.rs`, `gpui_platform_web/window.rs` | On a touch browser a hardware Return that arrives as `beforeinput` keeps the keydown's repeat flag and waits for the real keyup |
+| 0181 metal-neutral-paths | New | `gpui_platform_apple/build.rs` | The Metal shaders compile in a scratch folder with a fixed neutral name and relative arguments, so the metallib (which records its working directory and command line) holds no path of the build machine |
 
 
 ## Retired patches
