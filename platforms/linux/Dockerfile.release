@@ -28,9 +28,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PATH=/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # Reproducibility: one fixed apt snapshot and one fixed clock. Cargo's version stamp comes from the
-# host, so build-time tools that consult SOURCE_DATE_EPOCH agree with it. A --remap-path-prefix
-# RUSTFLAGS would change every cargo fingerprint and force a full rebuild of both target volumes, so
-# it is deliberately not set here: /work is already the same path on every Mac.
+# host, so build-time tools that consult SOURCE_DATE_EPOCH agree with it. Paths are remapped too, but not
+# here in the image: scripts/linux-release-container.sh calls delu_remap_paths (scripts/lib/build-paths.sh)
+# for /work, the cargo home, the toolchain and the target volume, the same names as on the Mac. It is a
+# run-time setting, so the image and its hash do not change.
 ARG APT_SNAPSHOT=20261201T000000Z
 ENV SOURCE_DATE_EPOCH=1796083200
 

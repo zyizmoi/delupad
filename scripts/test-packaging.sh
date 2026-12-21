@@ -19,7 +19,7 @@ mkdir -p "$repo/scripts/lib" "$repo/platforms/linux/flatpak" "$work/bin" "$work/
 cp "$root/rust-toolchain.toml" "$repo/"
 cp "$root/scripts/version.sh" "$root/scripts/linux-build.sh" "$root/scripts/linux-flatpak.sh" \
   "$root/scripts/beta-linux.sh" "$root/scripts/beta-mac.sh" "$repo/scripts/"
-cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/no-key-scan.sh" "$repo/scripts/lib/"
+cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/no-key-scan.sh" "$root/scripts/lib/build-paths.sh" "$repo/scripts/lib/"
 cp "$root/platforms/linux/Dockerfile.release" "$root/platforms/linux/Dockerfile.flatpak" "$repo/platforms/linux/"
 cp "$root/platforms/linux/flatpak/app.delu.pad.yml" "$repo/platforms/linux/flatpak/"
 printf 'delu_run_queued() { return 0; }\n' > "$repo/scripts/local-env.sh"
@@ -139,10 +139,16 @@ pass "linux-flatpak.sh --reuse-binary takes only this build's tarball, with the 
 mac=$work/mac
 mkdir -p "$mac/scripts/lib" "$work/machome/.cargo/bin"
 cp "$root/scripts/release.sh" "$root/scripts/version.sh" "$mac/scripts/"
-cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/mac-links.sh" "$mac/scripts/lib/"
+cp "$root/scripts/lib/channel.sh" "$root/scripts/lib/mac-links.sh" "$root/scripts/lib/build-paths.sh" "$mac/scripts/lib/"
 printf 'delu_run_queued() { return 0; }\n' >"$mac/scripts/local-env.sh"
 chmod +x "$mac"/scripts/*.sh
-printf '#!/bin/sh\necho "$*" >>"$CALLS"\nexit 1\n' >"$work/machome/.cargo/bin/cargo"
+# The stand-in records the command line, and the rustflags it was started with in a file of their own.
+cat >"$work/machome/.cargo/bin/cargo" <<'EOF'
+#!/bin/sh
+echo "$*" >>"$CALLS"
+printf '%s\n' "$CARGO_ENCODED_RUSTFLAGS" >>"$CALLS.flags"
+exit 1
+EOF
 chmod +x "$work/machome/.cargo/bin/cargo"
 # tagged VERSION: the checkout committed at that version and its tag.
 tagged() {
@@ -177,6 +183,106 @@ release -
 plain_build "a plain version"
 pass "release.sh builds a numbered beta with the beta feature, sync greyed out"
 unset GIT_CONFIG_GLOBAL GIT_CONFIG_NOSYSTEM
+
+# --- build-machine paths: what the build is started with ------------------------------------------
+# The rustflags the build gets, one per line. The home folder is the most general prefix and the target
+# directory the most specific, because rustc takes the last prefix that matches.
+rustflags() { tr '\037' '\n' < "$CALLS.flags" | head -n "${1:-1000}"; }
+flag_line() { rustflags | grep -n -x -F -- "$1" | head -1 | cut -d: -f1; }
+: > "$CALLS.flags"
+release -
+mkdir -p "$work/machome/with space/cargo"
+home_flag="--remap-path-prefix=$work/machome=/build-home"
+# The script names its root the way pwd does (no doubled slash from a TMPDIR that ends in one).
+root_flag="--remap-path-prefix=$(cd "$mac" && pwd)=/delupad"
+[ -n "$(flag_line "$home_flag")" ] || fail "release.sh: the home folder is not remapped: $(rustflags)"
+[ -n "$(flag_line "$root_flag")" ] || fail "release.sh: the workspace is not remapped: $(rustflags)"
+rustflags | grep -q -- '=/target$' || fail "release.sh: the target directory is not remapped"
+rustflags | grep -q -- '=/cargo$' || fail "release.sh: CARGO_HOME is not remapped"
+: > "$CALLS.flags"
+release - RUSTFLAGS="-C target-cpu=native"
+[ "$(rustflags 2 | tr '\n' ' ')" = "-C target-cpu=native " ] || fail "release.sh: a caller's RUSTFLAGS were lost or moved: $(rustflags 3 | tr '\n' ' ')"
+: > "$CALLS.flags"
+release - CARGO_ENCODED_RUSTFLAGS="$(printf -- '-C\037link-arg=-fuse-ld=lld')"
+[ "$(rustflags 2 | tr '\n' ' ')" = "-C link-arg=-fuse-ld=lld " ] || fail "release.sh: a caller's CARGO_ENCODED_RUSTFLAGS were lost or moved"
+: > "$CALLS.flags"
+release - CARGO_HOME="$work/machome/with space/cargo"
+rustflags | grep -qx -- "--remap-path-prefix=$work/machome/with space/cargo=/cargo" || fail "release.sh: a path with a space is not one flag: $(rustflags)"
+pass "release.sh remaps the home folder, workspace, CARGO_HOME and target directory, last match most specific, keeping the caller's flags"
+
+# The same function, called twice or from a script that another script runs, adds its flags once; C gets quoted words.
+twice=$(HOME="$work/machome" CARGO_HOME="$work/machome/with space/cargo" bash -c '
+  . "$1/scripts/lib/build-paths.sh"
+  delu_remap_paths "$2" 2>/dev/null; first=$CARGO_ENCODED_RUSTFLAGS
+  delu_remap_paths "$2" 2>/dev/null
+  [ "$first" = "$CARGO_ENCODED_RUSTFLAGS" ] && printf "%s\n%s\n" "$CC_SHELL_ESCAPED_FLAGS" "$CFLAGS"
+' _ "$root" "$mac")
+case $twice in
+  1$'\n'*"'-ffile-prefix-map=$work/machome/with space/cargo=/cargo'"*) ;;
+  *) fail "build-paths.sh: the C flags are not shell-quoted words, or a second call changed the flags: $twice" ;;
+esac
+pass "delu_remap_paths is idempotent and gives the C compilers one quoted word per prefix"
+
+# --clang (the NDK): the C maps go in the driver's environment and not in CFLAGS, where a library that records its
+# compiler line (OpenSSL) would carry the paths. A folder with a space cannot be written there and is left out.
+drv=$(HOME="$work/machome" CARGO_HOME="$work/machome/with space/cargo" bash -c '
+  . "$1/scripts/lib/build-paths.sh"
+  delu_remap_paths "$2" --clang 2>/dev/null
+  printf "%s|%s" "${CFLAGS:-}" "$CCC_OVERRIDE_OPTIONS"
+' _ "$root" "$mac")
+case $drv in
+  "|"*"+-ffile-prefix-map=$work/machome=/build-home"*) ;;
+  *) fail "build-paths.sh --clang: the C maps are not in CCC_OVERRIDE_OPTIONS alone: $drv" ;;
+esac
+case $drv in *"with space"*) fail "build-paths.sh --clang: a folder with a space is in CCC_OVERRIDE_OPTIONS: $drv" ;; esac
+pass "delu_remap_paths --clang keeps the C maps out of CFLAGS"
+
+# A folder inside another folder is remapped after it, whichever the script names first: the home folder holds
+# the workspace, which holds the target directory (and an SDK may even hold the workspace).
+nested=$(HOME="$work" ANDROID_HOME="$work" bash -c '
+  . "$1/scripts/lib/build-paths.sh"
+  delu_remap_paths "$2" 2>/dev/null
+  printf "%s" "$CARGO_ENCODED_RUSTFLAGS" | tr "\037" "\n" | sed -n "s/^--remap-path-prefix=.*=//p" | tr "\n" " "
+' _ "$root" "$mac")
+case $nested in
+  "/build-home /android-sdk /build-home /android-sdk /delupad /delupad /rustup"* | "/build-home /android-sdk"*" /delupad "*"/target"*) ;;
+  *) fail "build-paths.sh: nested prefixes are not shortest first: $nested" ;;
+esac
+case $nested in
+  *"/delupad"*"/target"*) ;;
+  *) fail "build-paths.sh: the target directory prefix does not come after the workspace's: $nested" ;;
+esac
+
+# Every packaging script remaps, scans what it hands out, or both; a script that stops doing so fails here.
+for script in scripts/release.sh scripts/mac-app.sh scripts/linux-build.sh scripts/linux-flatpak.sh scripts/android-build.sh \
+  platforms/web/build.sh platforms/linux/package-appimage.sh scripts/linux-release-container.sh; do
+  case $script in
+    scripts/linux-build.sh | scripts/linux-flatpak.sh | platforms/linux/package-appimage.sh) want='delu_build_paths_scan' ;;
+    scripts/linux-release-container.sh) want='delu_remap_paths' ;;
+    *) want='delu_remap_paths delu_build_paths_scan' ;;
+  esac
+  for fn in $want; do
+    grep -q "^[^#]*$fn " "$root/$script" || fail "$script does not call $fn (scripts/lib/build-paths.sh)"
+  done
+  grep -q 'lib/build-paths.sh\|/build-paths.sh' "$root/$script" || fail "$script does not source scripts/lib/build-paths.sh"
+done
+# beta-mac.sh and beta-linux.sh are only wrappers: they exec the two scripts above.
+grep -q 'exec scripts/release.sh' "$root/scripts/beta-mac.sh" || fail "beta-mac.sh no longer goes through release.sh"
+grep -q 'linux-build.sh' "$root/scripts/beta-linux.sh" || fail "beta-linux.sh no longer goes through linux-build.sh"
+pass "every packaging script remaps or scans through scripts/lib/build-paths.sh, and the beta scripts go through them"
+
+# The gate, through the helper the scripts call, with the real guard: a planted path fails, a clean file passes, nothing fails.
+(cd "$root" && cargo build -q -p xtask --locked)
+gate=$work/gate
+mkdir -p "$gate"
+printf 'panic at /delupad/crates/x/src/lib.rs and /cargo/registry/src/index.crates.io-1/y/src/z.rs\n' > "$gate/clean.txt"
+printf 'panic at /Users/someone/.cargo/registry/src/index.crates.io-1/y/src/z.rs\n' > "$gate/planted.txt"
+scan() { (. "$root/scripts/lib/build-paths.sh"; delu_build_paths_scan "$root" "$@" >"$work/scan.log" 2>&1); }
+scan "$gate/clean.txt" || fail "the build-path scan refused a clean file: $(tail -3 "$work/scan.log")"
+if scan "$gate/planted.txt"; then fail "the build-path scan passed a planted /Users path"; fi
+if scan; then fail "the build-path scan passed with no file to scan"; fi
+if scan "$gate/missing.txt"; then fail "the build-path scan passed a file that does not exist"; fi
+pass "the build-path scan fails on a planted path, on no file and on a missing file, and passes a clean one"
 
 # --- beta packages keep the number ----------------------------------------------------------------
 for pair in "0.2.0-beta.3 0.2.0-beta.3 none" "0.1.0 0.1.0-beta beta"; do
@@ -230,7 +336,7 @@ pass "mac_links_ok takes macOS's libraries and refuses anything else"
 # --- the Android APK ------------------------------------------------------------------------------
 cp "$root/scripts/android-build.sh" "$repo/scripts/"
 # Stand-ins: cargo records the feature list; a release build never gets near a key (ALLOW_UNSIGNED).
-printf '#!/bin/sh\necho "$*" >> "$CALLS"\n' > "$work/home/.cargo/bin/cargo"
+printf '#!/bin/sh\necho "$*" >> "$CALLS"\nprintf "%%s\\n" "$CARGO_ENCODED_RUSTFLAGS" >> "$CALLS.flags"\n' > "$work/home/.cargo/bin/cargo"
 chmod +x "$work/home/.cargo/bin/cargo"
 # apk VARIANT [VAR=value…]: the cargo line a preflight of that variant runs.
 apk() {
@@ -260,6 +366,13 @@ hasnt -features "a plain release APK"
 apk release DELU_APP_FEATURES=beta
 runs "--features beta" "a plain version asked for the beta feature"
 pass "android-build.sh takes the beta feature, and a numbered beta's release APK has it"
+: > "$CALLS.flags"
+apk release
+tr '\037' '\n' < "$CALLS.flags" | grep -q -- "--remap-path-prefix=$(cd "$repo" && pwd -P)=/delupad" || fail "android-build.sh does not remap the workspace: $(cat "$CALLS.flags")"
+tr '\037' '\n' < "$CALLS.flags" | grep -q -- "--remap-path-prefix=$work=/android-ndk" || fail "android-build.sh does not remap the NDK"
+pass "android-build.sh remaps the workspace and the NDK for cargo-ndk"
+grep -q 'delu_remap_paths "$root" --clang' "$here/android-build.sh" || fail "android-build.sh does not use the clang form (the NDK's compiler records no maps in its compiler line)"
+pass "android-build.sh keeps the C maps out of CFLAGS"
 
 # --- the AppImage's no-key check ------------------------------------------------------------------
 # The real package-appimage.sh and the real guard; stand-ins for the Linux tools around them.
@@ -268,7 +381,7 @@ img=$work/appimage
 mkdir -p "$img/platforms/linux" "$img/scripts/lib" "$img/target/debug" "$img/bin" "$img/apps"
 cp "$root/platforms/linux/package-appimage.sh" "$root/platforms/linux/app.delu.pad.desktop" \
   "$root/platforms/linux/AppRun" "$img/platforms/linux/"
-cp "$root/scripts/lib/no-key-scan.sh" "$img/scripts/lib/"
+cp "$root/scripts/lib/no-key-scan.sh" "$root/scripts/lib/build-paths.sh" "$img/scripts/lib/"
 cp "$root/scripts/version.sh" "$img/scripts/"
 printf '[workspace.package]\nversion = "0.2.0-beta.3"\n' > "$img/Cargo.toml"
 : > "$img/LICENSE"; : > "$img/THIRD_PARTY_NOTICES.md"; : > "$img/THIRD_PARTY.md"

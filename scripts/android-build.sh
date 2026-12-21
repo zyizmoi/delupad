@@ -49,6 +49,8 @@ here=${0:A:h}; root=${here:h}
 delu_run_queued "$here/android-build.sh" "$@"  # the whole APK (cargo-ndk and Gradle) is one task where a local setup queues builds
 export PATH="$HOME/.cargo/bin:$PATH"
 . "$here/lib/channel.sh"
+# Build-machine paths are remapped for the build, and the finished APK or AAB is scanned (scripts/lib/build-paths.sh).
+. "$here/lib/build-paths.sh"
 export ANDROID_HOME=${ANDROID_HOME:-/opt/homebrew/share/android-commandlinetools}
 export JAVA_HOME=${JAVA_HOME:-/opt/homebrew/opt/openjdk@21}
 personal=0
@@ -83,7 +85,7 @@ if (( clean )); then
   fi
   # cargo clean -p leaves the build script's OUT_DIR behind (the generated personal_key.rs), so
   # remove the package's build-script directories for this target as well.
-  for d in "$root/target/$target"/*/build/delu-pad*(N); do
+  for d in "${CARGO_BUILD_BUILD_DIR:-$root/target}/$target"/*/build/delu-pad*(N); do
     rm -rf "$d" && echo "removed $d"
   done
   lib=$host/jniLibs/$abi/libdelu_pad.so
@@ -203,6 +205,13 @@ if (( personal )); then
 fi
 
 cd "$root"
+# After ANDROID_HOME and ANDROID_NDK_HOME are set, so the toolchain's own folders are remapped too. cargo-ndk keeps
+# the rustflags it finds (it adds its linker flags to CARGO_ENCODED_RUSTFLAGS).
+# OpenSSL, built from source for the NDK, writes its install folder (inside the build script's OUT_DIR) into the
+# library as a string macro that no path remap reaches. A neutral, fixed build folder keeps it free of the
+# builder's names. Not for a personal build: its OUT_DIR holds the provider key, which stays under target/.
+(( personal )) || export CARGO_BUILD_BUILD_DIR=/tmp/delupad-android-build
+delu_remap_paths "$root" --clang
 if (( preflight )); then
   echo "android-build.sh: cargo ndk -t $abi check --profile $profile -p delu-pad --lib ${features[*]+"${features[*]}"} (no APK)"
   cargo ndk -t $abi check --profile $profile -p delu-pad --lib --locked ${features[@]+"${features[@]}"}
@@ -309,6 +318,15 @@ if [ "$variant" = release ] && [ "$allow_unsigned" != 1 ]; then
   esac
   printf '%s\n' "$certs" | grep -iE 'SHA-256 digest|SHA256:' | head -1
 fi
+# No build-machine path in what is handed out: every file inside the APK or AAB, native library and dex included.
+# A failing file is removed with its link, so it cannot be installed or uploaded by mistake.
+# A personal build is not scanned: it holds the builder's own key, never leaves this machine, and is built under
+# target/ (above), so OpenSSL's strings name that folder.
+(( personal )) || delu_build_paths_scan "$root" "$out" || {
+  drop
+  echo "android-build.sh: removed $out; it carried build-machine paths" >&2
+  exit 1
+}
 ls -la "$out" "$root/target/android/$alias_name"
 
 # Keep only the newest personal APK and the newest symbols APK: each stamped debug build is about 64 MB and

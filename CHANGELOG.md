@@ -23,6 +23,9 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 - **`delu help` and the agent guide are true again.** They no longer name
   Homebrew, a Windows installer or a Settings page that is not there. On a Mac,
   Settings › General › Command line copies the install command.
+- **No build-machine paths in the downloads.** Release files named the folder
+  they were built in. Those paths are now removed, and every file is checked
+  before it is published.
 
 ## [0.2.0-beta.3] - 2026-12-18
 

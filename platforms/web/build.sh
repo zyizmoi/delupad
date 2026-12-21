@@ -18,6 +18,9 @@ if [ "${1:-}" = "--print-dev-connect" ]; then
 fi
 . "$repo/scripts/local-env.sh"
 delu_run_queued zsh "$here/build.sh" "$@"
+# Build-machine paths are remapped for the build, and a release page is scanned at the end (scripts/lib/build-paths.sh).
+. "$repo/scripts/lib/build-paths.sh"
+delu_remap_paths "$repo"
 out=${1:?usage: platforms/web/build.sh <out dir>}
 mkdir -p "$out"; out=${out:A}
 # Drop generated output from earlier builds (renamed bundles would otherwise pile up and inflate the folder).
@@ -134,3 +137,8 @@ else
   python3 "$here/bundle.py" --check-no-delu "$out"/libraries/*.qmdb
 fi
 ls -la "$out/delu_pad_bg.wasm"
+# The release page is the folder that gets uploaded: scan every file in it. A quick (FAST) dev build is never
+# published and carries the dev proxy; it is not scanned.
+if [ -z "$FAST" ]; then
+  delu_build_paths_scan "$repo" "$out" || { echo "build.sh: the web build carries build-machine paths" >&2; exit 1; }
+fi
