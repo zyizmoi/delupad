@@ -125,12 +125,12 @@ art() { at artifact linux "$@"; }
 [ "$(art --arch aarch64 --format flatpak --profile test)" = "delu-pad-1.2.3+$time.$sha-test-aarch64.flatpak" ] \
   || fail "linux test flatpak name: $(art --arch aarch64 --format flatpak --profile test)"
 
-# The versionCode is the base plus the commit count: above every code the retired scheme shipped
-# (0.1.0 was 100099 on the owner's phone; a lower one is refused as a downgrade), and one higher
-# with every commit. The stamp's time must not enter it.
+# The versionCode is the base plus the commit count: above every code ever shipped (0.2.0-beta.3 was
+# 1004117; a lower one is refused as a downgrade), however short the history is, and one higher with
+# every commit. The stamp's time must not enter it.
 code() { bash scripts/version.sh build-number; }
 before=$(code)
-[ "$before" -gt 100099 ] || fail "versionCode $before is not above the retired scheme's 100099"
+[ "$before" -gt 1004117 ] || fail "versionCode $before is not above 0.2.0-beta.3's 1004117"
 git commit -q --allow-empty -m next
 after=$(code)
 # --- owner releases: scripts/release-internal.sh in a second throwaway repository -------------------

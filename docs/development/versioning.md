@@ -136,7 +136,7 @@ A failed build removes its link with the file, so the link never names a broken 
 | Where | Value |
 | --- | --- |
 | Android `versionName` | the stamp: `0.1.0+20261207T0412Z.befd573` (`0.1.0+20261207T0412Z` at the tag) |
-| Android `versionCode` | the build number: `1_000_000 + git rev-list --count HEAD`, e.g. `1001381` |
+| Android `versionCode` | the build number: `1_010_000 + git rev-list --count HEAD`, e.g. `1001381` |
 | macOS `CFBundleShortVersionString` | the numeric core, `0.1.0` (Apple wants up to three integers) |
 | macOS `CFBundleVersion` | the build number (the same integer as Android's `versionCode`) |
 | macOS `DeluVersion` | the stamp, time included, for About and any cask or launcher |
