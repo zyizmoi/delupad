@@ -59,6 +59,10 @@ fn main() {
             &manifest.join("../../platforms"),
             &Path::new(&out_dir).join("../platforms"),
         );
+        link_or_copy(
+            &manifest.join("../../scripts"),
+            &Path::new(&out_dir).join("../scripts"),
+        );
         let main = std::fs::read_to_string("src/main.rs").expect("src/main.rs");
         let body: String = main
             .lines()
