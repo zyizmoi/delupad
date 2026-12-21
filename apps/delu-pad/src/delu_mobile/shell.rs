@@ -1344,8 +1344,14 @@ impl Workspace {
         // every platform (the font ships with the app).
         let mono_w = |s: &str| s.chars().count() as f32 * 11.5 * 0.62;
         let count_w = mono_w(&format!("\u{b7} {count_text}"));
-        let new_w =
-            crate::delu_shell::bar_text_w(window, "New note", 14., gpui::FontWeight::NORMAL) + 42.;
+        // at a large system text size the New note pill is the pen alone, as the bottom bar's
+        // Check me is its tick alone
+        let new_icon_only = crate::themes::system_text_scale() >= 1.5;
+        let new_w = if new_icon_only {
+            48.
+        } else {
+            crate::delu_shell::bar_text_w(window, "New note", 14., gpui::FontWeight::NORMAL) + 42.
+        };
         let avail_name = footer_w - 20. - 48. - 6. - new_w - 6. - count_w;
         let name_shown = show_name && mono_w(&name_label) <= avail_name;
         div()
@@ -1428,7 +1434,9 @@ impl Workspace {
                     .debug_selector(|| "lib-new".into())
                     .h(px(48.))
                     .flex_none()
-                    .px(px(10.))
+                    .when(!new_icon_only, |d| d.px(px(10.)))
+                    .when(new_icon_only, |d| d.w(px(48.)).justify_center())
+                    .aria_label("New note")
                     .rounded_full()
                     .bg(c(Token::Ink))
                     .text_color(c(Token::Paper))
@@ -1439,7 +1447,7 @@ impl Workspace {
                     .font_weight(FontWeight(600.))
                     .cursor_pointer()
                     .child(icon("pen-line", 16., c(Token::Paper)))
-                    .child("New note")
+                    .when(!new_icon_only, |d| d.child("New note"))
                     .on_click(cx.listener(|w, ev: &gpui::ClickEvent, window, cx| {
                         w.mobile.drawer = false;
                         w.mobile.notify_layer(cx);
@@ -1534,7 +1542,7 @@ impl Workspace {
             .mx(px(14.))
             .mt(px(2.))
             .mb(px(10.))
-            .h(px(48.))
+            .min_h(px(48.))
             .px(px(14.))
             .flex()
             .items_center()
@@ -1547,7 +1555,15 @@ impl Workspace {
             .text_color(ink3)
             .cursor_text()
             .child(icon("dl-search", 18., ink3))
-            .child("Search or do anything\u{2026}")
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child("Search or do anything\u{2026}"),
+            )
             .on_mouse_down(MouseButton::Left, |_, window, cx| {
                 cx.stop_propagation();
                 window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
@@ -1556,8 +1572,8 @@ impl Workspace {
             &lib_name,
             files,
             safe.bottom,
-            super::env(cx).size.0 >= 380.,
-            super::env(cx).size.0,
+            super::bottom_bar::dock_width(super::env(cx).size.0) >= 380.,
+            super::bottom_bar::dock_width(super::env(cx).size.0),
             window,
             cx,
         );
@@ -1687,7 +1703,7 @@ impl Workspace {
             .mx(px(12.))
             .mt(px(4.))
             .mb(px(8.))
-            .h(px(44.))
+            .min_h(px(44.))
             .pl(px(12.))
             .pr(px(10.))
             .flex()
@@ -1701,7 +1717,15 @@ impl Workspace {
             .text_color(ink3)
             .cursor_text()
             .child(icon("dl-search", 16., ink3))
-            .child("Search or do anything\u{2026}")
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child("Search or do anything\u{2026}"),
+            )
             // Item 11: a phone never shows the ⌘K chip in its drawer search (the
             // compact layout), whatever the pointer or keyboard state says.
             .children((crate::shortcuts::show_hints() && !compact).then(|| {
@@ -1734,8 +1758,8 @@ impl Workspace {
                 &lib_name,
                 files,
                 env.safe.bottom,
-                width >= 315.,
-                width,
+                super::bottom_bar::dock_width(width) >= 315.,
+                super::bottom_bar::dock_width(width),
                 window,
                 cx,
             )
@@ -2608,7 +2632,7 @@ impl Workspace {
             self.reader.detached.len(),
             Some(&self.reader.notes_pill_focus),
             safe,
-            super::env(cx).size.0,
+            super::bottom_bar::dock_width(super::env(cx).size.0),
             self.shell.check_hop(window),
             check_pressed,
             self.mobile.check_dock.clone(),

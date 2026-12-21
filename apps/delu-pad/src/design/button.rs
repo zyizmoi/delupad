@@ -286,7 +286,8 @@ impl RenderOnce for Button {
         let out = under(self.base, |d| {
             let d = d
                 .flex_none()
-                .h(px(sz.h()))
+                // a least height: the system text size can make the label taller than the button
+                .min_h(px(sz.h()))
                 .flex()
                 .items_center()
                 .justify_center()

@@ -2001,7 +2001,7 @@ impl Workspace {
                 .flex()
                 .gap(px(8.))
                 .child(crate::delu_mobile::bottom_bar::phone_search_button(
-                    env.size.0,
+                    crate::delu_mobile::bottom_bar::dock_width(env.size.0),
                     std::rc::Rc::new(|window: &mut Window, cx: &mut App| {
                         window.dispatch_action(Box::new(crate::app::FocusSearch), cx)
                     }),

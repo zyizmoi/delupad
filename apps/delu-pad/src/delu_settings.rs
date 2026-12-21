@@ -4640,13 +4640,17 @@ impl Workspace {
             .hover(|s| s.bg(ink(Token::Paper3)))
             .active(|s| s.top(px(1.)))
             .child(glyph("chevron-left", 16., ink(Token::Ink3)))
-            .child(
-                div()
-                    .whitespace_nowrap()
-                    .text_size(px(if t { 15. } else { 13. }))
-                    .font_weight(FontWeight(600.))
-                    .child("Back to note"),
-            )
+            // at a large system text size the label would push the page's name off the bar: the
+            // chevron stands alone (its tip and aria label still say where it goes)
+            .when(crate::themes::system_text_scale() < 1.5, |d| {
+                d.child(
+                    div()
+                        .whitespace_nowrap()
+                        .text_size(px(if t { 15. } else { 13. }))
+                        .font_weight(FontWeight(600.))
+                        .child("Back to note"),
+                )
+            })
             .tip(&format!("Back to {name}"), Some("Esc"))
             .on_click(cx.listener(|w, _, window, cx| w.close_surface(window, cx)))
             .into_any_element()
@@ -5213,7 +5217,7 @@ impl Workspace {
                     .items_center()
                     .gap(px(8.))
                     .child(mark)
-                    .child("Delu isn't connected yet")
+                    .child(div().flex_1().min_w_0().child("Delu isn't connected yet"))
                     .into_any_element(),
                 "Delu isn't connected yet".to_owned(),
             ),

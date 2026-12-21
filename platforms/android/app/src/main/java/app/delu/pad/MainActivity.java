@@ -220,6 +220,8 @@ public class MainActivity extends GameActivity {
     public boolean safPull(String tree, String docId, String dest) { return Saf.pull(this, tree, docId, dest); }
     public boolean safPush(String tree, String rel, String src) { return Saf.push(this, tree, rel, src); }
     public boolean safRemove(String tree, String docId) { return Saf.remove(this, tree, docId); }
+    // The save screen's document, filled from a file (Rust: src/android/saf.rs `save`).
+    public String safSave(String docUri, String src) { return Saf.save(this, docUri, src); }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {

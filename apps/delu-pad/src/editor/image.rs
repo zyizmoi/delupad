@@ -2605,15 +2605,21 @@ impl Editor {
         let ext = fmt
             .and_then(|f| f.extensions_str().first().copied())
             .unwrap_or("png");
-        let dir = dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_default();
-        let rx = cx.prompt_for_new_path(&dir, Some(&format!("image.{ext}")));
+        let place = crate::save::ask(&format!("image.{ext}"), cx);
         let bg = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(dest))) = rx.await else { return };
-            let ok = bg
+            let place = match place.await {
+                Ok(Some(place)) => place,
+                Ok(None) => return,
+                Err(e) => {
+                    log::warn!("image download: the save screen did not open: {e:#}");
+                    let _ = this.update(cx, |e, cx| e.toast(crate::save::not_opened(), cx));
+                    return;
+                }
+            };
+            let saved = bg
                 .spawn(async move {
+                    let dest = place.local().to_path_buf();
                     // A file the save panel chose to replace is never deleted here.
                     let existed = dest.fs_is_file();
                     let ok = if crop == FULL {
@@ -2632,18 +2638,24 @@ impl Editor {
                     if !ok && !existed {
                         let _ = delu_doc::vfs::remove_file(&dest);
                     }
-                    ok
+                    if ok {
+                        place.finish()
+                    } else {
+                        Err(anyhow::anyhow!("the image could not be written"))
+                    }
                 })
                 .await;
             // A full disk or an unknown extension says so (A03-12).
-            if !ok {
-                let _ = this.update(cx, |e, cx| {
+            let _ = this.update(cx, |e, cx| match saved {
+                Ok(name) => e.toast(&crate::save::saved(&name), cx),
+                Err(error) => {
+                    log::warn!("image download failed: {error:#}");
                     e.toast(
                         crate::settings::tr("图片没有保存", "The image was not saved"),
                         cx,
                     );
-                });
-            }
+                }
+            });
         })
         .detach();
     }

@@ -353,6 +353,12 @@ pub mod menu_w {
     pub const SM: f32 = 224.;
     /// Menus whose rows carry a description or a shortcut, and the editor's block menus.
     pub const MD: f32 = 256.;
+
+    /// A width at the system's text size: a menu grows with its text so a label stays whole,
+    /// and never past the window (Android's font scale, up to 200 %).
+    pub fn scaled(w: f32) -> f32 {
+        (w * crate::themes::system_text_scale()).min(super::menu::room_w())
+    }
 }
 
 /// Corner radii: the mockups' scale (`--r-xs` to `--r-lg`, the phone sheet's 22, and the pill). Every

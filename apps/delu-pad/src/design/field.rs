@@ -121,7 +121,7 @@ impl RenderOnce for Field {
         under(self.base, |d| {
             let d = d
                 .flex_none()
-                .h(px(h))
+                .min_h(px(h))
                 .pl(px(g.field_px))
                 .pr(px(if select { 8. } else { g.field_px }))
                 .flex()

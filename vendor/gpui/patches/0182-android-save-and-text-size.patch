@@ -1,0 +1,520 @@
+android-save-and-text-size
+
+TODO: describe what this changes and why.
+
+diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
+index 421ffe6f0748e933705fd5e19e73fb9f4e35c09d..2ca3af7049b7af18c7e513744c8f7ddd59dd6891 100644
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -1220,6 +1220,12 @@ impl App {
+             move || {
+                 if let Some(app) = app.upgrade() {
+                     let cx = &mut app.borrow_mut();
++                    // delu 0182: every window's text styles take the new factor and draw again.
++                    let scale = cx.platform.text_scale_factor();
++                    for window in cx.windows.values_mut().filter_map(|w| w.as_deref_mut()) {
++                        window.text_scale = scale;
++                        window.refresh();
++                    }
+                     cx.text_scale_factor_observers
+                         .clone()
+                         .retain(move |callback| (callback)(cx));
+diff --git a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+index 76815442dbde24b0634db1de99f306321f519e28..e2f647b887661b915c9a9561e6bb401c93c67ec3 100644
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -7,10 +7,10 @@ use crate::profiler;
+ use crate::subscription::SingleSubscriberSet;
+ use crate::taffy::TaffyLayoutEngine;
+ use crate::{
+-    Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
++    AbsoluteLength, Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
+     AsyncWindowContext, AtlasKey, AtlasTextureId, AtlasTile, AvailableSpace, Background,
+     BorderStyle, Bounds, BoxShadow, Capslock, Context, Corners, CursorHideMode, CursorStyle,
+-    Decorations, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
++    Decorations, DefiniteLength, DevicePixels, DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId,
+     Edges, Effect, Entity, EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId,
+     GlyphId, GpuSpecs, Hsla, ImageId, InputHandler, InputPreference, IsZero, KeyBinding,
+     KeyContext, KeyDownEvent, KeyEvent, KeyUpEvent, Keystroke, KeystrokeEvent, LayoutId, LineLayout,
+@@ -26,7 +26,7 @@ use crate::{
+     TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState, TransformationMatrix,
+     Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+     WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams, WindowTextSystem,
+-    WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
++    WindowVisibility, Rems, point, prelude::*, px, rems, size, transparent_black,
+ };
+ 
+ use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
+@@ -1669,6 +1669,10 @@ pub struct Window {
+     prev_line_layout_end: LineLayoutIndex,
+     prev_prepaint_end: PrepaintStateIndex,
+     prev_appearance: WindowAppearance,
++    /// delu 0182: the system font size, applied to every text style this window resolves
++    /// (`Window::text_style`); 1.0 where the platform has none. Set by `App` when the platform
++    /// reports a change.
++    pub(crate) text_scale: f32,
+     focus_listeners: SingleSubscriberSet<AnyWindowFocusListener>,
+     pub(crate) focus_lost_listeners: SingleSubscriberSet<AnyObserver>,
+     focus_lost_path: SmallVec<[FocusId; 8]>,
+@@ -2887,6 +2891,7 @@ impl Window {
+             prev_line_layout_end: LineLayoutIndex::default(),
+             prev_prepaint_end: PrepaintStateIndex::default(),
+             prev_appearance: WindowAppearance::Light,
++            text_scale: cx.text_scale_factor(),
+             focus_listeners: SingleSubscriberSet::new(),
+             focus_lost_listeners: SingleSubscriberSet::new(),
+             focus_lost_path: SmallVec::new(),
+@@ -3260,6 +3265,15 @@ impl Window {
+         for refinement in &self.text_style_stack {
+             style.refine(refinement);
+         }
++        // delu 0182: the platform's text scale (the phone's font size) on top of whatever size
++        // the refinements named, in pixels or rems; a line height given in pixels moves with
++        // it, one given as a fraction of the font size already does.
++        if self.text_scale != 1.0 {
++            style.font_size = scale_length(style.font_size, self.text_scale);
++            if let DefiniteLength::Absolute(height) = style.line_height {
++                style.line_height = scale_length(height, self.text_scale).into();
++            }
++        }
+         style
+     }
+ 
+@@ -9980,6 +9994,15 @@ fn with_element_arena_erased(callback: &mut dyn FnMut(&mut Arena)) -> Result<(),
+     }
+ }
+ 
++
++/// `length` times `scale`, in the unit it was given in.
++fn scale_length(length: AbsoluteLength, scale: f32) -> AbsoluteLength {
++    match length {
++        AbsoluteLength::Pixels(p) => AbsoluteLength::Pixels(p * scale),
++        AbsoluteLength::Rems(r) => AbsoluteLength::Rems(Rems(r.0 * scale)),
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::{
+diff --git a/crates/gpui_platform_android/src/android.rs b/crates/gpui_platform_android/src/android.rs
+index fa373efe23b775fdc39aac0deb47b56565d1ae66..53ffa108c4f86e25e55fd2f58eb888bcea828463 100644
+--- a/crates/gpui_platform_android/src/android.rs
++++ b/crates/gpui_platform_android/src/android.rs
+@@ -24,7 +24,9 @@ mod keystore;
+ mod pickers;
+ mod picker_initial;
+ mod platform;
++mod platform_values;
+ mod sched;
++mod text_scale;
+ mod text_system;
+ mod vsync;
+ mod window;
+diff --git a/crates/gpui_platform_android/src/android/pickers.rs b/crates/gpui_platform_android/src/android/pickers.rs
+index dd28a7bbcc20be478332f68ae3c91aae2820f334..1420ca379676ebf9ee423bcedf028f86a05ae6fc 100644
+--- a/crates/gpui_platform_android/src/android/pickers.rs
++++ b/crates/gpui_platform_android/src/android/pickers.rs
+@@ -56,6 +56,12 @@ use super::jni_glue::{java_string_to_rust, with_activity};
+ /// cancelled, `Ok(Some(_))` is a non-empty list of URIs.
+ type PickResult = Result<Option<Vec<PathBuf>>>;
+ 
++/// What a pending request resolves: the pickers' list, or the one document the save screen made.
++enum Waiting {
++    Many(oneshot::Sender<PickResult>),
++    One(oneshot::Sender<Result<Option<PathBuf>>>),
++}
++
+ /// Request codes mint above this floor so they're unlikely to collide
+ /// with codes the host application is already using for its own
+ /// `startActivityForResult` calls.
+@@ -63,9 +69,9 @@ const REQUEST_CODE_BASE: i32 = 0x6770_0000;
+ 
+ static REQUEST_CODE_COUNTER: AtomicI32 = AtomicI32::new(REQUEST_CODE_BASE);
+ 
+-static PENDING: Mutex<Option<HashMap<i32, oneshot::Sender<PickResult>>>> = Mutex::new(None);
++static PENDING: Mutex<Option<HashMap<i32, Waiting>>> = Mutex::new(None);
+ 
+-fn pending() -> std::sync::MutexGuard<'static, Option<HashMap<i32, oneshot::Sender<PickResult>>>> {
++fn pending() -> std::sync::MutexGuard<'static, Option<HashMap<i32, Waiting>>> {
+     let mut guard = PENDING.lock().expect("picker registry poisoned");
+     if guard.is_none() {
+         *guard = Some(HashMap::new());
+@@ -74,23 +80,29 @@ fn pending() -> std::sync::MutexGuard<'static, Option<HashMap<i32, oneshot::Send
+ }
+ 
+ fn register(sender: oneshot::Sender<PickResult>) -> i32 {
++    register_waiting(Waiting::Many(sender))
++}
++
++fn register_waiting(waiting: Waiting) -> i32 {
+     let code = REQUEST_CODE_COUNTER.fetch_add(1, Ordering::SeqCst);
+     pending()
+         .as_mut()
+         .expect("registry initialised")
+-        .insert(code, sender);
++        .insert(code, waiting);
+     code
+ }
+ 
+ fn complete(code: i32, result: PickResult) {
+-    let sender = pending().as_mut().and_then(|map| map.remove(&code));
+-    match sender {
+-        Some(sender) => match sender.send(result) {
+-            Ok(()) => {}
+-            // Receiver dropped — caller cancelled the future before the
+-            // picker resolved. Benign; nothing to do.
+-            Err(_dropped_payload) => {}
+-        },
++    let waiting = pending().as_mut().and_then(|map| map.remove(&code));
++    match waiting {
++        // A dropped receiver means the caller cancelled the future before the picker resolved.
++        // Benign; nothing to do.
++        Some(Waiting::Many(sender)) => drop(sender.send(result)),
++        Some(Waiting::One(sender)) => {
++            // The save screen makes one document: the first URI, or none when it was cancelled.
++            let one = result.map(|picked| picked.and_then(|v| v.into_iter().next()));
++            drop(sender.send(one));
++        }
+         None => log::warn!("Activity result for unknown request code {code}"),
+     }
+ }
+@@ -128,6 +140,31 @@ pub fn pick_files(
+     rx
+ }
+ 
++/// Launch the system save screen (`Intent.ACTION_CREATE_DOCUMENT`, delu 0182): the person
++/// names and places a new document and the answer is its `content://` URI, or `None` when
++/// they backed out. `suggested_name` is `EXTRA_TITLE` and its extension picks the MIME type.
++/// The URI holds a write grant for this task only (no persistable flag): a saved file is one
++/// write, not a folder the app keeps. The provider never replaces an existing document: it adds
++/// `(1)` to the name.
++///
++/// <https://developer.android.com/training/data-storage/shared/documents-files#create>
++pub fn create_document(suggested_name: &str) -> oneshot::Receiver<Result<Option<PathBuf>>> {
++    let (tx, rx) = oneshot::channel();
++    let Some(app) = android_app() else {
++        drop(tx.send(Err(anyhow!("AndroidApp not registered"))));
++        return rx;
++    };
++    let code = register_waiting(Waiting::One(tx));
++    let mime = super::platform_values::mime_for(suggested_name);
++    if let Err(error) = with_activity(&app, |env, activity| {
++        launch_create_document(env, activity, code, suggested_name, mime)
++    }) {
++        log::warn!("save screen launch failed: {error:#}");
++        complete(code, Err(error));
++    }
++    rx
++}
++
+ /// Launch a Storage Access Framework directory picker
+ /// (`Intent.ACTION_OPEN_DOCUMENT_TREE`). Returns at most one URI.
+ pub fn pick_directory() -> oneshot::Receiver<PickResult> {
+@@ -195,6 +232,20 @@ fn launch_open_document<'local>(
+     start_activity_for_result(env, activity, &intent, request_code)
+ }
+ 
++fn launch_create_document<'local>(
++    env: &mut Env<'local>,
++    activity: &JObject<'local>,
++    request_code: i32,
++    suggested_name: &str,
++    mime: &str,
++) -> Result<()> {
++    let intent = build_intent(env, "android.intent.action.CREATE_DOCUMENT")?;
++    add_category(env, &intent, "android.intent.category.OPENABLE")?;
++    set_intent_type(env, &intent, mime)?;
++    put_extra_string(env, &intent, "android.intent.extra.TITLE", suggested_name)?;
++    start_activity_for_result(env, activity, &intent, request_code)
++}
++
+ fn launch_open_document_tree<'local>(
+     env: &mut Env<'local>,
+     activity: &JObject<'local>,
+@@ -316,6 +367,26 @@ fn put_extra_bool<'local>(
+     Ok(())
+ }
+ 
++fn put_extra_string<'local>(
++    env: &mut Env<'local>,
++    intent: &JObject<'local>,
++    name: &str,
++    value: &str,
++) -> Result<()> {
++    let name_jstr = env.new_string(name).context("alloc extra name")?;
++    let value_jstr = env.new_string(value).context("alloc extra value")?;
++    env.call_method(
++        intent,
++        jni_str!("putExtra"),
++        jni_sig!(
++            (name: "java.lang.String", value: "java.lang.String") -> "android.content.Intent"
++        ),
++        &[JValue::Object(&name_jstr), JValue::Object(&value_jstr)],
++    )
++    .context("Intent.putExtra(String, String)")?;
++    Ok(())
++}
++
+ fn put_extra_int<'local>(
+     env: &mut Env<'local>,
+     intent: &JObject<'local>,
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index af535bc73bf0a05046de4d50cc70d0dc750a1ba2..c64eee1e5d84d1d2f3d4f7ff66debe1ff1d4862d 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -1,5 +1,5 @@
+ use std::{
+-    cell::RefCell,
++    cell::{Cell, RefCell},
+     path::{Path, PathBuf},
+     rc::Rc,
+     sync::Arc,
+@@ -37,6 +37,7 @@ struct PlatformCallbacks {
+     validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
+     keyboard_layout_change: Option<Box<dyn FnMut()>>,
+     thermal_state_change: Option<Box<dyn FnMut()>>,
++    text_scale_change: Option<Box<dyn FnMut()>>,
+ }
+ 
+ /// GPUI [`Platform`] implementation for Android.
+@@ -83,6 +84,9 @@ pub struct AndroidPlatform {
+     /// trait-object indirection.
+     window: RefCell<Option<Rc<AndroidWindow>>>,
+     callbacks: RefCell<PlatformCallbacks>,
++    /// The system font size (`Configuration.fontScale`, delu 0182), read at launch and on each
++    /// configuration change.
++    text_scale: Cell<f32>,
+     menus: RefCell<Vec<OwnedMenu>>,
+     gpu_context: GpuContext,
+     headless: bool,
+@@ -124,6 +128,7 @@ impl AndroidPlatform {
+             active_window: RefCell::new(None),
+             window: RefCell::new(None),
+             callbacks: RefCell::new(PlatformCallbacks::default()),
++            text_scale: Cell::new(1.0),
+             menus: RefCell::new(Vec::new()),
+             gpu_context: Rc::new(std::cell::RefCell::new(None)),
+             headless,
+@@ -154,6 +159,21 @@ impl AndroidPlatform {
+         }
+     }
+ 
++    /// Reads the system font size; when it moved, tells the app so every window draws again.
++    fn sync_text_scale(&self, app: &AndroidApp) {
++        let Some(scale) = super::text_scale::read(app) else { return };
++        if scale.to_bits() == self.text_scale.get().to_bits() {
++            return;
++        }
++        self.text_scale.set(scale);
++        // Taken out while it runs: the app reads the new factor back through the platform.
++        let callback = self.callbacks.borrow_mut().text_scale_change.take();
++        if let Some(mut callback) = callback {
++            callback();
++            self.callbacks.borrow_mut().text_scale_change.get_or_insert(callback);
++        }
++    }
++
+     fn lifecycle(&self, phase: AppLifecyclePhase) {
+         if let Some(callback) = self.callbacks.borrow_mut().lifecycle.as_mut() {
+             callback(phase);
+@@ -216,6 +236,7 @@ impl AndroidPlatform {
+                 }
+             }
+             MainEvent::ConfigChanged { .. } => {
++                self.sync_text_scale(app);
+                 self.sync_surface(app, false);
+                 if let Some(window) = self.window.borrow().as_ref() {
+                     window.set_appearance(appearance_from_app(app));
+@@ -324,6 +345,9 @@ impl Platform for AndroidPlatform {
+             return;
+         };
+ 
++        // delu 0182: the window opens at the phone's font size, not after a change.
++        self.sync_text_scale(&app);
++
+         // Hold on to `on_finish_launching` until a `NativeWindow` is alive.
+         // GPUI's `Application::run -> on_finish_launching -> cx.open_window`
+         // chain assumes the window's `sprite_atlas` and renderer are usable
+@@ -652,27 +676,13 @@ impl Platform for AndroidPlatform {
+     fn prompt_for_new_path(
+         &self,
+         _directory: &Path,
+-        _suggested_name: Option<&str>,
++        suggested_name: Option<&str>,
+     ) -> oneshot::Receiver<Result<Option<PathBuf>>> {
+-        // `ACTION_CREATE_DOCUMENT` would land here, but its return value
+-        // is a `content://` URI we'd have to map back into a single
+-        // `PathBuf`, the suggested name has to be threaded through as
+-        // `EXTRA_TITLE`, and the activity-result plumbing differs from
+-        // the read pickers in subtle ways. Wire that up alongside the
+-        // first feature that actually needs to *write* a picked file.
+-        let (tx, rx) = oneshot::channel();
+-        let error = anyhow::anyhow!(
+-            "prompt_for_new_path is not implemented on Android (CREATE_DOCUMENT not yet wired up)"
+-        );
+-        // The receiver was just constructed and is returned below, so the
+-        // only way `send` can fail is if the caller dropped `rx` between
+-        // construction and our send — effectively impossible from a
+-        // single task — log instead of swallowing.
+-        match tx.send(Err(error)) {
+-            Ok(()) => {}
+-            Err(_) => log::warn!("prompt_for_new_path: receiver dropped before send"),
+-        }
+-        rx
++        // delu 0182: the system save screen (`ACTION_CREATE_DOCUMENT`). The answer is a
++        // `content://` URI held in a `PathBuf`, like the read pickers'; it is not a file system
++        // path, so the caller fills it through the activity (the app's `android::saf::save`).
++        // The directory has no use here: the system screen starts where the person last saved.
++        pickers::create_document(suggested_name.unwrap_or("Untitled"))
+     }
+ 
+     fn can_select_mixed_files_and_dirs(&self) -> bool {
+@@ -741,6 +751,14 @@ impl Platform for AndroidPlatform {
+         self.callbacks.borrow_mut().sleep = Some(callback);
+     }
+ 
++    fn text_scale_factor(&self) -> f32 {
++        self.text_scale.get()
++    }
++
++    fn on_text_scale_factor_change(&self, callback: Box<dyn FnMut()>) {
++        self.callbacks.borrow_mut().text_scale_change = Some(callback);
++    }
++
+     fn on_system_wake(&self, callback: Box<dyn FnMut()>) {
+         self.callbacks.borrow_mut().wake = Some(callback);
+     }
+diff --git a/crates/gpui_platform_android/src/android/platform_values.rs b/crates/gpui_platform_android/src/android/platform_values.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4af4ebf22268b133b0aed9f04df1a13e46bad76a
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/platform_values.rs
+@@ -0,0 +1,66 @@
++//! Plain values the Android platform asks the system for, as functions with no Android or GPUI
++//! types, so plain `rustc --test` builds their tests on the host (scripts/test-android-picker.sh).
++
++/// The MIME type the save screen (`ACTION_CREATE_DOCUMENT`) is asked for, from the file name's
++/// extension. A type the provider does not know for the extension would add its own extension to
++/// the name, so the ones the app writes are named here and anything else is
++/// `application/octet-stream`, which providers keep as typed.
++pub(crate) fn mime_for(name: &str) -> &'static str {
++    let ext = name.rsplit_once('.').map_or("", |(_, e)| e).to_ascii_lowercase();
++    match ext.as_str() {
++        "md" | "markdown" => "text/markdown",
++        "txt" => "text/plain",
++        "html" | "htm" => "text/html",
++        "pdf" => "application/pdf",
++        "zip" => "application/zip",
++        "png" => "image/png",
++        "jpg" | "jpeg" => "image/jpeg",
++        "gif" => "image/gif",
++        "webp" => "image/webp",
++        "svg" => "image/svg+xml",
++        "json" => "application/json",
++        "xml" => "application/xml",
++        "mp3" => "audio/mpeg",
++        "mp4" => "video/mp4",
++        _ => "application/octet-stream",
++    }
++}
++
++/// Smallest and largest font scale honoured. Settings offers 0.85 to 2.0 ("Font size" up to
++/// 200 %); a value outside it (set from a shell) is held to this range so the layouts stay usable.
++pub(crate) const FONT_SCALE_RANGE: (f32, f32) = (0.5, 2.0);
++
++/// `Configuration.fontScale` held to [`FONT_SCALE_RANGE`]; 1.0 for a value that is not a number.
++pub(crate) fn clamp_font_scale(scale: f32) -> f32 {
++    if scale.is_finite() {
++        scale.clamp(FONT_SCALE_RANGE.0, FONT_SCALE_RANGE.1)
++    } else {
++        1.0
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_save_screen_is_asked_for_the_type_of_the_name() {
++        assert_eq!(mime_for("Spring plan.md"), "text/markdown");
++        assert_eq!(mime_for("a.b.ZIP"), "application/zip");
++        assert_eq!(mime_for("photo.JPEG"), "image/jpeg");
++        assert_eq!(mime_for("notes.txt"), "text/plain");
++        assert_eq!(mime_for("README"), "application/octet-stream");
++        assert_eq!(mime_for("clip.heic"), "application/octet-stream");
++    }
++
++    #[test]
++    fn the_font_scale_stays_in_the_range_settings_offers() {
++        assert_eq!(clamp_font_scale(1.0), 1.0);
++        assert_eq!(clamp_font_scale(0.85), 0.85);
++        assert_eq!(clamp_font_scale(2.0), 2.0);
++        assert_eq!(clamp_font_scale(3.5), 2.0);
++        assert_eq!(clamp_font_scale(0.1), 0.5);
++        assert_eq!(clamp_font_scale(f32::NAN), 1.0);
++        assert_eq!(clamp_font_scale(f32::INFINITY), 1.0);
++    }
++}
+diff --git a/crates/gpui_platform_android/src/android/text_scale.rs b/crates/gpui_platform_android/src/android/text_scale.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fe099470fbd91bf72b6af2fc712c131af9510d60
+--- /dev/null
++++ b/crates/gpui_platform_android/src/android/text_scale.rs
+@@ -0,0 +1,56 @@
++//! The system font size (delu 0182): `Configuration.fontScale`, which the Settings app sets
++//! between 0.85 and 2.0 ("Font size" up to 200 %). GPUI reads it through
++//! `Platform::text_scale_factor` and the app scales its text by it; the manifest handles
++//! `fontScale` itself (`configChanges`), so a change arrives as `MainEvent::ConfigChanged` and
++//! the activity is not recreated.
++//!
++//! The factor is linear. Android 14 draws larger sizes with a curve that grows them less
++//! ("nonlinear font scaling"); the app keeps the plain factor on every version so a given
++//! setting means the same everywhere, and holds it to the range Settings offers.
++//!
++//! <https://developer.android.com/guide/topics/ui/look-and-feel/text-scaling>
++
++use android_activity::AndroidApp;
++use anyhow::{Context as _, Result};
++use jni::{jni_sig, jni_str, sys::jfloat};
++
++use super::jni_glue::with_activity;
++
++/// The activity's current `Configuration.fontScale`, held to the range (`platform_values`), or `None` when the
++/// activity cannot be asked.
++pub(crate) fn read(app: &AndroidApp) -> Option<f32> {
++    let asked = with_activity(app, |env, activity| -> Result<f32> {
++        let resources = env
++            .call_method(
++                activity,
++                jni_str!("getResources"),
++                jni_sig!(() -> "android.content.res.Resources"),
++                &[],
++            )
++            .context("Activity.getResources")?
++            .l()
++            .context("getResources returned non-object")?;
++        let config = env
++            .call_method(
++                &resources,
++                jni_str!("getConfiguration"),
++                jni_sig!(() -> "android.content.res.Configuration"),
++                &[],
++            )
++            .context("Resources.getConfiguration")?
++            .l()
++            .context("getConfiguration returned non-object")?;
++        env.get_field(&config, jni_str!("fontScale"), jni_sig!(jfloat))
++            .context("Configuration.fontScale")?
++            .f()
++            .context("fontScale is not a float")
++    });
++    match asked {
++        Ok(scale) => Some(super::platform_values::clamp_font_scale(scale)),
++        Err(error) => {
++            log::warn!("font scale unread: {error:#}");
++            None
++        }
++    }
++}
++

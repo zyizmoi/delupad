@@ -105,6 +105,46 @@ final class Saf {
         for (String[] d : dirs) walk(r, tree, d[0], prefix + d[1] + "/", out, count);
     }
 
+    /**
+     * Writes the file at {@code src} into the document the system save screen made
+     * (ACTION_CREATE_DOCUMENT): the bytes as they are, nothing added. Returns the document's
+     * display name, or null when the write failed; a document this call made and could not fill
+     * is deleted, so a failed save leaves no empty file behind (CREATE_DOCUMENT never reuses an
+     * existing document: the provider names a new one).
+     */
+    static String save(Context c, String docUri, String src) {
+        ContentResolver r = c.getContentResolver();
+        Uri doc = Uri.parse(docUri);
+        File from = new File(src);
+        long want = from.length();
+        long wrote = 0;
+        try (InputStream in = new FileInputStream(from); OutputStream o = r.openOutputStream(doc, "wt")) {
+            if (o == null) throw new java.io.IOException("no output stream");
+            byte[] buf = new byte[32 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                o.write(buf, 0, n);
+                wrote += n;
+            }
+            o.flush();
+        } catch (Exception e) {
+            android.util.Log.w("delu", "save to " + docUri + " failed", e);
+            deleteBestEffort(r, doc);
+            return null;
+        }
+        if (wrote != want) {
+            android.util.Log.w("delu", "save to " + docUri + " wrote " + wrote + " of " + want);
+            deleteBestEffort(r, doc);
+            return null;
+        }
+        try (Cursor q = r.query(doc, new String[] {DocumentsContract.Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
+            if (q != null && q.moveToFirst() && !q.isNull(0)) return q.getString(0);
+        } catch (Exception ignored) {
+            // the file is written; only its name could not be read back
+        }
+        return from.getName();
+    }
+
     static boolean pull(Context c, String treeUri, String docId, String dest) {
         Uri doc = DocumentsContract.buildDocumentUriUsingTree(Uri.parse(treeUri), docId);
         File out = new File(dest);

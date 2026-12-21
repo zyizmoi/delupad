@@ -1036,35 +1036,38 @@ impl Editor {
                 cx,
             );
         };
-        let picked = crate::devtools::take_pick().and_then(|p| p.into_iter().next());
-        let dir = dirs::download_dir()
-            .or_else(dirs::home_dir)
-            .unwrap_or_default();
-        let rx = picked
-            .is_none()
-            .then(|| cx.prompt_for_new_path(&dir, Some(&f.name)));
+        let place = crate::save::ask(&f.name, cx);
         let bg = cx.background_executor().clone();
         cx.spawn(async move |this, cx| {
-            let dest = match rx {
-                Some(rx) => rx.await.ok().and_then(Result::ok).flatten(),
-                None => picked,
+            let place = match place.await {
+                Ok(Some(place)) => place,
+                Ok(None) => return,
+                Err(e) => {
+                    log::warn!("download: the save screen did not open: {e:#}");
+                    let _ = this.update(cx, |e, cx| e.toast(crate::save::not_opened(), cx));
+                    return;
+                }
             };
-            let Some(dest) = dest else { return };
             // A failed copy (full disk, read-only folder) says so and leaves
             // no truncated file behind (A01-03).
-            let ok = bg
+            let saved = bg
                 .spawn(async move {
+                    let dest = place.local().to_path_buf();
                     // A file the save panel chose to replace is never deleted here.
                     let existed = dest.fs_is_file();
-                    let r = delu_doc::vfs::copy(&src, &dest);
-                    if r.is_err() && !existed {
+                    let copied = delu_doc::vfs::copy(&src, &dest);
+                    if copied.is_err() && !existed {
                         let _ = delu_doc::vfs::remove_file(&dest);
                     }
-                    r.is_ok()
+                    copied
+                        .map_err(anyhow::Error::from)
+                        .and_then(|_| place.finish())
                 })
                 .await;
-            if !ok {
-                let _ = this.update(cx, |e, cx| {
+            let _ = this.update(cx, |e, cx| match saved {
+                Ok(name) => e.toast(&crate::save::saved(&name), cx),
+                Err(error) => {
+                    log::warn!("download failed: {error:#}");
                     e.toast(
                         crate::settings::tr(
                             "下载失败，文件没有保存",
@@ -1072,8 +1075,8 @@ impl Editor {
                         ),
                         cx,
                     );
-                });
-            }
+                }
+            });
         })
         .detach();
     }
