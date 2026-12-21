@@ -6,6 +6,13 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
 `just owner-release` (docs/development/versioning.md).
 
+## [Unreleased]
+
+### Fixed
+
+- Typing a space after a non-breaking or full-width space no longer closes the
+  app. Text pasted from web pages often has non-breaking spaces.
+
 ## [0.2.0-beta.3] - 2026-12-18
 
 *Third closed-beta build for testers. Thank you for trying Delupad. Your build
