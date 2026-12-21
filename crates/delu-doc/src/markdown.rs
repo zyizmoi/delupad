@@ -247,6 +247,12 @@ pub fn export_to(
             ..Default::default()
         },
     );
+    write_export(&out, path, library)
+}
+
+/// `out` written to `path`, its `files` copied from `library` beside it. How many of
+/// those could not be copied (each loses only itself).
+pub fn write_export(out: &Export, path: &Path, library: &Path) -> anyhow::Result<usize> {
     let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
     let mut missing = out.missing;
     // L2: atomic (temporary file, flushed, renamed over): a crash or a full
@@ -2280,6 +2286,7 @@ pub(crate) fn write_file_with_layout(
         name: opts.name,
         copied: opts.copied,
         original: opts.original,
+        absolute: opts.absolute,
         wiki: opts.wiki,
         dir: opts.dir,
         mentions: opts.mentions,
@@ -2528,7 +2535,9 @@ fn preserve(
             };
             // A picture found only from the library (the file moved, or an older build
             // wrote `.assets/…` or an absolute path) is written again, relative to the file: never kept as it was.
-            let s = if absolute || (opts.dir.is_some() && stale(b, opts, false)) {
+            // (as absolute paths too: the file's `.assets/…` is only the library's address)
+            let s = if absolute || ((opts.dir.is_some() || opts.absolute) && stale(b, opts, false))
+            {
                 format!("{s}\u{0}")
             } else {
                 s

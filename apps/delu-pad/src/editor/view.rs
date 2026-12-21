@@ -142,6 +142,9 @@ pub enum EditorEvent {
     Info(crate::store::InfoRow),
     /// A 创建副本 button was clicked.
     Duplicate,
+    /// 复制为 Markdown with nothing selected, in a Markdown note: the note's own text is
+    /// copied (`Workspace::copy_note_markdown`), not a rewrite of the blocks.
+    CopyNote,
     /// Esc while 版本历史 is open: back to the live document, then close.
     HistoryEscape,
     /// Esc in 专注模式 with nothing else to cancel: leave it.
@@ -2662,7 +2665,13 @@ impl Editor {
                 directories: false,
                 multiple: false,
                 prompt: Some(crate::settings::text("插入图片").into()),
-                extensions: None,
+                // pictures only: on Android the picker lists no other file (the macOS panel greys them)
+                extensions: Some(
+                    ["png", "jpg", "jpeg", "gif", "webp", "bmp"]
+                        .into_iter()
+                        .map(SharedString::from)
+                        .collect(),
+                ),
             },
             super::image::MAX_BYTES,
             cx,
@@ -3984,6 +3993,17 @@ impl Editor {
     /// 复制为 Markdown (#60): the selection, or the whole document when
     /// nothing is selected, as Markdown text only.
     pub fn copy_markdown(&mut self, cx: &mut Context<Self>) {
+        let cells = self.core.cell_sel.is_some();
+        let whole = !cells && !self.core.in_block_mode() && self.core.sel.is_collapsed();
+        if whole && self.markdown {
+            cx.emit(EditorEvent::CopyNote);
+            return;
+        }
+        self.copy_blocks_as_markdown(cx);
+    }
+
+    /// 复制为 Markdown from the blocks: the selection, or a page that has no Markdown file of its own.
+    pub fn copy_blocks_as_markdown(&mut self, cx: &mut Context<Self>) {
         let cells = self.core.cell_sel.is_some();
         let whole = !cells && !self.core.in_block_mode() && self.core.sel.is_collapsed();
         let blocks = if cells {

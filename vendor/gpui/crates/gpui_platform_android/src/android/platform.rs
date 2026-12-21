@@ -669,7 +669,11 @@ impl Platform for AndroidPlatform {
         if options.directories && !options.files {
             pickers::pick_directory()
         } else {
-            pickers::pick_files(options.multiple, &[])
+            // delu 0183: a list of picture extensions asks the picker for pictures (`image/*`), so
+            // it lists no other file. Any other list is left as it was: providers name a note's
+            // type in their own way, and a note would vanish from the list.
+            let pictures = super::platform_values::only_pictures(options.extensions.as_deref());
+            pickers::pick_files(options.multiple, if pictures { &["image/*"] } else { &[] })
         }
     }
 

@@ -167,7 +167,8 @@ impl RenderOnce for Item {
             .text_size(px(g.text))
             .line_height(px(g.text * 1.375))
             .text_color(words)
-            .child(label(title));
+            // wraps between words: a long title at a large text size stays on the screen
+            .child(label(title).wrap());
         let title_row = match title_selector {
             Some(selector) => title_row.debug_selector(move || selector.into()),
             None => title_row,
@@ -181,6 +182,7 @@ impl RenderOnce for Item {
                 crate::ui::ui_para(s).into_any_element()
             };
             div()
+                .debug_selector(|| "settings-row-desc".into())
                 .text_size(px(g.text))
                 .line_height(px(g.text * 1.5))
                 .text_color(desc_words)
@@ -199,8 +201,9 @@ impl RenderOnce for Item {
                 div()
                     .flex_1()
                     // a row that may wrap (Settings on a phone) moves its control under the text
-                    // before it squeezes the words ("docume / nt")
-                    .min_w(px(140.))
+                    // before it squeezes the words ("docume / nt"); the room is the same number of
+                    // letters at any text size, so it grows with the phone's text size
+                    .min_w(px(140. * crate::themes::system_text_scale()))
                     .flex()
                     .flex_col()
                     .gap(px(4.))
@@ -210,7 +213,11 @@ impl RenderOnce for Item {
             .child(
                 div()
                     .flex_none()
+                    // a control that is wider than the row (a button and a switch at a large
+                    // text size) puts its parts on lines of their own, never off the screen
+                    .max_w_full()
                     .flex()
+                    .flex_wrap()
                     .items_center()
                     .gap(px(8.))
                     .children(actions),

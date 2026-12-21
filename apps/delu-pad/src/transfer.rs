@@ -681,20 +681,40 @@ fn write_markdown(
     root: &Path,
     stem: &str,
     bundle: bool,
+    own: Option<anyhow::Result<crate::markdown::Export>>,
     place: crate::save::Place,
 ) -> anyhow::Result<(usize, String)> {
+    // A Markdown note arrives as its own text (`own`), a DocxXML page goes through the converter.
+    let write = |to: &Path| match own {
+        Some(out) => crate::markdown::write_export(&out?, to, root),
+        None => crate::markdown::export_to(doc, to, subs, all, root),
+    };
     let missing = if bundle {
         // The folder the zip is made from: the .md and its assets, exactly as a desktop writes them.
         let work = place.local().with_file_name("export");
         delu_doc::vfs::create_dir_all(&work)?;
-        let missing =
-            crate::markdown::export_to(doc, &work.join(format!("{stem}.md")), subs, all, root)?;
+        let missing = write(&work.join(format!("{stem}.md")))?;
         crate::save::zip::zip_dir(&work, place.local())?;
         missing
     } else {
-        crate::markdown::export_to(doc, place.local(), subs, all, root)?
+        write(place.local())?
     };
     Ok((missing, place.finish()?))
+}
+
+/// Where `export_markdown` writes a note's pictures and files: the folder of the .md and its
+/// name, or, in a bundle, the folder the zip is made from and the page's name.
+fn leaves_at<'a>(picked: &'a Path, stem: &'a str, bundle: bool) -> (PathBuf, String) {
+    if bundle {
+        return (picked.with_file_name("export"), stem.to_string());
+    }
+    let dir = picked.parent().map(Path::to_path_buf).unwrap_or_default();
+    let named = picked
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or(stem)
+        .to_string();
+    (dir, named)
 }
 
 /// The page title as a file name.
@@ -774,6 +794,19 @@ impl Workspace {
             return;
         };
         cx.notify();
+        // What is on the screen is what leaves: pending edits are saved first.
+        if self.current.as_deref() == Some(id.as_str()) {
+            let again = ExportMd {
+                id: id.clone(),
+                all,
+            };
+            if !self.save_before(cx, move |w, window, cx| {
+                w.export_md = Some(again);
+                w.export_markdown(window, cx)
+            }) {
+                return;
+            }
+        }
         let Some(doc) = self.doc_of(&id, cx) else {
             return;
         };
@@ -787,19 +820,42 @@ impl Workspace {
             .and_then(|k| self.store.top_path(&k))
             .unwrap_or_else(crate::store::Store::active_dir);
         let stem = file_name(&doc);
+        // A Markdown note leaves as the text of its own file; a DocxXML page (no Markdown source)
+        // goes through the converter, its title a heading.
+        let note = self
+            .store
+            .with(Some(&id), |s| Ok(s.markdown_text(&id)))
+            .ok()
+            .flatten();
         let bundle = all
             && crate::save::ONE_FILE
-            && !crate::markdown::export(
-                &doc,
-                &crate::markdown::Options {
-                    sub_pages: &subs,
-                    assets: Some("assets"),
-                    library_dir: Some(&root),
-                    ..Default::default()
-                },
-            )
-            .files
-            .is_empty();
+            && match &note {
+                Some(disk) => self
+                    .store
+                    .with(Some(&id), |s| {
+                        s.export_markdown(
+                            &id,
+                            disk,
+                            None,
+                            crate::store::Leaves::Beside {
+                                dir: &root,
+                                stem: &stem,
+                            },
+                        )
+                    })
+                    .is_ok_and(|out| !out.files.is_empty()),
+                None => !crate::markdown::export(
+                    &doc,
+                    &crate::markdown::Options {
+                        sub_pages: &subs,
+                        assets: Some("assets"),
+                        library_dir: Some(&root),
+                        ..Default::default()
+                    },
+                )
+                .files
+                .is_empty(),
+            };
         let name = format!("{stem}.{}", if bundle { "zip" } else { "md" });
         let place = crate::save::ask(&name, cx);
         let bg = cx.background_executor().clone();
@@ -817,14 +873,33 @@ impl Workspace {
             };
             // L2: an export picked over a library note keeps what it replaces.
             let picked = place.local().to_path_buf();
-            let _ = this.update(cx, |w, _| {
-                let _ = w.store.with(Some(&id), |s| {
-                    s.snapshot_at(&picked);
-                    Ok(())
-                });
-            });
-            let saved = bg
-                .spawn(async move { write_markdown(&doc, &subs, all, &root, &stem, bundle, place) })
+            let own = this
+                .update(cx, |w, _| {
+                    let _ = w.store.with(Some(&id), |s| {
+                        s.snapshot_at(&picked);
+                        Ok(())
+                    });
+                    // Made here, where the file is read, once the folder it goes to is known.
+                    note.as_ref().map(|disk| {
+                        let (dir, named) = leaves_at(&picked, &stem, bundle);
+                        let to = if all {
+                            crate::store::Leaves::Beside {
+                                dir: &dir,
+                                stem: &named,
+                            }
+                        } else {
+                            crate::store::Leaves::Same
+                        };
+                        w.store
+                            .with(Some(&id), |s| s.export_markdown(&id, disk, None, to))
+                    })
+                })
+                .ok()
+                .flatten();
+            let saved =
+                bg.spawn(async move {
+                    write_markdown(&doc, &subs, all, &root, &stem, bundle, own, place)
+                })
                 .await;
             let _ = this.update(cx, |w, cx| match saved {
                 Err(e) => {

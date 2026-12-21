@@ -1492,6 +1492,8 @@ pub fn settings_page_from_hash(hash: &str) -> Option<Option<crate::settings::Pag
         Some("delu" | "graph") => Page::Reader,
         #[cfg(feature = "voice")]
         Some("voice") => Page::Voice,
+        // a page for a keyboard: a phone has none, and its address lands on General
+        Some("shortcuts") if cfg!(target_os = "android") => Page::General,
         Some("shortcuts") => Page::Shortcuts,
         #[cfg(feature = "perf-hud")]
         Some("developer") => Page::Developer,

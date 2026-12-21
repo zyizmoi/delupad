@@ -3313,6 +3313,7 @@ impl Workspace {
                         this.duplicate_doc(&id, window, cx);
                     }
                 }
+                EditorEvent::CopyNote => this.copy_note_markdown(cx),
                 EditorEvent::Catalogue(pinned) => {
                     if let Some(id) = this.current.clone() {
                         if let Some(e) = this.entries.edit().iter_mut().find(|e| e.id == id) {
