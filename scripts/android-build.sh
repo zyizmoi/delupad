@@ -85,7 +85,7 @@ if (( clean )); then
   fi
   # cargo clean -p leaves the build script's OUT_DIR behind (the generated personal_key.rs), so
   # remove the package's build-script directories for this target as well.
-  for d in "$root/target/$target"/*/build/delu-pad*(N); do
+  for d in "${CARGO_BUILD_BUILD_DIR:-$root/target}/$target"/*/build/delu-pad*(N); do
     rm -rf "$d" && echo "removed $d"
   done
   lib=$host/jniLibs/$abi/libdelu_pad.so
@@ -207,7 +207,11 @@ fi
 cd "$root"
 # After ANDROID_HOME and ANDROID_NDK_HOME are set, so the toolchain's own folders are remapped too. cargo-ndk keeps
 # the rustflags it finds (it adds its linker flags to CARGO_ENCODED_RUSTFLAGS).
-delu_remap_paths "$root"
+# OpenSSL, built from source for the NDK, writes its install folder (inside the build script's OUT_DIR) into the
+# library as a string macro that no path remap reaches. A neutral, fixed build folder keeps it free of the
+# builder's names. Not for a personal build: its OUT_DIR holds the provider key, which stays under target/.
+(( personal )) || export CARGO_BUILD_BUILD_DIR=/tmp/delupad-android-build
+delu_remap_paths "$root" --clang
 if (( preflight )); then
   echo "android-build.sh: cargo ndk -t $abi check --profile $profile -p delu-pad --lib ${features[*]+"${features[*]}"} (no APK)"
   cargo ndk -t $abi check --profile $profile -p delu-pad --lib --locked ${features[@]+"${features[@]}"}

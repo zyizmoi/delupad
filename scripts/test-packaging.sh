@@ -223,6 +223,20 @@ case $twice in
 esac
 pass "delu_remap_paths is idempotent and gives the C compilers one quoted word per prefix"
 
+# --clang (the NDK): the C maps go in the driver's environment and not in CFLAGS, where a library that records its
+# compiler line (OpenSSL) would carry the paths. A folder with a space cannot be written there and is left out.
+drv=$(HOME="$work/machome" CARGO_HOME="$work/machome/with space/cargo" bash -c '
+  . "$1/scripts/lib/build-paths.sh"
+  delu_remap_paths "$2" --clang 2>/dev/null
+  printf "%s|%s" "${CFLAGS:-}" "$CCC_OVERRIDE_OPTIONS"
+' _ "$root" "$mac")
+case $drv in
+  "|"*"+-ffile-prefix-map=$work/machome=/build-home"*) ;;
+  *) fail "build-paths.sh --clang: the C maps are not in CCC_OVERRIDE_OPTIONS alone: $drv" ;;
+esac
+case $drv in *"with space"*) fail "build-paths.sh --clang: a folder with a space is in CCC_OVERRIDE_OPTIONS: $drv" ;; esac
+pass "delu_remap_paths --clang keeps the C maps out of CFLAGS"
+
 # A folder inside another folder is remapped after it, whichever the script names first: the home folder holds
 # the workspace, which holds the target directory (and an SDK may even hold the workspace).
 nested=$(HOME="$work" ANDROID_HOME="$work" bash -c '
@@ -357,6 +371,8 @@ apk release
 tr '\037' '\n' < "$CALLS.flags" | grep -q -- "--remap-path-prefix=$(cd "$repo" && pwd -P)=/delupad" || fail "android-build.sh does not remap the workspace: $(cat "$CALLS.flags")"
 tr '\037' '\n' < "$CALLS.flags" | grep -q -- "--remap-path-prefix=$work=/android-ndk" || fail "android-build.sh does not remap the NDK"
 pass "android-build.sh remaps the workspace and the NDK for cargo-ndk"
+grep -q 'delu_remap_paths "$root" --clang' "$here/android-build.sh" || fail "android-build.sh does not use the clang form (the NDK's compiler records no maps in its compiler line)"
+pass "android-build.sh keeps the C maps out of CFLAGS"
 
 # --- the AppImage's no-key check ------------------------------------------------------------------
 # The real package-appimage.sh and the real guard; stand-ins for the Linux tools around them.
