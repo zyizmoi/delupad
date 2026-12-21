@@ -631,6 +631,12 @@ impl Platform for WebPlatform {
         None
     }
 
+    // delu: the browser's clipboard is read asynchronously and only on a tap, never asked about:
+    // Paste is always offered, and the tap reads (`read_from_clipboard_async`).
+    fn clipboard_has_item(&self) -> bool {
+        true
+    }
+
     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
         let navigator = self.browser_window.navigator();
         // `navigator.clipboard` is undefined outside secure contexts; probing

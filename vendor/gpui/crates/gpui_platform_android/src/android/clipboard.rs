@@ -29,6 +29,33 @@ pub(crate) fn read(app: &AndroidApp) -> Option<ClipboardItem> {
     }
 }
 
+/// Whether the clipboard holds a clip (`ClipboardManager.hasPrimaryClip`), without reading it: the
+/// call raises no notice, reading the clip does on Android 12 and later.
+pub(crate) fn has_item(app: &AndroidApp) -> bool {
+    let asked = with_activity(app, |env, activity| {
+        let clipboard = system_service(env, activity, "clipboard")?;
+        if clipboard.is_null() {
+            return Ok(false);
+        }
+        env.call_method(
+            &clipboard,
+            jni_str!("hasPrimaryClip"),
+            jni_sig!(() -> jboolean),
+            &[],
+        )
+        .context("ClipboardManager.hasPrimaryClip")?
+        .z()
+        .context("ClipboardManager.hasPrimaryClip returned non-boolean")
+    });
+    match asked {
+        Ok(has) => has,
+        Err(error) => {
+            log::warn!("clipboard check failed: {error:#}");
+            false
+        }
+    }
+}
+
 /// Write a `ClipboardItem` to the system clipboard. Multi-entry clipboards
 /// are flattened to the concatenated string content.
 pub(crate) fn write(app: &AndroidApp, item: ClipboardItem) {

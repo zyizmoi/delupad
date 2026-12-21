@@ -10341,8 +10341,43 @@ mod tests {
             "one\u{a0}two\u{2003}three\u{3000}four  \nfive\n",
         ),
         ("no final break", "no break at the end"),
+        (
+            "blocks apart",
+            "# Title\n\nFirst paragraph.\n\nSecond one with **bold** and a [link](https://example.com).\n\n- a\n- b\n\n1. x\n2. y\n\n> quote\n\n```\ncode\n```\n",
+        ),
         ("empty", ""),
     ];
+
+    /// Markdown pasted into a new note gives the blocks of that Markdown, as opening the same text
+    /// as a file does: a blank line only separates blocks, it is no empty paragraph (one is the
+    /// `&nbsp;` line). The note saved afterwards says what was pasted, for the shapes a paste can
+    /// carry; the others (a line break inside a paragraph, a bullet mark, the numbering style, a
+    /// loose list, the line ending, the byte order mark, the front matter) are a paste's lines and
+    /// blocks, written as every new block is.
+    #[test]
+    fn pasted_markdown_is_its_blocks_and_saves_as_the_source() {
+        let carried = ["blocks apart", "empty"];
+        let lib = Lib::new("paste-shapes");
+        let mut s = lib.open();
+        for (name, src) in EXPORT_SHAPES {
+            let id = s
+                .create_markdown(&crate::markdown::parse_file("", name, None), "")
+                .unwrap();
+            let mut c = crate::editor::core::Core::new(s.load_for_edit(&id, false).unwrap());
+            let first = c.doc.blocks[0].id;
+            c.sel = crate::editor::core::Selection::caret(crate::editor::core::Pos::new(first, 0));
+            c.paste_markdown(src);
+            s.save(&id, &c.doc).unwrap();
+            let saved = s.markdown_text(&id).unwrap();
+            assert!(
+                !saved.contains("&nbsp;"),
+                "{name}: empty paragraphs came with the paste: {saved:?}"
+            );
+            if carried.contains(name) {
+                assert_eq!(saved, *src, "{name}");
+            }
+        }
+    }
 
     /// A note that is a Markdown file leaves as its own text, byte for byte: no heading
     /// added, no line break turned into a blank line, nothing re-spelled. The same through

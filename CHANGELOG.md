@@ -15,6 +15,15 @@ Owner pre-releases (`0.2.0-beta.1` and so on) get a section each, cut by
   used to be the note alone, with picture addresses that led nowhere, and still
   said it was saved. Pictures kept beside a note (`<note>.assets/`) leave with
   it too, on every platform.
+- **Pasting Markdown keeps its blocks.** Text copied with Copy as Markdown and
+  pasted into a new note used to gain an empty paragraph between every two
+  blocks (saved as `&nbsp;` lines). A blank line now only separates blocks, as
+  when a file is opened.
+- **Paste on a phone.** A long press on an empty line or in an empty note offers
+  Paste when something is on the clipboard, and with text selected Paste sits
+  between Copy and Copy all and replaces the selection. Android shows a notice
+  whenever an app reads the clipboard, so Delupad only asks whether there is
+  something and reads it when you tap Paste.
 - **Exporting a Markdown note keeps its text.** Download as › Markdown, Copy as
   Markdown and `delu export` give the note's own text, byte for byte: line
   breaks, bullet marks, numbering, spacing, line endings, byte order mark and

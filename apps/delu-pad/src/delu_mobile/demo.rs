@@ -67,7 +67,7 @@ fn framed(h: f32, body: impl IntoElement) -> impl IntoElement {
 /// The selection bar sections (closed, then Aa's format group).
 fn selection_stills() -> AnyElement {
     let one = |format_open: bool, w: f32| {
-        let slots = bar_slots(format_open, false, false);
+        let slots = bar_slots(format_open, false, false, false);
         let (bw, tight) = fit(&slots, w);
         framed(
             64.,

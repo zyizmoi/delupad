@@ -1,0 +1,110 @@
+Platform::clipboard_has_item: whether the clipboard holds something, without reading it. Android answers with ClipboardManager.hasPrimaryClip, which raises no 'pasted from the clipboard' notice (reading does, on Android 12 and later); the web always offers Paste and reads on the tap; others read.
+
+diff --git a/crates/gpui/src/app.rs b/crates/gpui/src/app.rs
+index 2ca3af7049b7af18c7e513744c8f7ddd59dd6891..a050f2b5d23478dcb41d2e39a5d8d782130eb5dc 100644
+--- a/crates/gpui/src/app.rs
++++ b/crates/gpui/src/app.rs
+@@ -2106,6 +2106,12 @@ impl App {
+         self.platform.read_from_clipboard()
+     }
+ 
++    /// Whether the platform clipboard holds something to paste; it is not read.
++    // delu: new (see `Platform::clipboard_has_item`).
++    pub fn clipboard_has_item(&self) -> bool {
++        self.platform.clipboard_has_item()
++    }
++
+     /// Reads data from the platform clipboard, resolving once the contents
+     /// are available.
+     ///
+diff --git a/crates/gpui/src/platform.rs b/crates/gpui/src/platform.rs
+index 040298e95d8c20df074e88355d2fd6abb568753c..7bd5985b482cf9aa9db0f39504d98f52b866a37c 100644
+--- a/crates/gpui/src/platform.rs
++++ b/crates/gpui/src/platform.rs
+@@ -630,6 +630,14 @@ pub trait Platform: 'static {
+     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
+     fn write_to_clipboard(&self, item: ClipboardItem);
+ 
++    /// Whether the clipboard holds something to paste, without reading it. A platform that
++    /// shows the person a notice when an app reads the clipboard (Android 12 and later) asks
++    /// it a lighter question here, so a menu can offer Paste and read only on the tap.
++    // delu: new; the default reads, which costs nothing where reading is silent.
++    fn clipboard_has_item(&self) -> bool {
++        self.read_from_clipboard().is_some()
++    }
++
+     /// Reads the clipboard, resolving once its contents are available.
+     ///
+     /// Most platforms read synchronously and return a ready task. Platforms
+diff --git a/crates/gpui_platform_android/src/android/clipboard.rs b/crates/gpui_platform_android/src/android/clipboard.rs
+index 225cc7d011bf07b146ba4f15a4bf768f99ad40c0..7d5902dfafa8c1b9978476714a5a97c4d24b0513 100644
+--- a/crates/gpui_platform_android/src/android/clipboard.rs
++++ b/crates/gpui_platform_android/src/android/clipboard.rs
+@@ -29,6 +29,33 @@ pub(crate) fn read(app: &AndroidApp) -> Option<ClipboardItem> {
+     }
+ }
+ 
++/// Whether the clipboard holds a clip (`ClipboardManager.hasPrimaryClip`), without reading it: the
++/// call raises no notice, reading the clip does on Android 12 and later.
++pub(crate) fn has_item(app: &AndroidApp) -> bool {
++    let asked = with_activity(app, |env, activity| {
++        let clipboard = system_service(env, activity, "clipboard")?;
++        if clipboard.is_null() {
++            return Ok(false);
++        }
++        env.call_method(
++            &clipboard,
++            jni_str!("hasPrimaryClip"),
++            jni_sig!(() -> jboolean),
++            &[],
++        )
++        .context("ClipboardManager.hasPrimaryClip")?
++        .z()
++        .context("ClipboardManager.hasPrimaryClip returned non-boolean")
++    });
++    match asked {
++        Ok(has) => has,
++        Err(error) => {
++            log::warn!("clipboard check failed: {error:#}");
++            false
++        }
++    }
++}
++
+ /// Write a `ClipboardItem` to the system clipboard. Multi-entry clipboards
+ /// are flattened to the concatenated string content.
+ pub(crate) fn write(app: &AndroidApp, item: ClipboardItem) {
+diff --git a/crates/gpui_platform_android/src/android/platform.rs b/crates/gpui_platform_android/src/android/platform.rs
+index e61e69986f97e33ea718086adeca0d83baaacae4..245def941b564474dfeba6875daaaa2d3cecc1c9 100644
+--- a/crates/gpui_platform_android/src/android/platform.rs
++++ b/crates/gpui_platform_android/src/android/platform.rs
+@@ -823,6 +823,12 @@ impl Platform for AndroidPlatform {
+         }
+     }
+ 
++    // delu: `ClipboardManager.hasPrimaryClip` answers without reading the clip, so Android shows
++    // no "pasted from the clipboard" notice for a menu that only asks.
++    fn clipboard_has_item(&self) -> bool {
++        android_app().is_some_and(|app| clipboard::has_item(&app))
++    }
++
+     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
+         let url = url.to_owned();
+         let username = username.to_owned();
+diff --git a/crates/gpui_platform_web/src/platform.rs b/crates/gpui_platform_web/src/platform.rs
+index ba4286641327f617e1d6d59cf82058d136ae943d..b4da5976f40d38f5a8660545e80ec2af831760ca 100644
+--- a/crates/gpui_platform_web/src/platform.rs
++++ b/crates/gpui_platform_web/src/platform.rs
+@@ -631,6 +631,12 @@ impl Platform for WebPlatform {
+         None
+     }
+ 
++    // delu: the browser's clipboard is read asynchronously and only on a tap, never asked about:
++    // Paste is always offered, and the tap reads (`read_from_clipboard_async`).
++    fn clipboard_has_item(&self) -> bool {
++        true
++    }
++
+     fn read_from_clipboard_async(&self) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+         let navigator = self.browser_window.navigator();
+         // `navigator.clipboard` is undefined outside secure contexts; probing

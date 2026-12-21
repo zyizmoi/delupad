@@ -823,6 +823,12 @@ impl Platform for AndroidPlatform {
         }
     }
 
+    // delu: `ClipboardManager.hasPrimaryClip` answers without reading the clip, so Android shows
+    // no "pasted from the clipboard" notice for a menu that only asks.
+    fn clipboard_has_item(&self) -> bool {
+        android_app().is_some_and(|app| clipboard::has_item(&app))
+    }
+
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
         let url = url.to_owned();
         let username = username.to_owned();
