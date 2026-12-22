@@ -100,7 +100,11 @@ crates/delu-sync-server/scripts/build.sh
 
 Start it as above. It prints where the **publish password** is (`delu-sync-data/shares/publish-password`). Whoever has it can add a sharing key, list the links and stop any of them, but cannot read or change one. To change it, delete the file and start the server again.
 
-A link is `https://your-server/s/<id>#<key>`. The part after `#` opens the note and never reaches the server, so the server keeps only locked bytes. The server does send the page that opens them: a server changed on purpose could send one that keeps the key.
+A link is `https://your-server/s/<id>#<key>`. The part after `#` opens the note. Browsers do not send it to the server, so the server keeps only locked bytes. Anyone with the whole link can read the note, and the link stays in a reader's browser history and in whatever carried it.
+
+The server can still see roughly how big a note and its pictures are, when they change, and when and from where they are read. It also sends the page that opens them: a server changed on purpose could send one that keeps the key, show an older version, or go on serving a link you stopped.
+
+A copy of the data folder holds the publish password as plain text. If a copy leaks, delete `shares/publish-password` and the folder `shares/keys`, then start the server again.
 
 To see or take down links, also while the server runs:
 
@@ -109,7 +113,7 @@ To see or take down links, also while the server runs:
 ./target/release/delu-sync-server remove --data delu-sync-data LINK
 ```
 
-`LINK` is the whole link or its id. A removed id is never used again.
+`LINK` is the link's id or the whole link. Leave off the `#` and what follows: your shell keeps what you type. A removed id is never used again.
 
 | Variable | What it limits | Unless set |
 |---|---|---|
@@ -119,6 +123,8 @@ To see or take down links, also while the server runs:
 | `DELU_SHARE_SENDS_PER_HOUR` | New versions an hour, for each sharing key | 240 |
 | `DELU_SHARE_READS_PER_MINUTE` | Times a minute one visitor may open a link | 60 |
 | `DELU_SHARE_DOWNLOAD_MB_PER_DAY` | Downloads of one link a day | 1024 |
+
+Behind a reverse proxy, set `DELU_SYNC_TRUSTED_PROXY`, or all readers share one count.
 
 After you restore a backup, copy the folder `shares/stopped` from the newer data folder into the restored one. Without it, a link you stopped after the backup comes back.
 
