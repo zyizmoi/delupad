@@ -7320,47 +7320,47 @@ impl Workspace {
                                     .on_click(
                                         cx.listener(|w, _, window, cx| {
                                             crate::clipboard::read_then(w, window, cx, move |w, item, _, cx| {
-match clipboard_key(item) {
-                                                Err(why) => {
-                                                    cx.global_mut::<ReaderUi>().key_error =
-                                                        Some(why.to_owned());
-                                                    cx.notify();
-                                                }
-                                                Ok(t) => {
-                                                    let secrets =
-                                                        cx.global::<ReaderUi>().secrets.clone();
-                                                    let deliberate = !crate::settings::prefs()
-                                                        .reader
-                                                        .key_saved(Provider::OpenAi);
-                                                    if put_key(&secrets, Provider::OpenAi, &t)
-                                                        .is_err()
-                                                    {
-                                                        cx.global_mut::<ReaderUi>().store_failed =
-                                                            true;
+                                                match clipboard_key(item) {
+                                                    Err(why) => {
+                                                        cx.global_mut::<ReaderUi>().key_error =
+                                                            Some(why.to_owned());
                                                         cx.notify();
-                                                        return;
                                                     }
-                                                    // A direct key write ends any Undo offer.
-                                                    w.end_switch_offer(cx);
-                                                    // Pending until the check
-                                                    // accepts it (nothing in
-                                                    // use applies then too).
-                                                    if deliberate {
-                                                        cx.global_mut::<ReaderUi>()
-                                                            .pending_activate
-                                                            .insert(Provider::OpenAi);
+                                                    Ok(t) => {
+                                                        let secrets =
+                                                            cx.global::<ReaderUi>().secrets.clone();
+                                                        let deliberate = !crate::settings::prefs()
+                                                            .reader
+                                                            .key_saved(Provider::OpenAi);
+                                                        if put_key(&secrets, Provider::OpenAi, &t)
+                                                            .is_err()
+                                                        {
+                                                            cx.global_mut::<ReaderUi>().store_failed =
+                                                                true;
+                                                            cx.notify();
+                                                            return;
+                                                        }
+                                                        // A direct key write ends any Undo offer.
+                                                        w.end_switch_offer(cx);
+                                                        // Pending until the check
+                                                        // accepts it (nothing in
+                                                        // use applies then too).
+                                                        if deliberate {
+                                                            cx.global_mut::<ReaderUi>()
+                                                                .pending_activate
+                                                                .insert(Provider::OpenAi);
+                                                        }
+                                                        w.reader_settle_saved_keys(cx);
+                                                        crate::delu_consent::key_saved(w, cx, Provider::OpenAi);
+                                                        w.reader_apply_prefs(cx);
+                                                        w.reader_start_key_check(
+                                                            Provider::OpenAi,
+                                                            cx,
+                                                        );
+                                                        cx.notify();
                                                     }
-                                                    w.reader_settle_saved_keys(cx);
-                                                    crate::delu_consent::key_saved(w, cx, Provider::OpenAi);
-                                                    w.reader_apply_prefs(cx);
-                                                    w.reader_start_key_check(
-                                                        Provider::OpenAi,
-                                                        cx,
-                                                    );
-                                                    cx.notify();
                                                 }
-                                            }
-});
+                                            });
                                         }),
                                     ),
                                 ),
