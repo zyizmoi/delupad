@@ -19,6 +19,9 @@ the server, and prints one line per test and then only the failures, each with i
 (`npx playwright show-trace <trace.zip>`, https://playwright.dev/docs/trace-viewer). Arguments after
 the folder go to Playwright: `run.sh target/e2e-web rename --repeat-each=20`.
 
+The whole set takes about 40 s and up to 5.6 GB of memory with four browsers, or 2 min and 2 GB
+with one (`run.sh <folder> --workers=1`), on an M-series Mac.
+
 ## The flows
 
 Every test also fails on a page error, a wasm panic, a crash or a console error, and compares the

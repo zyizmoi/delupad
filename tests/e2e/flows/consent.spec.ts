@@ -9,6 +9,9 @@ test('nothing is sent before the yes on the consent sheet', async ({ page, ai, l
   await newNote(page, 'Rain on the ferry', paragraph);
 
   await checkMe(page);
+  // The sheet is up and unanswered: nothing has left.
+  await spot(page, 'consent-not-now');
+  expect([...ai.asked, ...ai.cut]).toEqual([]);
   await click(page, 'consent-not-now');
   // The sheet closes over a few frames; wait for it to be gone before asking again.
   await page.waitForFunction(() => window.__delu!.bounds('consent-sheet') === '');
